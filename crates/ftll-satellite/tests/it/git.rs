@@ -2692,6 +2692,41 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
         s.repo && s.workspace == ws.path && s.changed() == 0
     })
     .await;
+    let wait = async |n: i64| {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let count = daemon
+                    .orchestrator
+                    .read(|store| {
+                        store
+                            .conn()
+                            .query_row("SELECT count(*) FROM git_checkpoints", [], |row| {
+                                row.get::<_, i64>(0)
+                            })
+                            .unwrap()
+                    })
+                    .await;
+                if count >= n {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    wait(1).await;
+    let Ok(Reply::MessageSent { run, .. }) = client
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: Default::default(),
+        })
+        .await
+    else {
+        panic!("start a turn")
+    };
     for member in &ws.repositories {
         write(&root.join(&member.folder), "README.md", "edited\n");
     }
@@ -2706,6 +2741,81 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     assert_eq!(
         edits.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
         ["apps/shop/README.md", "apps/stock/README.md"]
+    );
+    client
+        .command(Command::RunInterrupt {
+            thread: thread.id.clone(),
+            run: run.clone(),
+        })
+        .await
+        .unwrap();
+    wait(2).await;
+    assert_eq!(
+        diff(&mut client, &thread, DiffKind::Turn { run: run.clone() })
+            .await
+            .files
+            .len(),
+        2
+    );
+    use ftll_protocol::repo;
+    let plan = || {
+        Command::Repo(repo::Command::GitRestorePlan {
+            thread: thread.id.clone(),
+            run: run.clone(),
+        })
+    };
+    let restore = |expect| {
+        Command::Repo(repo::Command::GitRestore {
+            thread: thread.id.clone(),
+            run: run.clone(),
+            expect,
+        })
+    };
+    let Reply::Repo(repo::Reply::RestorePlan { plan: first }) = client.command(plan()).await.unwrap() else {
+        panic!("plan")
+    };
+    assert_eq!(first.files.len(), 2);
+    let shop_dir = root.join("apps/shop");
+    let stock_dir = root.join("apps/stock");
+    write(&stock_dir, "README.md", "mine\n");
+    assert_eq!(
+        client.command(restore(first.now)).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("README.md")).unwrap();
+    assert_eq!(read(&shop_dir), "edited\n");
+    sh(&shop_dir, &["add", "README.md"]);
+    write(&stock, ".git/info/exclude", "cache\n");
+    write(&stock_dir, "cache", "ignored");
+    let Reply::Repo(repo::Reply::RestorePlan { plan: next }) = client.command(plan()).await.unwrap() else {
+        panic!("updated plan")
+    };
+    assert_eq!(next.yours, 1);
+    assert_eq!(next.files[0].path, "apps/stock/README.md");
+    let Reply::Repo(repo::Reply::Restored { restored }) = client.command(restore(next.now)).await.unwrap()
+    else {
+        panic!("restore")
+    };
+    assert_eq!(restored.files, 2);
+    assert_eq!(
+        (read(&shop_dir), read(&stock_dir)),
+        ("# app\n".into(), "# app\n".into())
+    );
+    assert_eq!(sh(&shop_dir, &["show", ":README.md"]), "edited\n");
+    assert_eq!(
+        std::fs::read_to_string(stock_dir.join("cache")).unwrap(),
+        "ignored"
+    );
+    client
+        .command(Command::Repo(repo::Command::GitRestoreUndo {
+            thread: thread.id.clone(),
+            kept: restored.kept,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        (read(&shop_dir), read(&stock_dir)),
+        ("edited\n".into(), "mine\n".into())
     );
     for dir in [&shop, &stock] {
         assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "# app\n");

@@ -27,6 +27,7 @@ use ftll_protocol::{
 use rusqlite::{OptionalExtension, params};
 
 use super::checkpoint::{capture, checkpoints};
+use super::group::Set;
 use super::run::{self, git};
 use super::workspace::Target;
 use super::{conflict, git_error};
@@ -110,24 +111,39 @@ impl<B: Backend> Orchestrator<B> {
         Ok(Turns { to, last, later })
     }
 
-    async fn plan(&self, target: &Target, run: &RunId) -> Result<(RestorePlan, String), RpcError> {
-        let turns = self.restore_turns(target, run).await?;
-        let now = capture(&target.dir).await?;
-        let theirs = changes(&target.dir, &turns.last, &now).await?;
-        let mut files: Vec<RestoreFile> = changes(&target.dir, &now, &turns.to)
-            .await?
-            .into_iter()
-            .map(|(letter, path)| RestoreFile {
-                yours: theirs.iter().any(|(_, p)| *p == path),
-                change: match letter {
-                    'A' => FileChange::Added,
-                    'D' => FileChange::Deleted,
-                    'T' => FileChange::Mode,
-                    _ => FileChange::Modified,
-                },
-                path,
-            })
-            .collect();
+    async fn plan(&self, set: &Set, run: &RunId) -> Result<(RestorePlan, String), RpcError> {
+        let turns = self.restore_turns(&set.members[0], run).await?;
+        let now = set.capture().await?;
+        let (before, last, current) = (
+            set.decode(&turns.to)?,
+            set.decode(&turns.last)?,
+            set.decode(&now)?,
+        );
+        let mut files = Vec::new();
+        for (i, target) in set.members.iter().enumerate() {
+            let theirs: std::collections::HashSet<_> = changes(&target.dir, &last[i], &current[i])
+                .await?
+                .into_iter()
+                .map(|(_, p)| p)
+                .collect();
+            let folder = set.folder(target);
+            for (letter, path) in changes(&target.dir, &current[i], &before[i]).await? {
+                files.push(RestoreFile {
+                    yours: theirs.contains(&path),
+                    change: match letter {
+                        'A' => FileChange::Added,
+                        'D' => FileChange::Deleted,
+                        'T' => FileChange::Mode,
+                        _ => FileChange::Modified,
+                    },
+                    path: if folder.is_empty() {
+                        path
+                    } else {
+                        format!("{folder}/{path}")
+                    },
+                });
+            }
+        }
         files.sort_by(|a, b| (!a.yours, &a.path).cmp(&(!b.yours, &b.path)));
         let yours = files.iter().filter(|f| f.yours).count() as u32;
         let more = files.len().saturating_sub(MAX_RESTORE_FILES) as u32;
@@ -145,8 +161,9 @@ impl<B: Backend> Orchestrator<B> {
 
     /// `git.restore_plan`.
     pub(crate) async fn restore_plan(&self, thread: ThreadId, run: RunId) -> Result<RestorePlan, RpcError> {
-        let target = self.git_target(&thread).await?;
-        Ok(self.plan(&target, &run).await?.0)
+        let set = self.git_set(&thread).await?;
+        let _held = set.lock(&self.git).await;
+        Ok(self.plan(&set, &run).await?.0)
     }
 
     /// `git.restore`.
@@ -198,10 +215,11 @@ impl<B: Backend> Orchestrator<B> {
         run: RunId,
         goal: Goal,
     ) -> Result<Restored, RpcError> {
-        let target = self.git_target(&thread).await?;
-        let repo = self.git.repo_lock(&target.common);
-        let _held = repo.lock().await;
-        self.git_checkout_free(&target).await?;
+        let _gate = self.enter_thread(&thread).await;
+        self.transfer.refuse(&thread)?;
+        let set = self.git_set(&thread).await?;
+        let _held = set.lock(&self.git).await;
+        self.git_checkout_free(&set.members[0]).await?;
         let key = request.as_str().to_owned();
         let begun = self
             .read(move |store| {
@@ -232,7 +250,7 @@ impl<B: Backend> Orchestrator<B> {
             None => {
                 let (now, to) = match &goal {
                     Goal::Before { expect } => {
-                        let (plan, to) = self.plan(&target, &run).await?;
+                        let (plan, to) = self.plan(&set, &run).await?;
                         if &plan.now != expect {
                             return Err(conflict(
                                 "The files changed since you reviewed this restore. Review it again.",
@@ -255,16 +273,20 @@ impl<B: Backend> Orchestrator<B> {
                         if undone == 1 {
                             return Err(conflict("This restore was already undone"));
                         }
-                        let to = git(&target.dir, ["rev-parse", "--verify", "--quiet", kept.as_str()])
-                            .output()
-                            .await
-                            .map_err(|_| {
-                                RpcError::new(
-                                    ErrorCode::NotFound,
-                                    format!("{kept} is gone from this repository"),
-                                )
-                            })?;
-                        (capture(&target.dir).await?, to.trim().to_owned())
+                        let mut trees = Vec::new();
+                        for target in &set.members {
+                            let tree = git(&target.dir, ["rev-parse", "--verify", "--quiet", kept.as_str()])
+                                .output()
+                                .await
+                                .map_err(|_| {
+                                    RpcError::new(
+                                        ErrorCode::NotFound,
+                                        format!("{kept} is gone from a repository"),
+                                    )
+                                })?;
+                            trees.push(tree.trim().to_owned());
+                        }
+                        (set.capture().await?, set.encode(&trees)?)
                     }
                 };
                 let thread_id = thread.clone();
@@ -281,10 +303,7 @@ impl<B: Backend> Orchestrator<B> {
                     + 1;
                 let kept = format!("{RESTORE_REFS}{}/{n}", ref_safe(thread.as_str()));
                 // The versions replaced are saved before any file changes.
-                git(&target.dir, ["update-ref", kept.as_str(), now.as_str()])
-                    .output()
-                    .await
-                    .map_err(git_error)?;
+                set.pin(&kept, &now).await?;
                 let row = (
                     request.as_str().to_owned(),
                     thread.clone(),
@@ -316,8 +335,12 @@ impl<B: Backend> Orchestrator<B> {
                 (kept, now, to)
             }
         };
-        let files = self.put_back(&target, &now, &to).await?;
-        self.git.watch.refresh(&target.dir);
+        let files = if set.members.len() == 1 {
+            self.put_back(&set.members[0], &now, &to).await?
+        } else {
+            self.exchange_group(&set, &now, &to).await?
+        };
+        set.refresh(&self.git);
         let (key, thread_id, kept2) = (request.as_str().to_owned(), thread.clone(), kept.clone());
         self.with(move |inner, live| {
             let conn = inner.store.conn();
@@ -375,6 +398,63 @@ impl<B: Backend> Orchestrator<B> {
         })
     }
 
+    /// Only the root exchange publishes changes. A retry after the exchange
+    /// sees the target trees and completes the journal without swapping again.
+    async fn exchange_group(&self, set: &Set, from: &str, to: &str) -> Result<usize, RpcError> {
+        let before = set.decode(from)?;
+        let after = set.decode(to)?;
+        let current = set.capture().await?;
+        if current == to {
+            let mut count = 0;
+            for (i, target) in set.members.iter().enumerate() {
+                count += changes(&target.dir, &before[i], &after[i]).await?.len();
+            }
+            return Ok(count);
+        }
+        if current != from {
+            return Err(conflict("Files changed while restoring. Review them again."));
+        }
+        let root = set.root.clone();
+        let pending = tokio::task::spawn_blocking(move || stage(&root))
+            .await
+            .map_err(failed)??;
+        let mut count = 0;
+        let result = async {
+            for (i, target) in set.members.iter().enumerate() {
+                let scratch = Target {
+                    dir: pending.path().join(set.folder(target)),
+                    ..target.clone()
+                };
+                // A worktree configured with relative links, or replaced since
+                // planning, must still resolve to precisely the same repository.
+                if super::workspace::common_dir(&scratch.dir).await?.as_ref() != Some(&target.common)
+                    || capture(&scratch.dir).await? != before[i]
+                {
+                    return Err(conflict("A worktree changed during restore preparation"));
+                }
+                count += self.put_back(&scratch, &before[i], &after[i]).await?;
+                if capture(&scratch.dir).await? != after[i] {
+                    return Err(conflict("Could not prepare every file for restore"));
+                }
+            }
+            if set.capture().await? != from {
+                return Err(conflict("Files changed while restoring. Review them again."));
+            }
+            Ok(())
+        }
+        .await;
+        let root = set.root.clone();
+        tokio::task::spawn_blocking(move || {
+            result?;
+            exchange(&root, pending.path())?;
+            // The temporary directory now owns only the pre-restore copy.
+            drop(pending);
+            Ok(count)
+        })
+        .await
+        .map_err(failed)?
+    }
+
     /// Makes the files in `target` what `to` holds, where they differ from `from`.
     async fn put_back(&self, target: &Target, from: &str, to: &str) -> Result<usize, RpcError> {
         let found = changes(&target.dir, from, to).await?;
@@ -415,6 +495,65 @@ impl<B: Backend> Orchestrator<B> {
         .map_err(failed)?;
         Ok(back.len() + gone.len())
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stage(root: &Path) -> Result<tempfile::TempDir, RpcError> {
+    use cap_std::fs::Dir;
+    fn copy(src: &Dir, dest: &Dir, depth: usize) -> std::io::Result<()> {
+        if depth > 256 {
+            return Err(std::io::Error::other("Workspace nesting exceeds 256 folders"));
+        }
+        for entry in src.entries()? {
+            let item = entry?;
+            let name = item.file_name();
+            let kind = item.file_type()?;
+            if kind.is_symlink() {
+                dest.symlink_contents(src.read_link_contents(&name)?, &name)?;
+            } else if kind.is_dir() {
+                dest.create_dir(&name)?;
+                copy(&src.open_dir(&name)?, &dest.open_dir(&name)?, depth + 1)?;
+                dest.set_permissions(&name, src.symlink_metadata(&name)?.permissions())?;
+            } else if kind.is_file() {
+                src.copy(&name, dest, &name)?;
+            } else {
+                return Err(std::io::Error::other(
+                    "Close sockets or special files in the workspace before restoring",
+                ));
+            }
+        }
+        Ok(())
+    }
+    let pending = tempfile::Builder::new()
+        .prefix(".restore-")
+        .tempdir_in(root.parent().ok_or_else(|| conflict("No worktree parent"))?)
+        .map_err(failed)?;
+    let open = |p: &Path| Dir::open_ambient_dir(p, cap_std::ambient_authority()).map_err(failed);
+    copy(&open(root)?, &open(pending.path())?, 0).map_err(failed)?;
+    Ok(pending)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn exchange(root: &Path, pending: &Path) -> Result<(), RpcError> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, pending, CWD, root, RenameFlags::EXCHANGE).map_err(|e| {
+        conflict(format!(
+            "Could not exchange the worktree folders atomically ({e})"
+        ))
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn stage(_: &Path) -> Result<tempfile::TempDir, RpcError> {
+    Err(RpcError::new(
+        ErrorCode::Unsupported,
+        "Atomic directory exchange is unavailable on this machine",
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn exchange(_: &Path, _: &Path) -> Result<(), RpcError> {
+    unreachable!("staging already refused")
 }
 
 fn now_ms() -> ftll_protocol::Millis {

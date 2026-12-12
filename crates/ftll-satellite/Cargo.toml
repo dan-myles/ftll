@@ -41,6 +41,7 @@ uuid.workspace = true
 [target.'cfg(unix)'.dependencies]
 # terminal
 nix.workspace = true
+rustix.workspace = true
 
 [features]
 # Seams only tests use, never in a build people run: cleanup's stop between parking and removing.

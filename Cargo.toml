@@ -82,6 +82,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 # terminal: the satellite's PTYs (portable-pty, and nix to signal their process groups, at the
 # version portable-pty uses), and the app's emulator (alacritty_terminal, on vte).
 alacritty_terminal = "0.26"
+rustix = { version = "1", features = ["fs"] }
 nix = { version = "0.28", default-features = false, features = ["hostname", "signal"] }
 portable-pty = "0.9"
 vte = { version = "0.15", default-features = false, features = ["std"] }
