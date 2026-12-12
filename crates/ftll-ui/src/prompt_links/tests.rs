@@ -82,17 +82,21 @@ fn a_prompt_link_opens_a_new_thread_with_its_draft_and_never_sends() {
     let some = |s: &State, id: &str| s.store.shell.thread(&ThreadId(id.into())).cloned().unwrap();
     let other = some(&s, "t-idle");
     let made = some(&s, "t-unread");
-    s.apply(Update::Replied {
+    let unrelated = Update::Replied {
         request: RequestId("elsewhere".into()),
         reply: Reply::Thread { thread: other },
-    });
+    };
+    assert!(!crate::motion::ui_beat(&s, &unrelated));
+    s.apply(unrelated);
     assert!(s.composer.draft.text.is_empty());
 
     // Its own reply opens the new thread with the prompt in the draft, focused, unsent.
-    s.apply(Update::Replied {
+    let opened = Update::Replied {
         request,
         reply: Reply::Thread { thread: made.clone() },
-    });
+    };
+    assert!(crate::motion::ui_beat(&s, &opened));
+    s.apply(opened);
     s.prompt_poll();
     assert_eq!(s.selected, Some(made.id));
     assert_eq!(s.composer.draft.text, "Tighten the hero copy");
@@ -162,16 +166,9 @@ fn a_picker_keeps_its_prompt_across_an_earlier_create_reply() {
     s.outbox = Some(Arc::new(Recorder::default()));
     s.new_thread("p-ftll".into());
     let prior = s.opening().unwrap();
-    s.follow_link("ftll://new?project=p-site&prompt=Review+the+copy");
-    s.prompt_poll();
     let reply = |id: &str, project: &str| Reply::Thread {
         thread: crate::scenes::thread(id, project, "New thread", ftll_protocol::ThreadStatus::Idle),
     };
-    s.apply(Update::Replied {
-        request: prior,
-        reply: reply("earlier", "p-ftll"),
-    });
-    assert!(s.composer.draft.text.is_empty());
     let mut rt = Runtime::new(
         s,
         crate::view,
@@ -181,7 +178,34 @@ fn a_picker_keeps_its_prompt_across_an_earlier_create_reply() {
             scale: 2.,
         },
     );
+    rt.poll = Some(crate::app::poll);
     rt.frame(0.);
+    rt.update(|s, tx| links::on_open_url(s, "ftll://new?project=p-site&prompt=Review+the+copy", tx));
+    let glass = "picker-panel";
+    for _ in 0..24 {
+        rt.frame(1.0 / 60.0);
+        let panel = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(glass))
+            .unwrap();
+        assert_eq!(
+            panel.fill.a, 1.0,
+            "the thread list must not show through the picker"
+        );
+        assert_eq!(rt.presented(glass).unwrap().1, 1.0, "opaque even while arriving");
+    }
+    rt.update(move |s, tx| {
+        crate::motion::apply(
+            s,
+            Update::Replied {
+                request: prior,
+                reply: reply("earlier", "p-ftll"),
+            },
+            tx,
+        )
+    });
+    assert!(rt.state.composer.draft.text.is_empty());
     rt.click("place-auto");
     rt.update(move |s: &mut State, _| {
         s.apply(Update::Replied {

@@ -75,19 +75,24 @@ fn fingerprint(rt: &Runtime<State>, uv: bool) -> u64 {
     h
 }
 
-/// Steps `frames` frames of `dt` and returns the ones that drew something new.
-fn count_changes(rt: &mut Runtime<State>, frames: usize, dt: f64, uv: bool) -> Vec<usize> {
+/// Count changed frames and remember even a timer that expires before the last frame.
+fn count_changes(
+    rt: &mut Runtime<State>,
+    frames: usize,
+    dt: f64,
+    uv: bool,
+) -> (usize, Option<std::time::Duration>) {
     let mut last = fingerprint(rt, uv);
-    let mut at = Vec::new();
-    for n in 0..frames {
+    let mut changes = 0;
+    let mut wake = rt.next_wake();
+    for _ in 0..frames {
         let animating = rt.frame(dt);
         let now = fingerprint(rt, uv);
-        if animating || now != last {
-            at.push(n);
-        }
+        changes += usize::from(animating || now != last);
+        wake = wake.or_else(|| rt.next_wake());
         last = now;
     }
-    at
+    (changes, wake)
 }
 
 #[test]
@@ -193,13 +198,12 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
         // A live scene runs 2 s to count its 12 fps steps. A still one runs 1 s: past its settle,
         // anything it would draw later needs a wake, and `next_wake` below shows any.
         let live_scene = rt.state.live();
-        let frames = count_changes(
+        let (frames, wake) = count_changes(
             &mut rt,
             if live_scene { 240 } else { 120 },
             1.0 / 120.0,
             live_scene,
-        )
-        .len();
+        );
         if live_scene {
             live += 1;
             if !(23..=25).contains(&frames) {
@@ -209,12 +213,26 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
             }
         } else {
             still += 1;
-            if frames > 0 || rt.next_wake().is_some() {
+            if frames > 0 || wake.is_some() {
                 wrong.push(format!(
-                    "{scene}: {frames} frames in 1 s at rest, next wake {:?}",
-                    rt.next_wake()
+                    "{scene}: {frames} frames in 1 s at rest, next wake {wake:?}"
                 ));
             }
+        }
+
+        // Even a timer that changes no pixels keeps the window awake. Let the
+        // preference change settle, then sample half a second of every scene.
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.settle_all();
+        for _ in 0..10 {
+            rt.frame(0.1);
+        }
+        let (draws, wake) = count_changes(&mut rt, 30, 1.0 / 60.0, false);
+        if draws != 0 || wake.is_some() {
+            wrong.push(format!(
+                "{scene}: Reduce Motion drew {draws} frames at rest, next wake {wake:?}"
+            ));
         }
     }
     println!("{still} still scenes drew nothing; {live} live scenes stepped at 12 fps");

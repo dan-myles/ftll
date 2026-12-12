@@ -157,6 +157,20 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     // Settings and providers: this device's own settings.
     let device =
         ftll_protocol::settings::Values::device(&read(ftll_client::userdata::SETTINGS).unwrap_or_default());
+    // AppKit connects to the spelling service on the first nonempty field.
+    // Warm it alongside window setup so opening a linked draft doesn't pay for
+    // that connection. Only the constant word goes to the worker.
+    #[cfg(target_os = "macos")]
+    if device
+        .resolve("appearance.spellcheck", None, None)
+        .value
+        .as_bool()
+        .unwrap_or(true)
+    {
+        let _ = std::thread::Builder::new().name("spell-warmup".into()).spawn(|| {
+            let _ = rune::spell::misspelled("Message", None);
+        });
+    }
     let remembered = read(ftll_client::userdata::WINDOW)
         .map(|text| keys::Remembered::parse(&text))
         .unwrap_or_default();
@@ -213,6 +227,7 @@ fn window_app(size: (f32, f32)) -> App<State> {
         families: ftll_design::window::FAMILIES,
         // Transcript
         setup: Some(|s: &mut State, waker| {
+            s.motion.waker = Some(waker.clone());
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
             // N2: a formula finished rendering off the UI thread.
             s.transcript.math.set_waker(waker.clone());

@@ -73,7 +73,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         )
         .children(ftll_design::window::stand_ins())
         // Fleet UI: "Connect to a commander" opens over the Commander step.
-        .children(crate::machines::dialogs::view(s, th))
+        .child(crate::machines::dialogs::view(s, th))
 }
 
 /// The photograph panel. Its picture is printed once at the wide width and clipped, so the glide

@@ -118,7 +118,7 @@ fn beats_are_the_changes_a_user_sees_happen() {
 }
 
 /// Plays a scene's script to its end and 1.5 s past it (springs land well inside that); returns
-/// the frames (at 120 Hz) still drawing in the next half second, and the wake still asked for.
+/// the frames (at 120 Hz) still drawing in the next half second and any timer seen then.
 fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
     let dt = 1.0 / 120.0;
     rt.frame(0.0);
@@ -131,8 +131,13 @@ fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
     for _ in 0..180 {
         rt.frame(dt);
     }
-    let drawing = (0..60).filter(|_| rt.frame(dt)).count();
-    (drawing, rt.next_wake())
+    let mut drawing = 0;
+    let mut wake = rt.next_wake();
+    for _ in 0..60 {
+        drawing += usize::from(rt.frame(dt));
+        wake = wake.or_else(|| rt.next_wake());
+    }
+    (drawing, wake)
 }
 
 #[test]
@@ -142,8 +147,8 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
         for reduced in [false, true] {
             let mut rt = open(scene, reduced);
             let (drawing, wake) = play_out(&mut rt);
-            // A scene that ends with an agent at work keeps its live dither: 12 steps a second.
-            let live = rt.state.live();
+            // A live mark steps 12 times a second. Its reduced pose needs no timer.
+            let live = rt.state.live() && !reduced;
             let rests = if live {
                 drawing <= 7
             } else {
@@ -157,6 +162,37 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A streaming agent can keep working behind another screen. Its sweep wakes the
+/// window only while it can be seen moving.
+#[test]
+fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
+    let mut rt = open(crate::scenes::streaming, false);
+    let check = |moving: bool, rt: &mut Runtime<State>| {
+        let (draws, wake) = play_out(rt);
+        let tick = rt.state.appearance.pacer.tick();
+        for _ in 0..60 {
+            rt.frame(1.0 / 120.0);
+        }
+        let ticks = rt.state.appearance.pacer.tick() - tick;
+        if moving {
+            assert_eq!(ticks, 6, "the visible sweep steps at 12 Hz");
+            assert!(wake.is_some(), "the visible sweep keeps a timer");
+        } else {
+            assert_eq!(ticks, 0, "the clock itself must stop");
+            assert_eq!((draws, wake), (0, None), "a still sweep lets the window sleep");
+        }
+    };
+    check(true, &mut rt);
+    rt.set_system_reduced_motion(true);
+    check(false, &mut rt);
+    rt.set_system_reduced_motion(false);
+    check(true, &mut rt);
+    rt.update(|s, _| s.open_brief());
+    check(false, &mut rt);
+    rt.update(|s, _| s.close_entry());
+    check(true, &mut rt);
 }
 
 /// The kinds of motion-gate finding that mean something snapped, blinked or went the wrong way.

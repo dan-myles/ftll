@@ -432,6 +432,123 @@ impl ftll_client::Outbox for Asked {
     fn unwatch(&self, _: ftll_protocol::ThreadId) {}
 }
 
+/// A prompt link asks where to run. The row arrives before the create answers, as it can
+/// on a live connection. Only the answer opens the draft.
+pub fn prompt_link(s: &mut State) {
+    crate::machines::scenes::fleet_projects(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    let thread = super::thread("t-linked", "p-site", "New thread", ThreadStatus::Idle);
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Step::Act(|s| {
+                s.follow_link("ftll://new?project=p-site&prompt=Check+the+home+page+on+a+narrow+screen.")
+            }),
+        ),
+        (0.95, Step::Act(State::place_picked)),
+        (
+            1.25,
+            Step::update(event(
+                Topic::Shell,
+                10,
+                Event::ThreadCreated {
+                    thread: thread.clone(),
+                },
+            )),
+        ),
+        (
+            1.45,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.opening()?,
+                    reply: ftll_protocol::Reply::Thread {
+                        thread: s.store.shell.thread(&"t-linked".into())?.clone(),
+                    },
+                })
+            }),
+        ),
+        (
+            1.55,
+            Step::update(Update::Stream {
+                topic: Topic::Thread(thread.id.clone()),
+                item: StreamItem::Thread(ftll_protocol::ThreadSnapshot {
+                    seq: ftll_protocol::Seq(10),
+                    thread,
+                    runs: vec![],
+                    items: vec![],
+                    log: None,
+                    queue: vec![],
+                    usage: None,
+                    session_from: None,
+                    undelivered: vec![],
+                }),
+            }),
+        ),
+    ]));
+}
+
+/// Diagnostics: the first check, a failed recheck over the old findings, then a retry.
+pub fn diagnostics(s: &mut State) {
+    crate::settings::scenes::diagnostics(s);
+    s.settings.diagnostics.found.remove(&"this-mac".into());
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    let check = || Step::Act(|s| s.diagnose("this-mac".into()));
+    s.motion.play(Feed::new(vec![
+        (0.3, check()),
+        (0.9, Step::Answer(|s| diagnosis(s, false))),
+        (1.6, check()),
+        (
+            2.2,
+            Step::Answer(|s| {
+                Some(Update::Failed {
+                    request: s.settings.diagnostics.request_for(&"this-mac".into())?.clone(),
+                    command: None,
+                    error: ftll_protocol::RpcError::new(
+                        ftll_protocol::ErrorCode::Unreachable,
+                        "This Mac went offline",
+                    ),
+                })
+            }),
+        ),
+        (2.9, check()),
+        (3.5, Step::Answer(|s| diagnosis(s, true))),
+    ]));
+}
+
+fn diagnosis(s: &State, fixed: bool) -> Option<Update> {
+    use ftll_protocol::machine::{Diagnosis, Finding};
+    use ftll_protocol::setup::Verdict;
+    let machine = "this-mac".into();
+    let request = s.settings.diagnostics.request_for(&machine)?.clone();
+    let findings = vec![
+        Finding {
+            verdict: if fixed { Verdict::Ok } else { Verdict::Fail },
+            sentence: if fixed {
+                "OpenCode 2.4.6 is on PATH."
+            } else {
+                "OpenCode isn't on PATH."
+            }
+            .into(),
+            fix: None,
+        },
+        Finding {
+            verdict: Verdict::Ok,
+            sentence: "The data folder /Users/you/.ftll is writable.".into(),
+            fix: None,
+        },
+    ];
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Diagnosis {
+            diagnosis: Diagnosis {
+                machine,
+                at: s.sidebar.clock.unwrap_or_default(),
+                findings,
+            },
+        },
+    })
+}
+
 /// Pull requests (N3): a review approved, then the pull request merged, each through GitHub's
 /// answer and the page and list read again after it. "Approving" gives way to "Approved", the
 /// review lands in the conversation, the merge card opens and closes, and the merged pull

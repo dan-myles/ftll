@@ -38,11 +38,29 @@ pub struct Diagnostics {
 impl Diagnostics {
     /// A check of `machine` is out.
     pub fn checking(&self, machine: &MachineId) -> bool {
-        self.asked.values().any(|asked| asked == machine)
+        self.request_for(machine).is_some()
+    }
+
+    pub(crate) fn request_for(&self, machine: &MachineId) -> Option<&RequestId> {
+        self.asked.iter().find_map(|(id, m)| (m == machine).then_some(id))
     }
 }
 
 impl State {
+    /// The page shows this check's answer in the machine's own card. A late answer
+    /// after leaving the page or searching shouldn't animate an unrelated screen.
+    pub(crate) fn shows_check(&self, request: &RequestId) -> bool {
+        self.sidebar.settings
+            && self.settings.page == ftll_protocol::settings::Page::Diagnostics
+            && self.settings.query.text.trim().is_empty()
+            && self.settings.diagnostics.asked.get(request).is_some_and(|id| {
+                crate::machines::fleet(self).map_or_else(
+                    || self.settings.diagnostics.found.contains_key(id),
+                    |fleet| fleet.machine(id).is_some(),
+                )
+            })
+    }
+
     /// Has `machine` run `ftll doctor` again, unless a check of it is out.
     pub fn diagnose(&mut self, machine: MachineId) {
         if self.settings.diagnostics.checking(&machine) || self.machines.installing.contains(&machine) {
@@ -195,10 +213,14 @@ fn fix_button(s: &State, th: &Theme, machine: &MachineId, i: usize, fix: &Remedy
 fn finding_row(s: &State, th: &Theme, machine: &MachineId, online: bool, i: usize, finding: &Finding) -> El {
     let mark = match finding.verdict {
         Verdict::Note => el().w(size::MARK),
-        verdict => el()
-            .w(size::MARK)
-            .pt(space::X1)
-            .child(parts::mark(th, mark(verdict))),
+        verdict => {
+            // Each silhouette has different pixels. Never move one mark's pixels
+            // into the next when the verdict changes.
+            let status = mark(verdict);
+            el().w(size::MARK)
+                .pt(space::X1)
+                .child(motion::screen(parts::mark(th, status).key(status.name())))
+        }
     };
     row()
         .key(format!("finding-{machine}-{i}"))
@@ -208,16 +230,10 @@ fn finding_row(s: &State, th: &Theme, machine: &MachineId, online: bool, i: usiz
         .gap(space::X3)
         .child(mark)
         .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .child(crate::onboarding::view::prose(
-                    th,
-                    &finding.sentence,
-                    text::UI,
-                    th.ink2,
-                )),
+            col().grow(1.0).shrink().min_w(0.0).child(motion::screen(
+                crate::onboarding::view::prose(th, &finding.sentence, text::UI, th.ink2)
+                    .key(format!("sentence-{}", rune::memo::digest(&finding.sentence).0)),
+            )),
         )
         .children(
             finding
@@ -251,7 +267,13 @@ fn control(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El {
             button.opacity(0.4).disabled(true)
         }
     };
-    motion::swap(&format!("diagnose-control-{machine}"), form, row().child(child))
+    // Checking and Check again share a line. Replace both at once so
+    // their letters never cross and the control never blinks empty.
+    motion::replace(
+        row()
+            .key(format!("diagnose-control-{machine}.{form}"))
+            .child(child),
+    )
 }
 
 fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El {
@@ -315,7 +337,9 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
         }
         rows.extend(of(Verdict::Ok).map(|(i, f)| finding_row(s, th, machine, online, i, f)));
     }
-    card(th, &crate::machines::name_of(s, machine), rows)
+    // Clip the findings to the room the card has made, so they never paint over
+    // the following machine while its heading moves down.
+    card(th, &crate::machines::name_of(s, machine), rows).clip_rounded(0.0)
 }
 
 /// The page's cards: a card of findings per machine, what FTLL sends, then `export`, the

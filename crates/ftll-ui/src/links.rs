@@ -76,8 +76,11 @@ pub fn parse(url: &str) -> Result<Link, String> {
 }
 
 /// `App::on_open_url`'s hook.
-pub fn on_open_url(s: &mut State, url: &str, _: &mut Tx) {
+pub fn on_open_url(s: &mut State, url: &str, tx: &mut Tx) {
     s.follow_link(url);
+    // A link opened outside the window is still input. A machine picker or a
+    // destination the app already knows can open on this frame.
+    tx.animated();
 }
 
 impl State {

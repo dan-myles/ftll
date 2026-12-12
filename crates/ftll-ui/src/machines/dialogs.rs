@@ -368,17 +368,16 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// The sheet over the window while a dialog is open (and while its glass is still leaving).
-pub fn view(s: &State, th: &Theme) -> Option<El> {
+/// Leave the positioning layer mounted between dialogs. A new parent would
+/// fade in with the scrim and show the thread list through the picker.
+pub fn view(s: &State, th: &Theme) -> El {
     let leaving = s.appearance.blur.holder() == Some(MACHINES_GLASS);
-    if !s.machines_dialog() && !leaving {
-        return None;
+    if s.machines.picker.is_some() || (!s.machines_dialog() && !leaving) {
+        return super::picker::layer(s, th);
     }
     let th = glass::admitted(th, s.appearance.machines);
     let th = &th;
-    let content = super::picker::view(s, th)
-        // Thread transfer (H9)
-        .or_else(|| super::transfer::view(s, th))
+    let content = super::transfer::view(s, th)
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
@@ -386,14 +385,14 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .or_else(|| connect(s, th))
         // SSH bootstrap (P2)
         .or_else(|| super::ssh::view(s, th));
-    Some(widgets::sheet(
+    widgets::sheet(
         th,
         "machines-dialog",
         MACHINES_GLASS,
         content,
         State::close_machines_dialog,
         State::admit_machines,
-    ))
+    )
 }
 
 /// Escape closes a dialog; Return approves a phrase under review.

@@ -1284,7 +1284,8 @@ Two compound forms cover most of the app:
 3. **Input is never delayed.** The action happens now and the motion follows. No entrance waits
    (`enter_delay` only on the onboarding hero's card, under a reveal nobody acts on), and a
    motion that made the app feel slower was cut (the fold, §20.5).
-4. **Zero frames at rest.** Every motion ends; live dither steps at 12 fps only while work runs.
+4. **Zero frames at rest.** Live dither steps at 12 fps only while visible work runs.
+   A covered thread and the still pose under Reduce Motion keep no activity timer.
    `design::scenes_at_rest_draw_nothing...` and `motion::tests::every_motion_scene_comes_to_rest...`
    hold it.
 
@@ -1384,6 +1385,8 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Batch view (H10) | an open batch is a place: a "Batch" crumb at the end of the swarm's tabs the lit pill moves to, and any other tab leaves it; while it runs the landed count rolls and items' words cross-fade; settled, the summary takes the standing line's place at once and the report rises in | `captains::swarm::view`, `hub::memory::tabs`, `captains::view::tabs` |
 | Thread move (H9) | the move card rises in above the composer; its progress steps as the fleet reports; moving, moved and couldn't are its forms, each its own screen (the new rises in, the old goes at once) | `machines::transfer::line` |
 | Backups (P3) | "Back up now" and "Backing up" swap in place; a finished backup's row rises into Kept, as a beat when the commander answers | `settings::backups` (swap, enter), `motion::ui_beat` |
+| Diagnostics | A visible machine's check makes room for its findings as the card opens. Changed sentences fade in, and each verdict has its own mark. A failed check stays in the card so a second banner never pushes the page down. | `settings::diagnostics`, `motion-diagnostics` |
+| Prompt links | The machine picker springs in on an opaque panel, even when the project list arrives late. It wipes shut so the two lists never show through each other. The new row can arrive first. The matching reply opens the thread with its draft focused and unsent. | `motion::ui_beat`, `motion-prompt-link` |
 | Segmented controls | the selection is one pill under the segments that springs to the segment picked on `SNAP` (every one of them: the Board's view and sort, Settings' pickers, the Pull requests filter and merge method). Each segment is as wide as its name in bold, so picking one never resizes the others; one element moving, not a hand-over, so a long slide starts from where the pill was drawn | `parts::segmented_on`, `parts::segmented_with` |
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
 | Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
@@ -1441,8 +1444,8 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
 
 - `beats_are_the_changes_a_user_sees_happen`: what is and isn't a beat.
 - `every_motion_scene_comes_to_rest_in_full_and_reduced_motion`: each scripted scene, played to its
-  end, draws nothing and asks for no wake (a scene that ends with an agent at work keeps its 12 fps
-  live dither).
+  end, draws nothing and asks for no wake. Only a visible activity mark in full motion keeps
+  its 12 fps tick. The clock resumes when the user returns to the thread or enables motion.
 - `the_beats_spring_without_snapping`: Rune's motion gate over every script. No snap, flash,
   pop, jump, reversal, remount or late wake, except the ones listed above and the design's own
   steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are

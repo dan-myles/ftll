@@ -108,6 +108,9 @@ impl State {
         // Dogfood follow-ups (F3): who can reach the commander.
         self.reach_update(&update);
         // Settings and providers: the commander's values, providers and tools.
+        // Diagnostics already shows a failed check in the machine's card. A second
+        // copy in the banner would move the whole page away from the pointer.
+        let check_failed = matches!(&update, Update::Failed { request, .. } if self.shows_check(request));
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
         self.first_model_update(&update);
@@ -147,7 +150,7 @@ impl State {
             request,
             reply: Reply::Thread { thread },
         } = &update
-            && self.open_on_reply.as_ref() == Some(request)
+            && self.opens_on(request)
         {
             self.open_on_reply = None;
             if self.can_open_created_thread(request) {
@@ -157,7 +160,7 @@ impl State {
             }
         }
         if let Update::Failed { request, .. } = &update
-            && self.open_on_reply.as_ref() == Some(request)
+            && self.opens_on(request)
         {
             self.open_on_reply = None;
             if matches!(
@@ -223,7 +226,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed {
+        if pulls_failed || check_failed {
             self.store.last_error = None;
         }
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
@@ -294,6 +297,10 @@ impl State {
     /// The thread create whose reply opens the new thread, while one is on its way.
     pub(crate) fn opening(&self) -> Option<RequestId> {
         self.open_on_reply.clone()
+    }
+
+    pub(crate) fn opens_on(&self, request: &RequestId) -> bool {
+        self.open_on_reply.as_ref() == Some(request)
     }
 
     /// Starts a thread in `project` on `on`, and opens it once the machine made it.

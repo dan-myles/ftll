@@ -98,15 +98,26 @@ impl State {
 
     /// Whether live dither is on screen: the thinking strip under a streaming reply.
     pub fn live(&self) -> bool {
-        // Onboarding: its running work and a wait for a machine step the same pacer.
-        // Settings and providers: a screen in the main column hides the transcript.
-        // Memory (H2): the swarm's Memory tab hides its chat too.
-        // Board: and so does its Board.
-        // Artifacts (H5): and so does its Artifacts tab.
-        (self.running()
-            && !self.sidebar.settings
-            && !self.machines.open
-            && !self.memory_hides_chat()
+        // Add over SSH can cover either the app or setup.
+        if crate::machines::ssh::live(self) {
+            return true;
+        }
+        if self.onboarding.open {
+            return self.onboarding.live();
+        }
+        // The selected thread keeps running behind these pages.
+        if self.sidebar.settings
+            || self.machines.open
+            || self.pulls.open.is_some()
+            || self.hub.automations.open
+            || (self.hub.open.is_none() && self.queue.open.is_some())
+        {
+            return false;
+        }
+        if self.memory_hides_chat() {
+            return crate::hub::dreams::live(self);
+        }
+        (self.running() || crate::machines::transfer::live(self))
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat()
             // Hub finish (H11): and so does its Threads tab.
@@ -114,27 +125,22 @@ impl State {
             // Named swarms (H7): and so does a named swarm's Drive.
             && !self.drive_hides_chat()
             // Batches (H10): and so does an open batch.
-            && !self.batch_hides_chat())
-            || self.onboarding.open && self.onboarding.live()
-            // Dreaming (H8): a dream drifting over the Memory tab (A1 drew it).
-            || crate::hub::dreams::live(self)
-            // SSH bootstrap (P2): an add over SSH under way in its sheet.
-            || crate::machines::ssh::live(self)
-            // Thread transfer (H9): the open thread's move, stepping.
-            || crate::machines::transfer::live(self)
+            && !self.batch_hides_chat()
     }
 
     /// The design's share of the app's poll. True when something it draws changed.
     pub fn poll_motion(&mut self, now: f64, tx: &mut Tx) -> bool {
         BlurSlot::poll(self, tx, |s: &mut State| &mut s.appearance.blur);
-        let live = self.live();
+        // A reduced mark stays visible in its resting pose without waking the window.
+        let reduced = self.motion.reduced();
+        let live = !reduced && self.live();
         let mut changed = self.appearance.pacer.poll(live, now, tx);
         let label = self.state_label();
         let same_thread = self.appearance.label_of == self.selected;
         if label != self.appearance.label || !same_thread {
             // A thread's state changing decodes its new label; opening another thread, or a
             // label going away, just draws what is there.
-            if same_thread && label.is_some() {
+            if !reduced && same_thread && label.is_some() {
                 self.appearance.decode.start(now);
             } else {
                 self.appearance.decode = Decode::default();
@@ -142,6 +148,9 @@ impl State {
             self.appearance.label = label;
             self.appearance.label_of.clone_from(&self.selected);
             changed = true;
+        }
+        if reduced {
+            self.appearance.decode = Decode::default();
         }
         changed | self.appearance.decode.poll(now, tx)
     }

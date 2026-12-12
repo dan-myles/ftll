@@ -10,7 +10,7 @@ use rune::{Current, El, Key, KeyEvent, Tx, col, el, row};
 use super::{fleet, is_offline, name_of};
 use crate::app::State;
 use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, icon, motion, parts, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// The open question: which project, and which choice is highlighted.
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +181,48 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
             .child(text::clipped(th, detail, text::UI).color(th.ink3)),
     )
     .children(on.then(|| icon::small(&icon::CHECK, th.ink)))
+}
+
+/// The picker sits over a second list. Keep its backing solid from the
+/// first frame. On dismissal wipe it shut, fading only the last empty edge.
+pub(super) fn layer(s: &State, th: &Theme) -> El {
+    let th = &th.solid(true);
+    let panel = view(s, th).map(|content| {
+        let panel = glass::float(th, el().key("picker-panel"));
+        let panel = if th.reduced_motion {
+            panel.transition(rune::Transition::none())
+        } else {
+            let mut enter = motion::float_in(th);
+            enter.insertion.opacity = 1.0;
+            let mut exit = rune::Transition::reveal(rune::Edge::Top).fade_last(0.05);
+            // Keep the soft edge shorter than a line of text. Rune's default
+            // blends the departing description with an entire thread title.
+            if let Some(edge) = &mut exit.removal.reveal {
+                edge.feather = space::X1;
+            }
+            panel
+                .transition(rune::Transition::asymmetric(enter, exit))
+                .transition_motion(motion::FLOAT_IN, motion::EXIT)
+        };
+        panel.child(
+            col()
+                .padding(space::X6)
+                .modal(true, State::close_picker)
+                .child(content),
+        )
+    });
+    let scrim = panel.is_some().then(|| {
+        el().key("picker-scrim")
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .fill(th.scrim)
+            .transition_motion(motion::FLOAT_IN, motion::EXIT)
+    });
+    // An empty raised layer intercepts the wheel over the entire window.
+    let layer = el().key("machines-dialog-layer").absolute(0., 0.);
+    let layer = if panel.is_some() { layer.raise() } else { layer };
+    layer.w_full().h_full().center().children(scrim).children(panel)
 }
 
 /// The question, for the Machines sheet.

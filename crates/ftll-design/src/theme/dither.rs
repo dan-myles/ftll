@@ -521,7 +521,11 @@ impl<S: 'static> Compositor<S> for Dither {
 
     fn render(&mut self, f: &mut Frame<'_, S>) {
         if self.engine.as_ref().map(|e| e.key) != Some(f.device_key()) {
-            self.engine = Some(Engine::new(f.device, f.device_key()));
+            // Prepare the window pipeline with the shader. Otherwise the first
+            // loading mark compiles it while the new thread is taking focus.
+            let mut engine = Engine::new(f.device, f.device_key());
+            engine.pipe(f.device, f.format);
+            self.engine = Some(engine);
         }
         self.reveals.begin(f.dt);
         let specs = REGISTRY.with(|r| r.borrow().clone());

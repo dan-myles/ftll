@@ -13,6 +13,7 @@ use crate::{approvals, sidebar, thread};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let th = s.theme(cx);
+    s.motion.set_reduced(th.reduced_motion);
     ftll_design::theme::install(&th, cx);
     let window = cx.window_size();
     // Onboarding: shown instead of the app until it is done or left.
@@ -63,7 +64,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut overlays = sidebar::overlays(s, &th);
     overlays.extend(crate::settings::view::overlay(s, &th));
     // Fleet UI
-    overlays.extend(crate::machines::dialogs::view(s, &th));
+    overlays.push(crate::machines::dialogs::view(s, &th));
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
     // Git actions
     overlays.extend(crate::git::actions_view::overlays(s, &th));
@@ -229,6 +230,11 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // N2: a prompt link's new thread, started once the projects are here.
     let prompt_link = s.prompt_poll();
     let windows = s.poll_windows();
+    // The project list can arrive after the link. Give the resulting machine
+    // picker the same entrance as one opened from New thread.
+    if prompt_link && s.machines.picker.is_some() {
+        tx.animated();
+    }
     // Self-update (U6): a failed fetch, or the new app opening.
     let app_update = crate::app_update::poll(s, tx);
     links

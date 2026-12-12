@@ -160,6 +160,11 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     if create_waits_on(s, request) {
         return true;
     }
+    // Only the current create opens a thread. A prompt link fills its draft on that
+    // same reply, even if the shell announced the new row a frame earlier.
+    if matches!(reply, None | Some(Reply::Thread { .. })) && s.opens_on(request) {
+        return true;
+    }
     // An act the user waits on elsewhere: git actions (a commit message written, a commit or push
     // done, a link, a pull request found, a thread made), scripts (a run, a clone started, a
     // restore), a swarm or a batch made, a sheet's save, the app's update, onboarding's steps,
@@ -172,6 +177,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         || s.onboarding.waits_on(request)
         || s.machines.waits_on(request)
         || s.settings.waits_on(request)
+        || s.shows_check(request)
         || s.settings.providers.waits_on(request)
         || s.hub.captains.drive.waits_on(request)
         || s.hub.automations.asked.contains_key(request)
@@ -257,6 +263,9 @@ fn crossing_candidate(
     s: &State,
     update: &Update,
 ) -> Option<(ftll_protocol::ThreadId, crate::sidebar::layout::RowSection)> {
+    if s.motion.reduced() {
+        return None;
+    }
     let Update::Stream {
         topic: Topic::Shell,
         item: StreamItem::Event(record),
@@ -287,6 +296,9 @@ const CROSSING: f64 = crate::theme::motion::SNAP.duration as f64;
 pub struct Motion {
     feed: Option<Feed>,
     crossing: std::collections::HashMap<ftll_protocol::ThreadId, Option<f64>>,
+    // Rune supplies the system preference to the view, after the frame's poll.
+    reduced: std::cell::Cell<bool>,
+    pub(crate) waker: Option<rune::Waker>,
 }
 
 /// One step of a scripted feed.
@@ -324,6 +336,21 @@ impl Feed {
 }
 
 impl Motion {
+    pub(crate) fn reduced(&self) -> bool {
+        self.reduced.get()
+    }
+
+    /// The last reduced frame has no pending tick. Ask for one poll to restart
+    /// the clock if work is live when the user opts back in.
+    pub(crate) fn set_reduced(&self, reduced: bool) {
+        if self.reduced.replace(reduced)
+            && !reduced
+            && let Some(wake) = &self.waker
+        {
+            wake();
+        }
+    }
+
     /// Plays `feed` from the next frame.
     pub fn play(&mut self, feed: Feed) {
         self.feed = Some(feed);
@@ -351,7 +378,9 @@ impl Motion {
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     // Fade the backing once the moving rows have landed.
-    if !s.motion.crossing.is_empty() {
+    if s.motion.reduced() {
+        s.motion.crossing.clear();
+    } else if !s.motion.crossing.is_empty() {
         for until in s.motion.crossing.values_mut() {
             until.get_or_insert(now + CROSSING);
         }

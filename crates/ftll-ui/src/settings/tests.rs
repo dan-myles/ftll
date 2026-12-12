@@ -1032,11 +1032,14 @@ fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
     let (studio, _) = recorder.find(|c| {
         matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "studio")
     });
-    answer(
-        &mut rt,
-        studio,
-        Err(RpcError::new(ErrorCode::Unreachable, "studio went offline")),
-    );
+    let failed = Update::Failed {
+        request: studio,
+        command: None,
+        error: RpcError::new(ErrorCode::Unreachable, "studio went offline"),
+    };
+    assert!(crate::motion::ui_beat(&rt.state, &failed));
+    rt.update(move |s, tx| crate::motion::apply(s, failed, tx));
+    step(&mut rt);
     assert_eq!(
         rt.state
             .settings
@@ -1046,6 +1049,7 @@ fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
             .map(String::as_str),
         Some("studio went offline")
     );
+    assert!(rt.find("banner").is_none(), "the card already shows the error");
 
     // A fix FTLL can run sits beside its finding; once it is done, the machine is checked again.
     let (install, _) = {
