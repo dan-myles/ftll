@@ -173,6 +173,13 @@ pub async fn thread(
             let Feed::Thread { machine, .. } = &feed else {
                 return;
             };
+            // Only the mirror has the snapshot or replay. Queue it before starting the live
+            // relay, even on a backed-up link. An unchanged git status is sent just once.
+            for payload in initial {
+                if !send(&link, payload).await {
+                    return;
+                }
+            }
             let beside = machine.clone().map(|machine| {
                 relay_live(
                     commander.clone(),
@@ -187,7 +194,7 @@ pub async fn thread(
                 feed.clone(),
                 live,
                 id.clone(),
-                std::mem::take(&mut initial),
+                Vec::new(),
                 cursor,
                 link.clone(),
             );

@@ -36,21 +36,25 @@ async fn thread_in(client: &mut Client, project: &Project) -> Thread {
     }
 }
 
-/// Waits until the thread can take a message again, sending `text` as that message.
-async fn send_when_idle(client: &mut Client, thread: &Thread, text: &str) -> Reply {
-    for _ in 0..100 {
-        let send = Command::MessageSend {
-            thread: thread.id.clone(),
-            text: text.into(),
-            attachments: Vec::new(),
-            delivery: Delivery::Queue,
-        };
-        if let Ok(reply) = client.command(send).await {
-            return reply;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+fn send(thread: &Thread, text: &str) -> Command {
+    Command::MessageSend {
+        thread: thread.id.clone(),
+        text: text.into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Queue,
     }
-    panic!("the thread never went idle");
+}
+
+async fn follow(client: &mut Client, thread: &Thread) {
+    client
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+            log: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(client.next_item().await, StreamItem::Thread(_)));
 }
 
 #[tokio::test]
@@ -62,19 +66,34 @@ async fn a_replayed_interrupt_answers_from_its_receipt_and_spares_the_next_run()
     let project = project_in(&mut client, folder.path()).await;
     let thread = thread_in(&mut client, &project).await;
 
-    let Reply::MessageSent { run: first, .. } = send_when_idle(&mut client, &thread, "hang").await else {
+    follow(&mut client, &thread).await;
+    let Ok(Reply::MessageSent { run: first, .. }) = client.command(send(&thread, "hang")).await else {
         panic!("message.send returns its run")
     };
     let interrupt = Request::Command(Command::RunInterrupt {
         thread: thread.id.clone(),
-        run: first,
+        run: first.clone(),
     });
     let id = client.id();
     let answered = client.request_as(id.clone(), interrupt.clone()).await;
     assert_eq!(answered, Ok(Reply::Accepted));
 
-    let Reply::MessageSent { run: second, .. } = send_when_idle(&mut client, &thread, "hang again").await
-    else {
+    // Accepted means the backend took the interrupt. Until its event reaches the satellite,
+    // another send can succeed as MessageQueued instead of starting the next run.
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let StreamItem::Event(record) = client.next_item().await
+                && let Event::RunFinished { run, outcome, .. } = record.event
+                && run == first
+            {
+                assert!(matches!(outcome, RunOutcome::Interrupted { .. }), "{outcome:?}");
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the first run was interrupted");
+    let Ok(Reply::MessageSent { run: second, .. }) = client.command(send(&thread, "hang again")).await else {
         panic!("message.send returns its run")
     };
     // The reply was lost; the client reconnects and resends the same request.
@@ -92,13 +111,7 @@ async fn a_replayed_interrupt_answers_from_its_receipt_and_spares_the_next_run()
         run: "run_finished_long_ago".into(),
     };
     assert_eq!(client.command(stale).await.unwrap_err().code, ErrorCode::Conflict);
-    let busy = Command::MessageSend {
-        thread: thread.id.clone(),
-        text: "third".into(),
-        attachments: Vec::new(),
-        delivery: Delivery::Queue,
-    };
-    let queued = client.command(busy).await;
+    let queued = client.command(send(&thread, "third")).await;
     assert!(
         matches!(queued, Ok(Reply::MessageQueued { .. })),
         "the second run {second} is still going, so the message waits: {queued:?}"
@@ -148,22 +161,9 @@ async fn a_failed_send_is_accepted_ends_its_run_failed_and_replays_the_same_repl
     let mut client = Client::connect(daemon.addr).await;
     let project = project_in(&mut client, folder.path()).await;
     let thread = thread_in(&mut client, &project).await;
-    client
-        .request(Request::SubscribeThread {
-            thread: thread.id.clone(),
-            after: None,
-            log: None,
-        })
-        .await
-        .unwrap();
-    assert!(matches!(client.next_item().await, StreamItem::Thread(_)));
+    follow(&mut client, &thread).await;
 
-    let send = Request::Command(Command::MessageSend {
-        thread: thread.id.clone(),
-        text: "please fail".into(),
-        attachments: Vec::new(),
-        delivery: Delivery::Queue,
-    });
+    let send = Request::Command(send(&thread, "please fail"));
     let id = client.id();
     let first = client.request_as(id.clone(), send.clone()).await;
     assert!(matches!(first, Ok(Reply::MessageSent { .. })), "got {first:?}");

@@ -614,7 +614,11 @@ async fn git_status_rides_a_thread_through_the_commander_across_a_relink() {
     let mut app = linked(&commander, addr).await;
     let project = add(&mut app, &work, "sat", None).await;
     let thread = create(&mut app, &project, Place::Auto).await;
-    let (watch, _) = follow(&mut app, &thread.id).await;
+    let (watch, initial) = follow(&mut app, &thread.id).await;
+    assert!(
+        matches!(initial.as_slice(), [StreamItem::Thread(_)]),
+        "the snapshot must precede the first git status: {initial:?}"
+    );
     let first = git_status(&mut app, &watch, |s| s.repo).await;
     assert_eq!(first.branch.as_deref(), Some("main"));
     assert_eq!(first.untracked, 0);
@@ -833,27 +837,28 @@ mod iroh_links {
         true
     }
 
-    /// Whether `endpoint` connects to its relay: true once it does, false once the relay refuses
-    /// it or its connection fails. Waits on that outcome, not a clock; only a hang reaches WAIT.
+    /// Wait for a connection or an explicit refusal. A transport error may be transient.
+    /// Use the same observation for the decision and the assertion: the next attempt can
+    /// already be Connecting by the time a second read sees it.
     async fn relay_connected(endpoint: &quic::Endpoint) -> bool {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let statuses = endpoint.home_relay_status().get();
-            if statuses.iter().any(|status| status.is_connected()) {
-                return true;
+        let mut watch = endpoint.home_relay_status();
+        let mut statuses = watch.get();
+        tokio::time::timeout(WAIT, async {
+            loop {
+                if statuses.iter().any(|status| status.is_connected()) {
+                    return true;
+                }
+                if statuses
+                    .iter()
+                    .any(|status| status.auth_denied_reason().is_some())
+                {
+                    return false;
+                }
+                statuses = watch.updated().await.expect("the relay watcher stays open");
             }
-            if statuses
-                .iter()
-                .any(|status| status.auth_denied_reason().is_some() || status.last_error().is_some())
-            {
-                return false;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither took nor refused it: {statuses:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the relay neither took nor refused it: {statuses:?}"))
     }
 
     /// `commander` mode: a device with no UDP path of its own pairs and links through the
@@ -909,13 +914,6 @@ mod iroh_links {
         options.direct = false;
         let stranger = quic::bind(options).await.unwrap();
         assert!(!relay_connected(&stranger).await, "the relay refused it");
-        let statuses = stranger.home_relay_status().get();
-        assert!(
-            statuses
-                .iter()
-                .any(|status| status.auth_denied_reason().is_some() || status.last_error().is_some()),
-            "{statuses:?}"
-        );
     }
 
     /// A relay that doesn't hold the commander's key is not the commander's relay.

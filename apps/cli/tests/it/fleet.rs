@@ -36,6 +36,11 @@ impl Seen {
     }
 
     fn replied(&mut self, id: &RequestId) {
+        // The in-flight command may have replied before Disconnected. Waiting for that
+        // event, or for another command's reply, already put this reply in the log.
+        if self.replies_to(id) != 0 {
+            return;
+        }
         self.wait(
             "a reply",
             |update| matches!(update, Update::Replied { request, .. } if request == id),
@@ -74,7 +79,7 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
             addr: fleet.satellite(ours).addr,
             launch: None,
             name: "fleet test".into(),
-            handshake_timeout: Duration::from_secs(5),
+            handshake_timeout: WAIT,
             auth: None,
             remote: None,
         },
@@ -114,9 +119,7 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
     );
     fleet.restart(ours).unwrap();
     seen.replied(&in_flight);
-    if seen.replies_to(&while_down) == 0 {
-        seen.replied(&while_down);
-    }
+    seen.replied(&while_down);
     // Live again after the restart.
     let after = app.send(add(folders[4].path()));
     seen.replied(&after);
