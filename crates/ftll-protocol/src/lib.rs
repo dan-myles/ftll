@@ -235,7 +235,8 @@ use serde::{Deserialize, Serialize};
 /// 79: N3, revocable artifact.share links.
 /// 80: N3, the opt-in Slack Socket Mode bridge.
 /// 81: N3, optional named swarm filter on pr.list.
-pub const PROTOCOL_VERSION: u32 = 81;
+/// 82: N3, per-result review and durable follow-up stages for batches and automations.
+pub const PROTOCOL_VERSION: u32 = 82;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -162,13 +162,14 @@ impl State {
                 ..Default::default()
             },
             collect: swarm::Collect::Report,
+            stages: Vec::new(),
             worktree: true,
         };
         if let Err(reason) = launch.planned() {
             self.notice = Some(reason);
             return;
         }
-        if let Some(request) = self.send(Command::Swarm(swarm::Command::Launch(launch))) {
+        if let Some(request) = self.send(Command::Swarm(swarm::Command::Launch(Box::new(launch)))) {
             self.composer.asked.insert(
                 request,
                 Asked::Compare(batch, thread, self.composer.generation, text),

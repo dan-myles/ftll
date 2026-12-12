@@ -87,6 +87,7 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
     type_into(&mut rt, "batch-start-title", "Bump deps");
     type_into(&mut rt, "batch-start-brief", "Bump {key}'s dependencies: {input}");
     type_into(&mut rt, "batch-start-items", "api: minor only, web, cli");
+    press(&mut rt, "batch-collect-Review");
     press(&mut rt, "batch-start-go");
     let Some(Command::Swarm(wire::Command::Launch(launch))) = sent(&recorder).last().cloned() else {
         panic!("a launch");
@@ -99,6 +100,7 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
         "it belongs to the swarm whose page it came from"
     );
     assert_eq!(launch.items.len(), 3);
+    assert_eq!(launch.collect, wire::Collect::Review);
     assert_eq!(launch.items[0].input.as_deref(), Some("minor only"));
     assert_eq!((launch.max_parallel, launch.retry.attempts), (4, 2));
     assert_eq!(

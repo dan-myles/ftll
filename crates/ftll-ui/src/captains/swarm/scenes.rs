@@ -192,6 +192,11 @@ pub fn view_settled(s: &mut State) {
 }
 
 /// The start sheet over the named swarm's page, filled in.
+pub fn review(s: &mut State) {
+    start(s);
+    s.start_collect(Collect::Review);
+}
+
 pub fn start(s: &mut State) {
     crate::captains::scenes::page(s);
     s.start_batch(None);

@@ -87,8 +87,8 @@ Drive, by `captain` id: `create_named` (`captain`, `project`, `name`, optional `
 thread), `delete`, `add_thread` and `release_thread` (`thread`), `wake_named`, `reset_named`, and its Drive: \
 `drive_list`, `drive_read`, `drive_history` (`path`), `drive_write` (`path`, `text`, `expected_revision`). \
 Batches fan one ask out to many agents: `launch` (`title`, `brief` with `{key}` and `{input}`, `items`: keys or \
-{key, input, brief}; optional `models`, `max_parallel` (4), `retry` ({attempts: 2, failed: true}), `collect` \
-(report or none), `placement`, `worktree`). From a thread it belongs to your swarm; outside FTLL give `project` and \
+{key, input, brief}; optional `stages` (ordered follow-up prompts per result), `models`, `max_parallel` (4), `retry` ({attempts: 2, failed: true}), `collect` \
+(report, review each successful result with another agent, or none), `placement`, `worktree`). From a thread it belongs to your swarm; outside FTLL give `project` and \
 optional `captain`. It settles once, with one batch_settled event for the swarm. `status` (optional `batch`) shows \
 each item's state, machine and answer; `cancel` (`batch`) stops it; `report` (`batch`) reads every item's final \
 answer once it settles.",
@@ -123,6 +123,7 @@ fn swarm_schema() -> Value {
             "max_parallel",
             "retry",
             "collect",
+            "stages",
             "placement",
             "worktree",
         ],

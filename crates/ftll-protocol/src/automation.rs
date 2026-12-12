@@ -257,6 +257,9 @@ pub struct BatchAction {
     pub retry: Retry,
     #[serde(default)]
     pub collect: Collect,
+    /// Up to seven subsequent steps, one new agent per successful result at each step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<String>,
 }
 
 fn four() -> u32 {
@@ -275,6 +278,7 @@ impl Default for BatchAction {
             max_parallel: four(),
             retry: Retry::default(),
             collect: Collect::default(),
+            stages: Vec::new(),
         }
     }
 }
@@ -306,6 +310,7 @@ impl BatchAction {
             max_parallel: self.max_parallel,
             retry: self.retry,
             collect: self.collect,
+            stages: self.stages.clone(),
             worktree: false,
         }
     }

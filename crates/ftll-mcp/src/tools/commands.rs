@@ -347,6 +347,10 @@ pub const FIELDS: &[(&str, &str)] = &[
         "items",
         "launch: the items, as keys or {key, input, brief}; one agent each (per model).",
     ),
+    (
+        "stages",
+        "launch: up to seven later prompts. Each gets the preceding result and its thread ID. Failures stop just that item.",
+    ),
     ("models", "launch: run each item once per model here."),
     (
         "max_parallel",
@@ -358,7 +362,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ),
     (
         "collect",
-        "launch: `report` (default) gathers every final answer into one report; `none`.",
+        "launch: `report` (default) gathers final answers. `review` adds one reviewer per result (up to 50 results). `none` skips the report.",
     ),
     (
         "placement",

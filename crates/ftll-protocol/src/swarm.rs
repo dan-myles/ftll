@@ -129,6 +129,8 @@ pub enum Collect {
     /// One report of every item's final answer and artifacts, read with `swarm.report`.
     #[default]
     Report,
+    /// Start one independent reviewer per successful result and include both in the report.
+    Review,
 }
 
 /// What a `swarm.launch` asks for.
@@ -153,6 +155,9 @@ pub struct Launch {
     pub retry: Retry,
     #[serde(default)]
     pub collect: Collect,
+    /// Up to seven subsequent steps, one new agent per successful result at each step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<String>,
     /// Each thread in a new worktree of its own, so agents that edit don't collide.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
@@ -228,6 +233,28 @@ impl Launch {
             }
         }
         let fan = self.models.len().max(1);
+        if self.stages.len() > 7
+            || self
+                .stages
+                .iter()
+                .any(|stage| stage.trim().is_empty() || stage.len() > 4096)
+        {
+            return Err("give up to seven follow-up stages, each 1 to 4096 bytes".into());
+        }
+        if !self.stages.is_empty() {
+            let steps = 1 + self.stages.len() + usize::from(self.collect == Collect::Review);
+            if self.items.len().saturating_mul(fan).saturating_mul(steps) > MAX_ITEMS {
+                return Err(format!(
+                    "all stages and reviewers together may use at most {MAX_ITEMS} agents"
+                ));
+            }
+        }
+        if self.collect == Collect::Review && self.items.len().saturating_mul(fan) > MAX_ITEMS / 2 {
+            return Err(format!(
+                "review allows up to {} results plus their reviewers",
+                MAX_ITEMS / 2
+            ));
+        }
         if self.items.len().saturating_mul(fan) > MAX_ITEMS {
             return Err(format!(
                 "a batch runs at most {MAX_ITEMS} agents ({} items × {fan} models is more)",
@@ -500,11 +527,11 @@ pub enum Command {
     /// Starts a batch. Sent again with the same id and fields it changes nothing; another launch
     /// under the same id is refused.
     #[serde(rename = "swarm.launch")]
-    Launch(Launch),
+    Launch(Box<Launch>),
     /// Cancels it: queued items never start and working ones are stopped. It settles once.
     #[serde(rename = "swarm.cancel")]
     Cancel { batch: BatchId },
-    /// Its collected report, once it settled with `collect: report`.
+    /// Its collected report, once it settled with `collect: report` or `collect: review`.
     #[serde(rename = "swarm.report")]
     Report { batch: BatchId },
 }
@@ -579,6 +606,7 @@ mod tests {
             max_parallel: 4,
             retry: Retry::default(),
             collect: Collect::Report,
+            stages: Vec::new(),
             worktree: false,
         }
     }
@@ -593,6 +621,10 @@ mod tests {
         assert_eq!(planned.len(), 4);
         assert_eq!(planned[3].model.as_deref(), Some("m2"));
         assert!(launch(&["a", "a"]).planned().unwrap_err().contains("two items"));
+        fanned.stages = vec!["check".into(); 8];
+        assert!(fanned.planned().is_err());
+        fanned.stages = vec!["check".into(); 2];
+        assert_eq!(fanned.planned().unwrap().len(), 4);
         let too_many: Vec<String> = (0..=MAX_ITEMS).map(|i| i.to_string()).collect();
         let refs: Vec<&str> = too_many.iter().map(String::as_str).collect();
         assert!(launch(&refs).planned().is_err());

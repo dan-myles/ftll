@@ -573,7 +573,7 @@ pub async fn command(
             commander
                 .with(move |inner| {
                     let now = inner.core.now();
-                    launch(&mut inner.core, spec, &launched_by_user(), now)
+                    launch(&mut inner.core, *spec, &launched_by_user(), now)
                 })
                 .await?;
             Ok(Reply::Accepted)

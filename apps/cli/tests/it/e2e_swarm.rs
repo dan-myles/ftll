@@ -125,11 +125,16 @@ async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
         max_parallel: 4,
         retry: Retry::default(),
         collect: Collect::Report,
+        stages: Vec::new(),
         worktree: false,
     };
     let started = Instant::now();
     assert_eq!(
-        command(&mut client, Command::Swarm(wire::Command::Launch(launch))).await,
+        command(
+            &mut client,
+            Command::Swarm(wire::Command::Launch(Box::new(launch)))
+        )
+        .await,
         Reply::Accepted
     );
     println!("commander {addr}: batch keys-4 of named swarm {swarm}, 4 items on {model}");
@@ -219,7 +224,7 @@ async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
 /// model, a project, and a client following `subscribe_hub`.
 struct Real {
     _root: tempfile::TempDir,
-    _commander: Stopping,
+    commander: ftll_testkit::fleet::Fleet,
     _satellite: Stopping,
     addr: std::net::SocketAddr,
     client: Client,
@@ -235,13 +240,8 @@ async fn real() -> Real {
         None
     };
     let root = tempfile::tempdir().unwrap();
-    let mut commander = std::process::Command::new(FTLL);
-    commander
-        .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
-        .arg(root.path().join("commander"))
-        .env("RUST_LOG", "warn")
-        .env(KEYCHAIN.0, KEYCHAIN.1);
-    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let commander = ftll_testkit::fleet::Fleet::with_commander(FTLL, root.path()).unwrap();
+    let addr = commander.commander().addr;
     let record = root.path().join("opencode-serve.txt");
     let binary = wrapper(root.path(), &record);
     let mut satellite = std::process::Command::new(FTLL);
@@ -270,7 +270,7 @@ async fn real() -> Real {
     let project = project(&mut client, &root.path().join("app")).await;
     Real {
         _root: root,
-        _commander: Stopping(commander),
+        commander,
         _satellite: Stopping(satellite),
         addr,
         client,
@@ -350,7 +350,7 @@ async fn a_real_webhook_launches_a_batch_from_its_body() {
     // Every field bound: the processes stop when their handles drop.
     let Real {
         _root,
-        _commander,
+        commander: _commander,
         _satellite,
         addr,
         mut client,
@@ -491,10 +491,11 @@ async fn a_comparison_runs_the_same_prompt_in_two_separate_worktrees() {
             ..Retry::default()
         },
         collect: Collect::Report,
+        stages: Vec::new(),
         worktree: true,
     };
     assert_eq!(
-        command(client, Command::Swarm(wire::Command::Launch(launch))).await,
+        command(client, Command::Swarm(wire::Command::Launch(Box::new(launch)))).await,
         Reply::Accepted
     );
     let batch = tokio::time::timeout(SETTLES, async {
@@ -525,4 +526,104 @@ async fn a_comparison_runs_the_same_prompt_in_two_separate_worktrees() {
         assert!(workspace.worktree && paths.insert(workspace.path));
     }
     println!("comparison collected both replies in distinct worktrees");
+}
+
+#[tokio::test]
+#[ignore = "needs the e2e gateway and OpenCode"]
+async fn a_real_batch_reviews_one_result_and_reports_both_answers() {
+    let mut fleet = real().await;
+    let follow = RequestId("reviews".into());
+    let client = &mut fleet.client;
+    assert_eq!(
+        client.request_as(follow.clone(), Request::SubscribeHub).await,
+        Ok(Reply::Subscribed)
+    );
+    let captain = CaptainId("check".into());
+    let create = Command::Captain(named::Command::Create {
+        captain: captain.clone(),
+        project: fleet.project.id.clone(),
+        name: "Check".into(),
+        settings: Box::new(Settings {
+            model: Some(fleet.model.clone()),
+            ..Settings::default()
+        }),
+        runs_on: RunsOn::Any,
+    });
+    assert_eq!(command(client, create).await, Reply::Accepted);
+    let launch = wire::Launch {
+        batch: "review-test".into(),
+        project: fleet.project.id.clone(),
+        owner: Owner::Named { captain },
+        title: "Check a sum".into(),
+        brief: "Calculate 15 + 27. Reply with the number alone without using any tools.".into(),
+        items: vec![ItemSpec {
+            key: "sum".into(),
+            input: None,
+            brief: None,
+        }],
+        models: vec![fleet.model.clone()],
+        placement: Placement::Any,
+        max_parallel: 1,
+        retry: Retry::default(),
+        collect: Collect::Review,
+        stages: vec!["Double the previous answer. Reply with the number alone, without tools.".into()],
+        worktree: false,
+    };
+    let id = launch.batch.clone();
+    assert_eq!(
+        command(client, Command::Swarm(wire::Command::Launch(Box::new(launch)))).await,
+        Reply::Accepted
+    );
+    // Wait for the first result and its durable successor, then crash the commander.
+    // The fleet holds its listener so the same satellite can reconnect on that port.
+    let first = tokio::time::timeout(SETTLES, async {
+        loop {
+            let hubs = next_hubs(client, &follow).await;
+            if let Some(batch) = hubs.batches.iter().find(|b| b.id == id && b.items.len() >= 2) {
+                assert_eq!(batch.items[0].state, ItemState::Done);
+                assert!(!batch.settled());
+                break batch.items[0].thread.clone().unwrap();
+            }
+        }
+    })
+    .await
+    .expect("first step finished");
+    fleet.commander.kill_commander().unwrap();
+    fleet.commander.restart_commander().unwrap();
+    *client = fleet.commander.commander().client().await;
+    online(client).await;
+    assert_eq!(
+        client.request_as(follow.clone(), Request::SubscribeHub).await,
+        Ok(Reply::Subscribed)
+    );
+    let batch = tokio::time::timeout(SETTLES, async {
+        loop {
+            let hubs = next_hubs(client, &follow).await;
+            if let Some(batch) = hubs.batches.into_iter().find(|b| b.id == id && b.settled()) {
+                break batch;
+            }
+        }
+    })
+    .await
+    .expect("batch settled");
+    assert_eq!(batch.items.len(), 3);
+    assert_eq!(batch.items[0].thread.as_ref(), Some(&first));
+    assert!(
+        batch
+            .items
+            .iter()
+            .all(|i| i.state == ItemState::Done && i.answer.as_deref().is_some_and(|a| !a.is_empty()))
+    );
+    assert_ne!(batch.items[0].thread, batch.items[1].thread);
+    assert_ne!(batch.items[1].thread, batch.items[2].thread);
+    assert!(batch.items[1].answer.as_ref().unwrap().contains("84"));
+    let Reply::Swarm(wire::Reply::Report { text, .. }) =
+        command(client, Command::Swarm(wire::Command::Report { batch: id })).await
+    else {
+        panic!("a report")
+    };
+    assert!(text.contains("42") && text.contains("## Review #1"));
+    println!(
+        "After a commander restart, the worker, next step and reviewer reached the report in separate threads."
+    );
 }

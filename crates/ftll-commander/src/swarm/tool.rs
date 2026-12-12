@@ -82,9 +82,10 @@ fn spec(act: &Act, arguments: &Value, project: ProjectId, owner: Owner) -> Resul
             .map_err(|error| format!("`retry` is {{attempts, failed, lost_after_s}}: {error}"))?,
         None => Retry::default(),
     };
-    let collect = match arguments.get("collect").and_then(Value::as_str) {
-        Some("none") => Collect::None,
-        _ => Collect::Report,
+    let collect = match arguments.get("collect") {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| "Choose report, review or none for collect.".to_owned())?,
+        None => Collect::Report,
     };
     Ok(wire::Launch {
         batch: batch_id(act),
@@ -105,6 +106,12 @@ fn spec(act: &Act, arguments: &Value, project: ProjectId, owner: Owner) -> Resul
             .map_or(4, |n| n.min(u64::from(u32::MAX)) as u32),
         retry,
         collect,
+        stages: arguments
+            .get("stages")
+            .map(|s| serde_json::from_value(s.clone()))
+            .transpose()
+            .map_err(|_| "Give stages as a list of instructions.".to_owned())?
+            .unwrap_or_default(),
         worktree: arguments
             .get("worktree")
             .and_then(Value::as_bool)
@@ -161,7 +168,7 @@ pub async fn launch(act: &Act, arguments: &Value) -> Done {
         Ok(launch) => launch,
         Err(error) => return ToolResult::error(error).into(),
     };
-    let command = Command::Swarm(wire::Command::Launch(launch.clone()));
+    let command = Command::Swarm(wire::Command::Launch(Box::new(launch.clone())));
     if let Err(result) = agent::allow(act, &command).await {
         return Done::fresh(result);
     }

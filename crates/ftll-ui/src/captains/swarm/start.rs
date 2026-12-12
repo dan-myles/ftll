@@ -31,7 +31,7 @@ pub struct Start {
     pub items: TextEdit,
     pub parallel: u32,
     pub tries: u32,
-    pub report: bool,
+    pub collect: Collect,
     pub error: Option<String>,
     /// The launch on its way, and the batch it makes.
     pub sent: Option<(RequestId, BatchId)>,
@@ -122,7 +122,7 @@ impl State {
             items: TextEdit::default(),
             parallel: 4,
             tries: 2,
-            report: true,
+            collect: Collect::Report,
             error: None,
             sent: None,
         });
@@ -160,9 +160,9 @@ impl State {
         }
     }
 
-    pub fn start_report(&mut self) {
+    pub fn start_collect(&mut self, collect: Collect) {
         if let Some(start) = self.start_mut() {
-            start.report = !start.report;
+            start.collect = collect;
         }
     }
 
@@ -195,11 +195,8 @@ impl State {
                 failed: true,
                 ..Retry::default()
             },
-            collect: if start.report {
-                Collect::Report
-            } else {
-                Collect::None
-            },
+            collect: start.collect,
+            stages: Vec::new(),
             worktree: false,
         };
         // The commander checks it again; this catches what the sheet can say at once.
@@ -213,7 +210,7 @@ impl State {
         }
         start.error = None;
         let id = launch.batch.clone();
-        if let Some(request) = self.send(Command::Swarm(wire::Command::Launch(launch)))
+        if let Some(request) = self.send(Command::Swarm(wire::Command::Launch(Box::new(launch))))
             && let Some(start) = self.hub.batches.start.as_mut()
         {
             start.sent = Some((request, id));
@@ -355,6 +352,10 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                     th,
                     &match items {
                         0 => "Items".to_owned(),
+                        1 if start.collect == Collect::Review => "Items · 1 agent and 1 reviewer".to_owned(),
+                        n if start.collect == Collect::Review => {
+                            format!("Items · {n} agents and up to {n} reviewers")
+                        }
                         1 => "Items · 1 agent".to_owned(),
                         n => format!("Items · {n} agents"),
                     },
@@ -387,26 +388,27 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             .child(col().gap(space::X2).child(label(th, "At once")).child(at_once))
             .child(col().gap(space::X2).child(label(th, "Tries each")).child(tried)),
     );
+    let (selected, help) = match start.collect {
+        Collect::None => (0, "Show progress and final counts only."),
+        Collect::Report => (1, "Collect every agent's final answer in one report."),
+        Collect::Review => (
+            2,
+            "Start one reviewer per successful result and include both answers in the report.",
+        ),
+    };
     form = form.child(
         col()
             .w_full()
-            .gap(space::X1)
-            .child(
-                row()
-                    .key("batch-start-report-row")
-                    .gap(space::X2)
-                    .center_y()
-                    .child(
-                        parts::switch(th, "batch-start-report", start.report)
-                            .label("Collect a report")
-                            .on_press(|s: &mut State| s.start_report()),
-                    )
-                    .child(text::line(th, "Collect a report", text::UI).color(th.ink2)),
-            )
-            .child(label(
+            .gap(space::X2)
+            .child(label(th, "Results"))
+            .child(parts::segmented_with(
                 th,
-                "Every agent's final answer in one place, read from the batch once it settles.",
-            )),
+                "batch-collect",
+                &["Counts", "Report", "Review"],
+                selected,
+                |s: &mut State, i| s.start_collect([Collect::None, Collect::Report, Collect::Review][i]),
+            ))
+            .child(text::para(th, help, text::UI).color(th.ink2)),
     );
     if let Some(error) = &start.error {
         form = form.child(

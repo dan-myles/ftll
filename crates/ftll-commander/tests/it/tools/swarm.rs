@@ -105,10 +105,11 @@ async fn a_batch_over_two_satellites_holds_four_at_work_retries_a_lost_machines_
             lost_after_s: 1,
         },
         collect: Collect::Report,
+        stages: Vec::new(),
         worktree: false,
     };
     let id = launch.batch.clone();
-    let command = Command::Swarm(wire::Command::Launch(launch));
+    let command = Command::Swarm(wire::Command::Launch(Box::new(launch)));
     assert_eq!(app.command(command.clone()).await, Ok(Reply::Accepted));
     // The same launch again changes nothing.
     assert_eq!(app.command(command).await, Ok(Reply::Accepted));

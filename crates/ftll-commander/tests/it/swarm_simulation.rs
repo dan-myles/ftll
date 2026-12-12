@@ -110,7 +110,7 @@ struct World {
 }
 
 impl World {
-    fn new() -> Self {
+    fn new(collect: Collect, staged: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let core = Core::open(dir.path()).unwrap();
         let sats = ["sat-1", "sat-2"]
@@ -188,7 +188,12 @@ impl World {
                 failed: true,
                 ..Retry::default()
             },
-            collect: Collect::Report,
+            collect,
+            stages: if staged {
+                vec!["Check each answer".into(), "Write the summary".into()]
+            } else {
+                Vec::new()
+            },
             worktree: false,
         };
         swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
@@ -510,7 +515,15 @@ struct Seen {
 
 fn run_seed(seed: u64) -> Result<Seen, String> {
     let mut rng = Rng(seed);
-    let mut world = World::new();
+    let staged = seed.is_multiple_of(7);
+    let mut world = World::new(
+        if seed.is_multiple_of(4) {
+            Collect::Review
+        } else {
+            Collect::Report
+        },
+        staged,
+    );
     // Both machines online for the first placements.
     world
         .step(false)
@@ -624,6 +637,33 @@ fn run_seed(seed: u64) -> Result<Seen, String> {
         .find(|b| b.id == world.batch);
     match batch {
         Some(batch) => {
+            let mut cursor = ITEMS;
+            let mut parents = (0..ITEMS).map(|i| (i, &batch.items[i])).collect::<Vec<_>>();
+            let steps = if staged { 2 } else { 0 };
+            for stage in 0..steps + usize::from(batch.collect == Collect::Review) {
+                let mut next = Vec::new();
+                for (index, worker) in parents {
+                    if worker.state != ItemState::Done {
+                        continue;
+                    }
+                    let label = if stage < steps {
+                        format!("Step {} ·", stage + 2)
+                    } else {
+                        "Review".to_owned()
+                    };
+                    let key = format!("{label} #{} · {}", index + 1, batch.items[index].key);
+                    if let Some(child) = batch.items.get(cursor).filter(|child| child.key == key) {
+                        next.push((index, child));
+                    } else {
+                        problems.push(format!("missing or duplicate step for {key}"));
+                    }
+                    cursor += 1;
+                }
+                parents = next;
+            }
+            if cursor != batch.items.len() {
+                problems.push("unexpected follow-up or reviewer".into());
+            }
             if let Some(open) = batch.items.iter().find(|i| !i.state.settled()) {
                 problems.push(format!("{} is still {:?}", open.key, open.state));
             }

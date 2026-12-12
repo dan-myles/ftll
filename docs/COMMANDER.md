@@ -1891,3 +1891,31 @@ the ten newest attention and urgent notices with their choices. Use FTLL to answ
 The bridge never posts the notice body, approval requests, secret requests or transcripts to
 Slack. Answering in either app settles the same Inbox entry. Turning the bridge off stops new
 updates. Slack may still display its last Home view until the app is removed or reconnected.
+
+### Multi-stage batches
+
+Pass an ordered list of follow-up prompts as `stages` in `ftll_swarm` or a launch-swarm
+automation. For example, this call from a swarm runs three steps on each crate, then reviews
+each final result.
+
+```json
+{
+  "action": "launch",
+  "title": "Check dependencies",
+  "brief": "List outdated dependencies in {key}. Do not edit files.",
+  "items": ["ftll-store", "ftll-link"],
+  "stages": [
+    "Check the suggested upgrades against the workspace's Rust version.",
+    "Write an upgrade plan from the compatible versions."
+  ],
+  "collect": "review",
+  "max_parallel": 2
+}
+```
+
+Each step starts a new thread with the previous answer (up to 10 KiB) and thread ID. A step
+can read the earlier thread for more detail. Separate worktrees do not carry uncommitted edits
+forward. The commander saves the result and queues the next step in one transaction. After
+the configured retries, failure ends just that item's chain. Cancel stops the whole batch.
+The batch reports once, after all chains finish. The limit is seven follow-ups, 4 KiB per
+prompt and 100 agents total including model variants and reviewers.
