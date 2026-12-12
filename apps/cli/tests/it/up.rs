@@ -663,3 +663,215 @@ async fn gateway_inbox_approves_a_local_push_and_saves_a_private_answer() {
     println!("Local push ran its hook once. The private answer stayed out of the transcript and Inbox.");
     up.stop();
 }
+
+#[cfg(unix)]
+async fn gateway_thread(data: &Path, folder: &Path) -> (Up, Client, ftll_protocol::Thread) {
+    use super::e2e_board::{add_gateway, gateway};
+    let endpoint = gateway().expect("e2e gateway");
+    let up = Up::start_with(data, |command| {
+        command.env("FTLL_KEYCHAIN", "file");
+    })
+    .unwrap();
+    let commander = data.join("commander");
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&commander))).await;
+    home_online(&mut app).await;
+    let model = add_gateway(up.addr, &commander, &mut app, &endpoint).await;
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: folder.to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("project")
+    };
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Gateway check".into()),
+            model: Some(model.clone()),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("thread")
+    };
+    assert_eq!(thread.model.as_ref(), Some(&model));
+    super::e2e_composer::snapshot(&mut app, &thread.id).await;
+    (up, app, thread)
+}
+
+#[cfg(unix)]
+async fn gateway_turn(
+    app: &mut Client,
+    thread: &ftll_protocol::ThreadId,
+    text: &str,
+) -> ftll_protocol::TokenUsage {
+    app.command(Command::MessageSend {
+        thread: thread.clone(),
+        text: text.into(),
+        attachments: Vec::new(),
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut last = None;
+    loop {
+        let StreamItem::Event(record) = app
+            .next_item_within(deadline.saturating_duration_since(Instant::now()))
+            .await
+        else {
+            continue;
+        };
+        match record.event {
+            Event::ItemUpserted { item } => {
+                if let ftll_protocol::TurnItemBody::Usage { usage } = item.body {
+                    last = Some((item.run, usage));
+                }
+            }
+            Event::RunFinished { run, outcome, .. } => {
+                assert!(matches!(outcome, ftll_protocol::RunOutcome::Completed));
+                let (owner, usage) = last.expect("turn reported tokens");
+                assert_eq!(owner.as_ref(), Some(&run));
+                assert!(usage.input > 0 && usage.output > 0);
+                println!(
+                    "Turn {run}: {} in, {} out, {} cache read, {} cache write",
+                    usage.input, usage.output, usage.cache_read, usage.cache_write
+                );
+                return usage;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn gateway_spending(app: &mut Client) -> ftll_protocol::usage::Spending {
+    use ftll_protocol::{settings, tool};
+    let reply = app
+        .command(Command::Settings(settings::Command::Usage { days: 7 }))
+        .await
+        .unwrap();
+    let Reply::ToolResult { result } = app
+        .command(Command::Tool(tool::Command::Call {
+            // MCP exposes this as ftll_settings. The commander registers the unprefixed name.
+            tool: ftll_mcp::tools::fleet::SETTINGS.into(),
+            arguments: serde_json::json!({"action":"usage","days":7}),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("tool result")
+    };
+    assert!(!result.error, "{}", result.text);
+    assert_eq!(serde_json::from_str::<Reply>(&result.text).unwrap(), reply);
+    let Reply::Settings(settings::Reply::Usage { days: 7, mut models }) = reply else {
+        panic!("usage report")
+    };
+    assert_eq!(models.len(), 1);
+    models.pop().unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "build ftll-desktop first, needs opencode and the e2e gateway"]
+async fn gateway_usage_counts_two_turns_and_reprices_them_in_settings() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    let first = gateway_turn(&mut app, &thread.id, "Reply only with the word hello. No tools.").await;
+    let one = gateway_spending(&mut app).await;
+    assert_eq!(one.model, thread.model);
+    assert_eq!(one.runs, 1);
+    assert_eq!(one.usage, first);
+    let second = gateway_turn(
+        &mut app,
+        &thread.id,
+        "Reply only with the word goodbye. No tools.",
+    )
+    .await;
+    let both = gateway_spending(&mut app).await;
+    assert_eq!(both.model, thread.model);
+    assert_eq!(both.runs, 2);
+    let u = both.usage;
+    assert_eq!(u.input, first.input + second.input);
+    assert_eq!(u.output, first.output + second.output);
+    assert_eq!(u.reasoning, first.reasoning + second.reasoning);
+    assert_eq!(u.cache_read, first.cache_read + second.cache_read);
+    assert_eq!(u.cache_write, first.cache_write + second.cache_write);
+    assert!(!both.custom);
+    // Only the saved custom price has a Reset control. Wait for it before reading the new cost.
+    let script = serde_json::json!([
+        {"t":0.1,"type":"move","key":format!("thread-{}", thread.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.3,"key":"settings-nav-usage","wait_s":60},
+        {"t":0.4,"type":"move","key":"price-edit-0","wait_s":60},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"key":"price-edit-0"},
+        {"t":0.7,"focus_key":"price-0","wait_s":60},
+        {"t":0.8,"type":"type","text":"100","every":0.005},
+        {"t":0.9,"focus_key":"price-1"},
+        {"t":1.0,"type":"type","text":"200","every":0.005},
+        {"t":1.1,"focus_key":"price-2"},
+        {"t":1.2,"type":"type","text":"10","every":0.005},
+        {"t":1.3,"focus_key":"price-3"},
+        {"t":1.4,"type":"type","text":"50","every":0.005},
+        {"t":1.5,"key":"price-save"},
+        {"t":1.7,"key":"price-edit-0","wait_s":60},
+        {"t":1.8,"type":"move","key":"price-reset","wait_s":60},
+        {"t":1.9,"key":"price-cancel"},
+        {"t":2.0,"type":"mark","name":"after"}
+    ]);
+    let (before, after) = super::e2e_composer::run_desktop(data.path(), up.addr, script).await;
+    let edited = gateway_spending(&mut app).await;
+    assert!(edited.custom);
+    assert_eq!(edited.model, thread.model);
+    assert_eq!(edited.usage, u);
+    assert_eq!(edited.runs, 2);
+    let expected = (100 * u.input + 200 * (u.output + u.reasoning) + 10 * u.cache_read + 50 * u.cache_write)
+        as f64
+        / 1e6;
+    assert_eq!(edited.cost, expected);
+    assert_ne!(both.cost, edited.cost);
+    let count = |n: u64| {
+        if n >= 10_000 {
+            format!("{:.1}k", n as f64 / 1e3)
+        } else {
+            n.to_string()
+        }
+    };
+    let detail = format!(
+        "{} in · {} out · {} cache read · {} cache write",
+        count(u.input),
+        count(u.output + u.reasoning),
+        count(u.cache_read),
+        count(u.cache_write)
+    );
+    for (tree, cost) in [(before, both.cost), (after, edited.cost)] {
+        let rows: Vec<_> = tree
+            .iter()
+            .filter(|el| {
+                el["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("/card-By model/")
+            })
+            .filter_map(|el| el["text"].as_str())
+            .collect();
+        assert_eq!(
+            rows.iter()
+                .filter(|&&s| Some(s) == thread.model.as_deref())
+                .count(),
+            1
+        );
+        assert!(rows.contains(&detail.as_str()), "{rows:?}");
+        assert!(rows.contains(&format!("${cost:.2}").as_str()), "{rows:?}");
+    }
+    println!(
+        "Settings and ftll_settings agree on two turns: {detail}, cost ${:.6} to ${expected:.6}",
+        both.cost
+    );
+    up.stop();
+}
