@@ -5,7 +5,7 @@
 //!
 //! Needs `opencode` 2.x on `PATH` and network access, so it's ignored by default:
 //! `scripts/e2e-composer.sh`, or
-//! `cargo test -p ftll-cli --test it e2e_composer:: -- --ignored --nocapture`.
+//! `scripts/e2e-composer.sh --gateway` for the real desktop and gateway.
 
 #![cfg(unix)]
 
@@ -772,16 +772,81 @@ async fn play(
     (reply, asked, outcome)
 }
 
+/// OpenCode can decline a prediction. Give it up to three independent conversations,
+/// but never retry an unsuccessful send, a broken script or a failed Tab insertion.
+async fn check_suggestion(up: &Up, project: &ftll_protocol::Project, model: &str) {
+    std::fs::write(up.2.join("prefs.json"), r#"{"composer":{"suggestions":true}}"#).unwrap();
+    for topic in ["a Rust CSV parser", "a TTL cache", "a Markdown link scanner"] {
+        let mut client = up.connect().await;
+        let thread = new_thread_on(&mut client, project, model).await;
+        let prompt = format!(
+            "I need a design and tests for {topic}. Give just the design in one sentence. \
+             Then ask me if I want the test cases next. No tools."
+        );
+        let script = serde_json::json!([
+            {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+            {"t": 0.2, "type": "move", "key": "transcript-empty", "wait_s": 60},
+            {"t": 0.3, "focus_key": "composer-input", "wait_s": 60},
+            {"t": 0.4, "type": "type", "text": prompt, "every": 0.002},
+            {"t": 0.9, "type": "key", "name": "Enter"},
+            {"t": 1.0, "type": "move", "key": "use-suggestion", "wait_s": 60},
+            {"t": 1.1, "type": "mark", "name": "before"},
+            {"t": 1.2, "type": "key", "name": "Tab"},
+            {"t": 1.5, "type": "mark", "name": "after"}
+        ]);
+        let result = desktop_trees(&up.2, up.1, script).await;
+        let state = snapshot(&mut up.connect().await, &thread.id).await;
+        print_snapshot(topic, &state);
+        assert_eq!(state.runs.len(), 1);
+        assert_eq!(state.runs[0].status, ftll_protocol::RunStatus::Completed);
+        assert!(state.queue.is_empty() && state.undelivered.is_empty());
+        let users: Vec<_> = state
+            .items
+            .iter()
+            .filter_map(|item| match &item.body {
+                TurnItemBody::UserMessage { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(users, [&prompt]);
+        let (before, after) = match result {
+            Err(error) if error.contains(r#"no element with key "use-suggestion" after"#) => {
+                println!("No suggestion for {topic}");
+                continue;
+            }
+            other => other.unwrap(),
+        };
+        let empty = find_key(&before["accessibility"], "composer-input").expect("empty composer");
+        assert_eq!(empty["value"], "");
+        assert!(find_key(&before["accessibility"], "use-suggestion").is_some());
+        let ghost = empty["placeholder"].as_str().expect("ghost text");
+        assert!(!ghost.trim().is_empty() && ghost.chars().count() <= 160);
+        let draft = find_key(&after["accessibility"], "composer-input").expect("draft");
+        assert_eq!(draft["value"], ghost);
+        assert!(find_key(&after["accessibility"], "use-suggestion").is_none());
+        println!("Ghost {ghost:?}. Tab inserted it verbatim. One user send, one run, nothing queued.");
+        return;
+    }
+    panic!("no next prompt shown in three completed gateway turns");
+}
+
+fn find_key<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    if node["key"] == key {
+        return Some(node);
+    }
+    node["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| find_key(child, key))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs opencode 2.x on PATH and the e2e gateway"]
+#[ignore = "build ftll-desktop beside ftll, needs opencode 2.x on PATH and the e2e gateway"]
 async fn the_composer_gaps_on_the_gateway() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let (up, mut client) = start(data.path()).await;
-    let Some(model) = add_gateway(&up) else {
-        println!("no gateway file: the gateway run is owed");
-        return;
-    };
+    let model = add_gateway(&up).expect("the e2e gateway is required");
     let Reply::Project { project } = command(
         &mut client,
         Command::ProjectAdd {
@@ -830,28 +895,9 @@ async fn the_composer_gaps_on_the_gateway() {
     .await;
     let seen = watch(&mut client, 1).await.expect("a run");
     seen.print("image");
-    // N2: generation must leave the actual session history alone.
-    // A snapshot subscribes. Use a separate connection for each read so play
-    // and watch see each request and run end exactly once.
-    let before = snapshot(&mut up.connect().await, &thread.id).await;
-    let run = before.runs.last().unwrap().id.clone();
-    let Reply::Suggestion { text } = command(
-        &mut client,
-        Command::ThreadSuggest {
-            thread: thread.id.clone(),
-            run,
-        },
-    )
-    .await
-    else {
-        panic!("a next prompt or none")
-    };
-    assert!(text.is_none_or(|s| !s.is_empty() && s.chars().count() <= 160));
-    let after = snapshot(&mut up.connect().await, &thread.id).await;
-    assert_eq!(after.runs, before.runs);
-    assert_eq!(after.items, before.items);
-    println!("next prompt checked, no new turn or transcript item");
-    let sent = after
+    // A fresh connection keeps the subscription used by play and watch unique.
+    let sent = snapshot(&mut up.connect().await, &thread.id)
+        .await
         .items
         .into_iter()
         .find(|i| matches!(&i.body, TurnItemBody::UserMessage { attachments, .. } if !attachments.is_empty()))
@@ -963,6 +1009,9 @@ name a file path. Then use the read tool to read that file and reply with exactl
     .await;
     println!("  {limits:?}");
     assert!(matches!(limits, Reply::UsageLimits { .. }));
+
+    println!("--- 5. a real next prompt accepted with Tab");
+    check_suggestion(&up, &project, &model).await;
     drop(up);
 }
 
@@ -1047,12 +1096,22 @@ pub(super) async fn run_desktop(
     addr: std::net::SocketAddr,
     script: serde_json::Value,
 ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let out = data.join("check");
-    std::fs::create_dir(&out).unwrap();
+    let (before, after) = desktop_trees(data, addr, script).await.unwrap();
+    let elements = |tree: serde_json::Value| tree["elements"].as_array().unwrap().clone();
+    (elements(before), elements(after))
+}
+
+async fn desktop_trees(
+    data: &std::path::Path,
+    addr: std::net::SocketAddr,
+    script: serde_json::Value,
+) -> Result<(serde_json::Value, serde_json::Value), String> {
+    let out = tempfile::tempdir_in(data).unwrap();
+    let out = out.path();
     std::fs::write(out.join("script.json"), script.to_string()).unwrap();
     let desktop = std::path::Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
     let mut app = tokio::process::Command::new(desktop);
-    app.current_dir(&out)
+    app.current_dir(out)
         .args([
             "--realtime",
             "--script",
@@ -1070,9 +1129,10 @@ pub(super) async fn run_desktop(
         ])
         .env("FTLL_PORT", addr.port().to_string())
         .env("FTLL_DATA_DIR", data)
+        .env("FTLL_CONFIG_DIR", data)
         .env("FTLL_KEYCHAIN", "file")
         .kill_on_drop(true);
-    let status = tokio::time::timeout(Duration::from_secs(200), app.status())
+    let output = tokio::time::timeout(Duration::from_secs(260), app.output())
         .await
         .expect("desktop finished")
         .unwrap();
@@ -1082,11 +1142,9 @@ pub(super) async fn run_desktop(
             let _ = std::fs::copy(out.join(name), std::path::Path::new(&keep).join(name));
         }
     }
-    assert!(status.success());
-    let elements = |name: &str| {
-        let tree: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap();
-        tree["elements"].as_array().unwrap().clone()
-    };
-    (elements("tree.0.json"), elements("tree.json"))
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let tree = |name: &str| serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap();
+    Ok((tree("tree.0.json"), tree("tree.json")))
 }
