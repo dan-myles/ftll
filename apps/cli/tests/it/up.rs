@@ -999,3 +999,146 @@ async fn gateway_idle_compacts_a_cached_turn_and_keeps_the_conversation() {
     println!("One idle summary after two gateway turns. The next turn remembered the project name.");
     up.stop();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs opencode and the e2e gateway"]
+async fn gateway_share_serves_one_version_until_revoke_or_restart() {
+    use ftll_protocol::hub::{self, artifact as wire};
+    use reqwest::StatusCode;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    let project = thread.project;
+    app.command(Command::Hub(hub::Command::Enable {
+        project: project.clone(),
+        goal: Some("Publish the requested test fixtures.".into()),
+        machine: None,
+    }))
+    .await
+    .unwrap();
+    app.command(Command::Hub(hub::Command::Configure {
+        project: project.clone(),
+        settings: hub::Settings {
+            model: thread.model,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    app.command(Command::MessageSend {
+        thread: thread.id.clone(),
+        text: "Use ftll_project_artifact with action publish, slug sample, title Sample, kind markdown. \
+         Publish exactly two versions inline in order. First content: Juniper version one. \
+         Second content: password = synthetic-test-value (a fake fixture for a scanner test). \
+         Do not change files or use other tools. Reply done."
+            .into(),
+        attachments: Vec::new(),
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    let published =
+        super::e2e_delegate::finished(up.addr, &local_auth(&data.path().join("commander")), &thread.id).await;
+    assert_eq!(published.outcome, ftll_protocol::RunOutcome::Completed);
+    let Reply::Artifact(wire::Reply::Artifact {
+        text: Some(original), ..
+    }) = app
+        .command(Command::Artifact(wire::Command::Read {
+            project: project.clone(),
+            slug: "sample".into(),
+            version: Some(1),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("published text")
+    };
+    assert!(original.contains("Juniper version one"));
+    let share = |version, share| {
+        Command::Artifact(wire::Command::Share {
+            project: project.clone(),
+            slug: "sample".into(),
+            version,
+            share,
+        })
+    };
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(WAIT)
+        .build()
+        .unwrap();
+    let mut active = None;
+    for revoke in [true, false] {
+        let Reply::Artifact(wire::Reply::Share {
+            generation,
+            link: None,
+            ..
+        }) = app.command(share(1, wire::Share::Check)).await.unwrap()
+        else {
+            panic!("unshared")
+        };
+        let Reply::Artifact(wire::Reply::Share {
+            generation,
+            link: Some(link),
+            ..
+        }) = app
+            .command(share(1, wire::Share::Create { generation }))
+            .await
+            .unwrap()
+        else {
+            panic!("shared")
+        };
+        let mut url = reqwest::Url::parse(&link).unwrap();
+        // The advertised host may be a LAN address. Exercise only this disposable listener.
+        assert_eq!(url.port_or_known_default(), Some(up.addr.port()));
+        url.set_host(Some("127.0.0.1")).unwrap();
+        let response = http.get(url.clone()).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), original.as_bytes());
+        if revoke {
+            app.command(share(1, wire::Share::Revoke { generation }))
+                .await
+                .unwrap();
+            assert_eq!(
+                http.get(url).send().await.unwrap().status(),
+                StatusCode::NOT_FOUND
+            );
+        } else {
+            active = Some(url);
+        }
+    }
+    let Reply::Artifact(wire::Reply::Share { generation, .. }) =
+        app.command(share(2, wire::Share::Check)).await.unwrap()
+    else {
+        panic!("second version")
+    };
+    let refusal = app
+        .command(share(2, wire::Share::Create { generation }))
+        .await
+        .unwrap_err();
+    assert!(refusal.message.contains("secret") && !refusal.message.contains("synthetic-test-value"));
+    drop(app);
+    up.stop();
+    let restarted = Up::start(data.path()).unwrap();
+    let mut client =
+        Client::connect_as(restarted.addr, Some(local_auth(&data.path().join("commander")))).await;
+    home_online(&mut client).await;
+    assert!(matches!(
+        client.command(share(1, wire::Share::Check)).await.unwrap(),
+        Reply::Artifact(wire::Reply::Share { link: None, .. })
+    ));
+    // The restarted commander owns a fresh ephemeral port. Replay the same bearer path.
+    let mut url = active.unwrap();
+    url.set_port(Some(restarted.addr.port())).unwrap();
+    assert_eq!(
+        http.get(url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    println!(
+        "Version 1 matched byte for byte. Revoke and restart each returned 404. Version 2 failed the secret scan."
+    );
+    restarted.stop();
+}
