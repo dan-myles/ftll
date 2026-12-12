@@ -161,6 +161,7 @@ pub const SCENES: &[Scene] = &[
     ("search-hits", crate::search::scenes::sidebar),
     ("search-palette", crate::search::scenes::palette),
     ("thread-details", crate::details::scenes::details),
+    ("project-setup", crate::details::scenes::setup),
     ("fork-link", crate::details::scenes::fork_link),
     ("image-zoom", crate::details::scenes::image_zoom),
     // Agents' visuals (V1)

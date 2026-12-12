@@ -56,6 +56,34 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn setup_drafts_a_request_for_this_project_and_only_send_starts_it() {
+    let (mut rt, sent) = runtime(crate::details::scenes::setup);
+    rt.state.composer.set_draft("Not finished");
+    frame(&mut rt);
+    press(&mut rt, "draft-bootstrap");
+    assert_eq!(rt.state.composer.draft.text, "Not finished");
+    rt.state.composer.set_draft("");
+    frame(&mut rt);
+    press(&mut rt, "draft-bootstrap");
+    assert!(rt.state.composer.draft.text.contains("bootstrap_project"));
+    assert!(
+        !sent
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::MessageSend { .. }))
+    );
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(" One task only.".into()),
+        mods: Default::default(),
+    });
+    frame(&mut rt);
+    press(&mut rt, "send");
+    assert!(sent.take().iter().any(|c| matches!(c,
+        Command::MessageSend { thread, text, .. } if thread.as_str() == "t-stream" && text.contains("setup-t-stream") && text.contains("One task only.")
+    )));
+}
+
+#[test]
 fn details_starts_a_fresh_session_once() {
     let (mut rt, sent) = runtime(crate::details::scenes::fork_link);
     // Details' New session is the composer's `/clear`: one request however often it's pressed

@@ -133,6 +133,15 @@ pub fn details(s: &mut State) {
     s.sidebar.closed = true;
 }
 
+/// The thread's setup action drafts a request the user can edit.
+pub fn setup(s: &mut State) {
+    fork_link(s);
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
+    s.git.open = true;
+    s.git.tab = crate::git::Tab::Details;
+    s.sidebar.closed = true;
+}
+
 /// A fork: its first line links back to the thread and response it came from.
 pub fn fork_link(s: &mut State) {
     let mut script = Script::default();

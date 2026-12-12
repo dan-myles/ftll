@@ -29,6 +29,32 @@ pub struct Details {
 }
 
 impl State {
+    // Project bootstrap (N1). The agent's link identifies its project. The user can
+    // change the goal or cancel before the first request, which can start paid work.
+    fn can_bootstrap(&self) -> bool {
+        self.store.fleet.is_some()
+            && self
+                .current_thread()
+                .is_some_and(|t| self.hub_of(&t.project).is_none_or(|h| h.settings.goal.is_none()))
+    }
+
+    fn draft_bootstrap(&mut self, tx: &mut rune::Tx) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if !self.can_bootstrap() {
+            return;
+        }
+        if self.has_unsent_draft() {
+            self.notice = Some("Send or put aside your draft before setting up the swarm.".into());
+            return;
+        }
+        self.composer.set_draft(format!(
+            "Set up this project's swarm. Use our conversation to write a goal and a short list of unfinished Board tasks. If the goal is unclear, ask me first. Call ftll_project_hub with action bootstrap_project, goal, tasks and dedupe \"setup-{thread}\". Leave out project so the tool uses this thread's project."
+        ));
+        tx.focus("composer-input", false);
+    }
+
     /// A fresh agent session in the open thread, as the composer's `/clear` starts: the turns so
     /// far stay.
     pub fn new_session(&mut self) {
@@ -337,6 +363,15 @@ pub fn body(s: &State, th: &Theme) -> El {
         false,
         related,
     ));
+
+    if s.can_bootstrap() {
+        sections.push(
+            col().key("details-bootstrap").w_full().px(space::X4).py(space::X3).gap(space::X2)
+                .child(crate::theme::button(th, "draft-bootstrap", "Set up project swarm…", parts::Tone::Secondary)
+                    .on_press_tx(State::draft_bootstrap))
+                .child(text::para(th, "Review the request in the composer. Sending it lets the agent start work on the project.", text::UI).color(th.ink3))
+        );
+    }
 
     // A fresh session, which the composer's `/clear` also starts.
     let running = view.runs.iter().any(|r| r.status == RunStatus::Running);
