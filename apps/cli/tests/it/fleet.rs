@@ -101,9 +101,11 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
     // Killed with a command on its way: it may or may not have run it.
     let in_flight = app.send(add(folders[2].path()));
     fleet.kill(ours).unwrap();
-    // Asked for while the satellite is down.
+    // Asked for once the app knows the satellite is down.
+    seen.wait("the app to see its link go", |update| {
+        matches!(update, Update::Disconnected { .. })
+    });
     let while_down = app.send(add(folders[3].path()));
-    std::thread::sleep(Duration::from_millis(300));
     // The fleet holds its port while it is down: no other process can take it before the restart.
     let taken = std::net::TcpListener::bind(fleet.satellite(ours).addr);
     assert!(
@@ -142,6 +144,24 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
         })
         .unwrap();
     let mut fresh = fleet.satellite(ours).client().await;
+    // The log's head now, from a snapshot on a link of its own: what both readers below read up
+    // to. Waiting for that event, not for a quiet spell, holds under any load.
+    let head = {
+        let mut probe = fleet.satellite(ours).client().await;
+        probe
+            .request(Request::SubscribeShell { after: None })
+            .await
+            .unwrap();
+        loop {
+            if let (_, StreamItem::Shell(snapshot)) = probe.next_stream_within(WAIT).await {
+                break snapshot.seq;
+            }
+        }
+    };
+    let reached = |update: &Update| matches!(update, Update::Stream { topic: Topic::Shell, item: StreamItem::Event(record) } if record.seq >= head);
+    if !seen.log.iter().any(&reached) {
+        seen.wait("the app to hear the log's last event", reached);
+    }
     let Ok(Reply::Projects { projects }) = fresh.command(Command::ProjectList).await else {
         panic!("projects are listed")
     };
@@ -167,11 +187,13 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
         .await
         .unwrap();
     let mut logged = Vec::new();
-    loop {
-        match tokio::time::timeout(Duration::from_millis(500), fresh.next_stream_within(WAIT)).await {
-            Ok((_, StreamItem::Event(record))) if record.event.in_shell() => logged.push(record.seq),
-            Ok(_) => {}
-            Err(_) => break,
+    let mut at = snapshot_seq;
+    while at < head {
+        if let (_, StreamItem::Event(record)) = fresh.next_stream_within(WAIT).await {
+            at = record.seq;
+            if record.event.in_shell() {
+                logged.push(record.seq);
+            }
         }
     }
     let received: Vec<Seq> = seen
