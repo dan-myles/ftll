@@ -424,6 +424,7 @@ fn report() {
         keys.push(started.elapsed());
     }
     emit_spread("palette.key", 50_000, &mut keys);
+    waiting_keys();
     // The palette over a 5,000-turn thread, after a thread changed: its items are built again.
     let mut rt = opened(50_000, 5_000);
     let change = Update::Stream {
@@ -465,6 +466,43 @@ fn report() {
         emit_spread(metric, 50_000, &mut hover(&mut rt));
         emit_spread(&format!("{metric}.event"), 50_000, &mut events(&mut rt));
     }
+}
+
+/// Arrow down through the empty query's waiting section, past the first screenful.
+fn waiting_keys() -> Duration {
+    let mut state = State::default();
+    connected(&mut state);
+    state.apply(shell(1_000));
+    for thread in &mut state.store.shell.threads {
+        thread.status = ThreadStatus::NeedsApproval;
+    }
+    let mut rt = runtime(state);
+    rt.frame(FRAME);
+    rt.update(|s, tx| s.open_palette(tx));
+    rt.frame(FRAME);
+    let mut keys = Vec::with_capacity(180);
+    for _ in 0..180 {
+        let started = Instant::now();
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Down,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(FRAME);
+        keys.push(started.elapsed());
+    }
+    assert_eq!(rt.state.palette.cursor, keys.len());
+    emit_spread("palette.waiting_key", 1_000, &mut keys).1
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn moving_through_a_thousand_waiting_threads_costs_under_one_frame() {
+    let _alone = budget_alone();
+    let best = (0..3).map(|_| waiting_keys()).min().unwrap();
+    assert!(best < Duration::from_micros(8_333), "best p99 {best:?}");
 }
 
 /// A tool call starting and finishing in a 5,000-turn thread costs its turn, not the thread

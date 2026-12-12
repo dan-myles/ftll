@@ -130,6 +130,8 @@ pub struct Palette {
     hits: Vec<(u32, u32)>,
     /// The rows drawn, in order: their heading and item.
     pub shown: Vec<(Section, u32)>,
+    /// Changes when the result rows or their section headings can change, not on cursor moves.
+    rows_version: u64,
     /// Recent picks' keys, newest first.
     pub recents: Vec<String>,
     /// The corresponding rows in the current index. A saved pick can be absent or unavailable.
@@ -427,6 +429,7 @@ impl State {
         }
         self.palette.items.extend(hits);
         self.palette.messages = Some(revision);
+        self.palette.rows_version = self.palette.rows_version.wrapping_add(1);
         self.palette.cursor = self
             .palette
             .cursor

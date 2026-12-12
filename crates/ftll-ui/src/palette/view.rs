@@ -2,13 +2,13 @@
 //! under the query, the block caret), its rows under section labels, each with its pixel mark
 //! and, for an action, the keys it has now.
 
-use rune::{El, Tx};
+use rune::{El, GrowthSpec, Tx, col};
 
 use super::{Pick, Section};
 use crate::app::State;
-use crate::theme::Theme;
 use crate::theme::glass::{self, BlurSlot};
 use crate::theme::parts::{self, Keys};
+use crate::theme::{Theme, size};
 
 /// The glass's key, as the blur slot knows it.
 pub const PALETTE_GLASS: &str = "palette";
@@ -22,6 +22,7 @@ impl State {
 }
 
 fn row(s: &State, th: &Theme, at: usize, i: u32) -> El {
+    let version = s.palette.rows_version;
     let item = &s.palette.items[i as usize];
     let keys = match item.pick {
         Pick::Action(index) => s
@@ -58,7 +59,61 @@ fn row(s: &State, th: &Theme, at: usize, i: u32) -> El {
         &matched,
     )
     .key(key)
-    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.palette_run(Some(at), tx))
+    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        // A late press must not run a different result at the old position.
+        if s.palette.rows_version == version {
+            s.palette_run(Some(at), tx);
+        }
+    })
+}
+
+/// Keep each heading with its first result so row indices match the keyboard cursor.
+fn heading(s: &State, at: usize) -> Option<Section> {
+    let (section, _) = *s.palette.shown.get(at)?;
+    (at == 0 || s.palette.shown[at - 1].0 != section).then_some(section)
+}
+
+fn row_key(s: &State, at: usize) -> String {
+    let Some(&(_, i)) = s.palette.shown.get(at) else {
+        return String::new();
+    };
+    format!("palette-row-{}", s.palette.items[i as usize].pick.key())
+}
+
+/// An empty query includes every thread waiting on the user. Build only the visible options
+/// and a margin, even when that list holds thousands.
+fn results(s: &State, th: &Theme) -> El {
+    let p = &s.palette;
+    if p.shown.is_empty() {
+        return parts::palette_empty(th);
+    }
+    let theme = *th;
+    col()
+        .key("palette-rows")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            p.shown.len(),
+            size::ITEM,
+            |s: &State, at| row_key(s, at).into(),
+            move |s: &State, at| {
+                let Some(&(_, i)) = s.palette.shown.get(at) else {
+                    return col();
+                };
+                col()
+                    .w_full()
+                    .children(heading(s, at).map(|section| parts::list_group(&theme, section.title())))
+                    .child(row(s, &theme, at, i))
+            },
+        )
+        .virtual_rows_version(p.rows_version)
+        .virtual_row_heights(|s: &State, at| {
+            size::ITEM + if heading(s, at).is_some() { size::ROW } else { 0.0 }
+        })
+        .virtual_row_heights_version(p.rows_version)
+        .virtual_overscan(0.5, 0.25)
+        .reveal_selected(true)
+        .virtual_selected_row(Some(&row_key(s, p.cursor)))
 }
 
 /// The palette's layer: always mounted, so its glass leaves whole; the panel while open.
@@ -68,19 +123,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let th_glass = glass::admitted(th, p.admission);
     let panel = p.open.then(|| {
         let th = &th_glass;
-        let mut items = Vec::with_capacity(p.shown.len() + 6);
-        let mut heading: Option<Section> = None;
-        for (at, &(section, i)) in p.shown.iter().enumerate() {
-            if heading != Some(section) {
-                heading = Some(section);
-                items.push(parts::list_group(th, section.title()));
-            }
-            items.push(row(s, th, at, i));
-        }
         let count = p.shown.len();
-        if count == 0 {
-            items.push(parts::palette_empty(th));
-        }
         let input = parts::palette_field(th, &p.query)
             .on_edit(|s: &mut State| &mut s.palette.query)
             .on_input_key(super::on_input_key);
@@ -89,7 +132,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         } else {
             &[(Keys::Return, "Open"), (Keys::Text("↑ ↓"), "Choose")]
         };
-        parts::palette_with(th, input, items, count, window, hints)
+        parts::palette_with(th, input, vec![results(s, th)], count, window, hints)
             .on_mount(|s: &mut State, _: &mut Tx| s.admit_palette())
     });
     if panel.is_none() && !leaving {

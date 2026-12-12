@@ -194,3 +194,37 @@ fn a_pick_is_its_key_and_no_other() {
     }
     assert!(!Pick::Thread("t".into()).is("thread"));
 }
+
+#[test]
+fn the_palette_can_reach_every_waiting_thread_without_building_them_all() {
+    // One thread in four needs approval, and the empty query offers every one.
+    let state = crate::sidebar::tests::big_shell(4_000);
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    command_k(&mut rt);
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("palette-thread-"))
+        })
+        .count();
+    assert!(rt.find("palette-thread-t2").is_some());
+    assert!(mounted < 100, "{mounted} thread rows mounted");
+    rt.update(|s, _| s.palette_move(998));
+    key(&mut rt, Key::Down, Mods::default());
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("palette-thread-t3998").is_some());
+    rt.click("palette-thread-t3998");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.selected, Some("t3998".into()));
+}
