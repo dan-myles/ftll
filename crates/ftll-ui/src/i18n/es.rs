@@ -941,8 +941,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No habits proposed yet." => "Aún no hay hábitos propuestos.",
         "No input" => "Sin entrada",
         "No issue open" => "Ninguna incidencia abierta",
-        "No machine has linked yet" => "Aún no se ha vinculado ningún equipo",
-        "No machines yet" => "Aún no hay equipos",
+        "No machines to run threads" => "No hay equipos para ejecutar hilos",
+        "No other machines yet" => "Aún no hay otros equipos",
         "No matches on this page." => "No hay coincidencias en esta página.",
         "No matches" => "Sin coincidencias",
         "No matching recent pull requests" => "No hay solicitudes recientes que coincidan",
@@ -1025,7 +1025,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Note" => "Nota",
         "Notes" => "Notas",
         "Nothing brought over" => "No se importó nada",
-        "Nothing here yet" => "Aún no hay nada aquí",
+        "What would you like the agent to do?" => "¿Qué quieres que haga el agente?",
         "Nothing here" => "No hay nada aquí",
         "Nothing in context yet" => "Aún sin contexto",
         "Nothing is archived." => "No hay hilos archivados.",
@@ -1467,9 +1467,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Select lines on one side of the diff." => "Selecciona líneas de un solo lado de la comparación.",
         "Select none" => "Quitar selección",
         "Selected" => "Seleccionado",
-        "Send a message to start. The agent works in this project's folder on this machine." => {
-            "Envía un mensaje para empezar. El agente trabaja en la carpeta del proyecto en este equipo."
-        }
+        "Start your first thread" => "Inicia tu primer hilo",
         "Send and go to the next thread" => "Enviar e ir al hilo siguiente",
         "Send and start a new thread" => "Enviar e iniciar un hilo",
         "Send now" => "Enviar ahora",
@@ -1866,9 +1864,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "This link has an invalid project name." => "El nombre del proyecto del enlace no es válido.",
         "This link repeats a prompt or project." => "El enlace repite un mensaje o proyecto.",
         "This link works only on the commander." => "Este enlace solo funciona en el coordinador.",
-        "This machine joins its own commander when FTLL starts. Pair another machine to run threads there too." => {
-            "Este equipo se une a su coordinador al iniciar FTLL. Vincula otro equipo para ejecutar hilos allí también."
-        }
         "This machine" => "Este equipo",
         "This message started no turn whose files can go back" => {
             "Este mensaje no inició un turno con archivos que se puedan restaurar"
@@ -2029,7 +2024,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Waiting for a machine to join" => "Esperando a que se conecte un equipo",
         "Waiting for the agent to finish its own work." => "El agente aún está trabajando.",
-        "Waiting for the commander to list its machines." => "Esperando la lista de equipos del coordinador.",
+        "Loading machines…" => "Cargando equipos…",
         "Waiting for the commander" => "Esperando al coordinador",
         "Waiting for the project's machine." => "Esperando al equipo del proyecto.",
         "Waiting for you to finish in the browser" => "Esperando a que termines en el navegador",

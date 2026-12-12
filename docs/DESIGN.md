@@ -241,7 +241,8 @@ Before the first project list arrives, show the server icon and the commander’
 After five seconds show the connection method and public address. Offer Try again and,
 where pairing is available, Connect to another commander. Automatic reconnects keep the same deadline.
 Only a confirmed empty list offers the folder picker. Keep a cached thread readable if
-the link drops later.
+the link drops later. If the first project has no threads yet, name the project that
+⌘N will use and offer New thread. Leave the activity counts for the first turn.
 
 Lead with the number of decisions waiting, the number of agents working or “All quiet”.
 Set New thread beside the headline where it fits. Keep failures separate from decisions.
@@ -272,6 +273,11 @@ lines in the same order as a turn's file changes.
 
 ### Machines and Settings
 
+Show “Loading machines…” until the commander sends its list. When only the home
+machine has registered, show its card before “No other machines yet”. If no machine
+has registered, explain that the commander alone cannot run threads. Give administrators
+Pair a machine first. Other users can connect to another commander when the app allows it.
+
 Each machine gets one column in a grid of up to three. A short last row keeps the same
 widths as the first. Show route, backend, configuration and approval above the actions.
 Each load sample covers part of the last hour. Height shows peak runs relative to the
@@ -301,6 +307,9 @@ destructive confirmation, spell out the verb and keep Escape bound to Cancel.
 Menus and pickers use the smaller card radius.
 
 ## 19. Turns and the composer
+
+An empty thread names the project and its assigned machine when known. Ask for the
+first task and leave the composer as the place to start.
 
 A new exchange starts 40 pt below the previous turn. Right-align the user's words on
 a tinted surface with one tight corner. Keep the words selectable and wrap long lines.

@@ -51,12 +51,18 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let max_width = 3.0 * TILE + 2.0 * space::X4;
     let width =
         (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * space::X8).clamp(0.0, max_width);
+    // A standalone commander need not have its own registered machine.
+    let home = fleet(s).and_then(|f| match f.machines.as_slice() {
+        [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
+        _ => None,
+    });
     let body = col()
         .key("machines-body")
         .w_full()
         .max_w(max_width)
         .gap(space::X8)
-        .child(head(s, th))
+        .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
+        .child(head(s, th, home.is_some()))
         .children(s.machines.error.as_ref().map(|error| {
             row()
                 .key("machines-error")
@@ -72,7 +78,11 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 )
         }))
         .children(waiting(s, th))
-        .children(machines(s, th, width))
+        .children(if home.is_none() {
+            machines(s, th, width)
+        } else {
+            None
+        })
         .children(apps(s, th));
     col()
         .key("machines")
@@ -94,13 +104,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         )
 }
 
-fn head(s: &State, th: &Theme) -> El {
+fn head(s: &State, th: &Theme, home_only: bool) -> El {
     let (fact, line) = match fleet(s) {
-        None => (
-            th.tr("Machines").to_owned(),
-            th.tr("Waiting for the commander to list its machines.")
-                .to_owned(),
-        ),
+        None => (th.tr("Loading machines…").to_owned(), String::new()),
         Some(f) => {
             let online = f
                 .machines
@@ -108,7 +114,8 @@ fn head(s: &State, th: &Theme) -> El {
                 .filter(|m| m.machine.status == MachineStatus::Online)
                 .count();
             let fact = match f.machines.len() {
-                0 => th.tr("No machines yet").to_owned(),
+                0 => th.tr("No machines to run threads").to_owned(),
+                1 if home_only => th.tr("No other machines yet").to_owned(),
                 1 if online == 1 => "1 machine, online".to_owned(),
                 n if online == n => {
                     localized!(th, "{n} machines, all online", "{n} equipos, todos conectados")
@@ -125,6 +132,23 @@ fn head(s: &State, th: &Theme) -> El {
                 .filter(|d| d.status == DeviceStatus::Pending)
                 .count();
             let line = match waiting {
+                0 if f.machines.is_empty() => {
+                    let name = &f.commander;
+                    if f.admin {
+                        localized!(
+                            th,
+                            "{name} manages your projects but can’t run threads on its own. Pair a machine to get started.",
+                            "{name} gestiona tus proyectos, pero no puede ejecutar hilos por sí solo. Vincula un equipo para empezar."
+                        )
+                    } else {
+                        localized!(
+                            th,
+                            "{name} can’t run threads on its own. Ask its owner to pair a machine.",
+                            "{name} no puede ejecutar hilos por sí solo. Pide a su propietario que vincule un equipo."
+                        )
+                    }
+                }
+                0 if home_only && !f.admin => String::new(),
                 0 => th
                     .tr("Pair a machine to run threads on it. Its agents, files and git stay on it.")
                     .to_owned(),
@@ -141,28 +165,54 @@ fn head(s: &State, th: &Theme) -> El {
         }
     };
     let admin = fleet(s).is_some_and(|f| f.admin);
-    let mut actions = row().key("machines-actions").gap(space::X2).center_y().child(
+    let empty = fleet(s).is_some_and(|f| f.machines.is_empty());
+    let connect = || {
         theme::button(
             th,
             "connect-commander",
             th.tr("Connect to a commander…"),
-            Tone::Quiet,
+            if empty && !admin {
+                Tone::Primary
+            } else {
+                Tone::Quiet
+            },
         )
-        .on_press(State::open_connect),
-    );
+        .on_press(State::open_connect)
+    };
+    let pair = || {
+        theme::button(th, "pair-machine", th.tr("Pair a machine"), Tone::Primary)
+            .on_press(State::pair_machine)
+    };
+    let ssh =
+        || theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary).on_press(State::open_ssh);
+    let actions = row()
+        .key("machines-actions")
+        .gap(space::X2)
+        .center_y()
+        .flex_wrap();
+    let title = text::display(th, fact).key("machines-fact").color(th.ink);
+    let detail = (!line.is_empty()).then(|| text::para(th, line, text::READ).color(th.ink2));
+    if empty || home_only {
+        return col()
+            .key("machines-head")
+            .w_full()
+            .max_w(size::MEASURE)
+            .gap(space::X3)
+            .child(title)
+            .children(detail)
+            .child(
+                actions
+                    .children(admin.then(pair))
+                    .children(admin.then(ssh))
+                    .children((!s.machines.fixed_commander).then(connect)),
+            );
+    }
+    let mut actions = actions.children((!s.machines.fixed_commander).then(connect));
     if admin {
         actions = actions
-            // Self-update (U6)
             .children(super::update::all(s, th))
-            // SSH bootstrap (P2)
-            .child(
-                theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary)
-                    .on_press(State::open_ssh),
-            )
-            .child(
-                theme::button(th, "pair-machine", th.tr("Pair a machine"), Tone::Primary)
-                    .on_press(State::pair_machine),
-            );
+            .child(ssh())
+            .child(pair());
     }
     row()
         .key("machines-head")
@@ -176,8 +226,8 @@ fn head(s: &State, th: &Theme) -> El {
                 .shrink()
                 .min_w(TILE)
                 .gap(space::X2)
-                .child(text::display(th, fact).key("machines-fact").color(th.ink))
-                .child(text::para(th, line, text::READ).color(th.ink2)),
+                .child(title)
+                .children(detail),
         )
         .child(actions)
 }
@@ -257,12 +307,7 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
 fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
     let f = fleet(s)?;
     if f.machines.is_empty() {
-        return Some(parts::empty_line(
-            th,
-            th.tr("No machine has linked yet"),
-            th.tr("This machine joins its own commander when FTLL starts. Pair another machine to run threads there too."),
-            el(),
-        ));
+        return None;
     }
     // Size columns from the available width once. A partial row keeps the same tracks.
     let gap = space::X4;

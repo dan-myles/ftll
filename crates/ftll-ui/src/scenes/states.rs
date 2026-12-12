@@ -15,6 +15,63 @@ pub fn unavailable(s: &mut State) {
     s.first_contact = crate::home::FirstContact::Unreachable;
 }
 
+pub fn no_threads(s: &mut State) {
+    connected(s);
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(1),
+            projects: vec![project("p-ftll", "ftll")],
+            threads: Vec::new(),
+            default_runtime_mode: Default::default(),
+            agents: Vec::new(),
+        }),
+    });
+}
+
+pub fn fresh(s: &mut State) {
+    Script::default().apply(s, "New thread");
+    let id = s.selected.as_ref().unwrap();
+    s.store.threads.get_mut(id).unwrap().thread.machine = Some("studio".into());
+    status(s, ThreadStatus::Idle);
+}
+
+pub fn machines_loading(s: &mut State) {
+    empty(s);
+    s.open_machines();
+}
+
+pub fn no_machines(s: &mut State) {
+    machines_loading(s);
+    home_machine(s);
+}
+
+pub(crate) fn home_machine(s: &mut State) {
+    let mut fleet = crate::machines::scenes::fleet();
+    fleet.machines.truncate(1);
+    fleet.devices.clear();
+    let home = &mut fleet.machines[0];
+    home.machine.load = Some(ftll_protocol::machine::Load { running_runs: 0 });
+    home.history.clear();
+    crate::machines::scenes::with_fleet(s, fleet);
+}
+
+pub fn commander_only(s: &mut State) {
+    machines_loading(s);
+    empty_fleet(s);
+}
+
+pub(crate) fn empty_fleet(s: &mut State) {
+    crate::machines::scenes::with_fleet(
+        s,
+        ftll_protocol::machine::Fleet {
+            commander: "studio".into(),
+            admin: true,
+            ..Default::default()
+        },
+    );
+}
+
 fn status(s: &mut State, status: ThreadStatus) {
     let id = s.selected.as_ref().unwrap();
     let now = s.sidebar.now();

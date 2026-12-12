@@ -179,6 +179,15 @@ fn build(s: &State, th: &Theme) -> El {
         contact(s, th)
     } else if shell.projects.is_empty() {
         start(th)
+    } else if shell.threads.is_empty()
+        && s.orchestrators.is_empty()
+        && crate::queue::total(s).unwrap_or_default() == 0
+    {
+        // Match the destination of ⌘N, including a pinned project.
+        match crate::sidebar::Layout::new(shell, &s.sidebar).projects.first() {
+            Some(project) => first_thread(th, &project.name),
+            None => start(th),
+        }
     } else {
         overview(s, th)
     };
@@ -243,6 +252,41 @@ fn start(th: &Theme) -> El {
 
 fn plural(th: &Theme, n: usize, one: &'static str, many: &'static str) -> String {
     format!("{n} {}", th.tr(if n == 1 { one } else { many }))
+}
+
+fn new_thread(th: &Theme) -> El {
+    theme::button_keys(
+        th,
+        "home-new-thread",
+        th.tr("New thread"),
+        Tone::Primary,
+        Keys::Text("⌘N"),
+    )
+    .on_press(|s: &mut State| s.new_thread_here())
+}
+
+fn first_thread(th: &Theme, project: &str) -> El {
+    col()
+        .key("first-thread")
+        .w_full()
+        .max_w(size::MEASURE)
+        .gap(space::X3)
+        .child(text::display(th, th.tr("Start your first thread")).color(th.ink))
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Ask the agent a question or give it a task in {project}.",
+                    "Hazle una pregunta al agente o dale una tarea en {project}."
+                ),
+                text::READ,
+            )
+            .key("detail")
+            .color(th.ink2)
+            .wrap_anywhere(),
+        )
+        .child(row().pt(space::X2).child(new_thread(th)))
 }
 
 /// Where things stand, the one action, and the three lists.
@@ -367,16 +411,7 @@ fn overview(s: &State, th: &Theme) -> El {
                         .color(th.ink2),
                 ),
         )
-        .child(
-            theme::button_keys(
-                th,
-                "home-new-thread",
-                th.tr("New thread"),
-                Tone::Primary,
-                Keys::Text("⌘N"),
-            )
-            .on_press(|s: &mut State| s.new_thread_here()),
-        );
+        .child(new_thread(th));
     let now = s.sidebar.now();
     let mut list = col().key("empty").w_full().max_w(size::MEASURE).child(head);
     let (failed_count, recent_count) = (failed.count, recent.count);

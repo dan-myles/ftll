@@ -495,15 +495,6 @@ fn transcript(s: &State, th: &Theme) -> El {
         .focus_ring_for(FOCUS_ANCHOR, ring.0, -space::X2, th.ink.alpha(ring.2))
         .focus_ring_radius(theme::radius::CARD)
         .child(focus_anchor(th));
-    let placeholder = |fact: &str, sentence: &str| {
-        col()
-            .key("transcript-empty")
-            .w_full()
-            .max_w(size::MEASURE)
-            .gap(space::X2)
-            .child(text::line(th, fact, text::TITLE).color(th.ink))
-            .child(text::para(th, sentence, text::READ).color(th.ink2))
-    };
     let Some(view) = s.thread() else {
         // Composer: a thread that couldn't be loaded says why, and can be asked for again.
         let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
@@ -543,10 +534,34 @@ fn transcript(s: &State, th: &Theme) -> El {
         return scroller.child(col().w_full().max_w(size::MEASURE).child(live(s, th)));
     }
     if view.items.is_empty() {
-        return scroller.child(placeholder(
-            th.tr("Nothing here yet"),
-            th.tr("Send a message to start. The agent works in this project's folder on this machine."),
-        ));
+        let project = s
+            .store
+            .shell
+            .projects
+            .iter()
+            .find(|p| p.id == view.thread.project);
+        let location = match (project, &view.thread.machine) {
+            (Some(p), Some(id)) => format!("{} · {}", p.name, crate::machines::name_of(s, id)),
+            (Some(p), None) => p.name.clone(),
+            (None, Some(id)) => crate::machines::name_of(s, id),
+            (None, None) => String::new(),
+        };
+        return scroller.child(
+            col()
+                .key("transcript-empty")
+                .w_full()
+                .max_w(size::MEASURE)
+                .gap(space::X2)
+                .children((!location.is_empty()).then(|| {
+                    text::para(th, location, text::UI_STRONG)
+                        .key("thread-location")
+                        .color(th.ink2)
+                        .wrap_anywhere()
+                }))
+                .child(
+                    text::para(th, th.tr("What would you like the agent to do?"), text::TITLE).color(th.ink),
+                ),
+        );
     }
     let theme = *th;
     // The virtual rows are the scroll's last child, as a growth stack must be: the live strip

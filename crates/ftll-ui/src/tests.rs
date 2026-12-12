@@ -96,6 +96,15 @@ fn a_pending_snapshot_never_offers_an_empty_project_list() {
 }
 
 #[test]
+fn a_project_without_threads_opens_its_first_one() {
+    let (mut rt, recorder) = runtime(scenes::states::no_threads);
+    assert!(rt.find("first-thread").is_some() && rt.find("home-headline").is_none());
+    press(&mut rt, "home-new-thread");
+    assert!(matches!(&recorder.sent.lock().unwrap()[..],
+        [Command::ThreadCreate { project, .. }] if project.0 == "p-ftll"));
+}
+
+#[test]
 fn a_chosen_folder_adds_a_project() {
     let (mut rt, recorder) = runtime(scenes::empty);
     rt.update(|s: &mut State, _| s.add_project(" /src/app ".into()));

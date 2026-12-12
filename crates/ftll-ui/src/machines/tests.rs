@@ -188,7 +188,24 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
 
 #[test]
 fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
-    let (mut rt, recorder) = runtime(scenes::screen);
+    let (mut rt, recorder) = runtime(crate::scenes::states::machines_loading);
+    assert!(rt.find("pair-machine").is_none());
+    rt.update(|s, _| crate::scenes::states::empty_fleet(s));
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(
+        text(&rt, "machines-fact").as_deref(),
+        Some("No machines to run threads")
+    );
+    assert!(rt.find("machine-tiles").is_none());
+    rt.update(|s, _| crate::scenes::states::home_machine(s));
+    rt.frame(0.);
+    rt.settle_all();
+    assert_eq!(
+        text(&rt, "machines-fact").as_deref(),
+        Some("No other machines yet")
+    );
+    assert!(rt.find("machine-this-mac").is_some());
     press(&mut rt, "pair-machine");
     assert_eq!(
         last(&recorder),
