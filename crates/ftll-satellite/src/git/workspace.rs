@@ -70,6 +70,15 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
             worktree: false,
         });
     };
+    // Cleanup (N3)
+    if let Some(branch) = &workspace.parked {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!(
+                "This archived thread's worktree was cleaned up; its branch {branch} is kept. Unarchive the thread or give it work to bring it back."
+            ),
+        ));
+    }
     let dir = canonical(Path::new(&workspace.path))
         .await
         .map_err(|_| gone(&workspace.path))?;
@@ -195,6 +204,7 @@ pub async fn prepare(
             (!found.main).then(|| Workspace {
                 path: wanted.to_string_lossy().into_owned(),
                 worktree: true,
+                parked: None,
             })
         }
         WorkspaceChoice::NewWorktree { base } => {
@@ -232,6 +242,7 @@ pub async fn prepare(
             Some(Workspace {
                 path: path.to_string_lossy().into_owned(),
                 worktree: true,
+                parked: None,
             })
         }
         // Git actions
@@ -256,6 +267,7 @@ pub async fn prepare(
             Some(Workspace {
                 path: path.to_string_lossy().into_owned(),
                 worktree: true,
+                parked: None,
             })
         }
     };

@@ -561,6 +561,24 @@ pub static DEFS: &[Def] = &[
         reach: Reach::App,
         words: "tailscale tailnet whois approve join trust device",
     },
+    // Cleanup (N3): read by each machine's hourly cleanup.
+    Def {
+        key: "worktrees.cleanup_archived_days",
+        page: Page::Worktrees,
+        section: "Cleanup",
+        title: "Remove worktrees of archived threads",
+        about: "After this many days in the archive, a thread's worktree goes when nothing in it is uncommitted or unpushed. Its branch stays, and the worktree comes back when you unarchive the thread or give it work. 0 never removes one.",
+        control: Control::Number {
+            min: 0,
+            max: 365,
+            unit: "days",
+        },
+        default: Default::Int(0),
+        scope: Scope::Commander,
+        levels: Levels::BOTH,
+        reach: Reach::Machine,
+        words: "storage disk space clean prune delete archive",
+    },
     // Export, import, backup (P3): read by the commander's nightly backup.
     Def {
         key: "backups.nightly",

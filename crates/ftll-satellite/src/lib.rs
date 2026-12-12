@@ -402,6 +402,8 @@ where
             .keep_resumes(std::time::Duration::from_secs(15)),
     );
     tokio::spawn(orchestrator.clone().keep_titles());
+    // Cleanup (N3): archived threads' worktrees, by the commander's rule.
+    tokio::spawn(orchestrator.clone().keep_cleanup());
     // git
     let default_prefix =
         std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned());

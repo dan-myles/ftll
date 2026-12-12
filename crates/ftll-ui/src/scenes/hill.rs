@@ -67,6 +67,7 @@ fn in_worktree(mut t: Thread, name: &str) -> Thread {
     t.workspace = Some(Box::new(ftll_protocol::git::Workspace {
         path: format!("/Users/you/.ftll/worktrees/ftll/{name}"),
         worktree: true,
+        parked: None,
     }));
     t
 }

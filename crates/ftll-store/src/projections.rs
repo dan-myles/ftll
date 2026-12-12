@@ -209,6 +209,14 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadPrUnlinked { thread } => {
             place_thread(tx, thread.as_str(), |t| t.pr = None)?;
         }
+        // Cleanup (N3): not activity.
+        Event::ThreadWorktreeParked { thread, branch } => {
+            place_thread(tx, thread.as_str(), |t| {
+                if let Some(w) = &mut t.workspace {
+                    w.parked = branch.clone();
+                }
+            })?;
+        }
         // Issues (N3): not activity.
         Event::ThreadIssueSet { thread, issue } => {
             place_thread(tx, thread.as_str(), |t| t.issue = issue.clone())?;

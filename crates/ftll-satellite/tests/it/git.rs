@@ -1981,6 +1981,109 @@ mod actions {
     }
 
     // Pull requests (N3)
+    // Cleanup (N3)
+    /// The cleanup rule removes an archived thread's worktree only once it's old enough and has
+    /// nothing to lose: a clean, pushed one goes (its branch stays); a dirty one and one with an
+    /// unpushed commit stay. Looking at the cleaned-up thread says so without bringing it back;
+    /// unarchiving it makes the worktree again on its branch.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cleanup_removes_only_safe_archived_worktrees_and_unarchiving_brings_them_back() {
+        use ftll_protocol::settings::MachineSettings;
+        use ftll_protocol::sidebar::Shelf;
+        use ftll_satellite::git::cleanup::SETTING;
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut settings = MachineSettings::default();
+        settings.values.insert(SETTING.into(), 7.into());
+        daemon.orchestrator.settings.set(settings);
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let new = || WorkspaceChoice::NewWorktree { base: None };
+        let pushed = thread_in(&mut client, &project, new()).await;
+        let dirty = thread_in(&mut client, &project, new()).await;
+        let unpushed = thread_in(&mut client, &project, new()).await;
+        let dir = |t: &Thread| PathBuf::from(&t.workspace.as_ref().unwrap().path);
+        write(&dir(&pushed), "done.txt", "done\n");
+        act(&mut client, &pushed, GitAction::CommitPush, commit("Done"), None)
+            .await
+            .unwrap();
+        write(&dir(&dirty), "wip.txt", "not yet\n");
+        write(&dir(&unpushed), "local.txt", "mine\n");
+        sh(&dir(&unpushed), &["add", "-A"]);
+        sh(&dir(&unpushed), &["commit", "-q", "-m", "local only"]);
+        for t in [&pushed, &dirty, &unpushed] {
+            let placed = client
+                .command(Command::ThreadShelve {
+                    thread: t.id.clone(),
+                    shelf: Shelf::Archived,
+                })
+                .await;
+            assert!(placed.is_ok(), "{placed:?}");
+        }
+        let now = ftll_satellite::store::now();
+        assert!(
+            daemon
+                .orchestrator
+                .cleanup_pass(now + 24 * 3_600_000)
+                .await
+                .is_empty(),
+            "too soon"
+        );
+        let parked = daemon.orchestrator.cleanup_pass(now + 8 * 24 * 3_600_000).await;
+        assert_eq!(parked, std::slice::from_ref(&pushed.id));
+        assert!(!dir(&pushed).exists());
+        assert!(dir(&dirty).exists() && dir(&unpushed).exists());
+        let branch = stored(&daemon, &pushed.id)
+            .await
+            .workspace
+            .unwrap()
+            .parked
+            .expect("parked with its branch");
+        assert!(
+            !sh(&work, &["branch", "--list", &branch]).trim().is_empty(),
+            "the branch stays"
+        );
+
+        // Looking at it says what happened and leaves it cleaned up.
+        let diff = client
+            .command(Command::GitDiff {
+                thread: pushed.id.clone(),
+                diff: ftll_protocol::git::DiffKind::Uncommitted,
+            })
+            .await;
+        assert!(
+            matches!(&diff, Err(e) if e.code == ErrorCode::NotFound && e.message.contains("cleaned up")),
+            "{diff:?}"
+        );
+        assert!(!dir(&pushed).exists());
+
+        // Unarchiving it makes the worktree again, on its branch.
+        let back = client
+            .command(Command::ThreadShelve {
+                thread: pushed.id.clone(),
+                shelf: Shelf::Active,
+            })
+            .await;
+        assert!(back.is_ok(), "{back:?}");
+        assert_eq!(
+            sh(&dir(&pushed), &["symbolic-ref", "--short", "HEAD"]).trim(),
+            branch
+        );
+        assert!(dir(&pushed).join("done.txt").exists());
+        assert!(
+            stored(&daemon, &pushed.id)
+                .await
+                .workspace
+                .unwrap()
+                .parked
+                .is_none()
+        );
+        daemon.stop();
+    }
+
     // Issues (N3)
     /// Issues through `gh`: an assigned filter and a search as single arguments, a close with its
     /// reason, and linking one to a thread: the link reads the issue (an unknown one is refused,

@@ -233,6 +233,17 @@ impl Shell {
                     t.resume_at = *resume;
                 }
             }
+            // Cleanup (N3): in place, without moving the thread up.
+            Event::ThreadWorktreeParked { thread, branch } => {
+                if let Some(w) = self
+                    .threads
+                    .iter_mut()
+                    .find(|t| &t.id == thread)
+                    .and_then(|t| t.workspace.as_mut())
+                {
+                    w.parked = branch.clone();
+                }
+            }
             // Issues (N3): in place, without moving the thread up.
             Event::ThreadIssueSet { thread, issue } => {
                 if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
@@ -418,6 +429,12 @@ impl ThreadView {
             Event::ThreadResumeSet { resume, .. } => self.thread.resume_at = *resume,
             // Issues (N3)
             Event::ThreadIssueSet { issue, .. } => self.thread.issue = issue.clone(),
+            // Cleanup (N3)
+            Event::ThreadWorktreeParked { branch, .. } => {
+                if let Some(w) = &mut self.thread.workspace {
+                    w.parked = branch.clone();
+                }
+            }
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)

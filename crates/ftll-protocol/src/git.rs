@@ -33,6 +33,11 @@ pub struct Workspace {
     pub path: String,
     /// A worktree of the project, not its own folder.
     pub worktree: bool,
+    // Cleanup (N3)
+    /// The branch the worktree was on when cleanup removed it from an archived thread. The
+    /// machine makes it again from that branch when the thread is unarchived or given work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<String>,
 }
 
 /// Where `thread.create` should put a new thread.

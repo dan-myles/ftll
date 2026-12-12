@@ -830,6 +830,7 @@ impl<B: Backend> Orchestrator<B> {
                 Some(Workspace {
                     path: path.to_string_lossy().into_owned(),
                     worktree: true,
+                    parked: None,
                 })
             }
             (Some(_), None) => return Err(bad("the move has no bundle for the thread's files")),

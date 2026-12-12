@@ -93,6 +93,14 @@ pub enum Event {
     },
     #[serde(rename = "thread.pr_unlinked")]
     ThreadPrUnlinked { thread: ThreadId },
+    // Cleanup (N3)
+    /// Cleanup removed the thread's worktree, keeping `branch` (`Some`), or the worktree is back
+    /// (`None`).
+    #[serde(rename = "thread.worktree_parked")]
+    ThreadWorktreeParked {
+        thread: ThreadId,
+        branch: Option<String>,
+    },
     // Issues (N3)
     /// The issue the thread works on, or none.
     #[serde(rename = "thread.issue_set")]
@@ -258,6 +266,8 @@ impl Event {
             Event::ThreadResumeSet { thread, .. } => Some(thread),
             // Issues (N3)
             Event::ThreadIssueSet { thread, .. } => Some(thread),
+            // Cleanup (N3)
+            Event::ThreadWorktreeParked { thread, .. } => Some(thread),
             Event::ThreadConfigured { thread, .. }
             | Event::ThreadUsage { thread, .. }
             | Event::ItemsRemoved { thread, .. }

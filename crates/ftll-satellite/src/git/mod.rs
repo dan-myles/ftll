@@ -27,6 +27,8 @@ pub mod pr;
 pub mod review;
 // Issues (N3)
 pub mod issues;
+// Cleanup (N3)
+pub mod cleanup;
 // Projects and scripts
 pub mod pull;
 pub mod restore;

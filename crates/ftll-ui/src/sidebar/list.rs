@@ -281,7 +281,9 @@ impl Keep {
             | Event::ThreadPrUpdated { thread, .. }
             | Event::ThreadPrUnlinked { thread }
             // Issues (N3)
-            | Event::ThreadIssueSet { thread, .. } => thread,
+            | Event::ThreadIssueSet { thread, .. }
+            // Cleanup (N3)
+            | Event::ThreadWorktreeParked { thread, .. } => thread,
             _ => return None,
         };
         let index = cached(s).filter(|i| i.version == structure(s))?;

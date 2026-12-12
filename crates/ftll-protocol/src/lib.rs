@@ -213,7 +213,9 @@ use serde::{Deserialize, Serialize};
 /// `Thread::issue` and the `thread.issue_set` event.
 /// 62: N1, the device setting `threads.working` (the sidebar's Working section).
 /// 63: Tailscale vouching: `Device::approved_by`, and the setting `machines.tailscale_approve`.
-pub const PROTOCOL_VERSION: u32 = 63;
+/// 64: worktree cleanup (N3): `Workspace::parked`, the `thread.worktree_parked` event and the
+/// `worktrees.cleanup_archived_days` setting.
+pub const PROTOCOL_VERSION: u32 = 64;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

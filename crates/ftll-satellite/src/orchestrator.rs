@@ -462,6 +462,10 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn handle_owned(&self, request: RequestId, command: Command) -> Outcome {
+        // Cleanup (N3): a thread given work gets its cleaned-up worktree back first.
+        if let Some(thread) = crate::git::cleanup::wants_checkout(&command) {
+            self.unpark(thread).await?;
+        }
         // Reads that change nothing need no receipt (git's: a diff can be large); an attachment's
         // bytes are never kept as one. Files panel: nor are file reads and searches.
         if matches!(command, Command::ProjectList | Command::AttachmentRead { .. })

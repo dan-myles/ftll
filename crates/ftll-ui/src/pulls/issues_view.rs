@@ -453,8 +453,7 @@ fn conversation(s: &State, th: &Theme) -> El {
                     th,
                     match threads.len() {
                         0 => "None yet".to_owned(),
-                        1 => "One".to_owned(),
-                        n => format!("{n}"),
+                        n => n.to_string(),
                     },
                     text::UI,
                 )
