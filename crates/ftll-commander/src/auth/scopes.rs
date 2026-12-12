@@ -187,6 +187,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Setup(ftll_protocol::setup::Command::State) => Scope::Read,
         Command::Setup(_) => Scope::Admin,
         // Settings and providers
+        Command::Settings(ftll_protocol::settings::Command::SlackList { .. }) => Scope::Admin,
         Command::Settings(command) if command.changes() => Scope::Admin,
         Command::Provider(command) if command.changes() => Scope::Admin,
         Command::Settings(_) | Command::Provider(_) => Scope::Read,
@@ -304,6 +305,10 @@ mod tests {
         assert_eq!(
             required(&Request::TerminalList { thread: "t1".into() }),
             Scope::Read
+        );
+        assert_eq!(
+            required(&command(r#"{"command":"settings.slack_list","list":"members"}"#)),
+            Scope::Admin
         );
         assert_eq!(required(&command(r#"{"command":"project.list"}"#)), Scope::Read);
         assert_eq!(required(&command(r#"{"command":"machine.list"}"#)), Scope::Read);

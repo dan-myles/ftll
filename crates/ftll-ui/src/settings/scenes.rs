@@ -847,3 +847,32 @@ pub fn slack(s: &mut State) {
     on(s, Page::Notifications);
     s.settings.query = TextEdit::new("slack".to_owned());
 }
+
+pub fn slack_picker(s: &mut State) {
+    use ftll_protocol::settings::{SlackChoice, SlackList};
+    slack(s);
+    s.settings.commander.as_mut().unwrap().put(
+        "slack.team",
+        Level::Global,
+        Some(serde_json::json!("T04ATELIER")),
+    );
+    s.settings.slack = Some(super::slack::Picker {
+        list: SlackList::Channels,
+        query: s.settings.query.text.clone(),
+        draft: String::new(),
+        pending: None,
+        choices: [
+            ("C02DESIGN", "design"),
+            ("C17LAUNCH", "launch"),
+            ("G03STUDIO", "studio"),
+        ]
+        .into_iter()
+        .map(|(id, name)| SlackChoice {
+            id: id.into(),
+            name: name.into(),
+        })
+        .collect(),
+        next: Some("more".into()),
+        error: None,
+    });
+}

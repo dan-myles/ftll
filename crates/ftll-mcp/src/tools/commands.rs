@@ -224,6 +224,12 @@ pub const ROWS: &[Row] = &[
     row("files", "open", "files.open"),
     // settings
     row("settings", "get", "settings.get"),
+    with(
+        "settings",
+        "slack_list",
+        "settings.slack_list",
+        r#"{"list":"channels"}"#,
+    ),
     with("settings", "usage", "settings.usage", r#"{"days":7}"#),
     with("settings", "set", "settings.set", r#"{"level":{"on":"global"}}"#),
     row("settings", "default_runtime_mode", "runtime_mode.default.set"),

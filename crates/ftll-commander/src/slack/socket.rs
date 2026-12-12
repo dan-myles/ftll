@@ -6,6 +6,10 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::time::timeout;
 use tokio_websockets::{ClientBuilder, Connector, Limits, Message};
 
+use ftll_protocol::settings::{self, SlackChoice, SlackList};
+
+pub(super) const MAX_CURSOR: usize = 1024;
+const PAGE_SIZE: usize = 20;
 const LIMIT: usize = 128 * 1024;
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -53,11 +57,13 @@ impl Api {
     }
 
     async fn call(&self, method: &str, token: &SecretValue, body: &Value) -> Option<Value> {
-        let mut response = self
-            .client
-            .post(format!("{}/{method}", self.base))
+        let request = self.client.post(format!("{}/{method}", self.base)).json(body);
+        Self::request(request, token).await
+    }
+
+    async fn request(request: reqwest::RequestBuilder, token: &SecretValue) -> Option<Value> {
+        let mut response = request
             .bearer_auth(token.expose())
-            .json(body)
             .send()
             .await
             .ok()?
@@ -72,6 +78,75 @@ impl Api {
         }
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         (value["ok"] == true).then_some(value)
+    }
+
+    pub(super) async fn list(
+        &self,
+        token: &SecretValue,
+        list: SlackList,
+        cursor: &str,
+    ) -> Option<settings::Reply> {
+        let choice = |id: &Value, name: &Value| {
+            let id = id.as_str()?;
+            let name = name.as_str()?.trim();
+            if id.is_empty() || name.is_empty() || name.contains(char::is_control) {
+                return None;
+            }
+            settings::def(list.key())?.check(&json!(id)).ok()?;
+            Some(SlackChoice {
+                id: id.to_owned(),
+                name: name.chars().take(100).collect(),
+            })
+        };
+        let (method, field) = match list {
+            SlackList::Workspace => {
+                let team = self.call("auth.test", token, &json!({})).await?;
+                return Some(settings::Reply::SlackList {
+                    choices: vec![choice(&team["team_id"], &team["team"])?],
+                    next: None,
+                });
+            }
+            SlackList::Channels => ("conversations.list", "channels"),
+            SlackList::Members => ("users.list", "members"),
+        };
+        let mut request = self
+            .client
+            .get(format!("{}/{method}", self.base))
+            .query(&[("limit", PAGE_SIZE)]);
+        if list == SlackList::Channels {
+            request = request.query(&[
+                ("types", "public_channel,private_channel"),
+                ("exclude_archived", "true"),
+            ]);
+        }
+        if !cursor.is_empty() {
+            request = request.query(&[("cursor", cursor)]);
+        }
+        let page = Self::request(request, token).await?;
+        let choices = page[field]
+            .as_array()?
+            .iter()
+            .take(PAGE_SIZE)
+            .filter_map(|row| {
+                if row["deleted"] == true
+                    || row["is_bot"] == true
+                    || row["is_archived"] == true
+                    || row["id"] == "USLACKBOT"
+                {
+                    return None;
+                }
+                [&row["profile"]["display_name"], &row["real_name"], &row["name"]]
+                    .into_iter()
+                    .find_map(|name| choice(&row["id"], name))
+            })
+            .collect();
+        let next = page["response_metadata"]["next_cursor"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty() && *s != cursor && s.len() <= MAX_CURSOR && !s.contains(char::is_control)
+            })
+            .map(str::to_owned);
+        Some(settings::Reply::SlackList { choices, next })
     }
 
     pub(super) async fn serve(&self, weak: &Weak<Commander>, config: &Connection) -> Option<()> {

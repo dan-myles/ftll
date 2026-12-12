@@ -77,12 +77,11 @@ struct Connection {
     bot: SecretValue,
 }
 
-async fn connection(commander: &Commander) -> Option<Connection> {
-    let (binding, app, bot) = commander
+async fn tokens(commander: &Commander) -> Option<(SecretValue, SecretValue)> {
+    let (app, bot) = commander
         .read(|core| {
-            let binding = Binding::read(core).ok()??;
             let mut vault = loadout::store::secrets(core.conn()).ok()?;
-            Some((binding, vault.remove(APP)?.sealed, vault.remove(BOT)?.sealed))
+            Some((vault.remove(APP)?.sealed, vault.remove(BOT)?.sealed))
         })
         .await?;
     let key = commander.loadouts().sealer().await.ok()?;
@@ -91,7 +90,36 @@ async fn connection(commander: &Commander) -> Option<Connection> {
     if !app.expose().starts_with("xapp-") || !bot.expose().starts_with("xoxb-") {
         return None;
     }
+    Some((app, bot))
+}
+
+async fn connection(commander: &Commander) -> Option<Connection> {
+    let binding = commander.read(|core| Binding::read(core).ok().flatten()).await?;
+    let (app, bot) = tokens(commander).await?;
     Some(Connection { binding, app, bot })
+}
+
+/// An explicit admin request during setup, before Socket Mode is enabled. Never start
+/// the bridge, write a setting or send anything to a channel from the picker.
+pub(crate) async fn choices(
+    commander: &Commander,
+    list: ftll_protocol::settings::SlackList,
+    cursor: &str,
+) -> Result<ftll_protocol::settings::Reply, ftll_protocol::RpcError> {
+    use ftll_protocol::{ErrorCode, RpcError};
+    let bad = |message| RpcError::new(ErrorCode::BadRequest, message);
+    if cursor.len() > socket::MAX_CURSOR || cursor.contains(char::is_control) {
+        return Err(bad("Invalid Slack page."));
+    }
+    let (_, bot) = tokens(commander).await.ok_or_else(|| {
+        bad("Save SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault, or enter the ID.")
+    })?;
+    let unavailable = || bad("Could not read Slack. Check the bot's permissions or enter the ID.");
+    socket::Api::slack()
+        .ok_or_else(unavailable)?
+        .list(&bot, list, cursor)
+        .await
+        .ok_or_else(unavailable)
 }
 
 pub(crate) async fn run(weak: Weak<Commander>) {

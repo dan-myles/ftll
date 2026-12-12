@@ -1266,3 +1266,60 @@ fn slack_is_off_until_an_admin_turns_it_on() {
             if key == "slack.enabled" && *v == true
     ));
 }
+
+#[test]
+fn slack_names_page_and_save_ids_without_overwriting_manual_edits() {
+    use settings::{SlackChoice, SlackList};
+    let (mut rt, sent, _) = runtime(super::scenes::slack);
+    assert!(rt.find("source-slack.team").is_none());
+    press(&mut rt, "choose-slack.team");
+    let old = sent.last().0;
+    press(&mut rt, "choose-slack.channel");
+    let (id, query) = sent.last();
+    assert!(
+        matches!(query, Command::Settings(settings::Command::SlackList { list: SlackList::Channels, cursor }) if cursor.is_empty())
+    );
+    let page = |id: &str, next: Option<String>| {
+        Ok(Reply::Settings(settings::Reply::SlackList {
+            choices: vec![SlackChoice {
+                id: id.into(),
+                name: "design".into(),
+            }],
+            next,
+        }))
+    };
+    answer(&mut rt, old, page("T1", None));
+    assert!(rt.find("slack-choice-T1").is_none());
+    answer(&mut rt, id, page("C1", Some("more".into())));
+    press(&mut rt, "slack-next");
+    let (id, query) = sent.last();
+    assert!(
+        matches!(query, Command::Settings(settings::Command::SlackList { list: SlackList::Channels, cursor }) if cursor=="more")
+    );
+    answer(&mut rt, id, page("C2", None));
+    press(&mut rt, "slack-choice-C2");
+    let (id, set) = sent.last();
+    assert!(
+        matches!(set, Command::Settings(settings::Command::Set { key, value: Some(v), expect: Some(_), .. }) if key=="slack.channel" && v=="C2")
+    );
+    let mut changed = rt.state.settings.commander.clone().unwrap();
+    changed.rev += 1;
+    changed.put("slack.channel", Level::Global, Some(json!("C2")));
+    values(&mut rt, id, changed);
+    assert!(rt.find("source-text-slack.channel").is_none());
+    press(&mut rt, "reset-slack.channel");
+    assert!(
+        matches!(sent.last().1, Command::Settings(settings::Command::Set { key, value: None, .. }) if key=="slack.channel")
+    );
+    press(&mut rt, "choose-slack.team");
+    let old = sent.last().0;
+    rt.click("field-slack.team");
+    rt.paste("T123");
+    step(&mut rt);
+    answer(&mut rt, old, page("T1", None));
+    assert!(rt.find("slack-choices").is_none());
+    press(&mut rt, "save-slack.team");
+    assert!(
+        matches!(sent.last().1, Command::Settings(settings::Command::Set { key, value: Some(v), .. }) if key=="slack.team" && v=="T123")
+    );
+}

@@ -25,6 +25,8 @@ async fn exercise() {
     let dir = tempfile::tempdir().unwrap();
     let commander = Commander::open(dir.path(), "local").await.unwrap();
     assert!(connection(&commander).await.is_none());
+    use ftll_protocol::settings::{Reply, SlackList};
+    assert!(choices(&commander, SlackList::Workspace, "").await.is_err());
     let binding = commander
         .with(|inner| {
             let core = &mut inner.core;
@@ -75,9 +77,25 @@ async fn exercise() {
                         "Bearer xoxb-test"
                     };
                     assert_eq!(r.headers()["authorization"], auth);
+                    let query = r.uri().query().unwrap_or_default().to_owned();
                     let body = r.into_body().collect().await.unwrap().to_bytes();
                     let result = match path.as_str() {
-                        "/auth.test" => json!({"ok":true,"team_id":"T1"}),
+                        "/auth.test" => json!({"ok":true,"team_id":"T1","team":"Atelier"}),
+                        "/conversations.list" => {
+                            assert!(query.contains("exclude_archived=true"));
+                            if query.contains("cursor=next%3D") {
+                                json!({"ok":true,"channels":[{"id":"G2","name":"studio"}]})
+                            } else {
+                                json!({"ok":true,"channels":[{"id":"C1","name":"general"},
+                                   {"id":"C2","name":"old","is_archived":true},{"id":"U1","name":"bad"}],
+                                   "response_metadata":{"next_cursor":"next="}})
+                            }
+                        }
+                        "/users.list" => json!({"ok":true,"members":[
+                            {"id":"U1","profile":{"display_name":"Robin"},"name":"login"},
+                            {"id":"W2","profile":{"display_name":""},"real_name":"Sam"},
+                            {"id":"U3","deleted":true,"name":"old"},{"id":"U4","is_bot":true,"name":"bot"}
+                        ]}),
                         "/apps.connections.open" => json!({"ok":true,"url":format!("ws://{socket}/socket")}),
                         "/views.publish" => {
                             tx.send(serde_json::from_slice::<Value>(&body).unwrap())
@@ -101,6 +119,25 @@ async fn exercise() {
                 .unwrap();
         }
     });
+    let token = SecretValue("xoxb-test".into());
+    for (list, cursor, expected, more) in [
+        (SlackList::Workspace, "", vec![("T1", "Atelier")], None),
+        (SlackList::Channels, "", vec![("C1", "general")], Some("next=")),
+        (SlackList::Channels, "next=", vec![("G2", "studio")], None),
+        (SlackList::Members, "", vec![("U1", "Robin"), ("W2", "Sam")], None),
+    ] {
+        let Some(Reply::SlackList { choices, next }) = web.list(&token, list, cursor).await else {
+            panic!()
+        };
+        assert_eq!(
+            choices
+                .iter()
+                .map(|c| (c.id.as_str(), c.name.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(next.as_deref(), more);
+    }
     let weak = Arc::downgrade(&commander);
     let client = tokio::spawn(async move {
         web.serve(

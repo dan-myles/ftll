@@ -48,6 +48,9 @@ pub async fn command(
 ) -> Result<ftll_protocol::Reply, RpcError> {
     match command {
         Command::Usage { days } => usage::report(commander, days).await.map(wrap),
+        Command::SlackList { list, cursor } => {
+            crate::slack::choices(commander, list, &cursor).await.map(wrap)
+        }
         Command::Get => Ok(wrap(Reply::Values {
             values: commander
                 .read(|core| store::load(core.conn()))

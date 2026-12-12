@@ -521,11 +521,15 @@ fn source(s: &State, th: &Theme, def: &'static Def) -> El {
         Some(from) => format!("From {}", place_name(s, from)),
     };
     let set_here = resolved.from.as_ref() == Some(&level);
-    let line = line.child(
-        text::line(th, words, text::UI)
-            .key(format!("source-text-{}", def.key))
-            .color(th.ink3),
-    );
+    let line = if def.key.starts_with("slack.") {
+        line
+    } else {
+        line.child(
+            text::line(th, words, text::UI)
+                .key(format!("source-text-{}", def.key))
+                .color(th.ink3),
+        )
+    };
     if set_here {
         let to = if level == Level::Global {
             "the default"
@@ -561,6 +565,12 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
                 .key(format!("waits-{}", def.key))
                 .color(th.ink3),
         ),
+        None if def.key.starts_with("slack.")
+            && !super::saving(s, def.key, &Level::Global)
+            && super::resolved(s, def.key).is_some_and(|r| r.value == def.default_value()) =>
+        {
+            None
+        }
         None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
     };
     let control = control(s, th, def);
@@ -648,7 +658,9 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 None,
             )
         }
-        Control::Text { placeholder } => (field(s, th, def, placeholder, &value), None),
+        Control::Text { placeholder } => {
+            super::slack::control(s, th, key, field(s, th, def, placeholder, &value))
+        }
         Control::Secret => (field(s, th, def, "SECRET_NAME", &value), None),
         Control::Model => (
             field(s, th, def, "provider/model", &value),

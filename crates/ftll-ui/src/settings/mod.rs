@@ -27,6 +27,7 @@ pub mod usage;
 pub mod first_model;
 pub mod providers;
 pub mod scenes;
+mod slack;
 pub mod tools;
 pub mod view;
 
@@ -78,6 +79,7 @@ pub struct Settings {
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
+    slack: Option<slack::Picker>,
 }
 
 impl Settings {
@@ -246,6 +248,7 @@ impl State {
     pub fn close_settings(&mut self) {
         self.sidebar.settings = false;
         self.close_account_sheet();
+        self.settings.slack = None;
         self.settings.fields.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
@@ -264,6 +267,7 @@ impl State {
 
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
+        self.settings.slack = None;
         self.settings.page = page;
         self.settings.query = TextEdit::default();
         self.settings.error = None;
@@ -453,6 +457,7 @@ impl State {
         // Diagnostics (N3/S5)
         self.diagnostics_update(update);
         self.usage_update(update);
+        self.slack_update(update);
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -502,6 +507,10 @@ impl State {
 
 /// Puts a light, dark or system choice made in Settings into effect, as the palette does.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if s.settings.slack.as_ref().is_some_and(|picker| !picker.current(s)) {
+        s.settings.slack = None;
+        return true;
+    }
     match s.settings.scheme.take() {
         Some(scheme) => {
             s.set_scheme(scheme, tx);
@@ -540,6 +549,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.close_account_sheet();
     } else if s.settings.tools.form.is_some() {
         s.settings.tools.form = None;
+    } else if s.settings.slack.is_some() {
+        s.settings.slack = None;
     } else if !s.settings.query.text.is_empty() {
         s.settings.query = TextEdit::default();
     } else {

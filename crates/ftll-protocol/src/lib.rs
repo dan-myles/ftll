@@ -238,7 +238,8 @@ use serde::{Deserialize, Serialize};
 /// 82: N3, per-result review and durable follow-up stages for batches and automations.
 /// 83: Diagnostics describes the local collector's resource metrics.
 /// 84: N2, GitHub stacks, inline review threads and pull request guides.
-pub const PROTOCOL_VERSION: u32 = 84;
+/// 85: N3, admin-only Slack workspace, channel and member choices.
+pub const PROTOCOL_VERSION: u32 = 85;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

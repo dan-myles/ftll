@@ -1376,8 +1376,32 @@ fn slug(id: &str) -> String {
         .collect()
 }
 
-/// Settings commands a client sends its commander. Reading needs `read`; changing needs
-/// `admin`.
+/// The three Slack IDs that can also be selected by name.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlackList {
+    Workspace,
+    Channels,
+    Members,
+}
+
+impl SlackList {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Workspace => "slack.team",
+            Self::Channels => "slack.channel",
+            Self::Members => "slack.user",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SlackChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// Reading settings needs `read`. Changing settings or browsing Slack needs `admin`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
@@ -1387,6 +1411,13 @@ pub enum Command {
     // Usage (N3)
     #[serde(rename = "settings.usage")]
     Usage { days: u8 },
+    // Slack (N3)
+    #[serde(rename = "settings.slack_list")]
+    SlackList {
+        list: SlackList,
+        #[serde(default)]
+        cursor: String,
+    },
     /// Set `key` at `level`, or remove it there with `None` so the next level shows through.
     /// With `expect`, refused with `Conflict` unless the values are still at that revision.
     /// Replies [`Reply::Values`] as they are after the change.
@@ -1423,6 +1454,12 @@ pub enum Reply {
     Usage {
         days: u8,
         models: Vec<crate::usage::Spending>,
+    },
+    // Slack (N3)
+    #[serde(rename = "settings.slack_list")]
+    SlackList {
+        choices: Vec<SlackChoice>,
+        next: Option<String>,
     },
     #[serde(rename = "settings.values")]
     Values { values: Values },

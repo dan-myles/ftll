@@ -1880,8 +1880,11 @@ swarm. The commander opens an outbound Socket Mode connection. It has no public 
    `channels:history` or `groups:history` bot scope. Install the app and invite it to the channel.
 2. Save the app token and bot token in the commander's vault with `ftll secret set SLACK_APP_TOKEN`
    and `ftll secret set SLACK_BOT_TOKEN`. Enter the values at the prompts.
-3. Enable the project's swarm. Under Settings › Notifications › Slack enter the project,
-   workspace, channel and member IDs, then turn on Connect to Slack. An administrator can also
+3. Enable the project's swarm. Under Settings › Notifications › Slack enter its project ID.
+   Use Choose to look up the bot's workspace, channels and members by name, or enter IDs by hand.
+   The picker reads Slack only when opened. It needs `channels:read` for public channels,
+   `groups:read` for private channels and `users:read` for members. Manual entry works without
+   those scopes. Turn on Connect to Slack when ready. An administrator can also
    set `slack.project`, `slack.team`, `slack.channel`, `slack.user` and `slack.enabled` through
    `ftll_settings`. An incomplete configuration stays disconnected.
 

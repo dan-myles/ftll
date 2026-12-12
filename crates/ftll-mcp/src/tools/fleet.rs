@@ -380,7 +380,7 @@ pub const SETTINGS_SPEC: ToolSpec = spec(
     "FTLL's settings, as Settings shows them. `get` reads every value with where it is set; `set` \
 changes one (`key`, `value`, `level`) and needs an admin device; `default_runtime_mode` is the mode new \
 threads start in; `mcp_assignments` and `mcp_assign` place MCP servers; `backups` lists the commander's \
-backups and where they live, and `backup_now` takes one. `usage` reports tokens and costs by model over `days`. Set `usage.prices` to a list of {model, input, output, cache_read, cache_write} in USD per million tokens.",
+backups and where they live, and `backup_now` takes one. `slack_list` lets an admin browse the bot's workspace, channels or members by name. Pass `next` back as `cursor` for another page. `usage` reports tokens and costs by model over `days`. Set `usage.prices` to a list of {model, input, output, cache_read, cache_write} in USD per million tokens.",
     settings_schema,
 );
 
@@ -388,7 +388,10 @@ fn settings_schema() -> Value {
     commands::schema(
         SETTINGS,
         &[],
-        json!({}),
+        json!({
+            "list":{"type":"string","enum":["workspace","channels","members"]},
+            "cursor":{"type":"string","description":"The next page from slack_list."}
+        }),
         &["key", "value", "level", "expect", "mode", "server", "on", "days"],
     )
 }
