@@ -242,6 +242,11 @@ impl Backend for Deferred {
         self.running()?.commands(directory).await
     }
 
+    // Usage limits (U6)
+    async fn usage_limits(&self, directory: &str) -> Result<Option<ftll_protocol::composer::UsageLimits>> {
+        self.running()?.usage_limits(directory).await
+    }
+
     async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
         self.running()?.run_command(session, run, name, arguments).await
     }
