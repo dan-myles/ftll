@@ -548,8 +548,9 @@ Rule: nothing per frame, per delta or per item may cost the whole transcript or 
 thread list. The transcript's timeline rebuilds from the turn a change reached
 (`thread::timeline`, a full build from scratch checks every partial one in debug builds). A
 shell event that leaves its thread where the sidebar has it keeps the list's index, and only the
-thread's row redraws; one that lifts it to the top of its section moves its row inside the list
-(`sidebar::list::Keep`, both held to a rebuild by a seeded simulation). The sidebar
+thread's row redraws; one that lifts it to the top of its section moves its row inside the list,
+also when it starts or stops waiting on you; one that lifts a thread in a closed fold only shifts
+places (`sidebar::list::Keep`, all held to a rebuild by a seeded simulation). The sidebar
 budgets: `cargo test --release -p ftll-ui --lib sidebar::`. The palette's: `cargo test --release -p ftll-ui --test it
 palette::`.
 
@@ -569,7 +570,10 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | A swarm's Artifacts page rebuilt (a hover, a key in a comment) | 1,000 artifacts (the most a swarm keeps) | p99 0.7 to 1.2 ms, every row built (main 696e181) | p99 0.22 to 0.28 ms, the index virtual (budget under 1 ms) |
 | The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.3 to 2.3 / 2.5 to 3.9 ms |
 | An idle thread starts a run and moves to the top of its project | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 19 ms at 50k (main 40e69e8) | 2.0 to 3.6 / 6.9 to 10 ms (half of it Rune re-keying every virtual row; budget at 50k: one 60 Hz frame) |
-| A waiting thread starts a run and leaves the Inbox (the list is built again) | 10,000 / 50,000 threads | 97 ms / 4,103 ms | 2.9 to 5.3 / 13.8 to 21 ms (guard: 33.3 ms) |
+| A waiting thread starts a run and leaves the Inbox | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 15.5 to 21 ms at 50k, the list built again (main 5008761) | 3.3 to 5.4 / 8.3 to 13.4 ms, its row moved in the list (budget at 50k: one 60 Hz frame) |
+| The top thread asks for an approval, then works again | 10,000 / 50,000 threads | 14 to 19 ms at 50k, the list built again (main 5008761) | 2.9 to 4.1 / 5.2 to 7.3 ms |
+| A thread in the closed Settled fold changes, under a swarm's page | 50,000 threads, 4,500 of the swarm's settled | 9.2 to 9.5 ms, the list built again (main 3ce64cf) | 0.9 to 1.5 ms, the list kept |
+| A long-lived swarm's Threads tab with Settled open, a frame | 4,500 settled threads | 4.0 to 5.7 ms, every row built (main c591b44) | 0.14 to 0.21 ms, the rows virtual (budget p99 under 2 ms) |
 | A1's motion after those events (rows rising, words cross-fading, counts rolling), each frame | 10,000 / 50,000 threads | (A1, 7a941a0) | p50 0.13 to 0.15 ms, p99 about 0.6 ms |
 
 The daemons (`apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child

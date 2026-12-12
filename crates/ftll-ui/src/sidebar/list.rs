@@ -191,6 +191,33 @@ struct Shape {
     when: Option<layout::When>,
 }
 
+impl Shape {
+    /// Whether the thread sits where it did in the list, waiting on you or not: only whether it
+    /// waits (or failed) and with it its row's height changed.
+    fn alike(&self, other: &Shape) -> bool {
+        (&self.project, self.shelf, self.rank, self.hidden, self.when)
+            == (&other.project, other.shelf, other.rank, other.hidden, other.when)
+    }
+}
+
+/// Each listed project's place in the sidebar's order, as [`Layout`] reads it: pinned first, and
+/// scratch and archived folders after every one.
+fn project_places(s: &State) -> std::collections::HashMap<&ProjectId, usize> {
+    let mut projects: Vec<&ftll_protocol::Project> = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .filter(|p| !p.sidebar.archived && !p.sidebar.scratch)
+        .collect();
+    projects.sort_by_key(|p| !p.sidebar.pinned);
+    let mut places = std::collections::HashMap::with_capacity(projects.len());
+    for (at, p) in projects.iter().enumerate() {
+        places.entry(&p.id).or_insert(at);
+    }
+    places
+}
+
 fn shape(s: &State, t: &Thread) -> Shape {
     let glance = Glance::of(t);
     Shape {
@@ -373,9 +400,15 @@ impl Keep {
         let shell = &s.store.shell;
         let t = shell.threads.first().filter(|t| t.id == self.thread)?;
         let p = self.at;
-        if p == 0
+        // Starting or stopping to wait on you (an approval asked, answered) changes the row and
+        // the counts, not where it sits, outside the Inbox (where waiting threads are its rows).
+        let now = shape(s, t);
+        let reshaped = now != self.shape;
+        if reshaped && (s.sidebar.view == View::Inbox || !self.shape.alike(&now)) {
+            return None;
+        }
+        if (p == 0 && !reshaped)
             || shell.threads.len() != self.threads
-            || shape(s, t) != self.shape
             || t.updated_at < self.updated_at
             || (s.sidebar.view == View::Inbox && s.store.queue.is_some())
             || self.index.snoozed.contains(&p)
@@ -421,8 +454,45 @@ impl Keep {
                 return None;
             }
         }
-        // Waiting is by project, then newest: the thread rises to the top of its project's run.
-        let waiting = match self.index.waiting.iter().position(|&w| w == p) {
+        // Its group's header counts the threads in it that wait.
+        let head = if now.waits == self.shape.waits {
+            None
+        } else {
+            let head = self.index.items[..top]
+                .iter()
+                .rev()
+                .find_map(|item| match *item {
+                    Item::Header { head, .. } => Some(head),
+                    _ => None,
+                })?;
+            Some(head)
+        };
+        // Waiting is by project, then newest: the thread rises to the top of its project's run,
+        // joins it there, or leaves it.
+        let was = self.index.waiting.iter().position(|&w| w == p);
+        let joins = if was.is_none() && now.waits {
+            let places = project_places(s);
+            let key = |t: &Thread| {
+                (
+                    places.get(&t.project).copied().unwrap_or(places.len()),
+                    std::cmp::Reverse(t.updated_at),
+                )
+            };
+            let mine = key(t);
+            // Before the first that sorts with or after it: a tie keeps the shell's order, where
+            // it is first.
+            Some(
+                self.index
+                    .waiting
+                    .iter()
+                    .position(|&w| shell.threads.get(place(w)).is_none_or(|w| key(w) >= mine))
+                    .unwrap_or(self.index.waiting.len()),
+            )
+        } else {
+            None
+        };
+        let leaves = was.filter(|_| !now.waits);
+        let waiting = match was.filter(|_| now.waits) {
             Some(i) => {
                 let mut top = i;
                 while top > 0
@@ -454,6 +524,21 @@ impl Keep {
         if let Some((i, top)) = waiting {
             index.waiting[top..=i].rotate_right(1);
         }
+        if let Some(i) = leaves {
+            index.waiting.remove(i);
+        }
+        if let Some(i) = joins {
+            index.waiting.insert(i, 0);
+        }
+        if let Some(head) = head
+            && let Some(head) = index.heads.get_mut(head)
+        {
+            if now.waits {
+                head.waiting += 1;
+            } else {
+                head.waiting = head.waiting.saturating_sub(1);
+            }
+        }
         {
             let threads_before = |end: usize| {
                 index.items[..end]
@@ -466,6 +551,7 @@ impl Keep {
             index.items[top..=row].rotate_right(1);
             index.keys[top..=row].rotate_right(1);
             index.heights[top..=row].rotate_right(1);
+            index.heights[top] = threads::row_height(s, t);
             let mut section = None;
             for (n, item) in index.items[top..=row].iter_mut().enumerate() {
                 if let Item::Thread {

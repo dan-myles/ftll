@@ -694,17 +694,19 @@ fn frames_over_a_huge_sidebar_stay_under_2_ms() {
 ///
 /// - the thread on top changing status, as the thread at work does all the time: its row redraws
 ///   and the list keeps its index (no re-sort, no new keys for the virtual rows);
+/// - the thread on top asking for an approval, then working again: its row and the waiting counts
+///   change in the list, which isn't built again;
 /// - an idle thread far down starting a run: its row moves to the top of its project inside the
 ///   list, which isn't built again;
-/// - a thread that needs you starting a run, which takes it out of the Inbox: the list is built
-///   again.
+/// - a thread that waits on you starting a run (an approval answered), which takes it out of the
+///   Inbox: its row moves and the counts change, in the list.
 ///
-/// At 10,000 threads all three are under one 120 Hz frame. At 50,000 the first is; the second is
-/// 8 to 10 ms, about half of it Rune giving all 50,000 virtual rows their keys again (owned strings,
-/// whatever the list hands it) and A1's motion, so its budget is one 60 Hz frame until Rune can
-/// re-key a moved row alone; the third rebuilds the list, about 20 ms, under two 60 Hz frames. All
-/// were 97 ms at 10,000 threads and 4.1 s at 50,000 (main 10156ed); the second was 19 ms at 50,000
-/// (main 40e69e8).
+/// At 10,000 threads all four are under one 120 Hz frame. At 50,000 the first is; the others are
+/// 5 to 13 ms, about half of it Rune giving all 50,000 virtual rows their keys again (owned
+/// strings, whatever the list hands it) and A1's motion, so their budget is one 60 Hz frame until
+/// Rune can re-key a moved row alone. All were 97 ms at 10,000 threads and 4.1 s at 50,000 (main
+/// 10156ed); the third was 19 ms at 50,000 (main 40e69e8); the second and fourth built the list
+/// again, 14 to 21 ms (main 5008761).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -715,12 +717,18 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
     #[derive(Clone, Copy, PartialEq)]
     enum Case {
         TopStatus,
+        TopAsks,
         IdleStarts,
         WaitingStarts,
     }
     let mut over = Vec::new();
     for n in [10_000, 50_000] {
-        for case in [Case::TopStatus, Case::IdleStarts, Case::WaitingStarts] {
+        for case in [
+            Case::TopStatus,
+            Case::TopAsks,
+            Case::IdleStarts,
+            Case::WaitingStarts,
+        ] {
             // The median of three runs' medians: one stall on a loaded machine moves one run.
             let run = || {
                 let env = Env {
@@ -743,6 +751,14 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
                                     ThreadStatus::Running
                                 } else {
                                     ThreadStatus::Idle
+                                },
+                            },
+                            Case::TopAsks => Event::ThreadStatusChanged {
+                                thread: rt.state.store.shell.threads[0].id.clone(),
+                                status: if i % 2 == 0 {
+                                    ThreadStatus::NeedsApproval
+                                } else {
+                                    ThreadStatus::Running
                                 },
                             },
                             Case::IdleStarts | Case::WaitingStarts => Event::RunStarted {
@@ -786,7 +802,13 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
                             "{n} threads: every idle start moved a row"
                         );
                     }
-                    Case::WaitingStarts => assert_eq!(list.moves(), moves, "leaving the Inbox rebuilds"),
+                    // Waiting on you or not, the thread stays where it was: its row and the counts
+                    // change, and the list is kept (Q2).
+                    Case::TopAsks | Case::WaitingStarts => assert_eq!(
+                        list.moves() - moves,
+                        21,
+                        "{n} threads: every change to waiting moved a row"
+                    ),
                 }
                 took.sort_by(f64::total_cmp);
                 took[took.len() / 2]
@@ -796,13 +818,13 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
             let median = medians[1];
             let what = match case {
                 Case::TopStatus => "the top row's status",
+                Case::TopAsks => "the top thread asking, then working",
                 Case::IdleStarts => "an idle thread starting a run",
                 Case::WaitingStarts => "a waiting thread starting a run",
             };
             println!("{n} threads, {what}: {median:.2} ms (median of three runs of 21)");
             let budget = match (case, n) {
-                (Case::WaitingStarts, 50_000) => 33.3,
-                (Case::IdleStarts, 50_000) => 16.7,
+                (Case::TopAsks | Case::IdleStarts | Case::WaitingStarts, 50_000) => 16.7,
                 _ => 8.33,
             };
             if median >= budget {
