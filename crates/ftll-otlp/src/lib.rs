@@ -9,7 +9,8 @@
 //!   `otel.name` field; its fields as attributes; `otel.status_code = "ERROR"` marks a failure),
 //!   and each warning or error as an OTLP log record inside the span it happened in.
 //! - One thread sends them in batches, as OTLP/HTTP JSON (`POST {path}/v1/traces` and
-//!   `/v1/logs`), over plain HTTP to a loopback address only
+//!   `/v1/logs`). It also samples process and volume metrics on Unix, sent to `/v1/metrics`.
+//!   Everything goes over plain HTTP to a loopback address only
 //!   ([`ftll_protocol::settings::otlp_endpoint`] refuses anything else). The queue is bounded:
 //!   when the receiver is slow or gone, new items are dropped, never waited for.
 //! - `DO_NOT_TRACK=1` or `OTEL_SDK_DISABLED=true` keeps it off whatever is set.
@@ -18,6 +19,7 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
@@ -41,11 +43,20 @@ const LINGER: Duration = Duration::from_millis(500);
 /// How long connecting to, writing to and hearing from the receiver may take.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+#[cfg(unix)]
+mod metrics;
+
+#[derive(PartialEq, Eq)]
+struct Destination {
+    endpoint: OtlpEndpoint,
+    dir: PathBuf,
+}
+
 /// What the exporter knows, for the process.
 struct Export {
     on: AtomicBool,
-    endpoint: RwLock<Option<Arc<OtlpEndpoint>>>,
-    queue: OnceLock<SyncSender<(Arc<OtlpEndpoint>, Item)>>,
+    endpoint: RwLock<Option<Arc<Destination>>>,
+    queue: OnceLock<SyncSender<(Arc<Destination>, Item)>>,
     sent: AtomicU64,
     dropped: AtomicU64,
     failed: Mutex<Option<String>>,
@@ -73,11 +84,15 @@ fn opted_out() -> bool {
 
 /// Sends to `endpoint` from now on, or stops when `None`. Returns whether export is on: off when
 /// `DO_NOT_TRACK` or `OTEL_SDK_DISABLED` says so.
-pub fn set(endpoint: Option<OtlpEndpoint>) -> bool {
-    configure(endpoint.filter(|_| !opted_out()))
+pub fn set(endpoint: Option<OtlpEndpoint>, dir: &Path) -> bool {
+    configure(endpoint.filter(|_| !opted_out()), dir)
 }
 
-fn configure(endpoint: Option<OtlpEndpoint>) -> bool {
+fn configure(endpoint: Option<OtlpEndpoint>, dir: &Path) -> bool {
+    let endpoint = endpoint.map(|endpoint| Destination {
+        endpoint,
+        dir: dir.to_owned(),
+    });
     let export = export();
     let mut current = export.endpoint.write().unwrap_or_else(PoisonError::into_inner);
     if current.as_deref() == endpoint.as_ref() {
@@ -96,11 +111,17 @@ fn configure(endpoint: Option<OtlpEndpoint>) -> bool {
     }
     *current = endpoint.map(Arc::new);
     export.on.store(current.is_some(), Ordering::Release);
+    // Start sampling even on an idle commander. A full queue already wakes the sender.
+    if let Some(receiver) = current.as_ref()
+        && let Some(tx) = export.queue.get()
+    {
+        let _ = tx.try_send((receiver.clone(), Item::Wake));
+    }
     current.is_some()
 }
 
 // Each change creates a fresh Arc. Even re-enabling the same address starts a new batch.
-fn receiver_now() -> Option<Arc<OtlpEndpoint>> {
+fn receiver_now() -> Option<Arc<Destination>> {
     if !enabled() {
         return None;
     }
@@ -111,7 +132,7 @@ fn receiver_now() -> Option<Arc<OtlpEndpoint>> {
         .clone()
 }
 
-fn active(receiver: &Arc<OtlpEndpoint>) -> bool {
+fn active(receiver: &Arc<Destination>) -> bool {
     receiver_now().is_some_and(|current| Arc::ptr_eq(&current, receiver))
 }
 
@@ -144,11 +165,12 @@ pub fn status() -> Status {
 }
 
 enum Item {
+    Wake,
     Span(Value),
     Log(Value),
 }
 
-fn enqueue(receiver: Arc<OtlpEndpoint>, item: Item) {
+fn enqueue(receiver: Arc<Destination>, item: Item) {
     let export = export();
     let Some(tx) = export.queue.get() else { return };
     if tx.try_send((receiver, item)).is_err() {
@@ -156,19 +178,42 @@ fn enqueue(receiver: Arc<OtlpEndpoint>, item: Item) {
     }
 }
 
-fn send_loop(rx: Receiver<(Arc<OtlpEndpoint>, Item)>) {
-    while let Ok((mut endpoint, first)) = rx.recv() {
+fn send_loop(rx: Receiver<(Arc<Destination>, Item)>) {
+    let mut sampled: Option<(Arc<Destination>, Instant)> = None;
+    loop {
+        // Check the deadline between batches too. Continuous command traffic
+        // must not defer sampling, and a full queue can lose the wake message.
+        let (mut destination, first) = if let Some(receiver) = receiver_now().filter(|_| cfg!(unix)) {
+            let Some((_, at)) = sampled
+                .as_ref()
+                .filter(|(old, at)| Arc::ptr_eq(old, &receiver) && *at > Instant::now())
+            else {
+                sample(&receiver);
+                sampled = Some((receiver, Instant::now() + SAMPLE_INTERVAL));
+                continue;
+            };
+            match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(message) => message,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            sampled = None;
+            let Ok(message) = rx.recv() else { break };
+            message
+        };
         let (mut spans, mut logs) = (Vec::new(), Vec::new());
         let deadline = Instant::now() + LINGER;
-        let mut next = Some((endpoint.clone(), first));
+        let mut next = Some((destination.clone(), first));
         while let Some((receiver, item)) = next {
             if active(&receiver) {
-                if !Arc::ptr_eq(&receiver, &endpoint) {
+                if !Arc::ptr_eq(&receiver, &destination) {
                     spans.clear();
                     logs.clear();
-                    endpoint = receiver;
+                    destination = receiver;
                 }
                 match item {
+                    Item::Wake => {}
                     Item::Span(span) => spans.push(span),
                     Item::Log(log) => logs.push(log),
                 }
@@ -180,19 +225,37 @@ fn send_loop(rx: Receiver<(Arc<OtlpEndpoint>, Item)>) {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .ok();
         }
-        if !spans.is_empty() && active(&endpoint) {
+        if !spans.is_empty() && active(&destination) {
             let body = json!({"resourceSpans": [{
                 "resource": resource(),
                 "scopeSpans": [{"scope": {"name": "ftll"}, "spans": spans}],
             }]});
-            post(&endpoint, "/v1/traces", &body);
+            post(&destination.endpoint, "/v1/traces", &body);
         }
-        if !logs.is_empty() && active(&endpoint) {
+        if !logs.is_empty() && active(&destination) {
             let body = json!({"resourceLogs": [{
                 "resource": resource(),
                 "scopeLogs": [{"scope": {"name": "ftll"}, "logRecords": logs}],
             }]});
-            post(&endpoint, "/v1/logs", &body);
+            post(&destination.endpoint, "/v1/logs", &body);
+        }
+    }
+}
+
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
+
+fn sample(receiver: &Arc<Destination>) {
+    #[cfg(not(unix))]
+    let _ = receiver;
+    #[cfg(unix)]
+    {
+        let metrics = metrics::read(&receiver.dir);
+        if !metrics.is_empty() && active(receiver) {
+            let body = json!({"resourceMetrics": [{
+                "resource": resource(),
+                "scopeMetrics": [{"scope": {"name": "ftll"}, "metrics": metrics}],
+            }]});
+            post(&receiver.endpoint, "/v1/metrics", &body);
         }
     }
 }
@@ -214,6 +277,7 @@ fn post(endpoint: &OtlpEndpoint, signal: &str, body: &Value) {
     let items = body
         .pointer("/resourceSpans/0/scopeSpans/0/spans")
         .or_else(|| body.pointer("/resourceLogs/0/scopeLogs/0/logRecords"))
+        .or_else(|| body.pointer("/resourceMetrics/0/scopeMetrics/0/metrics"))
         .and_then(Value::as_array)
         .map_or(0, Vec::len) as u64;
     match request(endpoint, signal, body) {
@@ -318,7 +382,7 @@ fn nanos(at: SystemTime) -> String {
 
 /// What a span carries until it closes.
 struct Open {
-    receiver: Arc<OtlpEndpoint>,
+    receiver: Arc<Destination>,
     name: String,
     trace: String,
     id: String,
@@ -539,9 +603,9 @@ mod tests {
             let local = |path| {
                 ftll_protocol::settings::otlp_endpoint(&format!("http://127.0.0.1:{port}/{path}")).unwrap()
             };
-            assert!(configure(local("old")));
+            assert!(configure(local("old"), Path::new(".")));
             let old = tracing::info_span!("previous_receiver");
-            assert!(configure(local("otlp")));
+            assert!(configure(local("otlp"), Path::new(".")));
             drop(old);
             let request = tracing::info_span!(
                 "command",
@@ -574,6 +638,7 @@ mod tests {
                         .unwrap()
                         .clone(),
                 ),
+                "/otlp/v1/metrics" | "/old/v1/metrics" => {}
                 other => panic!("posted to {other}"),
             }
         }
@@ -605,7 +670,7 @@ mod tests {
         assert_eq!(status().dropped, 0);
 
         // Unset: the layer stops at once.
-        assert!(!set(None));
+        assert!(!set(None, Path::new(".")));
         tracing::subscriber::with_default(tracing_subscriber::registry().with(layer()), || {
             tracing::info_span!("after").in_scope(|| tracing::warn!("not sent either"));
         });

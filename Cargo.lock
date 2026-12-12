@@ -2364,6 +2364,7 @@ name = "ftll-otlp"
 version = "0.0.1"
 dependencies = [
  "ftll-protocol",
+ "nix",
  "serde_json",
  "tracing",
  "tracing-subscriber",

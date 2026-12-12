@@ -699,7 +699,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Diagnostics,
         section: "OpenTelemetry",
         title: "Local collector",
-        about: "Send command traces and warnings over OTLP/HTTP to a collector on the commander's machine. \
+        about: "Send traces, warnings and resource metrics to a local OTLP/HTTP collector. \
                 Clear the address to stop.",
         control: Control::Text {
             placeholder: "http://127.0.0.1:4318",

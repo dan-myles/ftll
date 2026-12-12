@@ -31,7 +31,9 @@ crates/ftll-store                 crates/ftll-backend      The event log and pro
 crates/ftll-mcp                          │               The agents' MCP server; both roles use it.
 crates/ftll-otlp                         │               OpenTelemetry to a receiver on this machine,
                                          │               when the user sets one; `ftll up` and the
-                                         │               commander use it.
+                                         │               commander use it. On Unix the sender samples
+                                         │               CPU time, peak resident memory and space
+                                         │               available on the data volume every 30 s.
                                          │
                                   crates/ftll-opencode, (later) others   Each drives one agent harness.
 

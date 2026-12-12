@@ -113,7 +113,7 @@ async fn set(
             .map_err(internal)?;
             // Apply in commit order so a delayed save cannot turn export back on after a reset.
             if update_export {
-                apply_otlp(&values);
+                apply_otlp(&values, core.dir());
             }
             Ok((values, true))
         })
@@ -132,24 +132,24 @@ async fn set(
 // Diagnostics (N3/S5)
 const OTLP: &str = "diagnostics.otlp_endpoint";
 
-/// Sends this process's spans and warnings where `diagnostics.otlp_endpoint` says, or nowhere:
+/// Sends this process's traces, warnings and resource metrics where `diagnostics.otlp_endpoint` says, or nowhere:
 /// at start, and after each change.
 pub async fn sync_otlp(commander: &Arc<Commander>) {
     commander
         .read(|core| {
             if let Ok(values) = store::load(core.conn()) {
-                apply_otlp(&values);
+                apply_otlp(&values, core.dir());
             }
         })
         .await;
 }
 
-fn apply_otlp(values: &Values) {
+fn apply_otlp(values: &Values, dir: &std::path::Path) {
     let text = values.resolve(OTLP, None, None).value;
     let endpoint = text
         .as_str()
         .and_then(|text| settings::otlp_endpoint(text).ok().flatten());
-    ftll_otlp::set(endpoint);
+    ftll_otlp::set(endpoint, dir);
 }
 
 /// The settings `machine` runs with: its values, and overrides for the projects it holds.

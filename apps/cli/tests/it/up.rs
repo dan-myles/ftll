@@ -212,7 +212,7 @@ async fn a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says() {
 }
 
 /// OpenTelemetry export (N3/S5): off until the user sets a receiver on this machine; then each
-/// command the commander answers arrives there as a span named for it, and a failed one says so.
+/// command arrives as a span and the commander reports its resource use on Unix.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -267,9 +267,13 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
         .await
         .unwrap_err();
     let mut spans = Vec::new();
+    let mut metrics = Vec::new();
     let named = |spans: &[serde_json::Value], name: &str| spans.iter().find(|s| s["name"] == name).cloned();
     tokio::time::timeout(WAIT, async {
-        while named(&spans, "machine.list").is_none() || named(&spans, "machine.remirror").is_none() {
+        while named(&spans, "machine.list").is_none()
+            || named(&spans, "machine.remirror").is_none()
+            || (cfg!(unix) && metrics.is_empty())
+        {
             let (stream, _) = receiver.accept().await.unwrap();
             let mut reader = BufReader::new(stream);
             let mut first = String::new();
@@ -292,8 +296,17 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
                 .await
                 .unwrap();
-            if first.starts_with("POST /v1/traces ") {
-                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            if first.starts_with("POST /v1/metrics ") {
+                assert!(!body.to_string().contains(data.path().to_str().unwrap()));
+                metrics.extend(
+                    body["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .cloned(),
+                );
+            } else if first.starts_with("POST /v1/traces ") {
                 spans.extend(
                     body["resourceSpans"][0]["scopeSpans"][0]["spans"]
                         .as_array()
@@ -305,7 +318,28 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
         }
     })
     .await
-    .expect("the collector receives both command spans");
+    .expect("the collector receives command spans and a resource sample");
+    #[cfg(unix)]
+    {
+        let cpu = named(&metrics, "process.cpu.time").unwrap();
+        assert_eq!(cpu["unit"], "s");
+        assert_eq!(cpu["sum"]["aggregationTemporality"], 2);
+        assert_eq!(cpu["sum"]["isMonotonic"], true);
+        let seconds = cpu["sum"]["dataPoints"][0]["asDouble"].as_f64().unwrap();
+        assert!(seconds > 0.0);
+        let bytes = |name| {
+            let metric = named(&metrics, name).unwrap();
+            assert_eq!(metric["unit"], "By");
+            let value = metric["gauge"]["dataPoints"][0]["asInt"].as_str().unwrap();
+            value.parse::<u64>().unwrap()
+        };
+        let peak = bytes("ftll.process.memory.peak");
+        let available = bytes("ftll.storage.available");
+        assert!(peak > 0);
+        println!(
+            "Local OTLP sample: {seconds} CPU seconds, {peak} peak resident bytes, {available} available bytes"
+        );
+    }
     assert_eq!(named(&spans, "machine.list").unwrap()["status"]["code"], 1);
     assert_eq!(
         named(&spans, "machine.remirror").unwrap()["status"]["code"],
