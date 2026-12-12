@@ -3,7 +3,8 @@
 //! repository. A thread of the project calls `ftll_project_hub` `bootstrap_project` with a goal and
 //! one Board task; the swarm comes up, its orchestrator wakes on the bootstrap, delegates the task
 //! to a worker under its charter, and the worker finishing lands on the swarm's overview (its
-//! agents, the day's finished runs, spend by role) as the app's `subscribe_hub` reads it.
+//! agents, the day's finished runs, spend by role) as the app's `subscribe_hub` reads it. Follow
+//! the seeded task itself through review or landing, without a person changing its status.
 //!
 //! The model: `FTLL_E2E_MODEL`, else the user's gateway through BYOK (as `e2e_board`), else
 //! `opencode/big-pickle`. Ignored by default: `scripts/e2e/bootstrap.sh`, or
@@ -14,6 +15,7 @@
 use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
+use ftll_protocol::hub::board::{BoardView, TaskStatus};
 use ftll_protocol::hub::{HubState, Hubs};
 use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Place};
@@ -281,6 +283,45 @@ async fn a_bootstrapped_swarm_delegates_its_board_task_and_the_result_lands_on_i
         done.wakes.iter().any(|w| !w.summaries.is_empty()),
         "the bootstrap woke it"
     );
+    // The overview counts InReview as open. A worker can hand off its branch before
+    // the orchestrator wakes to review and land it. Watch task #1, not aggregate counts.
+    let mut board = Client::connect_as(addr, Some(auth)).await;
+    let watch = RequestId("bootstrap-board".into());
+    let mut view = BoardView::tasks(project.id.clone(), 20);
+    view.open = Some(1);
+    assert_eq!(
+        board
+            .request_as(watch.clone(), Request::SubscribeBoard { view })
+            .await,
+        Ok(Reply::Subscribed)
+    );
+    let finished_at = Instant::now();
+    let mut status = None;
+    let _ = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let (id, item) = board.next_stream_within(WORK).await;
+            if id == watch
+                && let StreamItem::Board(page) = item
+                && let Some(task) = page.tasks.iter().find(|t| t.seq == 1)
+            {
+                status = Some(task.status);
+                println!(
+                    "Board #1 after worker +{:?}: {:?}, review {:?}",
+                    finished_at.elapsed(),
+                    task.status,
+                    task.review
+                );
+                if task.status == TaskStatus::Done {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
     approving.abort();
+    assert!(
+        matches!(status, Some(TaskStatus::Done | TaskStatus::InReview)),
+        "Board #1 must reach review or land after the worker finishes, got {status:?}"
+    );
     println!("bootstrap: ok");
 }
