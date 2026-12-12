@@ -529,6 +529,14 @@ cargo test --release -p ftll-ui --test it perf::                                
 
 Compare runs only within the same load band, or run before and after back to back.
 
+Why, measured (A1, 2026-12-11): the motion budgets read about twice as high in a low-lane run at
+load 26 as at load 21 (`sidebar` 1.08 to 1.90 ms, `move` 0.50 to 1.08). Run back to back in one
+gate slot, alternating three times at load 17 to 19, `58f26f7c` and main read alike (`sidebar`
+0.88 to 1.12 ms against 0.88 to 0.93, `move` 0.48 to 0.56 against 0.44 to 0.63): load, not a
+regression. The same A/B judged a change too: memoising the batch view's rows left its p99 where
+it was (1.65 to 1.74 ms either way), so it wasn't shipped. A beat's cost there is layout, not
+the view function (0.16 ms of it).
+
 | Metric | Budget |
 | --- | --- |
 | Frame CPU while streaming or scrolling | p99 under 2 ms (§7.1); never over one 120 Hz frame (8.33 ms) |
