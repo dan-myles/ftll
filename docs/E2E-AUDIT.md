@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 90 | 22 | 0 | 112 |
+| CORE | 95 | 17 | 0 | 112 |
 | IMP | 30 | 51 | 0 | 81 |
 | NICE | 26 | 31 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 151 | 104 | 0 | 255 |
+| Total | 156 | 99 | 0 | 255 |
 
 ## How to read the table
 
@@ -317,7 +317,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings](PARITY.md#L237) | CORE | a | `e2e/hub.sh` enables a swarm and gets an answer. Turning it off has component coverage. |
 | [Project manager thread with model picker](PARITY.md#L238) | CORE | a | `e2e/hub.sh` configures the orchestrator model and verifies its reply. The picker has Runtime coverage. |
 | [Event inbox, coalescing and the wake loop](PARITY.md#L239) | CORE | a | `e2e_bootstrap` checks wake summaries and the Board result. Coalescing has simulation coverage. |
-| [Circuit breaker (hourly budget, tight loop, consecutive failures) with reset](PARITY.md#L240) | CORE | b | hub_simulation trips the tight-loop breaker and checks the alert. |
+| [Circuit breaker (hourly budget, tight loop, consecutive failures) with reset](PARITY.md#L240) | CORE | a | `e2e/swarm-inbox.sh` trips the hourly breaker, holds the completed issue until reset, then delivers it once. Tight loops and consecutive failures have component coverage. |
 | [Session rotation with a brief, model fallback and failure alert](PARITY.md#L241) | IMP | b | hub_simulation checks the rotation brief at turn 41. |
 | [Per-turn project context injection, capped, zero cost for non-hub projects](PARITY.md#L242) | CORE | a | `e2e/hub.sh` reads the bounded instruction entry from OpenCode. |
 | [Delegation charter: Board first, workers in worktrees](PARITY.md#L243) | IMP | b | `tools::hub` checks the charter. Bootstrap reaches review but does not assert worktree placement. |
@@ -352,7 +352,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Dream runs as a dedicated read-only worker with revision-checked tools](PARITY.md#L263) | CORE | a | `e2e/dream.sh` runs a dedicated worker and reads back its revised facts. |
 | [Triggers: manual, idle, nightly at a set time](PARITY.md#L264) | CORE | a | `e2e_dream` starts a manual run. Idle and nightly schedules have component coverage. |
-| [`dream_inputs` coverage and `dream_finish` with proposed tasks and habits](PARITY.md#L265) | CORE | b | `tools::dream` checks coverage, proposed tasks and habits. The live run checks only revised facts. |
+| [`dream_inputs` coverage and `dream_finish` with proposed tasks and habits](PARITY.md#L265) | CORE | a | `e2e/swarm-inbox.sh` writes a journal, runs the real dream worker, and checks input coverage, proposed task and probation habit, then leaves a new entry for the next dream. |
 | [Dream run list, per-run revisions, revert a run; `partial` on time cap](PARITY.md#L266) | IMP | b | `hub::dreams::tests` and hub_simulation cover history, revert and a partial run at the cap. |
 | [Code-drift check on memory citations](PARITY.md#L267) | NICE | a | `e2e_dream` moves code and checks the corrected citation and revision. |
 
@@ -413,10 +413,10 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Create a captain: name, project, host, model, access](PARITY.md#L303) | CORE | a | `e2e/captain-ui.sh` creates a named swarm and checks the saved project, name and machine. |
 | [Promote a thread to a captain; demote, archive, delete](PARITY.md#L304) | IMP | b | `tools::captain` exercises lifecycle commands with a scripted fleet. |
 | [Crew: threads a captain starts join; add, release, move between crews](PARITY.md#L305) | CORE | a | `e2e_captain` verifies the launched thread joins the crew. Reassignment has component tests. |
-| [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | b | `tools::captain` and captain_simulation check delivery. The live lead waits for a reply without checking each event. |
-| [Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned](PARITY.md#L307) | CORE | b | `tools::captain` and `captains::tests` exercise Drive edits and access. |
+| [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | a | `e2e/swarm-inbox.sh` checks completed, waiting and failed turns in the captain inbox, then drains them in one manual wake. |
+| [Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned](PARITY.md#L307) | CORE | a | `e2e/swarm-inbox.sh` writes five Drive files, reads two revisions of NOTES.md and rejects a stale write. |
 | [`CREW.md` injected into every crew thread each turn](PARITY.md#L308) | CORE | a | `e2e_captain` reads the crew instruction entry back from OpenCode. |
-| [Issues tracked as Board tasks assigned to crew threads](PARITY.md#L309) | CORE | b | `tools::captain` checks Board issues assigned to crew threads. |
+| [Issues tracked as Board tasks assigned to crew threads](PARITY.md#L309) | CORE | a | `e2e/swarm-inbox.sh` creates a Board issue, claims it for the crew thread, checks the lease and watches the open count drop from one to zero. |
 | ["Crew runs on": any, one machine or a set; per-thread override](PARITY.md#L310) | CORE | a | `e2e/captain-ui.sh` selects a machine and `e2e_captain` verifies crew placement. Overrides have component tests. |
 | [Captain view: overview, in-progress issues, crew beside the chat, drive](PARITY.md#L311) | CORE | a | `e2e/captain-ui.sh` asserts the crew view opens. Drive and issue navigation have Runtime tests. |
 | [Read-only planner profile for PMs and captains](PARITY.md#L312) | IMP | a | `e2e_hub` and `e2e_captain` inspect shell and edit denies in OpenCode. |

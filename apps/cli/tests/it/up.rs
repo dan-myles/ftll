@@ -354,6 +354,8 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
 mod git;
 #[cfg(unix)]
 mod links;
+#[cfg(unix)]
+mod swarm;
 
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
@@ -757,6 +759,18 @@ async fn gateway_turn(
     thread: &ftll_protocol::ThreadId,
     text: &str,
 ) -> ftll_protocol::TokenUsage {
+    gateway_tool_turn(app, thread, text, &[]).await
+}
+
+#[cfg(unix)]
+async fn gateway_tool_turn(
+    app: &mut Client,
+    thread: &ftll_protocol::ThreadId,
+    text: &str,
+    allowed: &[&str],
+) -> ftll_protocol::TokenUsage {
+    use ftll_protocol::{ApprovalDecision, ItemStatus, TurnItemBody};
+
     app.command(Command::MessageSend {
         thread: thread.clone(),
         text: text.into(),
@@ -775,12 +789,30 @@ async fn gateway_turn(
             continue;
         };
         match record.event {
-            Event::ItemUpserted { item } => {
-                if let ftll_protocol::TurnItemBody::Usage { usage } = item.body {
-                    last = Some((item.run, usage));
+            Event::ItemUpserted { item } if &item.thread == thread => match item.body {
+                TurnItemBody::Usage { usage } => last = Some((item.run, usage)),
+                TurnItemBody::ApprovalRequest { approval, action, .. }
+                    if item.status == ItemStatus::Running =>
+                {
+                    assert!(
+                        allowed.contains(&action.as_str()),
+                        "unexpected approval for {action}"
+                    );
+                    app.command(Command::ApprovalRespond {
+                        thread: thread.clone(),
+                        approval,
+                        decision: ApprovalDecision::Once,
+                    })
+                    .await
+                    .unwrap();
                 }
-            }
-            Event::RunFinished { run, outcome, .. } => {
+                _ => {}
+            },
+            Event::RunFinished {
+                run,
+                outcome,
+                thread: owner,
+            } if &owner == thread => {
                 assert!(matches!(outcome, ftll_protocol::RunOutcome::Completed));
                 let (owner, usage) = last.expect("turn reported tokens");
                 assert_eq!(owner.as_ref(), Some(&run));
