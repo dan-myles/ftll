@@ -15,7 +15,7 @@ use crate::app::State;
 use crate::theme::glass;
 
 /// The glass key of this module's dialogs.
-pub const GLASS: &str = "organize-glass";
+pub const GLASS: &str = "organize-panel";
 
 /// A thread's link, which `ftll://` deep links open: `ftll://thread/<id>`.
 pub fn thread_link(thread: &ThreadId) -> String {

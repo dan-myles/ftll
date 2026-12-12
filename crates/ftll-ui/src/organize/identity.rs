@@ -2,10 +2,10 @@
 
 use ftll_protocol::sidebar::{ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
-use rune::{El, TextEdit, col, row, text_input};
+use rune::{El, TextEdit, col, el, row, text_input};
 
 use crate::State;
-use crate::theme::parts::{Keys, Tone};
+use crate::theme::parts::{Button, Keys, Look, Tone};
 use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
 
 #[derive(Debug)]
@@ -119,7 +119,18 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 }
             });
         if selected {
-            theme::glass::lit(th, item)
+            item.child(
+                el().key("identity-lit")
+                    .absolute(0., 0.)
+                    .w_full()
+                    .h_full()
+                    .radius(radius::CONTROL)
+                    .fill(th.select)
+                    .paint_order(-1)
+                    .matched("identity-lit")
+                    .matched_in_place()
+                    .matched_motion(motion::SNAP),
+            )
         } else {
             motion::hover(item, th.hover)
         }
@@ -137,9 +148,22 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(space::X1)
-                    .child(text::line(th, "Name", text::UI_STRONG).color(th.ink))
-                    .child(field)
-                    .children(error.map(|e| text::para(th, e, text::UI).color(th.fail))),
+                    // Keep the caret and the icon choices still as the name empties.
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(space::X3)
+                            .child(text::line(th, "Name", text::UI_STRONG).color(th.ink))
+                            .children(error.map(|e| {
+                                motion::screen(
+                                    text::para(th, e, text::UI)
+                                        .key("identity-error")
+                                        .shrink()
+                                        .color(th.fail),
+                                )
+                            })),
+                    )
+                    .child(field),
             )
             .child(
                 col()
@@ -163,8 +187,16 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                             .on_press(State::close_organize),
                     )
                     .child(
-                        theme::button_keys(th, "identity-save", "Save", Tone::Primary, Keys::Return)
-                            .disabled(error.is_some())
+                        Button::new("Save")
+                            .tone(Tone::Primary)
+                            .keys(Keys::Return)
+                            .look(if error.is_some() {
+                                Look::Disabled
+                            } else {
+                                Look::Rest
+                            })
+                            .build(th)
+                            .key("identity-save")
                             .on_press(State::save_identity),
                     ),
             ),

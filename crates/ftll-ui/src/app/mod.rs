@@ -73,9 +73,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Named swarms (H7): the create sheet.
     overlays.push(crate::captains::create::overlay(s, &th));
     // Batches (H10): the start sheet.
-    overlays.extend(crate::captains::swarm::start::overlays(s, &th));
+    overlays.push(crate::captains::swarm::start::overlay(s, &th));
     // Organize (N1): the custom snooze dialog.
-    overlays.extend(crate::organize::view::overlays(s, &th));
+    overlays.push(crate::organize::view::overlay(s, &th));
     // New and publish (N1): New project and Publish.
     overlays.extend(crate::create::view::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.

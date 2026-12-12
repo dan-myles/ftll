@@ -138,10 +138,28 @@ pub fn solid_sheet<S: 'static>(
     view: impl FnOnce(&Theme) -> Option<El>,
     close: fn(&mut S),
 ) -> El {
-    let th = &th.solid(true);
+    text_sheet(&th.solid(true), key, panel_key, view, close, |_| {})
+}
+
+/// Keep text legible as the sheet rises. The scrim fades independently and
+/// the glass keeps its own backdrop until the last frame of the wipe.
+pub fn text_sheet<S: 'static>(
+    th: &Theme,
+    key: &str,
+    panel_key: &'static str,
+    view: impl FnOnce(&Theme) -> Option<El>,
+    close: fn(&mut S),
+    mounted: fn(&mut S),
+) -> El {
     let panel = view(th).map(|content| {
-        let panel = glass::sheet(th, el().key(panel_key));
-        let panel = opaque(th, panel, motion::float_in(th), rune::Edge::Top);
+        let panel = glass::sheet(
+            th,
+            el().key(panel_key)
+                .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),
+        );
+        let mut rise = motion::float_in(th);
+        rise.insertion.offset.y = space::X2;
+        let panel = opaque(th, panel, rise, rune::Edge::Top);
         panel.child(col().padding(space::X6).modal(true, close).child(content))
     });
     let scrim = panel.is_some().then(|| {

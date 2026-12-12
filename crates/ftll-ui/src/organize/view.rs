@@ -246,33 +246,22 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// The dialogs, over the window, while one is open or its glass is leaving.
-pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
-    let leaving = s.appearance.blur.holder() == Some(super::GLASS);
-    if s.organize.relocate.picker.is_some()
-        || s.organize.import.preview.is_some()
-        || (!s.organize.dialog() && !leaving)
-    {
-        return vec![widgets::solid_sheet(
-            th,
-            "organize-dialog",
-            "organize-panel",
-            |th| super::relocate::dialog(s, th).or_else(|| super::import::dialog(s, th)),
-            State::close_organize,
-        )];
-    }
-    let th = glass::admitted(th, s.organize.admission);
-    let content = custom_snooze(s, &th)
-        .or_else(|| group_dialog(s, &th))
-        .or_else(|| super::identity::dialog(s, &th));
-    vec![widgets::sheet(
-        &th,
+/// All project dialogs share one glass layer, including the exit.
+pub fn overlay(s: &State, th: &Theme) -> El {
+    widgets::text_sheet(
+        &glass::admitted(th, s.organize.admission),
         "organize-dialog",
         super::GLASS,
-        content,
+        |th| {
+            custom_snooze(s, th)
+                .or_else(|| group_dialog(s, th))
+                .or_else(|| super::identity::dialog(s, th))
+                .or_else(|| super::relocate::dialog(s, th))
+                .or_else(|| super::import::dialog(s, th))
+        },
         State::close_organize,
         State::admit_organize,
-    )]
+    )
 }
 
 /// Escape closes the open dialog.

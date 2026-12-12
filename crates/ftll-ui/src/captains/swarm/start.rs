@@ -9,8 +9,8 @@ use ftll_protocol::{Command, ProjectId, Reply, RequestId};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Theme, glass, parts, radius, space, text};
+use crate::theme::parts::{Keys, Look, Tone};
+use crate::theme::{self, Theme, glass, motion, parts, radius, space, text};
 use crate::widgets;
 
 /// The sheet's glass, as the blur slot knows it.
@@ -408,28 +408,35 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 selected,
                 |s: &mut State, i| s.start_collect([Collect::None, Collect::Report, Collect::Review][i]),
             ))
-            .child(text::para(th, help, text::UI).color(th.ink2)),
+            .child(motion::screen(
+                text::para(th, help, text::UI)
+                    .key(format!("batch-help-{selected}"))
+                    .color(th.ink2),
+            )),
     );
-    if let Some(error) = &start.error {
-        form = form.child(
-            text::para(th, error.clone(), text::UI)
-                .key("batch-start-error")
-                .color(th.ink),
-        );
-    }
-    let go = parts::Button::new(if start.sent.is_some() {
-        "Starting…"
-    } else {
-        "Start batch"
-    })
-    .tone(Tone::Primary)
-    .keys(Keys::Return)
-    .build(th)
-    .key("batch-start-go")
-    .on_press(|s: &mut State| s.start_submit());
+    let go = parts::Button::new("Start batch")
+        .tone(Tone::Primary)
+        .look(if start.sent.is_some() {
+            Look::Busy
+        } else {
+            Look::Rest
+        })
+        .keys(Keys::Return)
+        .build(th)
+        .key("batch-start-go")
+        .on_press(|s: &mut State| s.start_submit());
     Some(
         form.child(
             parts::sheet_actions(th)
+                .children(start.error.as_ref().map(|error| {
+                    motion::screen(
+                        text::para(th, error.clone(), text::UI)
+                            .key("batch-start-error")
+                            .color(th.fail)
+                            .grow(1.)
+                            .shrink(),
+                    )
+                }))
                 .child(
                     theme::button_keys(th, "batch-start-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                         .on_press(State::close_start_batch),
@@ -439,21 +446,16 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// The sheet over the window, while it shows.
-pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
-    let leaving = s.appearance.blur.holder() == Some(GLASS);
-    if s.hub.batches.start.is_none() && !leaving {
-        return Vec::new();
-    }
-    let th = glass::admitted(th, s.hub.batches.admission);
-    vec![widgets::sheet(
-        &th,
+/// The batch page can open behind the sheet as it leaves.
+pub fn overlay(s: &State, th: &Theme) -> El {
+    widgets::text_sheet(
+        &glass::admitted(th, s.hub.batches.admission),
         "batch-start-sheet",
         GLASS,
-        body(s, &th),
+        |th| body(s, th),
         State::close_start_batch,
         State::admit_start_batch,
-    )]
+    )
 }
 
 /// Escape closes the sheet.

@@ -5,6 +5,6 @@ mod confirm;
 mod menu;
 mod toast;
 
-pub use confirm::{Question, above_composer, confirm, sheet, solid_sheet};
+pub use confirm::{Question, above_composer, confirm, sheet, solid_sheet, text_sheet};
 pub use menu::{Entry, MenuAt, menu};
 pub use toast::{ToastAction, toast};

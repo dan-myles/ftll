@@ -737,6 +737,20 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.open_model_picker()
             }
         }),
+        ("project-identity", "edit-project", |s, _| {
+            if s.organize.identity.is_some() {
+                s.close_organize();
+            } else {
+                s.edit_identity("p-ftll".into());
+            }
+        }),
+        ("batch-start", "batch-form", |s, _| {
+            if s.hub.batches.start.is_some() {
+                s.close_start_batch();
+            } else {
+                s.start_batch(None);
+            }
+        }),
         ("sidebar-groups", "group-dialog", |s, _| {
             if s.organize.dialog() {
                 s.close_organize();
@@ -798,6 +812,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             } else {
                 s.transcript
                     .zoom(Some(crate::thread::scenes::header_uri().into()));
+                // The scene has already decoded and announced its thumbnail. Finish the
+                // full image before the zoom's first frame, at a fixed point in the run.
+                let limit = Instant::now() + std::time::Duration::from_secs(60);
+                while !s.transcript.images.poll() {
+                    assert!(Instant::now() < limit, "images/zoom: full image did not decode");
+                    std::thread::yield_now();
+                }
             }
         }),
         // Organize (N1): Snooze until…, opened over a thread and closed.
@@ -1002,6 +1023,16 @@ fn play_moment(scene: &str, what: &str, act: Act, reduced: bool) -> Run<State> {
         .unwrap_or_else(|| panic!("no scene {scene}"))
         .1;
     let mut run = Run::new(open(setter, reduced), 60.0);
+    // These scenes share a formula rendered by a worker. The simulated clock can
+    // run through a whole second of idle frames before that worker gets a turn.
+    if matches!(scene, "diagrams" | "quote-chip" | "read-aloud") {
+        let limit = Instant::now() + std::time::Duration::from_secs(60);
+        while run.rt.find("math").is_none() {
+            assert!(Instant::now() < limit, "{scene}/{what}: formula did not render");
+            std::thread::yield_now();
+            run.rt.frame(0.);
+        }
+    }
     run.idle(1.0);
     run.step();
     for step in [what, "again"] {
@@ -1026,13 +1057,77 @@ fn play_moment(scene: &str, what: &str, act: Act, reduced: bool) -> Run<State> {
 fn the_common_moments_spring_without_snapping() {
     let mut wrong = Vec::new();
     for (scene, what, act) in common_moments() {
-        for f in play_moment(scene, what, act, false).finish() {
+        let run = play_moment(scene, what, act, false);
+        for f in run.finish() {
             if SNAPS.contains(&f.kind) {
-                wrong.push(format!("{scene}/{what}: {f}"));
+                let name = f.element.trim_end_matches(" (pixels)");
+                let mut detail = format!("{scene}/{what}: {f}");
+                for track in &run.rec.tracks {
+                    if motion_gate::short(&track.path) == name {
+                        for (frame, snap) in &track.frames {
+                            if frame.abs_diff(f.frame) <= 1 {
+                                detail.push_str(&format!(
+                                    "\n  frame {frame} rect {:?} opacity {:.3} scale {:.3}",
+                                    snap.rect, snap.op, snap.scale
+                                ));
+                            }
+                        }
+                    }
+                }
+                wrong.push(detail);
             }
         }
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{} motion failures\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn editing_a_project_keeps_the_caret_and_actions_in_place() {
+    for reduced in [false, true] {
+        let mut rt = open(crate::organize::identity::edit_scene, reduced);
+        rt.frame(0.);
+        rt.settle_all();
+        let anchors = |rt: &Runtime<State>| {
+            ["identity-name", "identity-tools", "identity-save"].map(|key| rt.presented(key).unwrap().0)
+        };
+        let start = anchors(&rt);
+        for key in [rune::Key::Backspace, rune::Key::Text("Beacon".into())] {
+            let empty = key == rune::Key::Backspace;
+            rt.key(rune::KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            for _ in 0..12 {
+                rt.frame(1. / 60.);
+                assert_eq!(anchors(&rt), start);
+            }
+            assert_eq!(rt.find("identity-error").is_some(), empty);
+        }
+
+        // A second choice retargets the same highlight, even mid-slide.
+        for target in ["identity-tools", "identity-web"] {
+            rt.click(target);
+            rt.frame(1. / 60.);
+            if reduced {
+                assert_eq!(
+                    rt.presented("identity-lit").unwrap().0,
+                    rt.presented(target).unwrap().0
+                );
+            }
+        }
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(
+            rt.presented("identity-lit").unwrap().0,
+            rt.presented("identity-web").unwrap().0
+        );
+    }
 }
 
 /// A segmented control's pill and a tab strip's rule are one element each, drawn under the strip
