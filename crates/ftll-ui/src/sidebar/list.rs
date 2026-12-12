@@ -996,6 +996,9 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
             },
             move |s: &State, i| row(s, &theme, i),
         )
+        // Keep half a viewport beyond each edge. The fixed row heights let
+        // Rune jump straight to a new range even on a large wheel step.
+        .virtual_overscan(0.5, 0.25)
         .virtual_rows_version(rows)
         .virtual_row_heights(|s: &State, i| index_of(s).and_then(|x| x.height(s, i)))
         .virtual_row_heights_version(heights)

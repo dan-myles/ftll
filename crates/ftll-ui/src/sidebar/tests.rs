@@ -1688,6 +1688,31 @@ fn rows_coming_and_going_above_the_view_leave_the_reader_in_place() {
     );
 }
 
+/// A wheel step can cross the entire margin in one frame. The list still
+/// covers the visible area without mounting several screens of extra rows.
+#[test]
+fn large_wheel_steps_keep_the_viewport_covered() {
+    let mut rt = big_runtime(2_000, 760.0);
+    rt.update(|s, _| s.appearance.look = crate::APP_LOOK);
+    frame(&mut rt);
+    for delta in [-3_000., -9_000., 6_000., -4_500., 1_500.] {
+        rt.wheel(160., 400., delta);
+        frame(&mut rt);
+        let elements = rt.elements();
+        let rows: Vec<_> = elements
+            .iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-thread-")))
+            .collect();
+        assert!(rows.len() < 120, "{} mounted", rows.len());
+        for y in [240., 400., 560.] {
+            assert!(
+                rows.iter().any(|e| e.rect[1] <= y && e.rect[1] + e.rect[3] >= y),
+                "no row at {y} after wheel step {delta}"
+            );
+        }
+    }
+}
+
 /// Stepping through threads with the keyboard past the bottom of the view keeps the selected
 /// row in view.
 #[test]
