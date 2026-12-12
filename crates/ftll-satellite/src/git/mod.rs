@@ -35,6 +35,7 @@ pub(crate) mod hooks;
 // Projects and scripts
 pub mod pull;
 pub mod restore;
+pub(crate) mod retire;
 pub mod run;
 pub mod watch;
 pub mod workspace;

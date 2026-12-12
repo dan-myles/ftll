@@ -107,7 +107,10 @@ impl Set {
     }
 }
 
-async fn lock_all<'a>(state: &Git, dirs: impl Iterator<Item = &'a Path>) -> Vec<OwnedMutexGuard<()>> {
+pub(crate) async fn lock_all<'a>(
+    state: &Git,
+    dirs: impl Iterator<Item = &'a Path>,
+) -> Vec<OwnedMutexGuard<()>> {
     let mut sorted: Vec<_> = dirs.collect();
     sorted.sort_unstable();
     sorted.dedup();

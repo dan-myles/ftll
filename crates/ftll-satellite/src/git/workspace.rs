@@ -563,6 +563,10 @@ impl<B: Backend> Orchestrator<B> {
         if let Some(other) = others.first() {
             return Err(conflict(format!("“{}” also works in this worktree", other.title)));
         }
+        if !workspace.repositories.is_empty() {
+            self.retire_group(&thread, &workspace, Some(force)).await?;
+            return Ok(Reply::Accepted);
+        }
         if busy(thread.status) {
             return Err(conflict("Stop the thread before removing its worktree"));
         }

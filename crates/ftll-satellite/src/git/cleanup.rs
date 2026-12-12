@@ -56,7 +56,7 @@ pub fn wants_checkout(command: &Command) -> Option<&ThreadId> {
 
 /// Whether nothing in the worktree at `dir` would be lost by removing it, and its branch: no
 /// changes or untracked files, on a branch that is pushed or already in `base`.
-async fn removable(dir: &Path) -> Result<Option<String>, RpcError> {
+pub(super) async fn removable(dir: &Path) -> Result<Option<String>, RpcError> {
     let out = git(
         dir,
         ["status", "--porcelain=v2", "-z", "--untracked-files=normal"],
@@ -111,7 +111,7 @@ impl<B: Backend> Orchestrator<B> {
         (days > 0).then_some(days)
     }
 
-    async fn park(&self, thread: ThreadId, branch: Option<String>) -> Result<(), RpcError> {
+    pub(super) async fn park(&self, thread: ThreadId, branch: Option<String>) -> Result<(), RpcError> {
         self.with(move |inner, live| {
             if inner.store.thread(&thread).map_err(internal)?.is_none() {
                 return Ok(());
@@ -155,6 +155,14 @@ impl<B: Backend> Orchestrator<B> {
                 && !shared;
             // A thread parked by a pass that stopped before the removal (a crash) is settled
             // either way: the removal finishes, or the mark goes.
+            if !workspace.repositories.is_empty() {
+                if (eligible || workspace.parked.is_some())
+                    && matches!(self.retire_group(thread, workspace, None).await, Ok(true))
+                {
+                    parked.push(thread.id.clone());
+                }
+                continue;
+            }
             let half_parked =
                 workspace.parked.is_some() && tokio::fs::try_exists(&workspace.path).await.unwrap_or(false);
             if !half_parked && (workspace.parked.is_some() || !eligible) {
@@ -273,6 +281,9 @@ impl<B: Backend> Orchestrator<B> {
         let Some(workspace) = found.workspace.as_deref() else {
             return Ok(());
         };
+        if !workspace.repositories.is_empty() && workspace.parked.is_some() {
+            return self.reopen_group(&found, workspace).await;
+        }
         if workspace.parked.is_none() {
             return Ok(());
         }

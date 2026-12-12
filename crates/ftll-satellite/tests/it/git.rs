@@ -2817,6 +2817,34 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
         (read(&shop_dir), read(&stock_dir)),
         ("edited\n".into(), "mine\n".into())
     );
+    use ftll_protocol::sidebar::Shelf;
+    let mut settings = ftll_protocol::settings::MachineSettings::default();
+    settings
+        .values
+        .insert(ftll_satellite::git::cleanup::SETTING.into(), 1.into());
+    daemon.orchestrator.settings.set(settings);
+    let place = |shelf| Command::ThreadShelve {
+        thread: thread.id.clone(),
+        shelf,
+    };
+    client.command(place(Shelf::Archived)).await.unwrap();
+    let later = ftll_satellite::store::now() + 2 * 24 * 3_600_000;
+    let cleanup = || daemon.orchestrator.cleanup_pass(later);
+    sh(&shop_dir, &["reset", "--hard", "HEAD"]);
+    assert!(cleanup().await.is_empty());
+    assert!(shop_dir.exists() && stock_dir.exists());
+    sh(&stock_dir, &["reset", "--hard", "HEAD"]);
+    std::fs::remove_file(stock_dir.join("cache")).unwrap();
+    write(root, "outside.md", "outside");
+    assert!(cleanup().await.is_empty());
+    std::fs::remove_file(root.join("outside.md")).unwrap();
+    assert_eq!(cleanup().await, std::slice::from_ref(&thread.id));
+    assert!(!root.exists());
+    client.command(place(Shelf::Active)).await.unwrap();
+    for member in [&shop_dir, &stock_dir] {
+        assert_eq!(read(member), "# app\n");
+        assert!(sh(member, &["status", "--porcelain"]).is_empty());
+    }
     for dir in [&shop, &stock] {
         assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "# app\n");
     }
