@@ -177,15 +177,22 @@ const SNAPS: &[&str] = &[
     "wakes-after-end",
 ];
 
+const CROSSING_BACKING: &str = "the backing appears as the row sets off, so the rows it passes never \
+    show through its words. It travels with the row and fades when the row lands";
+
 /// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
 const ALLOWED: &[(&str, &str, &str, &str)] = &[
     (
         "motion-working",
         "appear-then-jump",
         "/crossing-",
-        "the surface a row crossing into Working or out of it carries under its words: there at \
-         once as the row sets off, so the rows it passes never show through, and it travels with \
-         the row; it fades when the row lands",
+        CROSSING_BACKING,
+    ),
+    (
+        "motion-groups",
+        "appear-then-jump",
+        "/crossing-",
+        CROSSING_BACKING,
     ),
     (
         "",
@@ -835,43 +842,69 @@ fn a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark() {
     check(&rt);
 }
 
-/// Working section (N1): a thread that starts working travels up out of its project into Working
-/// over the rows between, so the list marks it as crossing; one that stays put isn't.
+/// A group change can interrupt a trip to Working. Only the moving row gets a backing,
+/// and it must leave the rendered tree even if there are no more shell events.
 #[test]
-fn a_thread_crossing_into_working_paints_over_the_rows_it_passes() {
-    let mut rt = open(crate::organize::scenes::working, false);
-    rt.frame(0.0);
-    rt.settle_all();
-    rt.update(|s, tx| {
-        crate::motion::apply(
-            s,
-            crate::motion::event(
-                Topic::Shell,
+fn a_crossing_row_stays_lifted_until_it_lands() {
+    for reduced in [false, true] {
+        let mut rt = open(crate::organize::scenes::working, reduced);
+        rt.frame(0.0);
+        rt.settle_all();
+        let lifted = |rt: &Runtime<State>| {
+            rt.elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("crossing-"))
+                .collect::<Vec<_>>()
+        };
+        let sqlite: ftll_protocol::ThreadId = "t-sqlite".into();
+        for (seq, event) in [
+            (
                 901,
                 Event::ThreadStatusChanged {
-                    thread: "t-sqlite".into(),
+                    thread: sqlite.clone(),
                     status: ThreadStatus::Running,
                 },
             ),
-            tx,
-        )
-    });
-    rt.frame(1.0 / 60.0);
-    let index = crate::sidebar::list::index(&rt.state);
-    let sqlite: ftll_protocol::ThreadId = "t-sqlite".into();
-    let stream: ftll_protocol::ThreadId = "t-stream".into();
-    assert!(index.working.contains(&sqlite), "it lists in Working");
-    assert!(index.crossed.contains(&sqlite), "it crossed into Working");
-    assert!(
-        !index.crossed.contains(&stream),
-        "a thread already working stays put"
-    );
-    // It carries the raised surface while it flies, and sets it down once it has landed.
-    assert!(rt.state.motion.crossing(&sqlite) && !rt.state.motion.crossing(&stream));
-    for k in 2..60 {
-        rt.frame(f64::from(k) / 60.0);
+            (
+                902,
+                Event::ThreadGroupSet {
+                    thread: sqlite.clone(),
+                    group: Some("Launch week".into()),
+                },
+            ),
+        ] {
+            rt.update(|s, tx| super::apply(s, super::event(Topic::Shell, seq, event), tx));
+            for _ in 0..10 {
+                rt.frame(1.0 / 60.0);
+                if !reduced {
+                    let elements = rt.elements();
+                    let rect = |key: &str| {
+                        elements
+                            .iter()
+                            .find(|e| e.key.as_deref() == Some(key))
+                            .unwrap()
+                            .rect
+                    };
+                    let row = rect("thread-t-sqlite");
+                    let cover = rect("crossing-t-sqlite");
+                    assert!(
+                        cover[1] < row[1] && cover[1] + cover[3] > row[1] + row[3],
+                        "the backing extends past both edges of the row"
+                    );
+                }
+            }
+            if reduced {
+                assert!(lifted(&rt).is_empty());
+            } else {
+                assert_eq!(lifted(&rt), ["crossing-t-sqlite"]);
+            }
+        }
+        for _ in 0..36 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(lifted(&rt).is_empty(), "set down after its travel");
     }
-    assert!(!rt.state.motion.crossing(&sqlite), "set down after its travel");
 }
 
 /// What still travels in `rec`: an element whose box or scale changes on two frames in a row

@@ -29,6 +29,28 @@ pub fn working(sidebar: &Sidebar, thread: &Thread) -> bool {
         && thread.status == ThreadStatus::Running
 }
 
+/// The header a visible thread belongs to in the project list. Group names ignore case.
+#[derive(PartialEq)]
+pub(crate) enum RowSection {
+    Project(ProjectId),
+    Named(String),
+    Working,
+}
+
+pub(crate) fn section_of(sidebar: &Sidebar, thread: &Thread) -> Option<RowSection> {
+    if sidebar.view != View::Threads
+        || sidebar.grouping != Grouping::Project
+        || !matches!(thread.sidebar.shelf, Shelf::Active | Shelf::Pinned)
+    {
+        return None;
+    }
+    Some(match &thread.group {
+        Some(name) => RowSection::Named(name.to_lowercase()),
+        None if working(sidebar, thread) => RowSection::Working,
+        None => RowSection::Project(thread.project.clone()),
+    })
+}
+
 // Thread groups (N1)
 /// Whether `thread` lists away from its project's header: in a named group or in Working, by
 /// project, on its open shelves.

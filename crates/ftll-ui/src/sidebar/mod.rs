@@ -481,6 +481,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     let shell = &s.store.shell;
     (
         shell.seq,
+        s.motion.crossing_count(),
         shell.projects.len(),
         shell.threads.len(),
         &s.selected,

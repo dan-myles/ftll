@@ -327,7 +327,7 @@ fn two_lines(s: &State, thread: &Thread) -> bool {
 
 /// The row for `thread`, at `index` in `section` (the ids a drag reorders among; empty for rows
 /// that don't reorder).
-/// A row names its project only in the Working section; elsewhere the header above it does.
+/// A row names its project in Working and in named groups.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
     let selected = s.selected.as_ref() == Some(&thread.id);
     let glance = Glance::of(thread);
@@ -469,17 +469,14 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         } else {
             (size::THREAD - LINE) / 2.0
         });
-    // Motion (A1): a row crossing into the Working section or out of it carries the raised
-    // surface under its words as it flies over the rows between, so theirs don't show through.
-    // It is there at once as the row sets off and fades when the row lands.
-    let crossing = s.motion.crossing(&thread.id).then(|| {
-        rune::el()
-            .key(format!("crossing-{}", thread.id))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .radius(radius::CONTROL)
-            .fill(th.raised)
+    // Cover the row and the nearest line on each side, then feather the outer edge.
+    // A hard edge would slice the neighbouring title in half as the rows pass.
+    let crossing = (!th.reduced_motion && s.motion.crossing(&thread.id)).then(|| {
+        let edge = Some(-(LINE + META));
+        el().key(format!("crossing-{}", thread.id))
+            .pin(Some(0.0), edge, Some(0.0), edge)
+            .clip_fade(0.0, META, 0.0, META)
+            .child(el().w_full().h_full().radius(radius::CONTROL).fill(th.raised))
             // Last among the row's children, so theirs keep their places; painted under them.
             .paint_order(-1)
             .transition(rune::Transition::opacity())
@@ -522,8 +519,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .child(trailing),
             )
             .children(two.then(|| {
-                // Motion (A1): the words change with the thread's state; they cross-fade.
-                motion::swap("meta", glance.map_or("", Glance::label), row())
+                // A status changes in place. In a group the project takes the time's
+                // old spot, so retire that line before showing the clock at the other end.
+                let named = super::layout::away_from_project(&s.sidebar, thread);
+                let label = glance.map_or("", Glance::label);
+                let line = motion::swap("meta", label, row())
                     .w_full()
                     .h(META)
                     .gap(space::X3)
@@ -533,7 +533,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .clip_rounded(0.0)
                     .children(meta_items(s, th, thread))
                     .children(meta.then(|| el().grow(1.0)))
-                    .children(time_down.map(|t| if meta { t.mr(space::X1) } else { t }))
+                    .children(time_down.map(|t| if meta { t.mr(space::X1) } else { t }));
+                let key = if named { "with-project" } else { "without-project" };
+                motion::screen(col().key(key).w_full().h(META)).child(line)
             })),
     );
     if !section.is_empty() {

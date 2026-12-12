@@ -103,6 +103,8 @@ fn event_beat(event: &Event) -> bool {
             | E::ProjectTrustSet { .. }
             | E::ThreadPermissionsGranted { .. }
             | E::ThreadPermissionRevoked { .. }
+            // Thread groups (N1): a thread joining a group or leaving it.
+            | E::ThreadGroupSet { .. }
     )
 }
 
@@ -110,14 +112,13 @@ fn event_beat(event: &Event) -> bool {
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let beat = beat(&s.store, &update) || ui_beat(s, &update);
-    // Working section (N1): which threads were in it, to see who crosses.
-    let was_working = beat.then(|| working(s));
+    let before = crossing_candidate(s, &update);
     s.apply(update);
-    if let Some(before) = was_working {
-        let after = working(s);
-        for id in before.symmetric_difference(&after) {
-            s.motion.crossing.insert(id.clone(), None);
-        }
+    if let Some((id, old)) = before
+        && let Some(thread) = s.store.shell.thread(&id)
+        && crate::sidebar::layout::section_of(&s.sidebar, thread).is_some_and(|new| old != new)
+    {
+        s.motion.crossing.insert(id, None);
     }
     // Approvals: a card that came in waiting rises in.
     let arrival = s.approvals.take_arrival();
@@ -250,26 +251,38 @@ fn create_waits_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
         || publish.is_some_and(|d| d.owners == crate::create::Owners::Asking(Some(request.clone())))
 }
 
-/// The threads the sidebar lists in its Working section.
-fn working(s: &State) -> std::collections::HashSet<ftll_protocol::ThreadId> {
-    if !s.sidebar.working {
-        return Default::default();
-    }
-    s.store
-        .shell
-        .threads
-        .iter()
-        .filter(|t| crate::sidebar::layout::working(&s.sidebar, t))
-        .map(|t| t.id.clone())
-        .collect()
+/// Only the thread named by a shell event can change section. Leave the rest of the list
+/// alone, especially on the much more frequent transcript and git updates.
+fn crossing_candidate(
+    s: &State,
+    update: &Update,
+) -> Option<(ftll_protocol::ThreadId, crate::sidebar::layout::RowSection)> {
+    let Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Event(record),
+    } = update
+    else {
+        return None;
+    };
+    let id = match &record.event {
+        Event::ThreadGroupSet { thread, .. } => thread,
+        Event::ThreadPlaced { thread, .. } | Event::ThreadStatusChanged { thread, .. }
+            if s.sidebar.working =>
+        {
+            thread
+        }
+        Event::RunStarted { run } if s.sidebar.working => &run.thread,
+        _ => return None,
+    };
+    let section = crate::sidebar::layout::section_of(&s.sidebar, s.store.shell.thread(id)?)?;
+    Some((id.clone(), section))
 }
 
-/// How long a row crossing into Working or out of it stays lifted: its travel on `SNAP`, then
-/// it sets down.
-const CROSSING: f64 = 0.3;
+/// Keep the backing opaque for the full trip, then let the neighbouring lines fade back in.
+const CROSSING: f64 = crate::theme::motion::SNAP.duration as f64;
 
-/// What the app keeps for motion: a scene's scripted feed, and the sidebar rows crossing into
-/// the Working section or out of it, until when (set on the first poll after they start).
+/// What the app keeps for motion: a scene's scripted feed, and the sidebar rows crossing to
+/// another section, until when (set on the first poll after they start).
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
@@ -316,8 +329,13 @@ impl Motion {
         self.feed = Some(feed);
     }
 
-    /// Whether the thread's row is crossing into the Working section or out of it: lifted off
-    /// the list as it travels over the rows between, set down when it lands.
+    /// Shell sequence changes cover new crossings. The sidebar memo also needs to know
+    /// when a row lands, which happens on the clock without a shell event.
+    pub(crate) fn crossing_count(&self) -> usize {
+        self.crossing.len()
+    }
+
+    /// A crossing row paints above its neighbours until it lands.
     pub fn crossing(&self, thread: &ftll_protocol::ThreadId) -> bool {
         self.crossing.contains_key(thread)
     }
@@ -332,7 +350,7 @@ impl Motion {
 /// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
-    // Rows crossing into Working or out of it: set down once they have landed, as motion.
+    // Fade the backing once the moving rows have landed.
     if !s.motion.crossing.is_empty() {
         for until in s.motion.crossing.values_mut() {
             until.get_or_insert(now + CROSSING);

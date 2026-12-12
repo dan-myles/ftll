@@ -82,12 +82,6 @@ pub struct Index {
     /// Each thread row's height without a drag's drop line, found once when the list is built:
     /// Rune asks every row's height whenever the rows change, and a moved row keeps its own.
     pub heights: Vec<f32>,
-    /// Motion (A1): the threads in the Working section, and those that went into it or out of it
-    /// since the list was last built. A thread changing section travels across the rows between,
-    /// so its row paints over theirs ([`row`]); at rest nothing overlaps, so it keeps that order
-    /// until the next build.
-    pub working: std::collections::HashSet<ThreadId>,
-    pub crossed: std::collections::HashSet<ThreadId>,
 }
 
 /// Each row's height as [`Index::heights`] keeps it: a thread row's, 0 for the others.
@@ -664,22 +658,6 @@ pub fn index(s: &State) -> Rc<Index> {
     let previous = cache.0.borrow().clone();
     let mut built = build(s, version, previous.as_deref());
     built.heights = heights(s, &built.items);
-    // Motion (A1): which threads crossed into Working or out of it.
-    built.working = s
-        .store
-        .shell
-        .threads
-        .iter()
-        .filter(|t| layout::working(&s.sidebar, t))
-        .map(|t| t.id.clone())
-        .collect();
-    if let Some(previous) = &previous {
-        built.crossed = built
-            .working
-            .symmetric_difference(&previous.working)
-            .cloned()
-            .collect();
-    }
     let index = Rc::new(built);
     *cache.0.borrow_mut() = Some(Rc::clone(&index));
     index
@@ -978,14 +956,14 @@ fn index_of(s: &State) -> Option<Rc<Index>> {
 fn row(s: &State, th: &Theme, i: usize) -> El {
     // Motion (A1): a row the commander adds rises in; one it takes away fades as the rest close up.
     let row = theme::motion::enter(col().w_full()).child(content(s, th, i));
-    // A thread that just went into Working or out of it flies over the rows it passes.
+    // A thread that just changed section flies over the rows it passes.
     let crossed = index_of(s).is_some_and(|index| match index.items.get(i) {
         Some(Item::Thread { at, .. }) => s
             .store
             .shell
             .threads
             .get(*at)
-            .is_some_and(|t| index.crossed.contains(&t.id)),
+            .is_some_and(|t| s.motion.crossing(&t.id)),
         _ => false,
     });
     if crossed { row.paint_order(1) } else { row }

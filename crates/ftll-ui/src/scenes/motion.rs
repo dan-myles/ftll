@@ -570,3 +570,23 @@ pub fn working(s: &mut State) {
         (2.4, status(903, "t-sqlite", ThreadStatus::NeedsApproval)),
     ]));
 }
+
+/// Thread groups (N1): a thread joins a group and flies up out of its project into it, then
+/// one leaves its group and goes back down to its project, each lifted as it crosses.
+pub fn groups(s: &mut State) {
+    crate::organize::scenes::groups(s);
+    let group = |seq, thread: &str, group: Option<&str>| {
+        Step::update(event(
+            Topic::Shell,
+            seq,
+            Event::ThreadGroupSet {
+                thread: thread.into(),
+                group: group.map(str::to_owned),
+            },
+        ))
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, group(901, "t-proto", Some("Launch week"))),
+        (1.4, group(902, "t-sqlite", None)),
+    ]));
+}
