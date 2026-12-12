@@ -73,6 +73,13 @@ pub fn live(s: &State) -> bool {
         .is_some_and(|hub| hub.dream.live().is_some())
 }
 
+impl DreamsUi {
+    /// Motion (A1): whether `request` is a dream started, reverted or configured: every ask is.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+}
+
 impl State {
     fn dream_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Dream(command)) {

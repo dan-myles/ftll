@@ -123,6 +123,13 @@ pub fn editable(path: &str) -> bool {
     !matches!(wire::check_path(path), Ok(Section::Journal) | Err(_))
 }
 
+impl MemoryUi {
+    /// Motion (A1): whether `request` is a change or a save of the memory, not a read.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        matches!(self.asked.get(request), Some(Asked::Change(_) | Asked::Save(..)))
+    }
+}
+
 impl State {
     fn memory_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Memory(command)) {

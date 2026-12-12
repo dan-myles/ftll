@@ -163,7 +163,8 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     // done, a link, a pull request found, a thread made), scripts (a run, a clone started, a
     // restore), a swarm or a batch made, a sheet's save, the app's update, onboarding's steps,
     // the Machines screen's acts, a setting saved, a sign-in, a drive file saved, an automation,
-    // an approval answered.
+    // an approval answered, the swarm's memory changed or saved, a dream started, reverted or
+    // configured, a fresh session started from the details.
     if s.git.actions.waits_on(request)
         || s.scripts.waits_on(request)
         || s.app_update.waits_on(request)
@@ -174,6 +175,9 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         || s.hub.captains.drive.waits_on(request)
         || s.hub.automations.asked.contains_key(request)
         || s.approvals.waits_on(request)
+        || s.hub.memory.waits_on(request)
+        || s.hub.dreams.waits_on(request)
+        || s.details.starting.as_ref().is_some_and(|(r, _)| r == request)
         || saves_on(s, request)
     {
         return true;
@@ -231,6 +235,8 @@ fn saves_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
             .and_then(|b| b.sent.as_ref())
             .map(|(r, _)| r))
         || is(s.settings.accounts.saving.as_ref())
+        // The accounts read again over a list shown (a sign-in landing, a machine's copy).
+        || (s.settings.accounts.list.is_some() && is(s.settings.accounts.loading.as_ref()))
         || is(s.settings.tools.form.as_ref().and_then(|f| f.saving.as_ref()))
         || is(s.hub.automations.editor.as_ref().and_then(|e| e.saving.as_ref()))
 }

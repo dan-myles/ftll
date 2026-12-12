@@ -1310,7 +1310,9 @@ motion for them (`Tx::animated`):
   an automation), the app's update, onboarding's steps (the doctor's check, a fix, a scan, an
   install, a machine joining), the Machines screen's acts (pairing, a device approved or
   revoked, a rename, an SSH add, an update), a setting saved, a sign-in started, a drive file
-  saved, an approval answered, New project and Publish, Pull requests and Issues acts and the
+  saved, an approval answered, the swarm's memory changed or saved, a dream started, reverted or
+  configured, a fresh session started; and a read again over one shown (a clone's progress, the
+  accounts after a sign-in), New project and Publish, Pull requests and Issues acts and the
   page and list read again after them. Each module says which of its requests those are
   (`waits_on`); a list or page read fresh is a first value and lands at once.
 
