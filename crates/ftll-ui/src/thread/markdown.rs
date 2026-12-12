@@ -204,14 +204,14 @@ fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
 /// `src` as Markdown. `marks` highlights find matches when the find bar is open; the first match
 /// of the current hit is keyed [`CURRENT_MATCH`].
 pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
-    styled(th, src, streaming, marks, styles(th))
+    styled(th, src, streaming, marks, styles(th), text::READ)
 }
 
 /// Keep the summary's links, lists and code, but set it apart from the agent's reply.
 pub(super) fn summary(th: &Theme, src: &str, marks: Option<Marks<'_>>) -> El {
     let (kit, style) = styles(th);
     let style = style.text(th.ink2).body_font(th.text(text::UI));
-    styled(th, src, false, marks, (kit, style))
+    styled(th, src, false, marks, (kit, style), text::UI)
 }
 
 fn styled(
@@ -220,13 +220,18 @@ fn styled(
     streaming: bool,
     marks: Option<Marks<'_>>,
     (kit, style): (Rc<Kit>, MarkdownStyle),
+    body: rune::TextStyle,
 ) -> El {
     let (shown, originals) = cut_long_lines(th, src, marks.map(|m| m.query));
     let src = shown.as_ref();
     let frames_key = (theme::key(th), originals.clone());
     let originals = Rc::new(originals);
     let theme = *th;
-    let mut md = Markdown::new(src)
+    let mut md = Markdown::new(src);
+    if !streaming && let Some(transform) = reserve_inline_math(src, th.text(body), &style) {
+        md = md.input_transform(transform).copy_source(true);
+    }
+    let mut md = md
         .style(style)
         .streaming(streaming)
         .selectable(true)
@@ -474,6 +479,118 @@ pub fn message(
         };
     }
     out
+}
+
+/// Rune draws literal TeX until its bitmap arrives. For a short inline equation the
+/// delimiters, spacing commands and typeface names can cost an extra line. Use a
+/// readable approximation in the same body font while the real equation renders.
+fn compact_equation(raw: &str) -> Option<String> {
+    let tex = raw.strip_prefix('$')?.strip_suffix('$')?;
+    // Leave complex expressions and incomplete scripts to Rune's literal fallback.
+    if tex.len() > 96 || !tex.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = tex;
+    let mut script = false;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix(r"\,") {
+            out.push('\u{2009}');
+            rest = tail;
+        } else if let Some(tail) = rest
+            .strip_prefix(r"\text{")
+            .or_else(|| rest.strip_prefix(r"\mathrm{"))
+        {
+            let (unit, tail) = tail.split_once('}')?;
+            if unit.is_empty() || !unit.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
+                return None;
+            }
+            out.push_str(unit);
+            rest = tail;
+        } else {
+            let ch = rest.chars().next()?;
+            if matches!(ch, '_' | '^') {
+                if script
+                    || !out.ends_with(|c: char| c.is_ascii_alphanumeric())
+                    || !rest[1..].starts_with(|c: char| c.is_ascii_alphanumeric())
+                {
+                    return None;
+                }
+                script = true;
+                if ch == '_' {
+                    out.push('\\');
+                }
+            } else if !ch.is_ascii_alphanumeric() {
+                if !" =+-/.,()".contains(ch) {
+                    return None;
+                }
+                script = false;
+            }
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    Some(out.replace(' ', "\u{a0}"))
+}
+
+/// Ask the same worker for the same cache entry as Rune's inline renderer. Rune
+/// calls the code-frame hook only while a math fence would still show its source.
+/// The enclosing math::collect records the pending work for just this row.
+fn preparing(raw: &str, mut font: rune::TextStyle, style: &MarkdownStyle) -> bool {
+    let tex = raw[1..raw.len() - 1].trim();
+    // Rune's text-style equations use 1.1 em after KaTeX's 1.21 em scaling.
+    font.size *= 1.1 / 1.21;
+    let pending = Rc::new(std::cell::Cell::new(false));
+    let flag = pending.clone();
+    let _ = Markdown::new(format!("~~~math\n\\textstyle {tex}\n~~~"))
+        .code_frame(move |card, _| {
+            flag.set(true);
+            card
+        })
+        .render(&style.clone().body_font(font));
+    pending.get()
+}
+
+fn reserve_inline_math(
+    src: &str,
+    font: rune::TextStyle,
+    style: &MarkdownStyle,
+) -> Option<markdown::InputTransform> {
+    if !src.contains('$') || src.len() > 64 * 1024 {
+        return None;
+    }
+    let mut edits = Vec::new();
+    let blocks = markdown::parse_cached(src);
+    let mut checked = 0;
+    'blocks: for block in blocks.iter() {
+        let markdown::Block::Para(p) = block else { continue };
+        for &(a, b, kind) in &p.spans {
+            if kind != markdown::Style::Math {
+                continue;
+            }
+            let raw = &p.text[a..b];
+            let Some(compact) = compact_equation(raw) else {
+                continue;
+            };
+            // Limit the extra work for dense documents. Leave ambiguous occurrences
+            // alone rather than replacing a matching literal inside a code sample.
+            checked += 1;
+            if checked > 16 {
+                break 'blocks;
+            }
+            let mut hits = src.match_indices(raw);
+            let Some((start, _)) = hits.next() else { continue };
+            if hits.next().is_some() || !preparing(raw, font, style) {
+                continue;
+            }
+            edits.push(markdown::InputEdit::new(start..start + raw.len(), compact));
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let key = rune::memo::digest(&(src, &edits));
+    Some(markdown::InputTransform::new(move |_| edits.clone()).key(key))
 }
 
 /// Estimate a display formula's height in lines of prose. A short sum with limits can

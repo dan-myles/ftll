@@ -1764,6 +1764,65 @@ fn a_mermaid_fence_draws_as_a_diagram_and_math_replaces_its_source_once_rendered
     assert!(rt.find("math").is_some(), "the rendered formula took its place");
 }
 
+/// At the transcript's reading width the literal TeX needs two lines, the equation one.
+/// A distinct source ensures that another test can't have warmed this bitmap.
+#[test]
+fn a_cold_inline_formula_keeps_its_paragraph_on_one_line() {
+    let mut state = State::default();
+    let formula = r"$t_c = 37\,\mathrm{ms}$";
+    let reply = format!(
+        "Coalescing waits at most {formula}, two frames at 60 Hz, so a burst of $k$ deltas costs us\n\n\
+         Literal `$x_i$`, invalid $y_2_3$ and $5 to $10."
+    );
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item("a", ItemStatus::Completed, scenes::reply(&reply))
+        .apply(&mut state, "Inline math");
+    state.sidebar.closed = true;
+    let mut rt = runtime_with(state);
+    let limit = Instant::now() + std::time::Duration::from_secs(60);
+    let mut cold = true;
+    loop {
+        let elements = rt.elements();
+        let line = elements
+            .iter()
+            .find(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("Coalescing waits"))
+            })
+            .unwrap();
+        let shown = line.text.as_deref().unwrap();
+        assert_eq!(
+            line.rect[3],
+            crate::theme::text::READ.line_height,
+            "{shown} {:?}",
+            line.rect
+        );
+        if cold {
+            assert!(shown.contains("37") && !shown.contains(formula), "{shown}");
+            let literal = elements
+                .iter()
+                .filter_map(|e| e.text.as_deref())
+                .find(|t| t.starts_with("Literal"))
+                .unwrap();
+            assert!(
+                literal.contains("$x_i$")
+                    && literal.contains("$5")
+                    && literal.contains("$10")
+                    && literal.contains("$y_2_3$"),
+                "{literal:?}"
+            );
+            cold = false;
+        } else if shown.contains(formula) && shown.contains("$k$") {
+            break;
+        }
+        assert!(Instant::now() < limit, "the inline formulas rendered");
+        std::thread::yield_now();
+        step(&mut rt);
+    }
+}
+
 /// Distinct sources keep this a cold render even if another test has drawn the diagrams scene.
 #[test]
 fn a_display_formula_keeps_the_next_paragraph_in_place_as_it_renders() {
