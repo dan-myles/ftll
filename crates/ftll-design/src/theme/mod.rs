@@ -255,6 +255,9 @@ pub struct Theme {
     pub row_ground: Color,
     pub press: Color,
     pub select: Color,
+    /// N2: selected text in a reply or a document, as the composer's field draws its own: ink
+    /// at a fifth, so a quoted passage reads as picked. `select` is a row's, kept faint.
+    pub text_select: Color,
     pub add_bg: Color,
     pub del_bg: Color,
     /// Behind the palette and dialogs. Never blurs.
@@ -396,6 +399,7 @@ impl Theme {
             row_ground: Color::TRANSPARENT,
             press: Color::WHITE.alpha(0.08),
             select: Color::WHITE.alpha(0.065),
+            text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.50),
@@ -444,6 +448,7 @@ impl Theme {
             row_ground: Color::TRANSPARENT,
             press: ink.alpha(0.075),
             select: ink.alpha(0.06),
+            text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.11),
             del_bg: fail.alpha(0.10),
             scrim: oklcha(0.30, 0.01, 85.0, 0.20),
@@ -482,6 +487,7 @@ impl Theme {
             ("hover", self.hover),
             ("press", self.press),
             ("select", self.select),
+            ("text_select", self.text_select),
             ("add_bg", self.add_bg),
             ("del_bg", self.del_bg),
             ("scrim", self.scrim),

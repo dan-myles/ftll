@@ -264,7 +264,7 @@ pub fn markdown(th: &Theme) -> MarkdownStyle {
         .diff(th.add_bg, th.del_bg)
         .diff_text(th.ink, th.ink)
         .diff_hunk(th.ink3)
-        .selection(th.select)
+        .selection(th.text_select)
         .syntax_theme(theme)
 }
 

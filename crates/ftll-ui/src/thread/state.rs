@@ -45,6 +45,11 @@ pub struct TranscriptState {
     pub row_builds: std::cell::Cell<u64>,
     /// N2: this window's part in math rendering, which wakes it when a formula is drawn.
     pub math: rune_kit::math::Client,
+    /// N2: a selection has settled in the transcript, so the Quote toolbar shows over it.
+    pub quoting: bool,
+    /// N2, scenes only: a selection to make once the transcript is drawn (a key path and a
+    /// byte range), since a scene builds state and can't reach the runtime.
+    pub select_once: Option<(String, std::ops::Range<usize>)>,
 }
 
 impl Default for TranscriptState {
@@ -62,6 +67,8 @@ impl Default for TranscriptState {
             epoch: 0,
             row_builds: std::cell::Cell::new(0),
             math: rune_kit::math::Client::default(),
+            quoting: false,
+            select_once: None,
         }
     }
 }

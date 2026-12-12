@@ -11,16 +11,22 @@ use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
 /// The most context chips a draft holds; adding another drops the oldest.
 pub const MAX_CONTEXTS: usize = 8;
 
+/// N2: how many characters of a quote its chip shows.
+const QUOTE_PREVIEW: usize = 40;
+
 /// Where a piece of context came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Terminal,
+    // N2: a passage of the transcript, sent as a block quote.
+    Quote,
 }
 
 impl Source {
     fn label(self) -> &'static str {
         match self {
             Source::Terminal => "Terminal",
+            Source::Quote => "Quote",
         }
     }
 
@@ -28,6 +34,7 @@ impl Source {
     fn heading(self) -> &'static str {
         match self {
             Source::Terminal => "Terminal output:",
+            Source::Quote => "Quoted:",
         }
     }
 }
@@ -42,6 +49,14 @@ pub struct Context {
 impl Context {
     /// "3 lines", what the chip says of it.
     fn summary(&self) -> String {
+        // N2: a quote previews its own words, the start of them when long.
+        if self.source == Source::Quote {
+            let words = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            return match words.char_indices().nth(QUOTE_PREVIEW) {
+                Some((at, _)) => format!("{}…", words[..at].trim_end()),
+                None => words,
+            };
+        }
         let lines = self.text.lines().count().max(1);
         if lines == 1 {
             "1 line".to_owned()
@@ -51,23 +66,42 @@ impl Context {
     }
 }
 
-/// `text` with each context after it, fenced.
+/// `text` with each context after it, fenced. N2: quotes come first, as block quotes, so the
+/// message reads as a reply to them.
 pub fn with_contexts(text: String, contexts: &[Context]) -> String {
-    let mut out = text;
-    for context in contexts {
-        if !out.is_empty() {
+    let mut out = String::new();
+    let push = |out: &mut String, part: &str| {
+        if !out.is_empty() && !part.is_empty() {
             out.push_str("\n\n");
         }
+        out.push_str(part);
+    };
+    for context in contexts.iter().filter(|c| c.source == Source::Quote) {
+        let quoted: Vec<&str> = context.text.trim_end().lines().collect();
+        let quoted = quoted
+            .iter()
+            .map(|line| {
+                if line.trim().is_empty() {
+                    ">".to_owned()
+                } else {
+                    format!("> {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        push(&mut out, &quoted);
+    }
+    push(&mut out, &text);
+    for context in contexts.iter().filter(|c| c.source != Source::Quote) {
         // A fence longer than any run of backticks inside, so the excerpt can't close it.
         let longest = context.text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
         let fence = "`".repeat(longest.max(2) + 1);
-        out.push_str(context.source.heading());
-        out.push('\n');
-        out.push_str(&fence);
-        out.push('\n');
-        out.push_str(context.text.trim_end());
-        out.push('\n');
-        out.push_str(&fence);
+        let block = format!(
+            "{}\n{fence}\n{}\n{fence}",
+            context.source.heading(),
+            context.text.trim_end()
+        );
+        push(&mut out, &block);
     }
     out
 }
@@ -150,6 +184,16 @@ mod tests {
         assert_eq!(
             with_contexts(String::new(), &[terminal("a ```` b")]),
             "Terminal output:\n`````\na ```` b\n`````"
+        );
+        // N2: a quote leads, line by line, before the question and any excerpt.
+        let quote = Context {
+            id: 2,
+            source: Source::Quote,
+            text: "Use a lane.\n\nIt keeps chat fast.".into(),
+        };
+        assert_eq!(
+            with_contexts("Why a lane?".into(), &[terminal("ok"), quote]),
+            "> Use a lane.\n>\n> It keeps chat fast.\n\nWhy a lane?\n\nTerminal output:\n```\nok\n```"
         );
     }
 }

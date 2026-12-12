@@ -79,6 +79,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::keys::quit::hint(s, &th));
     // Files panel: the Open in menu and Go to file.
     overlays.extend(crate::files::view::overlays(s, &th, window));
+    // N2: the Quote toolbar over a settled transcript selection.
+    overlays.extend(thread::quote::overlay(s, &th, cx));
     overlays.push(crate::palette::view::view(s, &th, window));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.

@@ -249,6 +249,18 @@ pub fn diagrams(s: &mut State) {
     script.apply(s, "Diagrams and math");
 }
 
+/// N2: a passage of the reply selected, with the Quote toolbar over it.
+pub fn quote(s: &mut State) {
+    diagrams(s);
+    s.transcript.select_once = Some(("item-a1/b0".into(), 4.."The reconnect path".len()));
+}
+
+/// N2: after Quote, the passage waits in the composer as a chip.
+pub fn quote_chip(s: &mut State) {
+    diagrams(s);
+    s.add_context(crate::composer::context::Source::Quote, "reconnect path".into());
+}
+
 /// S3: a pasted line with no break opportunity breaks anywhere inside the user's bubble.
 pub fn long_line(s: &mut State) {
     let mut script = Script::default();

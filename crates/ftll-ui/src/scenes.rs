@@ -132,6 +132,9 @@ pub const SCENES: &[Scene] = &[
     ("markdown", crate::thread::scenes::markdown),
     // N2: a Mermaid diagram and math, drawn natively.
     ("diagrams", crate::thread::scenes::diagrams),
+    // N2: the Quote toolbar over a selected passage.
+    ("quote", crate::thread::scenes::quote),
+    ("quote-chip", crate::thread::scenes::quote_chip),
     // S3: a long unbroken line breaks inside its bubble.
     ("long-line", crate::thread::scenes::long_line),
     ("tools", crate::thread::scenes::tools),

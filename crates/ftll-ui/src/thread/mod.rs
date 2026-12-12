@@ -15,6 +15,8 @@ pub mod items;
 pub mod links;
 pub mod markdown;
 pub mod output;
+// N2: cite a selection into the composer.
+pub mod quote;
 pub mod scenes;
 pub mod state;
 pub mod timeline;
@@ -134,7 +136,11 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 }
 
 /// The app's poll: redraws for finished image decodes.
-pub fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
+pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    // N2: a scene's selection, made once its text is drawn.
+    if let Some((key, range)) = s.transcript.select_once.take() {
+        tx.select_text(key, range);
+    }
     // Images in messages (U6): sent images rows drew are asked for here, outside the view.
     s.ask_sent_images();
     // N2: math finished rendering, so the rows that drew it build again.
@@ -342,7 +348,9 @@ fn transcript(s: &State, th: &Theme) -> El {
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
-        .on_at_bottom(|s: &mut State, at| s.transcript.at_bottom = at);
+        .on_at_bottom(|s: &mut State, at| s.transcript.at_bottom = at)
+        // N2: a settled selection gets the Quote toolbar.
+        .on_selection_change(quote::on_selection);
     let placeholder = |fact: &str, sentence: &str| {
         col()
             .key("transcript-empty")

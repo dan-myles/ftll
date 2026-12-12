@@ -1722,3 +1722,37 @@ fn a_mermaid_fence_draws_as_a_diagram_and_math_replaces_its_source_once_rendered
     }
     assert!(rt.find("math").is_some(), "the rendered formula took its place");
 }
+
+// N2: cite a selection
+#[test]
+fn a_settled_selection_offers_quote_which_brings_it_to_the_composer() {
+    let mut rt = runtime(scenes::diagrams);
+    rt.poll = Some(crate::app::poll);
+    let paragraph = rt
+        .elements()
+        .iter()
+        .find(|e| e.text.as_deref() == Some("instead of one fold per delta."))
+        .map(|e| e.path.clone())
+        .expect("the reply's last paragraph is drawn");
+    assert!(
+        rt.find("quote-selection").is_none(),
+        "no toolbar without a selection"
+    );
+    rt.update(move |_: &mut State, tx| tx.select_text(paragraph.as_str(), 0.."instead of one fold".len()));
+    step(&mut rt);
+    step(&mut rt);
+    assert!(
+        rt.find("quote-selection").is_some(),
+        "the toolbar shows over the selection"
+    );
+    press(&mut rt, "quote-selection");
+    let contexts = &rt.state.composer.contexts;
+    assert_eq!(contexts.len(), 1);
+    assert_eq!(contexts[0].source, crate::composer::context::Source::Quote);
+    assert_eq!(contexts[0].text, "instead of one fold");
+    step(&mut rt);
+    assert!(
+        rt.find("quote-selection").is_none(),
+        "quoting lets the selection go"
+    );
+}
