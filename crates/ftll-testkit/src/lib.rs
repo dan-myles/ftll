@@ -539,6 +539,30 @@ impl Scripted {
         ))
     }
 
+    /// One finished assistant message for `run`, then the run's end.
+    fn reply_once(&self, session: &SessionId, run: &RunId, text: String) {
+        self.emit(
+            session,
+            run,
+            BackendEventKind::Item {
+                key: format!("text:{run}"),
+                status: ItemStatus::Completed,
+                body: TurnItemBody::AssistantMessage {
+                    text,
+                    streaming: false,
+                },
+                parent: None,
+            },
+        );
+        self.emit(
+            session,
+            run,
+            BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            },
+        );
+    }
+
     pub fn emit(&self, session: &SessionId, run: &RunId, kind: BackendEventKind) {
         let _ = self.sink.send(BackendEvent {
             session: session.clone(),
@@ -557,9 +581,33 @@ impl Backend for Scripted {
         ftll_backend::message_ref()
     }
 
-    // What the script can't do. Its capabilities still claim compacting and slash commands for the
-    // composer's tests, which only look at what the satellite offers, not at these answers.
-    ftll_backend::unsupported!(commands, usage_limits, run_command, compact, withdraw);
+    // What the script can't do, and doesn't claim to.
+    ftll_backend::unsupported!(usage_limits, withdraw);
+
+    // Composer: it claims slash commands and compacting, so it serves them. One command, `review`;
+    // running a command or compacting answers in a line and ends the run, as OpenCode's do.
+    async fn commands(&self, _directory: &str) -> Result<Vec<ftll_protocol::SlashCommand>> {
+        Ok(vec![ftll_protocol::SlashCommand {
+            name: "review".into(),
+            description: Some("Review the changes so far".into()),
+            skill: None,
+        }])
+    }
+
+    async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("command {name} {arguments}").trim_end().to_owned());
+        self.reply_once(session, run, format!("Ran /{name}."));
+        Ok(())
+    }
+
+    async fn compact(&self, session: &SessionId, run: &RunId) -> Result<()> {
+        self.calls.lock().unwrap().push("compact".into());
+        self.reply_once(session, run, "Compacted the conversation.".into());
+        Ok(())
+    }
 
     // Fleet UI
     async fn version(&self) -> ftll_backend::Result<String> {
@@ -1630,4 +1678,97 @@ impl tokio::io::AsyncWrite for Killable {
         self.check()?;
         std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
     }
+}
+
+/// The features `backend` claims in its [`Capabilities`] but answers "unsupported" for, asked
+/// once each against `session` in `directory`. Empty for an honest backend. For test doubles: it
+/// really compacts, rewinds and titles the session it is given.
+pub async fn unserved_claims<B: Backend>(
+    backend: &B,
+    session: &SessionId,
+    directory: &str,
+) -> Vec<&'static str> {
+    use ftll_backend::BackendError::Unsupported;
+    let can = backend.capabilities();
+    let run = RunId("claims".into());
+    let message = backend.new_message_ref();
+    let mut unserved = Vec::new();
+    let mut check = |claimed: bool, name: &'static str, unsupported: bool| {
+        if claimed && unsupported {
+            unserved.push(name);
+        }
+    };
+    check(
+        can.generate_title,
+        "generate_title",
+        matches!(backend.generate_title(session).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.fork,
+        "fork",
+        matches!(
+            backend.fork_session(session, ForkPoint::default()).await,
+            Err(Unsupported { .. })
+        ),
+    );
+    check(
+        can.generate_text,
+        "generate_text",
+        matches!(
+            backend.generate_text(session, "a line", None).await,
+            Err(Unsupported { .. })
+        ),
+    );
+    check(
+        can.session_context,
+        "session_context",
+        matches!(backend.set_context(session, None).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.providers,
+        "providers",
+        matches!(backend.providers().await, Err(Unsupported { .. })),
+    );
+    check(
+        can.compact,
+        "compact",
+        matches!(backend.compact(session, &run).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.rewind,
+        "rewind",
+        matches!(backend.rewind(session, &message).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.slash_commands,
+        "slash_commands (commands)",
+        matches!(backend.commands(directory).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.slash_commands,
+        "slash_commands (run_command)",
+        matches!(
+            backend.run_command(session, &run, "review", "").await,
+            Err(Unsupported { .. })
+        ),
+    );
+    check(
+        can.usage_limits,
+        "usage_limits",
+        matches!(backend.usage_limits(directory).await, Err(Unsupported { .. })),
+    );
+    check(
+        can.credentials,
+        "credentials",
+        matches!(
+            backend.credentials(ftll_backend::CredentialOp::List).await,
+            Err(Unsupported { .. })
+        ),
+    );
+    check(
+        can.session_transfer,
+        "session_transfer",
+        matches!(backend.export_session(session).await, Err(Unsupported { .. })),
+    );
+    unserved
 }

@@ -3,4 +3,5 @@
 
 mod blobs;
 mod link_latency;
+mod scripted;
 mod terminal;
