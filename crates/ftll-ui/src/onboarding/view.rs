@@ -87,7 +87,19 @@ fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
         .fill(th.panel)
         .border_sides(glass::RIGHT, th.line)
         .motion(motion::GLIDE)
-        .children(cover.then(|| station::cover(th, wide(w), h)))
+        .children(cover.then(|| {
+            let approach = ob.step == Step::Welcome && ob.dish != super::Dish::Tracking && !th.reduced_motion;
+            let lake = station::cover(th, wide(w), h, approach);
+            if approach {
+                lake.on_mount(|s: &mut State, tx: &mut Tx| {
+                    s.onboarding.dish = super::Dish::Mounted;
+                    tx.live_only();
+                    tx.request_poll();
+                })
+            } else {
+                lake
+            }
+        }))
         .child(row().window_drag().w_full().h(size::BAR))
         .child(inner)
 }
@@ -126,25 +138,13 @@ fn ledger(s: &State, th: &Theme) -> El {
             None => None,
         };
         let current = Some(i) == at;
-        let (status, second) = if current {
-            let status = if ob.running() {
-                Status::Running
-            } else if ob.error.is_some() || failed(s) {
-                Status::Failed
-            } else {
-                Status::Waiting
-            };
-            (status, Some(lit_line(s)))
-        } else if let Some(fact) = fact {
-            (Status::Done, Some(fact.to_owned()))
+        // Setup reports what it found under the step name. Only an outcome
+        // earns a mark. The moving highlight already locates the current step.
+        let (outcome, second) = if current {
+            let problem = !ob.running() && (ob.error.is_some() || failed(s));
+            (problem.then_some(Status::Failed), Some(lit_line(s)))
         } else {
-            (Status::Idle, None)
-        };
-        let mark = if current && status == Status::Waiting {
-            // The current step waits on nobody but the user: a still ink mark, not the amber one.
-            parts::mark_in(Status::Running, th.action)
-        } else {
-            parts::mark(th, status)
+            (fact.map(|_| Status::Done), fact.map(str::to_owned))
         };
         let name_ink = if current || fact.is_some() {
             th.ink
@@ -165,7 +165,10 @@ fn ledger(s: &State, th: &Theme) -> El {
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
-                    .child(text::line(th, name, text::UI_STRONG).color(name_ink))
+                    .child(
+                        text::line(th, name, if current { text::UI_STRONG } else { text::UI })
+                            .color(name_ink),
+                    )
                     // Motion (A1): what the step is doing cross-fades into what it found; the same
                     // words stay put.
                     .children(second.map(|t| {
@@ -178,7 +181,7 @@ fn ledger(s: &State, th: &Theme) -> El {
                         motion::swap(&key, t, line)
                     })),
             )
-            .children((status != Status::Idle).then(|| el().w(size::MARK).center().child(mark)));
+            .children(outcome.map(|status| parts::mark(th, status)));
         // Motion (A1): the lit row is one shape that moves down the ledger as the steps go.
         if current {
             r.child(
@@ -636,10 +639,10 @@ fn commander(s: &State, th: &Theme) -> Page {
 
 /// A row of a check: its mark, its sentence, and under a failure the one next step.
 fn check_row(th: &Theme, check: &Check) -> El {
-    let status = match check.verdict {
-        Verdict::Ok => Status::Done,
-        Verdict::Note => Status::Idle,
-        Verdict::Fail => Status::Failed,
+    let mark = match check.verdict {
+        Verdict::Ok => parts::mark(th, Status::Done),
+        Verdict::Note => theme::icon::info(th.ink2),
+        Verdict::Fail => parts::mark(th, Status::Failed),
     };
     row()
         .key(format!("check-{}", check.id))
@@ -647,7 +650,7 @@ fn check_row(th: &Theme, check: &Check) -> El {
         .py(space::X3)
         .gap(space::X3)
         .border_sides(glass::BOTTOM, th.line)
-        .child(el().w(size::MARK).pt(space::X1).child(parts::mark(th, status)))
+        .child(el().w(size::MARK).pt(space::X1).child(mark))
         .child(
             col()
                 .grow(1.0)

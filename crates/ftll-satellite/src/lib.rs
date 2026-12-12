@@ -480,10 +480,7 @@ where
     let mut checkup = doctor::Doctor::new(
         MachineId(config.machine.clone()),
         config.data_dir.clone(),
-        config
-            .opencode
-            .as_ref()
-            .map(|opencode| doctor::resolve(&opencode.binary)),
+        config.opencode.as_ref().map(|opencode| opencode.binary.clone()),
         setup.harness,
     );
     checkup.applier = Some(applier.clone());

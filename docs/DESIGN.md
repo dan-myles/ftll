@@ -196,8 +196,11 @@ The sidebar is 304 pt wide. The default landscape has two compositions, a tall o
 the first and last setup screens and a wide one for the sidebar and setup steps. Both
 depict the same observatory. Switch day and night with the theme. Use light lettering over
 the ridge in both, and the theme's ink over the strip's open sky. The images are embedded
-and decoded once. The landscape stays still. Off hides the sidebar illustration. Choosing
-another picture uses the existing backdrop renderer and its wash.
+and decoded once. The landscape stays still. On the first welcome, the dish turns nine
+degrees around its bearing as the wordmark resolves over 1.1 seconds. The motion ends
+there. The sidebar, the final page and Reduce Motion use the resting pose from first paint.
+Off hides the sidebar illustration. Choosing another picture uses the existing backdrop
+renderer and its wash.
 
 Inbox shows the count of unanswered requests. Threads, Search, Machines and Settings sit
 beside it. Collapse the sidebar to keep those five destinations on a 44 pt rail. Swarms
@@ -215,8 +218,13 @@ unread titles. Preserve the user's choice of fill, outline or lift for the selec
 
 Onboarding opens with a 48 pt heading, a short explanation and one action. The panel
 narrows to the step list when the user starts. Sign completed steps with a check and the
-result, keep the current row lit and leave future steps unmarked. The list and the welcome
-share the same panel so its width can glide as the page changes.
+result. Use a bold name and a moving highlight for the current step. Leave future steps
+unmarked. A failed step keeps its cross. Activity bars belong to running agents. The list
+and the welcome share a panel so its width can glide as the page changes.
+
+Give each check a checkmark, cross or information icon. When the executable changes while
+the supported server keeps answering, lead with the running version. Explain which version
+a restart would try and how to prepare for it. A failed start still offers the install fix.
 
 ## 18. Workspaces
 
@@ -471,11 +479,9 @@ Left as they are, each with its reason (follow-ups):
   of a plain growth row glides with it. It is the transcript's own layout; `animate_layout` on
   that row is the transcript owner's call.
 
-- **A sheet leaving** (every `float_layer`: sheets, confirms): its frosted glass blurs what is behind
-  it, the fading scrim too, so what sits under the glass dips about a tenth in value for three
-  frames on the way out. The scrim now leaves ahead of the glass (`EXIT` against `FLOAT_OUT`),
-  which made the dip smaller; it can't be seen in strips. Gone for good only if the glass stops
-  sampling the scrim while it leaves (a material change). `motion-named-swarm` allows it by name.
+- **A sheet leaving** uses `FLOAT_OUT`. The scrim leaves a little sooner on `EXIT`.
+  Modal sheets and confirmations have an opaque fill throughout the transition. The command
+  palette can still blur the page behind it.
 
 Checked against Rune `dev` 247b3eb (2026-12-11, 1,081 commits past our rev) with a probe crate
 outside the workspace, both revs alike: an inserted virtual row moves the rows under it 48 pt in

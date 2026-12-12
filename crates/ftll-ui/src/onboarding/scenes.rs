@@ -20,6 +20,7 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-agent-checking", agent_checking),
     ("ob-agent", agent_ready),
     ("ob-agent-failed", agent_failed),
+    ("ob-agent-restart", agent_restart),
     ("ob-agent-missing", agent_missing),
     ("ob-agent-fixing", agent_fixing),
     ("ob-accounts", accounts),
@@ -119,6 +120,15 @@ fn report(ok: bool) -> Report {
         },
     ];
     if !ok {
+        // An incompatible server cannot answer the model query.
+        checks.remove(2);
+        checks[1] = Check {
+            id: "server".into(),
+            verdict: Verdict::Fail,
+            sentence: "OpenCode could not start on stapler.".into(),
+            next: Some("It starts once OpenCode is installed.".into()),
+            fix: None,
+        };
         checks[0] = Check {
             id: "opencode".into(),
             verdict: Verdict::Fail,
@@ -131,13 +141,27 @@ fn report(ok: bool) -> Report {
     Report {
         machine: MachineId(MACHINE.into()),
         checks,
-        harness: Some("OpenCode 2.4.6".into()),
+        harness: ok.then(|| "OpenCode 2.4.6".into()),
     }
 }
 
 pub fn agent_ready(s: &mut State) {
     base(s, Step::Agent, &[COMMANDER]);
     s.onboarding.report = Some(report(true));
+}
+
+pub fn agent_restart(s: &mut State) {
+    base(s, Step::Agent, &[COMMANDER]);
+    let mut report = report(true);
+    report.checks.swap(0, 1);
+    report.checks[1] = Check {
+        id: "opencode".into(),
+        verdict: Verdict::Note,
+        sentence: "The opencode on PATH is now 2.3.1. FTLL will try it after a restart.".into(),
+        next: Some("Install OpenCode 2.4.6 before restarting.".into()),
+        fix: None,
+    };
+    s.onboarding.report = Some(report);
 }
 
 pub fn agent_failed(s: &mut State) {

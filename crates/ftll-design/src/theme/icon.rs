@@ -199,6 +199,11 @@ lucide!(
     "bot",
     r#"<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>"#
 );
+lucide!(
+    INFO,
+    "info",
+    r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#
+);
 lucide!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 lucide!(
     TRASH_2,
@@ -281,7 +286,7 @@ lucide!(
 );
 
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 50] {
+pub fn all() -> [&'static Icon; 51] {
     [
         // Agents' visuals (V1)
         &MAXIMIZE_2,
@@ -320,6 +325,7 @@ pub fn all() -> [&'static Icon; 50] {
         &SERVER,
         &BOT,
         &CHECK,
+        &INFO,
         &TRASH_2,
         &PENCIL,
         &LIST_TREE,
@@ -335,6 +341,14 @@ pub fn all() -> [&'static Icon; 50] {
         &VOLUME_2,
         &MIC,
     ]
+}
+
+/// A note in a list of checks, on the same grid as its pass and fail marks.
+pub fn info(c: Color) -> El {
+    rune::icon(&INFO, super::size::MARK)
+        .color(c)
+        .role("icon")
+        .label("Information")
 }
 
 /// `i` at [`SIZE`] in `c`.

@@ -28,6 +28,7 @@ pub const SCENES: &[Scene] = &[
     ("ob-agent-checking", crate::onboarding::scenes::agent_checking),
     ("ob-agent", crate::onboarding::scenes::agent_ready),
     ("ob-agent-failed", crate::onboarding::scenes::agent_failed),
+    ("ob-agent-restart", crate::onboarding::scenes::agent_restart),
     ("ob-agent-missing", crate::onboarding::scenes::agent_missing),
     ("ob-agent-fixing", crate::onboarding::scenes::agent_fixing),
     // BYOK (K1)

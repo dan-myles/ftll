@@ -57,11 +57,22 @@ impl Ask {
     }
 }
 
+/// The first paint establishes the angle. One poll hands the turn to Rune.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Dish {
+    #[default]
+    Initial,
+    Mounted,
+    Tracking,
+}
+
 #[derive(Default)]
 pub struct Onboarding {
     /// Shown instead of the app.
     pub open: bool,
     pub step: Step,
+    /// Only the first welcome in this setup session moves the dish.
+    dish: Dish,
     /// The Commander step's choice: connect to a commander already running elsewhere.
     pub join: bool,
     /// The commander the app was on when the connect dialog opened: a connection to any other
@@ -801,10 +812,17 @@ impl State {
 
     /// Watches for a joining machine while a pairing link is up. The live dither steps on the
     /// app's pacer ([`State::live`]). Idle, it asks for no frames.
-    pub(crate) fn onboarding_poll(&mut self, now: f64, _: &mut Tx) -> bool {
+    pub(crate) fn onboarding_poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.onboarding.now = now;
         if self.onboarding.open && self.onboarding.waiting_for_machine() {
             self.watch_machines();
+        }
+        if self.onboarding.dish == Dish::Mounted {
+            self.onboarding.dish = Dish::Tracking;
+            if self.onboarding.open && self.onboarding.step == Step::Welcome {
+                tx.animated();
+                return true;
+            }
         }
         false
     }

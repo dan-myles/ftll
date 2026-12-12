@@ -105,7 +105,9 @@ impl Doctor {
             Some(harness) => Some(harness.health().await),
             None => None,
         };
-        // The binary.
+        // A working server can outlive an upgrade or downgrade of the executable.
+        // Report that server first, then explain which version a restart would use.
+        let mut restart_note = None;
         match &self.binary {
             None => checks.push(Check {
                 id: "opencode".into(),
@@ -119,8 +121,20 @@ impl Doctor {
             }),
             // Resolved now, not at boot: an install since then puts it on `PATH`.
             Some(binary) => {
-                let binary = resolve(binary);
-                checks.push(binary_check(&binary, &opencode_version(&binary).await, pinned))
+                let configured = binary.clone();
+                let resolved = tokio::task::spawn_blocking(move || resolve(&configured))
+                    .await
+                    .unwrap_or_else(|_| binary.clone());
+                let installed = opencode_version(&resolved).await;
+                let answering = health.as_ref().and_then(|h| h.as_ref().ok());
+                if let (Some(server), Ok(version)) = (answering, &installed)
+                    && server.version == pinned
+                    && version != pinned
+                {
+                    restart_note = Some(restart_check(binary, version, pinned));
+                } else {
+                    checks.push(binary_check(&resolved, &installed, pinned));
+                }
             }
         }
         // Its server.
@@ -173,6 +187,7 @@ impl Doctor {
             }
             (None, None) => None,
         };
+        checks.extend(restart_note);
         // Models.
         if let Some(Ok(health)) = &health {
             checks.push(match &health.default_model {
@@ -370,6 +385,21 @@ fn parse_version(output: &str) -> Option<&str> {
         .find(|word| word.split('.').count() >= 3 && word.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+fn restart_check(binary: &Path, version: &str, pinned: &str) -> Check {
+    let location = if binary.components().count() == 1 {
+        format!("The {} on PATH", binary.display())
+    } else {
+        binary.display().to_string()
+    };
+    Check {
+        id: "opencode".into(),
+        verdict: Verdict::Note,
+        sentence: format!("{location} is now {version}. FTLL will try it after a restart."),
+        next: Some(format!("Install OpenCode {pinned} before restarting.")),
+        fix: None,
+    }
+}
+
 fn binary_check(binary: &Path, version: &Result<String, String>, pinned: &str) -> Check {
     let shown = binary.display();
     match version {
@@ -462,6 +492,48 @@ mod tests {
                 .unwrap()
                 .contains("@opencode/cli@2.4.6")
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_running_server_outlives_a_change_to_its_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Running;
+        impl Harness for Running {
+            fn health(&self) -> BoxFuture<'_, Result<Health, String>> {
+                Box::pin(async {
+                    Ok(Health {
+                        version: ftll_opencode::http::OPENCODE_VERSION.into(),
+                        default_model: None,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("opencode");
+        std::fs::write(&binary, "#!/bin/sh\necho 2.3.1\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let doctor = Doctor::new(
+            "studio".into(),
+            dir.path().to_owned(),
+            Some(binary),
+            HarnessSlot::default(),
+        );
+        assert_eq!(
+            doctor.report().await.first_failure().unwrap().fix,
+            Some(Fix::InstallOpenCode)
+        );
+        assert!(doctor.harness.set(Arc::new(Running)).is_ok());
+        let report = doctor.report().await;
+        assert!(report.passed());
+        let [server, note, ..] = report.checks.as_slice() else {
+            panic!("missing checks")
+        };
+        assert!(server.sentence.contains(report.harness.as_deref().unwrap()));
+        assert_eq!((note.verdict, note.fix), (Verdict::Note, None));
+        assert!(note.sentence.contains("2.3.1") && note.sentence.contains("restart"));
     }
 
     #[test]

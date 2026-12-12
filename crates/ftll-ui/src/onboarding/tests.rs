@@ -132,6 +132,56 @@ fn connected(s: &mut State) {
     };
 }
 
+/// Track once on entry, then leave the dish on its bearing, even on return.
+#[test]
+fn welcome_tracks_once_unless_motion_is_reduced() {
+    for reduced in [false, true] {
+        let mut s = State::default();
+        super::scenes::welcome(&mut s);
+        let mut rt = Runtime::new(
+            s,
+            view,
+            (1180.0, 760.0),
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.poll = Some(crate::app::poll);
+        rt.on_key = Some(crate::app::on_key);
+        rt.set_system_reduced_motion(reduced);
+        let angle = |rt: &Runtime<State>| rt.presented_pose("lookout-dish").unwrap().rotation();
+        rt.frame(0.0);
+        let start = angle(&rt);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        if reduced {
+            assert_eq!((start, angle(&rt)), (0.0, 0.0));
+        } else {
+            assert!(
+                start < angle(&rt) && angle(&rt) < 0.0,
+                "dish moved from {start} to {}",
+                angle(&rt)
+            );
+        }
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(angle(&rt), 0.0);
+        assert!(rt.next_wake().is_none());
+        enter(&mut rt);
+        assert!(rt.find("ledger-lit").is_some());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.path.contains("ledger-") && e.label.as_deref() == Some("running"))
+        );
+        key(&mut rt, Key::Escape, Mods::default());
+        assert_eq!(angle(&rt), 0.0);
+    }
+}
+
 /// Welcome to Done with keys only: each step's real command goes out, its answer settles the
 /// ledger line, esc goes back with choices kept, ⌘. skips where that is safe, and Done opens the
 /// first project's first thread.
