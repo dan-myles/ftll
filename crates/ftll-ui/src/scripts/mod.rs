@@ -112,6 +112,16 @@ impl Restore {
 }
 
 impl ScriptsUi {
+    /// Motion (A1): whether `request` is an act the user waits on: a script run, stop or pull, a
+    /// clone started, a restore or its undo. Not the lists the dialogs read.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        let is = |r: &Option<RequestId>| r.as_ref() == Some(request);
+        self.acting.contains_key(request)
+            || is(&self.undoing)
+            || self.clone.as_ref().is_some_and(|c| is(&c.starting))
+            || self.restore.as_ref().is_some_and(|r| is(&r.restoring))
+    }
+
     /// The selected thread's runs going.
     pub fn running<'a>(&'a self, thread: &ThreadId) -> impl Iterator<Item = &'a ScriptRun> {
         self.listed

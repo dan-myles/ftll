@@ -119,6 +119,16 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     if create_waits_on(s, request) {
         return true;
     }
+    // An act the user waits on elsewhere: git actions (a commit message written, a commit or push
+    // done, a link, a pull request found, a thread made), scripts (a run, a clone started, a
+    // restore), a swarm or a batch made, a sheet's save, the app's update.
+    if s.git.actions.waits_on(request)
+        || s.scripts.waits_on(request)
+        || s.app_update.waits_on(request)
+        || saves_on(s, request)
+    {
+        return true;
+    }
     // Issues (N3): an act or a thread start answered.
     let issues = &s.pulls.issues;
     if issues.acting.as_ref().is_some_and(|(id, ..)| id == request)
@@ -152,6 +162,28 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         Reply::Backup(_) => s.settings.backups.status.is_some(),
         _ => false,
     }
+}
+
+/// Whether a sheet or editor waits on `request` to be saved or made: a named swarm or a batch
+/// started (H7, H10), an account added or signed in, a tool's settings, an automation.
+fn saves_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
+    let is = |r: Option<&ftll_protocol::RequestId>| r == Some(request);
+    is(s.hub
+        .captains
+        .create
+        .as_ref()
+        .and_then(|c| c.sent.as_ref())
+        .map(|(r, _)| r))
+        || is(s
+            .hub
+            .batches
+            .start
+            .as_ref()
+            .and_then(|b| b.sent.as_ref())
+            .map(|(r, _)| r))
+        || is(s.settings.accounts.saving.as_ref())
+        || is(s.settings.tools.form.as_ref().and_then(|f| f.saving.as_ref()))
+        || is(s.hub.automations.editor.as_ref().and_then(|e| e.saving.as_ref()))
 }
 
 /// Whether New project or Publish waits on `request`.

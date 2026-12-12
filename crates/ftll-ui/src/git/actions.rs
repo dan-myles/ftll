@@ -816,6 +816,16 @@ impl State {
     }
 }
 
+impl Actions {
+    /// Motion (A1): whether `request` is an act the user waits on (a message written, a commit or
+    /// push done, a link, a pull request found, a thread made), not the forge check in the back.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.pending
+            .get(request)
+            .is_some_and(|p| !matches!(p, Pending::Forge { .. }))
+    }
+}
+
 /// How a pull request's state reads.
 pub fn state_text(state: PrState) -> &'static str {
     match state {

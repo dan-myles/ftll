@@ -1299,7 +1299,13 @@ motion for them (`Tx::animated`):
   unread; a project added; a run starting; an item arriving or changing in a transcript; a
   thread's queue; a PR linked or unlinked;
 - a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page of
-  the same view, the swarms, the fleet.
+  the same view, the swarms, the fleet;
+- the answer to an act the user waits on (`motion::ui_beat`): git actions (a commit message
+  written, a commit or push done, a link, a pull request found, a thread made), scripts (a run,
+  a clone started, a restore), a named swarm or a batch made, a sheet's save (an account, a tool,
+  an automation), the app's update, New project and Publish, Pull requests and Issues acts and
+  the page and list read again after them. Each module says which of its requests those are
+  (`waits_on`); a list or page read fresh is a first value and lands at once.
 
 Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
 and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,

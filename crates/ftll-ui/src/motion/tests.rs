@@ -895,3 +895,32 @@ fn under_reduce_motion_nothing_travels() {
     }
     assert!(wrong.is_empty(), "{} travel:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The result of an act the user waits on is a beat wherever it lands: a push answered is, and a
+/// reply nobody waits on (a read the app made on its own) isn't.
+#[test]
+fn an_answered_act_is_a_beat_and_an_unasked_reply_is_not() {
+    #[derive(Default)]
+    struct Numbered(std::sync::atomic::AtomicU64);
+    impl ftll_client::Outbox for Numbered {
+        fn send(&self, _: ftll_protocol::Command) -> ftll_protocol::RequestId {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ftll_protocol::RequestId(format!("r{n}"))
+        }
+        fn watch(&self, _: ftll_protocol::ThreadId) {}
+        fn unwatch(&self, _: ftll_protocol::ThreadId) {}
+    }
+    let mut s = State::default();
+    crate::scenes::streaming(&mut s);
+    s.outbox = Some(std::sync::Arc::new(Numbered::default()));
+    s.git_act(ftll_protocol::git::GitAction::Push);
+    let replied = |request: &str| Update::Replied {
+        request: ftll_protocol::RequestId(request.into()),
+        reply: ftll_protocol::Reply::Accepted,
+    };
+    assert!(super::ui_beat(&s, &replied("r0")), "the push answered");
+    assert!(
+        !super::ui_beat(&s, &replied("elsewhere")),
+        "a reply nobody waits on"
+    );
+}

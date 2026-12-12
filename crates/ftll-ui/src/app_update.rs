@@ -26,6 +26,13 @@ pub struct AppUpdate {
     quit: bool,
 }
 
+impl AppUpdate {
+    /// Motion (A1): whether `request` is the app's update asked of the commander.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asking.as_ref() == Some(request)
+    }
+}
+
 /// Whether the commander runs another build than this app's: "Restart to update" holds.
 pub fn updatable(s: &State) -> bool {
     let ours = s.app_update.bundled.as_deref();
