@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 
 use ftll_client::Update;
 
+pub(crate) use card::waiting_request;
 pub use keys::on_key;
 pub use mode::{picker, picker_menu};
 pub use trust::card as trust_card;

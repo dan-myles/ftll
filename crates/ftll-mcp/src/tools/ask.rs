@@ -22,6 +22,24 @@ result says so with the question's id: call again with `wait_for` set to it to k
     schema,
 };
 
+/// A thread can ask for a named secret. No argument takes its value or vault reference.
+pub const PRIVATE: ToolSpec = ToolSpec {
+    name: "request_secret",
+    description: "Ask the user to add a new named secret to FTLL's encrypted configuration vault. \
+Give its name and why the project needs it. Only the outcome comes back. Never ask for a value in chat. \
+Use wait_for with an earlier request ID to keep waiting.",
+    schema: || {
+        json!({
+            "type": "object", "additionalProperties": false,
+            "properties": {
+                "name": {"type": "string", "description": "New FTLL secret name, such as REGISTRY_TOKEN."},
+                "reason": {"type": "string", "description": "What will use it and why."},
+                "wait_for": {"type": "string"}
+            }
+        })
+    },
+};
+
 fn schema() -> Value {
     json!({
         "type": "object",

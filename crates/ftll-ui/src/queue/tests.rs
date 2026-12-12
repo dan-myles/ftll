@@ -252,6 +252,16 @@ fn notifications_and_the_badge_follow_the_queue_once_each() {
 #[test]
 fn push_hooks_in_the_inbox_answer_only_the_open_request() {
     let (mut rt, sent, _) = runtime(super::scenes::push_hooks);
+    let (open_x, open_y) = rt.find("queue-open-thread").unwrap();
+    let (skip_x, skip_y) = rt.find("git-hook-skip").unwrap();
+    assert!(open_x < skip_x && (open_y - skip_y).abs() < 1.0);
+    press(&mut rt, "queue-open-thread");
+    assert_eq!(rt.state.selected, Some(ThreadId::from("t-proto")));
+    assert!(rt.state.queue.open.is_none() && answers(&sent).is_empty());
+    if rt.state.sidebar.view != crate::sidebar::View::Inbox {
+        press(&mut rt, "rail-inbox");
+    }
+    press(&mut rt, "queue-ask:push:test");
     press(&mut rt, "git-hook-allow");
     assert_eq!(
         answers(&sent),
@@ -262,4 +272,45 @@ fn push_hooks_in_the_inbox_answer_only_the_open_request() {
             }
         )]
     );
+}
+
+#[test]
+fn secret_requests_wipe_the_masked_field_on_switch_submit_and_dismiss() {
+    let (mut rt, sent, _) = runtime(super::scenes::secret_request);
+    press(&mut rt, "secret-input");
+    rt.paste("never-print-this");
+    rt.frame(1.0 / 60.0);
+    let field = &rt.state.queue.private.value;
+    assert!(field.is_secure() && !field.is_revealed());
+    assert_eq!(field.text, "never-print-this");
+    assert!(!format!("{field:?}").contains("never-print-this"));
+    press(&mut rt, "secret-reference");
+    assert!(rt.state.queue.private.value.text.is_empty());
+    press(&mut rt, "secret-input");
+    rt.paste("op://demo/registry/token");
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.queue.private.value.text.is_empty());
+    assert!(answers(&sent).is_empty());
+    let cmds = sent.0.lock().unwrap();
+    assert!(
+        matches!(cmds.last(), Some(Command::Tool(ftll_protocol::tool::Command::SecretAnswer {
+        one_password: true, value, question
+    })) if value.expose() == "op://demo/registry/token" && question.as_str() == "secret:test")
+    );
+    assert!(!format!("{cmds:?}").contains("op://"));
+    let (mut rt, sent, _) = runtime(super::scenes::secret_manual);
+    assert!(rt.find("secret-reference").is_none());
+    queue_now(&mut rt, |q| q.one_password_available = true);
+    press(&mut rt, "secret-reference");
+    press(&mut rt, "secret-input");
+    rt.paste("op://demo/registry/token");
+    queue_now(&mut rt, |q| q.one_password_available = false);
+    assert!(rt.find("secret-reference").is_none());
+    assert!(rt.state.queue.private.value.text.is_empty());
+    assert!(!rt.state.queue.private.reference);
+    press(&mut rt, "secret-input");
+    rt.paste("forget-this");
+    press(&mut rt, "secret-decline");
+    assert!(rt.state.queue.private.value.text.is_empty());
+    assert_eq!(answers(&sent), vec![("ask:secret:test".into(), Answer::Dismiss)]);
 }

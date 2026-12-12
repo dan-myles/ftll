@@ -416,7 +416,7 @@ impl State {
         // Automations: and their screen.
         self.hub.automations.open = false;
         // Outbox and the decision queue: and the decision page.
-        self.queue.open = None;
+        self.close_entry();
         // Settings and providers: and Settings.
         self.sidebar.settings = false;
         // Pull requests (N3): and the pull requests.

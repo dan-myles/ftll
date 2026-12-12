@@ -194,7 +194,7 @@ impl State {
         self.sidebar.settings = false;
         self.hub.open = None;
         self.hub.automations.open = false;
-        self.queue.open = None;
+        self.close_entry();
         if self.pulls.open.as_ref() != Some(&project) {
             let kind = self.pulls.kind;
             self.pulls = Pulls {

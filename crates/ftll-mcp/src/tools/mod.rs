@@ -43,6 +43,7 @@ pub fn defaults() -> Vec<ToolSpec> {
         hub::SPEC,
         memory::SPEC,
         board::SPEC,
+        ask::PRIVATE,
         // Agents' visuals (V1)
         visual::SPEC,
         // Artifacts (H5)
@@ -64,6 +65,7 @@ pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX, fleet::ARTIFACT
 /// Tools only an agent in a thread gets: they act for that thread.
 pub const THREADS_ONLY: &[&str] = &[
     ask::NAME,
+    ask::PRIVATE.name,
     hub::NAME,
     memory::NAME,
     board::NAME,

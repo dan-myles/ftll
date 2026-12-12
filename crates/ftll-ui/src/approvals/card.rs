@@ -55,6 +55,11 @@ fn head(th: &Theme, subagent: Option<&str>) -> El {
         }))
 }
 
+/// Tool requests in the Inbox share the waiting frame and heading with a question.
+pub(crate) fn waiting_request(th: &Theme, key: String) -> El {
+    frame(key, th, true).child(head(th, None))
+}
+
 /// What it asks, in the transcript's own voice: `READ_STRONG`, never a title.
 fn ask(th: &Theme, words: String) -> El {
     text::para(th, words, text::READ_STRONG).color(th.ink)

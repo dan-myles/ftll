@@ -237,6 +237,7 @@ impl Registry {
         }
         registry
             .add(Arc::new(ask::AskTool))
+            .add(Arc::new(ask::private::RequestSecret))
             // Outbox and the decision queue, and automations: `project_hub`, one tool for
             // `notify_user` and the follow-up timers.
             .add(Arc::new(crate::hub::outbox::HubTool))

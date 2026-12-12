@@ -446,3 +446,220 @@ async fn ftll_up_searches_this_repository() {
     );
     up.stop();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs opencode and the e2e gateway"]
+async fn gateway_inbox_approves_a_local_push_and_saves_a_private_answer() {
+    use crate::e2e_two_satellites::accounts::gateway;
+    use ftll_protocol::{ApprovalDecision, ItemStatus, RunOutcome, TurnItemBody, credential, queue, tool};
+    use std::{io::Write, os::unix::fs::PermissionsExt, process::Stdio};
+    let endpoint = gateway().expect("e2e gateway");
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let folder = root.path().join("checkout");
+    std::fs::create_dir(&folder).unwrap();
+    // Even an unexpected forge lookup can reach only this local stand-in.
+    let gh = root.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            Process::new("git")
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .current_dir(&folder)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "--bare", "-q", "../remote.git"]);
+    git(&["remote", "add", "origin", "../remote.git"]);
+    git(&["config", "core.hooksPath", ".git/hooks"]);
+    git(&[
+        "-c",
+        "user.name=FTLL",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "initial",
+    ]);
+    let hook = folder.join(".git/hooks/pre-push");
+    std::fs::write(&hook, "#!/bin/sh\necho pushed >> .git/ran\n").unwrap();
+    std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let up = Up::start_with(&data, |p| {
+        let path = std::env::join_paths(
+            std::iter::once(root.path().to_owned())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        p.env("FTLL_KEYCHAIN", "file")
+            .env("FTLL_GH", &gh)
+            .env("PATH", path)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .unwrap();
+    let auth = local_auth(&data.join("commander"));
+    let mut app = Client::connect_as(up.addr, Some(auth)).await;
+    home_online(&mut app).await;
+    let mut add = Process::new(FTLL)
+        .args(["accounts", "--port", &up.addr.port().to_string(), "--data-dir"])
+        .arg(data.join("commander"))
+        .args([
+            "add-endpoint",
+            "gateway",
+            "--base-url",
+            &endpoint.base_url,
+            "--models",
+            &endpoint.model,
+        ])
+        .env("FTLL_KEYCHAIN", "file")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    add.stdin
+        .take()
+        .unwrap()
+        .write_all(endpoint.key.as_bytes())
+        .unwrap();
+    assert!(add.wait().unwrap().success());
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let Ok(Reply::Account(credential::Reply::Accounts { accounts })) =
+                app.command(Command::Account(credential::Command::List)).await
+            else {
+                panic!("accounts")
+            };
+            if accounts.iter().any(|a| {
+                a.machines
+                    .iter()
+                    .any(|m| m.applied == credential::Applied::Applied)
+            }) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("account applied");
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: folder.to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("project")
+    };
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Inbox".into()),
+            model: Some(format!("gateway/{}", endpoint.model)),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("thread")
+    };
+    app.request(Request::SubscribeQueue).await.unwrap();
+    app.request(Request::SubscribeThread {
+        thread: thread.id.clone(),
+        after: None,
+        log: None,
+    })
+    .await
+    .unwrap();
+    let text = format!(
+        "In this local test checkout, call ftll_git with action act, git_action push, thread {}. After it succeeds, use ftll_request_secret with name TEST_REGISTRY and reason 'Test the private input'. No other tools. Reply done once both calls finish.",
+        thread.id
+    );
+    app.command(Command::MessageSend {
+        thread: thread.id.clone(),
+        text,
+        attachments: Vec::new(),
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    let (mut approved, mut saved) = (false, false);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    loop {
+        let item = app
+            .next_item_within(deadline.saturating_duration_since(Instant::now()))
+            .await;
+        assert!(
+            !serde_json::to_string(&item)
+                .unwrap()
+                .contains("test-only-dummy-value")
+        );
+        match item {
+            StreamItem::Event(record) => match record.event {
+                Event::ItemUpserted { item } if item.status == ItemStatus::Running => {
+                    if let TurnItemBody::ApprovalRequest { approval, action, .. } = item.body {
+                        assert!(
+                            action.contains("ftll_git") || action.contains("ftll_request_secret"),
+                            "unexpected tool"
+                        );
+                        app.command(Command::ApprovalRespond {
+                            thread: thread.id.clone(),
+                            approval,
+                            decision: ApprovalDecision::Once,
+                        })
+                        .await
+                        .unwrap();
+                    }
+                }
+                Event::RunFinished { outcome, .. } => {
+                    assert!(matches!(outcome, RunOutcome::Completed));
+                    break;
+                }
+                _ => {}
+            },
+            StreamItem::Queue(q) => {
+                for entry in q.entries {
+                    if entry.push_hooks.is_some() && !approved {
+                        assert!(!folder.join(".git/ran").exists());
+                        app.command(Command::Queue(queue::Command::Answer {
+                            entry: entry.key,
+                            answer: queue::Answer::Text {
+                                text: "Allow once".into(),
+                            },
+                        }))
+                        .await
+                        .unwrap();
+                        approved = true;
+                    } else if entry.secret_name.as_deref() == Some("TEST_REGISTRY") && !saved {
+                        assert!(approved);
+                        app.command(Command::Tool(tool::Command::SecretAnswer {
+                            question: tool::QuestionId(entry.key.strip_prefix("ask:").unwrap().into()),
+                            value: ftll_protocol::config::SecretValue("test-only-dummy-value".into()),
+                            one_password: false,
+                        }))
+                        .await
+                        .unwrap();
+                        saved = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(approved && saved);
+    assert_eq!(
+        std::fs::read_to_string(folder.join(".git/ran")).unwrap(),
+        "pushed\n"
+    );
+    assert!(root.path().join("remote.git/refs/heads/main").exists());
+    println!("Local push ran its hook once. The private answer stayed out of the transcript and Inbox.");
+    up.stop();
+}

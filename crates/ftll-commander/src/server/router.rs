@@ -212,7 +212,7 @@ async fn answer(
             thread_create(commander, id, command, &on, delivery).await
         }
         // Agent tools
-        Command::Tool(command) => crate::tools::ask::command(commander, command).await,
+        Command::Tool(command) => crate::tools::ask::command(commander, id, command).await,
         // Hub core
         Command::Hub(command) => crate::hub::command(commander, id, command).await,
         // Named swarms (H7)

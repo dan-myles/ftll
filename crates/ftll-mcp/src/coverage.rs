@@ -67,6 +67,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("account.remove", ACCOUNTS),
     ("account.import", ACCOUNTS),
     ("account.add_key", SECRET),
+    ("tool.secret_answer", SECRET),
     ("account.add_endpoint", SECRET),
     ("account.sign_in", SIGN_IN),
     (

@@ -247,12 +247,13 @@ fn source(s: &State, e: &Entry) -> String {
 fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     let key = e.key.clone();
     // A request reads as its card does in its thread: the same card, the same buttons and keys.
-    let card = if let Some(hooks) = &e.push_hooks {
+    let card = if let Some(name) = &e.secret_name {
+        super::private::card(s, th, e, name)
+    } else if let Some(hooks) = &e.push_hooks {
         let decline = key.clone();
         let answer = key.clone();
-        col()
-            .gap(space::X3)
-            .child(text::para(th, "Run Git hooks for this push?", text::TITLE).color(th.ink))
+        crate::approvals::waiting_request(th, format!("push-{key}"))
+            .child(text::para(th, "Run Git hooks for this push?", text::READ_STRONG).color(th.ink))
             .child(crate::git::actions_view::hook_prompt(
                 s,
                 th,
@@ -261,7 +262,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
                 (s.queue.remember_hooks, |s| {
                     s.queue.remember_hooks = !s.queue.remember_hooks
                 }),
-                move |s| s.dismiss_entry(&decline),
+                (open_thread(s, th, e), move |s| s.dismiss_entry(&decline)),
                 move |s, choice| {
                     s.answer_entry(
                         &answer,
@@ -300,22 +301,30 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
             &format!("Your last answer didn't reach it: {failed}"),
         ));
     }
+    if e.secret_name.is_none()
+        && e.push_hooks.is_none()
+        && let Some(button) = open_thread(s, th, e)
+    {
+        column = column.child(row().w_full().child(button));
+    }
+    column
+}
+
+pub(super) fn open_thread(s: &State, th: &Theme, e: &Entry) -> Option<El> {
     let thread = e
         .thread
         .clone()
-        .filter(|t| s.store.shell.thread(t).is_some() && !e.swarm);
-    column.children(thread.map(|thread| {
-        row().w_full().child(
-            Button::new("Open thread")
-                .tone(Tone::Quiet)
-                .build(th)
-                .key("queue-open-thread")
-                .on_press(move |s: &mut State| {
-                    s.close_entry();
-                    s.open_thread(thread.clone());
-                }),
-        )
-    }))
+        .filter(|t| !e.swarm && s.store.shell.thread(t).is_some())?;
+    Some(
+        Button::new("Open thread")
+            .tone(Tone::Quiet)
+            .build(th)
+            .key("queue-open-thread")
+            .on_press(move |s: &mut State| {
+                s.close_entry();
+                s.open_thread(thread.clone());
+            }),
+    )
 }
 
 fn failure(th: &Theme, message: &str) -> El {

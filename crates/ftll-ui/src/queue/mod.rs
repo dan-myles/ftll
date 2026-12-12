@@ -11,6 +11,7 @@
 //! the commander you are here (`queue.seen`, at most once a minute), which after an absence makes
 //! the catch-up brief at the Inbox's top.
 
+mod private;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ const NOTE_PREFIX: &str = "queue-";
 
 #[derive(Default)]
 pub struct QueueUi {
+    pub private: private::Input,
     pub remember_hooks: bool,
     /// The entry open in the main column, by key, or [`BRIEF`].
     pub open: Option<String>,
@@ -104,6 +106,9 @@ pub fn place(s: &State, e: &Entry) -> String {
 
 /// What it asks, in a line.
 pub fn ask_line(e: &Entry) -> String {
+    if let Some(name) = &e.secret_name {
+        return format!("Secret requested · {name}");
+    }
     e.title.clone()
 }
 
@@ -115,6 +120,10 @@ impl State {
         let Some(queue) = self.store.queue.as_ref() else {
             return;
         };
+        if self.queue.private.reference && !queue.one_password_available {
+            // A reference must never become the literal value when the CLI disappears.
+            self.queue.private = Default::default();
+        }
         let present: HashSet<&str> = queue.entries.iter().map(|e| e.key.as_str()).collect();
         self.queue.sent.retain(|(key, _)| present.contains(key.as_str()));
         if let Some(open) = self.queue.open.clone()
@@ -123,6 +132,7 @@ impl State {
         {
             // Answered, here or elsewhere: the next decision, or back to where you were.
             self.queue.remember_hooks = false;
+            self.queue.private = Default::default();
             self.queue.open = queue.entries.first().map(|e| e.key.clone());
             self.queue.error = None;
         }
@@ -209,6 +219,7 @@ impl State {
     pub fn open_entry(&mut self, key: String) {
         if self.queue.open.as_ref() != Some(&key) {
             self.queue.remember_hooks = false;
+            self.queue.private = Default::default();
             self.git.actions.hook_preview = None;
             self.queue.error = None;
         }
@@ -229,7 +240,7 @@ impl State {
         let open = self.queue.open.as_deref().filter(|k| *k != BRIEF);
         self.queue.item = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
             Some(item) => Some((**item).clone()),
-            None if e.push_hooks.is_some() => None,
+            None if e.push_hooks.is_some() || e.secret_name.is_some() => None,
             None => synthetic(e),
         });
     }
@@ -263,6 +274,7 @@ impl State {
 
     /// Leaves the decision page for the thread beneath it.
     pub fn close_entry(&mut self) {
+        self.queue.private = Default::default();
         self.queue.open = None;
         self.queue.error = None;
     }
@@ -305,6 +317,9 @@ impl State {
 
     /// Dismisses entry `key`: seen, nothing to say.
     pub fn dismiss_entry(&mut self, key: &str) {
+        if self.queue.open.as_deref() == Some(key) {
+            self.queue.private = Default::default();
+        }
         self.answer_entry(key, Answer::Dismiss);
     }
 

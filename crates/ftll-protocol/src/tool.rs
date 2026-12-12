@@ -129,6 +129,9 @@ pub struct Question {
     // Push hooks (N3)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_hooks: Option<Box<crate::git::PushHooks>>,
+    // Private requests (N3). Only the vault name is public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_name: Option<String>,
 }
 
 /// Tool commands a client sends its commander.
@@ -142,6 +145,14 @@ pub enum Command {
     /// Answer a question. Answering again with the same answer is accepted; with another, refused.
     #[serde(rename = "tool.answer")]
     Answer { question: QuestionId, answer: String },
+    // Private requests (N3)
+    /// An admin's private reply. Only the outcome goes into the question log.
+    #[serde(rename = "tool.secret_answer")]
+    SecretAnswer {
+        question: QuestionId,
+        value: crate::config::SecretValue,
+        one_password: bool,
+    },
     // MCP for everything
     /// Run one of FTLL's agent tools as this device: an outside agent (`ftll mcp`, `ftll call`)
     /// calling `tool` with `arguments`, a JSON object, exactly as an agent in a thread would. The

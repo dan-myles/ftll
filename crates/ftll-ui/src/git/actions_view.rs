@@ -345,7 +345,7 @@ pub(crate) fn hook_prompt(
     hooks: &ftll_protocol::git::PushHooks,
     running: bool,
     remember: (bool, impl Fn(&mut State) + 'static),
-    cancel: impl Fn(&mut State) + 'static,
+    (open_thread, cancel): (Option<El>, impl Fn(&mut State) + 'static),
     approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
 ) -> El {
     use ftll_protocol::git::HookChoice;
@@ -443,6 +443,7 @@ pub(crate) fn hook_prompt(
                 .gap(space::X2)
                 .center_y()
                 .pt(space::X2)
+                .children(open_thread)
                 .child(button(HookChoice::Skip, "git-hook-skip", Tone::Quiet))
                 .child(el().grow(1.0))
                 .child(theme::button(th, "git-sheet-cancel", "Cancel", Tone::Quiet).on_press(cancel))
@@ -489,7 +490,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                         sheet.remember_hooks = !sheet.remember_hooks;
                     }
                 }),
-                State::close_sheet,
+                (None, State::close_sheet),
                 |s, choice| s.submit_sheet(Some(choice)),
             ));
             return glass::float(

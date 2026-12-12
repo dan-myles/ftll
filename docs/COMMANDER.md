@@ -833,6 +833,7 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 | `project_hub` | `status`, timers, `notify_user`, `trigger_dream`, `update_config`, `list_hubs`, `message_project`, `bootstrap_project` | PM, captain; some for the user's outside agents |
 | `captain_drive` | `list`, `read`, `write`, `append`, `history` | the captain and, read-only for `CREW.md` and `skills/`, its crew |
 | `ask_user` | one question with options | any thread |
+| `request_secret` | ask an admin to add a named secret to the configuration vault | any thread |
 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one
 call into the commander's placement.
@@ -877,6 +878,12 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
 - **Scopes** (`tools/access.rs`): a thread reads (`read`, `wait`) threads of its own project and acts
   (`send`) only on threads it launched; it launches only in its own project; a thread it may not
   see gets the same answer as one that doesn't exist. A launch with no model uses the caller's.
+- **`request_secret`** takes a name and a reason. An administrator can decline, enter a value
+  privately, or supply a 1Password reference like `op://vault/item/field` when the commander
+  finds the `op` executable on its PATH. The commander reads
+  the reference once with `op read`. It saves the encrypted value and the decision together.
+  Existing names cannot be overwritten here. The thread gets the outcome only. Loadouts can
+  use the new name like any other configuration secret.
 - **`ask_user`** writes `tool.asked` to the commander's log and waits up to ten minutes for
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
   questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
@@ -899,7 +906,7 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `apps/cli/src/agent.r
   `automation list`, `machine status`) or a machine's stream once (`git status` from
   `subscribe_live`, `files grep` from `subscribe_grep`), or hold a terminal's lane for a bounded
   time (`terminal open|run|read`). Left out by construction: commands carrying a secret value
-  (`config.secret_set`, `account.add_key`, `account.add_endpoint`, `automation.rotate_secret`),
+  (`config.secret_set`, `tool.secret_answer`, `account.add_key`, `account.add_endpoint`, `automation.rotate_secret`),
   sign-in, changing accounts (agents list them by name and state only), pairing and trust, onboarding, the app's own view and look; any `secret`-like field in a
   reply is blanked.
 - **Coverage, kept true.** `ftll_mcp::coverage` names, for every command a client may send, every

@@ -169,6 +169,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Tool(command) => match command {
             tool::Command::Questions => Scope::Read,
             tool::Command::Answer { .. } => Scope::Operate,
+            tool::Command::SecretAnswer { .. } => Scope::Admin,
             // MCP for everything: any device may call a tool; each action then needs the scope
             // the command it runs needs (`tools::agent`).
             tool::Command::Call { .. } => Scope::Read,

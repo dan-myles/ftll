@@ -82,6 +82,9 @@ pub struct Entry {
     // Push hooks (N3)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_hooks: Option<crate::git::PushHooks>,
+    // Private requests (N3). Only the vault name is public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_name: Option<String>,
     /// Approvals: the request it answers, and whether "always" is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalId>,
@@ -200,6 +203,9 @@ pub struct Digest {
 /// The queue as a client sees it.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Queue {
+    /// The commander found the 1Password CLI while a private request was waiting.
+    #[serde(default)]
+    pub one_password_available: bool,
     /// In [`order`], at most [`MAX_ENTRIES`].
     pub entries: Vec<Entry>,
     /// How many wait in all.
@@ -291,6 +297,7 @@ mod tests {
             other: false,
             in_thread: false,
             push_hooks: None,
+            secret_name: None,
             approval: None,
             notify: false,
             failed: None,

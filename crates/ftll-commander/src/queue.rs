@@ -260,6 +260,7 @@ fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
         other: false,
         in_thread: false,
         push_hooks: None,
+        secret_name: None,
         approval: None,
         notify: false,
         failed: None,
@@ -417,7 +418,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
         );
         entry.swarm = crate::hub::pm_project(conn, &question.thread)?.is_some();
         entry.options = question.options.clone();
-        entry.other = question.push_hooks.is_none();
+        entry.other = question.push_hooks.is_none() && question.secret_name.is_none();
+        entry.secret_name = question.secret_name;
         entry.push_hooks = question.push_hooks.map(|hooks| *hooks);
         entry.thread = Some(question.thread);
         entry.machine = Some(question.machine);
@@ -589,6 +591,7 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<(Queue, Option<Millis
     let brief = state::<Brief>(core.conn(), key::BRIEF)?;
     Ok((
         Queue {
+            one_password_available: false,
             entries,
             total,
             held,
@@ -1380,10 +1383,14 @@ fn payload(id: &RequestId, queue: Queue) -> Result<Payload, RpcError> {
 }
 
 async fn read_queue(commander: &Commander) -> Result<(Queue, Option<Millis>), RpcError> {
-    commander
+    let (mut queue, next) = commander
         .read(|core| snapshot(core, ftll_store::now()))
         .await
-        .map_err(internal)
+        .map_err(internal)?;
+    if queue.entries.iter().any(|e| e.secret_name.is_some()) {
+        queue.one_password_available = crate::tools::ask::private::op_program().await.is_some();
+    }
+    Ok((queue, next))
 }
 
 /// `subscribe_queue`: the queue now, then again whenever it differs from what this client last got.

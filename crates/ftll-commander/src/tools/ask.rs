@@ -25,6 +25,8 @@ use super::{BoxFuture, Ctx, Done, Handler};
 use crate::Commander;
 use crate::core::Core;
 
+pub(crate) mod private;
+
 pub struct AskTool;
 
 impl Handler for AskTool {
@@ -51,6 +53,7 @@ impl Handler for AskTool {
                         answer: None,
                         answered_at: None,
                         push_hooks: None,
+                        secret_name: None,
                     };
                     let id = question.id.clone();
                     match ctx
@@ -136,6 +139,7 @@ pub(super) async fn approve_push(
         answer: None,
         answered_at: None,
         push_hooks: Some(Box::new(hooks.clone())),
+        secret_name: None,
     };
     let failed = |e: crate::Error| ToolResult::error(e.to_string());
     let mut answers = act.commander.tools().answers.subscribe();
@@ -234,6 +238,12 @@ pub(crate) fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result
     let Some(mut question) = question(core, id).map_err(internal)? else {
         return Err(RpcError::new(ErrorCode::NotFound, format!("no question {id}")));
     };
+    if question.secret_name.is_some() && answer != "The user dismissed the question without an answer." {
+        return Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "Use the private field in the Inbox.",
+        ));
+    }
     match &question.answer {
         Some(given) if *given == answer => return Ok(false),
         Some(_) => {
@@ -267,9 +277,15 @@ pub(crate) fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result
 /// A client's `tool.*` command.
 pub async fn command(
     commander: &std::sync::Arc<Commander>,
+    request: ftll_protocol::RequestId,
     command: tool::Command,
 ) -> Result<Reply, RpcError> {
     match command {
+        tool::Command::SecretAnswer {
+            question,
+            value,
+            one_password,
+        } => private::save(commander, request, question, value, one_password).await,
         tool::Command::Questions => commander
             .read(waiting)
             .await

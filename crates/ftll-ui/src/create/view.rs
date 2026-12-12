@@ -186,7 +186,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
                             dialog.remember_hooks = !dialog.remember_hooks;
                         }
                     }),
-                    State::close_new_publish,
+                    (None, State::close_new_publish),
                     |s, choice| s.publish_with_hooks(Some(choice)),
                 )),
         ));

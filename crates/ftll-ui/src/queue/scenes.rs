@@ -30,6 +30,7 @@ fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
         other: false,
         in_thread: false,
         push_hooks: None,
+        secret_name: None,
         approval: None,
         notify: true,
         failed: None,
@@ -294,4 +295,28 @@ pub fn settings(s: &mut State) {
         values.put(key, ftll_protocol::settings::Level::Global, Some(value));
     }
     s.settings.commander = Some(values);
+}
+
+pub fn secret_manual(s: &mut State) {
+    base(s);
+    let mut ask = entry(
+        "ask:secret:test",
+        Kind::Question,
+        1,
+        "The release build needs a token to download private packages.",
+    );
+    ask.thread = Some("t-proto".into());
+    ask.secret_name = Some("REGISTRY_TOKEN".into());
+    with_queue(s, queue(vec![ask]));
+    s.open_entry("ask:secret:test".into());
+}
+
+pub fn secret_request(s: &mut State) {
+    secret_manual(s);
+    s.store.queue.as_mut().unwrap().one_password_available = true;
+}
+
+pub fn secret_reference(s: &mut State) {
+    secret_request(s);
+    s.queue.private.reference = true;
 }

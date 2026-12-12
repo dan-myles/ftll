@@ -225,7 +225,8 @@ use serde::{Deserialize, Serialize};
 /// 70: N1, `thread.side_chat` and the side chat marker on `ForkOrigin`.
 /// 71: dream code drift, `files.exist` and its `files.missing` reply.
 /// 72: N1, import user and assistant text with `thread.import`.
-pub const PROTOCOL_VERSION: u32 = 72;
+/// 73: N3, private Inbox requests and the admin-only `tool.secret_answer` command.
+pub const PROTOCOL_VERSION: u32 = 73;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
