@@ -301,3 +301,108 @@ async fn a_scripted_dream_folds_two_facts_proposes_a_task_and_a_habit_and_revert
         (5, "Mine now.\n".into())
     );
 }
+
+// Code drift (N3/S5)
+/// A dream's first inputs name the memory that cites code no longer in the repo, as the worker's
+/// machine's checkout has it now; what is still there, and memory's own paths, are not named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        _root,
+        ..
+    } = fleet().await;
+    let checkout = project
+        .checkouts
+        .iter()
+        .find(|c| c.machine.as_str() == "sat-1")
+        .map(|c| std::path::PathBuf::from(&c.path))
+        .expect("sat-1's checkout");
+    std::fs::create_dir_all(checkout.join("src/auth")).unwrap();
+    std::fs::write(checkout.join("src/auth/session.rs"), "pub struct Session;\n").unwrap();
+    let enable = Command::Hub(ftll_protocol::hub::Command::Enable {
+        project: project.id.clone(),
+        goal: Some("Ship the login page".into()),
+        machine: Some("sat-1".into()),
+    });
+    assert_eq!(app.command(enable).await, Ok(Reply::Accepted));
+    write(
+        &mut app,
+        &project,
+        "facts/auth.md",
+        "Sessions live in `src/auth/session.rs`; logins in src/auth/login.rs:12. See facts/build.md.\n",
+        0,
+    )
+    .await;
+    write(
+        &mut app,
+        &project,
+        "MEMORY.md",
+        "- auth: facts/auth.md. The old router was `src/router.ts`.\n",
+        0,
+    )
+    .await;
+    write(
+        &mut app,
+        &project,
+        "facts/build.md",
+        "The build runs with cargo.\n",
+        0,
+    )
+    .await;
+
+    // Together the entries exceed an MCP reply. The next page must pick up
+    // exactly where the first stopped, without sacrificing the drift report.
+    let journal: Vec<_> = (1..=6)
+        .map(|day| format!("episodic/2026-12-{day:02}.md"))
+        .collect();
+    for path in &journal {
+        write(&mut app, &project, path, &"🌙".repeat(4000), 0).await;
+    }
+    let (_, worker) = dream_now(&mut app, &commander, &project).await;
+    let (inputs, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_memory",
+        json!({ "action": "dream_inputs" }),
+    )
+    .await;
+    assert!(!error, "{inputs}");
+    let page = json_of(&inputs);
+    assert_eq!(
+        page["drift"],
+        json!([
+            { "file": "MEMORY.md", "missing": ["src/router.ts"] },
+            { "file": "facts/auth.md", "missing": ["src/auth/login.rs"] },
+        ]),
+        "{inputs}"
+    );
+    assert!(page["note"].as_str().unwrap().contains("drift"), "{inputs}");
+    assert_eq!(page["more"], true);
+    let mut page = page;
+    let mut seen = Vec::new();
+    for _ in 0..=journal.len() {
+        for entry in page["journal"].as_array().unwrap() {
+            seen.push(entry["path"].as_str().unwrap().to_owned());
+        }
+        if page["more"] == false {
+            break;
+        }
+        let (again, error) = agent(
+            &mut app,
+            &commander,
+            &worker,
+            "project_memory",
+            json!({ "action": "dream_inputs" }),
+        )
+        .await;
+        assert!(!error, "{again}");
+        page = json_of(&again);
+        assert!(page.get("drift").is_none(), "{again}");
+    }
+    assert_eq!(page["more"], false);
+    assert_eq!(seen, journal);
+}

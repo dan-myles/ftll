@@ -8,6 +8,9 @@
 //! `~/.ftll-coord/secrets/e2e-gateway.env` is there (its key on stdin, never printed or stored);
 //! else `opencode/big-pickle`. Ignored by default: `scripts/e2e/dream.sh`, or
 //! `cargo test -p ftll-cli --test it e2e_dream:: -- --ignored --nocapture`.
+//!
+//! Code drift (N3/S5): a second dream starts from memory that cites files the repository moved,
+//! and corrects those lines.
 
 #![cfg(unix)]
 
@@ -17,14 +20,14 @@ use std::time::{Duration, Instant};
 use ftll_protocol::hub::dream::{self as dream_wire, Config, RunState};
 use ftll_protocol::hub::memory as wire;
 use ftll_protocol::hub::{self, Settings};
-use ftll_protocol::machine::{self, MachineStatus};
+use ftll_protocol::machine::MachineStatus;
 use ftll_protocol::placement;
-use ftll_protocol::{Command, Reply};
+use ftll_protocol::{Command, Project, Reply, Request, StreamItem};
 use ftll_testkit::Client;
 use ftll_testkit::fleet::{COMMANDER_LISTENING, KEYCHAIN, LISTENING, spawn};
 
-use super::e2e_board::{add_gateway, gateway};
-use super::e2e_delegate::{MODEL, Stopping, command, local_auth};
+use super::e2e_board::model_for;
+use super::e2e_delegate::{Stopping, command, local_auth};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 
@@ -45,52 +48,48 @@ async fn write(client: &mut Client, project: &ftll_protocol::ProjectId, path: &s
     );
 }
 
-#[tokio::test]
-#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
-async fn a_dream_over_a_small_journal_revises_a_fact() {
-    let explicit = std::env::var("FTLL_E2E_MODEL").ok();
-    let gateway = if explicit.is_none() { gateway() } else { None };
-    let root = tempfile::tempdir().unwrap();
+/// Keep both processes alive until the test has read the worker's changes.
+async fn start_fleet(root: &std::path::Path) -> (Stopping, Stopping, Client, Project) {
     let mut commander = Process::new(FTLL);
     commander
         .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
-        .arg(root.path().join("commander"))
+        .arg(root.join("commander"))
         .env("RUST_LOG", "warn,ftll_commander::hub::dream=info")
         .env(KEYCHAIN.0, KEYCHAIN.1);
     let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
-    let _commander = Stopping(commander);
+    let commander = Stopping(commander);
     let mut satellite = Process::new(FTLL);
     satellite
         .args(["satellite", "--port", "0", "--name", "sat-1", "--commander"])
         .arg(addr.to_string())
         .arg("--data-dir")
-        .arg(root.path().join("sat-1"))
+        .arg(root.join("sat-1"))
         .env("RUST_LOG", "warn")
         .env(KEYCHAIN.0, KEYCHAIN.1);
     let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
-    let _satellite = Stopping(satellite);
-    let auth = local_auth(&root.path().join("commander"));
-    let mut client = Client::connect_as(addr, Some(auth.clone())).await;
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
-        else {
-            panic!("machines")
-        };
-        if machines.iter().any(|m| m.status == MachineStatus::Online) {
-            break;
+    let satellite = Stopping(satellite);
+    let auth = local_auth(&root.join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth)).await;
+    assert_eq!(
+        client.request(Request::SubscribeFleet).await,
+        Ok(Reply::Subscribed)
+    );
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let StreamItem::Fleet(fleet) = client.next_item().await
+                && fleet
+                    .machines
+                    .iter()
+                    .any(|m| m.machine.status == MachineStatus::Online)
+            {
+                break;
+            }
         }
-        assert!(Instant::now() < deadline, "the satellite registers");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let model = match (&explicit, &gateway) {
-        (Some(model), _) => model.clone(),
-        (None, Some(gateway)) => {
-            add_gateway(addr, &root.path().join("commander"), &mut client, gateway).await
-        }
-        (None, None) => MODEL.to_owned(),
-    };
-    let folder = root.path().join("app");
+    })
+    .await
+    .expect("the satellite registers");
+    let model = model_for(addr, &root.join("commander"), &mut client).await;
+    let folder = root.join("app");
     std::fs::create_dir_all(&folder).unwrap();
     let Reply::Project { project } = command(
         &mut client,
@@ -131,6 +130,43 @@ async fn a_dream_over_a_small_journal_revises_a_fact() {
     });
     assert_eq!(command(&mut client, config).await, Reply::Accepted);
 
+    println!("commander {addr}: project {} on {model}", project.id);
+    (commander, satellite, client, project)
+}
+
+async fn dream(client: &mut Client, project: &Project) -> dream_wire::Run {
+    assert_eq!(client.request(Request::SubscribeHub).await, Ok(Reply::Subscribed));
+    let Reply::Dream(dream_wire::Reply::Started { run, .. }) = command(
+        client,
+        Command::Dream(dream_wire::Command::Start {
+            project: project.id.clone(),
+        }),
+    )
+    .await
+    else {
+        panic!("a dream")
+    };
+    // The worker has an eight-minute cap. Watch the same state changes as the app.
+    let limit = Duration::from_secs(10 * 60);
+    tokio::time::timeout(limit, async {
+        loop {
+            if let StreamItem::Hub(hubs) = client.next_item_within(limit).await
+                && let Some(hub) = hubs.get(&project.id)
+                && let Some(found) = hub.dream.runs.iter().find(|r| r.id == run && !r.state.live())
+            {
+                break found.clone();
+            }
+        }
+    })
+    .await
+    .expect("the dream finished")
+}
+
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
+async fn a_dream_over_a_small_journal_revises_a_fact() {
+    let root = tempfile::tempdir().unwrap();
+    let (_commander, _satellite, mut client, project) = start_fleet(root.path()).await;
     // Memory as it stood, and a journal that says it changed.
     let id = project.id.clone();
     write(
@@ -157,40 +193,9 @@ async fn a_dream_over_a_small_journal_revises_a_fact() {
     )
     .await;
 
-    let Reply::Dream(dream_wire::Reply::Started { run, .. }) = command(
-        &mut client,
-        Command::Dream(dream_wire::Command::Start {
-            project: project.id.clone(),
-        }),
-    )
-    .await
-    else {
-        panic!("a dream")
-    };
-    println!(
-        "commander {addr}: project {} dream {run} started on {model}",
-        project.id
-    );
     let started = Instant::now();
-    let deadline = started + Duration::from_secs(10 * 60);
-    let ended = loop {
-        let Reply::Dream(dream_wire::Reply::Runs { runs, .. }) = command(
-            &mut client,
-            Command::Dream(dream_wire::Command::List {
-                project: project.id.clone(),
-            }),
-        )
-        .await
-        else {
-            panic!("the dreams")
-        };
-        let found = runs.into_iter().find(|r| r.id == run).expect("the run");
-        if !found.state.live() {
-            break found;
-        }
-        assert!(Instant::now() < deadline, "the dream never ended: {found:?}");
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    };
+    let ended = dream(&mut client, &project).await;
+    let run = ended.id;
     println!(
         "dream {run}: {:?} after {}s, {} inputs read, worker {:?} on {:?}",
         ended.state,
@@ -249,4 +254,80 @@ async fn a_dream_over_a_small_journal_revises_a_fact() {
     };
     assert_eq!(revision, 0, "INSTRUCTIONS.md untouched");
     println!("dream: ok");
+}
+
+// Code drift (N3/S5)
+/// Memory cites two files the repository has since moved, and a journal note says where they went.
+/// The dream hears the drift on its first inputs page and corrects the file: it no longer cites
+/// either old path.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
+async fn a_dream_corrects_memory_that_cites_moved_code() {
+    use ftll_commander::hub::dream::drift::citations;
+    let root = tempfile::tempdir().unwrap();
+    // The repository as it is now: the entry point and the user handlers moved.
+    let folder = root.path().join("app");
+    for (path, text) in [
+        ("src/server/main.rs", "fn main() {}\n"),
+        ("src/api/users.rs", "pub fn list() {}\n"),
+        ("Cargo.toml", "[package]\nname = \"app\"\n"),
+    ] {
+        let file = folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let (_commander, _satellite, mut client, project) = start_fleet(root.path()).await;
+    let layout = "# Layout\n\n- The entry point is `src/main.rs`.\n- User handlers live in `src/handlers/users.rs`.\n\
+                  - The crate is defined in `Cargo.toml`.\n";
+    write(&mut client, &project.id, "facts/layout.md", layout).await;
+    // The repository's real layout, where a person noted it, for the dream to correct with.
+    write(
+        &mut client,
+        &project.id,
+        "episodic/2026-12-12.md",
+        "# 2026-12-12\n\n- Moved the entry point to src/server/main.rs and the user handlers to src/api/users.rs.\n",
+    )
+    .await;
+
+    let started = Instant::now();
+    let ended = dream(&mut client, &project).await;
+    let run = ended.id;
+    println!(
+        "dream {run}: {:?} after {}s; summary {:?}",
+        ended.state,
+        started.elapsed().as_secs(),
+        ended.summary
+    );
+    assert!(
+        matches!(ended.state, RunState::Finished | RunState::Partial),
+        "{:?}: {:?}",
+        ended.state,
+        ended.message
+    );
+    let Reply::Memory(wire::Reply::File { revision, text, .. }) = command(
+        &mut client,
+        Command::Memory(wire::Command::Read {
+            project: project.id.clone(),
+            path: "facts/layout.md".into(),
+            revision: None,
+        }),
+    )
+    .await
+    else {
+        panic!("the layout fact")
+    };
+    println!("facts/layout.md at revision {revision}:\n{text}");
+    let cited = citations(&text);
+    assert!(revision > 1, "the dream revised facts/layout.md");
+    assert!(
+        cited.iter().any(|p| p == "src/server/main.rs") && cited.iter().any(|p| p == "src/api/users.rs"),
+        "it cites where the code is now: {cited:?}"
+    );
+    assert!(
+        !cited
+            .iter()
+            .any(|p| p == "src/main.rs" || p == "src/handlers/users.rs"),
+        "it still cites moved code, which the next dream would hear again: {cited:?}"
+    );
+    println!("drift: ok ({cited:?})");
 }

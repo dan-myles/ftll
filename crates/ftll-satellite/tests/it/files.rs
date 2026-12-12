@@ -256,6 +256,40 @@ async fn paths_stay_inside_the_folder_and_a_stale_save_is_refused() {
             std::fs::read_to_string(outside.join("secret.txt")).unwrap(),
             "keep out"
         );
+
+        // Dreaming: code drift (N3/S5). What memory cites is there only inside the folder.
+        let exist = |paths: &[&str]| files::Command::Exist {
+            scope: scope.clone(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        let files::Reply::Missing { missing } = files(
+            &mut client,
+            exist(&["src/main.rs", "src/gone.rs", "inner/main.rs"]),
+        )
+        .await
+        .unwrap() else {
+            panic!("missing paths")
+        };
+        assert_eq!(missing, ["src/gone.rs"]);
+        for outside in ["../outside/secret.txt", "escape/secret.txt", "/etc/hosts"] {
+            let error = files(&mut client, exist(&["src/gone.rs", outside]))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error.code, ErrorCode::Forbidden | ErrorCode::BadRequest),
+                "{error}"
+            );
+        }
+        let too_many = files(
+            &mut client,
+            files::Command::Exist {
+                scope: scope.clone(),
+                paths: vec!["a".into(); files::MAX_EXIST + 1],
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(too_many.code, ErrorCode::BadRequest);
     }
     daemon.stop();
 }

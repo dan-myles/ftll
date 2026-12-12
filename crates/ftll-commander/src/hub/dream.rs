@@ -30,6 +30,8 @@
 //! Every decision is a plain function of the core and a clock, as the hub's and the scheduler's
 //! are, so tests drive it with their own.
 
+// Code drift (N3/S5)
+pub mod drift;
 pub mod queue;
 pub mod tool;
 
@@ -103,6 +105,8 @@ pub const DREAM: Subject = Subject {
         at INTEGER NOT NULL
     );
     ",
+        // 2 (N3/S5): whether a run's code drift was checked, so its worker hears it once.
+        "ALTER TABLE dream_runs ADD COLUMN drift_checked INTEGER NOT NULL DEFAULT 0;",
     ],
     legacy: &[],
 };
@@ -397,6 +401,16 @@ pub fn waiting(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Resul
 
 /// One page of a run's inputs past its cursors, moving them on. For `dream_inputs`.
 pub fn inputs(core: &Core, run: &Row, now: Millis) -> crate::Result<Value> {
+    input_page(core, run, now, wire::PAGE_JOURNAL, wire::PAGE_ACTIVITY)
+}
+
+fn input_page(
+    core: &Core,
+    run: &Row,
+    now: Millis,
+    journal_limit: usize,
+    activity_limit: usize,
+) -> crate::Result<Value> {
     let conn = core.conn();
     let project = &run.project;
     // The journal: revisions past the cursor, each path's new text against its revision before
@@ -408,7 +422,7 @@ pub fn inputs(core: &Core, run: &Row, now: Millis) -> crate::Result<Value> {
     )?;
     let revisions: Vec<(i64, String, i64, String, Millis)> = statement
         .query_map(
-            params![project.as_str(), run.journal_upto, wire::PAGE_JOURNAL as i64],
+            params![project.as_str(), run.journal_upto, journal_limit as i64],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?
         .collect::<rusqlite::Result<_>>()?;
@@ -451,13 +465,14 @@ pub fn inputs(core: &Core, run: &Row, now: Millis) -> crate::Result<Value> {
     )?;
     let events: Vec<(i64, String, String, String, Option<String>, Millis)> = statement
         .query_map(
-            params![project.as_str(), run.activity_upto, wire::PAGE_ACTIVITY as i64],
+            params![project.as_str(), run.activity_upto, activity_limit as i64],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )?
         .collect::<rusqlite::Result<_>>()?;
     let activity: Vec<Value> = events
         .iter()
         .map(|(_, kind, summary, detail, thread, at)| {
+            let summary: String = summary.chars().take(wire::MAX_SUMMARY).collect();
             let mut event = json!({ "kind": kind, "summary": summary, "at": at });
             if !detail.trim().is_empty() {
                 event["detail"] = json!(detail.chars().take(500).collect::<String>());
@@ -468,7 +483,20 @@ pub fn inputs(core: &Core, run: &Row, now: Millis) -> crate::Result<Value> {
             event
         })
         .collect();
-    let more = revisions.len() == wire::PAGE_JOURNAL || events.len() == wire::PAGE_ACTIVITY;
+    // Count encoded bytes before committing either cursor. Long journals can fill
+    // the MCP result even before drift is added. Retry with a smaller prefix so
+    // the next page still includes every revision we left out.
+    let size = serde_json::to_string_pretty(&(&journal, &activity))?.len();
+    if size > ftll_protocol::tool::MAX_RESULT - 8192 && (journal_limit > 1 || activity_limit > 1) {
+        return input_page(
+            core,
+            run,
+            now,
+            (journal_limit / 2).max(1),
+            (activity_limit / 2).max(1),
+        );
+    }
+    let more = revisions.len() == journal_limit || events.len() == activity_limit;
     let journal_upto = revisions.last().map_or(run.journal_upto, |r| r.0);
     let activity_upto = events.last().map_or(run.activity_upto, |e| e.0);
     let read = u32::try_from(revisions.len() + events.len()).unwrap_or(u32::MAX);
@@ -778,7 +806,9 @@ You are this swarm's dream worker. While the user is away you consolidate its lo
 read-only: you can't edit files or run commands, and you change memory only with ftll_project_memory. \
 INSTRUCTIONS.md holds the user's rules, and you can't change it.\n\
 1. Call ftll_project_memory with action `dream_inputs` until it says nothing more waits: the journal \
-entries and the swarm's activity since the last dream.\n\
+entries and the swarm's activity since the last dream. Its first page may list `drift`: memory files that \
+cite paths no longer in the repo. Correct each such line with where the code is now if the inputs or memory \
+say, or drop it; don't keep the old path in it, or the next dream hears it again.\n\
 2. Read what memory holds now (`list`, then `read` MEMORY.md and the files under facts/ and topics/).\n\
 3. Fold what you learned into facts/ and topics/, and keep MEMORY.md a lean index of them: add what is \
 new, merge duplicates, and tighten or remove what no longer holds. Use `edit` or `write` with the \

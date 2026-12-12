@@ -184,6 +184,10 @@ impl<B: Backend> Orchestrator<B> {
                     complete,
                 }
             }
+            // Dreaming: code drift (N3/S5)
+            Command::Exist { paths, .. } => Reply::Missing {
+                missing: blocking(move || fsops::missing(&root, &paths)).await?,
+            },
             Command::Editors { .. } => Reply::Editors {
                 editors: blocking(|| Ok(editors::installed())).await?,
             },

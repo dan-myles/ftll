@@ -84,6 +84,13 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ),
     ("thread.mark_read", Excluded("the person's own unread marks")),
     ("thread.mark_unread", Excluded("the person's own unread marks")),
+    // Dreaming: code drift (N3/S5)
+    (
+        "files.exist",
+        Excluded(
+            "the commander's check of the paths memory cites, which a dream gets as `drift`; agents read files with `files`",
+        ),
+    ),
     (
         "attachment.read",
         Excluded("an attachment's bytes for the app's preview; `thread read` names attachments"),

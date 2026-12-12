@@ -74,6 +74,36 @@ pub(crate) fn open_root(root: &Path) -> Result<Dir, RpcError> {
     })
 }
 
+// Dreaming: code drift (N3/S5)
+/// Only a missing entry proves drift. Inaccessible files and paths outside the checkout
+/// must never cause a dream to discard a memory.
+pub fn missing(root: &Path, paths: &[String]) -> Result<Vec<String>, RpcError> {
+    if paths.len() > ftll_protocol::files::MAX_EXIST {
+        return Err(bad(format!(
+            "ask about at most {} paths at once",
+            ftll_protocol::files::MAX_EXIST
+        )));
+    }
+    let base = open_root(root)?;
+    let mut missing = Vec::new();
+    for path in paths {
+        let rel = relative(path)?;
+        match base.metadata(&rel) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                missing.push(path.clone())
+            }
+            Err(error) => return Err(io_error(path, &error)),
+        }
+    }
+    Ok(missing)
+}
+
 /// The entries of `dir` under `root`, folders first, then by name, with git's ignored ones marked.
 pub fn list(root: &Path, dir: &str) -> Result<(Vec<Entry>, bool), RpcError> {
     let rel = relative(dir)?;

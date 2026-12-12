@@ -36,6 +36,9 @@ pub const GREP_BUDGET_MS: u64 = 10_000;
 pub const MAX_GREP_LINE: usize = 400;
 /// The longest search query.
 pub const MAX_QUERY: usize = 1_000;
+// Dreaming: code drift (N3/S5)
+/// Paths one `files.exist` asks about, at most.
+pub const MAX_EXIST: usize = 500;
 
 /// Where a request works: a thread's checkout (its worktree, or its project's folder), or a
 /// project's folder on the machine that holds it.
@@ -214,6 +217,11 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
     },
+    // Dreaming: code drift (N3/S5)
+    /// Which of `paths` (relative to the scope's folder, at most [`MAX_EXIST`]) aren't there.
+    /// Refuses paths outside the folder or an inconclusive check. Replies [`Reply::Missing`].
+    #[serde(rename = "files.exist")]
+    Exist { scope: Scope, paths: Vec<String> },
 }
 
 impl Command {
@@ -224,7 +232,8 @@ impl Command {
             | Command::Write { scope, .. }
             | Command::Find { scope, .. }
             | Command::Editors { scope }
-            | Command::Open { scope, .. } => scope,
+            | Command::Open { scope, .. }
+            | Command::Exist { scope, .. } => scope,
         }
     }
 
@@ -260,6 +269,10 @@ pub enum Reply {
     },
     #[serde(rename = "files.editors")]
     Editors { editors: Vec<Editor> },
+    // Dreaming: code drift (N3/S5)
+    /// The answer to [`Command::Exist`]: the paths that aren't there, in the order asked.
+    #[serde(rename = "files.missing")]
+    Missing { missing: Vec<String> },
 }
 
 #[cfg(test)]

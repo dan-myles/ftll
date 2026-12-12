@@ -85,17 +85,48 @@ pub async fn trigger(ctx: &Ctx) -> Done {
     }
 }
 
-/// The dream worker's `dream_inputs`: the next page of what came in since the last dream.
+/// The dream worker's `dream_inputs`: the next page of what came in since the last dream. The
+/// run's first page also carries the code drift ([`super::drift`]): memory files that cite paths
+/// gone from the checkout on the worker's machine.
 pub async fn inputs(ctx: &Ctx) -> Done {
     let (project, thread) = (ctx.caller.project().clone(), ctx.caller.id().clone());
+    let at = project.clone();
     let page = ctx
         .commander
-        .with(move |inner| -> Result<serde_json::Value, Refused> {
+        .with(move |inner| -> Result<_, Refused> {
             let core = &inner.core;
-            let run = worker_run(core, &project, &thread)?;
-            Ok(super::inputs(core, &run, core.now())?)
+            let run = worker_run(core, &at, &thread)?;
+            // Claim the check and advance the input cursors together. If reading the page fails,
+            // the worker can retry without losing the citations.
+            let tx = core.conn().unchecked_transaction()?;
+            let first = tx.execute(
+                "UPDATE dream_runs SET drift_checked = 1 WHERE id = ?1 AND drift_checked = 0",
+                [run.id as i64],
+            )? == 1;
+            let drift = match &run.machine {
+                Some(machine) if first => Some((machine.clone(), super::drift::cited(core.conn(), &at)?)),
+                _ => None,
+            };
+            let page = super::inputs(core, &run, core.now())?;
+            tx.commit()?;
+            Ok((page, drift))
         })
         .await;
+    let page = match page {
+        Ok((mut page, Some((machine, cited)))) => {
+            let truncated = cited.truncated;
+            match super::drift::check(&ctx.commander, &machine, &project, ctx.derived("drift"), cited).await {
+                Ok(drift) => super::drift::include(&mut page, drift, truncated),
+                Err(why) => {
+                    page["drift_unchecked"] =
+                        serde_json::Value::from(why.chars().take(500).collect::<String>())
+                }
+            }
+            Ok(page)
+        }
+        Ok((page, _)) => Ok(page),
+        Err(refused) => Err(refused),
+    };
     match page {
         Ok(page) => {
             ctx.commander.hub_signal().bump();
