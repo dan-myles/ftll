@@ -135,6 +135,27 @@ pub fn run(config: ClientConfig) {
     run_with(config, Platform::default());
 }
 
+/// Scene fixtures stay offline unless a rehearsal names an already running test daemon.
+/// Skip saved pairings, window preferences and the connector that can switch commanders.
+pub fn run_scene(port: Option<u16>) {
+    let app = window_app((1180.0, 760.0));
+    let mut config = port.map(|port| ClientConfig {
+        addr: ([127, 0, 0, 1], port).into(),
+        name: "ftll-desktop scene".into(),
+        launch: None,
+        remote: None,
+        auth: ftll_client::local::local_auth(),
+        handshake_timeout: ftll_client::connection::HANDSHAKE_TIMEOUT,
+    });
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        if let Some(config) = config.take() {
+            connect(&handle, config);
+        }
+    })
+    .run();
+}
+
 /// The app's own files, saved through `ftll-client` off the UI thread.
 struct UserFiles(ftll_client::userdata::Writer);
 
@@ -272,7 +293,11 @@ fn connect(handle: &AppHandle<State>, config: ClientConfig) {
         generation: Arc::new(AtomicU64::new(0)),
         remote: Mutex::new(config.remote.as_ref().map(|r| r.commander.clone())),
     }));
+    let fixed = config.launch.is_none() && config.remote.is_none();
     host.0.start(config);
+    if fixed {
+        return;
+    }
     let connector: Arc<dyn machines::Connector + Send + Sync> = Arc::new(host);
     handle.update(move |s: &mut State, _| s.machines.connector = Some(connector));
 }

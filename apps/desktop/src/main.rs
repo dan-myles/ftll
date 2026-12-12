@@ -20,7 +20,38 @@ use ftll_client::Update;
 /// its certificate and its token.
 const CHECK_PATIENCE: Duration = Duration::from_secs(60);
 
+const SCENE_ERROR: &str =
+    "ftll-desktop: --scene --realtime requires FTLL_DATA_DIR and an explicit FTLL_PORT other than 0 or 7420";
+
+fn scene_port(
+    realtime: bool,
+    port: Option<&str>,
+    data: Option<&std::ffi::OsStr>,
+) -> Result<Option<u16>, &'static str> {
+    if !realtime {
+        return Ok(None);
+    }
+    match port.and_then(|p| p.parse().ok()) {
+        Some(0 | ftll_client::DEFAULT_PORT) | None => Err(SCENE_ERROR),
+        Some(port) if data.is_some_and(|dir| !dir.to_string_lossy().trim().is_empty()) => Ok(Some(port)),
+        _ => Err(SCENE_ERROR),
+    }
+}
+
 fn main() {
+    // Check before --check or app_config can launch FTLL or load a saved pairing.
+    if std::env::args().any(|arg| arg == "--scene" || arg.starts_with("--scene=")) {
+        let port = scene_port(
+            std::env::args().any(|arg| arg == "--realtime"),
+            std::env::var("FTLL_PORT").ok().as_deref(),
+            std::env::var_os("FTLL_DATA_DIR").as_deref(),
+        )
+        .unwrap_or_else(|message| {
+            eprintln!("{message}");
+            std::process::exit(2);
+        });
+        return ftll_ui::run_scene(port);
+    }
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => println!("ftll-desktop {}", env!("CARGO_PKG_VERSION")),
         Some("--check") => std::process::exit(check()),
@@ -140,4 +171,24 @@ fn check() -> i32 {
             }
         }
     }
+}
+
+#[test]
+fn realtime_scenes_require_an_explicit_test_endpoint() {
+    let dir = Some(std::ffi::OsStr::new("fixture"));
+    assert_eq!(scene_port(false, None, None), Ok(None));
+    for port in [
+        None,
+        Some(""),
+        Some("bad"),
+        Some("0"),
+        Some("7420"),
+        Some("65536"),
+    ] {
+        assert_eq!(scene_port(true, port, dir), Err(SCENE_ERROR));
+    }
+    for data in [None, Some(std::ffi::OsStr::new(" "))] {
+        assert_eq!(scene_port(true, Some("48000"), data), Err(SCENE_ERROR));
+    }
+    assert_eq!(scene_port(true, Some("48000"), dir), Ok(Some(48000)));
 }
