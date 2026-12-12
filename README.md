@@ -123,6 +123,7 @@ cargo ftll pair                                 # on the commander: a one-time l
 cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
 cargo ftll devices                              # list, approve or revoke paired machines and apps
 cargo ftll machines                             # the machines, and whether each link is direct, LAN or relayed
+cargo ftll trace summary --since 2h              # local run and tool timings, failures and interruptions
 cargo ftll doctor                               # check OpenCode, the service, the port, the data folder and FTLL.app
 cargo ftll loadout import --dry-run             # what agent setups this machine has (Claude Code, OpenCode, Codex, Cursor)
 cargo ftll loadout new base && cargo ftll loadout add base skill ~/.claude/skills/pdf

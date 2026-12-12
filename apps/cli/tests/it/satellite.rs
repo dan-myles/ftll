@@ -35,6 +35,31 @@ async fn a_satellite_on_port_0_answers_a_handshake_and_stops_cleanly() {
         "{:?}",
         diagnosis.findings
     );
+    // A trace reads the live satellite's own database without starting a second daemon.
+    let trace = |since: &str| {
+        Command::new(FTLL)
+            .args([
+                "trace",
+                "summary",
+                "--since",
+                since,
+                "--limit",
+                "1",
+                "--json",
+                "--data-dir",
+            ])
+            .arg(&satellite.data_dir)
+            .env(KEYCHAIN.0, KEYCHAIN.1)
+            .output()
+            .unwrap()
+    };
+    let output = trace("30m");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        serde_json::json!({"spans": [], "truncated": false})
+    );
+    assert_eq!(trace("2weeks").status.code(), Some(2));
     let projects = client.command(Cmd::ProjectList).await;
     assert_eq!(projects, Ok(Reply::Projects { projects: vec![] }));
     drop(client);

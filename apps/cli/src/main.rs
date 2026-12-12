@@ -36,6 +36,7 @@ mod agent;
 mod doctor;
 mod loadout;
 mod mcp;
+mod trace;
 // Organize (N1): the `ftll` command in a terminal.
 mod path;
 mod providers;
@@ -72,6 +73,7 @@ commands:
   machines    list this commander's machines and how each link travels, or add one over SSH
   service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
+  trace       summarize the timing of local runs and tools
   path        put the `ftll` command on your terminal's PATH (for the ftll inside FTLL.app)
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
   secret      secrets loadouts reference, kept encrypted on the commander
@@ -94,6 +96,7 @@ ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll path install [--dir DIR] [--no-profile] | uninstall | status [--json]
+ftll trace [summary] [--since 30m|2h|7d] [--limit N] [--data-dir PATH] [--json]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
 ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
 ftll secret set NAME | list | rm NAME
@@ -138,6 +141,7 @@ fn main() -> ExitCode {
         "devices" => trust::devices(rest),
         "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
+        "trace" => trace::run(rest),
         "path" => path::run(rest),
         "loadout" | "loadouts" => match rest.first().map(String::as_str) {
             Some("help" | "--help" | "-h") => {

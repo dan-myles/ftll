@@ -46,6 +46,7 @@ pub mod deferred;
 pub mod diagnose;
 pub mod doctor;
 pub mod executor;
+pub mod trace;
 // Composer and Files panel: the one workspace file index, the tree, reads and search.
 pub mod files;
 pub mod git;

@@ -131,6 +131,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.extend(services.findings.iter().map(Finding::clone));
     findings.push(data_dir(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
+    if let Some(summary) = crate::trace::finding(&options.data_dir) {
+        findings.push(note(summary));
+    }
     // An outbound-only satellite has no local listener to check.
     if options.port != 0 {
         findings.push(port_held(options.port, &options.data_dir, &services.running));
