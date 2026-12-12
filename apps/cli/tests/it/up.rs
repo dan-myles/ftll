@@ -356,6 +356,8 @@ mod git;
 mod links;
 #[cfg(unix)]
 mod swarm;
+#[cfg(unix)]
+mod swarm_ui;
 
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]

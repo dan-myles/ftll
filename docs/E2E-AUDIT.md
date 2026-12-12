@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 95 | 17 | 0 | 112 |
+| CORE | 99 | 13 | 0 | 112 |
 | IMP | 30 | 51 | 0 | 81 |
 | NICE | 26 | 31 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 156 | 99 | 0 | 255 |
+| Total | 160 | 95 | 0 | 255 |
 
 ## How to read the table
 
@@ -367,7 +367,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Tasks link artifacts, shown on the task and the artifact](PARITY.md#L272) | IMP | b | `tools::artifact` and `hub::board::tests` check links in both directions. |
 | [Channels and posts (note, status, decision, handoff, question, review), mentions](PARITY.md#L273) | IMP | a | `e2e_board` sends a post and checks the mentioned worker receives a notice. Other channel controls need coverage. |
 | [Peer notices between workers with hop and rate limits](PARITY.md#L274) | NICE | a | `e2e_board` checks the first hop between gateway workers. Rate limits have component tests. |
-| [Board tab: Tasks and Posts views, faceted label filter, sort, pagination](PARITY.md#L275) | CORE | b | `hub::board::tests` filters, sorts and opens task pages. |
+| [Board tab: Tasks and Posts views, faceted label filter, sort, pagination](PARITY.md#L275) | CORE | a | `e2e/swarm-ui.sh` opens the desktop Board, filters 52 tasks by label, checks newest first across two pages, then opens Posts. |
 | [Board grooming: stale, duplicate-label and reprioritize suggestions](PARITY.md#L276) | NICE | b | grooming tests check duplicate-label heuristics. No live check of stale or urgent suggestions. |
 
 ### Outbox
@@ -380,17 +380,17 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Attention policy: mode, digest interval, dedupe window](PARITY.md#L280) | IMP | b | protocol outbox tests check notification modes. Digest timing and deduplication need a live check. |
 | [Quiet hours with timezone; do-not-disturb with pause-until](PARITY.md#L281) | IMP | b | hub_simulation exercises quiet hours and do-not-disturb expiry. |
 | [Catch-up brief on return](PARITY.md#L282) | IMP | b | hub_simulation checks the brief after a pause and its dismissal. |
-| [Desktop notifications and dock badge for attention and urgent](PARITY.md#L283) | CORE | b | queue tests check notification and badge changes without observing the desktop host. |
+| [Desktop notifications and dock badge for attention and urgent](PARITY.md#L283) | CORE | a | `e2e/swarm-ui.sh` checks that the desktop host posts each live attention and urgent notice once and sets the badge to two. The unbundled run does not show OS banners. |
 
 ### Artifacts
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Versioned artifacts: publish, history, pin, archive, restore, tags](PARITY.md#L286) | CORE | a | `e2e/artifact.sh` checks both published versions and thread attribution. Pin and archive have component tests. |
-| [Kinds: markdown, json, image, code_ref, file_ref rendered natively](PARITY.md#L287) | CORE | b | `hub::artifacts::tests` checks layouts for the different kinds using fixture data. |
+| [Kinds: markdown, json, image, code_ref, file_ref rendered natively](PARITY.md#L287) | CORE | a | `e2e/swarm-ui.sh` publishes all five kinds through OpenCode and opens each in the desktop. It checks Markdown, the decoded image, both reference paths and a nested JSON key. |
 | [Publish from an agent by upload or inline](PARITY.md#L288) | CORE | a | `e2e/artifact.sh` publishes inline, then uploads a file as the next version. |
 | [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | b | `tools::artifact` and `hub::artifacts::tests` exercise anchored comments, replies and resolution. |
-| [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | b | `hub::artifacts::tests` opens, switches versions and reviews. |
+| [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | a | `e2e/swarm-ui.sh` expands a live JSON artifact and checks that the index disappears while the reader, nested key and comment rail remain. |
 | [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | b | `tools::artifact` tests signed HTML URLs and invalid requests on an in-process commander. |
 | [LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
 
