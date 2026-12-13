@@ -408,16 +408,18 @@ A view says what kind of change it makes and never picks a duration. Helpers liv
 | Intent | Spring | What moves | Helper | Where |
 | --- | --- | --- | --- | --- |
 | **Enter** | `ENTER` 0.26 s; cards `SETTLE`; floats `FLOAT_IN` | opacity, and a short rise: 6 pt for a row (`ROW_RISE`), 16 for a card (`RISE`), 12 into the dock | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
-| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered card, the folded work |
+| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, the folded work |
 | **Move** | `SNAP` in a list or control; `GLIDE` for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, the panel and swarm tabs' lit pill, corner ticks |
 | **Emphasise** | `PRESS` 0.22 s, 0.18 bounce | the one overshoot: a press releasing, a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
-| **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | an approval into its one line, a dream ending, a batch into its summary |
+| **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | a dream ending, a batch into its summary |
 
-Four patterns cover most of the app.
+Five patterns cover most of the app.
 
 - **Swap** (`motion::swap(key, form, child)`): one thing changing form in place. The old form
-  fades out where it was on `EXIT` while the new one fades in on `ENTER`; neither travels. A
-  thread row's second line as its state changes, send becoming queue or steer, an approval becoming "Allowed once".
+  fades out where it was on `EXIT` while the new one fades in on `ENTER`. Use this for controls
+  such as Send becoming Queue or Steer.
+- **Words** (`motion::words`) clears the old label before its replacement rises 4 pt at full
+  contrast. Under Reduce Motion the new words appear in place.
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
   Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
   new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
@@ -534,10 +536,10 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | --- | --- | --- |
 | Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
-| Transcript | Tool calls and replies open a row beneath the last message. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
+| Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
-| Approvals | The card rises into place while the sweep rests. The settled line replaces it. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
+| Approvals | The card rises into place while the sweep rests. The card clears before the outcome and header status rise together. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
 | Clone a repository | The progress edge steps with the activity clock. Hide or finish the clone and its animation stops. | `clone-progress`, `scripts::view::clone_progress` |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
 | Multiline composer | The viewport follows the measured draft height on `SNAP`. Typing stays immediate, the toolbar stays put and long drafts scroll to the caret. Under Reduce Motion the field takes its new height at once. | `composer::input`, `motion-composer` |
@@ -578,7 +580,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
 | Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 16 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. Its second line cross-fades as the result comes in. | `motion::stage_in`, `onboarding::view::ledger` |
-| Home | a thread new to the home rises in; one that moves between sections (it starts waiting on you, it stops running) is one row flying to its new place: each section keys its own rows (`home-running-thread-…`) and the thread is matched, so the row leaving never shares a key with the row arriving; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
+| Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline and section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Rail | The selection glides behind the five buttons and retargets on a second press. | `sidebar::rail::selected`, `SNAP` |
 | Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |
 

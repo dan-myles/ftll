@@ -473,6 +473,9 @@ fn the_beats_spring_without_snapping() {
             // Rolling digits can share a cell. A result or summary must never
             // share its line with the words it replaces, even for one frame.
             let labels: &[&str] = match name {
+                "motion-thread" => &["item-", "line-", "/b0"],
+                "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
+                "motion-prompt-link" => &["home-recent-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],

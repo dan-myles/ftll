@@ -461,8 +461,18 @@ fn overview(s: &State, th: &Theme) -> El {
         if count == 0 && swarm_rows.is_empty() {
             continue;
         }
-        list = list
-            .child(parts::pane_heading(th, key, glyph, name, Some(count + swarm_rows.len())).mt(space::X8));
+        let total = motion::count(
+            th,
+            format!("{key}.count"),
+            count + swarm_rows.len(),
+            text::FIGURE,
+            th.ink3,
+        );
+        list = list.child(
+            parts::pane_heading(th, key, glyph, name, None)
+                .mt(space::X8)
+                .child(total),
+        );
         for swarm in swarm_rows {
             list = list.child(swarm_row(th, swarm));
         }
@@ -585,23 +595,32 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         });
     }
     let id = thread.id.clone();
-    // Motion (A1): a thread new to the home rises in. One that moves between sections (it starts
-    // waiting on you, it stops running) is one row moving: matched by its thread, it flies from
-    // its old section to its new place. Under Reduce Motion nothing is matched: the old row fades
-    // and the new one enters, each under its own section's key.
+    // Fade in on the final baseline once the row below has made room.
+    // A thread changing sections keeps one identity across the two lists.
+    let entry = parts::two_line_row(
+        th,
+        &format!("{section}-thread-{}", thread.id),
+        &thread.title,
+        status,
+        text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
+        Some(ago(th.language, now, thread.updated_at)),
+    );
+    let entry = if th.reduced_motion {
+        motion::replace(entry)
+    } else {
+        let mut reveal = rune::Transition::opacity();
+        reveal.insertion.opacity_window = (0.5, 1.0);
+        entry
+            .transition(reveal)
+            .transition_motion(motion::ENTER, rune::Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT)
+    };
     motion::hover(
-        motion::enter(parts::two_line_row(
-            th,
-            &format!("{section}-thread-{}", thread.id),
-            &thread.title,
-            status,
-            text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
-            Some(ago(th.language, now, thread.updated_at)),
-        ))
-        .matched(format!("home-thread-{}", thread.id))
-        .role("button")
-        .label(thread.title.clone())
-        .hit(),
+        entry
+            .matched(format!("home-thread-{}", thread.id))
+            .role("button")
+            .label(thread.title.clone())
+            .hit(),
         th.hover,
     )
     .on_press(move |s: &mut State| s.open_thread(id.clone()))

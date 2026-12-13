@@ -361,8 +361,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         )
         .child(el().grow(1.0))
         .children(b.label.map(|(status, label)| {
-            row()
-                .key("thread-state")
+            theme::motion::words(th, row().key("thread-state"))
                 .ml(space::X3)
                 .gap(space::X2)
                 .center_y()
@@ -374,8 +373,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         }))
         // A usage pause or scheduled resume stays neutral.
         .children(b.resumes.map(|words| {
-            row()
-                .key("thread-state")
+            theme::motion::words(th, row().key("thread-state"))
                 .ml(space::X3)
                 .gap(space::X2)
                 .center_y()
@@ -387,8 +385,7 @@ fn bar(th: &Theme, b: Bar) -> El {
             b.waiting
                 .filter(|_| !matches!(b.label, Some((theme::Status::Waiting, _))))
                 .map(|label| {
-                    row()
-                        .key("needs-attention")
+                    theme::motion::words(th, row().key("needs-attention"))
                         .ml(space::X3)
                         .gap(space::X2)
                         .center_y()
@@ -641,11 +638,12 @@ fn transcript(s: &State, th: &Theme) -> El {
                     move |s: &State, i| {
                         let row = row_view(s, &theme, i);
                         let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
-                        if running && last {
-                            col().w_full().child(row).child(live(s, &theme))
-                        } else {
-                            row
-                        }
+                        // Keep the same parent when the live strip moves on. Reparenting
+                        // the previous reply paints it twice while the old copy fades.
+                        col()
+                            .w_full()
+                            .child(row)
+                            .children((running && last).then(|| live(s, &theme)))
                     },
                 )
                 .on_visible_rows(check_media_at_foot)

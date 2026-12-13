@@ -48,7 +48,14 @@ fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body: El, actio
         body.key(key).child(actions)
     };
     let card = waiting_frame(th, panel, answers_keys);
-    if inbox { card } else { motion::rise(card) }
+    if inbox {
+        card
+    } else {
+        // The result and the resumed run both occupy the old card's space.
+        motion::rise(card)
+            .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT)
+    }
 }
 
 fn waiting_frame(th: &Theme, panel: El, answers_keys: bool) -> El {
@@ -117,9 +124,7 @@ fn settled(
     } else {
         parts::glyph(parts::Glyph::Close, th.ink3)
     });
-    // Motion (A1): the line is its own form (`<key>.settled`), so the card fades where it stood
-    // as the line fades in, rather than one element morphing and its border snapping off.
-    motion::swap(&key, "settled", row())
+    motion::words(th, row().key(format!("{key}.settled")))
         .w_full()
         .h(size::TOOL_LINE)
         .gap(space::X2)
