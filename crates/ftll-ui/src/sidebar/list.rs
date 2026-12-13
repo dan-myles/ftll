@@ -110,17 +110,24 @@ fn heights(s: &State, items: &[Item]) -> Vec<f32> {
 /// The cached index and the structure it was built for, and a count of the shell's changes that
 /// may move the list's rows ([`Keep`]).
 #[derive(Debug, Default)]
-pub struct Cache(RefCell<Option<Rc<Index>>>, Cell<u64>, Cell<u64>);
+pub struct Cache {
+    index: RefCell<Option<Rc<Index>>>,
+    changes: Cell<u64>,
+    moves: Cell<u64>,
+    /// Bound the work of finding and remapping positions between reads,
+    /// then let the next reader build once for the rest of the burst.
+    pending_moves: Cell<usize>,
+}
 
 impl Cache {
     /// How many shell changes have moved the list's structure so far.
     pub fn changes(&self) -> u64 {
-        self.1.get()
+        self.changes.get()
     }
 
     /// How many of those changes moved a thread's row in the list instead of building it again.
     pub fn moves(&self) -> u64 {
-        self.2.get()
+        self.moves.get()
     }
 }
 
@@ -139,7 +146,7 @@ pub fn structure(s: &State) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let (shell, sidebar) = (&s.store.shell, &s.sidebar);
     (
-        sidebar.list.1.get(),
+        sidebar.list.changes.get(),
         sidebar.limit_revision,
         shell.threads.len(),
         shell.projects.len(),
@@ -300,6 +307,11 @@ impl Keep {
             | Event::ThreadWorktreeParked { thread, .. } => thread,
             _ => return None,
         };
+        // At 50k rows one rebuild costs about 100 position remaps. Leave
+        // room for the frame itself and stop remapping long before then.
+        if s.sidebar.list.pending_moves.get() >= 32 {
+            return None;
+        }
         let index = cached(s).filter(|i| i.version == structure(s))?;
         let shell = &s.store.shell;
         // The thread at work is most often on top already.
@@ -406,7 +418,7 @@ impl Keep {
         }
         // The list is changed in place when nothing else holds it; otherwise it is built again,
         // with the same rows, when next asked for.
-        let cached = s.sidebar.list.0.borrow_mut().take();
+        let cached = s.sidebar.list.index.borrow_mut().take();
         drop(cached);
         let Ok(mut index) = Rc::try_unwrap(self.index) else {
             return Ok(());
@@ -429,16 +441,13 @@ impl Keep {
         if let Some(i) = places.iter().position(|&q| q == 0) {
             places[..=i].rotate_right(1);
         }
-        s.sidebar.list.2.set(s.sidebar.list.2.get() + 1);
-        *s.sidebar.list.0.borrow_mut() = Some(Rc::new(index));
+        s.sidebar.list.moves.set(s.sidebar.list.moves.get() + 1);
+        *s.sidebar.list.index.borrow_mut() = Some(Rc::new(index));
         Ok(())
     }
 
-    /// The list after the event moved the thread to the top of the shell, from the list before:
-    /// its row rises to the top of its section (it is the newest there), its place and every
-    /// place it passed shift by one, and nothing else moves, so the threads aren't sorted again
-    /// and only that section's ids are copied. `None` when the move isn't one this can vouch for
-    /// (a ranked thread, a thread in a fold, the queue's Inbox), and the list is built again.
+    /// Move a shell row within its section. Replayed events can sort below their
+    /// peers even though the shell puts the last touched thread first.
     fn moved(self, s: &State) -> Option<Index> {
         let shell = &s.store.shell;
         let t = shell.threads.first().filter(|t| t.id == self.thread)?;
@@ -450,9 +459,7 @@ impl Keep {
         if reshaped && (s.sidebar.view == View::Inbox || !self.shape.alike(&now)) {
             return None;
         }
-        if (p == 0 && !reshaped)
-            || shell.threads.len() != self.threads
-            || t.updated_at < self.updated_at
+        if shell.threads.len() != self.threads
             || (s.sidebar.view == View::Inbox && s.store.queue.is_some())
             || self.index.snoozed.contains(&p)
             || self.index.settled.contains(&p)
@@ -470,33 +477,58 @@ impl Keep {
         if by_project && (t.sidebar.rank.is_some() || self.index.families.contains(&t.id)) {
             return None;
         }
-        // The thread's row and the first row of its section (or, in the Inbox, of its project's
-        // run): it rises there only if it sorts first.
+        // A collapsed section has no row. The Inbox can interleave several
+        // scratch projects under the same sort key, across separate headers.
         let row = self
             .index
             .items
             .iter()
-            .position(|item| matches!(*item, Item::Thread { at, .. } if at == p));
-        // With no row (its group collapsed, the section folded) it may still be in `order`.
-        let row = row?;
-        let Item::Thread { index: n, .. } = self.index.items[row] else {
+            .position(|item| matches!(*item, Item::Thread { at, .. } if at == p))?;
+        let Item::Thread {
+            index: n, section, ..
+        } = self.index.items[row]
+        else {
             unreachable!("a thread's row")
         };
         let top = row - n;
-        if top != row {
-            let Item::Thread { at: first, .. } = self.index.items[top] else {
-                return None;
+        let ahead = |item: &Item| {
+            let Item::Thread { at, .. } = *item else {
+                return false;
             };
-            let first = shell.threads.get(place(first))?;
-            let rises = if by_project {
-                first.sidebar.rank.is_some() || t.updated_at >= first.updated_at
-            } else {
-                t.updated_at >= first.updated_at
-            };
-            if !rises {
+            let other = &shell.threads[place(at)];
+            (!by_project || now.working || other.sidebar.rank.is_none()) && other.updated_at > t.updated_at
+        };
+        // Compare the two sorted slices on either side of the old row. The
+        // touched thread wins ties because it now leads the shell.
+        let items = &self.index.items;
+        let target = if s.sidebar.view == View::Inbox {
+            if !project_places(s).contains_key(&t.project) {
                 return None;
             }
-        }
+            let below = items[row + 1..]
+                .iter()
+                .take_while(|i| matches!(i, Item::Thread { .. }));
+            top + items[top..row]
+                .iter()
+                .chain(below)
+                .take_while(|i| ahead(i))
+                .count()
+        } else if by_project && !self.index.families.is_empty() {
+            // A child follows its parent regardless of time. Only a move
+            // above the first parent is safe without inspecting the family.
+            if row == top || ahead(&items[top]) {
+                return None;
+            }
+            top
+        } else if let above = items[top..row].partition_point(ahead)
+            && above < n
+        {
+            top + above
+        } else {
+            row + items[row + 1..].partition_point(|item| {
+                matches!(*item, Item::Thread { section: id, .. } if id == section) && ahead(item)
+            })
+        };
         // Its group's header counts the threads in it that wait.
         let head = if now.waits == self.shape.waits {
             None
@@ -510,48 +542,8 @@ impl Keep {
                 })?;
             Some(head)
         };
-        // Waiting is by project, then newest: the thread rises to the top of its project's run,
-        // joins it there, or leaves it.
-        let was = self.index.waiting.iter().position(|&w| w == p);
-        let joins = if was.is_none() && now.waits {
-            let places = project_places(s);
-            let key = |t: &Thread| {
-                (
-                    places.get(&t.project).copied().unwrap_or(places.len()),
-                    std::cmp::Reverse(t.updated_at),
-                )
-            };
-            let mine = key(t);
-            // Before the first that sorts with or after it: a tie keeps the shell's order, where
-            // it is first.
-            Some(
-                self.index
-                    .waiting
-                    .iter()
-                    .position(|&w| shell.threads.get(place(w)).is_none_or(|w| key(w) >= mine))
-                    .unwrap_or(self.index.waiting.len()),
-            )
-        } else {
-            None
-        };
-        let leaves = was.filter(|_| !now.waits);
-        let waiting = match was.filter(|_| now.waits) {
-            Some(i) => {
-                let mut top = i;
-                while top > 0
-                    && shell
-                        .threads
-                        .get(place(self.index.waiting[top - 1]))
-                        .is_some_and(|above| above.project == t.project)
-                {
-                    top -= 1;
-                }
-                Some((i, top))
-            }
-            None => None,
-        };
         // The list is changed in place when nothing else holds it.
-        let cached = s.sidebar.list.0.borrow_mut().take();
+        let cached = s.sidebar.list.index.borrow_mut().take();
         drop(cached);
         let mut index = Rc::try_unwrap(self.index).ok()?;
         index.version = structure(s);
@@ -567,13 +559,23 @@ impl Keep {
                 }
             }
         }
-        if let Some((i, top)) = waiting {
-            index.waiting[top..=i].rotate_right(1);
-        }
-        if let Some(i) = leaves {
+        // The badge and keyboard order use the Inbox's project order even
+        // in Threads. Remove the old position before searching for a new one.
+        if self.shape.waits
+            && let Some(i) = index.waiting.iter().position(|&w| w == 0)
+        {
             index.waiting.remove(i);
         }
-        if let Some(i) = joins {
+        if now.waits {
+            let places = project_places(s);
+            let key = |t: &Thread| {
+                (
+                    places.get(&t.project).copied().unwrap_or(shell.projects.len()),
+                    std::cmp::Reverse(t.updated_at),
+                )
+            };
+            let mine = key(t);
+            let i = index.waiting.partition_point(|&w| key(&shell.threads[w]) < mine);
             index.waiting.insert(i, 0);
         }
         if let Some(head) = head
@@ -585,51 +587,35 @@ impl Keep {
                 head.waiting = head.waiting.saturating_sub(1);
             }
         }
-        // The first thread in a section can start or stop waiting in place.
-        // Keep Rune's keys and the drag order, but refresh the row height.
-        if top == row {
-            index.heights[top] = threads::row_height(s, t);
-            return Some(index);
-        }
-        index.keys_version = index.version;
-        {
-            let threads_before = |end: usize| {
-                index.items[..end]
-                    .iter()
-                    .filter(|item| matches!(item, Item::Thread { .. }))
-                    .count()
-            };
-            let (from, to) = (threads_before(top), threads_before(row));
-            index.order[from..=to].rotate_right(1);
-            index.items[top..=row].rotate_right(1);
-            index.keys[top..=row].rotate_right(1);
-            index.heights[top..=row].rotate_right(1);
-            index.heights[top] = threads::row_height(s, t);
-            let mut section = None;
-            for (n, item) in index.items[top..=row].iter_mut().enumerate() {
-                if let Item::Thread {
-                    section: s, index: i, ..
-                } = item
-                {
-                    *i = if n == 0 { 0 } else { *i + 1 };
-                    section = Some(*s);
+        index.heights[row] = threads::row_height(s, t);
+        if row != target {
+            index.keys_version = index.version;
+            let start = row.min(target);
+            let end = row.max(target);
+            let order = index.items[..start]
+                .iter()
+                .filter(|item| matches!(item, Item::Thread { .. }))
+                .count();
+            let shift = if target < row { 1 } else { end - start };
+            index.order[order..=order + end - start].rotate_right(shift);
+            index.items[start..=end].rotate_right(shift);
+            index.keys[start..=end].rotate_right(shift);
+            index.heights[start..=end].rotate_right(shift);
+            for (i, item) in index.items[start..=end].iter_mut().enumerate() {
+                if let Item::Thread { index, .. } = item {
+                    *index = start - top + i;
                 }
             }
-            if let Some(section) = section
-                && let Some(ids) = index.sections.get_mut(section)
-                && !ids.is_empty()
-            {
-                let n = row - top;
-                let mut moved: Vec<ThreadId> = ids.to_vec();
-                moved[..=n].rotate_right(1);
-                *ids = moved.into();
+            let ids = &mut index.sections[section];
+            if !ids.is_empty() {
+                Rc::make_mut(ids)[start - top..=end - top].rotate_right(shift);
             }
         }
         Some(index)
     }
 
     /// After the store applied `update`: a shell that changed in a way [`Keep`] can't vouch for
-    /// moves the list's structure. A thread that moved to the top of its section is moved in the
+    /// moves the list's structure. A thread that moved within its section is moved in the
     /// list ([`Self::moved`]); otherwise the list is built again when next asked for.
     pub fn after(s: &State, keep: Option<Keep>, changed: bool) {
         if !changed {
@@ -637,17 +623,21 @@ impl Keep {
         }
         let keep = match keep {
             Some(keep) if keep.holds(s) => return,
-            Some(keep) => match keep.refolded(s) {
-                Ok(()) => return,
-                Err(keep) => Some(keep),
-            },
+            Some(keep) => {
+                let pending = &s.sidebar.list.pending_moves;
+                pending.set(pending.get() + 1);
+                match keep.refolded(s) {
+                    Ok(()) => return,
+                    Err(keep) => Some(keep),
+                }
+            }
             None => None,
         };
-        let count = &s.sidebar.list.1;
+        let count = &s.sidebar.list.changes;
         count.set(count.get() + 1);
         if let Some(index) = keep.and_then(|k| k.moved(s)) {
-            s.sidebar.list.2.set(s.sidebar.list.2.get() + 1);
-            *s.sidebar.list.0.borrow_mut() = Some(Rc::new(index));
+            s.sidebar.list.moves.set(s.sidebar.list.moves.get() + 1);
+            *s.sidebar.list.index.borrow_mut() = Some(Rc::new(index));
         }
     }
 }
@@ -681,7 +671,8 @@ pub fn waiting_on_you(s: &State) -> usize {
 pub fn index(s: &State) -> Rc<Index> {
     let version = structure(s);
     let cache = &s.sidebar.list;
-    if let Some(index) = cache.0.borrow_mut().as_mut().filter(|i| i.version == version) {
+    cache.pending_moves.set(0);
+    if let Some(index) = cache.index.borrow_mut().as_mut().filter(|i| i.version == version) {
         if s.sidebar.view == View::Inbox
             && let Some(queue) = &s.store.queue
             && index.queue_version != s.queue.version
@@ -690,11 +681,11 @@ pub fn index(s: &State) -> Rc<Index> {
         }
         return Rc::clone(index);
     }
-    let previous = cache.0.borrow().clone();
+    let previous = cache.index.borrow().clone();
     let mut built = build(s, version, previous.as_deref());
     built.heights = heights(s, &built.items);
     let index = Rc::new(built);
-    *cache.0.borrow_mut() = Some(Rc::clone(&index));
+    *cache.index.borrow_mut() = Some(Rc::clone(&index));
     index
 }
 
@@ -1003,7 +994,7 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
         .virtual_rows(
             index.items.len(),
             size::THREAD_TWO,
-            |s: &State, i| match s.sidebar.list.0.borrow().as_ref() {
+            |s: &State, i| match s.sidebar.list.index.borrow().as_ref() {
                 Some(index) => Cow::Owned(index.keys.get(i).cloned().unwrap_or_default()),
                 None => Cow::Borrowed(""),
             },
@@ -1020,7 +1011,7 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
 }
 
 fn index_of(s: &State) -> Option<Rc<Index>> {
-    s.sidebar.list.0.borrow().clone()
+    s.sidebar.list.index.borrow().clone()
 }
 
 /// Row `i`: its content in a plain column, since the list keys the row itself (`row-…`) and the

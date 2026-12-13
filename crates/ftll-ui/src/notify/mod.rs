@@ -131,6 +131,8 @@ pub struct Notify {
     pub background: bool,
     /// The count last put on the icon.
     badge: Option<u32>,
+    /// Shell events received since the last badge count.
+    badge_pending: bool,
 }
 
 /// Whether `before` to `now` is something to say, and what.
@@ -285,7 +287,7 @@ impl State {
                     );
                 }
             }
-            Touch::Thread(id) => match shell.thread(&id) {
+            Touch::Thread(ref id) => match shell.thread(id) {
                 Some(thread) => observe(
                     self.keys.remembered.language,
                     &mut self.notify,
@@ -296,18 +298,31 @@ impl State {
                     self.store.queue.as_ref(),
                 ),
                 None => {
-                    self.notify.seen.remove(&id);
+                    self.notify.seen.remove(id);
                 }
             },
             Touch::Other => {}
         }
-        self.sync_badge();
+        // Keep individual notifications immediate. Counting a changed Inbox can
+        // rebuild the whole sidebar, so count a reconnect's events once per poll.
+        if matches!(touch, Touch::Shell) {
+            self.sync_badge();
+        } else {
+            self.notify.badge_pending = true;
+        }
         // N2: the window's title may say something else now.
         self.a11y.touch();
     }
 
+    pub(crate) fn poll_badge(&mut self) {
+        if self.notify.badge_pending {
+            self.sync_badge();
+        }
+    }
+
     /// Puts the Inbox's count on the icon when it changed.
     pub(crate) fn sync_badge(&mut self) {
+        self.notify.badge_pending = false;
         let count = inbox_count(self);
         if self.notify.badge == Some(count) {
             return;

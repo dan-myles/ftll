@@ -92,30 +92,42 @@ fn an_approval_elsewhere_notifies_but_not_the_open_one_a_snoozed_one_or_on_first
 
 #[test]
 fn the_badge_follows_the_inbox() {
-    let (mut s, recorder) = state();
+    let (s, recorder) = state();
     // What waits on you: the rail's and the home's number too (a failed run isn't waiting).
-    let inbox = || crate::sidebar::list::waiting_on_you(&s) as u32;
-    let first = inbox();
+    let first = crate::sidebar::list::waiting_on_you(&s) as u32;
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&first));
-    status(&mut s, 200, "t-idle", ThreadStatus::NeedsInput);
+    let mut rt = rune::Runtime::new(s, crate::view, (1180.0, 760.0), rune::Env::default());
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    rt.update(|s, _| {
+        status(s, 200, "t-idle", ThreadStatus::NeedsInput);
+        status(s, 201, "t-approve", ThreadStatus::Running);
+        status(s, 202, "t-approve", ThreadStatus::NeedsApproval);
+    });
+    assert_eq!(recorder.badges.lock().unwrap().as_slice(), &[first]);
+    rt.frame(0.0);
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&(first + 1)));
-    status(&mut s, 201, "t-approve", ThreadStatus::Running);
+    rt.update(|s, _| status(s, 203, "t-approve", ThreadStatus::Running));
+    rt.frame(0.0);
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&first));
     // Archived, a thread leaves the Inbox and the badge with it.
-    event(
-        &mut s,
-        202,
-        Event::ThreadPlaced {
-            thread: "t-idle".into(),
-            place: ftll_protocol::Placement {
-                shelf: Shelf::Archived,
-                rank: None,
+    rt.update(|s, _| {
+        event(
+            s,
+            204,
+            Event::ThreadPlaced {
+                thread: "t-idle".into(),
+                place: ftll_protocol::Placement {
+                    shelf: Shelf::Archived,
+                    rank: None,
+                },
             },
-        },
-    );
+        )
+    });
+    rt.frame(0.0);
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&(first - 1)));
     assert_eq!(
         *recorder.badges.lock().unwrap().last().unwrap(),
-        crate::sidebar::list::waiting_on_you(&s) as u32
+        crate::sidebar::list::waiting_on_you(&rt.state) as u32
     );
 }

@@ -117,11 +117,13 @@ Rule: nothing per frame, per delta or per item may cost the whole transcript or 
 thread list. The transcript's timeline rebuilds from the turn a change reached
 (`thread::timeline`, a full build from scratch checks every partial one in debug builds). A
 shell event that leaves its thread where the sidebar has it keeps the list's index, and only the
-thread's row redraws; one that lifts it to the top of its section moves its row inside the list,
-also when it starts or stops waiting on you; one that lifts a thread in a closed fold only shifts
-places (`sidebar::list::Keep`, all held to a rebuild by a seeded simulation). The sidebar
-budgets: `cargo test --release -p ftll-ui --lib sidebar::`. The palette's: `cargo test --release -p ftll-ui --test it
-palette::`.
+thread's row redraws. An older event can move a row in either direction within its section.
+A thread in a closed fold only shifts places when it rises to the top. A seeded simulation
+checks these moves against a fresh sort. During a reconnect the badge counts once per poll.
+After 32 moves without a read, the next read rebuilds once for the burst. The release guard
+`perf::backdated_replay` allows 100 ms for 3,000 events and the next paint at 50,000 threads.
+Run the sidebar budgets with `cargo test --release -p ftll-ui --lib sidebar::` and the palette
+budgets with `cargo test --release -p ftll-ui --test it palette::`.
 
 Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load average 16 to 21):
 

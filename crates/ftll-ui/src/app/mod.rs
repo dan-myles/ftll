@@ -225,6 +225,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let artifacts = crate::hub::artifacts::poll(s, tx);
     // Projects and scripts: the open thread's scripts and running clones, asked while live.
     let scripts = crate::scripts::poll(s, now, tx);
+    s.poll_badge();
     // N2: announcements to say, and the window's title.
     crate::a11y::poll(s, tx);
     // N2: dictation to start, a reading that ended.

@@ -542,14 +542,24 @@ fn approval_cutoff() {
     let _alone = budget_alone();
     let mut s = State::default();
     connected(&mut s);
-    s.apply(shell(50_000));
-    for thread in &mut s.store.shell.threads[..3_000] {
+    let mut snapshot = shell(50_000);
+    let Update::Stream {
+        item: StreamItem::Shell(data),
+        ..
+    } = &mut snapshot
+    else {
+        unreachable!()
+    };
+    for thread in &mut data.threads[..3_000] {
         thread.status = ThreadStatus::NeedsApproval;
     }
-    s.store.shell.threads[9].status = ThreadStatus::Idle;
+    data.threads[9].status = ThreadStatus::Idle;
+    s.apply(snapshot);
     s.palette.open = true;
     s.palette.query = rune::TextEdit::new("mig");
     ftll_ui::palette::poll(&mut s);
+    // Measure the live cutoff separately from the reconnect replay below.
+    let latest = s.store.shell.threads.iter().map(|t| t.updated_at).max().unwrap();
     let mut samples = Vec::new();
     for seq in 2..42 {
         let waiting = seq % 2 == 0;
@@ -557,7 +567,7 @@ fn approval_cutoff() {
             topic: Topic::Shell,
             item: StreamItem::Event(ftll_protocol::EventRecord {
                 seq: Seq(seq),
-                at: seq as i64,
+                at: latest + seq as i64,
                 event: ftll_protocol::Event::ThreadStatusChanged {
                     thread: "t9".into(),
                     status: if waiting {
@@ -574,6 +584,10 @@ fn approval_cutoff() {
         if !waiting {
             samples.push(started.elapsed());
         }
+        assert_eq!(
+            ftll_ui::sidebar::list::waiting_on_you(&s),
+            2_999 + usize::from(waiting)
+        );
         assert_eq!(s.palette.shown.len(), ftll_ui::palette::index::LIMIT);
         assert_eq!(
             s.palette.items.iter().any(|item| item.pick.is("thread:t9")),
@@ -582,6 +596,64 @@ fn approval_cutoff() {
     }
     let (median, _) = emit_spread("palette.approval_cutoff", 50_000, &mut samples);
     assert!(median < Duration::from_micros(500), "median {median:?}");
+}
+
+/// A reconnect delivers older satellite events before the next paint. Exercise
+/// ordered moves in Threads and a structural change per event in the Inbox.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::backdated_replay"
+)]
+fn backdated_replay() {
+    use ftll_ui::sidebar::{View, list};
+    let _alone = budget_alone();
+    for view in [View::Threads, View::Inbox] {
+        let mut rt = opened(50_000, 10);
+        rt.update(move |s, _| s.sidebar.view = view);
+        rt.frame(FRAME);
+        rt.settle_all();
+        rt.frame(FRAME);
+        let moves = rt.state.sidebar.list.moves();
+        let updates: Vec<_> = (0..3_000u64)
+            .map(|i| Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(ftll_protocol::EventRecord {
+                    seq: Seq(2 + i),
+                    at: 1_700_000_000_000 + (25_000 + (i * 37 % 1000) as i64) * 61_000,
+                    event: ftll_protocol::Event::ThreadStatusChanged {
+                        thread: format!("t{}", i % 120).as_str().into(),
+                        status: if (i / 120) % 2 == 0 {
+                            ThreadStatus::NeedsApproval
+                        } else {
+                            ThreadStatus::Idle
+                        },
+                    },
+                }),
+            })
+            .collect();
+        let started = Instant::now();
+        rt.update(move |s, tx| {
+            for change in updates {
+                ftll_ui::motion::apply(s, change, tx);
+            }
+        });
+        rt.frame(FRAME);
+        let elapsed = started.elapsed();
+        emit(&format!("sidebar.backdated_replay.{view:?}"), 50_000, elapsed);
+        assert_eq!(list::waiting_on_you(&rt.state), 120);
+        if view == View::Threads {
+            let moved = rt.state.sidebar.list.moves() - moves;
+            assert!(
+                (1..3_000).contains(&moved),
+                "expected ordered moves followed by one rebuild, got {moved}"
+            );
+        }
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "{view:?} replay {elapsed:?}"
+        );
+    }
 }
 
 /// Arrow down through the empty query's waiting section, past the first screenful.
