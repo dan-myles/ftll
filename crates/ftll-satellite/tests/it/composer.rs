@@ -585,3 +585,58 @@ async fn next_prompt_replays_one_generation_and_skips_a_stale_turn() {
     );
     assert_eq!(daemon.backend.generated.lock().unwrap().len(), 1);
 }
+
+/// OpenCode reports cumulative totals under the same key in every turn.
+#[tokio::test]
+async fn usage_updates_replace_only_their_own_runs_total() {
+    use ftll_backend::{BackendEvent, BackendEventKind};
+    use ftll_protocol::{ItemStatus, TokenUsage};
+
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    for total in [11, 27] {
+        let Reply::MessageSent { run, .. } = client
+            .command(send(&thread, "hang", Delivery::Queue))
+            .await
+            .unwrap()
+        else {
+            panic!("started a turn")
+        };
+        let session = daemon.backend.last_session();
+        let report = |output| BackendEvent {
+            session: session.clone(),
+            run: Some(run.clone()),
+            kind: BackendEventKind::Item {
+                key: "usage".into(),
+                status: ItemStatus::Completed,
+                body: TurnItemBody::Usage {
+                    usage: TokenUsage {
+                        output,
+                        ..Default::default()
+                    },
+                },
+                parent: None,
+            },
+        };
+        daemon
+            .orchestrator
+            .on_backend(vec![report(3), report(total)])
+            .await;
+        daemon.backend.complete(&session);
+        events_until(&mut client, |event| matches!(event, Event::RunFinished { .. })).await;
+    }
+    let state = snapshot(daemon.addr, &thread).await;
+    let totals: Vec<_> = state
+        .items
+        .iter()
+        .filter_map(|item| match &item.body {
+            TurnItemBody::Usage { usage } => Some((item.run.as_ref().unwrap(), usage.output)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(totals, [(&state.runs[0].id, 11), (&state.runs[1].id, 27)]);
+}

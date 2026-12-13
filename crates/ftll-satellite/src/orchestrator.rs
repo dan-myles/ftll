@@ -1103,6 +1103,20 @@ fn apply_backend(
                     }
                     _ => body,
                 };
+                // Usage is cumulative within a run. OpenCode reuses "usage" in every
+                // execution, so a thread-wide key would move the previous turn's totals.
+                let key = if matches!(body, TurnItemBody::Usage { .. }) {
+                    let owner = match named.as_ref().or_else(|| inner.active.get(&thread)) {
+                        Some(run) => Some(run.clone()),
+                        None => inner.store.last_run(&thread).map_err(internal)?,
+                    };
+                    match owner {
+                        Some(run) => format!("ftll:usage:{run}"),
+                        None => key,
+                    }
+                } else {
+                    key
+                };
                 let slot_key = (thread.clone(), key);
                 let mut known = find_slot(inner, &new_keys, &slot_key)?;
                 let previous = known.as_ref().and_then(|slot| slot.parent.as_ref());

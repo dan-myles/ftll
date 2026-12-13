@@ -351,6 +351,8 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
 }
 
 #[cfg(unix)]
+mod activity;
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 mod links;

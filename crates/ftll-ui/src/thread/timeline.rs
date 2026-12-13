@@ -263,6 +263,15 @@ impl Timeline {
                     // A parent added, corrected or dropped moves the item between cards. A new
                     // item only joins one, which rebuilding from its turn covers.
                     let known = self.statuses.contains_key(&item.id);
+                    // Older satellites reused a usage item across runs. A replay can
+                    // move it without changing its status or position in the transcript.
+                    if known
+                        && matches!(item.body, TurnItemBody::Usage { .. })
+                        && self.index_of.get(&item.id)
+                            != item.run.as_ref().and_then(|run| self.usage.get(run))
+                    {
+                        self.invalidate();
+                    }
                     let before = match &item.parent {
                         Some(parent) => self.parent_of.insert(item.id.clone(), parent.clone()),
                         None => self.parent_of.remove(&item.id),
@@ -1068,6 +1077,35 @@ mod tests {
         timeline = Timeline::default();
         timeline.sync(Some(&v), &HashSet::new());
         assert_eq!(timeline.rows, [item_row(0), Row::TurnEnd(0)]);
+    }
+
+    #[test]
+    fn replaying_a_usage_item_under_a_different_run_moves_its_footer() {
+        let usage = item(
+            "u",
+            "r1",
+            ItemStatus::Completed,
+            TurnItemBody::Usage {
+                usage: TokenUsage::default(),
+            },
+        );
+        let mut v = view(
+            vec![text("one", "r1"), usage, text("two", "r2")],
+            &[("r1", RunStatus::Completed), ("r2", RunStatus::Running)],
+        );
+        let mut timeline = Timeline::default();
+        timeline.sync(Some(&v), &HashSet::new());
+        let mut updated = v.items[1].clone();
+        updated.run = Some("r2".into());
+        let record = EventRecord {
+            seq: Seq(2),
+            at: 1,
+            event: Event::ItemUpserted { item: updated },
+        };
+        timeline.observe(&StreamItem::Event(record.clone()));
+        v.apply(&record);
+        timeline.sync(Some(&v), &HashSet::new());
+        assert_eq!(timeline.usage, HashMap::from([("r2".into(), 1)]));
     }
 
     #[test]

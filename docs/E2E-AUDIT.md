@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 48 | 33 | 0 | 81 |
+| IMP | 51 | 30 | 0 | 81 |
 | NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 193 | 63 | 0 | 256 |
+| Total | 196 | 60 | 0 | 256 |
 
 ## How to read the table
 
@@ -89,12 +89,12 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
 | [Reasoning/thinking display](PARITY.md#L56) | CORE | a | Live `scripts/e2e/turn-details.sh` sent a synthetic reasoning field through a local model endpoint, real OpenCode and FTLL. Opening the finished turn exposed a folded Thought. Clicking it revealed the sample text. The gateway turn supplied the usage check, not the sample. |
 | [Tool-call activity log (commands with live output, file reads, searches, web search, MCP/dynamic tools) grouped and expandable](PARITY.md#L57) | CORE | a | `e2e-transcript.sh` requires a tool call and draws the resulting snapshot in Rune. Expansion has Runtime coverage. |
-| [Tool-call visibility modes (show all / hide successful / hide all / Zen)](PARITY.md#L58) | IMP | b | `thread::tests` hides successful calls and then all calls. |
+| [Tool-call visibility modes (show all / hide successful / hide all / Zen)](PARITY.md#L58) | IMP | a | Live `scripts/e2e/activity.sh` showed a successful and failed read in All tools. Hide successful kept the failure. Hide tools kept the plan and reply. |
 | [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | a | Live `scripts/e2e/file-links.sh` expanded the gateway write in the changes card, checked the new line and opened the turn diff for result.txt. |
-| [Todo list / plan progress](PARITY.md#L60) | IMP | b | `todo_updates_replace_one_plan` checks the mapper. The progress view has a scene. |
+| [Todo list / plan progress](PARITY.md#L60) | IMP | a | Live `scripts/e2e/activity.sh` enabled OpenCode’s todo flag. The desktop showed both tasks and one of two complete under all three tool filters. |
 | [Images in messages (thumbnails, zoom, save)](PARITY.md#L62) | CORE | a | `e2e-composer.sh --gateway` sends an image and reads its thumbnail bytes. Zoom and decode have Runtime tests. |
 | [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the import notice alongside the new gateway reply. It did not exercise errors or compaction. |
-| [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | b | `thread::tests` expands a subagent card and redraws nested output. |
+| [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | a | Live `scripts/e2e/activity.sh` had a gateway subagent read second.txt. The desktop showed the child read only after the card opened. The original turn and the delegation each retained their own usage. |
 | [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | a | Live `scripts/e2e/turn-details.sh` checked elapsed time, input and output counts and the desktop Copy reply confirmation on a gateway turn. It did not read the system clipboard. |
 | [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |
 | [Read aloud (TTS)](PARITY.md#L67) | NICE | b | speech tests use a stand-in voice and check start, stop and plain text. |
