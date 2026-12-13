@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 73 | 8 | 0 | 81 |
+| IMP | 75 | 6 | 0 | 81 |
 | NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 222 | 34 | 0 | 256 |
+| Total | 224 | 32 | 0 | 256 |
 
 ## How to read the table
 
@@ -162,8 +162,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [File tree + file viewer/editor in the right panel (save, syntax highlight, md/html/csv/pdf/zip/office previews)](PARITY.md#L115) | IMP | b | files tests cover lazy loads, path checks and stale saves. The live search test reads one file only. |
-| [Right panel with tabs (Browser, Terminal, Files, Diff, PR, Linked items, Device, Side chat), reopen closed tab](PARITY.md#L116) | IMP | b | panel tests switch tabs, reopen and check persistence. |
+| [File tree + file viewer/editor in the right panel (save, syntax highlight, md/html/csv/pdf/zip/office previews)](PARITY.md#L115) | IMP | a | `e2e/files-panel.sh` opens nested Rust, previews Markdown, its source and PNG, verifies saved bytes on the satellite, then checks a stale save retains the draft and leaves the external edit intact. Other preview formats remain open. |
+| [Right panel with tabs (Browser, Terminal, Files, Diff, PR, Linked items, Device, Side chat), reopen closed tab](PARITY.md#L116) | IMP | a | `e2e/files-panel.sh` opens Diff, Terminal, Plan, Pull request (stand-in gh), Details and Files on one gateway thread. Closes and reopens the panel, then restores Files and its dragged width after relaunch. |
 
 ### Terminal
 

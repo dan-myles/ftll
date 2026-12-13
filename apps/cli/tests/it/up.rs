@@ -357,6 +357,8 @@ mod contexts;
 #[cfg(unix)]
 mod drafts;
 #[cfg(unix)]
+mod files_panel;
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 mod hubs;

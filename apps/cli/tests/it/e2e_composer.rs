@@ -792,7 +792,7 @@ async fn check_suggestion(up: &Up, project: &ftll_protocol::Project, model: &str
             {"t": 1.2, "type": "key", "name": "Tab"},
             {"t": 1.5, "type": "mark", "name": "after"}
         ]);
-        let result = desktop_trees(&up.2, up.1, script).await;
+        let result = desktop_trees(&up.2, up.1, script, "1180x760").await;
         let state = snapshot(&mut up.connect().await, &thread.id).await;
         print_snapshot(topic, &state);
         assert_eq!(state.runs.len(), 1);
@@ -1095,7 +1095,16 @@ pub(super) async fn run_desktop(
     addr: std::net::SocketAddr,
     script: serde_json::Value,
 ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let (before, after) = desktop_trees(data, addr, script).await.unwrap();
+    run_desktop_at_size(data, addr, script, "1180x760").await
+}
+
+pub(super) async fn run_desktop_at_size(
+    data: &std::path::Path,
+    addr: std::net::SocketAddr,
+    script: serde_json::Value,
+    size: &str,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let (before, after) = desktop_trees(data, addr, script, size).await.unwrap();
     let elements = |tree: serde_json::Value| tree["elements"].as_array().unwrap().clone();
     (elements(before), elements(after))
 }
@@ -1104,6 +1113,7 @@ async fn desktop_trees(
     data: &std::path::Path,
     addr: std::net::SocketAddr,
     script: serde_json::Value,
+    size: &str,
 ) -> Result<(serde_json::Value, serde_json::Value), String> {
     let out = tempfile::tempdir_in(data).unwrap();
     let out = out.path();
@@ -1122,7 +1132,7 @@ async fn desktop_trees(
             "--snap",
             "picked.png",
             "--size",
-            "1180x760",
+            size,
             "--at",
             "mark:after",
         ])

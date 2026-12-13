@@ -28,7 +28,7 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 // Create the forge ref from the branch the satellite actually pushed. Reject unexpected writes.
-const GH: &str = r#"#!/bin/sh
+pub(super) const GH: &str = r#"#!/bin/sh
 set -eu
 d=$(dirname "$0")
 url=https://github.com/fixture/app/pull/12
