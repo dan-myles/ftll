@@ -1967,6 +1967,11 @@ impl Session {
                 if let Some(done) = prompt.done.take() {
                     let _ = done.send(Err(BackendError::InDoubt));
                 }
+                if prompt.work.replay() {
+                    self.replays
+                        .push((prompt.run.clone(), prompt.id.clone(), self.fetches));
+                    prompt.settled_by = Some(self.fetches + 1);
+                }
                 prompt.phase = PromptPhase::Admitted;
                 prompt.orphaned = Some((
                     format!("OpenCode didn't take the message: {error}"),
@@ -3078,6 +3083,13 @@ impl Session {
                 // Never sent: it goes to the next server.
                 PromptPhase::Waiting { .. } => {}
                 PromptPhase::Dispatching | PromptPhase::Admitted => {
+                    // A retry can lose its answer even though the original
+                    // ran before the cursor. Read back to that same message.
+                    if matches!(prompt.phase, PromptPhase::Dispatching) && prompt.work.replay() {
+                        self.replays
+                            .push((prompt.run.clone(), prompt.id.clone(), self.fetches));
+                        prompt.settled_by = Some(self.fetches + 1);
+                    }
                     // Whether the server took it before dying shows in what it stored.
                     if let Some(done) = prompt.done.take() {
                         let _ = done.send(Err(BackendError::InDoubt));
@@ -3855,10 +3867,14 @@ impl Session {
                         self.decide_backend();
                     }
                 }
-                // For a stopped replay the ordinary withdrawal check in apply_read needs
-                // to see the prompt. Absence after admission is how it confirms the Stop
-                // when the cancellation event fell in a stream gap.
-                None if start && self.prompt.as_ref().is_some_and(Prompt::withdrawing) => {}
+                // Leave absent prompts to apply_read. It confirms a withdrawal
+                // across a stream gap or reports the original dispatch error
+                // when a retry lost its answer.
+                None if start
+                    && self
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|p| p.withdrawing() || p.orphaned.is_some()) => {}
                 None if start => {
                     let message = "OpenCode has no record of the message".to_owned();
                     self.end_prompt(

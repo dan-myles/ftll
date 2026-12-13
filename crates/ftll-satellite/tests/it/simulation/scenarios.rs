@@ -1952,3 +1952,10 @@ fn replays_keep_a_joint_inbox_drain_separate_from_an_unfinished_reply() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// Retry wakes an empty inbox, then loses its admission answer. The
+/// original partial reply is older than the saved cursor.
+#[test]
+fn an_unanswered_retry_recovers_the_original_partial_reply() {
+    clean(crate::simulation::random(28205));
+}
