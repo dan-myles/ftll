@@ -26,7 +26,12 @@ struct Up {
 
 impl Up {
     fn start(data: &Path) -> Self {
+        Self::start_with(data, |_| {})
+    }
+
+    fn start_with(data: &Path, configure: impl FnOnce(&mut Process)) -> Self {
         let mut command = Process::new(FTLL);
+        configure(&mut command);
         command
             .args([
                 "up",
@@ -363,6 +368,76 @@ fn loadouts_from_the_cli_reach_the_home_satellite() {
             assert!(
                 !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
                 "{} holds a secret in plaintext",
+                path.display()
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn deadbolt_is_resolved_by_the_home_satellite() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let helper = root.join("deadbolt");
+    // Only the helper knows the fixture value. Require the same reference both when
+    // the satellite checks the bundle and when a local MCP server starts.
+    write(
+        &helper,
+        r#"#!/bin/sh
+set -eu
+case "$*" in
+  "run --env FTLL_CHECK_0=deadbolt://work/db/password -- true") touch "$0.checked" ;;
+  "run --env DB_PASSWORD=deadbolt://work/db/password -- "*)
+    shift 4
+    export DB_PASSWORD=fixture-from-this-satellite
+    exec "$@" ;;
+  *) exit 2 ;;
+esac
+"#,
+    );
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let up = Up::start_with(&root.join("data"), |cmd| {
+        cmd.env("FTLL_DEADBOLT", &helper);
+    });
+    up.settled();
+    up.ok(&["loadout", "new", "local"]);
+    up.ok(&[
+        "loadout",
+        "add",
+        "local",
+        "mcp",
+        "db",
+        "--env",
+        "DB_PASSWORD=deadbolt://work/db/password",
+        "--",
+        "/bin/sh",
+        "-c",
+        "printf %s \"$DB_PASSWORD\"",
+    ]);
+    up.ok(&["loadout", "assign", "local", "--global"]);
+    let home = up.settled();
+    assert_eq!(home["deadbolt"], "deadbolt unlocked, 1 reference resolves");
+    assert!(root.join("deadbolt.checked").exists());
+    let config = up.opencode_json();
+    let argv: Vec<String> =
+        serde_json::from_value(config["mcp"]["servers"]["db"]["command"].clone()).unwrap();
+    assert_eq!(Path::new(&argv[0]), helper);
+    let result = Process::new(&argv[0])
+        .args(&argv[1..])
+        .env_remove("DB_PASSWORD")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"fixture-from-this-satellite");
+    let mut paths = Vec::new();
+    files(&up.data, &mut paths);
+    for path in paths {
+        if let Ok(bytes) = std::fs::read(&path) {
+            assert!(
+                !bytes.windows(result.stdout.len()).any(|w| w == result.stdout),
+                "plaintext in {}",
                 path.display()
             );
         }

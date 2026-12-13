@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 32 | 26 | 0 | 58 |
+| NICE | 39 | 19 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 228 | 28 | 0 | 256 |
+| Total | 235 | 21 | 0 | 256 |
 
 ## How to read the table
 
@@ -138,7 +138,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Subagent approvals bubbled to the parent](PARITY.md#L97) | IMP | a | `e2e-approvals.sh` step 6 checks the parent names the subagent and the approved child writes its file. |
 | [Git push-hook approval](PARITY.md#L98) | NICE | a | `up::gateway_inbox_approves_a_local_push_and_saves_a_private_answer` checks the hook and bare remote with a stand-in gh. |
 | [Secret request cards (private input) / 1Password references](PARITY.md#L99) | NICE | a | The same `up::gateway_inbox` run checks the private answer stays out of the transcript and Inbox. |
-| [Managed policy capping modes](PARITY.md#L100) | NICE | b | satellite approvals checks managed mode ceilings on existing and new threads. |
+| [Managed policy capping modes](PARITY.md#L100) | NICE | a | Live `e2e/operations.sh` restarted a disposable satellite with a managed ceiling. A new thread used the cap. An existing full-access thread could send its first gateway prompt only after its mode was lowered. |
 
 ### Git / source control
 
@@ -190,7 +190,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [MCP servers for agents (settings.json `mcpServers`, OAuth sign-in, gateway)](PARITY.md#L128) | IMP | a | `e2e_two_satellites::loadouts` tests a real stdio server through Executor. OAuth remains separate. |
 | [Text-generation model (titles, commit and PR text)](PARITY.md#L129) | IMP | a | `e2e-settings.sh` checks the selected title model in OpenCode config. Commit and PR drafting have component coverage. |
 | [Usage & cost dashboard, limits, custom pricing](PARITY.md#L130) | NICE | a | `up::gateway_usage_counts_two_turns_and_reprices_them_in_settings` checks counts and repricing. |
-| [T3-delegated subagents (`delegate_task` MCP tool across providers, worktrees, machines)](PARITY.md#L132) | NICE | b | `tools::agents` checks delegate output schemas. The live MCP script calls launch and wait, not delegate. |
+| [T3-delegated subagents (`delegate_task` MCP tool across providers, worktrees, machines)](PARITY.md#L132) | NICE | a | Live `agent::paired_http_agents_delegate_and_read_a_worktree_result` delegated a gateway turn to a new Git worktree on the selected machine. It checked the structured reply and rejected a mismatched schema. This used one provider. |
 | [Idle compaction / context handoff on overflow](PARITY.md#L133) | NICE | a | `up::gateway_idle_compacts_a_cached_turn_and_keeps_the_conversation` verifies one summary and recall. |
 
 ### Notifications
@@ -199,7 +199,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Desktop/web notifications on completion or when input is needed (snooze-aware)](PARITY.md#L134) | CORE | a | PARITY records a bundled app notification for a live OpenCode approval. Snooze has Runtime coverage. |
 | [Dock/taskbar badge](PARITY.md#L135) | IMP | b | `notify::tests` checks the count. No observation of a changed system badge. |
-| [Screen-reader announcements / window-title status](PARITY.md#L136) | NICE | b | a11y tests check announcements and title changes in Rune. |
+| [Screen-reader announcements / window-title status](PARITY.md#L136) | NICE | a | Live `e2e-approvals.sh --gateway` checked that the desktop window title counted the waiting approval and cleared it after Stop. Spoken announcements still have Rune coverage. |
 
 ### Keybindings & command palette
 
@@ -223,7 +223,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Outside agents over MCP (`/mcp` server exposing thread tools) + `t3 thread` CLI](PARITY.md#L147) | NICE | a | `agent::an_outside_agent_works_through_ftll_mcp_serve_and_ftll_call` covers the CLI and stdio. |
-| [Prompt links (prefilled draft URLs)](PARITY.md#L149) | NICE | b | `prompt_links::tests` checks a prefilled draft without sending. |
+| [Prompt links (prefilled draft URLs)](PARITY.md#L149) | NICE | a | Live `e2e_composer::a_prompt_link_changes_the_window_and_leaves_an_unsent_draft` delivered a URL to the desktop. It decoded the multiline draft, changed the title and left the new thread with zero messages and runs. |
 
 ### Desktop app
 
@@ -289,7 +289,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Secret store with `secret://` references, resolved at push](PARITY.md#L215) | IMP | a | `e2e_two_satellites::loadouts` checks runtime resolution and scans the disposable data for plaintext. |
 | [Loadouts: named bundles that extend each other, include/exclude, assigned globally, per project and per machine, with revisions](PARITY.md#L216) | CORE | a | `e2e_two_satellites::loadouts` assigns, changes and resyncs a fleet loadout. |
 | [Import existing setups: Claude Code, OpenCode, Codex, Cursor](PARITY.md#L217) | IMP | a | `up::loadout` and `e2e-onboarding.sh` exercise a throwaway import and inspect what reached the satellite. |
-| [deadbolt references for secrets (`deadbolt://…`), resolved on each satellite](PARITY.md#L218) | NICE | b | `tools::loadouts` uses a fake deadbolt. The actual helper was unavailable. |
+| [deadbolt references for secrets (`deadbolt://…`), resolved on each satellite](PARITY.md#L218) | NICE | a | Live `e2e/operations.sh` assigned a deadbolt reference through the CLI. The satellite checked it and the generated MCP launch command resolved it through a stand-in helper. The fixture value stayed out of FTLL data. |
 | [Executor as the one MCP server every machine gets, run on the commander](PARITY.md#L219) | IMP | a | `e2e_two_satellites::loadouts::executor_on_a_real_fleet` checks registration and a tool call. |
 | [MCP catalog on the commander: add, test, import, register with Executor](PARITY.md#L220) | IMP | a | `executor_on_a_real_fleet` tests a catalog entry and finds it through Executor. |
 | [Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents](PARITY.md#L221) | IMP | a | `e2e/hub.sh` reads the planner rules from OpenCode and verifies both denies. |
@@ -307,7 +307,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll` MCP server on every session, caller identity from the link](PARITY.md#L231) | CORE | a | `e2e/delegate.sh --stand-in` runs OpenCode and its MCP client with a local model stand-in. |
 | [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
 | [`ask_user`](PARITY.md#L233) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` answered OpenCode's two-option question with a custom reply in the desktop Inbox. The Inbox removed the question and the tool returned the reply in the proposed edit. |
-| [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | b | `tools::agents` posts to /mcp on an in-process commander. The live CLI check uses stdio. |
+| [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | a | Live `e2e/operations.sh` paired two outside agents over HTTP MCP. A read-only agent listed tools and read the result but could not delegate. Both clients used loopback. No tailnet was available. |
 | [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | a | Live `scripts/e2e/settings.sh` matched the external action mappings against 204 advertised actions across 15 stdio MCP tools. OpenCode and a paired agent read the same override. The non-admin write failed. Other actions were checked for discovery only. |
 | [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |
 
@@ -333,7 +333,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent](PARITY.md#L252) | IMP | a | `e2e_bootstrap` verifies the goal, wake and task result. Replay has component coverage. |
 | [Self-project bootstrap from a thread](PARITY.md#L253) | NICE | a | `e2e_bootstrap` starts setup through an agent thread. The draft shortcut has Runtime coverage. |
 | [Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs`](PARITY.md#L254) | IMP | a | `e2e/hubs.sh` lists two swarms, sends the same message twice and sees one delivery. Opt-out and hop limits have component coverage. |
-| [Usage tagged by role (PM, dream, worker, delegate)](PARITY.md#L255) | NICE | b | `tools::hub` checks role totals. `e2e_bootstrap` prints usage without asserting role attribution. |
+| [Usage tagged by role (PM, dream, worker, delegate)](PARITY.md#L255) | NICE | a | Live `e2e/bootstrap.sh` required distinct orchestrator and worker usage totals, each with a finished run and positive input and output counts. Dream and delegate attribution still have component coverage. |
 
 ### Memory
 

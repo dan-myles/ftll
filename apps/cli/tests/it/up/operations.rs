@@ -329,3 +329,81 @@ async fn an_agent_timer_survives_an_edit_and_catches_up_once() {
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs OpenCode and the e2e gateway"]
+async fn policy_caps_new_threads_and_blocks_old_turns_until_lowered() {
+    use ftll_protocol::{ErrorCode, RuntimeMode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("home");
+    let commander = data.join("commander");
+    let up = start(&data);
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&commander))).await;
+    home_online(&mut app).await;
+    let full = Command::DefaultRuntimeModeSet {
+        mode: RuntimeMode::FullAccess,
+    };
+    app.command(full.clone()).await.unwrap();
+    let Reply::Thread { thread: old } = app.command(Command::ScratchCreate { model: None }).await.unwrap()
+    else {
+        panic!("scratch thread")
+    };
+    assert_eq!(old.runtime_mode, RuntimeMode::FullAccess);
+    drop(app);
+    up.stop();
+
+    std::fs::write(
+        data.join("satellite/test-policy.json"),
+        r#"{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto-accept-edits"}}"#,
+    )
+    .unwrap();
+    let up = start(&data);
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&commander))).await;
+    home_online(&mut app).await;
+    let model = add_gateway(up.addr, &commander, &mut app, &gateway().expect("gateway")).await;
+    let Reply::Thread { thread: new } = app
+        .command(Command::ThreadCreate {
+            project: old.project.clone(),
+            title: None,
+            model: Some(model.clone()),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("new thread")
+    };
+    assert_eq!(new.runtime_mode, RuntimeMode::AutoAcceptEdits);
+    let set = |mode| Command::ThreadRuntimeModeSet {
+        thread: old.id.clone(),
+        mode,
+    };
+    for command in [
+        full,
+        set(RuntimeMode::Auto),
+        Command::MessageSend {
+            thread: old.id.clone(),
+            text: "This must not run.".into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        },
+    ] {
+        let err = app.command(command).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forbidden, "{err}");
+        assert!(err.message.contains("auto-accept-edits"));
+    }
+    let before = snapshot(&mut app, &old.id).await;
+    assert!(before.items.is_empty());
+    assert_eq!(before.thread.runtime_mode, RuntimeMode::FullAccess);
+    app.command(set(RuntimeMode::ApprovalRequired)).await.unwrap();
+    app.command(Command::ThreadConfigure {
+        thread: old.id.clone(),
+        model: Some(model),
+        variant: None,
+    })
+    .await
+    .unwrap();
+    gateway_turn(&mut app, &old.id, "Reply with just Juniper.").await;
+    up.stop();
+}

@@ -456,3 +456,138 @@ fn check_agent_settings(
         tools.len()
     );
 }
+
+/// The same listener the desktop uses accepts an outside agent over HTTP MCP. Keep
+/// both agents in a throwaway file keychain and every request on loopback.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Git, OpenCode and the gateway"]
+async fn paired_http_agents_delegate_and_read_a_worktree_result() {
+    use super::e2e_bootstrap::git;
+    use super::e2e_composer::{gateway_project, snapshot};
+    use ftll_protocol::{RunStatus, ThreadId};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let home = root.join("agent");
+    let repo = root.join("project");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::create_dir(&data).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-qm", "Initial", "--allow-empty"]);
+    let (up, mut app, project, model) = gateway_project(&data, &repo).await;
+    assert!(up.1.ip().is_loopback());
+    let pair = |name: &str, scopes: &str| {
+        let result = ftll(
+            &home,
+            &[
+                "pair",
+                "--agent",
+                name,
+                "--http",
+                "--scopes",
+                scopes,
+                "--port",
+                &up.1.port().to_string(),
+                "--data-dir",
+                data.join("commander").to_str().unwrap(),
+            ],
+        );
+        assert!(result.status.success(), "{}", text(&result.stderr));
+        let out = text(&result.stdout);
+        assert!(out.contains(&format!("http://{}/mcp", up.1)));
+        out.lines()
+            .find_map(|line| line.trim().strip_prefix("Authorization: Bearer "))
+            .unwrap()
+            .to_owned()
+    };
+    let agent = pair("worker", "read,operate");
+    let reader = pair("observer", "read");
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let post = async |token: &str, id: u64, method: &str, params: Value| {
+        let result: Value = http
+            .post(format!("http://{}/mcp", up.1))
+            .bearer_auth(token)
+            .json(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result["id"], id);
+        result["result"].clone()
+    };
+    let tools = post(&reader, 1, "tools/list", json!({})).await;
+    assert!(
+        tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "thread")
+    );
+    let call = async |token: &str, id, args: Value| {
+        post(token, id, "tools/call", json!({"name":"thread","arguments":args})).await
+    };
+    let args = json!({"action":"delegate", "project":project.id, "machine":project.checkouts[0].machine, "model":model,
+        "worktree":true, "base":"main", "title":"Structured reply", "timeout_secs":120,
+        "brief":"Do not use tools. Reply with exactly {\"answer\":42}",
+        "output_schema":{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"]}});
+    let denied = call(&reader, 2, args.clone()).await;
+    assert_eq!(denied["isError"], true);
+    assert!(
+        denied["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("may only read")
+    );
+    let reply = call(&agent, 3, args).await;
+    assert_ne!(reply["isError"], true, "{reply}");
+    let result: Value = serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(result["finished"], true, "{result}");
+    assert_eq!(result["output"], json!({"answer":42}));
+    let id = ThreadId(result["launched"]["thread"].as_str().unwrap().to_owned());
+    let child = snapshot(&mut app, &id).await;
+    assert_eq!(child.runs.len(), 1);
+    assert_eq!(child.runs[0].status, RunStatus::Completed);
+    assert_eq!(child.thread.project, project.id);
+    assert_eq!(child.thread.model.as_ref(), Some(&model));
+    assert_eq!(child.thread.machine.as_ref(), Some(&project.checkouts[0].machine));
+    let work = child.thread.workspace.unwrap();
+    assert!(work.worktree && Path::new(&work.path).join(".git").is_file());
+    assert_ne!(Path::new(&work.path), repo);
+    let read = call(&reader, 4, json!({"action":"read","thread":id})).await;
+    assert_ne!(read["isError"], true);
+    assert!(
+        read["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Structured reply")
+    );
+    let invalid = call(
+        &agent,
+        5,
+        json!({"action":"wait","thread":id,
+        "output_schema":{"type":"object","required":["verdict"]}}),
+    )
+    .await;
+    assert_eq!(invalid["isError"], true);
+    assert!(
+        invalid["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("verdict")
+    );
+    println!(
+        "A paired reader discovered and read the child but could not launch it. Delegate returned checked JSON from a new worktree and refused a mismatched schema."
+    );
+}

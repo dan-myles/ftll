@@ -16,7 +16,7 @@ use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
 use ftll_protocol::hub::board::{BoardView, TaskStatus};
-use ftll_protocol::hub::{HubState, Hubs};
+use ftll_protocol::hub::{HubState, Hubs, UsageRole};
 use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Place};
 use ftll_protocol::{Command, Reply, Request, RequestId, RunOutcome, StreamItem};
@@ -221,7 +221,7 @@ async fn a_bootstrapped_swarm_delegates_its_board_task_and_the_result_lands_on_i
         let left = WORK.saturating_sub(started.elapsed());
         assert!(
             !left.is_zero(),
-            "the swarm delegated and finished its task in time"
+            "the swarm must finish its task and report tokens for both the orchestrator and worker"
         );
         let hubs = next_hubs(&mut client, &follow, left).await;
         let Some(hub) = hubs.get(&project.id) else {
@@ -251,7 +251,13 @@ async fn a_bootstrapped_swarm_delegates_its_board_task_and_the_result_lands_on_i
             );
         }
         let finished = hub.metrics.finished_day > 0 && !hub.workers.is_empty();
-        if finished && hub.state != HubState::Starting {
+        let counted = [UsageRole::Orchestrator, UsageRole::Worker].iter().all(|role| {
+            hub.metrics
+                .usage
+                .iter()
+                .any(|u| u.role == Some(*role) && u.runs > 0 && u.input > 0 && u.output > 0)
+        });
+        if finished && counted && hub.state != HubState::Starting {
             break hub.clone();
         }
     };

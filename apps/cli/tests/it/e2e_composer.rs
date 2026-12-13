@@ -1109,7 +1109,7 @@ pub(super) async fn run_desktop_at_size(
     (elements(before), elements(after))
 }
 
-async fn desktop_trees(
+pub(super) async fn desktop_trees(
     data: &std::path::Path,
     addr: std::net::SocketAddr,
     script: serde_json::Value,
@@ -1511,5 +1511,59 @@ async fn move_a_draft_between_checkouts_and_recall_it_after_sending() {
     assert!(saved.queue.is_empty());
     println!(
         "The branch changed only in the reused worktree. Up recalled the sent prompt and Down cleared it without another turn."
+    );
+}
+
+/// Real URL delivery, including percent decoding. Inspect the title Rune gives the
+/// window and verify the linked draft never appeared in the commander's transcript.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode"]
+async fn a_prompt_link_changes_the_window_and_leaves_an_unsent_draft() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().canonicalize().unwrap();
+    let (up, mut app) = start(&data).await;
+    let folder = tempfile::tempdir().unwrap();
+    let Reply::Project { project } = command(
+        &mut app,
+        Command::ProjectAdd {
+            path: folder.path().canonicalize().unwrap().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("project")
+    };
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"type":"mark","name":"before"},
+        {"t":0.3,"open_url":format!("ftll://new?project={}&prompt=Check+Juniper%20%26%20Sage%0ASecond+line",project.id)},
+        {"t":0.4,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":0.5,"type":"move","key":"send","wait_s":60},
+        {"t":0.6,"type":"mark","name":"after"}
+    ]);
+    let (before, after) = desktop_trees(&data, up.1, script, "1180x760").await.unwrap();
+    assert_eq!(before["title"], "FTLL");
+    assert_eq!(after["title"], "New thread");
+    let draft = after["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"] == "composer-input" && e["exiting"] != true)
+        .unwrap();
+    assert_eq!(draft["text"], "Check Juniper & Sage\nSecond line");
+    app.request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let StreamItem::Shell(shell) = app.next_item_within(Duration::from_secs(60)).await else {
+        panic!("shell")
+    };
+    assert_eq!(shell.threads.len(), 1);
+    let thread = &shell.threads[0];
+    assert_eq!(thread.project, project.id);
+    let state = snapshot(&mut app, &thread.id).await;
+    assert!(state.items.is_empty() && state.runs.is_empty());
+    println!(
+        "The prompt URL opened one new thread, decoded the draft and changed the title. No message or run reached the commander."
     );
 }

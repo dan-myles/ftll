@@ -753,7 +753,14 @@ async fn answer_in_the_inbox_then_stop_at_a_write_approval() {
                             {"t":0.5,"type":"move","key":format!("outcome-{approval}"),"wait_s":60},
                             {"t":0.6,"type":"mark","name":"after"}
                         ]);
-                        let (pending, done) = run_desktop(data.path(), up.1, script).await;
+                        let (before, after) =
+                            super::e2e_composer::desktop_trees(data.path(), up.1, script, "1180x760")
+                                .await
+                                .unwrap();
+                        assert_eq!(before["title"], "(1) Pick a label, waits for approval");
+                        assert_eq!(after["title"], "Pick a label");
+                        let pending = before["elements"].as_array().unwrap();
+                        let done = after["elements"].as_array().unwrap();
                         assert!(pending.iter().any(|e| e["key"] == format!("thread-{id}")
                             && e["label"] == "Pick a label, needs approval"));
                         assert!(
