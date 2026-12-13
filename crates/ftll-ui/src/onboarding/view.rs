@@ -226,16 +226,12 @@ fn ledger(s: &State, th: &Theme) -> El {
                         text::line(th, th.tr(name), if current { text::UI_STRONG } else { text::UI })
                             .color(name_ink),
                     )
-                    // Motion (A1): what the step is doing cross-fades into what it found; the same
-                    // words stay put.
+                    // Retire the progress label before showing the outcome.
                     .children(second.map(|t| {
-                        let key = format!("ledger-{}-second", i + 1);
-                        let line = text::clipped(th, t.clone(), text::UI).color(if current {
-                            th.ink2
-                        } else {
-                            th.ink3
-                        });
-                        motion::swap(&key, t, line)
+                        let key = format!("ledger-{}-second.{t}", i + 1);
+                        let line =
+                            text::clipped(th, t, text::UI).color(if current { th.ink2 } else { th.ink3 });
+                        motion::words(th, line.key(key))
                     })),
             )
             .children(outcome.map(|status| parts::mark(th, status)));
@@ -822,10 +818,7 @@ fn agent(s: &State, th: &Theme) -> Page {
         let what = ob.fix.map(|f| fix_name(th, f, failure)).unwrap_or_default();
         (
             localized!(th, "{what} on {name}", "{what} en {name}"),
-            col()
-                .w_full()
-                .gap(space::X5)
-                .child(running_track(s, th, &what, ob.fixing.since)),
+            running_track(s, th, &what, ob.fixing.since),
             Some((th.tr("Continue when it finishes").to_owned(), false)),
         )
     } else if ob.doctor.busy() || ob.report.is_none() {
@@ -835,12 +828,7 @@ fn agent(s: &State, th: &Theme) -> Page {
                 "Checking OpenCode on {name}",
                 "Verificando OpenCode en {name}"
             ),
-            col().w_full().gap(space::X5).child(running_track(
-                s,
-                th,
-                th.tr("Running the agent check"),
-                ob.doctor.since,
-            )),
+            running_track(s, th, th.tr("Running the agent check"), ob.doctor.since),
             Some((th.tr("Continue").to_owned(), false)),
         )
     } else {
@@ -881,7 +869,13 @@ fn agent(s: &State, th: &Theme) -> Page {
             }
         }
     };
-    (th.tr("The agent"), title, lead, content, primary)
+    (
+        th.tr("The agent"),
+        title,
+        lead,
+        motion::words(th, content),
+        primary,
+    )
 }
 
 /// One found item: kept or not, what it is, where from, and any secret it names.

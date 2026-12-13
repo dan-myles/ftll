@@ -297,16 +297,15 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
             &format!("board-task-{seq}"),
             &title,
             Some(status),
-            // Motion (A1): a task changing status (a grant landing, a lease taken) cross-fades its
-            // words; the mark swaps.
-            motion::swap(
-                &format!("board-task-{seq}-meta"),
-                word,
-                text::clipped(th, meta.join(" · "), text::FIGURE).color(if status == Status::Waiting {
-                    th.ink2
-                } else {
-                    th.ink3
-                }),
+            motion::words(
+                th,
+                text::clipped(th, meta.join(" · "), text::FIGURE)
+                    .key(format!("board-task-{seq}-meta.{word}"))
+                    .color(if status == Status::Waiting {
+                        th.ink2
+                    } else {
+                        th.ink3
+                    }),
             ),
             Some(ago(now, task.updated_at)),
         )

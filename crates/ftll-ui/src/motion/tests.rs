@@ -527,6 +527,8 @@ fn the_beats_spring_without_snapping() {
                 "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
                 "motion-prompt-link" => &["home-recent-"],
                 "motion-import" => &["session-preview-"],
+                "motion-board" => &["board-task-"],
+                "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],

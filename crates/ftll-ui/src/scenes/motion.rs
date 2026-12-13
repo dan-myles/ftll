@@ -247,12 +247,13 @@ pub fn inbox(s: &mut State) {
     ]));
 }
 
-/// Onboarding's step to step: Continue on a finished step. The next step rises as a screen and the
-/// ledger's lit row slides down to it.
+/// The agent check finishes, then Continue moves to the next step.
 pub fn onboarding(s: &mut State) {
-    crate::onboarding::scenes::agent_ready(s);
-    s.motion
-        .play(Feed::new(vec![(0.3, Step::Act(|s| s.onboarding_continue()))]));
+    crate::onboarding::scenes::agent_checking(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::update(crate::onboarding::scenes::agent_checked())),
+        (1.1, Step::Act(|s| s.onboarding_continue())),
+    ]));
 }
 
 /// A named swarm made (H7): Create closes the sheet, and the commander's next swarms bring its row

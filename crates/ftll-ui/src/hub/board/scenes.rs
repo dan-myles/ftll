@@ -244,6 +244,35 @@ pub fn board(s: &mut State) {
     show(s, page(view(s)));
 }
 
+/// A task starts and then enters review, with a new holder on its second line.
+pub fn progress(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    board(s);
+    let mut next = page(view(s));
+    let mut beats = Vec::new();
+    for (at, status) in [(0.35, TaskStatus::InProgress), (1.05, TaskStatus::InReview)] {
+        let task = next.tasks.iter_mut().find(|task| task.seq == 10_405).unwrap();
+        for (kind, count) in &mut next.counts {
+            if *kind == task.status {
+                *count -= 1;
+            } else if *kind == status {
+                *count += 1;
+            }
+        }
+        task.status = status;
+        task.lease = (status == TaskStatus::InProgress).then(|| lease("Lease wakeups", "studio", 27));
+        task.updated_at = SCENE_EPOCH;
+        beats.push((
+            at,
+            Step::update(Update::Stream {
+                topic: Topic::Board,
+                item: StreamItem::Board(Box::new(next.clone())),
+            }),
+        ));
+    }
+    s.motion.play(Feed::new(beats));
+}
+
 /// The same Board on its Posts view, a question waiting on you.
 pub fn posts(s: &mut State) {
     crate::hub::scenes::page(s);

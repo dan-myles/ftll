@@ -145,6 +145,14 @@ fn report(ok: bool) -> Report {
     }
 }
 
+/// The setup check returns through the same request as a live report.
+pub(crate) fn agent_checked() -> ftll_client::Update {
+    ftll_client::Update::Replied {
+        request: "doctor".into(),
+        reply: ftll_protocol::Reply::Setup(ftll_protocol::setup::Reply::Report { report: report(true) }),
+    }
+}
+
 pub fn agent_ready(s: &mut State) {
     base(s, Step::Agent, &[COMMANDER]);
     s.onboarding.report = Some(report(true));
