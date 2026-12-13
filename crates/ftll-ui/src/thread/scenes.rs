@@ -731,7 +731,7 @@ pub fn sent_images(s: &mut State) {
     for position in [0, 1] {
         s.transcript
             .images
-            .sent_arrived(&item, position, Some(header_png(position == 1).into()));
+            .sent_arrived(&item, position, Ok(header_png(position == 1).into()));
     }
     s.transcript.images.wait();
     s.transcript.images.poll();

@@ -414,7 +414,7 @@ fn the_queue_list_sends_now_edits_and_moves() {
 }
 
 #[test]
-fn a_long_paste_becomes_a_file_and_an_image_paste_an_image() {
+fn a_long_paste_becomes_a_removable_file() {
     let (mut rt, _) = runtime(scenes::idle);
     rt.paste_content(rune::ClipboardContent::new(
         "x".repeat(super::attachments::LONG_PASTE_BYTES),
@@ -429,6 +429,69 @@ fn a_long_paste_becomes_a_file_and_an_image_paste_an_image() {
     rt.click("remove-attachment-1");
     rt.frame(1.0 / 60.0);
     assert!(rt.state.composer.attachments.is_empty());
+}
+
+#[test]
+fn pasted_and_dropped_images_keep_their_previews_until_removed_or_sent() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let reads = Arc::new(Reads::default());
+    rt.state.device = Some(reads.clone());
+    rt.state.images = Some(Arc::new(rune::ImageCache::new(Arc::new(|| {}))));
+    let pasted = rune::ClipboardImage::from_png(crate::thread::scenes::header_png(true)).unwrap();
+    rt.paste_content(rune::ClipboardContent::new("").with_image(pasted));
+    rt.frame(0.);
+    let [x, y, w, h] = rt.presented("composer-input").unwrap().0;
+    rt.drop_files(vec!["header.png".into()], Some((x + w / 2., y + h / 2.)));
+    rt.frame(0.);
+    let request = reads.0.lock().unwrap()[0];
+    let png = crate::thread::scenes::header_png(false);
+    let data = bytes::Bytes::copy_from_slice(&png);
+    rt.update(move |s, _| {
+        s.on_device(ftll_client::DeviceEvent::Read {
+            request,
+            path: "header.png".into(),
+            result: Ok(ftll_client::LocalFile::File {
+                name: "header.png".into(),
+                mime: "image/png".into(),
+                data,
+            }),
+        })
+    });
+    let files = &rt.state.composer.attachments;
+    assert_eq!(files.len(), 2);
+    let [first, second] = [0, 1].map(|i| {
+        let image = files[i].preview.as_ref().unwrap();
+        assert_eq!(image.wait().unwrap(), [44, 44]);
+        assert_eq!(image.frame_count(), 1);
+        image.id()
+    });
+    assert_ne!(first, second);
+    // The desktop image waker requests the same refresh after decoding.
+    rt.update(|_, _| {});
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.find("attachment-preview-1").is_some());
+    assert!(rt.find("attachment-preview-3").is_some());
+    rt.click("remove-attachment-1");
+    rt.frame(0.);
+    assert!(rt.find("attachment-preview-1").is_none());
+    assert_eq!(
+        rt.state.composer.attachments[0].preview.as_ref().unwrap().id(),
+        second
+    );
+    rt.update(|s, _| s.composer.set_draft("Check this header"));
+    rt.state.send_message();
+    let (request, command) = recorder.last();
+    let Command::MessageSend { attachments, .. } = command else {
+        panic!("a message")
+    };
+    assert!(matches!(attachments.as_slice(), [Attachment::Inline { data, .. }] if data.as_ref() == png));
+    assert!(rt.state.composer.attachments.is_empty());
+    rt.update(move |s, _| s.composer_reply(&request, None));
+    assert_eq!(
+        rt.state.composer.attachments[0].preview.as_ref().unwrap().id(),
+        second
+    );
 }
 
 #[test]
@@ -984,7 +1047,7 @@ fn a_context_chip_goes_with_the_message_and_can_be_removed() {
 #[test]
 fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
     let (mut rt, recorder) = runtime(|s| {
-        scenes::idle(s);
+        scenes::image_loading(s);
         s.transcript
             .set_image_cache(rune::ImageCache::new(Arc::new(|| {})));
     });
@@ -1041,6 +1104,32 @@ fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
     rt.frame(5.0 / 60.0);
     assert_eq!(rt.state.transcript.zoomed.as_deref(), Some("sent:u1:1"));
     assert!(rt.find("image-zoom").is_some());
+}
+
+#[test]
+fn a_missing_sent_image_explains_why_in_place_without_a_banner() {
+    let (mut rt, recorder) = runtime(scenes::image_loading);
+    let shows =
+        |rt: &Runtime<State>, text: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(text));
+    assert!(shows(&rt, "Loading…"));
+    rt.update(|s, _| assert!(s.ask_sent_images()));
+    let (request, command) = recorder.last();
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request,
+            command: Some(command),
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::NotFound, "attachment 1 of u1"),
+        })
+    });
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(shows(&rt, "File not found"));
+    let (_, name_y) = rt.find("thumb-name-u1-1").unwrap();
+    let (_, status_y) = rt.find("thumb-status-u1-1").unwrap();
+    assert!(name_y < status_y, "the reason fits below the filename");
+    assert!(!shows(&rt, "Loading…"));
+    assert!(rt.state.store.last_error.is_none());
+    assert!(!rt.state.ask_sent_images());
 }
 
 /// Fourth review of #5: a thread the daemon couldn't send offers Try again, which asks for it

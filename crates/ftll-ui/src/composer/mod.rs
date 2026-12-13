@@ -287,6 +287,16 @@ impl State {
         }
     }
 
+    /// A failed attachment read belongs in its tile, without a second page-wide banner.
+    pub(crate) fn image_read_failed(&mut self, request: &RequestId, code: ftll_protocol::ErrorCode) -> bool {
+        let Some(Asked::Attachment(item, position)) = self.composer.asked.get(request) else {
+            return false;
+        };
+        self.transcript.images.sent_arrived(item, *position, Err(code));
+        self.composer.asked.remove(request);
+        true
+    }
+
     /// Takes the replies the composer asked for.
     pub(crate) fn composer_reply(&mut self, request: &RequestId, reply: Option<&Reply>) {
         let Some(asked) = self.composer.asked.remove(request) else {
@@ -373,9 +383,9 @@ impl State {
                 // Images in messages (U6): only an image's bytes make a thumbnail.
                 let bytes = match reply {
                     Some(Reply::Attachment { attachment }) if attachment.mime.starts_with("image/") => {
-                        Some(std::sync::Arc::<[u8]>::from(attachment.data.as_ref()))
+                        Ok(std::sync::Arc::<[u8]>::from(attachment.data.as_ref()))
                     }
-                    _ => None,
+                    _ => Err(ftll_protocol::ErrorCode::Unsupported),
                 };
                 self.transcript.images.sent_arrived(&item, position, bytes);
             }
@@ -439,7 +449,14 @@ impl State {
                     // counted when asked for.
                     Ok(file) => {
                         let id = self.composer.next_id();
-                        self.composer.attachments.push(Pending::from_local(id, file));
+                        match file {
+                            ftll_client::LocalFile::File { name, mime, data }
+                                if mime.starts_with("image/") =>
+                            {
+                                self.attach_image(id, name, mime, &data);
+                            }
+                            other => self.composer.attachments.push(Pending::from_local(id, other)),
+                        }
                     }
                     Err(error) => {
                         self.notice = Some(localized!(

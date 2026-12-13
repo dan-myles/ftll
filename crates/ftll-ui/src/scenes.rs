@@ -227,6 +227,8 @@ pub const SCENES: &[Scene] = &[
     ("images", crate::thread::scenes::images),
     // Images in messages (U6)
     ("sent-images", crate::thread::scenes::sent_images),
+    ("sent-image-loading", crate::composer::scenes::image_loading),
+    ("sent-image-missing", crate::composer::scenes::image_missing),
     // Thread extras (U4)
     ("search-hits", crate::search::scenes::sidebar),
     ("search-palette", crate::search::scenes::palette),

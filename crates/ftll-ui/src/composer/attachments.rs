@@ -3,12 +3,13 @@
 
 use crate::i18n::Translate;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use ftll_client::{Budget, LocalFile};
 use ftll_protocol::composer::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_MESSAGE_BYTES};
 use ftll_protocol::{Attachment, AttachmentKind};
-use rune::{ClipboardContent, El, FileDialogOptions, Tx, row};
+use rune::{ClipboardContent, El, FileDialogOptions, Image, SurfaceFit, Tx, el, row};
 
 use crate::app::State;
 use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
@@ -28,13 +29,27 @@ enum Source {
 }
 
 /// An attachment in the composer, not sent yet.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Pending {
     pub id: u64,
     pub name: String,
     pub kind: AttachmentKind,
     pub size: Option<u64>,
     source: Source,
+    /// Shared with a saved draft until the send succeeds. Dropping the
+    /// last chip releases the handle, even if its worker is still busy.
+    pub(super) preview: Option<Image>,
+}
+
+// A decoder finishing doesn't change the contents of the draft.
+impl PartialEq for Pending {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.kind == other.kind
+            && self.size == other.size
+            && self.source == other.source
+    }
 }
 
 impl Pending {
@@ -51,6 +66,7 @@ impl Pending {
             kind,
             size: Some(data.len() as u64),
             source: Source::Bytes { mime, data },
+            preview: None,
         }
     }
 
@@ -61,6 +77,7 @@ impl Pending {
             kind: AttachmentKind::Path,
             size: None,
             source: Source::Path(path),
+            preview: None,
         }
     }
 
@@ -97,6 +114,19 @@ fn megabytes(bytes: usize) -> usize {
 }
 
 impl State {
+    /// The device already read a dropped image into memory. Pasted PNGs
+    /// take the same path. Share the bytes between the send and Rune's
+    /// worker, which decodes only the first frame and wakes the window once.
+    pub(super) fn attach_image(&mut self, id: u64, name: String, mime: String, bytes: &[u8]) {
+        let encoded = Arc::<[u8]>::from(bytes);
+        let mut pending = Pending::bytes(id, name, mime, Bytes::from_owner(encoded.clone()));
+        pending.preview = self
+            .images
+            .as_ref()
+            .map(|cache| cache.load_scaled(encoded, size::CHIP, 2.));
+        self.composer.attachments.push(pending);
+    }
+
     /// Whether the draft can take `more` attachments, one of them `bytes` long, within the
     /// message's limits. Checked before anything is copied.
     pub(crate) fn room_for(&self, bytes: usize, more: usize) -> Result<(), String> {
@@ -219,12 +249,7 @@ impl State {
             }
             let id = self.composer.next_id();
             let name = format!("pasted-image-{id}.png");
-            self.composer.attachments.push(Pending::bytes(
-                id,
-                name,
-                "image/png".into(),
-                image.png().to_vec(),
-            ));
+            self.attach_image(id, name, "image/png".into(), image.png());
             return true;
         }
         if !content.files().is_empty() {
@@ -295,8 +320,8 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
     if s.composer.attachments.is_empty() && review.is_none() && contexts.is_empty() {
         return None;
     }
-    // The context strip: a row of 28 pt chips that wraps, each its kind, its name and a remove;
-    // a long name ends in an ellipsis. Other context (a review comment, an @ file) joins it.
+    // The context strip wraps. Each chip has a kind or preview, a name and a remove button.
+    // A long name ends in an ellipsis. Other context (a review comment, an @ file) joins it.
     let mut strip = row()
         .key("attachments")
         .w_full()
@@ -312,6 +337,27 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
             AttachmentKind::Skill => th.tr("Skill"),
         };
         let id = pending.id;
+        let preview = pending.preview.as_ref().filter(|image| image.error().is_none());
+        let leading = if let Some(image) = preview {
+            let tile = el()
+                .key(format!("attachment-preview-{id}"))
+                .size(size::CHIP, size::CHIP)
+                .radius(radius::CONTROL)
+                .clip_rounded(radius::CONTROL)
+                .fill(th.panel);
+            if image.is_ready() {
+                tile.child(
+                    el().w_full()
+                        .h_full()
+                        .pixels_fit(image.pixels(), SurfaceFit::Fill), // design: a thumbnail of the attached file
+                )
+            } else {
+                tile.center()
+                    .child(parts::glyph(parts::Glyph::Paperclip, th.ink3))
+            }
+        } else {
+            text::line(th, kind, text::FIGURE).color(th.ink3)
+        };
         strip = strip.child(
             glass::well(
                 th,
@@ -322,12 +368,16 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                     .max_w(280.0)
                     .min_w(0.0)
                     .shrink()
-                    .pl(space::X2)
+                    .pl(if preview.is_some() {
+                        (size::PILL - size::CHIP) / 2.
+                    } else {
+                        space::X2
+                    })
                     .gap(space::X1 + 2.0)
                     .center_y(),
                 radius::CHIP,
             )
-            .child(text::line(th, kind, text::FIGURE).color(th.ink3))
+            .child(leading)
             .child(
                 text::clipped(
                     th,

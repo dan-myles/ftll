@@ -115,8 +115,9 @@ impl State {
         // Settings and providers: the commander's values, providers and tools.
         // Diagnostics already shows a failed check in the machine's card. A second
         // copy in the banner would move the whole page away from the pointer.
-        let inline_failure = matches!(&update, Update::Failed { request, .. }
-            if self.shows_check(request)
+        let inline_failure = matches!(&update, Update::Failed { request, error, .. }
+            if self.image_read_failed(request, error.code)
+                || self.shows_check(request)
                 || self.shows_artifact_read(request)
                 || self.shows_visual_render(request)
                 || self.shows_account_listing(request));

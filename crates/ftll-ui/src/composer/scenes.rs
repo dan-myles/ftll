@@ -1,6 +1,8 @@
 //! The composer's scenes: idle with a model, typing with the `@` popover, the model picker, the
 //! queue while the agent works, and attachments.
 
+use std::sync::Arc;
+
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
     AttachmentMeta, FileMatch, ItemStatus, ModelInfo, QueuedMessage, Run, RunStatus, Seq, StreamItem,
@@ -26,6 +28,27 @@ fn model(id: &str, name: &str, variants: &[&str], context: u64) -> ModelInfo {
 
 /// The `t-sqlite` thread open, with one exchange behind it and OpenCode's free models loaded.
 fn open(s: &mut State, status: ThreadStatus) {
+    exchange(s, status);
+    let png = crate::thread::scenes::header_png(false);
+    s.transcript
+        .set_image_cache(rune::ImageCache::new(Arc::new(|| {})));
+    s.transcript.images.sent_arrived(&"u1".into(), 1, Ok(png.into()));
+    s.transcript.images.wait();
+    s.transcript.images.poll();
+}
+
+pub fn image_loading(s: &mut State) {
+    exchange(s, ThreadStatus::Idle);
+}
+
+pub fn image_missing(s: &mut State) {
+    image_loading(s);
+    s.transcript
+        .images
+        .sent_arrived(&"u1".into(), 1, Err(ftll_protocol::ErrorCode::NotFound));
+}
+
+fn exchange(s: &mut State, status: ThreadStatus) {
     scenes::projects(s);
     s.selected = Some("t-sqlite".into());
     let item = |id: &str, ordinal, body| TurnItem {
@@ -527,14 +550,21 @@ pub fn undelivered(s: &mut State) {
 pub fn attachments(s: &mut State) {
     open(s, ThreadStatus::Idle);
     s.composer.draft = TextEdit::new("What's wrong in this screenshot?");
-    s.composer.attachments = vec![
-        Pending::bytes(
-            1,
-            "pasted-image-1.png".into(),
-            "image/png".into(),
-            vec![0; 184_320],
-        ),
-        Pending::bytes(2, "error.log".into(), "text/plain".into(), vec![b'x'; 2_400]),
-        Pending::path(3, "/Users/you/src/ftll/docs".into()),
-    ];
+    s.images
+        .get_or_insert_with(|| Arc::new(rune::ImageCache::new(Arc::new(|| {}))));
+    let png = rune::ClipboardImage::from_png(crate::thread::scenes::header_png(true)).unwrap();
+    s.paste(&rune::ClipboardContent::new("").with_image(png));
+    // Snapshots draw one frame. Only the scene waits for the preview.
+    s.composer.attachments[0]
+        .preview
+        .as_ref()
+        .unwrap()
+        .wait()
+        .unwrap();
+    let log = s.composer.next_id();
+    let folder = s.composer.next_id();
+    s.composer.attachments.extend([
+        Pending::bytes(log, "error.log".into(), "text/plain".into(), vec![b'x'; 2_400]),
+        Pending::path(folder, "/Users/you/src/ftll/docs".into()),
+    ]);
 }

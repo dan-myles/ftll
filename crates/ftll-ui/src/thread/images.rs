@@ -17,12 +17,12 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use base64::Engine;
-use ftll_protocol::{ImagePart, TurnItemBody};
+use ftll_protocol::{ErrorCode, ImagePart, TurnItemBody};
 use rune::{El, Image, ImageCache, SurfaceFit, col, el, row};
 
 use super::tools::DETAIL_INDENT;
 use crate::app::State;
-use crate::theme::{Theme, glass, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, radius, size, space, text};
 
 const THUMB: f32 = 112.0;
 /// Device pixels per point thumbnails decode for.
@@ -72,7 +72,7 @@ struct Sent {
     bytes: std::collections::VecDeque<(String, std::sync::Arc<[u8]>)>,
     /// Asked for, or failed: not asked again until evicted.
     asked: std::collections::HashSet<String>,
-    failed: std::collections::HashSet<String>,
+    failed: HashMap<String, ErrorCode>,
     wanted: RefCell<Vec<(ftll_protocol::TurnItemId, u32)>>,
     /// Bytes arrived since the last poll.
     arrived: bool,
@@ -299,6 +299,7 @@ impl Images {
         let uri = sent_uri(item, position);
         let here = self.thumbs.borrow().contains_key(&id(&uri))
             || self.sent.asked.contains(&uri)
+            || self.sent.failed.contains_key(&uri)
             || self.sent.bytes.iter().any(|(u, _)| *u == uri);
         if !here {
             let mut wanted = self.sent.wanted.borrow_mut();
@@ -317,19 +318,23 @@ impl Images {
         wanted
     }
 
-    /// A sent image's bytes arrived, or `None`: it couldn't be read, or isn't an image.
+    /// The result of reading a sent image, including the reason it could not be read.
     pub fn sent_arrived(
         &mut self,
         item: &ftll_protocol::TurnItemId,
         position: u32,
-        bytes: Option<std::sync::Arc<[u8]>>,
+        result: Result<std::sync::Arc<[u8]>, ErrorCode>,
     ) {
         let uri = sent_uri(item, position);
         self.sent.arrived = true;
-        let Some(bytes) = bytes else {
-            self.sent.failed.insert(uri);
-            return;
+        let bytes = match result {
+            Ok(bytes) => bytes,
+            Err(code) => {
+                self.sent.failed.insert(uri, code);
+                return;
+            }
         };
+        self.sent.failed.remove(&uri);
         self.sent.bytes.retain(|(u, _)| *u != uri);
         self.sent.bytes.push_back((uri.clone(), bytes));
         // A memoized row only rebuilds once its thumbnail is ready. Start the
@@ -344,11 +349,6 @@ impl Images {
             // Drawn again with no thumbnail kept, it is read again.
             self.sent.asked.remove(&gone);
         }
-    }
-
-    /// Whether a sent image couldn't be shown.
-    pub fn sent_failed(&self, uri: &str) -> bool {
-        self.sent.failed.contains(uri)
     }
 
     /// Whether `uri`'s thumbnail is ready to draw, for the memo of the row showing it; marks it
@@ -453,9 +453,7 @@ pub fn sent_strip(
         if picture.is_none() {
             s.transcript.images.want(item, position);
         }
-        let failed = s.transcript.images.sent_failed(&uri)
-            || picture.as_ref().is_some_and(|image| image.error().is_some());
-        let thumb = el()
+        let thumb = col()
             .key(format!("thumb-{item}-{position}"))
             .size(THUMB, THUMB)
             .radius(radius::CONTROL)
@@ -475,16 +473,42 @@ pub fn sent_strip(
                         .pixels_fit(picture.pixels(), SurfaceFit::Fill), // design: an attached picture, not texture
                 ),
             _ => {
-                let label = if failed {
-                    localized!(th, "Couldn't show {}", "No se pudo mostrar {}", attachment.name)
-                } else {
-                    attachment.name.clone()
+                let reason = match s.transcript.images.sent.failed.get(&uri) {
+                    Some(ErrorCode::NotFound) => Some(localized!(th, "File not found", "Falta el archivo")),
+                    Some(ErrorCode::Unreachable) => Some(localized!(th, "Machine offline", "Sin conexión")),
+                    Some(ErrorCode::Forbidden) => Some(localized!(th, "Access denied", "Sin permiso")),
+                    Some(_) => Some(localized!(th, "Can’t read file", "Error de lectura")),
+                    None if picture.as_ref().is_some_and(|i| i.error().is_some()) => {
+                        Some(localized!(th, "Invalid image", "Imagen dañada"))
+                    }
+                    None => None,
                 };
-                thumb.center().px(space::X2).label(label.clone()).child(
-                    text::clipped(th, label, text::FIGURE)
-                        .key(format!("thumb-name-{item}-{position}"))
-                        .color(th.ink3),
-                )
+                let (mark, status) = if let Some(reason) = reason {
+                    (icon::icon(&icon::INFO, th.ink2), reason)
+                } else {
+                    (
+                        icon::icon(&icon::CLOCK, th.ink2),
+                        localized!(th, "Loading…", "Cargando…"),
+                    )
+                };
+                thumb
+                    .center()
+                    .px(space::X1)
+                    .gap(space::X1)
+                    .label(format!("{}, {status}", attachment.name))
+                    .child(mark)
+                    .child(
+                        text::clipped(th, &attachment.name, text::FIGURE)
+                            .key(format!("thumb-name-{item}-{position}"))
+                            .max_w(THUMB - space::X2)
+                            .color(th.ink),
+                    )
+                    .child(
+                        text::para(th, status, text::FIGURE)
+                            .key(format!("thumb-status-{item}-{position}"))
+                            .align(rune::Align::Center)
+                            .color(th.ink2),
+                    )
             }
         };
         strip = strip.child(thumb);
@@ -505,7 +529,13 @@ pub fn sent_revision(
             continue;
         }
         let uri = sent_uri(item, u32::try_from(at).unwrap_or(u32::MAX));
-        (images.ready_uri(&uri), images.sent_failed(&uri)).hash(&mut hasher);
+        images.ready_uri(&uri).hash(&mut hasher);
+        images
+            .sent
+            .failed
+            .get(&uri)
+            .map(std::mem::discriminant)
+            .hash(&mut hasher);
     }
     hasher.finish()
 }

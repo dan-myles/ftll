@@ -382,6 +382,15 @@ The message field and its controls share a single outline. Group attachments and
 before the model, effort, host and access controls. Send becomes Queue or Steer during a
 run. A separate Stop control remains available then. On narrow panels the toolbar wraps.
 
+Show a still thumbnail in place of the Image label on a pending attachment.
+Use the same corner radius as a sent picture. Keep the filename, size and
+remove control visible. If decoding fails, leave the Image label in place.
+Decode from the paste or the device worker’s existing read. Keep one handle
+with the draft so a refused send restores the same preview. A sent image
+keeps its place while it loads. Show its name with a quiet clock and
+“Loading…” until the picture arrives. If the read or decode fails, give the
+reason in the tile without opening a page-wide banner.
+
 ## 20. The motion language (A1)
 
 The user, 2026-12-11: "really focus on beautiful animations for these things like dreaming etc and
