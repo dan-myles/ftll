@@ -66,3 +66,129 @@ async fn render_a_gateway_reply() {
     );
     up.stop();
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a macOS window and voice. Run scripts/e2e/macos.sh up::reading::quote_in_a_window"]
+async fn quote_in_a_window() {
+    use super::{WAIT, gateway_turn, macos::Desktop};
+    use ftll_protocol::{Event, RunOutcome, StreamItem};
+    use tokio::time::timeout;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    let id = thread.id;
+    gateway_turn(
+        &mut app,
+        &id,
+        "No tools. Reply with exactly this sentence: Ship on Friday.",
+    )
+    .await;
+    let first = snapshot(&mut app, &id).await;
+    let read = format!("read-{}", first.runs[0].id);
+    let mut ui = Desktop::open(data.path(), &up, &["--size", "1280x760"]).await;
+    ui.click("main", &format!("thread-{id}")).await;
+    ui.wait("main", &read).await;
+
+    // Waiting for the field drains queued input even if the window is covered.
+    async fn tree(ui: &mut Desktop) -> Vec<Value> {
+        ui.wait("main", "composer-input").await;
+        let mut result = ui.call("tree", json!({"window":"main"})).await;
+        serde_json::from_value(result["tree"]["elements"].take()).unwrap()
+    }
+
+    ui.click("main", "composer-input").await;
+    for (shift, key) in [(true, "transcript-focus"), (false, "composer-input")] {
+        ui.call(
+            "input",
+            json!({"window":"main","type":"key","name":"F6","shift":shift}),
+        )
+        .await;
+        assert_eq!(
+            element(&tree(&mut ui).await, key)["focused"],
+            true,
+            "focus on {key}"
+        );
+    }
+    println!("Shift+F6 focused the transcript and F6 returned to the composer.");
+
+    // The desktop polls the host's isSpeaking() on each frame until the voice finishes.
+    // Leave Dictate untouched: starting it would request access to a live microphone.
+    ui.click("main", &read).await;
+    let speaking = tree(&mut ui).await;
+    assert_eq!(element(&speaking, &read)["label"], "Stop reading");
+    timeout(WAIT, async {
+        loop {
+            let current = tree(&mut ui).await;
+            if element(&current, &read)["label"] == "Read aloud" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("system voice finished");
+    println!("The macOS voice started and returned to Read aloud at the end of the reply.");
+
+    let reply = tree(&mut ui).await;
+    let line = reply
+        .iter()
+        .find(|e| e["text"] == "Ship on Friday." && e["inert"] != true)
+        .expect("reply paragraph");
+    let width = line["rect"][2].as_f64().unwrap();
+    ui.call(
+        "input",
+        json!({"window":"main","type":"drag","key":line["key"],"dx":-width/2.0}),
+    )
+    .await;
+    ui.click("main", "quote-selection").await;
+    ui.wait("main", "context-1").await;
+    let draft = tree(&mut ui).await;
+    assert_eq!(element(&draft, "context-1")["label"], "Quote, Ship on Friday.");
+    assert_eq!(element(&draft, "composer-input")["focused"], true);
+    assert_eq!(snapshot(&mut app, &id).await.runs.len(), 1);
+    println!("Quote focused the composer with one chip and did not send.");
+
+    let prompt = "Reply only with the quoted weekday.";
+    ui.call("input", json!({"window":"main","type":"type","text":prompt}))
+        .await;
+    assert_eq!(element(&tree(&mut ui).await, "composer-input")["text"], prompt);
+    ui.call("input", json!({"window":"main","type":"key","name":"Enter"}))
+        .await;
+    let sent = tree(&mut ui).await;
+    assert!(!sent.iter().any(|e| e["key"] == "context-1" && e["inert"] != true));
+    let outcome = timeout(WAIT, async {
+        loop {
+            if let StreamItem::Event(record) = app.next_item_within(WAIT).await
+                && let Event::RunFinished { thread, outcome, .. } = record.event
+                && thread == id
+            {
+                break outcome;
+            }
+        }
+    })
+    .await
+    .expect("the quoted turn finished");
+    assert_eq!(outcome, RunOutcome::Completed);
+    let state = snapshot(&mut app, &id).await;
+    assert_eq!(state.runs.len(), 2);
+    let second = &state.runs[1].id;
+    let messages: Vec<_> = state
+        .items
+        .iter()
+        .filter(|item| item.run.as_ref() == Some(second))
+        .filter_map(|item| match &item.body {
+            TurnItemBody::UserMessage { text, .. } | TurnItemBody::AssistantMessage { text, .. } => {
+                Some(text.trim())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        [format!("> Ship on Friday.\n\n{prompt}"), "Friday".into()]
+    );
+    println!("The chip cleared on send. OpenCode received the block quote and answered Friday.");
+    ui.quit().await;
+    up.stop();
+}

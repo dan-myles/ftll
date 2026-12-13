@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 81 | 0 | 0 | 81 |
-| NICE | 50 | 8 | 0 | 58 |
+| NICE | 53 | 5 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 248 | 8 | 0 | 256 |
+| Total | 251 | 5 | 0 | 256 |
 
 ## How to read the table
 
@@ -96,8 +96,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the import notice alongside the new gateway reply. It did not exercise errors or compaction. |
 | [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | a | Live `scripts/e2e/activity.sh` had a gateway subagent read second.txt. The desktop showed the child read only after the card opened. The original turn and the delegation each retained their own usage. |
 | [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | a | Live `scripts/e2e/turn-details.sh` checked elapsed time, input and output counts and the desktop Copy reply confirmation on a gateway turn. It did not read the system clipboard. |
-| [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |
-| [Read aloud (TTS)](PARITY.md#L67) | NICE | b | speech tests use a stand-in voice and check start, stop and plain text. |
+| [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | a | `scripts/e2e/macos.sh up::reading::quote_in_a_window` dragged across a gateway reply in a macOS window, checked the Quote chip and sent it. The transcript held one block quote and the gateway answered with the quoted weekday. |
+| [Read aloud (TTS)](PARITY.md#L67) | NICE | a | The live macOS test `up::reading::quote_in_a_window` checked that Read aloud stayed active while the system voice spoke and reset when it finished. A control run with synthesis disabled failed the active-state check. |
 | [Visual HTML renders / MCP Apps inline](PARITY.md#L68) | NICE | a | `scripts/e2e/reading.sh` checked the gateway’s completed `ftll_visual` HTML call, waited for the desktop to display its decoded Blitz image and opened Expand. Interactive MCP Apps remain outside the native scope. |
 | [Visuals in chat (HTML and charts, rendered natively)](PARITY.md#L69) | IMP | a | `e2e_visual` posts a chart through the gateway and checks both rendered PNGs. |
 | [Suggested next prompt (beta)](PARITY.md#L70) | NICE | a | `e2e-composer.sh --gateway` requires a nonempty suggestion, inserts it with Tab and counts sends. |
@@ -126,7 +126,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
 | [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
 | [Context window / usage-limit display and resume-at-reset](PARITY.md#L92) | IMP | a | Live `scripts/e2e/turn-details.sh` checked a positive context count, the composer window meter and the Details context after a gateway reply. Exhaustion and automatic resume at reset remain component-tested. |
-| [Voice dictation](PARITY.md#L93) | NICE | b | speech tests check focus and the host request with a stand-in dictation service. |
+| [Voice dictation](PARITY.md#L93) | NICE | b | The Runtime test verifies focus and the host request. Checking transcribed words requires microphone input and macOS Dictation permission. |
 | [Prompt length validation (120k chars)](PARITY.md#L94) | NICE | a | Live `scripts/e2e/drafts.sh` entered 120,001 characters including a two-byte character. Return showed the length warning, kept the draft and started no run. |
 
 ### Approvals, questions, permissions
@@ -207,7 +207,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Command palette (mod+k): threads, projects, actions, settings, themes, port forwards; `>` for actions only](PARITY.md#L138) | CORE | a | `e2e-composer.sh --review` uses the desktop palette to open Pull requests. |
 | [Configurable keybindings (`~/.t3/userdata/keybindings.json`, `when` clauses, settings UI)](PARITY.md#L139) | IMP | a | `e2e/placement.sh` rebinds Settings, checks the saved file and uses the binding after relaunch. Clause matching retains component coverage. |
-| [Keyboard focus navigation (F6 regions)](PARITY.md#L140) | NICE | b | a11y tests exercise forward and reverse region focus. |
+| [Keyboard focus navigation (F6 regions)](PARITY.md#L140) | NICE | a | `scripts/e2e/macos.sh up::reading::quote_in_a_window` checked that Shift+F6 moved focus from the composer to the transcript and F6 moved it back in a live macOS window. |
 
 ### Settings & appearance
 
