@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 62 | 19 | 0 | 81 |
-| NICE | 30 | 28 | 0 | 58 |
+| NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 209 | 47 | 0 | 256 |
+| Total | 211 | 45 | 0 | 256 |
 
 ## How to read the table
 
@@ -122,12 +122,12 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Stop/interrupt turn](PARITY.md#L86) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` stopped a pending write in the desktop. The card closed, both thread and run stayed interrupted and no file appeared. |
 | [Edit from here / rewind (conversation only, or files too via checkpoint)](PARITY.md#L87) | IMP | a | `e2e_composer` rewinds and checks the removed message. `e2e_repo` separately restores files. |
 | [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | a | Live `scripts/e2e/workspace.sh` used Up to recall the sent gateway prompt and Down to return to an empty draft. The commander still had one run and no queued message. |
-| [Prompt stash (mod+s)](PARITY.md#L89) | NICE | b | `composer::tests` stashes and restores the draft. |
+| [Prompt stash (mod+s)](PARITY.md#L89) | NICE | a | Live `scripts/e2e/drafts.sh` stashed a draft with Cmd+S, reopened the app, restored the prompt and checked that only that message reached the gateway. |
 | [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
 | [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
 | [Context window / usage-limit display and resume-at-reset](PARITY.md#L92) | IMP | a | Live `scripts/e2e/turn-details.sh` checked a positive context count, the composer window meter and the Details context after a gateway reply. Exhaustion and automatic resume at reset remain component-tested. |
 | [Voice dictation](PARITY.md#L93) | NICE | b | speech tests check focus and the host request with a stand-in dictation service. |
-| [Prompt length validation (120k chars)](PARITY.md#L94) | NICE | b | `a_message_over_the_limit_is_held_back` checks the composer limit. |
+| [Prompt length validation (120k chars)](PARITY.md#L94) | NICE | a | Live `scripts/e2e/drafts.sh` entered 120,001 characters including a two-byte character. Return showed the length warning, kept the draft and started no run. |
 
 ### Approvals, questions, permissions
 

@@ -355,6 +355,8 @@ mod activity;
 #[cfg(unix)]
 mod contexts;
 #[cfg(unix)]
+mod drafts;
+#[cfg(unix)]
 mod git;
 #[cfg(unix)]
 mod links;
