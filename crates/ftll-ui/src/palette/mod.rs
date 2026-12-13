@@ -125,6 +125,9 @@ struct ThreadRow {
 const OPENING_THREADS: usize = 8;
 const OPENING_COMMANDS: usize = 8;
 
+/// A waiting thread ranks ahead of otherwise equal matches.
+const WAITING_LIFT: u32 = 40;
+
 #[derive(Default)]
 pub struct Palette {
     pub open: bool,
@@ -306,7 +309,7 @@ impl Palette {
             self.index.push(
                 &t.title,
                 &kind,
-                lift(self.index.len(), recent) + if waits { 40 } else { 0 },
+                lift(self.index.len(), recent) + if waits { WAITING_LIFT } else { 0 },
             );
             self.threads.push(ThreadRow {
                 at,

@@ -295,7 +295,13 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         if i % 13 == 0 {
             thread.sidebar.shelf = Shelf::Archived;
         }
-        thread.status = ThreadStatus::Idle;
+        // More than LIMIT tied waiting rows. When t2 stops waiting, an
+        // unseen match must replace it even though t2 is now first.
+        thread.status = if i % 3 == 2 {
+            ThreadStatus::NeedsApproval
+        } else {
+            ThreadStatus::Idle
+        };
     }
     s.palette.open = true;
     s.palette.recents = vec!["thread:t399".into(), "thread:t13".into(), "thread:t3".into()];
@@ -309,8 +315,9 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         // the top 60, archived rows and transitions into and out of Waiting.
         for _ in 0..1 + batch % 3 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let thread = format!("t{}", seed % 400);
+            let thread = format!("t{}", if batch < 3 { 2 } else { seed % 400 });
             let status = match batch % 11 {
+                1 => ThreadStatus::NeedsApproval,
                 8 => ThreadStatus::NeedsInput,
                 9 => ThreadStatus::Failed,
                 _ => ThreadStatus::Running,
@@ -328,9 +335,7 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
                 }),
             });
         }
-        if batch == 0 {
-            assert!(s.palette.reordered, "used the incremental path");
-        }
+        assert!(s.palette.reordered, "batch {batch} rebuilt the index");
         assert!(s.palette_refresh());
         let kept = std::mem::take(&mut s.palette);
         s.palette.open = true;
@@ -339,6 +344,9 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         s.palette_refresh();
         assert_eq!(kept.items, s.palette.items, "batch {batch}");
         assert_eq!(kept.shown, s.palette.shown, "batch {batch}");
+        if !kept.folded.is_empty() {
+            assert_eq!(kept.hits, s.palette.hits, "batch {batch}");
+        }
         assert_eq!(kept.recent_rows, s.palette.recent_rows);
         s.palette = kept;
     }

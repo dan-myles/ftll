@@ -509,8 +509,21 @@ fn status_during_search() {
             rt.frame(FRAME);
             let mut samples = events(&mut rt);
             samples.extend(events(&mut rt));
+            let mut approvals = status_events(
+                &mut rt,
+                |_| 10,
+                |i| {
+                    if i % 2 == 0 {
+                        ThreadStatus::NeedsApproval
+                    } else {
+                        ThreadStatus::Running
+                    }
+                },
+            );
             assert!(rt.find("palette-query").is_some());
-            emit_spread("palette.status_during_search", 50_000, &mut samples).1
+            let moving = emit_spread("palette.status_during_search", 50_000, &mut samples).1;
+            let waiting = emit_spread("palette.approval_during_search", 50_000, &mut approvals).1;
+            moving.max(waiting)
         })
         .min()
         .unwrap();
@@ -740,6 +753,20 @@ fn events(rt: &mut Runtime<State>) -> Vec<Duration> {
 
 /// [`events`] on thread `thread(i)` for the `i`th.
 fn events_on(rt: &mut Runtime<State>, thread: impl Fn(u64) -> u64) -> Vec<Duration> {
+    status_events(rt, thread, |i| {
+        if i % 2 == 0 {
+            ThreadStatus::Running
+        } else {
+            ThreadStatus::Idle
+        }
+    })
+}
+
+fn status_events(
+    rt: &mut Runtime<State>,
+    thread: impl Fn(u64) -> u64,
+    status: impl Fn(u64) -> ThreadStatus,
+) -> Vec<Duration> {
     (0..60u64)
         .map(|i| {
             let seq = rt.state.store.shell.seq.map_or(0, |s| s.0) + 1;
@@ -750,11 +777,7 @@ fn events_on(rt: &mut Runtime<State>, thread: impl Fn(u64) -> u64) -> Vec<Durati
                     at: 1_800_000_000_000 + seq as i64,
                     event: ftll_protocol::Event::ThreadStatusChanged {
                         thread: format!("t{}", thread(i)).as_str().into(),
-                        status: if i % 2 == 0 {
-                            ThreadStatus::Running
-                        } else {
-                            ThreadStatus::Idle
-                        },
+                        status: status(i),
                     },
                 }),
             };

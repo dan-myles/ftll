@@ -1,5 +1,5 @@
 //! A shell status event touches one thread and moves it to the front.
-//! Keep the folded text and the current search when no ranking input changed.
+//! Reuse the folded text and adjust the changed thread's search rank.
 use ftll_client::{Topic, Update};
 use ftll_protocol::{Event, StreamItem, ThreadId};
 
@@ -55,11 +55,12 @@ impl StatusMove {
         let p = &mut s.palette;
         // Archived threads and projects leave gaps in the shell positions.
         let n = p.threads.partition_point(|row| row.at < self.at);
-        if let Some(row) = p.threads.get(n).filter(|row| row.at == self.at) {
-            if (row.section == Section::Waiting) != Glance::of(thread).is_some_and(Glance::waits) {
-                return;
-            }
-            p.index.promote(n, &p.folded, &mut p.hits);
+        if let Some(row) = p.threads.get_mut(n).filter(|row| row.at == self.at) {
+            let waits = Glance::of(thread).is_some_and(Glance::waits);
+            let changed = (row.section == Section::Waiting) != waits;
+            row.section = if waits { Section::Waiting } else { Section::Threads };
+            p.index
+                .promote(n, changed.then_some(waits), &p.folded, &mut p.hits);
             for i in p.recent_rows.iter_mut().flatten() {
                 if *i == n {
                     *i = 0;

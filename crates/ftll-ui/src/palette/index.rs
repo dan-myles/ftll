@@ -65,11 +65,34 @@ impl Index {
         });
     }
 
-    /// A thread moved to the front without changing its score. All other
-    /// ties keep their order. Only this thread can enter the top LIMIT.
-    pub(super) fn promote(&mut self, at: usize, query: &[u8], hits: &mut Vec<(u32, u32)>) {
+    /// A thread moved to the front. All other ties keep their order.
+    /// A change in waiting status adds or removes just that part of its lift.
+    pub(super) fn promote(
+        &mut self,
+        at: usize,
+        waiting: Option<bool>,
+        query: &[u8],
+        hits: &mut Vec<(u32, u32)>,
+    ) {
         self.entries[..=at].rotate_right(1);
-        if at == 0 || query.is_empty() {
+        match waiting {
+            Some(true) => self.entries[0].lift += super::WAITING_LIFT,
+            Some(false) => self.entries[0].lift -= super::WAITING_LIFT,
+            None if at == 0 => return,
+            None => {}
+        }
+        if query.is_empty() {
+            return;
+        }
+        // A demoted hit can let the first unseen match into a full list.
+        // At the cutoff it still wins ties, since it's now first.
+        if waiting == Some(false)
+            && hits.len() == LIMIT
+            && hits
+                .iter()
+                .any(|&(score, i)| i == at as u32 && score - super::WAITING_LIFT < hits[LIMIT - 1].0)
+        {
+            self.search(query, hits);
             return;
         }
         hits.retain_mut(|(_, i)| {
