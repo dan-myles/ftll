@@ -469,9 +469,10 @@ motion for them (`Tx::animated`):
   configured, a fresh session started; and a read again over one shown (a clone's progress, the
   accounts after a sign-in), New project and Publish, Pull requests and Issues acts and the
   page and list read again after them. Each module says which of its requests those are
-  (`waits_on`); a list or page read fresh is a first value and lands at once.
+  (`waits_on`). First values usually land at once. In Accounts, Pull requests, Issues and
+  Artifacts, the answer replaces a visible loading message and fades in.
 
-Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
+Not beats: streamed text (it has its own word reveal), usage, settings, snapshots
 and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
 `motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`, `motion-working`, `motion-groups`), through the
 same path; a
@@ -555,6 +556,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
 | Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
 | List results | In Accounts, Pull requests and Issues, the loading message clears before the rows, empty message or retry action fade in. A late answer for a hidden tab leaves the visible list alone. | `motion::ui_beat`, `motion::screen` |
+| Artifacts | Retry shows Reading immediately. The error, empty message or document fades in when the request finishes. A comment refresh keeps the document and scroll position in place. | `motion-artifacts-retry`, `motion::ui_beat` |
 | Connection and recovery | When the connection times out, the heading changes in place. Show details and Hide details share the same hit area as the error unfolds in a turn or the connection banner. A failed thread or folder read and its retry replace each other in place. Sidebar search clears the previous message before the current results appear. | `motion-search`, `motion::screen`, `motion::unfold` |
 | Review guide | Previous and Next stay together above each excerpt. The old code clears before the next file fades in. Stack layers unfold under the summary. The swarm picker opens over the results and wipes back to its anchor. | `motion-pulls-guide`, `pulls::stack`, `widgets::below_picker` |
 | Batch reviews | Each finished item makes room for its reviewer. Only the report requested by the open batch fades into the reader. | `motion-batch-review`, `motion::ui_beat` |

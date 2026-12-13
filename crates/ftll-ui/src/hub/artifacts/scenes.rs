@@ -2,12 +2,17 @@
 //! Markdown under review (a passage lit, one outdated, one asking you), JSON folded, an image,
 //! an HTML report's preview, a code reference, the review view, and a swarm with none yet.
 
-use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind, Reference, Summary, Version};
+use ftll_client::Update;
+use ftll_protocol::hub::artifact::{
+    self as wire, Anchor, Artifact, Comment, Kind, Reference, Summary, Version,
+};
 use ftll_protocol::hub::memory::Actor;
 use ftll_protocol::lane::BlobId;
+use ftll_protocol::{ErrorCode, Reply, RpcError};
 
-use super::{ArtifactsUi, Listing, Opened, PicKey};
+use super::{ArtifactsUi, Asked, Listing, Opened, PicKey};
 use crate::app::State;
+use crate::motion::{Feed, Step};
 use crate::scenes::SCENE_EPOCH;
 
 const PROJECT: &str = "p-ftll";
@@ -317,6 +322,65 @@ pub fn empty(s: &mut State) {
         seen: Some(0),
         ..ArtifactsUi::default()
     };
+}
+
+/// The initial listing times out. Retry brings back the index, then the selected plan.
+pub fn retry(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.open_artifacts();
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::Answer(|s| {
+                Some(Update::Failed {
+                    request: pending(s, Asked::List(PROJECT.into()))?,
+                    command: None,
+                    error: RpcError::new(ErrorCode::Unreachable, "Timed out."),
+                })
+            }),
+        ),
+        (1.0, Step::Act(State::open_artifacts)),
+        (
+            1.4,
+            Step::Answer(|s| {
+                let list = listing();
+                Some(Update::Replied {
+                    request: pending(s, Asked::List(PROJECT.into()))?,
+                    reply: Reply::Artifact(wire::Reply::Listing {
+                        project: PROJECT.into(),
+                        summary: list.summary,
+                        artifacts: list.artifacts,
+                    }),
+                })
+            }),
+        ),
+        (
+            1.8,
+            Step::Answer(|s| {
+                let artifact = s.hub.artifacts.listing.as_ref()?.artifacts.first()?.clone();
+                Some(Update::Replied {
+                    request: pending(s, Asked::Read(PROJECT.into(), artifact.slug.clone(), None))?,
+                    reply: Reply::Artifact(wire::Reply::Artifact {
+                        project: PROJECT.into(),
+                        version: version(&artifact, Kind::Markdown, "rate limits per account"),
+                        artifact,
+                        text: Some(PLAN.into()),
+                        comments: plan_comments(),
+                        tasks: Vec::new(),
+                    }),
+                })
+            }),
+        ),
+    ]));
+}
+
+fn pending(s: &State, wanted: Asked) -> Option<ftll_protocol::RequestId> {
+    s.hub
+        .artifacts
+        .asked
+        .iter()
+        .find_map(|(id, asked)| (*asked == wanted).then(|| id.clone()))
 }
 
 pub fn share(s: &mut State) {

@@ -628,6 +628,31 @@ impl State {
             Some(Asked::List(p) | Asked::Read(p, ..)) if a.project.as_ref() == Some(p))
     }
 
+    /// Only the visible selection can change the reader. A previous version may still
+    /// have a read in flight, and the archive may have been folded shut.
+    pub(crate) fn artifact_beat(&self, request: &RequestId, success: bool) -> bool {
+        let a = &self.hub.artifacts;
+        let Some(project) = &self.hub.open else {
+            return false;
+        };
+        super::artifacts_open(self, project)
+            && !self.onboarding.open
+            && !self.sidebar.settings
+            && !self.machines.open
+            && !self.hub.automations.open
+            && self.open_captain_page().is_none()
+            && !self.batch_hides_chat()
+            && !self.hub.board.shown
+            && match a.asked.get(request) {
+                Some(Asked::List(p)) => p == project,
+                Some(Asked::Archived(p)) => success && a.show_archived && p == project,
+                Some(Asked::Read(p, slug, version)) => {
+                    p == project && a.pick.as_ref() == Some(slug) && a.version == *version
+                }
+                _ => false,
+            }
+    }
+
     /// Replies to `artifact.*`.
     pub(crate) fn artifacts_update(&mut self, update: &Update) {
         let language = self.keys.remembered.language;

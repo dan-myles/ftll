@@ -1136,31 +1136,49 @@ fn picker_list(s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let artifacts = &s.hub.artifacts;
     let (wide, picker) = (width >= WIDE, !index_shown(s, width));
-    let reader_body: Vec<El> = match (&artifacts.open, &artifacts.error, &artifacts.listing) {
-        (Some(open), _, _) => reader(s, th, open, wide, picker),
-        (None, Some(error), _) => vec![
-            crate::widgets::retry(
-                th,
-                "artifacts-retry",
-                th.tr("Couldn’t load artifacts"),
-                error,
-                State::open_artifacts,
-            )
-            .key("artifact-error")
-            .pt(space::X5),
-        ],
-        (None, None, Some(listing)) if listing.artifacts.is_empty() => vec![
-            crate::hub::overview::empty_tab(
+    // Keep the scroll view and the current document mounted when only comments change.
+    let body = col()
+        .w_full()
+        .max_w(MEASURE + 2.0 * space::X6)
+        .px(space::X6)
+        .pb(space::X6);
+    let body = match (&artifacts.open, &artifacts.error, &artifacts.listing) {
+        (Some(open), _, _) => motion::screen(body)
+            .key(format!(
+                "artifact-document-{}-{}",
+                open.artifact.slug, open.version.version
+            ))
+            .children(reader(s, th, open, wide, picker)),
+        (None, Some(error), _) => {
+            motion::screen(body)
+                .key("artifact-error")
+                .pt(space::X5)
+                .child(crate::widgets::retry(
+                    th,
+                    "artifacts-retry",
+                    th.tr("Couldn’t load artifacts"),
+                    error,
+                    State::open_artifacts,
+                ))
+        }
+        (None, None, Some(listing)) if listing.artifacts.is_empty() => motion::screen(body)
+            .key("artifacts-empty")
+            .pt(space::X5)
+            .child(crate::hub::overview::empty_tab(
                 th,
                 th.tr("No artifacts yet"),
                 th.tr("Ask an agent to publish a plan or report in the chat."),
                 "artifacts-to-chat",
                 State::close_artifacts,
-            )
-            .key("artifacts-empty")
-            .pt(space::X5),
-        ],
-        _ => vec![quiet(th, "artifact-loading", th.tr("Reading…")).pt(space::X5)],
+            )),
+        _ => {
+            // A retry needs an immediate acknowledgement. Fading this short label up
+            // from a blank frame flashes where the error heading just stood.
+            motion::replace(body)
+                .key("artifact-loading")
+                .pt(space::X5)
+                .child(quiet(th, "artifact-reading", th.tr("Reading…")))
+        }
     };
     let mut page = row()
         .key("artifacts")
@@ -1177,17 +1195,10 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                 .w(0.0)
                 .h_full()
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(
-                    col()
-                        .w_full()
-                        .max_w(MEASURE + 2.0 * space::X6)
-                        .px(space::X6)
-                        .pb(space::X6)
-                        .children(reader_body),
-                ),
+                .child(body),
         );
     if let Some(open) = &artifacts.open {
-        page = page.child(rail(s, th, open));
+        page = page.child(motion::screen(rail(s, th, open)));
     }
     page
 }

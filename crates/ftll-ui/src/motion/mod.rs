@@ -145,10 +145,9 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     }
 }
 
-/// A beat in what the app keeps beside the store: a swarm's artifacts listed again while the tab
-/// already shows them (an agent published, a comment came in), and the commander's backups
-/// listed again while Settings shows them (a backup taken: its row rises in, "Backing up" gives
-/// the button back). The first listing lands at once.
+/// A beat in what the app keeps beside the store. The visible Artifacts tab receives its
+/// list or the selected document. In Settings a new backup rises into the existing list
+/// and "Backing up" gives the button back. The first backup listing lands at once.
 ///
 /// New project and Publish (N1): GitHub's answer to the open sheet.
 ///
@@ -161,7 +160,6 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 /// when its loading message gives way to rows, an empty result or an error.
 pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     use ftll_protocol::Reply;
-    use ftll_protocol::hub::artifact::Reply as Artifacts;
     use ftll_protocol::issues::Reply as Issues;
     use ftll_protocol::pulls::Reply as Pulls;
     let p = &s.pulls;
@@ -191,6 +189,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         return true;
     }
     if s.shows_account_listing(request)
+        || s.artifact_beat(request, reply.is_some())
         || s.shows_root_listing(request)
         || s.composer.popover.expects_results(request)
     {
@@ -278,9 +277,6 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
                     .page
                     .as_ref()
                     .is_some_and(|page| page.row.number == view.row.number)
-        }
-        Reply::Artifact(Artifacts::Listing { .. } | Artifacts::Artifact { .. }) => {
-            s.hub.artifacts.listing.is_some()
         }
         // Export, import, backup (P3)
         Reply::Backup(_) => s.settings.backups.status.is_some(),

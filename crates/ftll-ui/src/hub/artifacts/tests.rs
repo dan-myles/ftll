@@ -80,11 +80,15 @@ fn id_of(recorder: &Recorder, which: impl Fn(&wire::Command) -> bool) -> Request
 }
 
 fn reply(rt: &mut Runtime<State>, request: RequestId, reply: wire::Reply) {
-    rt.update(move |s: &mut State, _| {
-        s.apply(Update::Replied {
-            request,
-            reply: Reply::Artifact(reply),
-        })
+    rt.update(move |s, tx| {
+        crate::motion::apply(
+            s,
+            Update::Replied {
+                request,
+                reply: Reply::Artifact(reply),
+            },
+            tx,
+        )
     });
     rt.frame(1.0 / 60.0);
 }
@@ -147,17 +151,26 @@ fn a_failed_artifact_list_retries_before_offering_chat() {
     press(&mut rt, "panel-tab-swarm-artifacts");
     let listing = |c: &wire::Command| matches!(c, wire::Command::List { archived: false, .. });
     let first = id_of(&recorder, listing);
-    rt.update(move |s, _| {
-        s.apply(Update::Failed {
-            request: first,
-            command: None,
-            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Timed out."),
-        })
+    rt.settle_all();
+    rt.frame(0.);
+    rt.update(move |s, tx| {
+        crate::motion::apply(
+            s,
+            Update::Failed {
+                request: first,
+                command: None,
+                error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Timed out."),
+            },
+            tx,
+        )
     });
     rt.frame(0.);
+    rt.frame(1. / 60.);
+    let fade = rt.presented("artifact-error").unwrap().1;
+    assert!(fade > 0. && fade < 1., "artifact error opacity {fade}");
     assert!(rt.find("artifact-loading").is_none() && rt.find("banner").is_none());
     press(&mut rt, "artifacts-retry");
-    assert!(rt.find("artifact-loading").is_some());
+    assert_eq!(rt.presented("artifact-loading").unwrap().1, 1.);
     reply(
         &mut rt,
         id_of(&recorder, listing),
@@ -167,6 +180,9 @@ fn a_failed_artifact_list_retries_before_offering_chat() {
             artifacts: vec![],
         },
     );
+    rt.frame(1. / 60.);
+    let fade = rt.presented("artifacts-empty").unwrap().1;
+    assert!(fade > 0. && fade < 1., "empty artifacts opacity {fade}");
     press(&mut rt, "artifacts-to-chat");
     assert!(!rt.state.hub.artifacts.shown);
 }
@@ -215,7 +231,7 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     };
     reply(
         &mut rt,
-        newest.clone(),
+        newest,
         read("plan", Kind::Markdown, 2, 2, PLAN, vec![comment.clone()]),
     );
     assert!(rt.find("artifact-text").is_some() && rt.find("artifact-comment-1").is_some());
@@ -252,21 +268,30 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         matches!(command, wire::Command::Share {version:2,share:wire::Share::Revoke {generation},..} if generation == "second")
     );
 
-    // An older version; the newest's answer arriving again late is not shown over it.
+    // Refresh while still on the newest version, then switch before the read returns.
+    rt.update(|s, _| s.open_artifacts());
+    let refresh = id_of(&recorder, |c| {
+        matches!(c, wire::Command::Read { version: None, .. })
+    });
+    rt.update(|s, _| s.open_settings(false));
+    assert!(!rt.state.artifact_beat(&refresh, true));
+    rt.update(|s, _| s.close_settings());
+    assert!(rt.state.artifact_beat(&refresh, true));
     press(&mut rt, "artifact-older");
+    assert!(!rt.state.artifact_beat(&refresh, true));
     let older = id_of(&recorder, |c| {
         matches!(c, wire::Command::Read { version: Some(1), .. })
     });
     reply(
         &mut rt,
-        newest,
+        refresh,
         read("plan", Kind::Markdown, 2, 2, PLAN, Vec::new()),
     );
     assert!(rt.state.hub.artifacts.open.is_none(), "a stale answer is dropped");
     reply(
         &mut rt,
         older,
-        read("plan", Kind::Markdown, 2, 1, PLAN, vec![comment]),
+        read("plan", Kind::Markdown, 2, 1, PLAN, vec![comment.clone()]),
     );
     assert_eq!(
         rt.state.hub.artifacts.open.as_ref().map(|o| o.version.version),
@@ -311,6 +336,28 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         },
     );
     assert!(rt.state.hub.artifacts.quote.is_none() && rt.state.hub.artifacts.draft.text.is_empty());
+
+    // The comment refresh adds a card without replaying the document entrance.
+    rt.settle_all();
+    rt.frame(0.);
+    let page = rt.presented("artifact-text").unwrap();
+    let refresh = id_of(&recorder, |c| {
+        matches!(c, wire::Command::Read { version: Some(1), .. })
+    });
+    let added = Comment {
+        id: 2,
+        text: "Say why.".into(),
+        ..comment.clone()
+    };
+    reply(
+        &mut rt,
+        refresh,
+        read("plan", Kind::Markdown, 2, 1, PLAN, vec![comment, added]),
+    );
+    rt.frame(1. / 60.);
+    assert_eq!(rt.presented("artifact-text").unwrap(), page);
+    let fade = rt.presented("artifact-comment-2").unwrap().1;
+    assert!(fade > 0. && fade < 1., "new comment opacity {fade}");
 
     // A reply, then resolve.
     press(&mut rt, "artifact-reply-open-1");
