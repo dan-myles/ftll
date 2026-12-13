@@ -1,0 +1,259 @@
+//! Promote a scratch project, pull from a local upstream and review a change in the desktop.
+
+use std::path::Path;
+
+use ftll_protocol::git::WorkspaceChoice;
+use ftll_protocol::{Command, ErrorCode, Project, ProjectId, Reply, Thread, config, repo, settings};
+use ftll_testkit::Client;
+
+use super::git::git;
+use super::{Up, WAIT, home_online, local_auth};
+use crate::e2e_board::{add_gateway, gateway};
+use crate::e2e_composer::snapshot;
+
+async fn project(app: &mut Client, id: &ProjectId) -> Project {
+    let Reply::Projects { projects } = app.command(Command::ProjectList).await.unwrap() else {
+        panic!("project list")
+    };
+    projects.into_iter().find(|p| &p.id == id).unwrap()
+}
+
+async fn promote(app: &mut Client, data: &Path, model: String) -> Thread {
+    let Reply::Thread { thread } = app
+        .command(Command::ScratchCreate { model: Some(model) })
+        .await
+        .unwrap()
+    else {
+        panic!("scratch thread")
+    };
+    let id = &thread.project;
+    let scratch = project(app, id).await;
+    assert!(scratch.sidebar.scratch);
+    let path = Path::new(&scratch.path);
+    assert!(path.is_dir() && path.starts_with(data.join("satellite/scratch")));
+    std::fs::write(path.join("notes.txt"), "working notes").unwrap();
+    app.command(Command::ProjectPromote { project: id.clone() })
+        .await
+        .unwrap();
+    app.command(Command::ProjectPin {
+        project: id.clone(),
+        pinned: true,
+    })
+    .await
+    .unwrap();
+    for archived in [true, false] {
+        app.command(Command::ProjectArchive {
+            project: id.clone(),
+            archived,
+        })
+        .await
+        .unwrap();
+        let current = project(app, id).await;
+        assert_eq!(current.path, scratch.path);
+        assert!(current.sidebar.pinned && !current.sidebar.scratch);
+        assert_eq!(current.sidebar.archived, archived);
+    }
+    assert_eq!(
+        std::fs::read_to_string(path.join("notes.txt")).unwrap(),
+        "working notes"
+    );
+    assert_eq!(snapshot(app, &thread.id).await.thread.project, *id);
+    println!("The scratch thread and file stayed with the pinned project through archive and restore.");
+    thread
+}
+
+async fn fast_forward(app: &mut Client, root: &Path, thread: &Thread) {
+    let project = project(app, &thread.project).await;
+    let work = Path::new(&project.path);
+    assert!(!work.join(".git").exists());
+    assert_eq!(
+        app.command(Command::Repo(repo::Command::GitInit {
+            project: project.id.clone()
+        }))
+        .await,
+        Ok(Reply::Accepted)
+    );
+    assert!(work.join(".git").is_dir());
+    git(work, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let identity = |dir: &Path| {
+        git(dir, &["config", "user.name", "Test"]);
+        git(dir, &["config", "user.email", "test@example.com"]);
+    };
+    identity(work);
+    git(work, &["add", "notes.txt"]);
+    git(work, &["commit", "-qm", "Initial notes"]);
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(
+        work,
+        &[
+            "remote",
+            "add",
+            "origin",
+            root.join("origin.git").to_str().unwrap(),
+        ],
+    );
+    git(work, &["push", "-qu", "origin", "main"]);
+    git(work, &["remote", "set-head", "origin", "main"]);
+    git(root, &["clone", "-q", "origin.git", "peer"]);
+    let peer = root.join("peer");
+    identity(&peer);
+    let push = |message: &str| {
+        std::fs::write(peer.join("notes.txt"), message).unwrap();
+        git(&peer, &["commit", "-qam", message]);
+        git(&peer, &["push", "-q"]);
+        git(&peer, &["rev-parse", "HEAD"])
+    };
+    let pull = || {
+        Command::Repo(repo::Command::GitPull {
+            thread: thread.id.clone(),
+        })
+    };
+    let first = push("First edit");
+    for changed in [true, false] {
+        let Reply::Repo(repo::Reply::Pulled { pulled }) = app.command(pull()).await.unwrap() else {
+            panic!("pull")
+        };
+        assert_eq!(pulled.changed(), changed);
+        assert_eq!(pulled.after, first);
+    }
+    app.command(Command::Settings(settings::Command::Set {
+        key: "git.auto_pull".into(),
+        level: settings::Level::Project {
+            project: project.id.clone(),
+        },
+        value: Some(true.into()),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Reply::Config(config::Reply::Status { machines, .. }) = app
+                .command(Command::Config(config::Command::Status))
+                .await
+                .unwrap()
+                && machines.iter().any(|m| m.machine.as_str() == "home" && m.in_sync)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("auto-pull setting applied");
+    let second = push("Second edit");
+    assert_eq!(git(work, &["rev-parse", "HEAD"]), first);
+    let Reply::Thread { thread: other } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: None,
+            model: None,
+            workspace: WorkspaceChoice::NewWorktree { base: None },
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("worktree")
+    };
+    let checkout = other.workspace.unwrap();
+    assert!(checkout.worktree);
+    assert_eq!(git(Path::new(&checkout.path), &["rev-parse", "HEAD"]), second);
+    assert_eq!(git(work, &["rev-parse", "HEAD"]), second);
+    push("Remote change");
+    git(work, &["commit", "--allow-empty", "-qm", "Local change"]);
+    let before = git(work, &["rev-parse", "HEAD"]);
+    assert_eq!(app.command(pull()).await.unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(git(work, &["rev-parse", "HEAD"]), before);
+    println!(
+        "Git initialized the project, pulled once, updated main before branching and refused divergence."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn review_changes_in_a_promoted_scratch_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let commander = source.join("commander");
+    let up = Up::start_with(&source, |cmd| {
+        cmd.env("FTLL_KEYCHAIN", "file")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .unwrap();
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&commander))).await;
+    home_online(&mut app).await;
+    let model = add_gateway(up.addr, &commander, &mut app, &gateway().expect("gateway")).await;
+    let thread = promote(&mut app, &source, model).await;
+    fast_forward(&mut app, &root, &thread).await;
+    review(&up, &source, &mut app, &thread).await;
+    up.stop();
+}
+
+async fn review(up: &Up, data: &Path, app: &mut Client, thread: &Thread) {
+    use crate::e2e_composer::run_desktop;
+    use ftll_protocol::{Event, RunOutcome, StreamItem, TurnItemBody};
+    use serde_json::json;
+
+    let project = project(app, &thread.project).await;
+    let notes = Path::new(&project.path).join("notes.txt");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "Second edit");
+    std::fs::write(notes, "Review this heading\nSecond edit").unwrap();
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":0.3,"key":"panel-toggle","wait_s":60},
+        {"t":0.4,"key":"diff-kind-Uncommitted","wait_s":60},
+        {"t":0.5,"type":"move","key":"plus","wait_s":60},
+        {"t":0.6,"key":"plus","wait_s":60},
+        {"t":0.7,"focus_key":"review-draft","wait_s":60},
+        {"t":0.8,"type":"type","text":"Name the release","every":0.003},
+        {"t":1.0,"key":"review-add","wait_s":60},
+        {"t":1.1,"type":"move","key":"review-chip","wait_s":60},
+        {"t":1.2,"type":"mark","name":"before"},
+        {"t":1.4,"key":"panel-close","wait_s":60},
+        {"t":1.8,"key":"composer-input","wait_s":60},
+        {"t":1.9,"type":"type","text":"Reply only OK. Do not use tools.","every":0.003},
+        {"t":2.2,"key":"send","wait_s":60},
+        {"t":2.6,"type":"mark","name":"after"}
+    ]);
+    let (before, after) = run_desktop(data, up.addr, script).await;
+    for key in ["review-comment-1", "review-chip"] {
+        assert!(before.iter().any(|e| e["key"] == key), "missing {key}");
+        assert!(
+            !after.iter().any(|e| e["key"] == key && e["exiting"] != true),
+            "still showing {key}"
+        );
+    }
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(180), async {
+        loop {
+            if let StreamItem::Event(record) = app.next_item().await
+                && let Event::RunFinished {
+                    thread: id, outcome, ..
+                } = record.event
+                && id == thread.id
+            {
+                break outcome;
+            }
+        }
+    })
+    .await
+    .expect("review turn");
+    assert_eq!(outcome, RunOutcome::Completed);
+    let log = snapshot(app, &thread.id).await;
+    let users: Vec<_> = log
+        .items
+        .iter()
+        .filter_map(|item| match &item.body {
+            TurnItemBody::UserMessage { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users.len(), 1);
+    let text = users[0];
+    assert!(text.starts_with("Reply only OK. Do not use tools.\n\nReview comments on the diff:"));
+    assert_eq!(text.matches("notes.txt (line 1): Name the release").count(), 1);
+    assert!(text.contains("Review this heading"));
+    println!("The desktop sent the inline comment and line excerpt once in the original scratch thread.");
+}

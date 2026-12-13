@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 37 | 44 | 0 | 81 |
+| IMP | 41 | 40 | 0 | 81 |
 | NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 182 | 74 | 0 | 256 |
+| Total | 186 | 70 | 0 | 256 |
 
 ## How to read the table
 
@@ -41,8 +41,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [New project (git init + README)](PARITY.md#L17) | NICE | b | `create::tests` and satellite create exercise init, README and the first thread separately. |
 | [Clone repo (URL or host picker), background clone](PARITY.md#L18) | IMP | a | `e2e_repo` clones octocat/Hello-World through the project tool and opens a thread. |
 | [Publish repo (create remote + push)](PARITY.md#L19) | NICE | b | satellite create uses a stand-in gh and bare remote. The publish sheet has Runtime coverage. |
-| [Pin / archive projects](PARITY.md#L20) | IMP | b | satellite sidebar checks pin and archive in the scripted daemon. |
-| [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | b | satellite sidebar creates a scratch folder and promotes it. |
+| [Pin / archive projects](PARITY.md#L20) | IMP | a | `e2e/projects.sh` pins, archives and restores a project and checks the pin survives. |
+| [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | a | `e2e/projects.sh` promotes a live scratch thread, checks its file and project ID and completes a gateway turn in the same thread. |
 | [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | a | Live `scripts/e2e/settings.sh` saved a project branch prefix in the desktop, read it through two agents and reset it to the default after relaunch. Machine inheritance remains component-tested. |
 | [`t3.json` repo config + project actions/scripts (setup on worktree create, dev, `runOnSettle`, `previewUrl`)](PARITY.md#L23) | IMP | a | `e2e_repo` runs a trusted ftll.json script, fetches its page and stops it. Setup and settle triggers have component tests. |
 | [Multi-repo projects / custom worktree layout](PARITY.md#L24) | NICE | a | `up::git::gateway_grouped_turn_restores_both_repositories` saved a nested layout on a disposable `ftll up`. One gateway turn edited `apps/shop/README.md` and `services/stock/README.md`. One rollback restored both files and the original checkouts stayed clean. Transfer and recovery have component tests. |
@@ -148,9 +148,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [List/create/switch branches](PARITY.md#L102) | CORE | a | `e2e/git-branches.sh` creates and lists a branch through `ftll up`, checks that a dirty switch preserves the edit, then switches to main after committing. |
 | [Per-thread worktrees (create/remove, branch naming prefix or LLM)](PARITY.md#L103) | CORE | a | `e2e_git` verifies the worktree path, isolation of the edit and its turn diff. |
 | [Git actions: commit / push / create PR / commit+push / commit+push+PR with AI-written messages](PARITY.md#L104) | CORE | a | `e2e/git-branches.sh` asks the gateway for both drafts and verifies the combined action’s commit on a local bare remote and the title sent to a stand-in `gh`. |
-| [Pull (incl. auto fast-forward default branch), git init](PARITY.md#L105) | IMP | b | satellite repo checks fast-forward and refusal to merge. |
+| [Pull (incl. auto fast-forward default branch), git init](PARITY.md#L105) | IMP | a | `e2e/projects.sh` initializes Git, pulls from a local upstream, checks an unchanged second pull and auto-update before branching, then refuses divergence. |
 | [Diff pane: turn diff, uncommitted, branch vs base, commits (last 100); unified/split; find](PARITY.md#L106) | CORE | a | `e2e_git` reads the changed file in a turn diff. Other sources and pane controls have Runtime tests. |
-| [Inline review comments on diff/file lines → composer](PARITY.md#L107) | IMP | b | `scripts::tests` queues review comments in the composer and sends them once. |
+| [Inline review comments on diff/file lines → composer](PARITY.md#L107) | IMP | a | `e2e/projects.sh` adds a comment to a changed line in the desktop, checks the composer chip clears on send and finds one copy with its excerpt in the thread. |
 | [Checkpoints per turn + restore](PARITY.md#L108) | IMP | a | `e2e_repo` previews a restore, removes the turn’s file and undoes the restore. |
 | [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | a | `e2e/git-branches.sh` opens the local forge’s PR as a second thread and compares the worktree HEAD with the pushed commit. |
 | [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | a | `e2e/git-branches.sh` changes a stand-in check from passing to failing and observes the PR update and automatic follow-up on the watched thread. |

@@ -355,6 +355,8 @@ mod git;
 #[cfg(unix)]
 mod links;
 #[cfg(unix)]
+mod projects;
+#[cfg(unix)]
 mod swarm;
 #[cfg(unix)]
 mod swarm_ui;

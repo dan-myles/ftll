@@ -10,7 +10,7 @@ use ftll_protocol::{Command, ErrorCode, Event, Reply, StreamItem, TurnItemBody};
 
 use super::{WAIT, gateway_thread_with};
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Process::new("git")
         .current_dir(dir)
         .env("GIT_ALLOW_PROTOCOL", "file")
