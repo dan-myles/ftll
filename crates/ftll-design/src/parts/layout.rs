@@ -397,6 +397,18 @@ pub fn sidebar(th: &Theme, place: BrandPlace, list: El, foot: El) -> El {
 /// [`sidebar`] with `head` held still between the brand and the scrolling `list`: a search
 /// field that stays in reach however far the list scrolls.
 pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, foot: El) -> El {
+    sidebar_with_observer(th, place, head, list, foot, std::convert::identity)
+}
+
+/// The sidebar's scrolling viewport with a caller-owned layout observer.
+pub fn sidebar_with_observer(
+    th: &Theme,
+    place: BrandPlace,
+    head: Option<El>,
+    list: El,
+    foot: El,
+    observe: impl FnOnce(El) -> El,
+) -> El {
     let title = row()
         .key("sidebar-title")
         .window_drag()
@@ -440,7 +452,7 @@ pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, f
                 .pb(space::X2)
                 .child(h)
         }))
-        .child(
+        .child(observe(
             col()
                 .key("sidebar-list")
                 .w_full()
@@ -452,7 +464,7 @@ pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, f
                 // Rows fade as they pass under the foot rather than cut mid-line.
                 .clip_fade(0.0, 0.0, 0.0, space::X6)
                 .child(list),
-        )
+        ))
         .child(
             col()
                 .key("sidebar-foot")

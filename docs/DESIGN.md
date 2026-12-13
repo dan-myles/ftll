@@ -535,7 +535,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 | Screen | What moves now | How |
 | --- | --- | --- |
-| Sidebar rows | A new title clears the old one and rises 4 pt. On a detailed row, only the changed status fades in. The clock and project stay put. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
+| Sidebar rows | At the top of Threads and Inbox, new rows open as old rows close on the same spring. Farther down, the visible row stays anchored. A new title clears the old one and rises 4 pt. On a detailed row, only the changed status fades in. The clock and project stay put. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
 | Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
@@ -587,23 +587,14 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 Left as they are, each with its reason (follow-ups):
 
-- **Virtual lists land inserted rows at once** (Rune): a row the commander adds to the sidebar or
-  the Inbox rises in, but the rows below it move down in one frame, where a plain growth stack
-  grows the row open. Removals already close the gap on a spring. Asks Rune to grow inserted
-  virtual rows open.
 - **The fold** ("Worked for…") lands at once when a run finishes, as on main: Rune's growth stack
   holds the folded rows' room while they fade as the fold's head grows open, so the answer dips
   40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
-  transcript).
+  transcript). In a Rune probe, a 20 pt heading replacing three 40 pt rows moved the answer
+  13.5 pt the wrong way before it settled.
 - **A sheet leaving** uses `FLOAT_OUT`. The scrim leaves a little sooner on `EXIT`.
   Keep the sheet's tint and blur steady through the wipe. A confirmation over an open
   sheet uses a solid fill so the two never compete for the blur.
-
-Checked against Rune `dev` 247b3eb (2026-12-11, 1,081 commits past our rev) with a probe crate
-outside the workspace, both revs alike: an inserted virtual row moves the rows under it 48 pt in
-one frame; a fold (a 20 pt head arriving above the answer as three 40 pt rows leave) sends the
-answer 13.5 pt the wrong way first; a child pinned to a shrinking growth row's foot glides (7.5 pt
-largest step). A Rune bump fixes neither of the first two; they need a change in Rune.
 - **Display math** uses an estimate until rune-kit returns the bitmap. In the diagrams scene
   the next paragraph shifts 1 pt, down from 21 pt. Long source that wraps across several
   lines and unusually tall formulas can still move the paragraph. The estimate is a minimum

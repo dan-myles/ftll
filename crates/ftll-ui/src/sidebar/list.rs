@@ -118,6 +118,8 @@ pub struct Cache {
     /// Bound the work of finding and remapping positions between reads,
     /// then let the next reader build once for the rest of the burst.
     pending_moves: Cell<usize>,
+    /// Whether the sidebar viewport most recently reported its top edge.
+    pub(crate) at_top: Rc<Cell<bool>>,
 }
 
 impl Cache {
@@ -1022,8 +1024,11 @@ fn index_of(s: &State) -> Option<Rc<Index>> {
 /// Row `i`: its content in a plain column, since the list keys the row itself (`row-…`) and the
 /// content keeps its own key.
 fn row(s: &State, th: &Theme, i: usize) -> El {
-    // Motion (A1): a row the commander adds rises in; one it takes away fades as the rest close up.
-    let row = theme::motion::enter(col().w_full()).child(content(s, th, i));
+    // Start closing as soon as a replacement opens. Holding the old
+    // height through its fade would push the rows below down and back.
+    let row = theme::motion::enter(col().w_full())
+        .fold_glide(theme::motion::SNAP)
+        .child(content(s, th, i));
     // A thread changing position flies over the rows it passes.
     let crossed = index_of(s).is_some_and(|index| match index.items.get(i) {
         Some(Item::Thread { at, .. }) => s

@@ -720,7 +720,15 @@ fn build(s: &State, th: &Theme) -> El {
         View::Threads if s.sidebar.pane == Pane::Threads => quiet_entries(s, th),
         _ => el(),
     };
-    parts::sidebar_with(th, BrandPlace::Outside, head, body, foot.pb(space::X2))
+    let at_top = s.sidebar.list.at_top.clone();
+    parts::sidebar_with_observer(
+        th,
+        BrandPlace::Outside,
+        head,
+        body,
+        foot.pb(space::X2),
+        move |viewport| viewport.on_scroll_offset(move |pos| at_top.set(pos.offset[1] == 0.0)),
+    )
 }
 
 /// The sidebar's one-line text field: a `well` with a hairline, 30 pt.

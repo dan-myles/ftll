@@ -123,6 +123,23 @@ pub(crate) fn device(s: &mut State, event: ftll_client::DeviceEvent, tx: &mut Tx
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let beat = beat(&s.store, &update) || ui_beat(s, &update);
+    // At the top, hold the list while Rune grows a new row into place.
+    // Farther down, let the virtual list anchor the reader's row instead.
+    if beat
+        && !s.sidebar.closed
+        && s.sidebar.list.at_top.get()
+        && !s.motion.reduced()
+        && let Update::Stream { topic, .. } = &update
+    {
+        use crate::sidebar::{Pane, View};
+        match (s.sidebar.view, topic) {
+            (View::Inbox, Topic::Queue | Topic::Shell) => tx.keep_on_screen("inbox"),
+            (View::Threads, Topic::Hub | Topic::Shell) if s.sidebar.pane == Pane::Threads => {
+                tx.keep_on_screen("projects")
+            }
+            _ => {}
+        }
+    }
     // Send and move, model comparisons and imports can all leave the draft
     // in place if the user kept typing. Let the reply handler decide first.
     let draft = matches!(update, Update::Replied { .. })

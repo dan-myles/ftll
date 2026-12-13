@@ -391,19 +391,6 @@ const SNAPS: &[&str] = &[
 /// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
 const ALLOWED: &[(&str, &str, &str, &str)] = &[
     (
-        "",
-        "jump",
-        "/row-",
-        "Rune lays a virtual list's inserted row out at once, so the rows under it move in one \
-         frame (growth stacks grow theirs open); a Rune follow-up",
-    ),
-    (
-        "",
-        "offset-jump",
-        "/row-",
-        "the same virtual-list insertion, carrying a header's rows",
-    ),
-    (
         "motion-thread",
         "",
         "line-i5",
@@ -418,19 +405,7 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-fn allowed(scene: &str, f: &motion_gate::Finding, findings: &[motion_gate::Finding]) -> Option<&'static str> {
-    // Rune attributes the pixels of the moving sidebar to the scrim above
-    // it. Only accept the frame of an actual virtual insertion, never the
-    // form, its backing, or the rest of the dismissal.
-    if scene == "motion-named-swarm"
-        && f.kind == "flash"
-        && f.element.ends_with("/named-swarm-sheet-scrim (pixels)")
-        && findings
-            .iter()
-            .any(|row| row.kind == "jump" && row.frame == f.frame && row.element.starts_with("projects/row-"))
-    {
-        return Some("sidebar rows under the scrim shift as the new swarm arrives");
-    }
+fn allowed(scene: &str, f: &motion_gate::Finding) -> Option<&'static str> {
     ALLOWED
         .iter()
         .find(|(s, kind, element, _)| {
@@ -601,7 +576,7 @@ fn the_beats_spring_without_snapping() {
                     .iter()
                     .any(|key| f.element.contains(key) || f.detail.contains(key));
             let snap = SNAPS.contains(&f.kind) || overlap;
-            match (snap, allowed(name, f, &findings)) {
+            match (snap, allowed(name, f)) {
                 (true, None) => wrong.push(format!("{name}: {f}")),
                 (true, Some(why)) => println!("allowed {name}: {} {} ({why})", f.kind, f.element),
                 (false, _) => println!("noted {name}: {f}"),
@@ -662,6 +637,54 @@ fn motion_holds_the_frame_budget() {
         }
     }
     assert!(over.is_empty(), "over {BUDGET_MS} ms: {}", over.join(", "));
+}
+
+#[test]
+fn an_inbox_arrival_above_the_view_keeps_the_reader_in_place() {
+    let mut rt = open(
+        |s| {
+            crate::queue::scenes::inbox(s);
+            let queue = s.store.queue.as_mut().unwrap();
+            queue.entries.extend((0..80).map(|i| {
+                let mut entry = crate::queue::scenes::dream_question();
+                entry.key = format!("reader-{i}");
+                entry
+            }));
+            queue.total = queue.entries.len() as u32;
+        },
+        false,
+    );
+    let dt = 1.0 / 60.0;
+    rt.frame(0.0);
+    rt.wheel(160.0, 400.0, -1200.0);
+    rt.frame(dt);
+    rt.settle_all();
+    rt.frame(dt);
+    let reader = rt
+        .elements()
+        .into_iter()
+        .find_map(|e| {
+            e.key
+                .filter(|k| k.starts_with("row-queue-reader-") && (300.0..400.0).contains(&e.rect[1]))
+        })
+        .expect("scrolled into the long queue");
+    let y = rt.presented(&reader).unwrap().0[1];
+    let mut queue = rt.state.store.queue.clone().unwrap();
+    queue.entries.insert(0, crate::queue::scenes::dream_question());
+    queue.total += 1;
+    let update = Update::Stream {
+        topic: Topic::Queue,
+        item: StreamItem::Queue(Box::new(queue)),
+    };
+    rt.update(|s, tx| super::apply(s, update, tx));
+    for frame in 0..60 {
+        rt.frame(dt);
+        let now = rt.presented(&reader).unwrap().0[1];
+        assert!(
+            (now - y).abs() < 0.5,
+            "{reader} moved from {y} to {now} in frame {frame}"
+        );
+    }
 }
 
 /// The sidebar's two paths (Q2): a status change that leaves its thread in place keeps the list's
