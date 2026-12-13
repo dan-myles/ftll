@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 42 | 16 | 0 | 58 |
+| NICE | 45 | 13 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 238 | 18 | 0 | 256 |
+| Total | 241 | 15 | 0 | 256 |
 
 ## How to read the table
 
@@ -328,8 +328,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [PM thread view filter (All activity / For me), folded inbox cards](PARITY.md#L247) | IMP | a | `e2e/hubs.sh` asks the PM to acknowledge a background message without tools. For me folds the wake and All activity reveals its reply. |
 | [Hubs section in the sidebar, user-ordered, with status and unread counts](PARITY.md#L248) | IMP | a | `e2e/hubs.sh` drags two swarms and checks the displayed order and saved ranks. Status and unread counts have Runtime coverage. |
 | [Resizable hub split panes; PM chat beside the hub](PARITY.md#L249) | IMP | a | `e2e/hubs.sh` drags the overview edge and measures the change in PM chat width. |
-| [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | b | `hub::tests` edits the project name and icon without moving the folder. |
-| [Several projects on one repository](PARITY.md#L251) | NICE | b | satellite git registers two worktrees of one repository with independent metadata. |
+| [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | a | Live `scripts/e2e/hubs.sh` changed a project name and icon from its swarm title. The sidebar reflected the new name and the commander returned the Web icon and original folder. |
+| [Several projects on one repository](PARITY.md#L251) | NICE | a | Live `scripts/e2e/hubs.sh` added a linked Git worktree through the desktop folder picker. Both project rows kept distinct names, icons, IDs and paths after edits. |
 | [Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent](PARITY.md#L252) | IMP | a | `e2e_bootstrap` verifies the goal, wake and task result. Replay has component coverage. |
 | [Self-project bootstrap from a thread](PARITY.md#L253) | NICE | a | `e2e_bootstrap` starts setup through an agent thread. The draft shortcut has Runtime coverage. |
 | [Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs`](PARITY.md#L254) | IMP | a | `e2e/hubs.sh` lists two swarms, sends the same message twice and sees one delivery. Opt-out and hop limits have component coverage. |
@@ -369,7 +369,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Channels and posts (note, status, decision, handoff, question, review), mentions](PARITY.md#L273) | IMP | a | `e2e_board` sends a post and checks the mentioned worker receives a notice. Other channel controls need coverage. |
 | [Peer notices between workers with hop and rate limits](PARITY.md#L274) | NICE | a | `e2e_board` checks the first hop between gateway workers. Rate limits have component tests. |
 | [Board tab: Tasks and Posts views, faceted label filter, sort, pagination](PARITY.md#L275) | CORE | a | `e2e/swarm-ui.sh` opens the desktop Board, filters 52 tasks by label, checks newest first across two pages, then opens Posts. |
-| [Board grooming: stale, duplicate-label and reprioritize suggestions](PARITY.md#L276) | NICE | b | grooming tests check duplicate-label heuristics. No live check of stale or urgent suggestions. |
+| [Board grooming: stale, duplicate-label and reprioritize suggestions](PARITY.md#L276) | NICE | a | In `scripts/e2e/hubs.sh`, a gateway project lead called groom_board after two task timestamps were backdated in the stopped fixture. The tool flagged a 16-day stale task, suggested lowering an 8-day urgent task to normal, merged duplicate label spellings in its suggestions and left a fresh urgent task out. |
 
 ### Outbox
 

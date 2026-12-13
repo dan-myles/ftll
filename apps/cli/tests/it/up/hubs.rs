@@ -389,3 +389,185 @@ async fn delegate_exchange_and_read_the_swarm_page() {
     desktop(&data, &up, &mut watch, &base, &other.id, &pm).await;
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn rename_one_of_two_worktrees_from_its_swarm_title() {
+    use ftll_protocol::sidebar::ProjectIcon;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let repo = root.join("alpha");
+    let beta = root.join("beta");
+    git(&root, &["init", "-q", "-b", "main", "alpha"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Initial",
+        ],
+    );
+    git(&repo, &["worktree", "add", "-qb", "docs", beta.to_str().unwrap()]);
+    let (up, mut app, base) = gateway_thread(&data, &repo).await;
+    let first = format!("project-header-{}", base.project);
+    let add = json!([
+        {"t":0.1,"type":"move","key":first,"wait_s":60},
+        {"t":0.2,"type":"mark","name":"before"},
+        {"t":0.3,"key":"add-project","wait_s":60},
+        {"t":0.5,"type":"file-dialog","path":beta},
+        {"t":0.8,"type":"mark","name":"after"}
+    ]);
+    let (before, _) = run_desktop(&data, up.addr, add).await;
+    assert!(find(&before, &first).is_some());
+    let Reply::Projects { projects } = app.command(Command::ProjectList).await.unwrap() else {
+        panic!("projects after Add project")
+    };
+    let other = projects
+        .iter()
+        .find(|p| Path::new(&p.path) == beta)
+        .expect("linked worktree from desktop picker");
+    assert_ne!(other.id, base.project);
+    super::swarm_ui::start_lead(&mut app, &base).await;
+    let second = format!("project-header-{}", other.id);
+    let script = json!([
+        {"t":0.1,"type":"move","key":second,"wait_s":60},
+        {"t":0.2,"type":"move","key":first,"wait_s":60},
+        {"t":0.3,"type":"mark","name":"before"},
+        {"t":0.4,"key":format!("orchestrator-{}",base.project),"wait_s":60},
+        {"t":0.6,"key":"hub-edit-identity","wait_s":60},
+        {"t":0.7,"focus_key":"identity-name","wait_s":60},
+        {"t":0.8,"type":"key","cmd":true,"name":"a"},
+        {"t":0.9,"type":"type","text":"Handbook","every":0.003},
+        {"t":1.1,"key":"identity-web","wait_s":60},
+        {"t":1.3,"key":"identity-save","wait_s":60},
+        {"t":1.6,"type":"move","key":"hub-edit-identity","wait_s":60},
+        {"t":1.8,"key":format!("project-menu-{}",other.id),"wait_s":60},
+        {"t":2.0,"key":"menu-project-identity","wait_s":60},
+        {"t":2.2,"focus_key":"identity-name","wait_s":60},
+        {"t":2.3,"type":"key","cmd":true,"name":"a"},
+        {"t":2.4,"type":"type","text":"Release","every":0.003},
+        {"t":2.6,"key":"identity-document","wait_s":60},
+        {"t":2.8,"key":"identity-save","wait_s":60},
+        {"t":3.0,"type":"move","key":second,"wait_s":60},
+        {"t":3.3,"type":"mark","name":"after"}
+    ]);
+    let (before, after) = run_desktop(&data, up.addr, script).await;
+    for (key, old, new) in [(&first, "alpha", "Handbook"), (&second, "beta", "Release")] {
+        assert!(
+            find(&before, key).unwrap()["label"]
+                .as_str()
+                .unwrap()
+                .starts_with(old)
+        );
+        assert!(
+            find(&after, key).unwrap()["label"]
+                .as_str()
+                .unwrap()
+                .starts_with(new)
+        );
+    }
+    let Reply::Projects { projects } = app.command(Command::ProjectList).await.unwrap() else {
+        panic!("projects")
+    };
+    for (id, folder, name, icon) in [
+        (&base.project, &repo, "Handbook", ProjectIcon::Web),
+        (&other.id, &beta, "Release", ProjectIcon::Docs),
+    ] {
+        let p = projects.iter().find(|p| &p.id == id).unwrap();
+        assert_eq!(p.name, name);
+        assert_eq!(p.sidebar.icon, Some(icon));
+        assert_eq!(Path::new(&p.path), folder);
+    }
+    println!(
+        "The desktop kept both linked worktrees. The swarm title and project menu saved separate names and icons without moving either folder."
+    );
+    up.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs OpenCode and the e2e gateway"]
+async fn the_project_lead_grooms_old_and_urgent_tasks() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, base) = gateway_thread(data.path(), folder.path()).await;
+    let lead = super::swarm_ui::start_lead(&mut app, &base).await;
+    for (title, label, priority) in [
+        ("Archive notes", "api-docs", 2),
+        ("Review release", "api_docs", 0),
+        ("New arrival", "api-docs", 0),
+    ] {
+        app.command(Command::Board(board::Command::TaskCreate {
+            project: base.project.clone(),
+            title: title.into(),
+            body: String::new(),
+            priority: Some(priority),
+            labels: vec![label.into()],
+            depends_on: vec![],
+            artifacts: vec![],
+        }))
+        .await
+        .unwrap();
+    }
+    drop(app);
+    up.stop();
+    // Age only the two fixtures. The fresh urgent task must stay off the list.
+    {
+        let db = ftll_store::Store::open(&data.path().join("commander/commander.sqlite"), &[]).unwrap();
+        for (seq, days) in [(1, 16), (2, 8)] {
+            let updated = ftll_store::now() - days * 86_400_000_i64;
+            assert_eq!(
+                db.conn()
+                    .execute(
+                        "UPDATE board_tasks SET updated=?1 WHERE project=?2 AND seq=?3",
+                        (updated, base.project.as_str(), seq)
+                    )
+                    .unwrap(),
+                1
+            );
+        }
+    }
+    let up = Up::start_with(data.path(), |cmd| {
+        cmd.env("FTLL_KEYCHAIN", "file");
+    })
+    .unwrap();
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
+    super::home_online(&mut app).await;
+    snapshot(&mut app, &lead).await;
+    let prompt = r#"Call only ftll_project_hub once with exactly {"action":"groom_board"}. Do not apply any changes. Reply only with done."#;
+    gateway_tool_turn(&mut app, &lead, prompt, &["ftll_project_hub"]).await;
+    let log = snapshot(&mut app, &lead).await;
+    let result = log
+        .items
+        .iter()
+        .find_map(|item| match &item.body {
+            TurnItemBody::Tool {
+                name,
+                input,
+                output: Some(out),
+                ..
+            } if name.ends_with("project_hub") && input["action"] == "groom_board" => Some(out),
+            _ => None,
+        })
+        .expect("recorded groom_board result");
+    let reply: Value = serde_json::from_str(result).unwrap_or_else(|e| panic!("groom_board {e}: {result}"));
+    let suggestions = reply["suggestions"].as_array().unwrap();
+    assert_eq!(suggestions.len(), 3, "{suggestions:?}");
+    for expected in [
+        json!({"kind":"stale","task":1,"title":"Archive notes","days":16}),
+        json!({"kind":"reprioritize","task":2,"title":"Review release","priority":0,"suggested":2,"days":8}),
+        json!({"kind":"merge_label","from":"api_docs","into":"api-docs","tasks":1,"how":"exact"}),
+    ] {
+        assert!(suggestions.contains(&expected), "{suggestions:?}");
+    }
+    println!(
+        "The gateway lead saw stale, reprioritize and merge_label suggestions. The new urgent task was left alone."
+    );
+    up.stop();
+}
