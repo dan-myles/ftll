@@ -4,8 +4,8 @@
 //! - `Pane` and `Bar` are the window's own plane: `base`, separated by one hairline side. No
 //!   radius, no shadow, no blur.
 //! - `Card` is opaque `raised` with a hairline: decisions, tables, the composer, the approval.
-//! - `Float` is the only glass: the palette, menus, pickers, dialogs and toasts, which float over
-//!   moving content. It blurs at σ 12, one at a time.
+//! - One transient `Float` at a time softens the page at σ 12.
+//! - While reading older messages, two small controls can sample the scroll output at σ 5.
 
 use rune::{El, ElementInfo, SystemMaterial, Transition};
 
@@ -136,6 +136,55 @@ pub fn bar(th: &Theme, e: El) -> El {
     e.trace_name(Surface::Bar.name())
         .fill(th.base)
         .border_sides(BOTTOM, th.line)
+}
+
+/// Only the leading line of the composer overlaps the transcript. Growing
+/// the draft or stacking attachments never grows the GPU sample.
+pub const OVERLAP: f32 = super::space::X12 + super::space::X2;
+
+pub const SCROLL_GLASS: &str = "glass.scroll";
+
+pub fn scroll_tint(th: &Theme) -> rune::Color {
+    th.raised.alpha(if th.dark { 0.42 } else { 0.46 })
+}
+
+/// The two controls that glass can cover while reading older messages.
+/// Each asks Rune for its own padded GPU region.
+pub fn reading_glass(th: &Theme, e: El, radius: f32) -> El {
+    e.trace_name(SCROLL_GLASS)
+        .radius(radius)
+        .backdrop_blur(blur::SCROLL)
+        .fill(scroll_tint(th))
+        .child(
+            rune::el()
+                .role("presentation")
+                .pin(Some(radius), Some(0.5), Some(radius), None)
+                .h(0.5)
+                .fill(rune::Color::WHITE.alpha(if th.dark { 0.45 } else { 0.98 })),
+        )
+}
+
+pub fn floating_composer(th: &Theme, e: El) -> El {
+    let r = radius::CARD;
+    // Swap both layers in one frame. A fading layer would keep sampling an
+    // image after the field had already switched to a solid backing.
+    let top = reading_glass(th, rune::el().key("composer-frost"), r)
+        .transition(Transition::none())
+        .instant_entrances()
+        .pin(Some(0.), Some(0.), Some(0.), None)
+        .corners([r, r, radius::PIXEL, radius::PIXEL])
+        .h(OVERLAP);
+    let rest = rune::el()
+        .transition(Transition::none())
+        .instant_entrances()
+        .pin(Some(0.), Some(OVERLAP), Some(0.), Some(0.))
+        .corners([radius::PIXEL, radius::PIXEL, r, r])
+        .fill(th.raised);
+    elevation::lift(
+        th,
+        e.radius(r).border(1., th.line_strong).child(top).child(rest),
+        Lift::Pane,
+    )
 }
 
 /// The composer in the dock: a card.

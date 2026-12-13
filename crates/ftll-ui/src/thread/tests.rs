@@ -202,15 +202,13 @@ fn a_thumbnail_opens_full_size_and_escape_closes_it() {
     assert!(rt.find("image-zoom").is_none());
 }
 
-#[test]
-fn scrolled_up_offers_jump_to_latest() {
+fn scroll_window(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
     // The window requires a cause for motion. Runtime::new alone would animate
     // even an unsolicited scroll observer report.
-    let size = (1180., 760.);
     let mut rt = crate::window_app(size)
-        .init(|| {
+        .init(move || {
             let mut state = State::default();
-            scenes::stress(&mut state);
+            scene(&mut state);
             state
         })
         .headless_runtime(size, Env::default());
@@ -218,6 +216,12 @@ fn scrolled_up_offers_jump_to_latest() {
     for _ in 0..20 {
         step(&mut rt);
     }
+    rt
+}
+
+#[test]
+fn scrolled_up_offers_jump_to_latest() {
+    let mut rt = scroll_window(scenes::stress, (1180., 760.));
     assert!(
         rt.find("jump-latest").is_none(),
         "a new thread opens at the latest"
@@ -255,6 +259,126 @@ fn scrolled_up_offers_jump_to_latest() {
     }
     assert!(rt.find("jump-latest").is_none());
     assert!(rt.state.transcript.at_bottom);
+}
+
+#[test]
+fn reading_older_code_frosts_only_the_controls_and_keeps_attachment_labels_solid() {
+    use ftll_design::theme::{Theme, blur, glass};
+
+    let mut rt = scroll_window(scenes::stress, (1180., 760.));
+    rt.wheel(700., 350., 335.);
+    for _ in 0..40 {
+        step(&mut rt);
+    }
+    for dark in [true, false] {
+        rt.set_system_dark(dark);
+        for solid in [false, true, false] {
+            rt.set_system_reduced_transparency(solid);
+            rt.frame(0.);
+            rt.settle_all();
+            let els = rt.elements();
+            let find = |key: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key} dark={dark} solid={solid}"))
+            };
+            let jump = find("jump-backing");
+            let card = find("composer");
+            assert_eq!(find("composer-toolbar").fill.a, 1.);
+            if solid {
+                assert_eq!(jump.fill.a, 1.);
+                assert_eq!(card.fill.a, 1.);
+                assert!(els.iter().all(|e| e.backdrop_blur == 0.));
+            } else {
+                let strip = find("composer-frost");
+                let th = Theme::new(dark);
+                let problems = ftll_design::audit::render::lint(&th, &els, (1180., 760.), false);
+                assert!(problems.is_empty(), "{problems:?}");
+                for control in [strip, jump] {
+                    assert_eq!(control.backdrop_blur, blur::SCROLL);
+                    assert_eq!(control.fill, glass::scroll_tint(&th));
+                }
+                let [_, top, _, h] = find("transcript").rect;
+                assert!((top + h - card.rect[1] - glass::OVERLAP).abs() < 1.);
+                assert_eq!(strip.rect[3], glass::OVERLAP);
+            }
+        }
+    }
+    rt.update(|s, tx| {
+        tx.animated();
+        s.composer.attachments.push(crate::composer::Pending::bytes(
+            1,
+            "screen.png".into(),
+            "image/png".into(),
+            vec![0; 128],
+        ));
+    });
+    rt.frame(1. / 120.);
+    assert!(rt.find("attachment-1").is_some());
+    assert!(rt.presented("composer-frost").is_none());
+    assert!(rt.find("jump-latest").is_some());
+
+    // A sent image under either control has no predictable contrast.
+    let mut rt = scroll_window(scenes::sent_images, (970., 380.));
+    rt.wheel(650., 175., 180.);
+    for _ in 0..40 {
+        step(&mut rt);
+    }
+    assert!(rt.find("jump-latest").is_some());
+    assert!(rt.elements().iter().all(|e| e.backdrop_blur == 0.));
+}
+
+/// An exit still draws until Rune drops it. Inspect the first frame over a
+/// picture, before settling, with and without the window's input policy.
+#[test]
+fn scrolling_onto_a_picture_removes_both_blurs_on_the_first_frame() {
+    fn replies(s: &mut State) {
+        s.appearance.look = crate::APP_LOOK;
+        let mut script = scenes::Script::default();
+        for n in 0..5 {
+            script.run(&format!("r{n}"), ftll_protocol::RunStatus::Completed);
+            script.item(
+                &format!("u{n}"),
+                ItemStatus::Completed,
+                scenes::user("Check this layout"),
+            );
+            if n == 2 {
+                script.item(
+                    "chart",
+                    ItemStatus::Completed,
+                    crate::visual::scenes::visual(crate::visual::scenes::bar_chart()),
+                );
+            }
+            script.item(
+                &format!("a{n}"),
+                ItemStatus::Completed,
+                scenes::reply(scenes::MARKDOWN),
+            );
+        }
+        script.apply(s, "Layout");
+    }
+    for mut rt in [runtime(replies), scroll_window(replies, (1180., 760.))] {
+        rt.poll = Some(crate::app::poll);
+        rt.wheel(700., 350., 335.);
+        for _ in 0..40 {
+            step(&mut rt);
+        }
+        assert!(rt.presented("composer-frost").is_some());
+        let mut crossed = false;
+        for _ in 0..50 {
+            rt.wheel(700., 350., 120.);
+            rt.frame(1. / 120.);
+            if rt.state.transcript.media_at_foot {
+                assert!(rt.presented("composer-frost").is_none());
+                assert!(rt.elements().iter().all(|e| e.backdrop_blur == 0.));
+                crossed = true;
+            } else if crossed {
+                assert!(rt.presented("composer-frost").is_some());
+                break;
+            }
+        }
+        assert!(crossed && !rt.state.transcript.media_at_foot);
+    }
 }
 
 #[test]

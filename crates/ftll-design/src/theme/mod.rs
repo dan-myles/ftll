@@ -149,10 +149,11 @@ pub mod radius {
     }
 }
 
-/// Backdrop blur, Gaussian sigma in points. One strength, for things that float over moving
-/// content: the palette, menus, pickers, dialogs, toasts. Nothing persistent blurs.
+/// Backdrop blur, Gaussian sigma in points. Scrolling text uses a shorter
+/// filter so the shapes of the lines remain visible through the controls.
 pub mod blur {
     pub const FLOAT: f32 = 12.0;
+    pub const SCROLL: f32 = 5.0;
 }
 
 /// How much of a role colour shows where it tints rather than fills: the only alphas the parts

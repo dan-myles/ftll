@@ -466,8 +466,40 @@ pub(crate) fn working(view: &ftll_client::ThreadView) -> bool {
 
 const LIVE_HEIGHT: f32 = size::TOOL_LINE + space::X6;
 
+/// The field and Jump together cover at most five lines. Check just the last
+/// five visible rows. Scrolling through plain text needs no extra view pass.
+fn check_media_at_foot(s: &mut State, rows: std::ops::Range<usize>) -> bool {
+    let media = s.thread().is_some_and(|view| {
+        rows.rev().take(5).any(|i| {
+            let Some(Row::Tool { index, .. } | Row::Item { index, .. }) = s.transcript.timeline.rows.get(i)
+            else {
+                return false;
+            };
+            match view.items.get(*index).map(|item| &item.body) {
+                Some(TurnItemBody::UserMessage { attachments, .. }) => attachments
+                    .iter()
+                    .any(|a| a.kind == ftll_protocol::AttachmentKind::Image),
+                Some(TurnItemBody::Tool { images, name, .. }) => {
+                    !images.is_empty() || name == ftll_protocol::visual::TOOL
+                }
+                _ => false,
+            }
+        })
+    });
+    let changed = s.transcript.media_at_foot != media;
+    s.transcript.media_at_foot = media;
+    changed && !s.transcript.at_bottom
+}
+
 fn transcript(s: &State, th: &Theme) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
+    // The extra scroll extent and the overlap cancel at the tail. The
+    // last reply clears the composer by the same amount at every draft height.
+    let overlap = if s.thread().is_some_and(|v| !v.items.is_empty()) {
+        glass::OVERLAP
+    } else {
+        0.
+    };
     let scroller = col()
         .key("transcript")
         .grow(1.0)
@@ -476,6 +508,8 @@ fn transcript(s: &State, th: &Theme) -> El {
         .px(space::X6)
         .pt(space::X6)
         .pb(space::X5)
+        .mb(-overlap)
+        .scroll_margin(overlap)
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
@@ -591,11 +625,14 @@ fn transcript(s: &State, th: &Theme) -> El {
                 .key("transcript-items")
                 .w_full()
                 .max_w(size::MEASURE)
-                .pb(if running || crate::machines::transfer::live(s) {
-                    0.0
-                } else {
-                    space::X4
-                })
+                // Rune computes the scroll extent from the virtual stack. Its
+                // padding keeps the last row clear of the overlaid field.
+                .pb(overlap
+                    + if running || crate::machines::transfer::live(s) {
+                        0.0
+                    } else {
+                        space::X4
+                    })
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     timeline.rows.len(),
@@ -611,6 +648,7 @@ fn transcript(s: &State, th: &Theme) -> El {
                         }
                     },
                 )
+                .on_visible_rows(check_media_at_foot)
                 // Rune otherwise keeps at least 32 rows at the tail, even when just a few
                 // tall replies fill the viewport. Each tool update lays those rows out again.
                 // Keep three quarters of a screen in reserve and refill with a quarter left.
@@ -812,9 +850,14 @@ fn footer(s: &State, th: &Theme) -> El {
         .pin(Some(0.0), Some(-size::CONTROL - space::X2), Some(0.0), None)
         .gap(space::X2)
         .center();
-    if !s.transcript.at_bottom && s.thread().is_some_and(|v| !v.items.is_empty()) {
-        // A secondary button normally has a transparent fill. The surface
-        // behind it must stay solid even on hover and during a press.
+    let away = !s.transcript.at_bottom && s.thread().is_some_and(|v| !v.items.is_empty());
+    let frost = away
+        && th.blur
+        && !th.solid
+        && !s.transcript.media_at_foot
+        && !s.palette.open
+        && s.appearance.blur.holder().is_none();
+    if away {
         let jump = theme::button(th, "jump-latest", th.tr("Jump to latest ↓"), Tone::Secondary).on_press_tx(
             |s: &mut State, tx: &mut Tx| {
                 s.transcript.pending_bottom = None;
@@ -822,11 +865,13 @@ fn footer(s: &State, th: &Theme) -> El {
                 tx.scroll_to_bottom("transcript");
             },
         );
-        let backing = el()
-            .key("jump-backing")
-            .radius(theme::radius::CONTROL)
-            .fill(th.raised)
-            .child(jump);
+        let backing = el().key("jump-backing").radius(theme::radius::CONTROL);
+        let backing = if frost {
+            glass::reading_glass(th, backing, theme::radius::CONTROL)
+        } else {
+            backing.fill(th.raised)
+        }
+        .child(jump);
         notes = notes.child(crate::widgets::above_composer(
             th,
             theme::elevation_lift(th, backing),
@@ -855,10 +900,13 @@ fn footer(s: &State, th: &Theme) -> El {
     footer = footer.child(notes);
     // Thread transfer (H9): the thread is moving, moved, or couldn't.
     // Fleet UI: the thread's machine is offline.
+    let transfer = crate::machines::transfer::line(s, th);
+    let offline = crate::machines::thread::strip(s, th);
+    let over_text = frost && transfer.is_none() && offline.is_none();
     footer
-        .children(crate::machines::transfer::line(s, th))
-        .children(crate::machines::thread::strip(s, th))
-        .child(composer::view(s, th))
+        .children(transfer)
+        .children(offline)
+        .child(composer::view(s, th, over_text))
 }
 
 #[cfg(test)]

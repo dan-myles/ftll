@@ -62,7 +62,12 @@ light mode. Dark mode ran first in each process. A separate palette check over 5
 threads and 5,000 turns compared retained and freshly blurred frames at 800, 960,
 1,180 and 1,440 pt, at 2× in both themes. All eight pairs matched byte for byte.
 First open took at most 6.46 ms CPU and 7.51 ms including the offscreen GPU wait.
-These are headless measurements. They exclude display presentation.
+
+A 120 Hz scroll test used the same 5,000 turns at 1,440 × 900 pt and 2×. The
+two frosted controls took total frame p99 from 1.66 to 1.94 ms in dark mode
+and 1.69 to 1.96 ms in light mode. These are medians of four runs per theme
+with the controls over text, including the GPU wait. None of the 24 trials
+drew a frame at rest. These headless measurements exclude display presentation.
 
 The sidebar (sidebar-virtual, U1's 690 ms overlay frame): the list is a Rune `virtual_rows`
 column over `sidebar::list::Index`, one row per heading, swarm, project header and thread, each
@@ -316,8 +321,9 @@ control when it fits. Let the control wrap below the explanation when space runs
 Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. The palette,
 menus, pickers and sheets share a 12 pt blur, a 64% tint, a fine top highlight and a soft shadow.
 Mount floating pickers in the window overlay list so they sample the whole page.
-Only one can blur at a time, including during dismissal. Other panels and all panels
-under Reduce Transparency use a solid fill.
+Only one of these panels can blur at a time, including during dismissal. While it
+is open, the controls over the transcript use solid fills. Reduce Transparency
+makes every panel and control solid.
 
 Rune downsamples the area under the panel. Keep a single GPU copy of the filtered
 rectangle, up to four megapixels. Reuse it when the controls above it change. Refresh
@@ -359,6 +365,18 @@ OpenCode restarts automatically after a crash. Focus the draft so the user can d
 what to continue. A limit reset and a scheduled resume are different promises. Only say
 “Resumes at” when the machine has scheduled this turn. Use a clock and neutral ink for a usage pause. Put Resume at and Cancel resume in
 the card. The meter reports status and carries the action only without a card.
+
+When reading older replies, let the transcript show through Jump to latest and
+the top 56 pt of the composer. Rune samples just the area under each control
+and its filter margin from the GPU scroll output. Use a 5 pt Gaussian sigma,
+a fine top highlight and a raised tint at 42% in dark mode or 46% in light.
+Use secondary ink for the placeholder. Keep the toolbar and the rest of a
+multiline draft solid. The extra scroll padding matches the overlap so the
+last reply still clears the field.
+
+Use solid fills at the latest reply, near images and agent visuals, and under
+Reduce Transparency. When attachments, queued messages, limits or machine
+status appear above the field, give the whole composer a solid backing.
 
 The message field and its controls share a single outline. Group attachments and dictation
 before the model, effort, host and access controls. Send becomes Queue or Steer during a
@@ -503,7 +521,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
 | Transcript | Tool calls and replies open a row beneath the last message. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
-| Jump to latest | The button rises above the composer on a solid backing and wipes shut towards it. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
+| Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
 | Approvals | The card rises into place while the sweep rests. The settled line replaces it. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
 | Clone a repository | The progress edge steps with the activity clock. Hide or finish the clone and its animation stops. | `clone-progress`, `scripts::view::clone_progress` |

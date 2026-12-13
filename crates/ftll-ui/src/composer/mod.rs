@@ -541,22 +541,29 @@ impl State {
 }
 
 /// The composer card: the queue, attachments, the field and its toolbar, with popovers above it.
-pub fn view(s: &State, th: &Theme) -> El {
-    let card = theme::parts::console(
-        th,
-        col().key("composer").w_full().max_w(size::MEASURE).on_layout(
-            |s: &mut State, [_, _, width, _]: [f32; 4]| {
-                if (s.composer.width - width).abs() >= 1.0 {
-                    s.composer.width = width;
-                }
-            },
-        ),
-    )
-    .children(queue::view(s, th))
-    // Usage limits (U6)
-    .children(limits::meter(s, th))
-    .children(attachments::strip(s, th))
-    .child(input::field(s, th))
+pub fn view(s: &State, th: &Theme, frost: bool) -> El {
+    let base = col().key("composer").w_full().max_w(size::MEASURE).on_layout(
+        |s: &mut State, [_, _, width, _]: [f32; 4]| {
+            if (s.composer.width - width).abs() >= 1.0 {
+                s.composer.width = width;
+            }
+        },
+    );
+    let queue = queue::view(s, th);
+    let limits = limits::meter(s, th);
+    let attachments = attachments::strip(s, th);
+    // Only the message field uses the scroll tint. Labels above it need
+    // their original solid surface and may wrap onto more than one row.
+    let frost = frost && queue.is_none() && limits.is_none() && attachments.is_none();
+    let card = if frost {
+        glass::floating_composer(th, base)
+    } else {
+        theme::parts::console(th, base)
+    }
+    .children(queue)
+    .children(limits)
+    .children(attachments)
+    .child(input::field(s, th, frost))
     .children(
         (s.disconnected_commander().is_some()
             && !s.composer.draft.text.is_empty()

@@ -31,6 +31,9 @@ pub struct TranscriptState {
     pub expanded: HashSet<String>,
     pub find: Option<Find>,
     pub at_bottom: bool,
+    /// A picture can have any luminance. Use a solid backing for the
+    /// controls when a picture is in the last part of the viewport.
+    pub(super) media_at_foot: bool,
     /// The last bottom edge reported between polls, before we have a Tx.
     pub(super) pending_bottom: Option<bool>,
     /// The activity strip at the very end has scrolled entirely out of view.
@@ -64,6 +67,7 @@ impl Default for TranscriptState {
             expanded: HashSet::new(),
             find: None,
             at_bottom: true,
+            media_at_foot: false,
             pending_bottom: None,
             tail_hidden: false,
             zoomed: None,

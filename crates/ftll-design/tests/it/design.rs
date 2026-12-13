@@ -165,7 +165,14 @@ fn text_is_legible_on_every_ground() {
     let mut fails = Vec::new();
     for dark in [true, false] {
         let th = theme(dark);
+        // Match the float audit's dense 40% ink coverage, over a code
+        // block without a scrim. The toolbar stays on its own panel.
+        let code = ftll_design::theme::mix(th.well, th.ink, 0.4);
+        let field = ftll_design::theme::over(ftll_design::theme::glass::scroll_tint(&th), code);
         for (role, fg, bg) in [
+            ("draft and jump", th.ink, field),
+            ("draft placeholder", th.ink2, field),
+            ("composer toolbar", th.ink3, th.panel),
             ("primary button", th.on_action, th.action),
             ("Inbox count", th.on_signal, th.signal_mark),
             (

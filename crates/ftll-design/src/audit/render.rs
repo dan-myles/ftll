@@ -5,7 +5,7 @@ use std::fmt;
 use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 
 use crate::theme::dither::{TRACE, TRACE_HOLE, TRACE_ONBOARDING};
-use crate::theme::glass::Surface;
+use crate::theme::glass::{self, Surface};
 use crate::theme::text::{LABEL, LABEL_TRACE, UI};
 use crate::theme::{Theme, blur, icon, over, radius, size, text};
 
@@ -37,11 +37,15 @@ impl fmt::Display for Problem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Blurred {
     Persistent,
+    Scroll,
     Transient,
     Stray,
 }
 
 fn classify(e: &ElementInfo) -> Blurred {
+    if e.trace_name == Some(glass::SCROLL_GLASS) && near(e.backdrop_blur, blur::SCROLL) {
+        return Blurred::Scroll;
+    }
     match (Surface::of(e), e.backdrop_blur) {
         (Some(Surface::Toast | Surface::Float), b) if near(b, blur::FLOAT) => Blurred::Transient,
         (None, b) if near(b, blur::FLOAT) => Blurred::Transient,
@@ -145,6 +149,22 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                     e,
                     "is a persistent surface that blurs; only floats over moving content blur".into(),
                 ),
+                Blurred::Scroll => {
+                    let tint = glass::scroll_tint(th);
+                    if !th.blur
+                        || th.solid
+                        || !near_rgb(e.fill, tint)
+                        || !near(e.fill.a, tint.a)
+                        || !matches!(e.key.as_deref(), Some("composer-frost" | "jump-backing"))
+                        || e.rect[2] > size::MEASURE + 0.5
+                        || e.rect[3] > glass::OVERLAP + 0.5
+                    {
+                        problem(
+                            e,
+                            "uses scroll glass outside its control, tint or size limits".into(),
+                        );
+                    }
+                }
                 Blurred::Transient => {}
             }
             let span = e.visible[2] * e.visible[3] / (viewport.0 * viewport.1);
@@ -282,6 +302,9 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
             what,
         })
     };
+    if of(Blurred::Scroll).len() > 2 {
+        tally("more than two controls blur the transcript".into());
+    }
     if persistent.len() > MAX_PERSISTENT_BLURS {
         tally(format!(
             "{} persistent surfaces blur, more than {MAX_PERSISTENT_BLURS}",

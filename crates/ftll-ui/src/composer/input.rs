@@ -99,14 +99,14 @@ pub fn send_help(s: &State) -> String {
     )
 }
 
-pub fn field(s: &State, th: &Theme) -> El {
+pub fn field(s: &State, th: &Theme, frost: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
     let field = text_input(&s.composer.draft, th.text(text::READ))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")
         .label(th.tr("Message"))
-        .placeholder(placeholder(s), th.ink3)
+        .placeholder(placeholder(s), if frost { th.ink2 } else { th.ink3 })
         .color(th.ink)
         .w_full()
         .min_h(space::X12 + space::X2)
