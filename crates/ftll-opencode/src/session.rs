@@ -3846,14 +3846,19 @@ impl Session {
                     });
                     into_dead |= unfinished;
                     // Let take_ended claim the whole period once, including
-                    // work OpenCode did before taking this retry.
-                    if start
+                    // work OpenCode did before taking this retry. It skips
+                    // periods already reported live since the checkpoint.
+                    let background = start
                         && checkpoint_known
                         && !into_dead
                         && !late_idle
-                        && self.joined_background_work(fresh, &id)
-                    {
-                        continue;
+                        && self.joined_background_work(fresh, &id);
+                    if background {
+                        let earlier = fresh.iter().rev().take_while(|m| m["id"] != id);
+                        let told = self.mark.markers as usize;
+                        if earlier.filter(|m| crate::mapper::is_idle(m)).count() >= told {
+                            continue;
+                        }
                     }
                     settled.push(id.clone());
                     // Past its own part, what a later period did: not the replay's run's.
@@ -3888,7 +3893,9 @@ impl Session {
                                         self.deaths.iter().any(|death| *death >= before && *death < taken)
                                     })
                             }));
-                    if joined {
+                    if joined || background {
+                        // Only the replay needs an outcome. The original
+                        // run already owns this period's reply and tools.
                         recovered.items.clear();
                     } else if !died {
                         // Prompts it took after this one: their replays, settled by a later read
