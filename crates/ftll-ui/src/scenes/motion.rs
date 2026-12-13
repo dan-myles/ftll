@@ -59,7 +59,7 @@ pub fn sidebar(s: &mut State) {
         (2.8, status(45, "t-run", ThreadStatus::Idle)),
     ];
     if let Some(thread) = arriving {
-        // The new thread named by its agent, as it works: its title cross-fades in place.
+        // The new thread named by its agent, as it works: its new title rises in place.
         steps.push((
             3.4,
             Step::update(Update::Stream {

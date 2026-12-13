@@ -458,11 +458,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 })
         }
         // A change of selection leaves the title at its measured width.
-        // Motion (A1): a new title (the agent naming the thread, a rename from another device)
-        // cross-fades in place.
-        _ => motion::swap(
-            &format!("title-{}", thread.id),
-            &thread.title,
+        // Clear a previous name before the new one rises on the same line.
+        _ => motion::words(
+            th,
             text::clipped(
                 th,
                 thread.title.clone(),
@@ -472,6 +470,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     text::UI
                 },
             )
+            .key(format!("title-{}.{}", thread.id, thread.title))
             .color(if selected {
                 th.action
             } else if strong {
@@ -515,8 +514,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     } else {
         (Some(time), None)
     };
-    // The time and the state share one stable trailing column. Cross-fade
-    // them there when an active thread settles without a second line.
+    // The time and the state share a column. Clear the time before the mark arrives.
     let end = if let Some(time) = time_up {
         time.mr(space::X1)
     } else {
@@ -534,7 +532,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .justify_end()
         .center_y()
         .child(
-            motion::swap(if two { "mark" } else { "meta" }, state, end)
+            motion::screen(end.key(format!("{}.{state}", if two { "mark" } else { "meta" })))
                 .group_opacity(1.0, if renaming { 1.0 } else { 0.0 }),
         )
         .children((!renaming).then(|| menu_button.pin(None, Some(1.0), Some(-3.0), None)));
@@ -563,20 +561,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         } else {
             (size::THREAD - LINE) / 2.0
         });
-    // Cover the row and the nearest line on each side, then feather the outer edge.
-    // A hard edge would slice the neighbouring title in half as the rows pass.
-    let crossing = (!th.reduced_motion && s.motion.crossing(&thread.id)).then(|| {
-        let edge = Some(-(LINE + META));
-        el().key(format!("crossing-{}", thread.id))
-            .pin(Some(0.0), edge, Some(0.0), edge)
-            .clip_fade(0.0, META, 0.0, META)
-            .child(el().w_full().h_full().radius(radius::CONTROL).fill(th.raised))
-            // Last among the row's children, so theirs keep their places; painted under them.
-            .paint_order(-1)
-            .transition(rune::Transition::opacity())
-            .transition_motion(rune::Anim::INSTANT, motion::EXIT)
-            .motion_intent(rune::MotionIntent::CUT)
-    });
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {
@@ -638,7 +622,22 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     // Rune grows the outer virtual row. Change its contents as a unit when
     // details appear or disappear so the title and the second line never collide.
     let form = if two { "detailed" } else { "compact" };
-    motion::screen(col().key(form).w_full()).child(line.children(crossing))
+    motion::screen(col().key(form).w_full()).child(line)
+}
+
+/// The backing follows the virtual row, outside the fading compact or detailed
+/// form. Bring it up before the titles meet and soften just the outer edge.
+pub(super) fn backing(th: &Theme, id: &ThreadId) -> El {
+    let edge = Some(-META);
+    let mut fade = rune::Transition::opacity();
+    fade.insertion.opacity_window = (0.0, 0.5);
+    el().key(format!("crossing-{id}"))
+        .pin(Some(0.0), edge, Some(0.0), edge)
+        .clip_fade(0.0, META, 0.0, META)
+        .child(el().w_full().h_full().radius(radius::CONTROL).fill(th.panel))
+        .paint_order(-1)
+        .transition(fade)
+        .transition_motion(motion::HAND, motion::EXIT)
 }
 
 /// Whether the drag in progress drops before row `index` of `section`.

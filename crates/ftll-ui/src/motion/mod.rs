@@ -133,7 +133,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
         && let Some(thread) = s.store.shell.thread(&id)
         && crate::sidebar::layout::section_of(&s.sidebar, thread).is_some_and(|new| old != new)
     {
-        s.motion.crossing.insert(id, None);
+        s.motion.lift(id);
     }
     // Approvals: a card that came in waiting rises in.
     let arrival = s.approvals.take_arrival();
@@ -350,8 +350,8 @@ fn crossing_candidate(
 /// Keep the backing opaque for the full trip, then let the neighbouring lines fade back in.
 const CROSSING: f64 = crate::theme::motion::SNAP.duration as f64;
 
-/// What the app keeps for motion: a scene's scripted feed, and the sidebar rows crossing to
-/// another section, until when (set on the first poll after they start).
+/// What the app keeps for motion: a scene's scripted feed, and the sidebar rows crossing
+/// other rows, until when (set on the first poll after they start).
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
@@ -422,6 +422,13 @@ impl Motion {
     /// when a row lands, which happens on the clock without a shell event.
     pub(crate) fn crossing_count(&self) -> usize {
         self.crossing.len()
+    }
+
+    /// Start or retarget a trip within a section or across sections.
+    pub(crate) fn lift(&mut self, id: ftll_protocol::ThreadId) {
+        if !self.reduced() {
+            self.crossing.insert(id, None);
+        }
     }
 
     /// A crossing row paints above its neighbours until it lands.

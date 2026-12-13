@@ -449,7 +449,7 @@ impl Keep {
 
     /// Move a shell row within its section. Replayed events can sort below their
     /// peers even though the shell puts the last touched thread first.
-    fn moved(self, s: &State) -> Option<Index> {
+    fn moved(self, s: &mut State) -> Option<Index> {
         let shell = &s.store.shell;
         let t = shell.threads.first().filter(|t| t.id == self.thread)?;
         let p = self.at;
@@ -590,6 +590,9 @@ impl Keep {
         }
         index.heights[row] = threads::row_height(s, t);
         if row != target {
+            // The sort already found both slots. Only lift the row that crosses
+            // its neighbors, never one whose status changed in place.
+            s.motion.lift(self.thread);
             index.keys_version = index.version;
             let start = row.min(target);
             let end = row.max(target);
@@ -618,7 +621,7 @@ impl Keep {
     /// After the store applied `update`: a shell that changed in a way [`Keep`] can't vouch for
     /// moves the list's structure. A thread that moved within its section is moved in the
     /// list ([`Self::moved`]); otherwise the list is built again when next asked for.
-    pub fn after(s: &State, keep: Option<Keep>, changed: bool) {
+    pub fn after(s: &mut State, keep: Option<Keep>, changed: bool) {
         if !changed {
             return;
         }
@@ -1021,7 +1024,7 @@ fn index_of(s: &State) -> Option<Rc<Index>> {
 fn row(s: &State, th: &Theme, i: usize) -> El {
     // Motion (A1): a row the commander adds rises in; one it takes away fades as the rest close up.
     let row = theme::motion::enter(col().w_full()).child(content(s, th, i));
-    // A thread that just changed section flies over the rows it passes.
+    // A thread changing position flies over the rows it passes.
     let crossed = index_of(s).is_some_and(|index| match index.items.get(i) {
         Some(Item::Thread { at, .. }) => s
             .store
@@ -1069,7 +1072,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 ),
                 // Working section and thread groups (N1): their rows say their project.
                 layout::away_from_project(&s.sidebar, thread),
-                // Motion (A1): lifted while it crosses into Working or out of it.
+                // Motion (A1): lifted while it crosses another row.
                 s.motion.crossing(&thread.id),
             );
             let last = *n + 1 == ids.len();
@@ -1079,6 +1082,10 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                     .children(threads::drop_line(s, th, ids, *n))
                     .child(threads::row_for(s, th, thread, ids, *n))
                     .children(last.then(|| threads::drop_line(s, th, ids, *n + 1)).flatten())
+                    .children(
+                        (!th.reduced_motion && s.motion.crossing(&thread.id))
+                            .then(|| threads::backing(th, &thread.id)),
+                    )
             })
         }
         Item::Heading {

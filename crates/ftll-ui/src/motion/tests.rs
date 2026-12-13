@@ -63,7 +63,7 @@ fn beats_are_the_changes_a_user_sees_happen() {
     let mut shown = ftll_client::Store::default();
     shown.git.insert("t".into(), ftll_protocol::GitStatus::default());
     assert!(super::beat(&shown, &git), "a new status over one shown moves");
-    // A new thread named by its agent: its row's title cross-fades.
+    // A new thread named by its agent: its new title rises in.
     assert!(super::beat(
         &store,
         &shell(Event::ThreadTitled {
@@ -388,23 +388,8 @@ const SNAPS: &[&str] = &[
     "wakes-after-end",
 ];
 
-const CROSSING_BACKING: &str = "the backing appears as the row sets off, so the rows it passes never \
-    show through its words. It travels with the row and fades when the row lands";
-
 /// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
 const ALLOWED: &[(&str, &str, &str, &str)] = &[
-    (
-        "motion-working",
-        "appear-then-jump",
-        "/crossing-",
-        CROSSING_BACKING,
-    ),
-    (
-        "motion-groups",
-        "appear-then-jump",
-        "/crossing-",
-        CROSSING_BACKING,
-    ),
     (
         "",
         "jump",
@@ -552,10 +537,10 @@ fn motion_holds_the_frame_budget() {
 }
 
 /// The sidebar's two paths (Q2): a status change that leaves its thread in place keeps the list's
-/// index, and its row still redraws, so the second line cross-fades; a new thread rebuilds the
+/// index. Its mark replaces the clock in place. A new thread rebuilds the
 /// index, and its row rises in.
 #[test]
-fn a_kept_row_cross_fades_and_a_new_row_rises_in() {
+fn a_kept_row_clears_its_clock_and_a_new_row_rises_in() {
     let mut rt = open(crate::scenes::sidebar_statuses, false);
     rt.frame(0.0);
     rt.settle_all();
@@ -617,8 +602,8 @@ fn a_kept_row_cross_fades_and_a_new_row_rises_in() {
     }
     let (was, now) = kept.expect("a status change on the first thread kept the list's index");
     assert!(
-        now.iter().any(|(k, exiting, _)| *k == was[0].0 && *exiting),
-        "on the kept row the old words fade out where they were: {now:?}"
+        now.iter().all(|(k, ..)| *k != was[0].0),
+        "the previous time must clear before the mark appears: {now:?}"
     );
     assert!(
         now.iter()
