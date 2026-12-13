@@ -386,6 +386,33 @@ async fn too_many_requests_in_flight_are_refused() {
     assert_eq!(a.request::<_, String>(&3).await.unwrap(), "three");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_notification_retries_the_same_bytes_once_the_queue_has_room() {
+    let payload = ftll_link::Payload::new(vec![0, 42, 255]);
+    let tight = LinkConfig {
+        max_queued: ftll_link::frame::HEADER + payload.len(),
+        ..commander()
+    };
+    let (link, _incoming, mut raw) = raw_acceptor(tight).await;
+    // No yield to the writer yet. The first frame fills the queue exactly.
+    link.notify_raw(ftll_link::Payload::new(vec![1, 2, 3])).unwrap();
+    assert!(matches!(
+        link.notify_raw(payload.clone()),
+        Err(LinkError::Overloaded(_))
+    ));
+    tokio::time::timeout(Duration::from_secs(60), async {
+        link.notify_retry(payload, Duration::from_millis(20))
+            .await
+            .unwrap();
+        assert_eq!(raw.recv().await, Some(Frame::Notify(vec![1, 2, 3])));
+        assert_eq!(raw.recv().await, Some(Frame::Notify(vec![0, 42, 255])));
+        raw.send(&Frame::Ping(1)).await;
+        assert_eq!(raw.recv().await, Some(Frame::Pong(1)));
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn a_ready_batch_keeps_order_and_releases_its_queue_space() {
     const COUNT: u32 = 513;

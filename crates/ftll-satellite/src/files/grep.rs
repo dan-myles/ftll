@@ -190,15 +190,9 @@ async fn send(link: &Link, id: &RequestId, batch: GrepBatch) -> bool {
             return false;
         }
     };
-    loop {
-        match link.notify_raw(payload.clone()) {
-            Ok(()) => return true,
-            Err(ftll_link::LinkError::Overloaded(_)) => {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            Err(_) => return false,
-        }
-    }
+    link.notify_retry(payload, Duration::from_millis(10))
+        .await
+        .is_ok()
 }
 
 /// Searches `snapshot`'s files under `root` on a few threads, handing each file's matches to

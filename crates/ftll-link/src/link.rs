@@ -224,8 +224,9 @@ impl Shared {
     /// Queues a control frame. `essential` frames (pongs, credits, cancels, refusals) skip the
     /// overload check: they are small and the link needs them to make progress. Past twice the
     /// limit even those stop, and the link closes: the other side keeps sending without reading.
-    pub(crate) fn push(&self, frame: Vec<u8>, essential: bool) -> Result<(), LinkError> {
-        let len = frame.len();
+    pub(crate) fn push_frame(&self, frame: &Frame, essential: bool) -> Result<(), LinkError> {
+        // Check capacity before allocating a wire buffer, including on every retry.
+        let len = 4 + frame.wire_len();
         let queued = self.queued.load(Ordering::Relaxed) + len;
         if !essential && queued > self.config.max_queued {
             return Err(LinkError::Overloaded("the other side is not reading fast enough"));
@@ -238,7 +239,7 @@ impl Shared {
             return Err(self.close_reason());
         }
         self.queued.fetch_add(len, Ordering::Relaxed);
-        self.control.send(Out::Frame(frame)).map_err(|_| {
+        self.control.send(Out::Frame(frame.to_bytes())).map_err(|_| {
             self.queued.fetch_sub(len, Ordering::Relaxed);
             self.close_reason()
         })
@@ -255,10 +256,6 @@ impl Shared {
             }
             _ => self.config.lane_window,
         }
-    }
-
-    pub(crate) fn push_frame(&self, frame: &Frame, essential: bool) -> Result<(), LinkError> {
-        self.push(frame.to_bytes(), essential)
     }
 
     pub(crate) fn check_size(&self, wire_len: usize) -> Result<(), LinkError> {
@@ -489,12 +486,26 @@ impl Link {
     }
 
     pub fn notify_raw(&self, payload: Payload) -> Result<(), LinkError> {
+        self.notify_frame(&Frame::Notify(payload.into_bytes()))
+    }
+
+    /// Sends a notification, retaining its payload while the write queue is full.
+    pub async fn notify_retry(&self, payload: Payload, retry: Duration) -> Result<(), LinkError> {
         let frame = Frame::Notify(payload.into_bytes());
+        loop {
+            match self.notify_frame(&frame) {
+                Err(LinkError::Overloaded(_)) => tokio::time::sleep(retry).await,
+                result => return result,
+            }
+        }
+    }
+
+    fn notify_frame(&self, frame: &Frame) -> Result<(), LinkError> {
         self.shared.check_size(frame.wire_len())?;
         if !self.shared.state().open {
             return Err(self.shared.close_reason());
         }
-        self.shared.push_frame(&frame, false)
+        self.shared.push_frame(frame, false)
     }
 
     /// Opens a lane and returns its ticket, to pass to the other side in any message, and the

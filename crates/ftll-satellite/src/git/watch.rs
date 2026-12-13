@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use ftll_backend::Backend;
-use ftll_link::{Link, LinkError, Payload};
+use ftll_link::{Link, Payload};
 use ftll_protocol::git::GitStatus;
 use ftll_protocol::{Notification, RequestId, StreamItem, ThreadId};
 use notify::Watcher;
@@ -283,13 +283,7 @@ async fn send(link: &Link, id: &RequestId, status: GitStatus) -> bool {
             return false;
         }
     };
-    loop {
-        match link.notify_raw(payload.clone()) {
-            Ok(()) => return true,
-            Err(LinkError::Overloaded(_)) => tokio::time::sleep(BACKED_UP).await,
-            Err(_) => return false,
-        }
-    }
+    link.notify_retry(payload, BACKED_UP).await.is_ok()
 }
 
 impl<B: Backend> Orchestrator<B> {
