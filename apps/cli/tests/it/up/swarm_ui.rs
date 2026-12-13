@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{FTLL, WAIT, gateway_thread, gateway_tool_turn, local_auth};
 use crate::e2e_composer::{PIXEL, snapshot};
 
-async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
+async fn start_lead(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
     let project = thread.project.clone();
     app.request(Request::SubscribeHub).await.unwrap();
     app.command(Command::Hub(hub::Command::Enable {
@@ -50,6 +50,12 @@ async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
     })
     .await
     .unwrap();
+    lead
+}
+
+async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
+    let lead = start_lead(app, thread).await;
+    let project = thread.project.clone();
     // The extra task is newest, but excluded by the label. Page two should contain just #1.
     for n in 1..=52 {
         app.command(Command::Board(board::Command::TaskCreate {
@@ -321,4 +327,162 @@ async fn board_artifacts_and_notifications() {
     println!("The desktop host received both notices once and set the badge to two.");
     verify(&out);
     up.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/inbox-policy.sh"]
+async fn quiet_hours_a_pause_and_the_brief_after_resuming() {
+    use crate::e2e_composer::run_desktop;
+    use ftll_protocol::hub::outbox::{Held, Mode, Policy};
+    use ftll_protocol::{TurnItemBody, settings};
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    let lead = start_lead(&mut app, &thread).await;
+    let auth = local_auth(&data.path().join("commander"));
+    let read = async || {
+        let mut peer = Client::connect_as(up.addr, Some(auth.clone())).await;
+        peer.request(Request::SubscribeQueue).await.unwrap();
+        let StreamItem::Queue(queue) = peer.next_item_within(WAIT).await else {
+            panic!("queue")
+        };
+        queue
+    };
+    let set = async |app: &mut Client, key: &str, value: Value| {
+        let Reply::Settings(settings::Reply::Values { values }) = app
+            .command(Command::Settings(settings::Command::Set {
+                key: format!("attention.{key}"),
+                level: settings::Level::Global,
+                value: Some(value),
+                expect: None,
+            }))
+            .await
+            .unwrap()
+        else {
+            panic!("setting {key}")
+        };
+        Policy::resolve(&values)
+    };
+    // Use a UTC window around the current hour, including across midnight.
+    let hour = jiff::Timestamp::now()
+        .as_millisecond()
+        .div_euclid(3_600_000)
+        .rem_euclid(24);
+    for (key, value) in [
+        ("timezone", json!("UTC")),
+        ("quiet_from", json!(format!("{:02}:00", (hour + 23) % 24))),
+        ("quiet_to", json!(format!("{:02}:00", (hour + 2) % 24))),
+        ("quiet_hours", json!(true)),
+        ("digest_minutes", json!(15)),
+    ] {
+        set(&mut app, key, value).await;
+    }
+    let policy = set(&mut app, "dedupe_minutes", json!(20)).await;
+    assert_eq!((policy.digest_minutes, policy.dedupe_minutes), (15, 20));
+    let mut pm = Client::connect_as(up.addr, Some(auth.clone())).await;
+    assert_eq!(snapshot(&mut pm, &lead).await.thread.model, thread.model);
+    gateway_tool_turn(
+        &mut pm,
+        &lead,
+        "Test notification deduplication. Call ftll_project_hub exactly three times, each with action notify_user. \
+         First send level attention, title \"Archive ready\", dedupe \"archive\". \
+         Second send level attention, title \"Archive rebuilt\", dedupe \"archive\". \
+         Third send level urgent, title \"Release blocked\", dedupe \"release\". \
+         Send no options. Do not use any other tool. Reply with sent.",
+        &["ftll_project_hub"],
+    )
+    .await;
+    let state = snapshot(&mut pm, &lead).await;
+    assert!(state.items.iter().any(|item| {
+        matches!(&item.body, TurnItemBody::Tool { name, output: Some(out), .. }
+            if name.ends_with("project_hub") && out.contains("counts as a repeat"))
+    }));
+    let quiet = read().await;
+    assert!(matches!(quiet.held, Some(Held::Quiet { .. })));
+    assert_eq!(quiet.total, 2);
+    assert!(quiet.entries[0].urgent && quiet.entries[0].notify);
+    assert!(!quiet.entries[1].urgent && !quiet.entries[1].notify);
+    set(&mut app, "quiet_hours", json!(false)).await;
+    let balanced = read().await;
+    assert_eq!(balanced.mode, Mode::Balanced);
+    assert!(balanced.entries.iter().all(|e| e.notify));
+    set(&mut app, "mode", json!("quiet")).await;
+    let muted = read().await;
+    assert_eq!(muted.mode, Mode::Quiet);
+    assert!(muted.held.is_none() && muted.entries[0].notify && !muted.entries[1].notify);
+    println!(
+        "Three gateway notices made two Inbox entries. UTC quiet hours and Quiet mode let only urgent through. Balanced let both through."
+    );
+
+    let script = json!([
+        {"t":0.1,"key":"rail-settings","wait_s":60},
+        {"t":0.2,"key":"settings-nav-notifications","wait_s":60},
+        {"t":0.3,"type":"move","key":"queue-pause-60","wait_s":60},
+        {"t":0.4,"type":"mark","name":"before"},
+        {"t":0.5,"key":"queue-pause-60"},
+        {"t":0.6,"type":"move","key":"queue-pause-off","wait_s":60},
+        {"t":0.7,"type":"mark","name":"after"}
+    ]);
+    let (_, paused) = run_desktop(data.path(), up.addr, script).await;
+    assert!(paused.iter().any(|e| e["key"] == "queue-pause-off"));
+    let held = read().await;
+    let Some(Held::Dnd { until }) = held.held else {
+        panic!("notifications paused")
+    };
+    assert_eq!(Some(until), held.dnd_until);
+    assert!(until > jiff::Timestamp::now().as_millisecond());
+    assert_eq!(held.total, 2);
+    assert!(held.entries.iter().all(|e| !e.notify));
+    super::gateway_turn(&mut app, &thread.id, "Reply with only Saffron.").await;
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"type":"move","key":"transcript-items","wait_s":60},
+        {"t":0.3,"key":"rail-inbox","wait_s":60},
+        {"t":0.4,"type":"move","key":"queue-resume","wait_s":60},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"key":"queue-resume"},
+        {"t":0.7,"type":"move","key":"queue-brief-read","wait_s":60},
+        {"t":1.0,"type":"mark","name":"after"}
+    ]);
+    let (_, resumed) = run_desktop(data.path(), up.addr, script).await;
+    let inbox = read().await;
+    assert!(inbox.held.is_none(), "Resume ended the pause");
+    assert!(
+        inbox.brief.is_some_and(|brief| brief
+            .completed
+            .iter()
+            .any(|line| line.thread.as_ref() == Some(&thread.id))),
+        "Resume generated the brief"
+    );
+    assert!(
+        resumed.iter().any(|e| e["key"] == "queue-brief-read"),
+        "the brief appeared without reopening the Inbox"
+    );
+    let script = json!([
+        {"t":0.1,"key":"rail-inbox","wait_s":60},
+        {"t":0.3,"key":"queue-brief-read","wait_s":60},
+        {"t":0.4,"type":"move","key":"queue-brief-page-dismiss","wait_s":60},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"key":"queue-brief-page-dismiss"},
+        {"t":0.8,"type":"mark","name":"after"}
+    ]);
+    let (brief, dismissed) = run_desktop(data.path(), up.addr, script).await;
+    assert!(brief.iter().any(|e| {
+        e["path"].as_str().is_some_and(|s| s.contains("queue-brief-page"))
+            && e["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Gateway check finished"))
+    }));
+    assert!(
+        !dismissed
+            .iter()
+            .any(|e| e["key"] == "queue-brief-page" && e["inert"] != true)
+    );
+    let after = read().await;
+    assert!(after.held.is_none() && after.brief.is_none() && after.dnd_until.is_none());
+    assert_eq!(after.total, 2);
+    assert!(after.entries[0].notify && !after.entries[1].notify);
+    println!(
+        "Pause held both notices. Resume showed the completed turn. Dismiss cleared the brief on a separate connection and kept both notices."
+    );
 }

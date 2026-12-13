@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 41 | 40 | 0 | 81 |
+| IMP | 44 | 37 | 0 | 81 |
 | NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 186 | 70 | 0 | 256 |
+| Total | 189 | 67 | 0 | 256 |
 
 ## How to read the table
 
@@ -378,9 +378,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`notify_user` at four levels, with dedupe](PARITY.md#L277) | CORE | a | `e2e/outbox.sh` gets a notice from the orchestrator and returns an answer. Dedupe has component tests. |
 | [Questions with 2 to 6 options, a recommended one, free-text Other](PARITY.md#L278) | CORE | a | `e2e/outbox-ui.sh` selects and submits the recommended answer. Free text has separate coverage. |
 | [Answers return to the asker; cleared on every device](PARITY.md#L279) | CORE | a | `e2e/outbox-ui.sh` checks the saved answer and a single wake. `e2e/outbox.sh` follows the reply. |
-| [Attention policy: mode, digest interval, dedupe window](PARITY.md#L280) | IMP | b | protocol outbox tests check notification modes. Digest timing and deduplication need a live check. |
-| [Quiet hours with timezone; do-not-disturb with pause-until](PARITY.md#L281) | IMP | b | hub_simulation exercises quiet hours and do-not-disturb expiry. |
-| [Catch-up brief on return](PARITY.md#L282) | IMP | b | hub_simulation checks the brief after a pause and its dismissal. |
+| [Attention policy: mode, digest interval, dedupe window](PARITY.md#L280) | IMP | a | Live `scripts/e2e/inbox-policy.sh` checked that three gateway notices with two dedupe keys made two entries. Balanced allowed both, Quiet only the urgent one. It read back a 15-minute digest interval without waiting for delivery. |
+| [Quiet hours with timezone; do-not-disturb with pause-until](PARITY.md#L281) | IMP | a | Live `scripts/e2e/inbox-policy.sh` checked that UTC quiet hours let the urgent notice through. A one-hour desktop pause held both notices until manual Resume. Expiry has simulation coverage. |
+| [Catch-up brief on return](PARITY.md#L282) | IMP | a | Live `scripts/e2e/inbox-policy.sh` finished a gateway turn while paused. Resume showed it in the desktop brief. Dismiss removed the brief on another connection and kept both notices. |
 | [Desktop notifications and dock badge for attention and urgent](PARITY.md#L283) | CORE | a | `e2e/swarm-ui.sh` checks that the desktop host posts each live attention and urgent notice once and sets the badge to two. The unbundled run does not show OS banners. |
 
 ### Artifacts
