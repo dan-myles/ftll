@@ -62,6 +62,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::panel::view(s, &th, window));
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
+    overlays.extend(crate::pulls::view::swarm_menu(s, &th));
     overlays.extend(crate::settings::view::overlay(s, &th));
     // Fleet UI
     overlays.push(crate::machines::dialogs::view(s, &th));

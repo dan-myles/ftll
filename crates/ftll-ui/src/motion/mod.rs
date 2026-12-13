@@ -176,7 +176,9 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     if s.composer.popover.expects_results(request) {
         return true;
     }
-    if p.acting.as_ref().is_some_and(|(id, ..)| id == request) {
+    if p.acting.as_ref().is_some_and(|(id, ..)| id == request)
+        || (p.tab == crate::pulls::Tab::Guide && p.guide.writing.as_ref() == Some(request))
+    {
         return true;
     }
     // New project and Publish (N1): the answer the open sheet waits on (whose account, published,
@@ -225,6 +227,14 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         return false;
     };
     match reply {
+        Reply::Swarm(ftll_protocol::swarm::Reply::Report { batch, .. }) => {
+            let ui = &s.hub.batches;
+            ui.open.as_ref() == Some(batch)
+                && ui
+                    .asked
+                    .as_ref()
+                    .is_some_and(|(id, wanted)| id == request && wanted == batch)
+        }
         Reply::Pulls(Pulls::List { .. }) => p.listed && p.listing.as_ref() == Some(request),
         Reply::Pulls(Pulls::View { view }) => {
             p.viewing.as_ref() == Some(request)

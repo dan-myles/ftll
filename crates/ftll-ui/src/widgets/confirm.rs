@@ -119,6 +119,11 @@ fn opaque(th: &Theme, panel: El, mut enter: rune::Transition, edge: rune::Edge) 
         .transition_opacity_motion(rune::Anim::INSTANT, motion::EXIT)
 }
 
+/// Keep result rows behind a picker covered while it opens and closes.
+pub fn below_picker(th: &Theme, panel: El) -> El {
+    opaque(th, panel, motion::float_in(th), rune::Edge::Top)
+}
+
 /// Rise through half the gap above the composer without ever covering it.
 pub fn above_composer(th: &Theme, panel: El) -> El {
     opaque(

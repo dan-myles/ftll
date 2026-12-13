@@ -146,7 +146,7 @@ fn row_mark(p: &Pulls, checks: PrChecks) -> Option<Status> {
     }
 }
 
-fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
+fn filter_swarms(s: &State) -> Option<impl Iterator<Item = &ftll_protocol::captain::Captain>> {
     let p = &s.pulls;
     let project = p.open.as_ref()?;
     let swarms = s
@@ -154,10 +154,16 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
         .hubs
         .captains
         .iter()
-        .filter(|c| &c.project == project && !c.archived);
+        .filter(move |c| &c.project == project && !c.archived);
     if p.captain.is_none() && swarms.clone().next().is_none() {
         return None;
     }
+    Some(swarms)
+}
+
+fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
+    let p = &s.pulls;
+    let _ = filter_swarms(s)?;
     let label = match &p.captain {
         None => th.tr("All pull requests"),
         Some(id) => s.captain(id).map_or(th.tr("Unavailable swarm"), |c| &c.name),
@@ -179,36 +185,43 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
             text::line(th, th.tr("Linked threads in the first 100 matches"), text::FIGURE).color(th.ink3),
         );
     }
-    if p.choose_swarm {
-        const MENU: &str = "pulls-swarm-menu";
-        let th = &glass::admitted(th, p.swarm_glass);
-        let choices = col()
-            .w_full()
-            .max_h(size::ROW * 5.0)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .child(
-                parts::menu_row(th, th.tr("All pull requests"), p.captain.is_none(), false, None)
-                    .key("pulls-swarm-all")
-                    .on_press(|s: &mut State| s.pulls_swarm(None)),
-            )
-            .children(swarms.map(|c| {
-                let id = c.id.clone();
-                parts::menu_row(th, &c.name, p.captain.as_ref() == Some(&id), false, None)
-                    .key(format!("pulls-swarm-{id}"))
-                    .on_press(move |s: &mut State| s.pulls_swarm(Some(id.clone())))
-            }));
-        filter = filter.child(
-            parts::menu(th, MENU, vec![choices])
-                .w(size::MENU)
-                .on_mount(|s: &mut State, _| {
-                    glass::BlurSlot::admit(s, MENU, |s| (&mut s.appearance.blur, &mut s.pulls.swarm_glass));
-                })
-                .anchored_fit("pulls-swarm", Side::Bottom, Align::Start, space::X1)
-                .raise()
-                .modal(true, |s: &mut State| s.pulls.choose_swarm = false),
-        );
-    }
     Some(filter)
+}
+
+// Draw above the frame's rounded clip. Inside it Rune samples an empty
+// layer for the blur and the result titles show through the menu.
+pub(crate) fn swarm_menu(s: &State, th: &Theme) -> Option<El> {
+    let p = &s.pulls;
+    if !p.choose_swarm || p.kind == super::Kind::Issues || s.sidebar.settings || s.machines.open {
+        return None;
+    }
+    let swarms = filter_swarms(s)?;
+    const MENU: &str = "pulls-swarm-menu";
+    let th = &glass::admitted(th, p.swarm_glass);
+    let choices = col()
+        .w_full()
+        .max_h(size::ROW * 5.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(
+            parts::menu_row(th, th.tr("All pull requests"), p.captain.is_none(), false, None)
+                .key("pulls-swarm-all")
+                .on_press(|s: &mut State| s.pulls_swarm(None)),
+        )
+        .children(swarms.map(|c| {
+            let id = c.id.clone();
+            parts::menu_row(th, &c.name, p.captain.as_ref() == Some(&id), false, None)
+                .key(format!("pulls-swarm-{id}"))
+                .on_press(move |s: &mut State| s.pulls_swarm(Some(id.clone())))
+        }));
+    Some(
+        crate::widgets::below_picker(th, parts::menu(th, MENU, vec![choices]).w(size::MENU))
+            .on_mount(|s: &mut State, _| {
+                glass::BlurSlot::admit(s, MENU, |s| (&mut s.appearance.blur, &mut s.pulls.swarm_glass));
+            })
+            .anchored_fit("pulls-swarm", Side::Bottom, Align::Start, space::X1)
+            .raise()
+            .modal(true, |s: &mut State| s.pulls.choose_swarm = false),
+    )
 }
 
 fn list(s: &State, th: &Theme) -> El {
@@ -334,7 +347,7 @@ fn list(s: &State, th: &Theme) -> El {
                 .grow(1.0)
                 .h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(body),
+                .child(motion::screen(body)),
         )
 }
 

@@ -32,7 +32,7 @@ pub(super) fn layers(p: &Pulls, th: &Theme) -> Option<El> {
             .w_full()
             .max_h(space::X8 * 5.0)
             .scroll(rune::ScrollSpec { stick_bottom: false });
-        panel = panel.child(list.children(stack.layers.iter().rev().map(|layer| {
+        let layers = stack.layers.iter().rev().map(|layer| {
             let number = layer.number;
             let active = page.row.number == number;
             let item = row()
@@ -64,7 +64,8 @@ pub(super) fn layers(p: &Pulls, th: &Theme) -> Option<El> {
             } else {
                 motion::hover(item, th.hover)
             }
-        })));
+        });
+        panel = panel.child(motion::unfold(list.children(layers)));
     }
     Some(panel)
 }

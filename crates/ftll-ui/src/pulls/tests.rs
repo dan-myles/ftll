@@ -121,6 +121,23 @@ fn a_swarm_narrows_the_current_search_and_replaces_an_outstanding_list() {
     press(&mut rt, "pulls-swarm");
     assert!(rt.find("pulls-swarm-menu").is_some());
     assert_eq!(before, list_top(&rt));
+    // A raised menu can still inherit the frame’s rounded clip. Its frost
+    // must sample the list on the window target, outside that isolated layer.
+    let mut depth = 0;
+    let mut frosted = false;
+    for instance in &rt.instances {
+        use rune::render::Kind;
+        match instance.kind() {
+            Some(Kind::Layer) => depth += 1,
+            Some(Kind::LayerEnd) => depth -= 1,
+            Some(Kind::BackdropBlur) => {
+                assert_eq!(depth, 0);
+                frosted = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(frosted);
     rt.key(rune::KeyEvent {
         key: rune::Key::Escape,
         mods: Default::default(),
@@ -501,8 +518,15 @@ fn the_guide_opens_the_reviewed_file_and_drops_a_late_rewrite() {
     assert!(held(&rt, "pulls-guide-write"));
     answer(&mut rt, &request, Ok(scenes::written()));
     assert!(rt.find("pulls-guide-note").is_some());
+    let controls = |rt: &Runtime<State>| {
+        ["pulls-guide-back", "pulls-guide-next"].map(|key| rt.presented(key).unwrap().0)
+    };
+    rt.settle_all();
+    let before = controls(&rt);
     press(&mut rt, "pulls-guide-mark");
     press(&mut rt, "pulls-guide-next");
+    rt.settle_all();
+    assert_eq!(before, controls(&rt));
     assert!(rt.find("pulls-guide-note").is_none());
     press(&mut rt, "pulls-guide-open");
     assert_eq!(rt.state.pulls.tab, super::Tab::Files);

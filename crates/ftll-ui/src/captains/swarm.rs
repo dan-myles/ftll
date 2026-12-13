@@ -487,15 +487,11 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             _ => None,
         };
         let title = item_title(batch, item);
-        // Motion (A1): an item's words cross-fade when its state changes.
-        let meta = motion::swap(
-            &format!("batch-item-meta-{}", item.key),
-            word,
-            text::clipped(th, meta.join(" · "), text::FIGURE).color(if mark == Status::Waiting {
-                th.ink2
-            } else {
-                th.ink3
-            }),
+        // Clear the previous status before showing a result in the same line.
+        let meta = motion::screen(
+            text::clipped(th, meta.join(" · "), text::FIGURE)
+                .key(format!("batch-item-meta-{}.{word}", item.key))
+                .color(if mark == Status::Waiting { th.ink2 } else { th.ink3 }),
         );
         // The pane's row, in a family of its own: these line up with each other at the batch
         // view's edge, not with the overview's rows.
@@ -546,7 +542,9 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                         })),
                 );
             }
-            None => rows.push(quiet(th, th.tr("Reading the report…"))),
+            None => rows.push(motion::screen(
+                quiet(th, th.tr("Reading the report…")).key("batch-report-loading"),
+            )),
         }
     }
     col()

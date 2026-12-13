@@ -484,3 +484,24 @@ pub fn guide(s: &mut State) {
     s.pulls.guide.writing = Some(id.clone());
     reply(s, &id, written());
 }
+
+/// The guide arrives, then the reader steps to the next file and back.
+pub fn motion_guide(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    tour(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(super::guide::write)),
+        (
+            0.9,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.pulls.guide.writing.clone()?,
+                    reply: written(),
+                })
+            }),
+        ),
+        (1.6, Step::Act(|s| super::guide::step(s, true))),
+        (2.2, Step::Act(|s| super::guide::step(s, false))),
+    ]));
+}

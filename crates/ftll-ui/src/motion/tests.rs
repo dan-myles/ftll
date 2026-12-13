@@ -835,6 +835,12 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             s.open_thread(id)
         }),
         // Pull requests (N3): its tabs, the merge and close cards, another pull request, a filter.
+        ("pulls-swarm", "swarm-menu", |s, _| {
+            s.pulls.choose_swarm = !s.pulls.choose_swarm
+        }),
+        ("pulls-stack", "layers", |s, _| {
+            s.pulls.stack_open = !s.pulls.stack_open
+        }),
         ("pulls", "checks-tab", |s, _| {
             use crate::pulls::Tab;
             let tab = if s.pulls.tab == Tab::Checks {

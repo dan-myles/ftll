@@ -295,6 +295,11 @@ pub const SCENES: &[Scene] = &[
     ("motion-move", motion::moving),
     ("motion-batch-view", motion::batch_view),
     ("motion-pulls", motion::pulls),
+    ("motion-pulls-guide", crate::pulls::scenes::motion_guide),
+    (
+        "motion-batch-review",
+        crate::captains::swarm::scenes::review_results,
+    ),
     ("motion-publish", motion::publish),
     ("motion-suggestion", crate::composer::scenes::suggestion_arrives),
     ("motion-references", crate::composer::scenes::references_arrive),

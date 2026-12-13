@@ -7,7 +7,7 @@ use super::{
 use crate::i18n::Translate;
 use crate::{
     app::State,
-    theme::{self, Theme, glass, parts::Tone, space, text},
+    theme::{self, Theme, glass, motion, parts::Tone, space, text},
 };
 use ftll_protocol::{Command, Reply, RequestId, pulls};
 use rune::{El, Tx, col, el, row};
@@ -73,7 +73,7 @@ impl Pulls {
     }
 }
 
-fn write(s: &mut State) {
+pub(super) fn write(s: &mut State) {
     let Some(thread) = s.current_thread() else { return };
     let p = &s.pulls;
     let Some((number, head)) = &p.diff_of else { return };
@@ -90,7 +90,7 @@ fn write(s: &mut State) {
     s.pulls.guide.writing = s.send(command);
 }
 
-fn step(s: &mut State, next: bool) {
+pub(super) fn step(s: &mut State, next: bool) {
     let guide = &mut s.pulls.guide;
     if next {
         guide.index = (guide.index + 1).min(guide.order.len().saturating_sub(1));
@@ -125,12 +125,26 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     let generated = guide.notes.get(&file);
     let count = guide.order.len();
     let held = guide.writing.is_some();
+    // Reserve each control’s widest label in the current language, including
+    // when the row wraps. The next press should land on the same button.
+    let width = |labels: &[&str]| {
+        labels
+            .iter()
+            .map(|label| rune::text::measure(label, &[], th.text(text::UI_STRONG), None).0)
+            .fold(0.0, f32::max)
+            + space::X8
+    };
+    let titles = [
+        th.tr("Write guide"),
+        th.tr("Rewrite guide"),
+        th.tr("Writing guide…"),
+    ];
     let title = if held {
-        th.tr("Writing guide…")
+        titles[2]
     } else if guide.notes.is_empty() {
-        th.tr("Write guide")
+        titles[0]
     } else {
-        th.tr("Rewrite guide")
+        titles[1]
     };
     let can_write = s
         .current_thread()
@@ -163,8 +177,14 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
                 held || p.busy(),
                 write,
             )
+            .min_w(width(&titles))
         }));
-    let mut body = col().key("pulls-guide").w_full().gap(space::X3).child(top);
+    // Retire the whole stop before revealing its replacement. Two sets of
+    // code showing through one another are unreadable even for a frame.
+    let mut body = col()
+        .key(format!("pulls-guide-stop-{file}-{}", generated.is_some()))
+        .w_full()
+        .gap(space::X3);
     if let Some(error) = &guide.error {
         body = body.child(
             text::para(th, error.clone(), text::UI)
@@ -269,10 +289,12 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     }
     let seen = guide.seen.contains(&file);
     let last = guide.index + 1 == count;
+    let mark = [th.tr("Mark reviewed"), th.tr("Mark unread")];
+    let next = [th.tr("Next"), th.tr("Conversation")];
     let controls = row()
         .key("pulls-guide-controls")
         .w_full()
-        .gap(space::X2)
+        .gap(space::X1)
         .center_y()
         .flex_wrap()
         .child(
@@ -290,49 +312,59 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
                 },
             ),
         )
-        .child(action(
-            th,
-            "pulls-guide-mark",
-            if seen {
-                th.tr("Mark unread")
-            } else {
-                th.tr("Mark reviewed")
-            },
-            Tone::Quiet,
-            false,
-            move |s| {
-                let seen = &mut s.pulls.guide.seen;
-                if !seen.remove(&file) {
-                    seen.insert(file);
-                }
-            },
-        ))
-        .child(el().grow(1.0))
-        .child(action(
-            th,
-            "pulls-guide-back",
-            th.tr("Previous"),
-            Tone::Quiet,
-            guide.index == 0,
-            |s| step(s, false),
-        ))
-        .child(action(
-            th,
-            "pulls-guide-next",
-            if last {
-                th.tr("Conversation")
-            } else {
-                th.tr("Next")
-            },
-            Tone::Secondary,
-            false,
-            move |s| {
-                if last {
-                    s.pulls_tab(Tab::Conversation);
-                } else {
-                    step(s, true);
-                }
-            },
-        ));
-    body.child(excerpt).child(controls)
+        .child(
+            action(
+                th,
+                "pulls-guide-mark",
+                mark[usize::from(seen)],
+                Tone::Quiet,
+                false,
+                move |s| {
+                    let seen = &mut s.pulls.guide.seen;
+                    if !seen.remove(&file) {
+                        seen.insert(file);
+                    }
+                },
+            )
+            .min_w(width(&mark)),
+        )
+        .child(
+            row()
+                .grow(1.0)
+                .center_y()
+                .gap(space::X1)
+                .child(el().grow(1.0))
+                .child(action(
+                    th,
+                    "pulls-guide-back",
+                    th.tr("Previous"),
+                    Tone::Quiet,
+                    guide.index == 0,
+                    |s| step(s, false),
+                ))
+                .child(
+                    action(
+                        th,
+                        "pulls-guide-next",
+                        next[usize::from(last)],
+                        Tone::Secondary,
+                        false,
+                        move |s| {
+                            if last {
+                                s.pulls_tab(Tab::Conversation);
+                            } else {
+                                step(s, true);
+                            }
+                        },
+                    )
+                    .min_w(width(&next)),
+                ),
+        );
+    col()
+        .key("pulls-guide")
+        .w_full()
+        .gap(space::X3)
+        .child(top)
+        .child(controls)
+        .child(motion::screen(body.child(excerpt)))
 }

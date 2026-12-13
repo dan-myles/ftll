@@ -206,3 +206,76 @@ pub fn start(s: &mut State) {
         start.items = TextEdit::new("ftll-store, ftll-link, ftll-mcp, ftll-ui, ftll-client");
     }
 }
+
+/// Each completed item and its newly queued reviewer arrive in the same hub update.
+pub fn review_results(s: &mut State) {
+    crate::captains::scenes::page(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    let mut batch = batch_at(named(), 0.5);
+    batch.items.truncate(2);
+    batch.collect = Collect::Review;
+    batch.max_parallel = 2;
+    s.apply(hubs_with(s, batch.clone()));
+    s.open_batch(batch.id.clone());
+
+    let mut steps = Vec::new();
+    for (i, t) in [(0, 0.45), (1, 1.05)] {
+        let item = &mut batch.items[i];
+        item.state = ItemState::Done;
+        item.ended_at = Some(at(t));
+        item.answer = Some("Updated the edition and ran the crate tests.".into());
+        let reviewer = Item {
+            key: format!("Review #{} · {}", i + 1, item.key),
+            state: ItemState::Queued,
+            attempt: 1,
+            machine: None,
+            thread: None,
+            model: None,
+            started_at: None,
+            ended_at: None,
+            note: None,
+            answer: None,
+        };
+        batch.items.push(reviewer);
+        steps.push((t, Step::update(hubs_with(s, batch.clone()))));
+        let reviewer = &mut batch.items[i + 2];
+        reviewer.state = ItemState::Running;
+        reviewer.machine = Some("studio".into());
+        reviewer.thread = Some(format!("review-{i}").as_str().into());
+        reviewer.started_at = Some(at(t + 0.25));
+        steps.push((t + 0.25, Step::update(hubs_with(s, batch.clone()))));
+    }
+    for (i, t) in [(2, 1.9), (3, 2.5)] {
+        let item = &mut batch.items[i];
+        item.state = ItemState::Done;
+        item.answer = Some("Checked the manifest and test output. No findings.".into());
+        item.ended_at = Some(at(t));
+        if batch.items.iter().all(|i| i.state.settled()) {
+            batch.state = BatchState::Done;
+            batch.ended_at = Some(at(t));
+            batch.report = true;
+        }
+        steps.push((t, Step::update(hubs_with(s, batch.clone()))));
+    }
+    steps.push((
+        2.9,
+        Step::Answer(|s| {
+            let (request, id) = s.hub.batches.asked.clone()?;
+            let batch = s.batch(&id)?;
+            let mut text = format!("# {TITLE}\n\n{}\n", batch.rollup().words());
+            for i in [0, 2, 1, 3] {
+                let item = batch.items.get(i)?;
+                text.push_str(&format!(
+                    "\n## {} · done\n\n{}\n",
+                    item.key,
+                    item.answer.as_ref()?
+                ));
+            }
+            Some(Update::Replied {
+                request,
+                reply: ftll_protocol::Reply::Swarm(ftll_protocol::swarm::Reply::Report { batch: id, text }),
+            })
+        }),
+    ));
+    s.motion.play(Feed::new(steps));
+}
