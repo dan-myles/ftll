@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 59 | 22 | 0 | 81 |
-| NICE | 29 | 29 | 0 | 58 |
+| IMP | 62 | 19 | 0 | 81 |
+| NICE | 30 | 28 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 205 | 51 | 0 | 256 |
+| Total | 209 | 47 | 0 | 256 |
 
 ## How to read the table
 
@@ -59,12 +59,12 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Auto-generated titles](PARITY.md#L30) | CORE | a | satellite `e2e_sidebar` waits for OpenCode to replace the default title. |
 | [Archive / unarchive, archived list](PARITY.md#L31) | CORE | a | Live `scripts/e2e/sidebar.sh` archived a thread, verified it left the active list, restored it from Archived and checked its saved shelf. |
 | [Delete thread](PARITY.md#L32) | CORE | a | satellite `e2e_sidebar` deletes the session and checks OpenCode returns 404. |
-| [Pin / reorder (drag) threads](PARITY.md#L33) | IMP | b | `sidebar::tests` drags a row and checks the new order. |
+| [Pin / reorder (drag) threads](PARITY.md#L33) | IMP | a | Live `scripts/e2e/navigation.sh` dragged the first thread to last, checked all three saved ranks, pinned it and verified the pin survived restart. |
 | [Settle (done) / unsettle, auto-settle after N days or PR merge](PARITY.md#L34) | IMP | a | Live `scripts/e2e/sidebar.sh` moved a thread to Settled and undid the move. Automatic settlement remains component-tested. |
 | [Snooze / wake with presets and custom time](PARITY.md#L35) | NICE | a | Live `scripts/e2e/sidebar.sh` snoozed for an hour, expanded Snoozed and woke the thread. Custom time entry remains component-tested. |
 | [Undo sidebar actions (5 s toast, mod+z)](PARITY.md#L36) | NICE | a | Live `scripts/e2e/sidebar.sh` clicked Undo on the settle toast and checked the saved placement revision. It did not test the keyboard shortcut or expiry. |
 | [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | a | Live `scripts/e2e/sidebar.sh` checked the unread badge after a gateway reply and after marking a restored thread unread. The commander retained the mark. |
-| ["Working" section and thread groups (beta)](PARITY.md#L38) | NICE | b | `organize::tests` exercises Working and named groups. |
+| ["Working" section and thread groups (beta)](PARITY.md#L38) | NICE | a | Live `scripts/e2e/navigation.sh` added Release notes to Launch week and checked both the group header and stored name. Working remains Runtime-tested. |
 | [Fork thread from a response](PARITY.md#L39) | IMP | a | `e2e_two_satellites::extras` verifies fork ancestry, recall and the clear boundary. |
 | [Side chats (`/side`, `/btw`, "Ask in side chat" on a selection)](PARITY.md#L40) | NICE | a | `e2e_two_satellites::extras` checks side-chat recall and unchanged parent history. Window behavior has Runtime coverage. |
 | [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | a | Live `scripts/e2e/sidebar.sh` searched for quartz and verified the gateway reply in app and a thread title on sat-docs, including both location labels. Branch and PR queries were outside this run. |
@@ -73,8 +73,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |
 | [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | a | Live `scripts/e2e/turn-details.sh` opened Details with Cmd+I after a gateway turn and checked its model, Git branch, context and token counts. No linked PR or tasks in this run. |
 | [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | b | windows tests cover independent window state and subscriptions. |
-| [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | b | `sidebar::tests` exercises digit and bracket navigation. |
-| [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | b | `sidebar::tests` checks Resume. `e2e_composer` covers crash reconciliation without pressing Resume. |
+| [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | a | Live `scripts/e2e/navigation.sh` used Cmd+1 and both Cmd+Shift+bracket shortcuts after a drag and checked the open thread each time. |
+| [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | a | Live `scripts/e2e/navigation.sh` restarted `ftll up` during a write approval. The original run was interrupted and OpenCode reported a failed recovery run. Resume sent `continue` once, recalled the original word and left the file unwritten. |
 | [Session restart / `/clear` (fresh provider session in the same thread)](PARITY.md#L49) | IMP | a | `e2e_two_satellites::extras` clears a session and checks the old code word is gone. |
 
 ### Chat transcript rendering
