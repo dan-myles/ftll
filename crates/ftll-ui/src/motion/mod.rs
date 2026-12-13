@@ -157,8 +157,8 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 ///
 /// Pull requests (N3): an act answered, done or refused ("Approving" gives way to "Approved",
 /// the buttons come back), and the page and list read again after it (the review lands in the
-/// conversation, a merged pull request leaves the open list). A page or list read fresh, for
-/// another pull request or filter, lands at once.
+/// conversation, a merged pull request leaves the open list). A visible list also fades in
+/// when its loading message gives way to rows, an empty result or an error.
 pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     use ftll_protocol::Reply;
     use ftll_protocol::hub::artifact::Reply as Artifacts;
@@ -190,7 +190,21 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     {
         return true;
     }
-    if s.shows_root_listing(request) || s.composer.popover.expects_results(request) {
+    if s.shows_account_listing(request)
+        || s.shows_root_listing(request)
+        || s.composer.popover.expects_results(request)
+    {
+        return true;
+    }
+    // A project can still owe both lists a reply after switching tabs.
+    if p.open.is_some()
+        && match p.kind {
+            crate::pulls::Kind::Pulls => {
+                !p.views.open && !p.views.sorting && p.listing.as_ref() == Some(request)
+            }
+            crate::pulls::Kind::Issues => p.issues.listing.as_ref() == Some(request),
+        }
+    {
         return true;
     }
     if p.acting.as_ref().is_some_and(|(id, ..)| id == request)
@@ -252,14 +266,12 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
                     .as_ref()
                     .is_some_and(|(id, wanted)| id == request && wanted == batch)
         }
-        Reply::Pulls(Pulls::List { .. }) => p.listed && p.listing.as_ref() == Some(request),
         Reply::Pulls(Pulls::View { view }) => {
             p.viewing.as_ref() == Some(request)
                 && p.page
                     .as_ref()
                     .is_some_and(|page| page.row.number == view.row.number)
         }
-        Reply::Issues(Issues::List { .. }) => issues.listed && issues.listing.as_ref() == Some(request),
         Reply::Issues(Issues::View { view }) => {
             issues.viewing.as_ref() == Some(request)
                 && issues

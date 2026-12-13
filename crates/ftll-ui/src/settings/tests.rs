@@ -446,11 +446,22 @@ fn only_a_confirmed_empty_account_list_offers_the_first_account() {
     step(&mut rt);
     let list = |c: &Command| matches!(c, Command::Account(credential::Command::List));
     assert!(rt.find("accounts-loading").is_some() && rt.find("accounts-empty").is_none());
-    answer(
-        &mut rt,
-        recorder.find(list).0,
-        Err(RpcError::new(ErrorCode::Unreachable, "Timed out.")),
-    );
+    let request = recorder.find(list).0;
+    rt.update(move |s, tx| {
+        crate::motion::apply(
+            s,
+            Update::Failed {
+                request,
+                command: None,
+                error: RpcError::new(ErrorCode::Unreachable, "Timed out."),
+            },
+            tx,
+        );
+    });
+    step(&mut rt);
+    step(&mut rt);
+    let fade = rt.presented("accounts-failed").unwrap().1;
+    assert!(fade > 0. && fade < 1., "accounts error opacity {fade}");
     assert!(rt.find("accounts-empty").is_none() && rt.find("banner").is_none());
     press(&mut rt, "accounts-retry");
     assert_eq!(recorder.count_of(list), 2);

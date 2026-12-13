@@ -179,7 +179,7 @@ fn list(s: &State, th: &Theme) -> El {
                 .grow(1.0)
                 .h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(body),
+                .child(motion::screen(body)),
         )
 }
 

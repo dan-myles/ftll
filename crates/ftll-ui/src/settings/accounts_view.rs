@@ -28,15 +28,18 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .key("accounts-loading"),
             ];
         }
-        return vec![crate::widgets::retry(
-            th,
-            "accounts-retry",
-            th.tr("Couldn’t load accounts"),
-            a.error
-                .as_deref()
-                .unwrap_or(th.tr("The commander hasn't answered")),
-            State::list_accounts,
-        )];
+        return vec![
+            crate::widgets::retry(
+                th,
+                "accounts-retry",
+                th.tr("Couldn’t load accounts"),
+                a.error
+                    .as_deref()
+                    .unwrap_or(th.tr("The commander hasn't answered")),
+                State::list_accounts,
+            )
+            .key("accounts-failed"),
+        ];
     };
     let mut out = Vec::new();
     if let Some(error) = &a.error {

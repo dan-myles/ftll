@@ -119,9 +119,7 @@ impl State {
             if self.shows_check(request)
                 || self.shows_artifact_read(request)
                 || self.shows_visual_render(request)
-                || (self.sidebar.settings && self.settings.accounts_page()
-                    && self.settings.query.text.trim().is_empty()
-                    && self.settings.accounts.loading.as_ref() == Some(request)));
+                || self.shows_account_listing(request));
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
         self.first_model_update(&update);

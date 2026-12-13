@@ -712,6 +712,19 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }
     };
     vec![
+        ("state-accounts-failed", "retry", |s, _| {
+            let accounts = &mut s.settings.accounts;
+            accounts.loading = accounts.loading.is_none().then(|| "account-list".into());
+        }),
+        ("state-pulls-loading", "empty", |s, _| {
+            s.pulls.listed = !s.pulls.listed;
+            s.pulls.listing = (!s.pulls.listed).then(|| "pull-list".into());
+        }),
+        ("state-issues-empty", "loading", |s, _| {
+            let issues = &mut s.pulls.issues;
+            issues.listed = !issues.listed;
+            issues.listing = (!issues.listed).then(|| "issue-list".into());
+        }),
         ("state-disconnected", "details", |s, _| {
             s.offline.details = !s.offline.details;
         }),

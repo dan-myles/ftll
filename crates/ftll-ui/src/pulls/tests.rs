@@ -113,15 +113,31 @@ fn retrying_a_failed_listing_waits_for_the_new_answer() {
     press(&mut rt, "pulls-list-retry");
     assert!(rt.find("pulls-list-loading").is_some());
     assert!(rt.find("pulls-list-empty").is_none());
-    assert!(matches!(&recorder.pulls()[..], [(_, Pr::List { .. })]));
+    let failed = |request| Update::Failed {
+        request,
+        command: None,
+        error: RpcError::new(ErrorCode::Unreachable, "Offline"),
+    };
+    let pending = recorder.pulls();
+    let [(id, Pr::List { .. })] = pending.as_slice() else {
+        panic!("expected one pull request listing")
+    };
+    let pulls = failed(id.clone());
+    assert!(crate::motion::ui_beat(&rt.state, &pulls));
     rt.update(|s, _| {
         s.pulls.kind = super::Kind::Issues;
         s.pulls.issues.list_error = Some("offline".into());
     });
     rt.frame(0.);
     press(&mut rt, "issues-list-retry");
-    assert!(rt.state.pulls.issues.listing.is_some());
+    let issues = failed(rt.state.pulls.issues.listing.clone().unwrap());
     assert!(rt.find("issues-list-loading").is_some());
+    assert!(!crate::motion::ui_beat(&rt.state, &pulls), "hidden pull requests");
+    rt.update(move |s, tx| crate::motion::apply(s, issues, tx));
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    let fade = rt.presented("issues-list-error").unwrap().1;
+    assert!(fade > 0. && fade < 1., "issue list error opacity {fade}");
 }
 
 #[test]

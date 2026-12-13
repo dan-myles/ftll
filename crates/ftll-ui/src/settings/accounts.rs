@@ -319,6 +319,13 @@ impl State {
         }
     }
 
+    pub(crate) fn shows_account_listing(&self, request: &RequestId) -> bool {
+        self.sidebar.settings
+            && self.settings.accounts_page()
+            && self.settings.query.text.trim().is_empty()
+            && self.settings.accounts.loading.as_ref() == Some(request)
+    }
+
     /// Asks the commander for every account. Without a connection, nothing is asked.
     pub fn list_accounts(&mut self) {
         if self.outbox.is_none() {

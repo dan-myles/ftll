@@ -232,7 +232,11 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     }
     // Accounts are the commander's, for every machine: no place to show them for.
     if s.settings.page == Page::Accounts {
-        out.extend(super::accounts_view::page(s, th));
+        out.extend(
+            super::accounts_view::page(s, th)
+                .into_iter()
+                .map(theme::motion::screen),
+        );
         return out;
     }
     let page = s.settings.page;
