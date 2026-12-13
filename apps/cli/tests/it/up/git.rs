@@ -352,3 +352,206 @@ async fn gateway_grouped_turn_restores_both_repositories() {
     );
     up.stop();
 }
+
+/// An equally old archive under a project-specific "never" rule is the control.
+/// Only the satellite's first hourly tick can park the other checkout here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Git and OpenCode. Run scripts/e2e/git-branches.sh"]
+async fn restart_applies_saved_cleanup_and_keeps_the_project_override() {
+    use super::{Up, home_online, local_auth};
+    use crate::e2e_composer::snapshot;
+    use ftll_protocol::{config, settings, sidebar::Shelf};
+    use ftll_satellite::git::cleanup::SETTING;
+    use ftll_testkit::Client;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let start = || {
+        Up::start_with(&data, |cmd| {
+            cmd.env("FTLL_GH", "/usr/bin/false")
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1");
+        })
+        .unwrap()
+    };
+    let up = start();
+    let auth = local_auth(&data.join("commander"));
+    let mut app = Client::connect_as(up.addr, Some(auth.clone())).await;
+    home_online(&mut app).await;
+    let mut archived = Vec::new();
+    for name in ["sweep", "keep"] {
+        git(&root, &["init", "-q", "-b", "main", name]);
+        let path = root.join(name);
+        git(
+            &path,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Initial",
+            ],
+        );
+        let Reply::Project { project } = app
+            .command(Command::ProjectAdd {
+                path: path.to_str().unwrap().into(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("project")
+        };
+        let Reply::Thread { thread } = app
+            .command(Command::ThreadCreate {
+                project: project.id,
+                title: Some(name.into()),
+                model: None,
+                workspace: WorkspaceChoice::NewWorktree { base: None },
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("worktree")
+        };
+        app.command(Command::ThreadShelve {
+            thread: thread.id.clone(),
+            shelf: Shelf::Archived,
+        })
+        .await
+        .unwrap();
+        archived.push(thread);
+    }
+    let [sweep, keep] = archived.as_slice() else {
+        unreachable!()
+    };
+    let sweep_dir = Path::new(&sweep.workspace.as_ref().unwrap().path);
+    let keep_dir = Path::new(&keep.workspace.as_ref().unwrap().path);
+    let branch = git(sweep_dir, &["branch", "--show-current"]);
+    assert!(keep_dir.join(".git").is_file());
+    for (level, days) in [
+        (settings::Level::Global, 1),
+        (
+            settings::Level::Project {
+                project: keep.project.clone(),
+            },
+            0,
+        ),
+    ] {
+        app.command(Command::Settings(settings::Command::Set {
+            key: SETTING.into(),
+            level,
+            value: Some(days.into()),
+            expect: None,
+        }))
+        .await
+        .unwrap();
+    }
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Reply::Config(config::Reply::Status { machines, .. }) = app
+                .command(Command::Config(config::Command::Status))
+                .await
+                .unwrap()
+                && machines.iter().any(|m| m.machine.as_str() == "home" && m.in_sync)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("cleanup settings applied");
+    drop(app);
+    up.stop();
+    let saved = ftll_satellite::loadout::files::load(&data.join("satellite/opencode"))
+        .unwrap()
+        .unwrap()
+        .settings;
+    assert_eq!(saved.get(SETTING, Some(&sweep.project)), 1);
+    assert_eq!(saved.get(SETTING, Some(&keep.project)), 0);
+    // Advance the age of both archived fixtures only while the satellite is stopped.
+    {
+        let db = ftll_satellite::store::Store::open(&data.join("satellite/ftlld.sqlite")).unwrap();
+        // Recovery of a partial clone used to give cleanup time to run
+        // before the satellite loaded the saved rules.
+        let partial = root.join("partial");
+        fs::create_dir(&partial).unwrap();
+        for n in 0..256 {
+            fs::write(partial.join(n.to_string()), "partial").unwrap();
+        }
+        let job = ftll_protocol::repo::CloneJob {
+            id: "partial".into(),
+            path: partial.to_str().unwrap().into(),
+            ..Default::default()
+        };
+        db.conn()
+            .execute(
+                "INSERT INTO clone_jobs(id,json) VALUES(?1,?2)",
+                (&job.id, serde_json::to_string(&job).unwrap()),
+            )
+            .unwrap();
+        let old = ftll_store::now() - 2 * 86_400_000;
+        for t in &archived {
+            assert_eq!(
+                db.conn()
+                    .execute(
+                        "UPDATE threads SET json=json_set(json, '$.sidebar.placed_at', ?1) WHERE id=?2",
+                        (old, t.id.as_str())
+                    )
+                    .unwrap(),
+                1
+            );
+            assert_eq!(db.thread(&t.id).unwrap().unwrap().sidebar.shelf, Shelf::Archived);
+        }
+    }
+    let up = start();
+    let mut app = Client::connect_as(up.addr, Some(auth)).await;
+    home_online(&mut app).await;
+    assert!(!root.join("partial").exists());
+    tokio::time::timeout(WAIT, async {
+        while tokio::fs::try_exists(sweep_dir).await.unwrap() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first cleanup pass missed the saved one-day rule");
+    assert_eq!(
+        snapshot(&mut app, &sweep.id)
+            .await
+            .thread
+            .workspace
+            .unwrap()
+            .parked
+            .as_ref(),
+        Some(&branch)
+    );
+    assert!(keep_dir.join(".git").is_file());
+    assert!(
+        snapshot(&mut app, &keep.id)
+            .await
+            .thread
+            .workspace
+            .unwrap()
+            .parked
+            .is_none()
+    );
+    assert_eq!(
+        git(&root.join("sweep"), &["rev-parse", &branch]),
+        git(&root.join("sweep"), &["rev-parse", "main"])
+    );
+    app.command(Command::ThreadShelve {
+        thread: sweep.id.clone(),
+        shelf: Shelf::Active,
+    })
+    .await
+    .unwrap();
+    assert_eq!(git(sweep_dir, &["branch", "--show-current"]), branch);
+    println!(
+        "First cleanup pass kept the protected project and parked the eligible archive. Unarchiving restored its branch."
+    );
+    up.stop();
+}

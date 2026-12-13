@@ -422,8 +422,6 @@ where
     );
     tokio::spawn(orchestrator.clone().keep_titles());
     tokio::spawn(orchestrator.clone().keep_idle());
-    // Cleanup (N3): archived threads' worktrees, by the commander's rule.
-    tokio::spawn(orchestrator.clone().keep_cleanup());
     // git
     let default_prefix =
         std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned());
@@ -472,6 +470,8 @@ where
         orchestrator.settings.set_server(server);
     }
     settings::take(&orchestrator, &applier.settings().await, &default_prefix);
+    // The first cleanup tick is immediate. Restore the saved rules before it runs.
+    tokio::spawn(orchestrator.clone().keep_cleanup());
     applier.on_settings(settings::hook(
         Arc::downgrade(&orchestrator),
         default_prefix,

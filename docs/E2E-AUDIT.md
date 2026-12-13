@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 81 | 0 | 0 | 81 |
-| NICE | 53 | 5 | 0 | 58 |
+| NICE | 54 | 4 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 251 | 5 | 0 | 256 |
+| Total | 252 | 4 | 0 | 256 |
 
 ## How to read the table
 
@@ -156,7 +156,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | a | `e2e/git-branches.sh` changes a stand-in check from passing to failing and observes the PR update and automatic follow-up on the watched thread. |
 | [Full PR review UI (list, filters, saved views, diff, comments, checks, reviewers, labels, merge, stacks, review guides)](PARITY.md#L111) | NICE | a | `e2e-composer.sh --review` opens a saved search, generates a guide and opens the diff for #186. Stack and write tests use a stand-in gh. |
 | [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | b | `issues_list_act_and_link_to_a_thread_through_gh` uses a scripted forge. Rune checks the linked thread. |
-| [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | b | satellite git covers cleanup eligibility and restart at removal. |
+| [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | a | Live `up::git::restart_applies_saved_cleanup_and_keeps_the_project_override` restarted `ftll up` with two archived worktrees aged two days and an interrupted clone. The first pass applied the saved one-day rule, kept the project with cleanup disabled and restored the original branch on unarchive. |
 
 ### Files / workspace
 
