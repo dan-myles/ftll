@@ -226,3 +226,84 @@ async fn a_commander_opened_to_the_lan_while_it_runs_takes_a_second_satellites_p
     assert!(refused.message.contains("--listen"), "{refused:?}");
     drop(fixed);
 }
+
+/// Run on a signed-in machine. Only the disposable commander listens on the tailnet.
+/// No Serve configuration, HTTPS certificates or second device required.
+#[test]
+#[ignore = "live tailnet: cargo test -p ftll-cli --test it reach::tailnet -- --ignored"]
+fn tailnet_pairing_pins_the_commander_and_the_app_reads_its_fleet() {
+    use ftll_link::pairing::{Fingerprint, PairingLink};
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("commander");
+    let client = root.path().join("client");
+    let (_hq, local) = commander(&data, &["--listen", "tailscale", "--relay", "commander"]);
+    let paired = ftll(&[
+        "pair",
+        "--port",
+        &local.port().to_string(),
+        "--data-dir",
+        data.to_str().unwrap(),
+        "--transport",
+        "tcp",
+        "--role",
+        "client",
+        "--scopes",
+        "read",
+    ]);
+    assert!(paired.status.success(), "{}", text(&paired.stderr));
+    let link: PairingLink = text(&paired.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("ftll://"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ip = Process::new("tailscale").args(["ip", "-4"]).output().unwrap();
+    assert!(ip.status.success());
+    assert_eq!(link.endpoint.host, text(&ip.stdout).trim());
+    assert_eq!(link.endpoint.port, local.port());
+    let join = |link: &PairingLink| {
+        ftll(&[
+            "join",
+            &link.to_string(),
+            "--role",
+            "client",
+            "--name",
+            "tailnet-reader",
+            "--data-dir",
+            client.to_str().unwrap(),
+        ])
+    };
+    let wrong = join(&PairingLink {
+        fingerprint: Fingerprint::of(b"wrong commander"),
+        ..link.clone()
+    });
+    assert!(!wrong.status.success());
+    assert!(
+        text(&wrong.stderr).contains("presented certificate fingerprint"),
+        "{}",
+        text(&wrong.stderr)
+    );
+    let joined = join(&link);
+    assert!(joined.status.success(), "{}", text(&joined.stderr));
+
+    let remote = ftll_client::remote::load_in(&client, &ftll_keychain::Keychain::file(&client))
+        .unwrap()
+        .unwrap();
+    assert_eq!(remote.commander, link.endpoint.addr());
+    let mut config = ftll_client::local_config("tailnet-reader");
+    config.remote(remote);
+    let (tx, rx) = mpsc::channel();
+    let _app = ftll_client::Client::start(config, move |update| {
+        if let ftll_client::Update::Stream {
+            item: ftll_protocol::StreamItem::Fleet(fleet),
+            ..
+        } = update
+        {
+            let _ = tx.send(fleet);
+        }
+    })
+    .unwrap();
+    assert!(!rx.recv_timeout(WAIT).expect("paired app reads the fleet").admin);
+}

@@ -2,15 +2,15 @@
 
 This audit covers every row marked `done` in [PARITY.md](PARITY.md). The initial inventory used
 `4737b1c61`. Each feature links to its source row. Mixed priorities count under their first
-priority. The five unranked rows are included once each.
+priority. Unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 81 | 0 | 0 | 81 |
 | NICE | 56 | 2 | 0 | 58 |
-| Unranked | 5 | 0 | 0 | 5 |
-| Total | 254 | 2 | 0 | 256 |
+| Unranked | 6 | 0 | 0 | 6 |
+| Total | 255 | 2 | 0 | 257 |
 
 ## How to read the table
 
@@ -250,6 +250,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one commander. |
 | [LAN pairing (one-time URL/QR)](PARITY.md#L162) | — | a | reach checks live LAN pairing. `e2e/machines-ui.sh` pairs a third satellite. |
+| [Tailscale HTTPS route](PARITY.md#L163) | — | a | On this Mac's live tailnet address, `reach::tailnet_pairing_pins_the_commander_and_the_app_reads_its_fleet` rejected a wrong pin, joined through the CLI with the right one and read the fleet through the saved app pairing. No second device or browser HTTPS was tested. |
 | [Desktop-managed SSH (push runtime, forward ports)](PARITY.md#L164) | — | a | ssh uses real FTLL processes with a stand-in ssh and isolated remote home. |
 | [Pairing auth with scoped session tokens, revocation, device approval](PARITY.md#L167) | — | a | trust checks device approval, scoped refusals and live revocation. |
 | [Thread transfer to another machine (git bundle)](PARITY.md#L169) | — | a | `e2e/move.sh` checks the destination checkout and conversation after transfer. |
