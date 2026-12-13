@@ -344,6 +344,8 @@ pub struct World {
     reports: VecDeque<Report>,
     /// Composer: how many times each message (by text) was taken into a period.
     pub taken: BTreeMap<String, u32>,
+    /// Prompts the server recognized by id on a later send, by text.
+    pub replayed: BTreeSet<String>,
     /// The order messages were taken in, per session.
     pub taken_order: BTreeMap<String, Vec<String>>,
     /// Starts sent while a period FTLL had been told of was open, by text and session.
@@ -415,6 +417,7 @@ impl World {
             calls: BTreeMap::new(),
             reports: VecDeque::new(),
             taken: BTreeMap::new(),
+            replayed: BTreeSet::new(),
             taken_order: BTreeMap::new(),
             starts_into_open: Vec::new(),
             announcements: 0,
@@ -1558,6 +1561,7 @@ impl World {
             state.inbox.iter().any(|e| e.id == id) || state.messages.iter().any(|m| m["id"] == id.as_str());
         if known {
             self.trace.push(format!("prompt {text:?} again in {session}"));
+            self.replayed.insert(text);
             self.wake(session);
             return Ok(());
         }

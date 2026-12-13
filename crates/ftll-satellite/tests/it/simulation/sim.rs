@@ -1945,6 +1945,33 @@ impl Sim {
                 joined = run.take();
                 run = landed.clone();
             }
+            // A replay can move a reply out of an already interrupted run.
+            // Check both owners against the very same interrupted execution.
+            if execution.ending == Some(Ending::Interrupted)
+                && let [reply] = replies.as_slice()
+                && let Some(owner) = &reply.run
+                && run.as_ref() == Some(owner)
+                && let Some(previous) = self.check.reply_owners.get(&reply.id)
+                && execution.prompts.iter().any(|text| {
+                    w.replayed.contains(text)
+                        && items.iter().any(|item| {
+                            item.run.as_ref() == Some(owner)
+                                && item.thread == reply.thread
+                                && matches!(&item.body, TurnItemBody::UserMessage { text: shown, .. } if shown == text)
+                        })
+                })
+            {
+                for prior in previous {
+                    let outcomes = self.check.ends.get(prior).map(Vec::as_slice);
+                    if self.check.threads.get(prior) != Some(&reply.thread)
+                        || !matches!(outcomes, Some([RunOutcome::Interrupted { .. }]))
+                    {
+                        out.push(format!("execution {index}'s reply moved from an unrelated run {prior}"));
+                    } else {
+                        periods.entry(prior.clone()).or_insert(Ending::Interrupted);
+                    }
+                }
+            }
             // Composer: its run went on into a later period, one a late steer started: that one's
             // end is the run's, and the two share it.
             let continued = run
@@ -2296,6 +2323,8 @@ struct Checker {
     /// The thread each run is in.
     threads: BTreeMap<RunId, ThreadId>,
     items: BTreeMap<TurnItemId, TurnItem>,
+    /// Runs that showed a reply before a replay moved it to a later run.
+    reply_owners: BTreeMap<TurnItemId, BTreeSet<RunId>>,
     violations: Vec<String>,
     trace: Vec<String>,
     /// Ids in order of first appearance, so traces compare across runs.
@@ -2338,6 +2367,18 @@ impl Checker {
                         .push(format!("item {n} {:?} {:?}", item.status, item.body));
                     if let Some(before) = self.items.get(&item.id) {
                         let from_ended = before.run.as_ref().is_some_and(|run| self.ends.contains_key(run));
+                        if from_ended
+                            && before.run != item.run
+                            && let Some(run) = &before.run
+                            && let TurnItemBody::AssistantMessage { text, .. } = &before.body
+                            && text.len() >= 7
+                            && matches!(&item.body, TurnItemBody::AssistantMessage { text: now, .. } if now.starts_with(text))
+                        {
+                            self.reply_owners
+                                .entry(item.id.clone())
+                                .or_default()
+                                .insert(run.clone());
+                        }
                         for problem in downgrade(before, &item, from_ended) {
                             self.violations.push(format!("item {}: {problem}", item.id));
                         }
