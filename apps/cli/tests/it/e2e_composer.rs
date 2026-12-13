@@ -32,7 +32,7 @@ impl Drop for Up {
     }
 }
 
-async fn start(data: &std::path::Path) -> (Up, Client) {
+pub(super) async fn start(data: &std::path::Path) -> (Up, Client) {
     use ftll_testkit::fleet::{UP_LISTENING, spawn};
     let mut command = Process::new(env!("CARGO_BIN_EXE_ftll"));
     command.args(["up", "--port", "0", "--data-dir"]).arg(data);

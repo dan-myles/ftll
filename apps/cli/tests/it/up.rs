@@ -367,6 +367,8 @@ mod links;
 #[cfg(unix)]
 mod navigation;
 #[cfg(unix)]
+mod operations;
+#[cfg(unix)]
 mod placement;
 #[cfg(unix)]
 mod projects;

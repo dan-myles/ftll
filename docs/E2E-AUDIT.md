@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 75 | 6 | 0 | 81 |
+| IMP | 77 | 4 | 0 | 81 |
 | NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 224 | 32 | 0 | 256 |
+| Total | 226 | 30 | 0 | 256 |
 
 ## How to read the table
 
@@ -297,7 +297,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll service install` (launchd, systemd user unit)](PARITY.md#L223) | IMP | a | PARITY records a disposable launchd install and restart on 2026-12-11. |
 | [`ftll machines add --ssh` (push binary, join, install service)](PARITY.md#L224) | IMP | a | ssh tests push, join and relink through a local ssh stand-in. The actual remote login remains untested. |
 | [`ftll doctor`](PARITY.md#L225) | NICE | a | satellite doctor tests inspect data, port and OpenCode status through the CLI. |
-| [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | b | commander `tools::transfer` checks bundles, move refusal and restore recovery without the CLI. |
+| [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | a | Live `e2e/operations.sh` refused a move while the commander ran, exported it after shutdown and blocked the source from restarting. After import, the same satellite reconnected and a gateway turn completed in the restored pinned project. |
 | [Tailscale `whois` auto-approval of tailnet peers](PARITY.md#L227) | NICE | b | auth and settings tests use a fake tailscale. No real tailnet was available. |
 
 ### MCP tools
@@ -404,7 +404,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | b | scheduler_simulation covers restart, pause and missed fires. |
 | [Triggers: thread and task events, PR status, webhook](PARITY.md#L299) | IMP | a | `e2e_swarm` posts a webhook and checks the batch results. Other event triggers have component tests. |
 | [Actions: wake an orchestrator, start a thread from a template, launch a swarm](PARITY.md#L300) | CORE | a | `e2e_automation` checks a template thread. `e2e_swarm` checks a webhook-launched batch. |
-| [Automation tab with a schedule editor](PARITY.md#L301) | IMP | b | `hub::automation::tests` edits a schedule and checks its preview and command. |
+| [Automation tab with a schedule editor](PARITY.md#L301) | IMP | a | Live `e2e/automation.sh` opened the schedule editor from the desktop palette, previewed three dates and saved a one-minute interval. The commander returned the same schedule description and thread brief. |
 | [Durable multi-stage workflows in code](PARITY.md#L302) | NICE | a | `e2e_swarm` restarts the commander between work and review and checks the combined report. |
 
 ### Captains

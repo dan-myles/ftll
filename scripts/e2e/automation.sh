@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 opencode --version
+cargo build -p ftll-desktop
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
