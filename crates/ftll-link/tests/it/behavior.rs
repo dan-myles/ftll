@@ -387,6 +387,38 @@ async fn too_many_requests_in_flight_are_refused() {
 }
 
 #[tokio::test]
+async fn a_ready_batch_keeps_order_and_releases_its_queue_space() {
+    const COUNT: u32 = 513;
+    let tight = LinkConfig {
+        max_queued: COUNT as usize * 4,
+        ..commander()
+    };
+    let (_link, mut incoming, mut raw) = raw_acceptor(tight).await;
+    // Each burst fills the byte limit. The pong proves all its messages are queued.
+    for start in [0, COUNT] {
+        let mut bytes = Vec::new();
+        for n in start..start + COUNT {
+            Frame::Notify(n.to_be_bytes().to_vec()).encode(&mut bytes);
+        }
+        Frame::Ping(7).encode(&mut bytes);
+        raw.send_bytes(&bytes).await;
+        let pong = tokio::time::timeout(Duration::from_secs(60), raw.recv())
+            .await
+            .unwrap();
+        assert_eq!(pong, Some(Frame::Pong(7)));
+
+        let number = |item| match item {
+            Inbound::Notify(p) => u32::from_be_bytes(p.as_bytes().try_into().unwrap()),
+            other => panic!("expected a notification, got {other:?}"),
+        };
+        assert_eq!(number(incoming.next().await.unwrap()), start);
+        // More than one Tokio poll budget, with one message left for the next turn.
+        assert!(incoming.ready(511).map(number).eq(start + 1..start + 512));
+        assert!(incoming.ready(511).map(number).eq([start + 512]));
+    }
+}
+
+#[tokio::test]
 async fn a_peer_that_outruns_the_reader_is_disconnected() {
     let tight = LinkConfig {
         max_queued: 1024 * 1024,

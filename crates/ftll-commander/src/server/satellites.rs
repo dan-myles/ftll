@@ -24,7 +24,6 @@ use ftll_protocol::{
     ClientRequest, ErrorCode, EventRecord, LogId, MachineId, Notification, Reply, Request, RequestId,
     RpcError, StreamItem,
 };
-use futures_util::FutureExt;
 
 use super::{Commander, Inner, Relays, closed_cleanly, lock, router};
 use crate::core::Registered;
@@ -32,7 +31,7 @@ use crate::mirror;
 
 /// How long a satellite has to register once linked.
 const REGISTER: Duration = Duration::from_secs(10);
-/// The most events mirrored in one transaction.
+/// The most incoming messages handled in one turn, including non-event notices.
 const BATCH: usize = 512;
 
 /// `bound` is the machine a paired satellite paired as, the only one it may register.
@@ -268,13 +267,14 @@ async fn feed(
             load: &mut load,
         };
         feeding.take(first);
-        while feeding.batch.len() < BATCH {
-            match incoming.next().now_or_never() {
-                Some(Some(next)) => feeding.take(next),
-                _ => break,
-            }
+        // Polling next() once per record can spend Tokio's cooperative budget
+        // before the queue is empty, splitting a backlog into small commits.
+        for next in incoming.ready(BATCH - 1) {
+            feeding.take(next);
         }
         if batch.is_empty() && load.is_none() {
+            // Even a continuous stream of relay notices must yield between batches.
+            tokio::task::yield_now().await;
             continue;
         }
         let fresh = !batch.is_empty();

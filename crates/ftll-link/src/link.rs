@@ -615,9 +615,23 @@ impl std::fmt::Debug for Incoming {
 impl Incoming {
     /// The next message; `None` once the link has closed and everything before has been taken.
     pub async fn next(&mut self) -> Option<Inbound> {
-        let (bytes, inbound) = self.rx.recv().await?;
+        let message = self.rx.recv().await?;
+        Some(self.take(message))
+    }
+
+    /// Takes up to `limit` queued messages in order, stopping as soon as the queue is empty.
+    /// Use after [`Self::next`] to batch a backlog without waiting for more messages.
+    pub fn ready(&mut self, limit: usize) -> impl Iterator<Item = Inbound> + '_ {
+        std::iter::from_fn(|| {
+            let message = self.rx.try_recv().ok()?;
+            Some(self.take(message))
+        })
+        .take(limit)
+    }
+
+    fn take(&self, (bytes, inbound): (usize, Inbound)) -> Inbound {
         self.link.shared.inbound.fetch_sub(bytes, Ordering::Relaxed);
-        Some(inbound)
+        inbound
     }
 
     pub fn link(&self) -> &Link {
