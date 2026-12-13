@@ -389,6 +389,8 @@ impl Sim {
         let store = Store::open(&self.dir.path().join("db")).unwrap();
         // As the daemon does at start: every thread's session, with how far it was told (S4).
         let interrupted = store.running_runs().unwrap();
+        self.check
+            .record_interrupted_work(&lock(&self.world), &store, &interrupted, &self.threads);
         let marks = store.session_marks().unwrap();
         backend.know(sessions.iter().map(|session| {
             (
@@ -1189,7 +1191,20 @@ impl Sim {
                 ),
                 // S4: its cursor may be a message id FTLL minted (time in it): not traced.
                 ftll_backend::BackendEventKind::Checkpoint { .. } => "checkpoint".into(),
-                ftll_backend::BackendEventKind::PeriodLost { .. } => "lost period".into(),
+                ftll_backend::BackendEventKind::PeriodLost { messages, keys } => {
+                    // A second run can show just an error, without moving the
+                    // original items. Remember the proposed run even in that case.
+                    if let Some(run) = &event.run {
+                        for work in self.check.interrupted_work.values_mut() {
+                            if keys.iter().any(|key| work.keys.contains(key))
+                                || messages.iter().any(|id| work.messages.contains(id))
+                            {
+                                work.replays.insert(run.clone());
+                            }
+                        }
+                    }
+                    "lost period".into()
+                }
                 other => format!("{other:?}"),
             };
             self.check
@@ -1712,6 +1727,7 @@ impl Sim {
         let mut waiting: BTreeSet<String> = BTreeSet::new();
         for (thread, _) in self.threads.clone() {
             let snapshot = self.snapshot(&thread).await;
+            self.check.check_replay(&lock(&self.world), &snapshot, &mut out);
             waiting.extend(snapshot.queue.iter().map(|message| message.text.clone()));
         }
         let client = self.client.lock().unwrap();
@@ -2332,6 +2348,14 @@ const RESTARTED: &str = "ftlld restarted";
 /// How a run ends when a Stop came before its message went out.
 const UNSENT: &str = "stopped before the prompt was sent";
 
+struct InterruptedWork {
+    original: RunId,
+    shown: BTreeSet<TurnItemId>,
+    keys: BTreeSet<String>,
+    messages: BTreeSet<String>,
+    replays: BTreeSet<RunId>,
+}
+
 #[derive(Default)]
 struct Checker {
     after: u64,
@@ -2345,6 +2369,8 @@ struct Checker {
     items: BTreeMap<TurnItemId, TurnItem>,
     /// Runs that showed a reply before a replay moved it to a later run.
     reply_owners: BTreeMap<TurnItemId, BTreeSet<RunId>>,
+    /// Work that was visible when the server died, keyed by execution.
+    interrupted_work: BTreeMap<usize, InterruptedWork>,
     violations: Vec<String>,
     trace: Vec<String>,
     /// Ids in order of first appearance, so traces compare across runs.
@@ -2352,6 +2378,109 @@ struct Checker {
 }
 
 impl Checker {
+    /// Use the backend keys to identify even the first, still empty text
+    /// item. A user message alone could be waiting for admission.
+    fn record_interrupted_work(
+        &mut self,
+        world: &World,
+        store: &Store,
+        interrupted: &[ftll_protocol::Run],
+        threads: &[(ThreadId, SessionId)],
+    ) {
+        for (index, execution) in world.executions.iter().enumerate() {
+            if execution.ending != Some(Ending::Killed) || self.interrupted_work.contains_key(&index) {
+                continue;
+            }
+            let Some((thread, _)) = threads.iter().find(|(_, s)| s.0 == execution.session) else {
+                continue;
+            };
+            let keys = execution
+                .assistants
+                .iter()
+                .map(|id| format!("text:{id}:0"))
+                .chain(execution.tools.iter().map(|(id, _, _)| format!("tool:{id}")))
+                .chain(execution.asks.iter().map(|(id, _)| format!("approval:{id}")))
+                .chain(
+                    world
+                        .calls
+                        .iter()
+                        .filter(|(_, call)| call.caller == index)
+                        .map(|(id, _)| format!("tool:{id}")),
+                );
+            for key in keys {
+                // A previous replay can have moved the item since its key was
+                // bound. Check the run the user sees in the current transcript.
+                if let Some(slot) = store.slot(thread, &key).unwrap()
+                    && let Some(run) = store.item(&slot.id).unwrap().and_then(|item| item.run)
+                    && interrupted.iter().any(|r| r.id == run)
+                {
+                    let work = self
+                        .interrupted_work
+                        .entry(index)
+                        .or_insert_with(|| InterruptedWork {
+                            original: run,
+                            shown: BTreeSet::new(),
+                            keys: BTreeSet::new(),
+                            messages: store
+                                .outbox(thread)
+                                .unwrap()
+                                .into_iter()
+                                .filter(|row| execution.prompts.contains(&row.prompt.text))
+                                .map(|row| row.message)
+                                .collect(),
+                            replays: BTreeSet::new(),
+                        });
+                    work.shown.insert(slot.id);
+                    work.keys.insert(key);
+                }
+            }
+        }
+    }
+
+    /// Recheck the visible transcript after replay settles. A recovered
+    /// completion or backend failure has its own ending, never Killed.
+    fn check_replay(&self, world: &World, snapshot: &ftll_protocol::ThreadSnapshot, out: &mut Vec<String>) {
+        for (&index, work) in &self.interrupted_work {
+            let original = &work.original;
+            if self.threads.get(original) != Some(&snapshot.thread.id) {
+                continue;
+            }
+            let prompts = &world.executions[index].prompts;
+            let belongs = |item: &TurnItem| {
+                work.shown.contains(&item.id)
+                    || matches!(&item.body, TurnItemBody::UserMessage { text, .. } if prompts.contains(text))
+            };
+            let mut owners: BTreeSet<_> = snapshot
+                .items
+                .iter()
+                .filter(|item| belongs(item))
+                .filter_map(|item| item.run.as_ref())
+                .collect();
+            owners.extend(
+                snapshot
+                    .runs
+                    .iter()
+                    .filter(|run| work.replays.contains(&run.id))
+                    .map(|run| &run.id),
+            );
+            let missing = work.shown.iter().any(|id| {
+                !snapshot
+                    .items
+                    .iter()
+                    .any(|item| &item.id == id && item.run.as_ref() == Some(original))
+            });
+            let interrupted = snapshot
+                .runs
+                .iter()
+                .any(|run| run.id == *original && run.status == ftll_protocol::RunStatus::Interrupted);
+            if !interrupted || missing || owners.len() != 1 || !owners.contains(original) {
+                out.push(format!(
+                    "killed execution {index} should stay in interrupted run {original}, got {owners:?}, missing output: {missing}"
+                ));
+            }
+        }
+    }
+
     fn name(&mut self, id: &str) -> usize {
         let next = self.names.len();
         *self.names.entry(id.to_owned()).or_insert(next)
@@ -2729,6 +2858,54 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
         }
     }
     out
+}
+
+/// A kill leaves one interrupted run. If the backend wrote a terminal
+/// marker while the daemon wasn't reading, replay must report that outcome.
+#[test]
+fn a_restart_during_a_streamed_reply_keeps_the_actual_outcome() {
+    use Action::*;
+    use ftll_protocol::RunStatus;
+
+    for expected in [RunStatus::Completed, RunStatus::Failed, RunStatus::Interrupted] {
+        super::runtime().block_on(async {
+            let mut sim = Sim::new(1, false);
+            lock(sim.world()).fixed_tools = Some(0);
+            let thread = sim.threads[0].0.clone();
+            for action in [
+                Send(0),
+                Wait(30),
+                Advance(0),
+                Advance(0),
+                Advance(0),
+                Publish(100),
+                Wait(30),
+                Drain(100),
+            ] {
+                sim.act(action).await;
+            }
+            let before = sim.snapshot(&thread).await;
+            assert!(before.items.iter().any(
+                |item| matches!(&item.body, TurnItemBody::AssistantMessage { text, .. } if !text.is_empty())
+            ));
+            if expected == RunStatus::Failed {
+                sim.act(FailStep(0)).await;
+            }
+            if expected != RunStatus::Interrupted {
+                sim.act(Finish(0)).await;
+            }
+            sim.act(Restart).await;
+            assert!(sim.settle().await.is_empty());
+            let after = sim.snapshot(&thread).await;
+            if expected == RunStatus::Interrupted {
+                assert_eq!(after.runs.len(), 1, "{:?}", after.runs);
+                assert_eq!(after.runs[0].id, before.runs[0].id);
+            }
+            assert_eq!(after.runs.last().unwrap().status, expected, "{:?}", after.runs);
+            let report = sim.finish().await;
+            assert!(report.violations.is_empty(), "{:?}", report.violations);
+        });
+    }
 }
 
 /// A restored thread switches to a newly added provider before its first read-back.

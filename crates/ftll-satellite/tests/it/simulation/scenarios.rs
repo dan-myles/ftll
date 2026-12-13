@@ -2041,8 +2041,8 @@ fn a_replacement_server_does_not_inherit_the_dead_period() {
 /// its tool, and the next read must keep both in the same run.
 #[test]
 fn a_retry_does_not_split_a_child_reports_reply_from_its_tool() {
-    // In 14381 the live period already ended before the retry read it.
-    for seed in [8995, 14381] {
+    // In 14381 and 47242 the live period already ended before the retry read it.
+    for seed in [8995, 14381, 47242] {
         clean(crate::simulation::random(seed));
     }
 }
