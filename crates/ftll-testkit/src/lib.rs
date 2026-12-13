@@ -9,6 +9,7 @@
 
 pub mod fleet;
 pub mod scripted;
+pub mod slack;
 
 pub use fleet::Fleet;
 

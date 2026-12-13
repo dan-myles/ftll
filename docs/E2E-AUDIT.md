@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 39 | 19 | 0 | 58 |
+| NICE | 40 | 18 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 235 | 21 | 0 | 256 |
+| Total | 236 | 20 | 0 | 256 |
 
 ## How to read the table
 
@@ -436,4 +436,4 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | b | `slack::tests` uses a local Socket Mode fixture. Settings tests cover pickers. No live Slack calls. |
+| [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | a | In `scripts/e2e/operations.sh`, a disposable commander selected a workspace, channel and member by name through a loopback Slack stand-in. The project lead received one mention, one bound reply and one answer to its Home question despite redelivery. No real Slack workspace was contacted. |

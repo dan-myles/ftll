@@ -407,3 +407,100 @@ async fn policy_caps_new_threads_and_blocks_old_turns_until_lowered() {
     gateway_turn(&mut app, &old.id, "Reply with just Juniper.").await;
     up.stop();
 }
+
+/// A real commander with its own vault and a local Web API and Socket Mode peer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs OpenCode and the e2e gateway. Slack is loopback only"]
+async fn a_slack_mention_binds_replies_and_a_home_button_answers_once() {
+    use ftll_protocol::{
+        Request, StreamItem, config,
+        settings::{self, SlackList},
+    };
+    use serde_json::json;
+    let mut slack = ftll_testkit::slack::Slack::start().await;
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = super::gateway_thread_with(data.path(), folder.path(), |cmd| {
+        cmd.env("FTLL_TEST_SLACK_ADDR", slack.addr.to_string());
+    })
+    .await;
+    let lead = super::swarm_ui::start_lead(&mut app, &thread).await;
+    let auth = local_auth(&data.path().join("commander"));
+    let mut pm = Client::connect_as(up.addr, Some(auth.clone())).await;
+    snapshot(&mut pm, &lead).await;
+    super::gateway_tool_turn(
+        &mut pm, &lead,
+        r#"Call only ftll_project_hub once with exactly {"action":"notify_user","level":"attention","title":"Review now?","options":["Yes","No"],"recommended":0}. Reply only with sent."#,
+        &["ftll_project_hub"],
+    ).await;
+    for (name, value) in [("SLACK_APP_TOKEN", "xapp-test"), ("SLACK_BOT_TOKEN", "xoxb-test")] {
+        app.command(Command::Config(config::Command::SecretSet {
+            name: name.into(),
+            value: config::SecretValue(value.into()),
+        }))
+        .await
+        .unwrap();
+    }
+    let mut values = Vec::new();
+    for (list, expected) in [
+        (SlackList::Workspace, "Atelier"),
+        (SlackList::Channels, "general"),
+        (SlackList::Members, "Robin"),
+    ] {
+        let Reply::Settings(settings::Reply::SlackList { choices, .. }) = app
+            .command(Command::Settings(settings::Command::SlackList {
+                list,
+                cursor: String::new(),
+            }))
+            .await
+            .unwrap()
+        else {
+            panic!("Slack choices")
+        };
+        let choice = choices.iter().find(|c| c.name == expected).unwrap();
+        values.push((list.key(), json!(choice.id)));
+    }
+    values.extend([
+        ("slack.project", json!(thread.project)),
+        ("slack.enabled", json!(true)),
+    ]);
+    for (key, value) in values {
+        app.command(Command::Settings(settings::Command::Set {
+            key: key.into(),
+            level: settings::Level::Global,
+            value: Some(value),
+            expect: None,
+        }))
+        .await
+        .unwrap();
+    }
+    tokio::time::timeout(WAIT, slack.exercise(async || {}))
+        .await
+        .expect("local Socket Mode");
+    let mut peer = Client::connect_as(up.addr, Some(auth)).await;
+    peer.request(Request::SubscribeHub).await.unwrap();
+    let StreamItem::Hub(hubs) = peer.next_item_within(WAIT).await else {
+        panic!("project inbox")
+    };
+    let hub = hubs.get(&thread.project).unwrap();
+    // A mention wakes the lead immediately. An acknowledged event is either
+    // pending or already claimed by one wake in this same hub snapshot.
+    let claimed = hub
+        .wakes
+        .iter()
+        .filter(|w| w.thread == lead)
+        .flat_map(|w| w.summaries.iter().map(String::as_str));
+    let messages: Vec<_> = hub
+        .pending
+        .iter()
+        .map(|e| e.summary.as_str())
+        .chain(claimed)
+        .filter(|s| s.starts_with("Slack thread ") || s.starts_with("The user answered "))
+        .collect();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages.contains(&"Slack thread 2.0: Check the release"));
+    assert!(messages.contains(&"Slack thread 2.0: Also check the notes"));
+    assert!(messages.contains(&r#"The user answered "Review now?": Yes"#));
+    println!("Local Slack delivered one mention, one bound reply and one Home answer to the project lead.");
+    up.stop();
+}

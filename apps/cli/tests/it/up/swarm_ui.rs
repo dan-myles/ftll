@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{FTLL, WAIT, gateway_thread, gateway_tool_turn, local_auth};
 use crate::e2e_composer::{PIXEL, snapshot};
 
-async fn start_lead(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
+pub(super) async fn start_lead(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
     let project = thread.project.clone();
     app.request(Request::SubscribeHub).await.unwrap();
     app.command(Command::Hub(hub::Command::Enable {

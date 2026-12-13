@@ -42,7 +42,6 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-tokio-websockets = { workspace = true, features = ["server"] }
 ftll-backend.workspace = true
 ftll-client.workspace = true
 ftll-satellite.workspace = true

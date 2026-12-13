@@ -2446,10 +2446,15 @@ dependencies = [
  "ftll-mcp",
  "ftll-protocol",
  "ftll-satellite",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "reqwest",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-websockets",
 ]
 
 [[package]]
