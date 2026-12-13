@@ -1136,31 +1136,31 @@ fn picker_list(s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let artifacts = &s.hub.artifacts;
     let (wide, picker) = (width >= WIDE, !index_shown(s, width));
-    let reader_body: Vec<El> = match (&artifacts.open, &artifacts.listing) {
-        (Some(open), _) => reader(s, th, open, wide, picker),
-        (None, Some(listing)) if listing.artifacts.is_empty() => vec![
-            text::line(th, th.tr("No artifacts yet"), text::TITLE)
-                .color(th.ink)
-                .pt(space::X5)
-                .pb(space::X2),
-            quiet(
+    let reader_body: Vec<El> = match (&artifacts.open, &artifacts.error, &artifacts.listing) {
+        (Some(open), _, _) => reader(s, th, open, wide, picker),
+        (None, Some(error), _) => vec![
+            crate::widgets::retry(
                 th,
-                "artifacts-empty",
-                th.tr("When an agent publishes a plan, a report, a screenshot or a reference to code, it shows here, \
-                 with every version kept and a place for your comments."),
-            ),
+                "artifacts-retry",
+                th.tr("Couldn’t load artifacts"),
+                error,
+                State::open_artifacts,
+            )
+            .key("artifact-error")
+            .pt(space::X5),
         ],
-        (None, _) => {
-            let mut out = vec![quiet(th, "artifact-loading", th.tr("Reading…")).pt(space::X5)];
-            if let Some(error) = &artifacts.error {
-                out.push(
-                    text::para(th, error.clone(), text::UI)
-                        .key("artifact-error")
-                        .color(th.ink2),
-                );
-            }
-            out
-        }
+        (None, None, Some(listing)) if listing.artifacts.is_empty() => vec![
+            crate::hub::overview::empty_tab(
+                th,
+                th.tr("No artifacts yet"),
+                th.tr("Ask an agent to publish a plan or report in the chat."),
+                "artifacts-to-chat",
+                State::close_artifacts,
+            )
+            .key("artifacts-empty")
+            .pt(space::X5),
+        ],
+        _ => vec![quiet(th, "artifact-loading", th.tr("Reading…")).pt(space::X5)],
     };
     let mut page = row()
         .key("artifacts")

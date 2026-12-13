@@ -440,6 +440,29 @@ fn account(id: &str, label: &str, kind: credential::Kind) -> credential::Account
 }
 
 #[test]
+fn only_a_confirmed_empty_account_list_offers_the_first_account() {
+    let (mut rt, recorder, _) = runtime(fleet);
+    rt.update(|s, _| s.open_accounts_page());
+    step(&mut rt);
+    let list = |c: &Command| matches!(c, Command::Account(credential::Command::List));
+    assert!(rt.find("accounts-loading").is_some() && rt.find("accounts-empty").is_none());
+    answer(
+        &mut rt,
+        recorder.find(list).0,
+        Err(RpcError::new(ErrorCode::Unreachable, "Timed out.")),
+    );
+    assert!(rt.find("accounts-empty").is_none() && rt.find("banner").is_none());
+    press(&mut rt, "accounts-retry");
+    assert_eq!(recorder.count_of(list), 2);
+    answer(
+        &mut rt,
+        recorder.find(list).0,
+        Ok(Reply::Account(credential::Reply::Accounts { accounts: vec![] })),
+    );
+    assert!(rt.find("accounts-empty").is_some() && rt.find("accounts-retry").is_none());
+}
+
+#[test]
 fn a_pasted_key_is_masked_sent_once_and_wiped() {
     let (mut rt, recorder, _) = runtime(fleet);
     accounts_page(&mut rt, &recorder, Vec::new());

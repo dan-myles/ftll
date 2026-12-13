@@ -362,6 +362,10 @@ pub fn task_detail(s: &mut State) {
 /// A Board with nothing on it yet.
 pub fn empty(s: &mut State) {
     crate::hub::scenes::page(s);
+    if let Some(hub) = s.store.hubs.hubs.first_mut() {
+        hub.metrics.tasks_open = 0;
+        hub.metrics.tasks_done = 0;
+    }
     s.show_board(true);
     show(
         s,

@@ -142,6 +142,36 @@ fn read(
 const PLAN: &str = "# Plan\n\nWe ship the login page first.\n";
 
 #[test]
+fn a_failed_artifact_list_retries_before_offering_chat() {
+    let (mut rt, recorder) = runtime();
+    press(&mut rt, "panel-tab-swarm-artifacts");
+    let listing = |c: &wire::Command| matches!(c, wire::Command::List { archived: false, .. });
+    let first = id_of(&recorder, listing);
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request: first,
+            command: None,
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Timed out."),
+        })
+    });
+    rt.frame(0.);
+    assert!(rt.find("artifact-loading").is_none() && rt.find("banner").is_none());
+    press(&mut rt, "artifacts-retry");
+    assert!(rt.find("artifact-loading").is_some());
+    reply(
+        &mut rt,
+        id_of(&recorder, listing),
+        wire::Reply::Listing {
+            project: "p-ftll".into(),
+            summary: Summary::default(),
+            artifacts: vec![],
+        },
+    );
+    press(&mut rt, "artifacts-to-chat");
+    assert!(!rt.state.hub.artifacts.shown);
+}
+
+#[test]
 fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     let (mut rt, recorder) = runtime();
     press(&mut rt, "panel-tab-swarm-artifacts");

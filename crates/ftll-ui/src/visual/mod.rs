@@ -7,7 +7,7 @@
 //!   theme, fetched as a blob and decoded off the UI thread. A render is keyed by the item, the
 //!   theme and the width, so a theme flip or a resize asks for a new one; until it lands the
 //!   card holds a quiet placeholder of the height the agent hinted, and a render that fails says
-//!   why and shows the source.
+//!   why and offers its source.
 //!
 //! The view never sends: it notes the renders it wants ([`VisualUi::want`]) and [`poll`] asks
 //! for them. Results are bound to their key, so a late reply for an old width or theme is kept
@@ -261,6 +261,10 @@ impl State {
             dark,
             width,
         }
+    }
+
+    pub(crate) fn shows_visual_render(&self, request: &RequestId) -> bool {
+        matches!(self.visuals.asked.get(request), Some(Asked::Render(_)))
     }
 
     /// Replies to `visual.*`.
@@ -638,6 +642,7 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
     let body = match item.status {
         ItemStatus::Running => placeholder(th, &source, th.tr("Posting")),
         ItemStatus::Failed => failed(
+            s,
             th,
             &id,
             output.as_deref().unwrap_or(th.tr("The agent's call failed.")),
@@ -679,15 +684,14 @@ fn placeholder(th: &Theme, source: &Source, what: &str) -> El {
         .child(text::line(th, format!("{what}…"), text::UI).color(th.ink3))
 }
 
-fn failed(th: &Theme, id: &TurnItemId, why: &str, source: &Source) -> El {
-    let shown = match source {
-        Source::Html { html, .. } => html.clone(),
-        Source::Chart { spec, .. } => serde_json::to_string_pretty(spec).unwrap_or_default(),
+fn failed(s: &State, th: &Theme, id: &TurnItemId, why: &str, source: &Source) -> El {
+    let key = format!("visual-source-{id}");
+    let open = s.transcript.is_expanded(&key);
+    let label = if open {
+        th.tr("Hide source")
+    } else {
+        th.tr("Show source")
     };
-    let mut shown: String = shown.chars().take(SOURCE_SHOWN).collect();
-    if shown.len() >= SOURCE_SHOWN {
-        shown.push('…');
-    }
     col()
         .key(format!("visual-failed-{id}"))
         .w_full()
@@ -713,17 +717,44 @@ fn failed(th: &Theme, id: &TurnItemId, why: &str, source: &Source) -> El {
                     .shrink(),
                 ),
         )
-        .child(glass::well(
-            th,
-            col()
-                .w_full()
-                .max_h(240.0)
-                .px(space::X3)
-                .py(space::X2)
-                .clip_rounded(0.0)
-                .child(text::para(th, shown, text::CODE).color(th.ink2).selectable(true)),
-            radius::CONTROL,
-        ))
+        .child(
+            row().child(
+                crate::theme::button(th, &key, label, parts::Tone::Secondary)
+                    .on_press(move |s: &mut State| s.toggle(&key)),
+            ),
+        )
+        .children(open.then(|| {
+            let pretty;
+            let raw = match source {
+                Source::Html { html, .. } => html,
+                Source::Chart { spec, .. } => {
+                    pretty = serde_json::to_string_pretty(spec).unwrap_or_default();
+                    &pretty
+                }
+            };
+            let mut chars = raw.chars();
+            let mut shown: String = chars.by_ref().take(SOURCE_SHOWN).collect();
+            if chars.next().is_some() {
+                shown.push('…');
+            }
+            glass::well(
+                th,
+                col()
+                    .key(format!("visual-code-{id}"))
+                    .w_full()
+                    .max_h(240.0)
+                    .px(space::X3)
+                    .py(space::X2)
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .child(
+                        text::para(th, shown, text::CODE)
+                            .color(th.ink2)
+                            .wrap_anywhere()
+                            .selectable(true),
+                    ),
+                radius::CONTROL,
+            )
+        }))
 }
 
 fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dark: bool) -> El {
@@ -738,7 +769,7 @@ fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dar
                     .padding(space::X5)
                     .child(chart::view(th, id.as_str(), &plot))
             }
-            Err(why) => failed(th, id, &why, source),
+            Err(why) => failed(s, th, id, &why, source),
         },
         Source::Html { .. } => {
             let key = s.visual_key(id, VisualUi::bucket(width), dark);
@@ -776,7 +807,7 @@ fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dar
                 }
                 body
             } else if let Some(why) = s.visuals.failed(th, &key) {
-                failed(th, id, &why, source)
+                failed(s, th, id, &why, source)
             } else {
                 placeholder(th, source, th.tr("Rendering"))
             }

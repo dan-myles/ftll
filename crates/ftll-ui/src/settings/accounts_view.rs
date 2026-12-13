@@ -20,9 +20,35 @@ const LISTED: usize = 6;
 
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let a = &s.settings.accounts;
+    let Some(list) = &a.list else {
+        if a.loading.is_some() {
+            return vec![
+                text::line(th, th.tr("Loading accounts…"), text::UI)
+                    .color(th.ink2)
+                    .key("accounts-loading"),
+            ];
+        }
+        return vec![crate::widgets::retry(
+            th,
+            "accounts-retry",
+            th.tr("Couldn’t load accounts"),
+            a.error
+                .as_deref()
+                .unwrap_or(th.tr("The commander hasn't answered")),
+            State::list_accounts,
+        )];
+    };
     let mut out = Vec::new();
     if let Some(error) = &a.error {
         out.push(super::view::failure(th, "accounts-error", error));
+    }
+    let empty = list.is_empty();
+    if empty {
+        out.push(
+            text::line(th, th.tr("No accounts yet"), text::READ_STRONG)
+                .color(th.ink)
+                .key("accounts-empty"),
+        );
     }
     out.push(
         row()
@@ -30,45 +56,20 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X2)
             .center_y()
             .child(
-                theme::button(th, "account-add", th.tr("Add account"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.add_account(Path::SignIn, None)),
+                theme::button(
+                    th,
+                    "account-add",
+                    th.tr("Add account"),
+                    if empty { Tone::Primary } else { Tone::Secondary },
+                )
+                .on_press(|s: &mut State| s.add_account(Path::SignIn, None)),
             )
             .child(
                 theme::button(th, "account-import", th.tr("Import from a machine"), Tone::Quiet)
                     .on_press(|s: &mut State| s.add_account(Path::Import, None)),
             ),
     );
-    let Some(list) = &a.list else {
-        let words = if a.loading.is_some() {
-            th.tr("Asking the commander")
-        } else {
-            th.tr("The commander hasn't answered")
-        };
-        out.push(super::view::card(
-            th,
-            th.tr("Accounts"),
-            vec![super::view::action_row(
-                th,
-                words,
-                th.tr("Accounts show once it answers."),
-                el(),
-            )],
-        ));
-        return out;
-    };
-    if list.is_empty() {
-        out.push(super::view::card(
-            th,
-            th.tr("Accounts"),
-            vec![super::view::action_row(
-                th,
-                th.tr("No accounts yet"),
-                th.tr(
-                    "Sign in with a subscription, paste a key or connect an endpoint. Every machine gets it.",
-                ),
-                el(),
-            )],
-        ));
+    if empty {
         return out;
     }
     let mut providers: Vec<(String, String)> = Vec::new();

@@ -2,6 +2,17 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "Show source" => "Mostrar código fuente",
+        "Hide source" => "Ocultar código fuente",
+        "Ask the orchestrator to turn your goal into tasks." => {
+            "Pide al orquestador que divida tu objetivo en tareas."
+        }
+        "Ask an agent to publish a plan or report in the chat." => {
+            "Pide a un agente que publique un plan o informe en el chat."
+        }
+        "Loading accounts…" => "Cargando cuentas…",
+        "Couldn’t load accounts" => "No se pudieron cargar las cuentas",
+        "Couldn’t load artifacts" => "No se pudieron cargar los artefactos",
         "Couldn’t load this thread" => "No se pudo cargar este hilo",
         "Loading files…" => "Cargando archivos…",
         "Loading issues…" => "Cargando incidencias…",

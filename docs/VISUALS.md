@@ -171,7 +171,8 @@ card carries the title, so the guide tells agents not to repeat it as a heading.
   served beside it.
 
 While it renders the card holds a quiet placeholder of the height the agent hinted. A failed
-render says why and shows the source. A theme flip or a resize (in 40 pt steps) asks for a new
+render explains why. Show source opens a selectable preview. Copy source keeps the full text.
+A theme flip or a resize (in 40 pt steps) asks for a new
 render; results are bound to the item, theme and width they were asked for. Visuals never fold
 into a finished turn's "Worked for" log: they stay, like the run's last reply.
 

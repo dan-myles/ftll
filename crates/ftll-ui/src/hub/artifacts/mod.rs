@@ -255,6 +255,7 @@ impl State {
         self.hub.memory.open = false;
         let artifacts = &mut self.hub.artifacts;
         artifacts.shown = true;
+        artifacts.error = None;
         if artifacts.project.as_ref() != Some(&project) {
             let (cache, waker) = (artifacts.cache.take(), artifacts.waker.take());
             *artifacts = ArtifactsUi {
@@ -620,6 +621,13 @@ impl State {
         self.files_open(&reference.path, reference.line);
     }
 
+    pub(crate) fn shows_artifact_read(&self, request: &RequestId) -> bool {
+        let a = &self.hub.artifacts;
+        a.shown
+            && matches!(a.asked.get(request),
+            Some(Asked::List(p) | Asked::Read(p, ..)) if a.project.as_ref() == Some(p))
+    }
+
     /// Replies to `artifact.*`.
     pub(crate) fn artifacts_update(&mut self, update: &Update) {
         let language = self.keys.remembered.language;
@@ -650,6 +658,9 @@ impl State {
                 {
                     self.artifact_pick(first.slug.clone());
                 }
+            }
+            (Asked::List(p), Err(error)) if current(&p) => {
+                self.hub.artifacts.error = Some(error.message.clone());
             }
             (Asked::Archived(p), Ok(Reply::Artifact(wire::Reply::Listing { artifacts, .. })))
                 if current(&p) =>

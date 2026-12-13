@@ -274,6 +274,12 @@ pub fn accounts_empty(s: &mut State) {
     s.settings.accounts.list = Some(vec![]);
 }
 
+pub fn accounts_failed(s: &mut State) {
+    accounts_empty(s);
+    s.settings.accounts.list = None;
+    s.settings.accounts.error = Some("The commander didn’t answer in time.".into());
+}
+
 fn files(s: &mut State, dir: crate::files::Dir) {
     fresh(s);
     s.git.open = true;

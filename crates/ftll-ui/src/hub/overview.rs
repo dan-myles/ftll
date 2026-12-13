@@ -39,6 +39,23 @@ fn plural(th: &Theme, n: usize, one: &'static str, many: &'static str) -> String
     format!("{n} {}", th.tr(if n == 1 { one } else { many }))
 }
 
+/// An empty swarm tab leads back to the conversation that can fill it.
+pub(super) fn empty_tab(th: &Theme, title: &str, hint: &str, key: &'static str, chat: fn(&mut State)) -> El {
+    col()
+        .w_full()
+        .child(
+            text::line(th, title.to_owned(), text::TITLE)
+                .color(th.ink)
+                .pb(space::X2),
+        )
+        .child(text::para(th, hint.to_owned(), text::READ).color(th.ink2))
+        .child(
+            row()
+                .pt(space::X4)
+                .child(theme::button(th, key, th.tr("Open the chat"), Tone::Primary).on_press(chat)),
+        )
+}
+
 /// A quiet line of a section: words in `ink3`, at the rows' text edge.
 pub(crate) fn quiet(th: &Theme, words: impl Into<String>) -> El {
     row()

@@ -179,7 +179,7 @@ fn a_posted_visual_renders_at_its_width_and_again_when_the_theme_flips() {
     rendered(&mut rt, &recorder, light, LIGHT);
     until_shown(&mut rt, &wakes, "visual-picture-v1");
 
-    // A render that fails says why and shows the source.
+    // A failed render offers the source without opening it over the conversation.
     rt.set_system_dark(true);
     rt.update(|s, _| s.visuals.forget());
     step(&mut rt);
@@ -203,12 +203,20 @@ fn a_posted_visual_renders_at_its_width_and_again_when_the_theme_flips() {
             .iter()
             .any(|e| e.text.as_deref().is_some_and(|t| t.contains("20001 elements")))
     );
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Release checks"))),
-        "the source shows"
-    );
+    assert!(rt.state.store.last_error.is_none());
+    assert!(rt.find("visual-code-v1").is_none());
+    rt.click("visual-source-v1");
+    step(&mut rt);
+    assert!(rt.find("visual-code-v1").is_some());
+    rt.click("visual-source-v1");
+    step(&mut rt);
+    assert!(rt.find("visual-code-v1").is_none());
+    rt.click("visual-copy-v1");
+    step(&mut rt);
+    let copied = rt
+        .take_copy_request()
+        .expect("Copy source still works while folded");
+    assert_eq!(copied.content().text(), scenes::TABLE_HTML);
 }
 
 #[test]

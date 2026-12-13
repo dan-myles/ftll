@@ -670,18 +670,15 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
 
 /// The Board with nothing on it: what it is, and where work comes from.
 fn empty(th: &Theme) -> El {
-    parts::empty_state(
+    crate::hub::overview::empty_tab(
         th,
-        7,
-        72.0,
-        // Dogfood follow-ups (F3): the design system's label in sentence case; it draws capitals
-        // only when the user asks for them in Settings.
-        th.tr("Board"),
         th.tr("No tasks yet"),
-        th.tr("The orchestrator breaks the goal into tasks here as it plans, and workers claim them. Ask it for a plan \
-         in the chat."),
-        theme::button(th, "board-to-chat", th.tr("Open the chat"), Tone::Secondary).on_press(|s: &mut State| s.show_board(false)),
+        th.tr("Ask the orchestrator to turn your goal into tasks."),
+        "board-to-chat",
+        |s| s.show_board(false),
     )
+    .pt(space::X1)
+    .px(space::X1)
     .key("board-empty")
 }
 

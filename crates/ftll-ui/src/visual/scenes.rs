@@ -123,6 +123,11 @@ pub fn expanded(s: &mut State) {
 }
 
 /// A render the commander refused: the reason, and the source.
+pub fn failed_source(s: &mut State) {
+    failed(s);
+    s.toggle("visual-source-v1");
+}
+
 pub fn failed(s: &mut State) {
     let crowded = "<div class=\"grid\">".repeat(3) + "<p>Too deep to lay out in time</p>";
     let mut script = Script::default();
@@ -135,7 +140,7 @@ pub fn failed(s: &mut State) {
             visual(json!({ "action": "html", "title": "Dependency graph", "html": crowded })),
         );
     script.apply(s, "Dependency graph");
-    let reason = "it took longer than 10 s to render; make it simpler or shorter";
+    let reason = "the render took more than 10 seconds.";
     s.visuals.fail(&TurnItemId::from("v1"), true, reason);
     s.visuals.fail(&TurnItemId::from("v1"), false, reason);
 }

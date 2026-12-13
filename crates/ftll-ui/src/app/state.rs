@@ -113,7 +113,13 @@ impl State {
         // Settings and providers: the commander's values, providers and tools.
         // Diagnostics already shows a failed check in the machine's card. A second
         // copy in the banner would move the whole page away from the pointer.
-        let check_failed = matches!(&update, Update::Failed { request, .. } if self.shows_check(request));
+        let inline_failure = matches!(&update, Update::Failed { request, .. }
+            if self.shows_check(request)
+                || self.shows_artifact_read(request)
+                || self.shows_visual_render(request)
+                || (self.sidebar.settings && self.settings.accounts_page()
+                    && self.settings.query.text.trim().is_empty()
+                    && self.settings.accounts.loading.as_ref() == Some(request)));
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
         self.first_model_update(&update);
@@ -234,7 +240,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || check_failed || folder_failed {
+        if pulls_failed || inline_failure || folder_failed {
             self.store.last_error = None;
         }
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);

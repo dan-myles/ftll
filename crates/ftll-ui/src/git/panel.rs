@@ -410,7 +410,10 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
             Choice::Branch => th.tr("This branch has no changes from its base."),
             _ => th.tr("No files changed."),
         };
-        return note(th.tr("No changes"), sentence);
+        return text::para(th, sentence, text::UI)
+            .key("diff-note")
+            .color(th.ink2)
+            .padding(space::X5);
     }
     let theme_copy = *th;
     let view = kit::diff_view(th, DIFF, |s: &State| &s.git.diff, |s: &mut State| &mut s.git.diff)
