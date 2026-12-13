@@ -100,7 +100,7 @@ pub(super) async fn command(client: &mut Client, command: Command) -> Reply {
 }
 
 /// Every thread the commander serves, from a fresh shell snapshot.
-async fn threads(addr: std::net::SocketAddr, auth: &str) -> Vec<Thread> {
+pub(super) async fn threads(addr: std::net::SocketAddr, auth: &str) -> Vec<Thread> {
     let mut client = Client::connect_as(addr, Some(auth.to_owned())).await;
     client
         .request(Request::SubscribeShell { after: None })

@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 44 | 37 | 0 | 81 |
+| IMP | 48 | 33 | 0 | 81 |
 | NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 189 | 67 | 0 | 256 |
+| Total | 193 | 63 | 0 | 256 |
 
 ## How to read the table
 
@@ -116,7 +116,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+E and saved a catalog effort variant without starting a turn. The subsequent send used a different model. |
 | [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
 | [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | a | Live `scripts/e2e/workspace.sh` moved an empty thread to a new worktree, back to the checkout and into the same worktree again. Each move preserved the draft. The picker created a branch only in the reused worktree, then a gateway turn completed there. |
-| [Host/environment picker for a new thread](PARITY.md#L83) | IMP | b | machines tests move a new draft from the composer host picker. The live fleet check uses the project picker. |
+| [Host/environment picker for a new thread](PARITY.md#L83) | IMP | a | `e2e/placement.sh` switches a new draft to a second host from the composer, verifies the empty original is gone and runs a gateway turn on the chosen machine. |
 | [Switch provider/model mid-thread (portable context handoff)](PARITY.md#L84) | IMP | a | `e2e-composer.sh --gateway` changes the model and asserts the transcript notice. |
 | [Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder)](PARITY.md#L85) | CORE | a | `e2e_composer` queues and steers during runs. Editing and ordering the queue have Runtime coverage. |
 | [Stop/interrupt turn](PARITY.md#L86) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` stopped a pending write in the desktop. The card closed, both thread and run stayed interrupted and no file appeared. |
@@ -206,7 +206,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Command palette (mod+k): threads, projects, actions, settings, themes, port forwards; `>` for actions only](PARITY.md#L138) | CORE | a | `e2e-composer.sh --review` uses the desktop palette to open Pull requests. |
-| [Configurable keybindings (`~/.t3/userdata/keybindings.json`, `when` clauses, settings UI)](PARITY.md#L139) | IMP | b | `keys::tests` checks saved rebindings and conflicts. |
+| [Configurable keybindings (`~/.t3/userdata/keybindings.json`, `when` clauses, settings UI)](PARITY.md#L139) | IMP | a | `e2e/placement.sh` rebinds Settings, checks the saved file and uses the binding after relaunch. Clause matching retains component coverage. |
 | [Keyboard focus navigation (F6 regions)](PARITY.md#L140) | NICE | b | a11y tests exercise forward and reverse region focus. |
 
 ### Settings & appearance
@@ -215,7 +215,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | a | Live `scripts/e2e/settings.sh` checked all 17 navigation entries and used Threads, Source control and General on a temporary commander. It did not edit every page. |
 | [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | a | Live `scripts/e2e/settings.sh` kept thread grouping in the device file and the project prefix on the commander, then found the prefix via translated search. |
-| [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | b | `sidebar::tests` changes texture and backdrop. Appearance scenes show both themes. |
+| [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | a | `e2e/placement.sh` chooses light, reduced motion and quiet texture, and checks the saved device values. Font size retains component coverage. |
 | [i18n](PARITY.md#L144) | NICE | a | Live `scripts/e2e/settings.sh` switched to Spanish, searched for prefijo de rama, checked translated labels and reopened in Spanish before switching back to English. |
 
 ### Automation
@@ -279,7 +279,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Mirror of every satellite's thread log; threads readable while a machine is offline](PARITY.md#L205) | CORE | a | commander compares mirrored events with the satellite log after a killed process returns. |
 | [Routed commands with `now` / `when_online` delivery and a per-machine outbox](PARITY.md#L206) | CORE | a | `routing::a_queued_send_survives_a_commander_restart_and_runs_once_when_its_satellite_is_back` checks delivery. |
 | [Logical projects with checkouts on several machines](PARITY.md#L207) | CORE | a | `e2e_delegate` attaches two checkouts to one project and verifies the child on the other satellite. |
-| [Placement: pick a machine for a new thread by capacity and checkout](PARITY.md#L208) | IMP | b | commander routing tests exercise automatic placement. Live fleet scripts explicitly select machines. |
+| [Placement: pick a machine for a new thread by capacity and checkout](PARITY.md#L208) | IMP | a | `e2e/placement.sh` skips home without a checkout, waits for a busy heartbeat and checks the next automatic draft starts on the quieter satellite. |
 | [Machines screen: status, route, load, backend, drift; pair, approve, revoke, rename](PARITY.md#L209) | CORE | a | `e2e/machines-ui.sh` pairs a new satellite in the desktop and receives a reply from it. |
 | [New-thread machine picker, machine badge and offline state on threads](PARITY.md#L210) | CORE | a | `e2e/machines-ui.sh` chooses sat-3 for a new thread and verifies its reply on screen. |
 | ["Connect to a commander…": the app pairs with a commander on another machine from a pasted link](PARITY.md#L211) | CORE | a | `trust::an_app_pairs_from_a_pasted_link_and_connects_pinned` verifies a pasted link. |
