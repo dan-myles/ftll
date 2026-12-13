@@ -255,6 +255,13 @@ fn a_board_page_over_ten_thousand_tasks_reads_in_under_5_ms() {
 fn every_board_page_reads_what_the_plain_queries_read() {
     let (dir, core) = board_of(600, 0);
     let conn = rusqlite::Connection::open(dir.path().join("commander.sqlite")).unwrap();
+    // Populate the two active statuses and give a few tasks with tied priorities a rare label.
+    conn.execute_batch(
+        "UPDATE board_tasks SET status = 'in_progress' WHERE seq % 40 = 3;
+         UPDATE board_tasks SET status = 'in_review' WHERE seq % 40 = 4;
+         INSERT INTO board_labels SELECT project, seq, 'rare' FROM board_tasks WHERE seq % 53 = 0;",
+    )
+    .unwrap();
     let plain = |view: &BoardView| -> (Vec<u64>, u32, Vec<(String, u32)>) {
         let mut filter = String::from("t.project = ?1");
         let mut values: Vec<rusqlite::types::Value> = vec![PROJECT.to_owned().into()];
@@ -307,19 +314,15 @@ fn every_board_page_reads_what_the_plain_queries_read() {
         (seqs, total as u32, facets)
     };
     let mut views = Vec::new();
-    for status in [
-        None,
-        Some(TaskStatus::Todo),
-        Some(TaskStatus::Done),
-        Some(TaskStatus::Cancelled),
-    ] {
+    for status in std::iter::once(None).chain(TaskStatus::ALL.map(Some)) {
         for labels in [
             vec![],
+            vec!["rare".to_owned()],
             vec!["label-3".to_owned()],
             vec!["label-3".to_owned(), "label-16".to_owned()],
         ] {
-            for sort in [Sort::Priority, Sort::Newest, Sort::Updated] {
-                for offset in [0, 520] {
+            for sort in Sort::ALL {
+                for offset in [0, 5, 420, 520] {
                     views.push(BoardView {
                         status,
                         labels: labels.clone(),

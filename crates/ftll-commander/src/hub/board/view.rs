@@ -221,6 +221,25 @@ fn facets(
         .collect())
 }
 
+/// Pick just the task IDs so only the visible rows need to be read in full.
+fn task_page_sql(view: &BoardView, filter: &str, values: &mut Vec<Value>) -> String {
+    let order = match view.sort {
+        // With one status the closed flag is constant. Leave it out so SQLite can
+        // read the page in priority order straight from board_tasks_by_status.
+        Sort::Priority if view.status.is_some() => "t.priority, t.seq",
+        Sort::Priority => "(t.status IN ('done', 'cancelled')), t.priority, t.seq",
+        Sort::Newest => "t.seq DESC",
+        Sort::Updated => "t.updated DESC, t.seq DESC",
+    };
+    values.push(Value::Integer(i64::from(view.limit)));
+    values.push(Value::Integer(i64::from(view.offset)));
+    let n = values.len();
+    format!(
+        "SELECT t.seq FROM board_tasks t WHERE {filter} ORDER BY {order} LIMIT ?{} OFFSET ?{n}",
+        n - 1
+    )
+}
+
 /// The page `view` asks for, as the Board stands.
 pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
     let conn = core.conn();
@@ -244,7 +263,7 @@ pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
     };
     match view.tab {
         Tab::Tasks => {
-            let (filter, values) = filters(&view, &labels);
+            let (filter, mut values) = filters(&view, &labels);
             // Without labels, the total is in the counts by status already read.
             out.total = if labels.is_empty() {
                 out.counts
@@ -260,22 +279,7 @@ pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
                 )?;
                 u32::try_from(total).unwrap_or(u32::MAX)
             };
-            let order = match view.sort {
-                Sort::Priority => "(t.status IN ('done', 'cancelled')), t.priority, t.seq",
-                Sort::Newest => "t.seq DESC",
-                Sort::Updated => "t.updated DESC, t.seq DESC",
-            };
-            let mut values = values;
-            values.push(Value::Integer(i64::from(view.limit)));
-            values.push(Value::Integer(i64::from(view.offset)));
-            let n = values.len();
-            // The page's tasks are picked from what the order and filters read (an index holds
-            // status, priority and `#seq`), and only those are read whole: sorting every task's
-            // whole row to keep 50 read the Board.
-            let sql = format!(
-                "SELECT t.seq FROM board_tasks t WHERE {filter} ORDER BY {order} LIMIT ?{} OFFSET ?{n}",
-                n - 1
-            );
+            let sql = task_page_sql(&view, &filter, &mut values);
             let seqs: Vec<i64> = {
                 let mut statement = conn.prepare(&sql)?;
                 let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(0))?;
@@ -399,4 +403,35 @@ pub async fn subscribe(
         }
     });
     Some(task.abort_handle())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_priority_page_in_one_status_stops_after_the_first_fifty_tasks() {
+        let store = ftll_store::Store::open_in_memory(&[&super::super::BOARD]).unwrap();
+        let conn = store.conn();
+        conn.execute_batch(
+            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 10000)
+             INSERT INTO board_tasks (project, seq, title, status, priority, creator, created, updated)
+             SELECT 'app', n, 'task', 'todo', n % 4, 'user', n, n FROM ids",
+        )
+        .unwrap();
+        let mut view = BoardView::tasks("app".into(), 50);
+        view.status = Some(TaskStatus::Todo);
+        let (filter, mut values) = filters(&view, &[]);
+        let sql = task_page_sql(&view, &filter, &mut values);
+        let mut statement = conn.prepare(&sql).unwrap();
+        let rows = statement
+            .query_map(rusqlite::params_from_iter(&values), |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(rows.len(), 50);
+        // An index walk takes about 320 steps. Even visiting every task once exceeds this.
+        let steps = statement.get_status(rusqlite::StatementStatus::VmStep);
+        assert!(steps < 2_000, "first page took {steps} SQLite VM steps");
+    }
 }
