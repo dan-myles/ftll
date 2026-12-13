@@ -55,9 +55,10 @@ impl Handler for RequestSecret {
                         push_hooks: None,
                         secret_name: Some(name),
                     };
+                    let run = ctx.caller.run.clone();
                     if let Err(error) = ctx
                         .commander
-                        .with(move |inner| super::asked(&mut inner.core, question))
+                        .with(move |inner| super::asked(&mut inner.core, question, run))
                         .await
                     {
                         return super::internal(error);
@@ -253,6 +254,7 @@ pub(super) async fn save(
     if changed {
         commander.loadouts().changed();
         commander.queue_signal().bump();
+        commander.hub_signal().bump();
         commander.tools().answers.send_modify(|n| *n = n.wrapping_add(1));
     }
     Ok(Reply::Accepted)

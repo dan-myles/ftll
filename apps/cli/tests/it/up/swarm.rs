@@ -6,7 +6,8 @@ use ftll_protocol::captain::{self, CaptainId};
 use ftll_protocol::hub::board::{self, BoardView, TaskStatus};
 use ftll_protocol::hub::{self, AlertKind, HubState, Hubs, InboxKind, Settings, WakeState, dream, memory};
 use ftll_protocol::{
-    ApprovalDecision, Command, ErrorCode, ProjectId, Reply, Request, StreamItem, Thread, TurnItemBody, queue,
+    ApprovalDecision, Command, ErrorCode, ProjectId, Reply, Request, StreamItem, Thread, ThreadStatus,
+    TurnItemBody, queue, tool,
 };
 use ftll_testkit::Client;
 
@@ -34,6 +35,7 @@ async fn until(watch: &mut Client, what: &str, ready: impl Fn(&Hubs) -> bool) ->
                                     | "ftll_project_board"
                                     | "ftll_captain_drive"
                                     | "ftll_queue"
+                                    | "ftll_ask_user"
                                     | "ftll_thread"
                             ),
                             "unexpected approval for {action}"
@@ -109,6 +111,66 @@ async fn drive(app: &mut Client, id: &CaptainId) {
             Ok(Reply::Captain(captain::Reply::File {text, ..})) if text == expected));
     }
     println!("Drive kept both revisions and refused a stale edit.");
+}
+
+async fn crew_question(app: &mut Client, watch: &mut Client, thread: &Thread, id: &CaptainId) {
+    let prompt = r#"Use only ftll_ask_user. Ask exactly "Which label?" with options Red and Blue.
+Wait for the answer, then reply with that word alone."#;
+    app.command(Command::MessageSend {
+        thread: thread.id.clone(),
+        text: prompt.into(),
+        attachments: vec![],
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    let waiting = until(watch, "a crew question", |h| {
+        h.captain(id).is_some_and(|c| {
+            c.crew
+                .iter()
+                .any(|w| w.thread == thread.id && w.status == ThreadStatus::NeedsInput)
+                && c.pending
+                    .iter()
+                    .any(|e| e.kind == InboxKind::ThreadWaiting && e.thread.as_ref() == Some(&thread.id))
+        })
+    })
+    .await;
+    let lead = waiting.captain(id).unwrap();
+    let Reply::Questions { questions } = app
+        .command(Command::Tool(tool::Command::Questions))
+        .await
+        .unwrap()
+    else {
+        panic!("questions")
+    };
+    let [question] = questions.as_slice() else {
+        panic!("one ftll_ask_user question")
+    };
+    assert_eq!(question.thread, thread.id);
+    assert_eq!(question.text, "Which label?");
+    let event = lead.pending.last().unwrap();
+    assert_eq!(event.machine.as_ref(), Some(&question.machine));
+    assert!(!event.summary.contains(&question.text));
+    accepted(
+        app,
+        Command::Tool(tool::Command::Answer {
+            question: question.id.clone(),
+            answer: "Blue".into(),
+        }),
+    )
+    .await;
+    let done = until(watch, "the crew member to finish", |h| {
+        h.captain(id).is_some_and(|c| {
+            c.pending.last().is_some_and(|e| {
+                e.kind == InboxKind::ThreadCompleted && e.thread.as_ref() == Some(&thread.id)
+            })
+        })
+    })
+    .await;
+    let lead = done.captain(id).unwrap();
+    assert_eq!(lead.crew[0].status, ThreadStatus::Idle);
+    assert_eq!(lead.pending.len(), waiting.captain(id).unwrap().pending.len() + 1);
+    println!("ftll_ask_user showed the crew member waiting on the user. The answer cleared it.");
 }
 
 async fn crew(app: &mut Client, watch: &mut Client, thread: &Thread) {
@@ -259,6 +321,7 @@ async fn crew(app: &mut Client, watch: &mut Client, thread: &Thread) {
     println!(
         "The crew held issue #1. Its completion, approval request and interruption reached the lead in one wake."
     );
+    crew_question(app, watch, thread, &id).await;
 }
 
 async fn proposals(app: &mut Client, watch: &mut Client, project: &ProjectId) -> (u64, dream::ProposedHabit) {
@@ -359,7 +422,10 @@ async fn crew_reports_dream_proposals_and_wake_budget() {
         Command::Hub(hub::Command::Enable {
             project: project.clone(),
             machine: None,
-            goal: Some("Acknowledge each update with OK. Do not delegate or change the Board.".into()),
+            goal: Some(
+                "Acknowledge each update with OK only. The user handles every task. Do not call tools."
+                    .into(),
+            ),
         }),
     )
     .await;

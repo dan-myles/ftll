@@ -10,10 +10,10 @@
 //!   turn; deleting that swarm removes its thread from its machine; demoting the first leaves its
 //!   thread an ordinary one.
 
-use ftll_protocol::Request;
 use ftll_protocol::captain::{self as wire, Captain, CaptainId, RunsOn};
 use ftll_protocol::hub::project::PLANNER_LINE;
 use ftll_protocol::hub::{Hubs, InboxKind, Role, Settings, WakeState};
+use ftll_protocol::{Request, ThreadStatus};
 
 use super::*;
 
@@ -286,6 +286,19 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
     assert_eq!(issues.drive.files, 2);
 
     // A thread added by hand that waits on the user reaches the inbox too.
+    assert_eq!(
+        app.command(captain(wire::Command::Configure {
+            captain: parity.clone(),
+            name: None,
+            settings: Box::new(Settings {
+                coalesce_ms: Some(600_000),
+                ..Default::default()
+            }),
+            runs_on: None,
+        }))
+        .await,
+        Ok(Reply::Accepted)
+    );
     let plain = create(&mut app, &project, "sat-1").await;
     assert_eq!(
         app.command(captain(wire::Command::CrewAdd {
@@ -298,19 +311,38 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
     assert!(matches!(
         app.command(Command::MessageSend {
             thread: plain.id.clone(),
-            text: "ask".into(),
+            text: "question".into(),
             attachments: Vec::new(),
             delivery: Default::default(),
         })
         .await,
         Ok(Reply::MessageSent { .. })
     ));
+    let member_status = |c: &Captain| c.crew.iter().find(|w| w.thread == plain.id).map(|w| w.status);
     let asked = captain_until(&mut app, &follow, &parity, |c| {
-        c.wakes.iter().any(|w| w.sources.contains(&plain.id))
-            || c.pending.iter().any(|e| e.kind == InboxKind::ThreadWaiting)
+        c.pending
+            .iter()
+            .any(|e| e.kind == InboxKind::ThreadWaiting && e.thread.as_ref() == Some(&plain.id))
     })
     .await;
-    assert!(asked.crew.iter().any(|w| w.thread == plain.id));
+    assert_eq!(member_status(&asked), Some(ThreadStatus::NeedsInput));
+    assert_eq!(
+        app.command(Command::QuestionRespond {
+            thread: plain.id.clone(),
+            request: "frm_1".into(),
+            answers: Some(ftll_protocol::Answers::from([(
+                "q0".into(),
+                vec!["Green".into()]
+            )])),
+            files: Default::default(),
+        })
+        .await,
+        Ok(Reply::Accepted)
+    );
+    captain_until(&mut app, &follow, &parity, |c| {
+        member_status(c) == Some(ThreadStatus::Running)
+    })
+    .await;
     assert_eq!(
         app.command(captain(wire::Command::CrewRelease {
             captain: parity.clone(),

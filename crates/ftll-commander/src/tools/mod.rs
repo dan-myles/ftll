@@ -131,6 +131,11 @@ pub const TOOLS: Subject = Subject {
     CREATE INDEX agent_mail_by_agent ON agent_mail (agent, seq);
     CREATE TABLE agent_read (agent TEXT PRIMARY KEY, seq INTEGER NOT NULL);
     ",
+        // 4: which turn is waiting on the user. Unanswered questions can outlive their turn.
+        "
+    ALTER TABLE questions ADD COLUMN run TEXT;
+    CREATE INDEX questions_by_run ON questions (thread, run) WHERE answered = 0;
+    ",
     ],
     legacy: &[],
 };
@@ -146,6 +151,8 @@ pub const KEEP: Millis = 7 * 24 * 60 * 60 * 1000;
 pub struct Caller {
     pub thread: Thread,
     pub machine: MachineId,
+    /// The run the satellite resolved along with the session, when the caller has one.
+    pub run: Option<ftll_protocol::RunId>,
 }
 
 impl Caller {
@@ -467,6 +474,11 @@ impl Tools {
 
     async fn run(commander: &Arc<Commander>, machine: &MachineId, call: ToolCall) -> Done {
         let tools = commander.tools();
+        let mut caller = match caller(commander, machine, &call.caller).await {
+            Ok(caller) => caller,
+            Err(result) => return Done::fresh(result),
+        };
+        caller.run = call.run;
         // MCP for everything: a tool any agent may call runs with the thread as its agent.
         let any = tools
             .registry
@@ -475,10 +487,6 @@ impl Tools {
             .get_agent(&call.tool)
             .cloned();
         if let Some(any) = any {
-            let caller = match caller(commander, machine, &call.caller).await {
-                Ok(caller) => caller,
-                Err(result) => return Done::fresh(result),
-            };
             let act = agent::Act {
                 commander: commander.clone(),
                 agent: agent::Agent::Thread(caller),
@@ -497,10 +505,6 @@ impl Tools {
                 "FTLL's commander has no tool {}. It may be older than this machine.",
                 call.tool
             )));
-        };
-        let caller = match caller(commander, machine, &call.caller).await {
-            Ok(caller) => caller,
-            Err(result) => return Done::fresh(result),
         };
         let ctx = Ctx {
             commander: commander.clone(),
@@ -596,6 +600,7 @@ pub(crate) async fn caller(
                 return Ok(Caller {
                     thread,
                     machine: owner,
+                    run: None,
                 });
             }
             Some((owner, ..)) => {

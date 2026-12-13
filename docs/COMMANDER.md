@@ -960,8 +960,9 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   use the new name like any other configuration secret.
 - **`ask_user`** writes `tool.asked` to the commander's log and waits up to ten minutes for
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
-  questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
-  `needs_input` status wait for approvals #3. H4's decision queue lists and answers them.
+  questions with `tool.questions` and answer with `tool.answer` or through the decision queue.
+  The satellite includes the calling run in the tool call. The commander uses it for crew
+  status without adding a question card to the satellite transcript.
 - `ftll_thread move` (H9) moves a thread as `thread.move` does and waits up to five minutes for the
   move to end. A unit adds a tool with a spec in `ftll-mcp`
   (`Registry::add`) and a handler in its own module (`ftll_commander::tools::Handler` for thread
@@ -1740,8 +1741,11 @@ with brief "Reply with exactly: pong" and then report; the crew thread says `pon
   brings it back. A project swarm's own threads can't join; a thread is in at most one crew.
 - **Inbox.** A fold over the mirrors with its own cursor, beside the hub's: a crew turn ending is
   `thread_completed` or `thread_failed`, a crew thread starting to wait on the user is the new
-  `thread_waiting`. Archived captains are fed nothing. The user answers approvals and questions in
-  the Inbox as before; the captain is told they wait.
+  `thread_waiting`. Commander questions such as `ftll_ask_user` add the same event in the
+  transaction that saves the question. The captain gets the thread and machine without the
+  question text. A crew member shows as waiting until the user answers or the run ends.
+  An unanswered question stays in the user's Inbox. A later run has to ask to wait for it
+  explicitly. Archived captains receive no events.
 - **Context.** A captain's thread gets `Role::Captain` with the planner line (so its session denies
   `shell` and `edit`), its goal, how it works, its `AGENTS.md` (quoted) and its crew; a crew
   thread gets `Role::Crew` with `CREW.md` (2,000 characters, then a pointer) and its skills. Either

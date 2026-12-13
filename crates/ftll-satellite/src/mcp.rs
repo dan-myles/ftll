@@ -29,7 +29,7 @@ use ftll_link::{Link, LinkError, Payload};
 use ftll_mcp::{Call, Registry, ToolResult};
 use ftll_protocol::machine::Uplink;
 use ftll_protocol::tool::ToolCall;
-use ftll_protocol::{MachineId, Reply, RequestId, ThreadId};
+use ftll_protocol::{MachineId, Reply, RequestId, RunId, ThreadId};
 use rusqlite::OptionalExtension;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -141,13 +141,23 @@ impl<B: Backend> Host<B> {
     /// The thread whose agent runs in `session`: the session's own thread, or the thread whose
     /// transcript holds the subagent working in it.
     pub async fn caller(&self, session: &str) -> Option<ThreadId> {
+        self.caller_run(session).await.map(|(thread, _)| thread)
+    }
+
+    async fn caller_run(&self, session: &str) -> Option<(ThreadId, Option<RunId>)> {
         let session = SessionId(session.to_owned());
         let owned = self
             .orchestrator
-            .with(move |inner, _| inner.sessions.get(&session).cloned().ok_or(session))
+            .with(move |inner, _| {
+                inner
+                    .sessions
+                    .get(&session)
+                    .map(|thread| (thread.clone(), inner.active.get(thread).cloned()))
+                    .ok_or(session)
+            })
             .await;
         let session = match owned {
-            Ok(thread) => return Some(thread),
+            Ok(owner) => return Some(owner),
             Err(session) => session,
         };
         self.orchestrator
@@ -155,17 +165,16 @@ impl<B: Backend> Host<B> {
                 store
                     .conn()
                     .query_row(
-                        "SELECT thread FROM items
+                        "SELECT thread, run FROM items
                          WHERE json_extract(json, '$.body.type') = 'subagent'
                            AND json_extract(json, '$.body.session') = ?1
                          LIMIT 1",
                         [session.0.as_str()],
-                        |row| row.get::<_, String>(0),
+                        |row| Ok((ThreadId(row.get(0)?), row.get::<_, Option<String>>(1)?.map(RunId))),
                     )
                     .optional()
                     .ok()
                     .flatten()
-                    .map(ThreadId)
             })
             .await
     }
@@ -186,7 +195,7 @@ impl<B: Backend> Host<B> {
                 "FTLL can't tell which thread is calling: the agent harness didn't name its session.",
             );
         };
-        let Some(caller) = self.caller(&session).await else {
+        let Some((caller, run)) = self.caller_run(&session).await else {
             tracing::info!(%session, tool = %call.tool, "a tool call from a session no thread owns");
             return ToolResult::error(
                 "FTLL's tools work only in FTLL threads, and this session is none of them.",
@@ -214,6 +223,7 @@ impl<B: Backend> Host<B> {
         let call = ToolCall {
             request: self.request(),
             caller,
+            run,
             tool: call.tool,
             arguments: call.arguments,
             upload,

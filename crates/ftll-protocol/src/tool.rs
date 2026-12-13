@@ -35,6 +35,9 @@ pub struct ToolCall {
     pub request: RequestId,
     /// The thread whose agent called, as the satellite resolved it from the calling session.
     pub caller: ThreadId,
+    /// The active run on that satellite, if any. A later turn must not inherit its waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<crate::RunId>,
     /// The tool's name in the `ftll` server, such as `thread`.
     pub tool: String,
     /// A JSON object, as the agent wrote it.
@@ -187,6 +190,7 @@ mod tests {
         let call = Uplink::ToolCall(ToolCall {
             request: "tool:1".into(),
             caller: "t1".into(),
+            run: Some("run1".into()),
             tool: "thread".into(),
             arguments: serde_json::json!({ "action": "list" }),
             upload: None,

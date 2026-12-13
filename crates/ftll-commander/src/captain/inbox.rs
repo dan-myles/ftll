@@ -13,6 +13,7 @@
 
 use ftll_protocol::captain::CaptainId;
 use ftll_protocol::hub::{self, InboxEvent, InboxKind};
+use ftll_protocol::tool::Question;
 use ftll_protocol::{Event, LogId, MachineId, Millis, RunOutcome, Seq, ThreadId, ThreadStatus};
 use rusqlite::{OptionalExtension, params};
 
@@ -51,6 +52,35 @@ pub fn insert(
         ],
     )?;
     Ok(added > 0)
+}
+
+/// Add a waiting event in the question's transaction without forwarding its text to the captain.
+pub(crate) fn question(tx: &rusqlite::Connection, asked: &Question) -> crate::Result<()> {
+    let Some(captain) = crew_of(tx, &asked.thread)? else {
+        return Ok(());
+    };
+    if !active(tx, &captain)? || crate::swarm::is_item(tx, &asked.thread)? {
+        return Ok(());
+    }
+    let origin = format!("question:{}", asked.id);
+    insert(
+        tx,
+        &captain,
+        InboxKind::ThreadWaiting,
+        Some(&asked.thread),
+        Some(&asked.machine),
+        &format!(
+            "A crew thread on {} is waiting for the user's answer",
+            asked.machine
+        ),
+        &format!(
+            "thread {}. Only the user can answer in their Inbox.",
+            asked.thread
+        ),
+        &origin,
+        asked.asked_at,
+    )?;
+    Ok(())
 }
 
 /// `captain`'s events waiting to wake it, oldest first.

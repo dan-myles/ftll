@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use ftll_mcp::tools::ask::{Args, Ask, NAME, USAGE, WAIT_SECS};
 use ftll_mcp::tools::parse;
 use ftll_protocol::tool::{self, MAX_QUESTION, Question, QuestionId, ToolResult};
-use ftll_protocol::{ErrorCode, Event, Reply, RpcError};
+use ftll_protocol::{ErrorCode, Event, Reply, RpcError, RunId};
 use rusqlite::{OptionalExtension, params};
 
 use super::{BoxFuture, Ctx, Done, Handler};
@@ -56,9 +56,10 @@ impl Handler for AskTool {
                         secret_name: None,
                     };
                     let id = question.id.clone();
+                    let run = ctx.caller.run.clone();
                     match ctx
                         .commander
-                        .with(move |inner| asked(&mut inner.core, question))
+                        .with(move |inner| asked(&mut inner.core, question, run))
                         .await
                     {
                         Ok(()) => (id, true),
@@ -79,6 +80,28 @@ fn internal(error: impl std::fmt::Display) -> Done {
 /// Waits up to `limit` for question `id`'s answer. The answer is kept for the call that asked,
 /// so a resend gets it; a call that only waits keeps nothing.
 async fn wait(ctx: &Ctx, id: QuestionId, asked_now: bool, limit: Duration) -> Done {
+    // A later turn can explicitly resume a wait. A normal follow-up must never inherit it.
+    if !asked_now && let Some(run) = ctx.caller.run.clone() {
+        let (read, caller) = (id.clone(), ctx.caller.id().clone());
+        let bound = ctx
+            .commander
+            .with(move |inner| -> crate::Result<()> {
+                let core = &inner.core;
+                let changed = core.conn().execute(
+                    "UPDATE questions SET run = ?1
+                  WHERE id = ?2 AND thread = ?3 AND answered = 0 AND run IS NOT ?1",
+                    params![run.as_str(), read.as_str(), caller.as_str()],
+                )?;
+                if changed > 0 {
+                    core.hub_signal().bump();
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = bound {
+            return internal(error);
+        }
+    }
     let deadline = Instant::now() + limit;
     let mut answers = ctx.commander.tools().answers.subscribe();
     loop {
@@ -143,8 +166,9 @@ pub(super) async fn approve_push(
     };
     let failed = |e: crate::Error| ToolResult::error(e.to_string());
     let mut answers = act.commander.tools().answers.subscribe();
+    let run = caller.run.clone();
     act.commander
-        .with(move |inner| asked(&mut inner.core, ask))
+        .with(move |inner| asked(&mut inner.core, ask, run))
         .await
         .map_err(failed)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT_SECS);
@@ -176,7 +200,8 @@ pub(super) async fn approve_push(
 }
 
 /// Records `question` unless it is already recorded.
-fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
+#[doc(hidden)]
+pub fn asked(core: &mut Core, question: Question, run: Option<RunId>) -> crate::Result<()> {
     let known: bool = core
         .conn()
         .query_row(
@@ -191,14 +216,26 @@ fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
     }
     let json = serde_json::to_string(&question)?;
     let (id, thread) = (question.id.clone(), question.thread.clone());
-    core.write(vec![Event::Tool(tool::Event::Asked { question })], |tx| {
-        tx.execute(
-            "INSERT INTO questions (id, thread, answered, json) VALUES (?1, ?2, 0, ?3)",
-            params![id.as_str(), thread.as_str(), json],
-        )?;
-        Ok(())
-    })?;
+    core.write(
+        vec![Event::Tool(tool::Event::Asked {
+            question: question.clone(),
+        })],
+        |tx| {
+            tx.execute(
+                "INSERT INTO questions (id, thread, answered, json, run) VALUES (?1, ?2, 0, ?3, ?4)",
+                params![
+                    id.as_str(),
+                    thread.as_str(),
+                    json,
+                    run.as_ref().map(RunId::as_str)
+                ],
+            )?;
+            crate::captain::inbox::question(tx, &question)?;
+            Ok(())
+        },
+    )?;
     core.queue_signal().bump();
+    core.hub_signal().bump();
     tracing::info!(question = %id, %thread, "an agent asked the user a question");
     Ok(())
 }
@@ -271,6 +308,7 @@ pub(crate) fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result
     })
     .map_err(internal)?;
     core.queue_signal().bump();
+    core.hub_signal().bump();
     Ok(true)
 }
 

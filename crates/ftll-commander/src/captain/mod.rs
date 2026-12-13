@@ -32,7 +32,9 @@ use std::time::{Duration, Instant};
 use ftll_protocol::captain::{self as wire, Captain, CaptainId, RunsOn};
 use ftll_protocol::hub::{self, Alert, HubState, InboxKind, Settings, WakeState, Worker};
 use ftll_protocol::placement::Place;
-use ftll_protocol::{ErrorCode, MachineId, Millis, ProjectId, Reply, RequestId, RpcError, ThreadId};
+use ftll_protocol::{
+    ErrorCode, MachineId, Millis, ProjectId, Reply, RequestId, RpcError, ThreadId, ThreadStatus,
+};
 use ftll_store::Subject;
 use rusqlite::{OptionalExtension, params};
 
@@ -256,7 +258,32 @@ pub fn crew_of(conn: &rusqlite::Connection, thread: &ThreadId) -> crate::Result<
         .optional()?)
 }
 
-/// `captain`'s crew, newest first, as their mirrors have them.
+/// A question stays in the user's Inbox after an interruption. Show it on the crew only
+/// while the same run is still going on the owning satellite.
+fn awaiting_answer(core: &Core, thread: &ThreadId) -> crate::Result<bool> {
+    let Some(store) = core.thread_store(thread)? else {
+        return Ok(false);
+    };
+    let mut questions = core.conn().prepare_cached(
+        "SELECT DISTINCT run FROM questions WHERE thread = ?1 AND answered = 0 AND run IS NOT NULL",
+    )?;
+    let mut runs = questions.query([thread.as_str()])?;
+    while let Some(row) = runs.next()? {
+        let run: String = row.get(0)?;
+        let live: bool = store
+            .conn()
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM runs WHERE id = ?1 AND thread = ?2 AND status = 'running')",
+            )?
+            .query_row(params![run, thread.as_str()], |r| r.get(0))?;
+        if live {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `captain`'s crew, newest first, including questions the commander handles itself.
 pub fn crew(core: &Core, captain: &CaptainId, limit: usize) -> crate::Result<Vec<Worker>> {
     let ids: Vec<String> = {
         let mut statement = core.conn().prepare(
@@ -269,16 +296,22 @@ pub fn crew(core: &Core, captain: &CaptainId, limit: usize) -> crate::Result<Vec
         let rows = statement.query_map(params![captain.as_str(), limit as i64], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    Ok(ids
-        .into_iter()
+    ids.into_iter()
         .filter_map(|id| mirrored(core, &ThreadId(id)))
-        .map(|thread| Worker {
-            thread: thread.id,
-            title: thread.title,
-            machine: thread.machine,
-            status: thread.status,
+        .map(|thread| {
+            let status = if thread.status == ThreadStatus::Running && awaiting_answer(core, &thread.id)? {
+                ThreadStatus::NeedsInput
+            } else {
+                thread.status
+            };
+            Ok(Worker {
+                thread: thread.id,
+                title: thread.title,
+                machine: thread.machine,
+                status,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Current crew plus every orchestrator session. Ask the authoritative mirror for each

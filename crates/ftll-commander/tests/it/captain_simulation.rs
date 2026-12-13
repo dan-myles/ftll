@@ -558,6 +558,75 @@ fn a_named_swarms_wake_loop_holds_its_invariants_under_restarts_gaps_lost_replie
 }
 
 #[test]
+fn a_crew_question_survives_restart_but_does_not_follow_the_next_run() {
+    let mut world = World::new(600_000);
+    let worker = world.launch();
+    let run = world.start_run(&worker);
+    let ask = ftll_protocol::tool::Question {
+        id: "q:release".into(),
+        thread: worker.clone(),
+        machine: world.machine.clone(),
+        project: PROJECT.into(),
+        text: "Which label?".into(),
+        options: vec![],
+        asked_at: world.now,
+        answer: None,
+        answered_at: None,
+        push_hooks: None,
+        secret_name: None,
+    };
+    // The MCP call can beat RunStarted to the commander. A replay after a restart must not
+    // produce a second inbox entry.
+    ftll_commander::tools::ask::asked(world.core(), ask.clone(), Some(run.clone())).unwrap();
+    world.deliver_all();
+    world.restart();
+    ftll_commander::tools::ask::asked(world.core(), ask.clone(), Some(run.clone())).unwrap();
+    let crew_status = |w: &mut World| captain::crew(w.core(), &id(), 1).unwrap()[0].status;
+    assert_eq!(crew_status(&mut world), ThreadStatus::NeedsInput);
+    let events = captain::snapshot(world.core(), 0).unwrap().pop().unwrap().pending;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, ftll_protocol::hub::InboxKind::ThreadWaiting);
+    assert_eq!(events[0].thread.as_ref(), Some(&worker));
+    assert_eq!(events[0].machine.as_ref(), Some(&world.machine));
+    assert!(!events[0].summary.contains("Which label?"));
+    let version = world.core().hub_signal().value();
+    let now = world.now;
+    ftll_commander::queue::answer(
+        world.core(),
+        "ask:q:release",
+        ftll_protocol::queue::Answer::Text { text: "Blue".into() },
+        now,
+    )
+    .unwrap();
+    assert_ne!(version, world.core().hub_signal().value());
+    assert_eq!(crew_status(&mut world), ThreadStatus::Running);
+
+    // Leave another question unanswered when this run ends.
+    let second = ftll_protocol::tool::Question {
+        id: "q:next".into(),
+        ..ask
+    };
+    ftll_commander::tools::ask::asked(world.core(), second, Some(run.clone())).unwrap();
+    assert_eq!(crew_status(&mut world), ThreadStatus::NeedsInput);
+    world.append(vec![Event::RunFinished {
+        thread: worker.clone(),
+        run,
+        outcome: RunOutcome::Interrupted {
+            reason: "Stopped".into(),
+        },
+    }]);
+    world.crash_mid_mirror();
+    assert_eq!(crew_status(&mut world), ThreadStatus::Interrupted);
+    world.start_run(&worker);
+    world.deliver_all();
+    assert_eq!(crew_status(&mut world), ThreadStatus::Running);
+    assert_eq!(
+        ftll_commander::tools::ask::waiting(world.core()).unwrap().len(),
+        1
+    );
+}
+
+#[test]
 fn swarm_pull_requests_include_the_lead_and_drop_released_workers_across_restart() {
     let mut world = World::new(100);
     let lead = world.lead().unwrap();

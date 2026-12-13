@@ -590,6 +590,7 @@ async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refus
     let call = ToolCall {
         request: RequestId("tool:forged".into()),
         caller: theirs.id.clone(),
+        run: None,
         tool: "machines".into(),
         arguments: json!({}),
         upload: None,
@@ -829,6 +830,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
         let call = ToolCall {
             request: RequestId(format!("tool:seed-{seed}")),
             caller: thread.id.clone(),
+            run: None,
             tool: "count".into(),
             arguments: json!({}),
             upload: None,
@@ -876,6 +878,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
             let again = ToolCall {
                 request: RequestId(format!("tool:seed-{seed}")),
                 caller: thread.id.clone(),
+                run: None,
                 tool: "count".into(),
                 arguments: json!({}),
                 upload: None,
@@ -908,6 +911,7 @@ async fn concurrent_resends_of_a_call_join_it() {
             let call = ToolCall {
                 request: RequestId("tool:same".into()),
                 caller: lead.id.clone(),
+                run: None,
                 tool: "count".into(),
                 arguments: json!({}),
                 upload: None,
