@@ -140,19 +140,8 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
     };
     let key = format!("error-details-{}", item.id);
     let expanded = s.transcript.is_expanded(&key);
-    let show = th.tr("Show details");
-    let hide = th.tr("Hide details");
-    let label = if expanded { hide } else { show };
-    // Keep the hit target and its text box fixed when the verb changes.
-    let width = |label| rune::text::measure(label, &[], th.text(text::UI), None).0;
-    let details = super::items::quiet_button(th, key.clone(), label)
-        .child(motion::screen(
-            text::line(th, label, text::UI)
-                .key(format!("{key}-{expanded}"))
-                .w(width(show).max(width(hide)))
-                .color(th.ink3),
-        ))
-        .on_press(move |s: &mut State| s.toggle(&key));
+    let details =
+        super::items::details_button(th, &key, expanded).on_press(move |s: &mut State| s.toggle(&key));
     Some(
         glass::card(
             th,

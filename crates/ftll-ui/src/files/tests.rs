@@ -344,14 +344,21 @@ fn the_tree_loads_each_folder_when_it_opens() {
     };
     assert_eq!(dir, "");
     let request = root.clone();
-    rt.update(move |s, _| {
-        s.apply(Update::Failed {
+    // Finish the panel entrance before the root listing answers.
+    rt.settle_all();
+    frame(&mut rt);
+    rt.update(move |s, tx| {
+        let failure = Update::Failed {
             request,
             command: None,
             error: RpcError::new(ErrorCode::Unreachable, "The machine is offline."),
-        })
+        };
+        crate::motion::apply(s, failure, tx);
     });
     frame(&mut rt);
+    frame(&mut rt);
+    let opacity = rt.presented("files-failed").unwrap().1;
+    assert!(opacity > 0. && opacity < 1., "root error opacity {opacity}");
     assert!(rt.find("banner").is_none(), "the folder explains its own failure");
     press(&mut rt, "files-retry");
     assert!(rt.find("files-loading").is_some() && rt.find("files-empty").is_none());

@@ -40,7 +40,7 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
             .child(viewer::body(s, th, width));
     }
     if matches!(s.files.dirs.get(""), Some(Dir::MissingRoot)) {
-        return tree(s, th);
+        return motion::screen(tree(s, th));
     }
     let searching = !s.files.search.query.text.trim().is_empty();
     col()
@@ -50,7 +50,11 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
         .shrink()
         .min_h(0.0)
         .child(search_bar(s, th))
-        .child(if searching { results(s, th) } else { tree(s, th) })
+        .child(if searching {
+            results(s, th)
+        } else {
+            motion::screen(tree(s, th))
+        })
 }
 
 fn notice(s: &State, th: &Theme) -> Option<El> {

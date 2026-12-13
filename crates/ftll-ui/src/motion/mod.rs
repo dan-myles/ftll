@@ -168,6 +168,10 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     let (request, reply) = match update {
         Update::Replied { request, reply } => (request, Some(reply)),
         Update::Failed { request, .. } => (request, None),
+        Update::Unavailable {
+            topic: Topic::Thread(id),
+            ..
+        } => return s.selected.as_ref() == Some(id),
         _ => return false,
     };
     if matches!(reply, Some(Reply::Suggestion { text: Some(_) })) && s.expects_suggestion(request) {
@@ -186,7 +190,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     {
         return true;
     }
-    if s.composer.popover.expects_results(request) {
+    if s.shows_root_listing(request) || s.composer.popover.expects_results(request) {
         return true;
     }
     if p.acting.as_ref().is_some_and(|(id, ..)| id == request)

@@ -506,8 +506,17 @@ fn transcript(s: &State, th: &Theme) -> El {
         // Composer: a thread that couldn't be loaded says why, and can be asked for again.
         let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
         let Some(error) = unavailable else {
-            return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
-                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), th.tr("Loading")),
+            return scroller.child(theme::motion::screen(
+                col()
+                    .key("transcript-empty")
+                    .w_full()
+                    .max_w(size::MEASURE)
+                    .child(parts::running(
+                        th,
+                        dither::id::HOST,
+                        s.appearance.pacer.tick(),
+                        th.tr("Loading"),
+                    )),
             ));
         };
         let title = th.tr("Couldn’t load this thread");
@@ -531,7 +540,9 @@ fn transcript(s: &State, th: &Theme) -> El {
         } else {
             crate::widgets::retry(th, "retry-load", title, &error.message, State::retry_load)
         };
-        return scroller.child(status.key("transcript-status").max_w(size::MEASURE));
+        return scroller.child(theme::motion::screen(
+            status.key("transcript-status").max_w(size::MEASURE),
+        ));
     };
     let running = working(view);
     let timeline = &s.transcript.timeline;

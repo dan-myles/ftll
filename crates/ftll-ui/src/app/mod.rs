@@ -8,7 +8,7 @@ pub use state::State;
 use rune::{Cx, El, KeyEvent, Tx, col, row};
 
 use crate::i18n::Translate;
-use crate::theme::{self, Status, Theme, glass, parts, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, parts, space, text};
 use crate::{approvals, sidebar, thread};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -276,11 +276,6 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
             "Can’t reach {name}. FTLL will keep trying.",
             "No se puede conectar con {name}. FTLL seguirá intentándolo."
         );
-        let details = if s.offline.details {
-            th.tr("Hide details")
-        } else {
-            th.tr("Show details")
-        };
         return Some(
             col()
                 .key("banner")
@@ -303,7 +298,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                                 .wrap_anywhere(),
                         )
                         .child(
-                            theme::button(th, "connection-details", details, parts::Tone::Quiet)
+                            thread::items::details_button(th, "connection-details", s.offline.details)
                                 .on_press(|s: &mut State| s.offline.details = !s.offline.details),
                         )
                         .child(
@@ -323,11 +318,13 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                         .as_ref()
                         .filter(|_| s.offline.details)
                         .map(|reason| {
-                            text::para(th, reason.clone(), text::CODE)
-                                .key("connection-error")
-                                .color(th.ink2)
-                                .wrap_anywhere()
-                                .selectable(true)
+                            motion::unfold(
+                                text::para(th, reason.clone(), text::CODE)
+                                    .key("connection-error")
+                                    .color(th.ink2)
+                                    .wrap_anywhere()
+                                    .selectable(true),
+                            )
                         }),
                 ),
         );

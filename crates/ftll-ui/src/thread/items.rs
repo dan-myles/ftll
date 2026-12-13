@@ -31,7 +31,22 @@ pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
     quiet_button(th, key, label).child(text::line(th, words, text::UI).color(th.ink3))
 }
 
-pub(super) fn quiet_button(th: &Theme, key: String, label: &str) -> El {
+/// The connection banner and a failed turn share the same disclosure.
+pub(crate) fn details_button(th: &Theme, key: &str, expanded: bool) -> El {
+    let show = th.tr("Show details");
+    let hide = th.tr("Hide details");
+    let label = if expanded { hide } else { show };
+    // Keep the hit target and its text box fixed when the verb changes.
+    let width = |label| rune::text::measure(label, &[], th.text(text::UI), None).0;
+    quiet_button(th, key.to_owned(), label).child(motion::screen(
+        text::line(th, label, text::UI)
+            .key(format!("{key}-{expanded}"))
+            .w(width(show).max(width(hide)))
+            .color(th.ink3),
+    ))
+}
+
+fn quiet_button(th: &Theme, key: String, label: &str) -> El {
     motion::hover(
         row()
             .key(key)

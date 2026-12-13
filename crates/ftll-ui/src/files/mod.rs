@@ -212,6 +212,19 @@ impl FilesUi {
 }
 
 impl State {
+    /// A root listing replaces the visible loading message. Background reads
+    /// and nested folders leave the rest of the window alone.
+    pub(crate) fn shows_root_listing(&self, request: &RequestId) -> bool {
+        self.git.open
+            && self.git.tab == Tab::Files
+            && self.selected.is_some()
+            && self.files.thread == self.selected
+            && self.files.viewer.is_none()
+            && self.files.search.query.text.trim().is_empty()
+            && matches!(self.files.pending.get(request),
+                Some(Pending::List { generation, dir }) if *generation == self.files.generation && dir.is_empty())
+    }
+
     /// The scope the tab works in: the selected thread's checkout.
     pub fn files_scope(&self) -> Option<Scope> {
         self.files.thread.clone().map(Scope::Thread)

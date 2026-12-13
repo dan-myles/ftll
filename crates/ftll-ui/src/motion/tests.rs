@@ -253,12 +253,18 @@ fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
 
     // The shell can still say Running when the transcript failed to load.
     let mut rt = open(crate::scenes::streaming, false);
-    rt.update(|s, _| {
-        s.apply(Update::Unavailable {
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        let unavailable = Update::Unavailable {
             topic: Topic::Thread("t-stream".into()),
             error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Internal, "Too large"),
-        });
+        };
+        super::apply(s, unavailable, tx);
     });
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    let opacity = rt.presented("transcript-status").unwrap().1;
+    assert!(opacity > 0. && opacity < 1., "thread error opacity {opacity}");
     check_clock(false, &mut rt);
     assert!(rt.find("retry-load").is_some());
 
@@ -706,6 +712,29 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }
     };
     vec![
+        ("state-disconnected", "details", |s, _| {
+            s.offline.details = !s.offline.details;
+        }),
+        ("state-thread-unreachable", "retry", |s, _| {
+            let id = s.selected.clone().unwrap();
+            if s.store.unavailable.remove(&id).is_none() {
+                s.apply(Update::Unavailable {
+                    topic: Topic::Thread(id),
+                    error: ftll_protocol::RpcError::new(
+                        ftll_protocol::ErrorCode::Unreachable,
+                        "Can’t reach studio.",
+                    ),
+                });
+            }
+        }),
+        ("state-files-loading", "retry", |s, _| {
+            use crate::files::Dir;
+            let root = s.files.dirs.get_mut("").unwrap();
+            *root = match root {
+                Dir::Loading => Dir::Failed("The machine is offline.".into()),
+                _ => Dir::Loading,
+            };
+        }),
         ("state-unauthorized", "details", |s, _| {
             s.toggle("error-details-e1")
         }),
