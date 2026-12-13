@@ -96,17 +96,9 @@ impl Index {
         if query.is_empty() {
             return;
         }
-        // A demoted hit can let the first unseen match into a full list.
-        // At the cutoff it still wins ties, since it's now first.
-        if waiting == Some(false)
-            && hits.len() == LIMIT
-            && hits
-                .iter()
-                .any(|&(score, i)| i == at as u32 && score - super::WAITING_LIFT < hits[LIMIT - 1].0)
-        {
-            self.search(query, hits);
-            return;
-        }
+        // A promotion can displace the last visible hit. Keep that hit
+        // so reversing the promotion needn't search every title again.
+        let cutoff = hits.last().map(|&(score, _)| score);
         hits.retain_mut(|(_, i)| {
             if *i == at as u32 {
                 return false;
@@ -117,9 +109,20 @@ impl Index {
             true
         });
         if let Some(score) = self.match_score(&self.entries[0], query) {
+            // Below the previous cutoff an unseen match may rank higher.
+            // At the cutoff the thread wins ties because it moved to first.
+            if cutoff.is_some_and(|last| score < last) {
+                if hits.len() >= LIMIT {
+                    return;
+                }
+                if waiting == Some(false) && hits.len() == LIMIT - 1 {
+                    self.search(query, hits);
+                    return;
+                }
+            }
             let insert = hits.partition_point(|&(other, _)| other > score);
             hits.insert(insert, (score, 0));
-            hits.truncate(LIMIT);
+            hits.truncate(LIMIT + 1);
         }
     }
 

@@ -367,7 +367,13 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         assert_eq!(kept.items, s.palette.items, "batch {batch}");
         assert_eq!(kept.shown, s.palette.shown, "batch {batch}");
         if !kept.folded.is_empty() {
-            assert_eq!(kept.hits, s.palette.hits, "batch {batch}");
+            let limit = super::index::LIMIT;
+            assert!(kept.hits.len() <= limit + 1);
+            assert_eq!(
+                &kept.hits[..kept.hits.len().min(limit)],
+                s.palette.hits,
+                "batch {batch}"
+            );
         }
         assert_eq!(kept.recent_rows, s.palette.recent_rows);
         s.palette = kept;

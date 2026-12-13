@@ -151,9 +151,10 @@ pub struct Palette {
     built: Option<Source>,
     /// The query the results are for, and its folded bytes.
     filtered: Option<String>,
-    /// A status event kept the scores but changed row order or status marks.
+    /// A status event updated the index and may have changed visible rows.
     reordered: bool,
     folded: Vec<u8>,
+    /// The visible matches and at most one displaced by a promotion.
     hits: Vec<(u32, u32)>,
     /// The rows drawn, in order: their heading and item.
     pub shown: Vec<(Section, u32)>,
@@ -462,7 +463,7 @@ impl Palette {
             // Each section where its best match ranks, its items by score within it.
             let mut rank = [u8::MAX; 8];
             let mut next = 0;
-            for &(_, i) in &self.hits {
+            for &(_, i) in self.hits.iter().take(index::LIMIT) {
                 let section = self.section(i as usize);
                 if commands_only && section != Section::Commands {
                     continue;

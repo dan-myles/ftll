@@ -531,6 +531,59 @@ fn status_during_search() {
     assert!(best < Duration::from_micros(8_333), "best p99 {best:?}");
 }
 
+/// An approval can push the last hit out of a full result list. Clearing it should
+/// restore that hit without matching all 50,000 titles again.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::approval_cutoff"
+)]
+fn approval_cutoff() {
+    let _alone = budget_alone();
+    let mut s = State::default();
+    connected(&mut s);
+    s.apply(shell(50_000));
+    for thread in &mut s.store.shell.threads[..3_000] {
+        thread.status = ThreadStatus::NeedsApproval;
+    }
+    s.store.shell.threads[9].status = ThreadStatus::Idle;
+    s.palette.open = true;
+    s.palette.query = rune::TextEdit::new("mig");
+    ftll_ui::palette::poll(&mut s);
+    let mut samples = Vec::new();
+    for seq in 2..42 {
+        let waiting = seq % 2 == 0;
+        let change = Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(ftll_protocol::EventRecord {
+                seq: Seq(seq),
+                at: seq as i64,
+                event: ftll_protocol::Event::ThreadStatusChanged {
+                    thread: "t9".into(),
+                    status: if waiting {
+                        ThreadStatus::NeedsApproval
+                    } else {
+                        ThreadStatus::Running
+                    },
+                },
+            }),
+        };
+        let started = Instant::now();
+        s.apply(change);
+        ftll_ui::palette::poll(&mut s);
+        if !waiting {
+            samples.push(started.elapsed());
+        }
+        assert_eq!(s.palette.shown.len(), ftll_ui::palette::index::LIMIT);
+        assert_eq!(
+            s.palette.items.iter().any(|item| item.pick.is("thread:t9")),
+            waiting
+        );
+    }
+    let (median, _) = emit_spread("palette.approval_cutoff", 50_000, &mut samples);
+    assert!(median < Duration::from_micros(500), "median {median:?}");
+}
+
 /// Arrow down through the empty query's waiting section, past the first screenful.
 fn waiting_keys() -> Duration {
     let mut state = State::default();
