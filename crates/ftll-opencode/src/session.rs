@@ -4579,7 +4579,12 @@ impl Session {
             return;
         };
         read.asked = None;
-        if read.revision != revision || server != current {
+        // A call can return while its child's read is out, without naming
+        // a new card. Keep live events held until a fresh read can place
+        // those prompts before choosing the running child's card.
+        let overtaken = matches!(&result, Ok(ChildBack::Items(snapshot)) if snapshot.active)
+            && self.mapper.read_again(&child, read.clock);
+        if read.revision != revision || server != current || overtaken {
             // Live work, its cards or the server changed while it was read: the answer may be
             // older than what is shown. Keep the obligation and read it again shortly.
             read.retry_at = Some(Instant::now() + STALE_READ_RETRY);

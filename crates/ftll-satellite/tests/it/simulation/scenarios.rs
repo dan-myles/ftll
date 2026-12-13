@@ -2040,6 +2040,8 @@ fn an_unanswered_retry_recovers_the_original_partial_reply() {
 #[test]
 fn concurrent_follow_ups_keep_their_own_child_work() {
     clean(crate::simulation::random(25656));
+    // Both calls returned while the read of the running child was out.
+    clean(crate::simulation::random_moves(48731));
 }
 
 /// A replacement server can take a steer in the same tick as the crash
