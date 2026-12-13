@@ -555,6 +555,18 @@ pub fn view(s: &State, th: &Theme) -> El {
     .children(limits::meter(s, th))
     .children(attachments::strip(s, th))
     .child(input::field(s, th))
+    .children(
+        (s.disconnected_commander().is_some()
+            && !s.composer.draft.text.is_empty()
+            && s.composer.editing.is_none())
+        .then(|| {
+            text::para(th, input::send_help(s), text::UI)
+                .key("offline-send-hint")
+                .color(th.ink2)
+                .px(space::X4)
+                .pb(space::X2)
+        }),
+    )
     .child(pickers::toolbar(s, th));
     let card = attachments::drop_target(card);
     col()

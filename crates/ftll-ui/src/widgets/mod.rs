@@ -8,3 +8,42 @@ mod toast;
 pub use confirm::{Question, above_composer, below_picker, confirm, sheet, solid_sheet, text_sheet};
 pub use menu::{Entry, MenuAt, menu};
 pub use toast::{ToastAction, toast};
+
+/// A failed read stays where its result belongs. Keep the action at its label
+/// width even when this column spans a whole transcript or settings page.
+pub(crate) fn retry(
+    th: &crate::theme::Theme,
+    key: &'static str,
+    title: &str,
+    reason: &str,
+    action: fn(&mut crate::app::State),
+) -> rune::El {
+    use crate::i18n::Translate;
+    use crate::theme::{self, parts, space, text};
+    rune::col()
+        .w_full()
+        .role("status")
+        .gap(space::X2)
+        .child(
+            rune::row()
+                .center_y()
+                .gap(space::X2)
+                .child(parts::mark(th, theme::Status::Failed))
+                .child(
+                    text::para(th, title.to_owned(), text::READ_STRONG)
+                        .color(th.ink)
+                        .shrink(),
+                ),
+        )
+        .child(
+            text::para(th, reason.to_owned(), text::UI)
+                .color(th.ink2)
+                .wrap_anywhere()
+                .selectable(true),
+        )
+        .child(
+            rune::row()
+                .pt(space::X1)
+                .child(theme::button(th, key, th.tr("Try again"), parts::Tone::Primary).on_press(action)),
+        )
+}

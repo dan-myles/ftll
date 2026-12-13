@@ -151,41 +151,33 @@ fn search_bar(s: &State, th: &Theme) -> El {
         ))
 }
 
-fn quiet_note(th: &Theme, key: &str, fact: &str, sentence: String) -> El {
-    col()
-        .key(key.to_owned())
-        .w_full()
-        .padding(space::X5)
-        .gap(space::X2)
-        .child(text::line(th, fact, text::UI_STRONG).color(th.ink))
-        .child(text::para(th, sentence, text::UI).color(th.ink2))
-}
-
 fn tree(s: &State, th: &Theme) -> El {
+    let note = |key: &'static str, words: &str| {
+        text::para(th, words.to_owned(), text::UI)
+            .key(key)
+            .color(th.ink2)
+            .padding(space::X5)
+    };
     match s.files.dirs.get("") {
-        None | Some(Dir::Loading) => {
-            return quiet_note(
-                th,
-                "files-loading",
-                th.tr("Loading"),
-                th.tr("Listing this thread's folder.").into(),
-            );
-        }
+        None | Some(Dir::Loading) => return note("files-loading", th.tr("Loading files…")),
         Some(Dir::Failed(message)) => {
-            return quiet_note(
+            return crate::widgets::retry(
                 th,
-                "files-failed",
+                "files-retry",
                 th.tr("Couldn't list this folder"),
-                message.clone(),
-            );
+                message,
+                |s| {
+                    if matches!(s.files.dirs.get(""), Some(Dir::Failed(_))) && s.outbox.is_some() {
+                        s.files.dirs.remove("");
+                        s.files_load("");
+                    }
+                },
+            )
+            .key("files-failed")
+            .padding(space::X5);
         }
         Some(Dir::Loaded { entries, .. }) if entries.is_empty() => {
-            return quiet_note(
-                th,
-                "files-empty",
-                th.tr("No files"),
-                th.tr("This thread's folder is empty.").into(),
-            );
+            return note("files-empty", th.tr("This thread's folder is empty."));
         }
         _ => {}
     }

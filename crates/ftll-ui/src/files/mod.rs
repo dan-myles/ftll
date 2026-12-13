@@ -464,7 +464,8 @@ impl State {
     }
 
     /// Notes what an update means for the Files tab, before the store applies it.
-    pub fn files_update(&mut self, update: &Update) {
+    /// Return true when the folder already shows the error in place.
+    pub fn files_update(&mut self, update: &Update) -> bool {
         match update {
             Update::Replied { request, reply } => {
                 if let Some(pending) = self.files.pending.remove(request) {
@@ -473,7 +474,9 @@ impl State {
             }
             Update::Failed { request, error, .. } => {
                 if let Some(pending) = self.files.pending.remove(request) {
+                    let listing = matches!(pending, Pending::List { .. });
                     self.files_replied(pending, Err(error));
+                    return listing;
                 } else if self.files.search.active.as_ref() == Some(request) {
                     self.files.search.active = None;
                     self.files.search.error = Some(error.message.clone());
@@ -494,6 +497,7 @@ impl State {
             }
             _ => {}
         }
+        false
     }
 
     fn files_replied(&mut self, pending: Pending, outcome: Result<&Reply, &RpcError>) {

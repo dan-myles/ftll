@@ -56,6 +56,22 @@ pub const SCENES: &[Scene] = &[
     ("empty", empty),
     ("state-connecting", states::connecting),
     ("state-unavailable", states::unavailable),
+    ("state-disconnected", states::disconnected),
+    ("state-disconnected-draft", |s| {
+        states::disconnected(s);
+        s.composer.set_draft("Add a test for a reconnect.");
+    }),
+    ("state-disconnected-details", |s| {
+        states::disconnected(s);
+        s.offline.details = true;
+    }),
+    ("state-inbox-clear", states::inbox_clear),
+    ("state-thread-loading", states::thread_loading),
+    ("state-thread-missing", states::thread_missing),
+    ("state-accounts-empty", states::accounts_empty),
+    ("state-files-loading", states::files_loading),
+    ("state-files-empty", states::files_empty),
+    ("state-files-error", states::files_error),
     ("state-pulls-loading", states::pulls_loading),
     ("state-pulls-empty", states::pulls_empty),
     ("state-issues-empty", states::issues_empty),

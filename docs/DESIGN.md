@@ -271,6 +271,20 @@ Give the list its own search field and filters. Use the detail pane for a wrappi
 number, state and actions. Pull requests show the counts and ratio of added and removed
 lines in the same order as a turn's file changes.
 
+### Unavailable content
+
+Keep the transcript visible during a disconnect. Use the neutral offline ring
+when the commander or a machine goes away. Offer Try again for the connection
+or Send when it’s back for a refused message. Only offer to queue the message
+when the commander can receive it. During reconnect, the app holds commands in
+memory. The composer says when the message will go and reminds the writer to
+keep FTLL open. Show the connection error only on request.
+
+A failed read belongs in the space where its result would appear. Use a pixel X,
+a short heading, the reason on a separate line and one label-width Try again
+button. Leave the field or filter in place. On retry, show loading until a
+reply arrives. An empty reply gets one sentence.
+
 ### Search
 
 A nonempty search field has a clear button at the end. Clearing keeps the field

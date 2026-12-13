@@ -323,6 +323,23 @@ fn the_tree_loads_each_folder_when_it_opens() {
         panic!("one listing of the root: {listed:?}")
     };
     assert_eq!(dir, "");
+    let request = root.clone();
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: RpcError::new(ErrorCode::Unreachable, "The machine is offline."),
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("banner").is_none(), "the folder explains its own failure");
+    press(&mut rt, "files-retry");
+    assert!(rt.find("files-loading").is_some() && rt.find("files-empty").is_none());
+    let retry = recorder.files();
+    let [(root, files::Command::List { dir, .. })] = retry.as_slice() else {
+        panic!("one retry of the root")
+    };
+    assert_eq!(dir, "");
     let entry = |name: &str, kind| Entry {
         name: name.into(),
         kind,

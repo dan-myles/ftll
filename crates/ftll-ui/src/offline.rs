@@ -18,6 +18,10 @@ pub const WAIT: u64 = 24 * 60 * 60 * 1000;
 /// What the app holds about sends that could not reach their machine.
 #[derive(Debug, Default)]
 pub struct Offline {
+    // Keep the name and reason through the link's short redial attempts.
+    pub(crate) commander: Option<String>,
+    pub(crate) reason: Option<String>,
+    pub(crate) details: bool,
     /// The last message refused as unreachable, offered to send when its machine is back.
     pub unsent: Option<Unsent>,
     /// A message sent to wait, until the commander says it is queued.
@@ -34,6 +38,15 @@ pub struct Unsent {
 
 impl State {
     pub(crate) fn offline_update(&mut self, update: &Update) {
+        match update {
+            Update::Connected { machine, .. } => {
+                self.offline.commander = Some(machine.to_string());
+                self.offline.reason = None;
+                self.offline.details = false;
+            }
+            Update::Disconnected { reason } => self.offline.reason = Some(reason.clone()),
+            _ => {}
+        }
         let answered = match update {
             Update::Replied { request, .. } | Update::Failed { request, .. } => Some(request),
             _ => None,
@@ -66,6 +79,18 @@ impl State {
                 message: error.message.clone(),
             });
         }
+    }
+
+    pub(crate) fn disconnected_commander(&self) -> Option<&str> {
+        self.offline.reason.as_ref()?;
+        Some(
+            self.store
+                .fleet
+                .as_ref()
+                .map(|f| f.commander.as_str())
+                .or(self.offline.commander.as_deref())
+                .unwrap_or_else(|| self.tr("the commander")),
+        )
     }
 
     /// Sends the unreachable message again, to wait in the commander until its machine is back.
@@ -176,7 +201,7 @@ pub fn banner(s: &State, th: &Theme) -> Option<El> {
             .gap(space::X3)
             .center_y()
             .border_sides(glass::BOTTOM, th.line)
-            .child(parts::mark(th, Status::Failed))
+            .child(parts::mark(th, Status::Offline))
             .child(
                 text::para(th, unsent.message.clone(), text::UI)
                     .color(th.ink)

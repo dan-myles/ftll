@@ -30,6 +30,13 @@ pub fn too_long(s: &State) -> bool {
 /// The field's placeholder (DESIGN §11.1): what to do here, never key help (that is the send
 /// button's tooltip).
 fn placeholder(s: &State) -> String {
+    if let Some(name) = s.disconnected_commander() {
+        return localized!(
+            s,
+            "Sends when {name} is back",
+            "Se enviará cuando {name} vuelva a conectarse"
+        );
+    }
     if let Some(next) = s.suggested_text() {
         return next.to_owned();
     }
@@ -57,6 +64,13 @@ pub fn send_help(s: &State) -> String {
         SendKey::Enter => enter.to_owned(),
         SendKey::ModEnter => format!("{}{enter}", mod_key()),
     };
+    if let Some(name) = s.disconnected_commander() {
+        return localized!(
+            s,
+            "{send} queues this message until {name} is back. Keep FTLL open.",
+            "{send} deja el mensaje en cola hasta que {name} vuelva a conectarse. Mantén FTLL abierto."
+        );
+    }
     if s.running() {
         let (now, other) = match s.composer.prefs.follow_up {
             super::prefs::FollowUp::Queue => (s.tr("Queue"), s.tr("steer")),
@@ -114,17 +128,20 @@ pub fn field(s: &State, th: &Theme) -> El {
         .on_submit(|s: &mut State, _| s.send_message());
     // Keep the editor under the same parent when a suggestion lands. Remounting
     // it would fade the old placeholder through the suggestion as you type.
-    let hint = s.suggested_text().map(|_| {
-        motion::screen(
-            super::quiet_chip(th, "use-suggestion", th.tr("Tab to use"), th.ink2)
-                .mr(space::X2)
-                .label(th.tr("Use suggested prompt, Tab"))
-                .on_press_tx(|s: &mut State, tx: &mut Tx| {
-                    s.use_suggestion();
-                    tx.focus("composer-input", false);
-                }),
-        )
-    });
+    let hint = s
+        .suggested_text()
+        .filter(|_| s.disconnected_commander().is_none())
+        .map(|_| {
+            motion::screen(
+                super::quiet_chip(th, "use-suggestion", th.tr("Tab to use"), th.ink2)
+                    .mr(space::X2)
+                    .label(th.tr("Use suggested prompt, Tab"))
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                        s.use_suggestion();
+                        tx.focus("composer-input", false);
+                    }),
+            )
+        });
     rune::row()
         .key("composer-field")
         .w_full()

@@ -96,6 +96,24 @@ fn a_pending_snapshot_never_offers_an_empty_project_list() {
 }
 
 #[test]
+fn a_lost_connection_keeps_the_thread_open_while_retrying() {
+    let (mut rt, recorder) = runtime(scenes::states::disconnected);
+    assert!(rt.find("retry-connection").is_some());
+    assert!(rt.find("connection-error").is_none());
+    press(&mut rt, "connection-details");
+    assert!(rt.find("connection-error").is_some());
+    rt.update(|s, _| s.apply(Update::Connecting));
+    rt.frame(0.);
+    assert!(rt.find("connection-error").is_some());
+    press(&mut rt, "retry-connection");
+    assert_eq!(*recorder.retries.lock().unwrap(), 1);
+    assert!(rt.find("transcript").is_some());
+    rt.update(|s, _| scenes::connected(s));
+    rt.frame(0.);
+    assert!(rt.find("retry-connection").is_none());
+}
+
+#[test]
 fn a_project_without_threads_opens_its_first_one() {
     let (mut rt, recorder) = runtime(scenes::states::no_threads);
     assert!(rt.find("first-thread").is_some() && rt.find("home-headline").is_none());

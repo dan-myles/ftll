@@ -2,6 +2,9 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "Couldn’t load this thread" => "No se pudo cargar este hilo",
+        "Loading files…" => "Cargando archivos…",
+        "Loading issues…" => "Cargando incidencias…",
         "No matching projects" => "No hay proyectos que coincidan",
         "A layout holds up to eight repositories." => "El límite es de ocho repositorios por estructura.",
         "Repositories" => "Repositorios",

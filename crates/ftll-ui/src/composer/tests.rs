@@ -106,6 +106,17 @@ fn return_sends_what_was_typed() {
 }
 
 #[test]
+fn return_queues_the_follow_up_during_a_commander_reconnect() {
+    let (mut rt, recorder) = runtime(crate::scenes::states::disconnected);
+    typed(&mut rt, "later");
+    assert!(rt.find("offline-send-hint").is_some());
+    assert!(super::input::send_help(&rt.state).contains("studio"));
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(sends(&recorder), [("later".to_owned(), Delivery::Queue)]);
+    assert!(rt.state.composer.draft.text.is_empty());
+}
+
+#[test]
 fn with_mod_return_to_send_return_breaks_the_line() {
     let (mut rt, recorder) = runtime(scenes::idle);
     rt.update(|s: &mut State, _| s.composer.prefs.send_key = SendKey::ModEnter);
@@ -1011,7 +1022,9 @@ fn an_unavailable_thread_can_be_asked_for_again() {
             .insert(thread, "ftlld sent more than 80 MB at once".into());
     });
     rt.frame(2.0 / 60.0);
-    assert!(rt.find("retry-load").is_some());
+    let button = rt.presented("retry-load").unwrap().0;
+    let status = rt.presented("transcript-status").unwrap().0;
+    assert!(button[2] < status[2] / 2.0, "the action should fit its label");
     let before = recorder.watched.lock().unwrap().len();
     rt.click("retry-load");
     rt.frame(3.0 / 60.0);

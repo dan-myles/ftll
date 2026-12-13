@@ -5,9 +5,9 @@ mod state;
 
 pub use state::State;
 
-use ftll_client::Connection;
 use rune::{Cx, El, KeyEvent, Tx, col, row};
 
+use crate::i18n::Translate;
 use crate::theme::{self, Status, Theme, glass, parts, space, text};
 use crate::{approvals, sidebar, thread};
 
@@ -267,22 +267,78 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// One line about the connection or the last failure, when there is something to say.
 fn banner(s: &State, th: &Theme) -> Option<El> {
-    let message = match (&s.store.connection, &s.notice, &s.store.last_error) {
-        (Connection::Disconnected { .. }, _, _)
-            if s.store.shell.seq.is_none()
-                && s.selected.is_none()
-                && !s.sidebar.settings
-                && !s.machines.open =>
-        {
+    if let Some(name) = s.disconnected_commander() {
+        if s.store.shell.seq.is_none() && s.selected.is_none() && !s.sidebar.settings && !s.machines.open {
             return None;
         }
-        (Connection::Disconnected { reason }, _, _) => reason.clone(),
+        let message = localized!(
+            th,
+            "Can’t reach {name}. FTLL will keep trying.",
+            "No se puede conectar con {name}. FTLL seguirá intentándolo."
+        );
+        let details = if s.offline.details {
+            th.tr("Hide details")
+        } else {
+            th.tr("Show details")
+        };
+        return Some(
+            col()
+                .key("banner")
+                .w_full()
+                .border_sides(glass::BOTTOM, th.line)
+                .px(space::X5)
+                .py(space::X2)
+                .gap(space::X2)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(space::X2)
+                        .child(parts::mark(th, Status::Offline))
+                        .child(
+                            text::para(th, message, text::UI)
+                                .color(th.ink)
+                                .grow(1.0)
+                                .shrink()
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            theme::button(th, "connection-details", details, parts::Tone::Quiet)
+                                .on_press(|s: &mut State| s.offline.details = !s.offline.details),
+                        )
+                        .child(
+                            theme::button(th, "retry-connection", th.tr("Try again"), parts::Tone::Secondary)
+                                .on_press(|s: &mut State| {
+                                    if s.offline.reason.is_some()
+                                        && let Some(outbox) = &s.outbox
+                                    {
+                                        outbox.reconnect();
+                                    }
+                                }),
+                        ),
+                )
+                .children(
+                    s.offline
+                        .reason
+                        .as_ref()
+                        .filter(|_| s.offline.details)
+                        .map(|reason| {
+                            text::para(th, reason.clone(), text::CODE)
+                                .key("connection-error")
+                                .color(th.ink2)
+                                .wrap_anywhere()
+                                .selectable(true)
+                        }),
+                ),
+        );
+    }
+    let message = match (&s.notice, &s.store.last_error) {
         // Commander: a message for an offline machine, with its one action.
         _ if s.offline.unsent.is_some() => return crate::offline::banner(s, th),
-        (_, Some(notice), _) => notice.clone(),
+        (Some(notice), _) => notice.clone(),
         // Approvals: the trust card says it already.
-        (_, _, Some(_)) if s.approvals.trust.is_some() => return None,
-        (_, _, Some(error)) => error.clone(),
+        (_, Some(_)) if s.approvals.trust.is_some() => return None,
+        (_, Some(error)) => error.clone(),
         _ => return None,
     };
     Some(
@@ -296,6 +352,12 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
             .center_y()
             .border_sides(glass::BOTTOM, th.line)
             .child(parts::mark(th, Status::Failed))
-            .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink()),
+            .child(
+                text::para(th, message, text::UI)
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink()
+                    .wrap_anywhere(),
+            ),
     )
 }

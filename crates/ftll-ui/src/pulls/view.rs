@@ -267,19 +267,25 @@ fn list(s: &State, th: &Theme) -> El {
     let body = if p.views.open || p.views.sorting {
         super::saved::views(s, th)
     } else if let Some(error) = &p.list_error {
-        note(
+        crate::widgets::retry(
             th,
-            "pulls-list-error",
+            "pulls-list-retry",
             th.tr("Couldn't read pull requests"),
             error,
+            |s| {
+                if s.pulls.list_error.is_some() && s.pulls.listing.is_none() {
+                    s.pulls.listed = false;
+                    s.pulls_list();
+                }
+            },
         )
+        .key("pulls-list-error")
+        .padding(space::X5)
     } else if !p.listed {
-        note(
-            th,
-            "pulls-list-loading",
-            th.tr("Loading"),
-            th.tr("Asking GitHub on this project's machine."),
-        )
+        text::para(th, th.tr("Loading pull requests…"), text::UI)
+            .key("pulls-list-loading")
+            .color(th.ink2)
+            .padding(space::X5)
     } else if p.rows.is_empty() {
         let sentence = match p.filter {
             Filter::Open => th.tr("No open pull requests."),

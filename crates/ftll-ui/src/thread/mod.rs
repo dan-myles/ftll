@@ -504,27 +504,15 @@ fn transcript(s: &State, th: &Theme) -> El {
             ));
         };
         return scroller.child(
-            col()
-                .key("transcript-status")
-                .w_full()
-                .max_w(size::MEASURE)
-                .gap(space::X3)
-                .child(
-                    text::para(
-                        th,
-                        localized!(
-                            th,
-                            "This thread couldn't be loaded: {reason}.",
-                            "No se pudo cargar este hilo: {reason}."
-                        ),
-                        text::READ,
-                    )
-                    .color(th.ink2),
-                )
-                .child(
-                    theme::button(th, "retry-load", th.tr("Try again"), Tone::Secondary)
-                        .on_press(|s: &mut State| s.retry_load()),
-                ),
+            crate::widgets::retry(
+                th,
+                "retry-load",
+                th.tr("Couldn’t load this thread"),
+                reason,
+                State::retry_load,
+            )
+            .key("transcript-status")
+            .max_w(size::MEASURE),
         );
     };
     let running = working(view);

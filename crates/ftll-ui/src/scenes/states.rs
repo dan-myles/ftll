@@ -239,3 +239,66 @@ pub fn details(s: &mut State) {
     unauthorized(s);
     s.toggle("error-details-e1");
 }
+
+pub fn disconnected(s: &mut State) {
+    crate::offline::scene(s);
+    s.offline.unsent = None;
+    s.offline.commander = Some("studio".into());
+    s.outbox = Some(std::sync::Arc::new(super::motion::Asked::default()));
+    s.store.last_error = None;
+    s.apply(Update::Disconnected {
+        reason: "Could not connect to studio: connection refused".into(),
+    });
+}
+
+pub fn inbox_clear(s: &mut State) {
+    projects(s);
+    s.sidebar.view = crate::sidebar::View::Inbox;
+}
+
+pub fn thread_loading(s: &mut State) {
+    projects(s);
+    s.select("t-sqlite".into());
+}
+
+pub fn thread_missing(s: &mut State) {
+    thread_loading(s);
+    s.apply(Update::Unavailable {
+        topic: Topic::Thread("t-sqlite".into()),
+        reason: "The thread is no longer available on studio".into(),
+    });
+}
+
+pub fn accounts_empty(s: &mut State) {
+    crate::settings::scenes::accounts(s);
+    s.settings.accounts.list = Some(vec![]);
+}
+
+fn files(s: &mut State, dir: crate::files::Dir) {
+    fresh(s);
+    s.git.open = true;
+    s.git.tab = crate::git::Tab::Files;
+    crate::files::poll(s, &mut rune::Tx::default());
+    s.files.dirs.insert(String::new(), dir);
+}
+
+pub fn files_loading(s: &mut State) {
+    files(s, crate::files::Dir::Loading);
+}
+
+pub fn files_empty(s: &mut State) {
+    files(
+        s,
+        crate::files::Dir::Loaded {
+            entries: vec![],
+            truncated: false,
+        },
+    );
+}
+
+pub fn files_error(s: &mut State) {
+    files(
+        s,
+        crate::files::Dir::Failed("The project folder is no longer available.".into()),
+    );
+}

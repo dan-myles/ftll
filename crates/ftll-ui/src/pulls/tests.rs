@@ -108,6 +108,23 @@ fn page_of(number: u64) -> Reply {
 }
 
 #[test]
+fn retrying_a_failed_listing_waits_for_the_new_answer() {
+    let (mut rt, recorder) = runtime(scenes::no_gh);
+    press(&mut rt, "pulls-list-retry");
+    assert!(rt.find("pulls-list-loading").is_some());
+    assert!(rt.find("pulls-list-empty").is_none());
+    assert!(matches!(&recorder.pulls()[..], [(_, Pr::List { .. })]));
+    rt.update(|s, _| {
+        s.pulls.kind = super::Kind::Issues;
+        s.pulls.issues.list_error = Some("offline".into());
+    });
+    rt.frame(0.);
+    press(&mut rt, "issues-list-retry");
+    assert!(rt.state.pulls.issues.listing.is_some());
+    assert!(rt.find("issues-list-loading").is_some());
+}
+
+#[test]
 fn a_swarm_narrows_the_current_search_and_replaces_an_outstanding_list() {
     let (mut rt, recorder) = runtime(scenes::swarm);
     let list_top = |rt: &Runtime<State>| {

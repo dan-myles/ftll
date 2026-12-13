@@ -91,14 +91,25 @@ fn list(s: &State, th: &Theme) -> El {
         );
     let now = s.sidebar.now();
     let body = if let Some(error) = &i.list_error {
-        note(th, "issues-list-error", th.tr("Couldn't read issues"), error)
-    } else if !i.listed {
-        note(
+        crate::widgets::retry(
             th,
-            "issues-list-loading",
-            th.tr("Loading"),
-            th.tr("Asking GitHub on this project's machine."),
+            "issues-list-retry",
+            th.tr("Couldn't read issues"),
+            error,
+            |s| {
+                if s.pulls.issues.list_error.is_some() && s.pulls.issues.listing.is_none() {
+                    s.pulls.issues.listed = false;
+                    s.issues_list();
+                }
+            },
         )
+        .key("issues-list-error")
+        .padding(space::X5)
+    } else if !i.listed {
+        text::para(th, th.tr("Loading issues…"), text::UI)
+            .key("issues-list-loading")
+            .color(th.ink2)
+            .padding(space::X5)
     } else if i.rows.is_empty() {
         let sentence = match i.filter {
             Filter::Open => th.tr("No open issues."),

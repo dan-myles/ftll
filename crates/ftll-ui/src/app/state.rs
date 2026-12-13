@@ -98,7 +98,7 @@ impl State {
         // git: replies to its requests, and what a status or a turn's end means for the diff.
         self.git_update(&update);
         // Files panel: replies to its requests and its search's batches.
-        self.files_update(&update);
+        let folder_failed = self.files_update(&update);
         // Sidebar & thread management
         self.sidebar_update(&update);
         self.side_chat_update(&update);
@@ -234,7 +234,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || check_failed {
+        if pulls_failed || check_failed || folder_failed {
             self.store.last_error = None;
         }
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
@@ -358,8 +358,8 @@ impl State {
         let Some(thread) = self.selected.clone() else {
             return;
         };
-        if self.store.unavailable.remove(&thread).is_some()
-            && let Some(outbox) = &self.outbox
+        if let Some(outbox) = &self.outbox
+            && self.store.unavailable.remove(&thread).is_some()
         {
             outbox.watch(thread);
         }
