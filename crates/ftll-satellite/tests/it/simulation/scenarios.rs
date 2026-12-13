@@ -1943,3 +1943,12 @@ fn a_replay_keeps_answered_approvals_with_their_tools() {
 fn a_reused_child_keeps_its_known_call_after_restart() {
     clean(crate::simulation::random(21507));
 }
+
+/// A single inbox drain can take multiple prompts before the first reply.
+/// A new server can also start in the same clock tick as a failed reply.
+#[test]
+fn replays_keep_a_joint_inbox_drain_separate_from_an_unfinished_reply() {
+    for seed in [26832, 27262, 28344, 28464] {
+        clean(crate::simulation::random(seed));
+    }
+}

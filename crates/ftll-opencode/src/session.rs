@@ -3734,22 +3734,26 @@ impl Session {
                         .iter()
                         .rev()
                         .find(|m| matches!(kind(m).as_deref(), Some("user" | "assistant")));
-                    let mut into_dead = next.is_some_and(|m| kind(m).as_deref() == Some("user"));
+                    let created = |m: &Value| m.pointer("/time/created").and_then(Value::as_f64);
+                    let taken = created(&period[from - 1]);
+                    // A single inbox drain can take several users before it
+                    // writes the first assistant message. A second user with
+                    // the same timestamp isn't evidence of a server death.
+                    let mut into_dead = next.is_some_and(|m| {
+                        kind(m).as_deref() == Some("user")
+                            && !created(m).zip(taken).is_some_and(|(at, taken)| at == taken)
+                    });
                     // S4: or the first server death after its message (an ftlld restart, say) came
                     // before later work: whatever was stored after it is a later period's.
-                    let created = |m: &Value| m.pointer("/time/created").and_then(Value::as_f64);
-                    let death = period
-                        .get(from.wrapping_sub(1))
-                        .and_then(created)
-                        .and_then(|taken| {
-                            self.deaths
-                                .iter()
-                                .copied()
-                                // A death at the same moment (a coarse clock) may have come first: the
-                                // period's work is kept, the safe reading.
-                                .filter(|death| *death > taken)
-                                .min_by(f64::total_cmp)
-                        });
+                    let death = taken.and_then(|taken| {
+                        self.deaths
+                            .iter()
+                            .copied()
+                            // A death at the same moment (a coarse clock) may have come first: the
+                            // period's work is kept, the safe reading.
+                            .filter(|death| *death > taken)
+                            .min_by(f64::total_cmp)
+                    });
                     let after_death =
                         |m: &Value| death.is_some_and(|death| created(m).is_some_and(|at| at > death));
                     // A retry of an already taken prompt can wake an empty inbox. Its
@@ -3796,7 +3800,6 @@ impl Session {
                     // An idle marker can be missing between two users when the
                     // first server died. Only earlier users on this side of the
                     // death make the replay a steer.
-                    let taken = created(&period[from - 1]);
                     let joined = !died
                         && (self.steered_in.remove(&id)
                             || period[from..].iter().any(|m| {
@@ -3810,7 +3813,9 @@ impl Session {
                     } else if !died {
                         // Prompts it took after this one: their replays, settled by a later read
                         // that may not reach back here, join it.
-                        let later = newer
+                        // Never mark prompts beyond a known break as steers,
+                        // even if a new server started in the same clock tick.
+                        let later = newer[first..]
                             .iter()
                             .filter(|m| !after_death(m) && kind(m).as_deref() == Some("user"))
                             .filter_map(|m| m.get("id").and_then(Value::as_str));
