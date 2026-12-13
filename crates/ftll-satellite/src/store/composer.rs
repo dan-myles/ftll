@@ -510,6 +510,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub(crate) fn published(&self, run: &RunId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1)",
+            [run.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// An interrupted run that showed backend output before this message was
     /// replayed. A user message alone only proves admission to the outbox.
     /// The prompt can have moved on an earlier replay. Its JSON records the
@@ -743,6 +751,16 @@ impl Store {
         )?;
         let rows = statement.query_map([], |row| Ok((SessionId(row.get(0)?), row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A suppressed replay has no published run to clear by. A steer
+    /// rejected or returned to the queue must keep its delivery state.
+    pub(crate) fn clear_sent_item(&self, item: &TurnItemId) -> Result<()> {
+        self.conn().execute(
+            "DELETE FROM outbox WHERE item = ?1 AND sent = 1 AND queued IS NULL AND failed IS NULL AND discarded = 0",
+            [item.as_str()],
+        )?;
+        Ok(())
     }
 
     /// Run `run` ended: the messages sent in it reached the backend's agent.

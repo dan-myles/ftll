@@ -2512,6 +2512,12 @@ impl Checker {
                 }
                 Event::ItemUpserted { item } => {
                     let n = self.name(&item.id.0);
+                    if let Some(run) = &item.run
+                        && self.threads.get(run) != Some(&item.thread)
+                    {
+                        self.violations
+                            .push(format!("item {n} names unpublished run {run}"));
+                    }
                     self.trace
                         .push(format!("item {n} {:?} {:?}", item.status, item.body));
                     if let Some(before) = self.items.get(&item.id) {

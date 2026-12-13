@@ -71,7 +71,7 @@ pub(crate) struct Inner {
     own: std::collections::HashSet<RunId>,
     /// Outbox reads of already shown work. Publish only if the read finds
     /// new work or a real terminal outcome.
-    reserved: HashMap<RunId, TurnItemId>,
+    reserved: HashMap<RunId, composer::Replay>,
     /// A dead period already shown in an interrupted run, until its end.
     interrupted: HashMap<RunId, RunId>,
 }
@@ -1136,8 +1136,11 @@ fn apply_backend(
                 match &event.kind {
                     BackendEventKind::RunFinished { .. } => {
                         commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
-                        if let Some(item) = inner.reserved.remove(run) {
-                            inner.store.delivered(&item).map_err(internal)?;
+                        if let Some(replay) = inner.reserved.get(run) {
+                            inner.store.delivered(&replay.prompt).map_err(internal)?;
+                            for item in &replay.steers {
+                                inner.store.clear_sent_item(item).map_err(internal)?;
+                            }
                             inner.ended(&thread, run)?;
                         }
                         inner.interrupted.remove(run);
@@ -1181,10 +1184,16 @@ fn apply_backend(
                     }
                     _ => body,
                 };
+                // A loose child update can arrive while a replay waits for
+                // read-back. Only the original run is visible at that point.
+                let active = inner
+                    .active
+                    .get(&thread)
+                    .map(|run| inner.reserved.get(run).map_or(run, |replay| &replay.owner));
                 // Usage is cumulative within a run. OpenCode reuses "usage" in every
                 // execution, so a thread-wide key would move the previous turn's totals.
                 let key = if matches!(body, TurnItemBody::Usage { .. }) {
-                    let owner = match named.as_ref().or_else(|| inner.active.get(&thread)) {
+                    let owner = match named.as_ref().or(active) {
                         Some(run) => Some(run.clone()),
                         None => inner.store.last_run(&thread).map_err(internal)?,
                     };
@@ -1199,6 +1208,21 @@ fn apply_backend(
                 let mut known = find_slot(inner, &new_keys, &slot_key)?;
                 let previous = known.as_ref().and_then(|slot| slot.parent.as_ref());
                 let parent = resolve_parent(inner, &new_keys, &thread, parent, previous)?;
+                // A child read can outlive a suppressed replay. OpenCode
+                // still names the private run it associated with the call.
+                // The stored card knows the run that actually owns it.
+                if known.is_none()
+                    && let Some(parent) = &parent
+                    && let Some(run) = &named
+                    && !inner.going(&thread, run)
+                    && !inner.store.published(run).map_err(internal)?
+                {
+                    named = inner
+                        .store
+                        .item(parent)
+                        .map_err(internal)?
+                        .and_then(|item| item.run);
+                }
                 // Idle compaction (N3): update the existing divider in place.
                 if known.is_none()
                     && parent.is_none()
@@ -1265,7 +1289,7 @@ fn apply_backend(
                         // An ask tied to no run (made on its own) is a card in none: no run's end
                         // closes it while it waits for its answer.
                         let standalone = named.is_none() && body.request().is_some();
-                        let run = match (&named, inner.active.get(&thread)) {
+                        let run = match (&named, active) {
                             (Some(named), _) => Some(named.clone()),
                             (None, _) if standalone => None,
                             (None, Some(active)) => Some(active.clone()),

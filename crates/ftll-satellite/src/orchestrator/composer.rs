@@ -231,8 +231,35 @@ pub(super) fn not_taken(
     }))
 }
 
+/// A replay and any steers admitted while its outcome is still unknown.
+/// Their transcript items stay visible on the interrupted run until publication.
+pub(super) struct Replay {
+    pub owner: RunId,
+    pub prompt: TurnItemId,
+    pub steers: Vec<TurnItemId>,
+}
+
+impl Replay {
+    fn new(owner: RunId, prompt: TurnItemId) -> Self {
+        Self {
+            owner,
+            prompt,
+            steers: Vec::new(),
+        }
+    }
+}
+
 /// Puts the message `item` in `run`, the run it is sent in now, which its answer belongs to.
 fn move_to_run(inner: &mut Inner, live: &Live, item: &TurnItemId, run: &RunId) -> Result<(), RpcError> {
+    if let Some(replay) = inner.reserved.get_mut(run) {
+        replay.steers.push(item.clone());
+        return Ok(());
+    }
+    // The read can settle before the send returns. A suppressed replay
+    // never started a run to move this steer into.
+    if !inner.store.published(run).map_err(internal)? {
+        return Ok(());
+    }
     if let Some(mut message) = inner.store.item(item).map_err(internal)?
         && message.run.as_ref() != Some(run)
     {
@@ -258,15 +285,17 @@ fn start_delivery(
 ) -> Result<RunId, RpcError> {
     let run = threads::new_run(row.thread.clone(), now());
     let id = run.id.clone();
-    let defer = replay
-        && inner
+    let owner = if replay {
+        inner
             .store
             .shown_run(&row.thread, &row.message)
             .map_err(internal)?
-            .is_some();
+    } else {
+        None
+    };
     let mut batch = Batch::default();
-    if !defer {
-        batch.events = delivery_events(inner, run, &row.item)?;
+    if owner.is_none() {
+        batch.events = delivery_events(inner, run, std::iter::once(&row.item))?;
     }
     if let Some(request) = retry {
         batch.events.push(Event::DeliveryRetrying {
@@ -278,23 +307,27 @@ fn start_delivery(
     if !batch.events.is_empty() {
         inner.commit(live, batch)?;
     }
-    if defer {
-        inner.reserved.insert(id.clone(), row.item.clone());
+    if let Some(owner) = owner {
+        inner
+            .reserved
+            .insert(id.clone(), Replay::new(owner, row.item.clone()));
     }
     inner.active.insert(row.thread.clone(), id.clone());
     Ok(id)
 }
 
-fn delivery_events(
+fn delivery_events<'a>(
     inner: &Inner,
     run: ftll_protocol::Run,
-    item: &TurnItemId,
+    prompts: impl Iterator<Item = &'a TurnItemId>,
 ) -> Result<Vec<Event>, RpcError> {
     let id = run.id.clone();
     let mut events = vec![Event::RunStarted { run }];
-    if let Some(mut item) = inner.store.item(item).map_err(internal)? {
-        item.run = Some(id);
-        events.push(Event::ItemUpserted { item });
+    for prompt in prompts {
+        if let Some(mut item) = inner.store.item(prompt).map_err(internal)? {
+            item.run = Some(id.clone());
+            events.push(Event::ItemUpserted { item });
+        }
     }
     Ok(events)
 }
@@ -306,12 +339,13 @@ pub(super) fn publish_replay(
     thread: &ThreadId,
     id: &RunId,
 ) -> Result<(), RpcError> {
-    let Some(item) = inner.reserved.get(id) else {
+    let Some(replay) = inner.reserved.get(id) else {
         return Ok(());
     };
     let mut run = threads::new_run(thread.clone(), now());
     run.id = id.clone();
-    let events = delivery_events(inner, run, item)?;
+    let prompts = std::iter::once(&replay.prompt).chain(&replay.steers);
+    let events = delivery_events(inner, run, prompts)?;
     inner.commit(
         live,
         Batch {
@@ -993,13 +1027,11 @@ impl<B: Backend> Orchestrator<B> {
                 };
                 // A replay turned away by a busy backend can return through
                 // the queue. Keep the same ownership rule on that path.
-                let defer = replay
-                    && active.is_none()
-                    && inner
-                        .store
-                        .shown_run(&thread, &message_id)
-                        .map_err(internal)?
-                        .is_some();
+                let owner = if replay && active.is_none() {
+                    inner.store.shown_run(&thread, &message_id).map_err(internal)?
+                } else {
+                    None
+                };
                 let (run, mut events) = match &active {
                     Some(run) => {
                         if !steer {
@@ -1015,7 +1047,7 @@ impl<B: Backend> Orchestrator<B> {
                         let id = run.id.clone();
                         (
                             id,
-                            if defer {
+                            if owner.is_some() {
                                 Vec::new()
                             } else {
                                 vec![Event::RunStarted { run }]
@@ -1023,14 +1055,15 @@ impl<B: Backend> Orchestrator<B> {
                         )
                     }
                 };
+                let visible = inner.reserved.get(&run).map_or(&run, |replay| &replay.owner);
                 // One back from the queue keeps its item and place, and joins the run it goes in
                 // now, which its answer belongs to; an edit changes its text.
                 let (item, prompt) = match linked {
                     Some(Linked {
                         mut item, outbound, ..
                     }) => {
-                        if !defer {
-                            item.run = Some(run.clone());
+                        if owner.is_none() {
+                            item.run = Some(visible.clone());
                         }
                         let folders = match &mut item.body {
                             TurnItemBody::UserMessage { text, attachments } => {
@@ -1078,7 +1111,7 @@ impl<B: Backend> Orchestrator<B> {
                         let item = TurnItem {
                             id: threads::new_item_id(),
                             thread: thread.clone(),
-                            run: Some(run.clone()),
+                            run: Some(visible.clone()),
                             ordinal: inner.next_ordinal(&thread)?,
                             status: ItemStatus::Completed,
                             body: TurnItemBody::UserMessage {
@@ -1128,8 +1161,12 @@ impl<B: Backend> Orchestrator<B> {
                     ..Batch::default()
                 };
                 inner.commit(live, batch)?;
-                if defer {
-                    inner.reserved.insert(run.clone(), outbound.item.clone());
+                if let Some(owner) = owner {
+                    inner
+                        .reserved
+                        .insert(run.clone(), Replay::new(owner, outbound.item.clone()));
+                } else if let Some(replay) = inner.reserved.get_mut(&run) {
+                    replay.steers.push(outbound.item.clone());
                 }
                 if active.is_none() {
                     inner.active.insert(thread, run.clone());

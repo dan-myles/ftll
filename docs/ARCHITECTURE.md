@@ -308,6 +308,8 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   work, FTLL reserves a replay run privately until OpenCode reports what happened. When the
   server died mid-period, the original run keeps its prompt and output, stays Interrupted
   and offers Resume. FTLL releases the reservation without publishing another run or error.
+  While the read is pending, steers and late child updates keep a visible owner. A replay
+  that does start moves its prompts into the new run in the same transaction.
   A user message alone is only evidence of admission. With no work previously shown, a dead
   period still fails. A completion or explicit failure OpenCode recorded while ftlld was down
   goes to the replay run as Completed or Failed, along with the prompt and output. Recovery visits
