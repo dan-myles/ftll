@@ -2063,3 +2063,10 @@ fn a_private_replay_never_owns_visible_items() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// A child read after restart updates a card that was already shown in the
+/// interrupted parent run. It must not bind the card to a later prompt.
+#[test]
+fn a_late_child_read_keeps_the_interrupted_card_owner() {
+    clean(crate::simulation::random(19653));
+}

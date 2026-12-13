@@ -2435,20 +2435,7 @@ impl Session {
                         // Work with no period open: one whose start this task didn't see.
                         self.open_period();
                     }
-                    // S4: a subagent's card shown in an earlier run stays there: its call is that
-                    // period's work, though the call ends (its child reported) in a later one.
-                    if let BackendEventKind::Item {
-                        key,
-                        body: TurnItemBody::Subagent { .. },
-                        ..
-                    } = &kind
-                        && let Some(run) = self.cards.get(key).cloned()
-                        && self.period.as_ref().is_some_and(|period| period.run != run)
-                    {
-                        self.emit_for(&run, kind);
-                        continue;
-                    }
-                    self.hand_to_period(kind);
+                    self.hand_to_card_or_period(kind);
                 }
             }
         }
@@ -4142,11 +4129,28 @@ impl Session {
         }
     }
 
+    /// A call can finish while a later prompt is running. Live reports
+    /// and delayed child reads both update the card in the call's run.
+    fn hand_to_card_or_period(&mut self, kind: BackendEventKind) {
+        if let BackendEventKind::Item {
+            key,
+            body: TurnItemBody::Subagent { .. },
+            ..
+        } = &kind
+            && let Some(run) = self.cards.get(key).cloned()
+            && self.period.as_ref().is_some_and(|period| period.run != run)
+        {
+            self.emit_for(&run, kind);
+        } else {
+            self.hand_to_period(kind);
+        }
+    }
+
     /// A child's item or delta belongs to the parent session's current period (held while that
     /// is undecided). With none open, it goes to its card's run, if known.
     fn emit_child(&mut self, kind: BackendEventKind) {
         if self.period.is_some() {
-            self.hand_to_period(kind);
+            self.hand_to_card_or_period(kind);
             return;
         }
         let card = match &kind {
