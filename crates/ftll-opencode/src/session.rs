@@ -3310,14 +3310,25 @@ impl Session {
         // Without a cursor (or with one OpenCode no longer has), what came before is history:
         // only a period going counts.
         let baseline = !found;
-        // Newer than the cursor, which only ever rests on a final message: a period's idle marker,
-        // or the last message of one that died. A period still going is read whole.
+        // A period still going is read whole, back to the last accounted message.
         let at = snapshot
             .messages
             .iter()
             .position(|m| cursor.is_some() && m.get("id").and_then(Value::as_str) == cursor.as_deref())
             .unwrap_or(snapshot.messages.len());
-        let mut fresh: Vec<Value> = snapshot.messages[..at].to_vec();
+        // OpenCode stores configuration changes even while idle. They neither
+        // start a period nor separate a dead step from its replacement.
+        let selection = |message: &Value| {
+            matches!(
+                message["type"].as_str(),
+                Some("model-switched" | "agent-switched" | "location-switched")
+            )
+        };
+        let mut fresh: Vec<Value> = snapshot.messages[..at]
+            .iter()
+            .filter(|m| !selection(m))
+            .cloned()
+            .collect();
         // Recovery: a period whose server died, read after the next server ran something in the
         // session (a subagent's report woke it, say): what was stored after the death is later
         // periods', the rest the dead one's. Read as one, the dead one would be carried on by the
@@ -3637,13 +3648,14 @@ impl Session {
             .find(|m| crate::mapper::is_idle(m))
             .and_then(|m| m.get("id"))
             .and_then(Value::as_str);
-        // A first read of a session with nothing running: all of it is history.
+        // An idle read accounts for a trailing selection too. Keep it as
+        // the cursor so the next read needn't cross it again.
         let newest = snapshot
             .messages
             .first()
+            .filter(|m| !snapshot.active && (baseline || selection(m)))
             .and_then(|m| m.get("id"))
-            .and_then(Value::as_str)
-            .filter(|_| baseline && !snapshot.active);
+            .and_then(Value::as_str);
         match newest.or(dead_end.as_deref()).or(last_end) {
             Some(end) => self.mark.cursor = Some(end.to_owned()),
             None if self.mark.cursor.is_none() || baseline => {
@@ -4856,6 +4868,48 @@ mod tests {
         std::mem::forget(inbox);
         task.connected = true;
         (task, shared, events)
+    }
+
+    #[test]
+    fn switching_models_on_restart_is_not_a_dead_run() {
+        let (mut task, _shared, mut events) = task();
+        task.mark.cursor = Some(String::new());
+        task.died_at = Some(10.0);
+        let (done, mut answer) = oneshot::channel();
+        task.send(
+            new_run(),
+            Work::Prompt {
+                id: "next".into(),
+                prompt: "hello".into(),
+            },
+            done,
+        );
+        task.apply(
+            Snapshot {
+                seq: Some(2),
+                active: false,
+                messages: vec![json!({"id":"switch", "type":"model-switched", "time":{"created":11}})],
+                whole: true,
+                inbox: Vec::new(),
+                title: None,
+                requests: None,
+                replayed: Vec::new(),
+            },
+            false,
+            1,
+        );
+        assert!(matches!(
+            answer.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(task.may_dispatch());
+        assert_eq!(task.mark.cursor.as_deref(), Some("switch"));
+        while let Ok(event) = events.try_recv() {
+            assert!(
+                matches!(event.kind, BackendEventKind::Checkpoint { .. }),
+                "{event:?}"
+            );
+        }
     }
 
     /// Folds what `events` show of item `key` into `shown`, as a client does.

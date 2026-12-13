@@ -149,6 +149,7 @@ fn random_histories_with_moves_keep_every_invariant() {
 #[test]
 #[ignore = "50,000 seeds: minutes; run on demand"]
 fn fifty_thousand_random_histories_keep_every_invariant() {
+    sim::the_first_prompt_after_a_model_switch_survives_restart();
     run_seeds(
         env("FTLL_SIM_FIRST").unwrap_or(0),
         env("FTLL_SIM_SEEDS").unwrap_or(50_000),

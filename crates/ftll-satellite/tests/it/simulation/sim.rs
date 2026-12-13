@@ -2711,6 +2711,24 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
     out
 }
 
+/// A restored thread switches to a newly added provider before its first read-back.
+#[test]
+pub(super) fn the_first_prompt_after_a_model_switch_survives_restart() {
+    super::runtime().block_on(async {
+        let mut sim = Sim::new(1, false);
+        let (thread, session) = sim.threads[0].clone();
+        sim.act(Action::Restart).await;
+        lock(sim.world()).select_model(&session.0);
+        sim.act(Action::Send(0)).await;
+        assert!(sim.settle().await.is_empty());
+        let view = sim.snapshot(&thread).await;
+        assert_eq!(view.runs.len(), 1, "{:?}", view.runs);
+        assert_eq!(view.runs[0].status, ftll_protocol::RunStatus::Completed);
+        let report = sim.finish().await;
+        assert!(report.violations.is_empty(), "{:?}", report.violations);
+    });
+}
+
 #[test]
 fn idle_compaction_waits_for_a_cached_turn_and_cannot_claim_it_twice() {
     use ftll_backend::BackendEventKind;
