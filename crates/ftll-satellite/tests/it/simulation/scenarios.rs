@@ -2070,3 +2070,12 @@ fn a_private_replay_never_owns_visible_items() {
 fn a_late_child_read_keeps_the_interrupted_card_owner() {
     clean(crate::simulation::random(19653));
 }
+
+/// An earlier stop left just the prompt. The daemon restarts again while
+/// reading back the first visible text, tool or call from the dead server.
+#[test]
+fn a_second_restart_preserves_the_owners_seen_before_replay() {
+    for seed in [3141, 9716, 27512, 32280, 44142, 46539] {
+        clean(crate::simulation::random(seed));
+    }
+}

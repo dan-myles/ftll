@@ -2351,9 +2351,22 @@ const UNSENT: &str = "stopped before the prompt was sent";
 struct InterruptedWork {
     original: RunId,
     shown: BTreeSet<TurnItemId>,
+    prompts: BTreeMap<TurnItemId, Option<RunId>>,
     keys: BTreeSet<String>,
     messages: BTreeSet<String>,
     replays: BTreeSet<RunId>,
+}
+
+fn prompt_owners(items: &[TurnItem], prompts: &[String]) -> BTreeMap<TurnItemId, Option<RunId>> {
+    items
+        .iter()
+        .filter_map(|item| match &item.body {
+            TurnItemBody::UserMessage { text, .. } if prompts.contains(text) => {
+                Some((item.id.clone(), item.run.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -2414,22 +2427,24 @@ impl Checker {
                     && let Some(run) = store.item(&slot.id).unwrap().and_then(|item| item.run)
                     && interrupted.iter().any(|r| r.id == run)
                 {
-                    let work = self
-                        .interrupted_work
-                        .entry(index)
-                        .or_insert_with(|| InterruptedWork {
+                    let work = self.interrupted_work.entry(index).or_insert_with(|| {
+                        // A stopped prompt can already be in an earlier run when
+                        // a history read first shows its output. A second restart
+                        // must preserve both owners, including the prompt's ID.
+                        let snapshot = store.thread_snapshot(thread).unwrap().unwrap();
+                        let prompts = prompt_owners(&snapshot.items, &execution.prompts);
+                        InterruptedWork {
                             original: run,
                             shown: BTreeSet::new(),
                             keys: BTreeSet::new(),
-                            messages: store
-                                .outbox(thread)
-                                .unwrap()
-                                .into_iter()
-                                .filter(|row| execution.prompts.contains(&row.prompt.text))
-                                .map(|row| row.message)
+                            messages: prompts
+                                .keys()
+                                .filter_map(|id| store.message_ref(id).unwrap())
                                 .collect(),
+                            prompts,
                             replays: BTreeSet::new(),
-                        });
+                        }
+                    });
                     work.shown.insert(slot.id);
                     work.keys.insert(key);
                 }
@@ -2445,24 +2460,19 @@ impl Checker {
             if self.threads.get(original) != Some(&snapshot.thread.id) {
                 continue;
             }
-            let prompts = &world.executions[index].prompts;
-            let belongs = |item: &TurnItem| {
-                work.shown.contains(&item.id)
-                    || matches!(&item.body, TurnItemBody::UserMessage { text, .. } if prompts.contains(text))
-            };
-            let mut owners: BTreeSet<_> = snapshot
-                .items
+            let prompts = prompt_owners(&snapshot.items, &world.executions[index].prompts);
+            if prompts != work.prompts {
+                out.push(format!(
+                    "killed execution {index} changed prompt owners from {:?} to {prompts:?}",
+                    work.prompts
+                ));
+            }
+            let duplicates: Vec<_> = snapshot
+                .runs
                 .iter()
-                .filter(|item| belongs(item))
-                .filter_map(|item| item.run.as_ref())
+                .filter(|run| &run.id != original && work.replays.contains(&run.id))
+                .map(|run| &run.id)
                 .collect();
-            owners.extend(
-                snapshot
-                    .runs
-                    .iter()
-                    .filter(|run| work.replays.contains(&run.id))
-                    .map(|run| &run.id),
-            );
             let missing = work.shown.iter().any(|id| {
                 !snapshot
                     .items
@@ -2473,9 +2483,9 @@ impl Checker {
                 .runs
                 .iter()
                 .any(|run| run.id == *original && run.status == ftll_protocol::RunStatus::Interrupted);
-            if !interrupted || missing || owners.len() != 1 || !owners.contains(original) {
+            if !interrupted || missing || !duplicates.is_empty() {
                 out.push(format!(
-                    "killed execution {index} should stay in interrupted run {original}, got {owners:?}, missing output: {missing}"
+                    "killed execution {index} should stay in interrupted run {original}, extra replays: {duplicates:?}, missing output: {missing}"
                 ));
             }
         }
