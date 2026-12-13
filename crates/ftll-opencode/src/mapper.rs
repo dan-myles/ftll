@@ -992,15 +992,17 @@ impl Mapper {
         parent: Option<String>,
     ) -> BackendEventKind {
         let slot = ik(&self.current, &key);
-        // An item keeps the call card it was first shown under; only explicit moves (a stand-in's
-        // or a recovery card's work) change it.
+        // A held event can arrive after a read recovered several periods of
+        // a reused child. Its current call is no evidence about an old item.
+        // Only a stand-in yields to the live binding. A later history read
+        // can still resolve a shared card to a single call.
         let known = self
             .items
             .get(&slot)
             .or_else(|| self.settled.get(&slot))
             .and_then(|open| open.parent.clone());
         let parent = match known {
-            Some(known) if cards::is_call_card(&known) => Some(known),
+            Some(known) if !known.starts_with(claims::STAND_IN_PREFIX) => Some(known),
             known => parent.or(known),
         };
         // A card closed with its child's period stays closed.

@@ -1113,6 +1113,13 @@ fn seed_4087_a_childs_stale_events_stay_under_the_call_they_belong_to() {
     ));
 }
 
+/// A child changed through every read attempt. The held events from its
+/// first period arrive after recovery showed both periods on a shared card.
+#[test]
+fn held_events_keep_a_reused_childs_recovered_work_on_its_shared_card() {
+    clean(crate::simulation::random_moves(11909));
+}
+
 /// Seed 1039: a child's read-back saw its messages while it ran, and only then asked whether it
 /// was still running, after it had ended. Read as ended, its running tool was left out, though the
 /// read covered the tool's events. The read is now bracketed by the child's sequence numbers and

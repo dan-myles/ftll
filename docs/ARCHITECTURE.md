@@ -653,7 +653,9 @@ events; until then, read-backs are the recovery.
   read-back never splits a child between calls. A child one call named goes under that call's
   card. A child more than one call named, or whose calls can't be counted, goes under one card,
   "Recovered work from a subagent used more than once". Live work stays per call, exact from the
-  stream, and an item already shown under a call's card stays there when read back. A history too long to read back to the run's start, a child that is gone, and a child
+  stream, and an item already shown under a call's card stays there when read back. A late stream
+  update keeps a recovered item's shared card. Only a history read that identifies a single call
+  can move it off that card. A history too long to read back to the run's start, a child that is gone, and a child
   that can't be read after 8 tries each say so on the card. At most 64 children are read back per
   read-back, and the transcript says how many were left out.
 - A running shell's output reaches the stream only when it ends, so the task reads it while it runs.
