@@ -112,7 +112,17 @@ fn a_keystroke_filters_ten_thousand_items_in_under_a_millisecond() {
     }
     let mut out = Vec::with_capacity(ITEMS);
     let mut query = Vec::new();
-    for typed in ["m", "mi", "mig", "migr", "migration", "fxsq", "stream rep", "zzz"] {
+    for typed in [
+        "m",
+        "mi",
+        "mig",
+        "migr",
+        "migration",
+        "fxsq",
+        "stream rep",
+        "zzz",
+        "ftll",
+    ] {
         query.clear();
         fold_into(&mut query, typed);
         // The best of a few runs: the budget is the work, not the machine's other load.

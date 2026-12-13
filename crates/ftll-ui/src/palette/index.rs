@@ -25,6 +25,8 @@ struct Entry {
     hay: Range<u32>,
     /// Bytes of `hay` that are the name; the rest is detail (a project, a kind).
     name: u32,
+    /// Folded bytes present in the name, modulo 32. Collisions only cost an extra scan.
+    name_bytes: u32,
     /// Added to a match's score: recency, or a waiting thread's.
     lift: u32,
 }
@@ -66,6 +68,7 @@ impl Index {
         let start = self.hay.len() as u32;
         fold_into(&mut self.hay, name);
         let name_len = self.hay.len() as u32 - start;
+        let name_bytes = byte_mask(&self.hay[start as usize..]);
         if !detail.is_empty() {
             self.hay.push(b' ');
             fold_into(&mut self.hay, detail);
@@ -73,6 +76,7 @@ impl Index {
         self.entries.push(Entry {
             hay: start..self.hay.len() as u32,
             name: name_len,
+            name_bytes,
             lift,
         });
     }
@@ -108,7 +112,7 @@ impl Index {
             }
             true
         });
-        if let Some(score) = self.match_score(&self.entries[0], query) {
+        if let Some(score) = self.match_score(&self.entries[0], query, required_bytes(query)) {
             // Below the previous cutoff an unseen match may rank higher.
             // At the cutoff the thread wins ties because it moved to first.
             if cutoff.is_some_and(|last| score < last) {
@@ -126,14 +130,22 @@ impl Index {
         }
     }
 
-    fn match_score(&self, e: &Entry, query: &[u8]) -> Option<u32> {
-        let end = if query.len() >= DETAIL_FROM {
-            e.hay.end
+    fn match_score(&self, e: &Entry, query: &[u8], required: u32) -> Option<u32> {
+        let hay = &self.hay[e.hay.start as usize..e.hay.end as usize];
+        let name = e.name as usize;
+        let may_match_name = e.name_bytes & required == required;
+        let matched = if query.len() < DETAIL_FROM {
+            if !may_match_name {
+                return None;
+            }
+            score(&hay[..name], name, query)
+        } else if may_match_name {
+            score(hay, name, query)
         } else {
-            e.hay.start + e.name
+            // Keep the separator so the scorer sees an empty name and the full detail.
+            score(&hay[name..], 0, query)
         };
-        let hay = &self.hay[e.hay.start as usize..end as usize];
-        score(hay, e.name as usize, query).map(|s| s + e.lift)
+        matched.map(|s| s + e.lift)
     }
 
     /// The items `query` (already folded with [`fold_into`]) matches, best first, at most
@@ -143,8 +155,9 @@ impl Index {
         if query.is_empty() {
             return;
         }
+        let required = required_bytes(query);
         for (i, e) in self.entries.iter().enumerate() {
-            if let Some(score) = self.match_score(e, query) {
+            if let Some(score) = self.match_score(e, query, required) {
                 out.push((score, i as u32));
             }
         }
@@ -173,6 +186,20 @@ pub fn fold_into(out: &mut Vec<u8>, text: &str) {
                 out.extend_from_slice(lower.encode_utf8(&mut buf).as_bytes());
             }
         }
+    }
+}
+
+fn byte_mask(text: &[u8]) -> u32 {
+    text.iter()
+        .fold(0, |bits, &b| bits | 1_u32.wrapping_shl(u32::from(b)))
+}
+
+fn required_bytes(query: &[u8]) -> u32 {
+    // A run containing a space can span the separator between name and detail.
+    if query.contains(&b' ') {
+        0
+    } else {
+        byte_mask(query)
     }
 }
 
@@ -357,6 +384,12 @@ mod tests {
         );
         index.search(&q("navgtn"), &mut out);
         assert!(out.iter().any(|o| o.1 == 7), "the detail alone still matches");
+        index.search(&q("thread navig"), &mut out);
+        assert_eq!(
+            out,
+            [(DETAIL_CEILING, 7)],
+            "a whole phrase can span the separator"
+        );
         assert_eq!(
             highlights("Run the migration", "mig"),
             vec![std::ops::Range { start: 8, end: 11 }]
