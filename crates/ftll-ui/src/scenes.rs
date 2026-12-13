@@ -316,6 +316,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-ssh", motion::ssh),
     ("motion-move", motion::moving),
     ("motion-batch-view", motion::batch_view),
+    ("motion-batch-catch-up", crate::captains::swarm::scenes::catch_up),
     ("motion-pulls", motion::pulls),
     ("motion-pulls-guide", crate::pulls::scenes::motion_guide),
     (

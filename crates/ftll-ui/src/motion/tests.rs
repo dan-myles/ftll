@@ -470,7 +470,14 @@ fn the_beats_spring_without_snapping() {
         run.play(0.5);
         let findings = run.finish();
         for f in &findings {
-            let snap = SNAPS.contains(&f.kind);
+            // The rolling digits can share a cell. Result rows and the final summary
+            // must always have their own line, including the frame an agent finishes.
+            let overlap = f.kind == "ink-overlap"
+                && name.starts_with("motion-batch")
+                && ["batch-landed-", "batch-foot."]
+                    .iter()
+                    .any(|key| f.element.contains(key) || f.detail.contains(key));
+            let snap = SNAPS.contains(&f.kind) || overlap;
             match (snap, allowed(name, f, &findings)) {
                 (true, None) => wrong.push(format!("{name}: {f}")),
                 (true, Some(why)) => println!("allowed {name}: {} {} ({why})", f.kind, f.element),

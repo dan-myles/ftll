@@ -5,11 +5,11 @@
 //!   (marks never fade: the silhouette is the news), so the grid fills in like a board.
 //! - The count rolls up as agents finish ([`motion::count`]). No progress track: the grid is
 //!   the progress, and a third way of saying it would be decoration.
-//! - The last agents to land fade in under it, newest first ([`motion::appear`]); older ones fade.
+//! - The last three results move down together as a new one arrives at the top.
 //! - When every agent has landed the card settles in its own shape: the tally becomes the
-//!   summary in place ([`motion::swap`]), and the last to land stay as the record.
+//!   summary in place ([`motion::screen`]), and the last to land stay as the record.
 
-use rune::{El, col, el, row};
+use rune::{Anim, Edge, El, Transition, col, row};
 
 use super::mark;
 use crate::theme::text::{self, line};
@@ -86,8 +86,12 @@ pub fn batch(th: &Theme, b: Batch) -> El {
         .flex_wrap()
         .gap(space::X1)
         .children(b.agents.iter().map(|a| {
-            el().key(format!("batch-mark-{}", a.key))
-                .child(mark(th, a.status))
+            // The bitmap's individual pixels must change together, including any
+            // rectangles the next silhouette gains or loses.
+            mark(th, a.status)
+                .key(format!("batch-mark-{}", a.key))
+                .instant_changes()
+                .motion(rune::Spring::NONE)
         }));
     // The last to land, newest first: a feed while it runs, the record once it settles.
     let feed = b
@@ -96,19 +100,31 @@ pub fn batch(th: &Theme, b: Batch) -> El {
         .take(LANDED)
         .filter_map(|i| b.agents.get(*i))
         .map(|a| {
-            // Prepended: it fades in at the top while the rows under it move down.
-            motion::appear(
-                row()
-                    .key(format!("batch-landed-{}", a.key))
-                    .w_full()
-                    .h(size::TOOL_LINE)
-                    .gap(space::X3)
-                    .center_y()
-                    .child(mark(th, a.status))
-                    .child(text::clipped(th, a.title, text::UI).color(th.ink2).shrink())
-                    .child(el().grow(1.0))
-                    .child(line(th, a.meta, text::FIGURE).color(th.ink3)),
-            )
+            // Keep each result keyed as it moves. A single update can replace several
+            // lines, so clear departing text before the remaining rows travel through it.
+            let result = row()
+                .key(format!("batch-landed-{}", a.key))
+                .w_full()
+                .h(size::TOOL_LINE)
+                .gap(space::X2)
+                .center_y()
+                .child(mark(th, a.status))
+                .child(
+                    text::clipped(th, a.title, text::UI)
+                        .color(th.ink2)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
+                .child(line(th, a.meta, text::FIGURE).color(th.ink3));
+            if th.reduced_motion {
+                motion::replace(result)
+            } else {
+                motion::moves(result)
+                    .transition(Transition::roll(Edge::Top))
+                    .transition_motion(motion::ENTER, Anim::INSTANT)
+                    .motion_intent(rune::MotionIntent::CUT)
+            }
         });
     // Settling keeps the card's shape: the tally becomes the summary in place, so the layout
     // around it doesn't move.
@@ -133,19 +149,17 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                 ),
             }
         };
-        motion::swap(
-            "batch-foot",
-            "settled",
+        motion::screen(
             row()
+                .key("batch-foot.settled")
                 .h(size::TOOL_LINE)
                 .center_y()
                 .child(line(th, words, text::FIGURE).color(th.ink3)),
         )
     } else {
-        motion::swap(
-            "batch-foot",
-            "running",
+        motion::screen(
             row()
+                .key("batch-foot.running")
                 .h(size::TOOL_LINE)
                 .gap(space::X1)
                 .center_y()
@@ -166,7 +180,10 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                 ),
         )
     };
-    let body = vec![foot, col().key("batch-feed").w_full().children(feed)];
+    let body = vec![
+        foot,
+        col().key("batch-feed").w_full().clip_rounded(0.0).children(feed),
+    ];
     glass::card(
         th,
         col()

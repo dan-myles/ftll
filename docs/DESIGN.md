@@ -513,12 +513,13 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
   never fade: the silhouette is the news), so the grid fills in like a board.
 - A rolling count of agents landed. No progress track: the grid already is the progress, and a
   third way of saying it was decoration (deslop review).
-- The last three to land fade in at the top of a short feed (appear: rising would fight the rows
-  being pushed down).
-- All landed: the card settles in its own shape. The tally becomes the summary in place,
-  "12 agents · 11 done · 1 failed · 4m 12s", and the last three to land stay as the record. (A first cut collapsed the card to one line; the rows below it moved up faster than
-  the card's frame shrank, so they slid under it. Keeping the shape keeps the layout still.) A failure shows as its X in the grid and in the
-  words; the card's own mark is done, since the batch finished.
+- Each new result rolls in from the top as earlier results slide down on `SNAP`. Rows
+  falling out of the last three clear first, even when several agents finish together.
+  Reduce Motion replaces each result in place.
+- When the batch finishes, the count clears before the summary fades in. The card keeps its
+  size and the last three results stay visible. The summary gives the totals and elapsed
+  time, such as "12 agents · 11 done · 1 failed · 4m 12s". An X marks each failure in the
+  grid. The card's own mark means that the batch finished.
 - As built (H10): the card is the real batch (`captains::swarm::card`), fed by the swarm's hub
   stream, in a Batches section of the swarm's overview (its running batches and its latest settled
   one, then Start a batch); pressing it opens the batch view in the page's right column. A queued

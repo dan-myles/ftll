@@ -149,6 +149,18 @@ pub fn motion(s: &mut State) {
     s.motion.play(Feed::new(steps));
 }
 
+/// Several completions can share one hub update when a satellite reconnects.
+pub fn catch_up(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.apply(hubs_with(s, batch_at(Owner::Project, 1.7)));
+    s.motion.play(Feed::new(
+        [(0.4, 2.4), (0.9, 2.9), (1.4, ends())]
+            .into_iter()
+            .map(|(at, t)| (at, Step::update(hubs_with(s, batch_at(Owner::Project, t)))))
+            .collect(),
+    ));
+}
+
 /// The batch once every agent has landed.
 pub fn settled(s: &mut State) {
     crate::hub::scenes::page(s);
