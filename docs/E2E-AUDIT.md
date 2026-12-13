@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 45 | 13 | 0 | 58 |
+| NICE | 48 | 10 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 241 | 15 | 0 | 256 |
+| Total | 244 | 12 | 0 | 256 |
 
 ## How to read the table
 
@@ -70,9 +70,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | a | Live `scripts/e2e/sidebar.sh` searched for quartz and verified the gateway reply in app and a thread title on sat-docs, including both location labels. Branch and PR queries were outside this run. |
 | [Find in current thread (mod+f)](PARITY.md#L42) | IMP | a | Live `scripts/e2e-transcript.sh --gateway` used Cmd+F to jump from a new reply to a case-insensitive match inside closed details in the first imported reply. |
 | [Move thread to another project/folder](PARITY.md#L43) | NICE | a | `e2e_two_satellites::extras` moves the transcript to another project and checks the new session. |
-| [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |
+| [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | a | Live `scripts/e2e/thread-windows.sh` used the desktop thread menu and read the exact link, ID, repository path and branch back from the macOS pasteboard. |
 | [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | a | Live `scripts/e2e/turn-details.sh` opened Details with Cmd+I after a gateway turn and checked its model, Git branch, context and token counts. No linked PR or tasks in this run. |
-| [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | b | windows tests cover independent window state and subscriptions. |
+| [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | a | Live `scripts/e2e/thread-windows.sh` opened a second macOS window. Both windows received the same Juniper gateway reply and kept their separate Basil and Rosemary drafts. |
 | [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | a | Live `scripts/e2e/navigation.sh` used Cmd+1 and both Cmd+Shift+bracket shortcuts after a drag and checked the open thread each time. |
 | [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | a | Live `scripts/e2e/navigation.sh` restarted `ftll up` during a write approval. Only the original Interrupted run appeared, with no error item. Resume sent `continue` once, recalled the original word and left the file unwritten. |
 | [Session restart / `/clear` (fresh provider session in the same thread)](PARITY.md#L49) | IMP | a | `e2e_two_satellites::extras` clears a session and checks the old code word is gone. |
@@ -230,7 +230,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Bundled server lifecycle (spawn/own the local server, WSL backend on Windows)](PARITY.md#L150) | CORE | a | `bundle-macos.sh --check` starts the bundled daemon on clean data and connects the bundled desktop. |
-| [Deep links (`t3code://pair` etc.), default-browser handler](PARITY.md#L152) | NICE | b | `organize::tests` queues a thread link and prefills pairing. OS dispatch lacks a live check. |
+| [Deep links (`t3code://pair` etc.), default-browser handler](PARITY.md#L152) | NICE | a | Live `scripts/e2e/thread-windows.sh` selected another thread, then used `open -a` to send a real `ftll://thread/<id>` URL to the running isolated app and verified that the selected thread changed. The test bundle declares no URL schemes. |
 | [App menu, window state, quit-hold (Cmd+Q hold/double), spellcheck, context menus](PARITY.md#L153) | IMP | b | keys tests check quit confirmation and menus. Placement and spellcheck need desktop proof. |
 | [`t3` CLI shim install / Add to PATH](PARITY.md#L154) | NICE | a | PARITY records a manual CLI shim check in a throwaway home. Palette tests use a stand-in. |
 
@@ -298,7 +298,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll machines add --ssh` (push binary, join, install service)](PARITY.md#L224) | IMP | a | ssh tests push, join and relink through a local ssh stand-in. The actual remote login remains untested. |
 | [`ftll doctor`](PARITY.md#L225) | NICE | a | satellite doctor tests inspect data, port and OpenCode status through the CLI. |
 | [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | a | Live `e2e/operations.sh` refused a move while the commander ran, exported it after shutdown and blocked the source from restarting. After import, the same satellite reconnected and a gateway turn completed in the restored pinned project. |
-| [Tailscale `whois` auto-approval of tailnet peers](PARITY.md#L227) | NICE | b | auth and settings tests use a fake tailscale. No real tailnet was available. |
+| [Tailscale `whois` auto-approval of tailnet peers](PARITY.md#L227) | NICE | b | Read-only `tailscale status --json` confirmed a running session and `tailscale whois --json` resolved this Mac’s own node and account. No second authorized device was available to request a join. Auto-approval is covered only by `auth::tests::tailscale_vouches_only_for_the_commanders_own_account` with a stand-in. |
 
 ### MCP tools
 

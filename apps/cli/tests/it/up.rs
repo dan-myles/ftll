@@ -376,6 +376,8 @@ mod projects;
 mod swarm;
 #[cfg(unix)]
 mod swarm_ui;
+#[cfg(target_os = "macos")]
+mod thread_windows;
 
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
