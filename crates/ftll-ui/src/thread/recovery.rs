@@ -8,7 +8,7 @@ use rune::{El, Tx, col, row};
 use crate::app::State;
 use crate::sidebar::threads::{clock, resumes_at};
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, icon, parts, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, space, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Current {
@@ -140,13 +140,19 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
     };
     let key = format!("error-details-{}", item.id);
     let expanded = s.transcript.is_expanded(&key);
-    let label = if expanded {
-        th.tr("Hide details")
-    } else {
-        th.tr("Show details")
-    };
-    let details =
-        super::items::quiet(th, key.clone(), label, label).on_press(move |s: &mut State| s.toggle(&key));
+    let show = th.tr("Show details");
+    let hide = th.tr("Hide details");
+    let label = if expanded { hide } else { show };
+    // Keep the hit target and its text box fixed when the verb changes.
+    let width = |label| rune::text::measure(label, &[], th.text(text::UI), None).0;
+    let details = super::items::quiet_button(th, key.clone(), label)
+        .child(motion::screen(
+            text::line(th, label, text::UI)
+                .key(format!("{key}-{expanded}"))
+                .w(width(show).max(width(hide)))
+                .color(th.ink3),
+        ))
+        .on_press(move |s: &mut State| s.toggle(&key));
     Some(
         glass::card(
             th,
@@ -177,11 +183,13 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
                 .child(details),
         )
         .children(expanded.then(|| {
-            text::para(th, message, text::CODE)
-                .key(format!("error-message-{}", item.id))
-                .wrap_anywhere()
-                .color(th.ink2)
-                .selectable(true)
+            motion::unfold(
+                text::para(th, message, text::CODE)
+                    .key(format!("error-message-{}", item.id))
+                    .wrap_anywhere()
+                    .color(th.ink2)
+                    .selectable(true),
+            )
         })),
     )
 }

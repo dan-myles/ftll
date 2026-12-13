@@ -714,3 +714,39 @@ pub fn groups(s: &mut State) {
         (1.4, group(902, "t-sqlite", None)),
     ]));
 }
+
+/// An empty search, then an indexed message that a title search cannot find.
+pub fn search(s: &mut State) {
+    super::states::searching(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.sidebar.search.pending.clone()?,
+                    reply: ftll_protocol::Reply::SearchResults {
+                        query: s.sidebar.search.sent.clone(),
+                        hits: Vec::new(),
+                    },
+                })
+            }),
+        ),
+        (
+            1.0,
+            Step::Act(|s| s.sidebar.search.query = rune::TextEdit::new("event")),
+        ),
+        (
+            1.45,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.sidebar.search.pending.clone()?,
+                    reply: ftll_protocol::Reply::SearchResults {
+                        query: s.sidebar.search.sent.clone(),
+                        hits: crate::search::scenes::hits(),
+                    },
+                })
+            }),
+        ),
+    ]));
+}

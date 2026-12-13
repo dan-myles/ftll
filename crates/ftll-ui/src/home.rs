@@ -43,6 +43,7 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         FirstContact::Waiting(due) if now >= due => {
             s.first_contact = FirstContact::Unreachable;
+            tx.animated();
             return true;
         }
         _ => {}
@@ -98,7 +99,16 @@ fn contact(s: &State, th: &Theme) -> El {
             &icon::SERVER,
             if failed { th.ink3 } else { th.action },
         ))
-        .child(text::para(th, title, text::TITLE).color(th.ink).wrap_anywhere());
+        .child(motion::screen(
+            text::para(th, title, text::TITLE)
+                .key(if failed {
+                    "contact-unavailable"
+                } else {
+                    "contact-connecting"
+                })
+                .color(th.ink)
+                .wrap_anywhere(),
+        ));
     if failed {
         let reason = match &s.store.connection {
             ftll_client::Connection::Disconnected { reason } => reason.as_str(),

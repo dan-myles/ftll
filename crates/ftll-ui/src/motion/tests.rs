@@ -143,7 +143,13 @@ fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
 #[test]
 fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
     let mut wrong = Vec::new();
-    for (name, scene) in motion_scenes() {
+    // Include static loading, empty and recovery screens. Only a visible
+    // activity mark may keep ticking, and never under Reduce Motion.
+    let states = SCENES
+        .iter()
+        .filter(|(name, _)| name.starts_with("state-"))
+        .copied();
+    for (name, scene) in motion_scenes().chain(states) {
         for reduced in [false, true] {
             let mut rt = open(scene, reduced);
             let (drawing, wake) = play_out(&mut rt);
@@ -700,6 +706,19 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }
     };
     vec![
+        ("state-unauthorized", "details", |s, _| {
+            s.toggle("error-details-e1")
+        }),
+        ("state-stopped", "details", |s, _| s.toggle("error-details-e1")),
+        ("state-resuming", "details", |s, _| s.toggle("error-details-e1")),
+        ("state-connecting", "timeout", |s, _| {
+            use crate::home::FirstContact;
+            s.first_contact = if s.first_contact == FirstContact::Unreachable {
+                FirstContact::New
+            } else {
+                FirstContact::Unreachable
+            }
+        }),
         ("side-chat", "parent-thread", parent),
         ("side-nested", "parent-thread", parent),
         ("ob-welcome", "start-setup", |s, _| {

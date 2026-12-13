@@ -178,29 +178,25 @@ pub fn view(s: &State, th: &Theme) -> El {
     let results = results(s);
     let mut list = col().key("search-results").w_full();
     if results.is_empty() {
-        let waiting = s.sidebar.search.pending.is_some();
-        list = list.child(
-            text::line(
-                th,
-                if waiting {
-                    th.tr("Searching…")
-                } else if s.sidebar.search.failed {
-                    th.tr("Couldn’t search messages.")
-                } else {
-                    th.tr("No threads match.")
-                },
-                text::UI,
-            )
-            .key("search-empty")
-            .color(th.ink2)
-            .px(space::X2)
-            .py(space::X2),
-        );
+        let (key, words) = if s.sidebar.search.pending.is_some() {
+            ("search-pending", th.tr("Searching…"))
+        } else if s.sidebar.search.failed {
+            ("search-failed", th.tr("Couldn’t search messages."))
+        } else {
+            ("search-empty", th.tr("No threads match."))
+        };
+        list = list.child(motion::screen(
+            text::line(th, words, text::UI)
+                .key(key)
+                .color(th.ink2)
+                .px(space::X2)
+                .py(space::X2),
+        ));
     }
     // Thread extras (U4): matched words marked, the machine named, the passage under the title.
     for (index, hit) in results.iter().enumerate() {
         let current = index == s.sidebar.search.cursor;
-        list = list.child(crate::search::hit_row(s, th, hit, current));
+        list = list.child(motion::screen(crate::search::hit_row(s, th, hit, current)));
     }
     list
 }

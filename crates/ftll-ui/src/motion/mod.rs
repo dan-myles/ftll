@@ -173,6 +173,19 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     if matches!(reply, Some(Reply::Suggestion { text: Some(_) })) && s.expects_suggestion(request) {
         return true;
     }
+    let search = &s.sidebar.search;
+    if s.sidebar.view == crate::sidebar::View::Search
+        && !s.sidebar.closed
+        && search.pending.as_ref() == Some(request)
+        && search.query.text.trim() == search.sent
+        && match reply {
+            None => true,
+            Some(Reply::SearchResults { query, .. }) => *query == search.sent,
+            _ => false,
+        }
+    {
+        return true;
+    }
     if s.composer.popover.expects_results(request) {
         return true;
     }

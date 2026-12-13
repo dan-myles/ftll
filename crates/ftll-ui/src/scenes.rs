@@ -284,6 +284,7 @@ pub const SCENES: &[Scene] = &[
     // Hub core
     // Motion (A1): each plays a scripted feed after it opens; `motion-` scenes end at rest.
     ("motion-sidebar", motion::sidebar),
+    ("motion-search", motion::search),
     ("motion-inbox", motion::inbox),
     ("motion-thread", motion::thread),
     ("motion-approval", motion::approval),

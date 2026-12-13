@@ -28,6 +28,10 @@ fn marks<'a>(s: &'a State, item: &TurnItem) -> Option<markdown::Marks<'a>> {
 
 /// A quiet text button inside the transcript: Copy, Open diff, Copy output.
 pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
+    quiet_button(th, key, label).child(text::line(th, words, text::UI).color(th.ink3))
+}
+
+pub(super) fn quiet_button(th: &Theme, key: String, label: &str) -> El {
     motion::hover(
         row()
             .key(key)
@@ -41,7 +45,6 @@ pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
             .radius(radius::CHIP),
         th.hover,
     )
-    .child(text::line(th, words, text::UI).color(th.ink3))
 }
 
 pub(super) fn view(
