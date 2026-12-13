@@ -100,6 +100,7 @@ pub fn send_help(s: &State) -> String {
 }
 
 pub fn field(s: &State, th: &Theme) -> El {
+    const MAX_HEIGHT: f32 = 260.;
     let field = text_input(&s.composer.draft, th.text(text::READ))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
@@ -109,14 +110,23 @@ pub fn field(s: &State, th: &Theme) -> El {
         .color(th.ink)
         .w_full()
         .min_h(space::X12 + space::X2)
-        .max_h(260.0)
         .px(space::X4)
         .py(space::X4)
         .return_inserts_newline(s.composer.prefs.send_key == SendKey::ModEnter)
+        // Keep the editor at its natural height. Spring only its viewport so
+        // Rune can scroll to the caret even on the first frame of a new line.
+        .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+            let target = height.min(MAX_HEIGHT);
+            if let Some(h) = &s.composer.draft_height {
+                h.set(target);
+                tx.live_only();
+            } else {
+                s.composer.draft_height = Some(rune::Live::new(target));
+            }
+        })
         .on_edit(|s: &mut State| &mut s.composer.draft)
         .on_input_change(|s: &mut State, tx| {
-            // Local matches are ready on the first key. The other menus
-            // move when the results arrive, even on a very fast reply.
+            // Local menus open on the first key. Remote results fade in on reply.
             let closed = matches!(s.composer.popover, Popover::Closed);
             s.draft_changed();
             if closed && matches!(s.composer.popover, Popover::Slash { .. } | Popover::Skills { .. }) {
@@ -126,6 +136,17 @@ pub fn field(s: &State, th: &Theme) -> El {
         .on_input_key(key)
         .on_input_paste(|s: &mut State, content, _| s.paste(content))
         .on_submit(|s: &mut State, _| s.send_message());
+    // Scroll the draft itself once the viewport reaches its height limit.
+    let field = rune::col()
+        .key("draft-viewport")
+        .w_full()
+        .max_h(MAX_HEIGHT)
+        .scroll(rune::ScrollSpec::default())
+        .child(field);
+    let field = match &s.composer.draft_height {
+        Some(height) if !th.reduced_motion => field.live_height(height.smooth(motion::SNAP)),
+        _ => field,
+    };
     // Keep the editor under the same parent when a suggestion lands. Remounting
     // it would fade the old placeholder through the suggestion as you type.
     let hint = s

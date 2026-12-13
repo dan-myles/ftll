@@ -1429,3 +1429,61 @@ fn a_suggestion_waits_for_acceptance_and_cannot_replace_typing() {
     assert_eq!(rt.state.suggested_text(), None);
     assert_eq!(rt.state.composer.draft.text, "mine");
 }
+
+#[test]
+fn typing_retargets_the_composer_while_the_toolbar_stays_put() {
+    for reduced in [false, true] {
+        let (mut rt, _) = runtime(scenes::idle);
+        rt.set_system_reduced_motion(reduced);
+        typed(&mut rt, "one");
+        rt.settle_all();
+        let top = |rt: &Runtime<State>| rt.presented("draft-viewport").unwrap().0[1];
+        let send = rt.presented("send").unwrap().0;
+        let check_caret = |rt: &Runtime<State>| {
+            // ElementInfo.caret is the layout target. The IME area follows the drawn caret.
+            let caret = rt.ime_area.unwrap();
+            let viewport = rt.presented("draft-viewport").unwrap().0;
+            assert!(
+                caret[1] >= viewport[1] - 0.5 && caret[1] + caret[3] <= viewport[1] + viewport[3] + 0.5,
+                "caret {caret:?} outside {viewport:?}"
+            );
+        };
+        let start = top(&rt);
+        let newline = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        press(&mut rt, Key::Enter, newline);
+        check_caret(&rt);
+        typed(&mut rt, "two");
+        let mid = top(&rt);
+        press(&mut rt, Key::Enter, newline);
+        check_caret(&rt);
+        typed(&mut rt, "three");
+        assert_eq!(rt.state.composer.draft.text, "one\ntwo\nthree");
+        assert!(rt.state.composer.draft.focused);
+        let next = top(&rt);
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+            assert_eq!(rt.presented("send").unwrap().0, send);
+        }
+        let end = top(&rt);
+        let line = (start - end) / 2.;
+        assert!(line > 0.);
+        if reduced {
+            assert_eq!(mid, start - line);
+            assert_eq!(next, end);
+        } else {
+            assert!(
+                mid < start && mid > start - line && next < mid && next > end,
+                "composer top {start} -> {mid} -> {next} -> {end}"
+            );
+        }
+
+        rt.paste("\nAnother line".repeat(15));
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+            check_caret(&rt);
+        }
+    }
+}

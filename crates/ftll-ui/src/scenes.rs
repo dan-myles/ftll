@@ -318,6 +318,7 @@ pub const SCENES: &[Scene] = &[
         crate::captains::swarm::scenes::review_results,
     ),
     ("motion-publish", motion::publish),
+    ("motion-composer", crate::composer::scenes::multiline),
     ("motion-suggestion", crate::composer::scenes::suggestion_arrives),
     ("motion-references", crate::composer::scenes::references_arrive),
     ("motion-mentions", crate::composer::scenes::mentions_arrive),

@@ -132,6 +132,29 @@ pub fn idle(s: &mut State) {
     open(s, ThreadStatus::Idle);
 }
 
+/// A second newline while the first is still moving, then a cleared draft.
+pub fn multiline(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    idle(s);
+    const FIRST: &str = "Check the event log.";
+    const SECOND: &str = "Trace the missing row.";
+    s.composer.set_draft(FIRST);
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::Act(|s| s.composer.set_draft(format!("{FIRST}\n{SECOND}"))),
+        ),
+        (
+            0.53,
+            Step::Act(|s| {
+                s.composer
+                    .set_draft(format!("{FIRST}\n{SECOND}\nInclude the query."))
+            }),
+        ),
+        (1.1, Step::Act(|s| s.composer.set_draft(""))),
+    ]));
+}
+
 pub fn suggestion(s: &mut State) {
     idle(s);
     s.composer.prefs.suggestions = true;

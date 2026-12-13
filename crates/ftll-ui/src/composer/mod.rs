@@ -123,6 +123,8 @@ pub struct Composer {
     /// The card's width at the last layout (0 before the first): a narrow one (a swarm's chat
     /// beside a docked panel) lays its toolbar out on two rows.
     pub width: f32,
+    /// Last measured draft height, including padding, up to the scrolling limit.
+    draft_height: Option<rune::Live<f32>>,
     pub prefs: Prefs,
     pub models: HashMap<ProjectId, Models>,
     pub commands: HashMap<ProjectId, Vec<SlashCommand>>,
