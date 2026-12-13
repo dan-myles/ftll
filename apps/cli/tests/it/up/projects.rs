@@ -257,3 +257,132 @@ async fn review(up: &Up, data: &Path, app: &mut Client, thread: &Thread) {
     assert!(text.contains("Review this heading"));
     println!("The desktop sent the inline comment and line excerpt once in the original scratch thread.");
 }
+
+/// Exercise both sheets against one real local checkout. The stand-in only
+/// accepts the exact private publish requested here and can only add a file remote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn create_and_publish_from_the_desktop() {
+    use crate::e2e_composer::run_desktop;
+    use ftll_protocol::{Request, StreamItem};
+    use serde_json::json;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let parent = root.join("projects");
+    let seed = root.join("seed");
+    fs::create_dir(&seed).unwrap();
+    fs::create_dir(&parent).unwrap();
+    let gh = root.join("gh");
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+set -eu
+d=$(dirname "$0")
+case "$1 $2" in
+    "auth status") exit 0 ;;
+    "api user") echo tester ;;
+    "api user/orgs") echo garden ;;
+    "repo create")
+        test "$*" = "repo create garden/weather-station --private --source . --remote origin"
+        git init -q --bare -b main "$d/origin.git"
+        git remote add origin "$d/origin.git"
+        echo "https://github.com/garden/weather-station" ;;
+    *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let (up, mut app, seed) = super::gateway_thread_with(&data, &seed, |cmd| {
+        let path = std::env::join_paths(
+            std::iter::once(root.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        cmd.env("FTLL_GH", &gh)
+            .env("PATH", path)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com");
+    })
+    .await;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",seed.project),"wait_s":60},
+        {"t":0.2,"type":"key","cmd":true,"name":"k"},
+        {"t":0.3,"focus_key":"palette-query","wait_s":60},
+        {"t":0.4,"type":"type","text":"New project","every":0.003},
+        {"t":0.6,"key":"palette-action-project.new","wait_s":60},
+        {"t":0.7,"focus_key":"new-project-name","wait_s":60},
+        {"t":0.8,"type":"type","text":"Weather station","every":0.003},
+        {"t":1.0,"focus_key":"new-project-folder","wait_s":60},
+        {"t":1.1,"type":"type","text":parent,"every":0.001},
+        {"t":1.5,"key":"new-project-go","wait_s":60},
+        {"t":1.6,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":1.8,"type":"key","cmd":true,"name":"k"},
+        {"t":1.9,"focus_key":"palette-query","wait_s":60},
+        {"t":2.0,"type":"type","text":"Publish this project","every":0.003},
+        {"t":2.2,"key":"palette-action-project.publish","wait_s":60},
+        {"t":2.3,"key":"publish-owner-garden","wait_s":60},
+        {"t":2.5,"type":"mark","name":"before"},
+        {"t":2.6,"key":"publish-go","wait_s":60},
+        {"t":2.8,"type":"move","key":"publish-url","wait_s":60},
+        {"t":3.0,"type":"mark","name":"after"}
+    ]);
+    let (form, done) = run_desktop(&data, up.addr, script).await;
+    assert!(
+        form.iter()
+            .any(|e| e["key"] == "publish-name" && e["text"] == "weather-station")
+    );
+    assert!(
+        done.iter()
+            .any(|e| e["key"] == "publish-url" && e["text"] == "https://github.com/garden/weather-station")
+    );
+    let repo = parent.join("weather-station");
+    assert_eq!(
+        fs::read_to_string(repo.join("README.md")).unwrap(),
+        "# Weather station\n"
+    );
+    assert_eq!(git(&repo, &["log", "--format=%s"]), "Initial commit");
+    assert_eq!(
+        git(&repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/main"
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        git(&root.join("origin.git"), &["rev-parse", "main"])
+    );
+    let mut watch = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+    watch
+        .request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let StreamItem::Shell(shell) = watch.next_item_within(WAIT).await else {
+        panic!("shell")
+    };
+    let made = shell
+        .projects
+        .iter()
+        .find(|p| Path::new(&p.path) == repo)
+        .unwrap();
+    let threads: Vec<_> = shell.threads.iter().filter(|t| t.project == made.id).collect();
+    assert_eq!(threads.len(), 1);
+    let id = &threads[0].id;
+    app.command(Command::ThreadConfigure {
+        thread: id.clone(),
+        model: seed.model.clone(),
+        variant: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(snapshot(&mut app, id).await.thread.model, seed.model);
+    super::gateway_turn(&mut app, id, "Reply only with Juniper. Do not use tools.").await;
+    println!(
+        "The desktop created and published the initial README commit to the bare remote. The first thread completed a gateway turn."
+    );
+    up.stop();
+}

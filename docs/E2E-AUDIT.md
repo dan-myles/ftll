@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 40 | 18 | 0 | 58 |
+| NICE | 42 | 16 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 236 | 20 | 0 | 256 |
+| Total | 238 | 18 | 0 | 256 |
 
 ## How to read the table
 
@@ -38,9 +38,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Add project from folder](PARITY.md#L15) | CORE | a | `e2e-onboarding.sh` adds a Git folder and checks the satellite database. |
 | [Project list/sidebar grouping](PARITY.md#L16) | CORE | a | Live `scripts/e2e/sidebar.sh` showed two project groups on separate satellites. Collapsing docs left app expanded and its unread thread visible. |
-| [New project (git init + README)](PARITY.md#L17) | NICE | b | `create::tests` and satellite create exercise init, README and the first thread separately. |
+| [New project (git init + README)](PARITY.md#L17) | NICE | a | Live `up::projects::create_and_publish_from_the_desktop` drove the desktop New project sheet. The daemon created the folder, ran git init, wrote README.md and made the initial commit. The app opened its first thread, which completed a gateway turn. |
 | [Clone repo (URL or host picker), background clone](PARITY.md#L18) | IMP | a | `e2e_repo` clones octocat/Hello-World through the project tool and opens a thread. |
-| [Publish repo (create remote + push)](PARITY.md#L19) | NICE | b | satellite create uses a stand-in gh and bare remote. The publish sheet has Runtime coverage. |
+| [Publish repo (create remote + push)](PARITY.md#L19) | NICE | a | The same live desktop run selected an organization in the Publish sheet and published through a stand-in gh to a disposable local bare remote. It checked the URL, origin/main tracking and matching remote commit. No GitHub write occurred. |
 | [Pin / archive projects](PARITY.md#L20) | IMP | a | `e2e/projects.sh` pins, archives and restores a project and checks the pin survives. |
 | [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | a | `e2e/projects.sh` promotes a live scratch thread, checks its file and project ID and completes a gateway turn in the same thread. |
 | [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | a | Live `scripts/e2e/settings.sh` saved a project branch prefix in the desktop, read it through two agents and reset it to the default after relaunch. Machine inheritance remains component-tested. |
