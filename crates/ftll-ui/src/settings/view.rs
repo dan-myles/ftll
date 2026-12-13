@@ -116,8 +116,15 @@ fn nav(s: &State, th: &Theme) -> El {
                 .color(th.ink)
                 .grow(1.0)
                 .shrink()
+                .single_line()
                 .on_edit(|s: &mut State| &mut s.settings.query),
-        );
+        )
+        .children(crate::search::clear_button(
+            th,
+            "settings-search",
+            &s.settings.query,
+            |s| s.settings.query = Default::default(),
+        ));
     col()
         .key("settings-nav")
         .role("navigation")
@@ -214,7 +221,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             .w_full()
             .gap(space::X2)
             .child(text::display(th, title).color(th.ink))
-            .child(text::para(th, about, text::READ).color(th.ink2)),
+            .child(text::para(th, about, text::READ).color(th.ink2).wrap_anywhere()),
     ];
     if let Some(error) = &s.settings.error {
         out.push(failure(th, "settings-error", error));

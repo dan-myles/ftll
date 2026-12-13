@@ -165,8 +165,8 @@ fn search_finds_a_nested_setting_and_device_settings_change_at_once_and_are_kept
         "Source control's prefix is found"
     );
     assert!(rt.find("setting-appearance.theme").is_none());
-    rt.state.settings.query = rune::TextEdit::default();
-    rt.click("settings-search");
+    press(&mut rt, "settings-search-clear");
+    assert!(rt.state.settings.query.text.is_empty());
     rt.paste("dither");
     step(&mut rt);
     // A device setting changes now, and is kept in the app's settings file.

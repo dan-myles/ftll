@@ -47,6 +47,7 @@ impl State {
             Update::Failed { request, .. } => {
                 if self.sidebar.search.pending.as_ref() == Some(request) {
                     self.sidebar.search.pending = None;
+                    self.sidebar.search.failed = true;
                 }
                 if self.sidebar.open_on_reply.as_ref() == Some(request) {
                     self.sidebar.open_on_reply = None;

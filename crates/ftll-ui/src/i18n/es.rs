@@ -1472,6 +1472,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Search issues" => "Buscar incidencias",
         "Search models" => "Buscar modelos",
         "Search pull requests" => "Buscar solicitudes de cambio",
+        "Clear search" => "Borrar búsqueda",
+        "Couldn’t search messages." => "No se pudo buscar en los mensajes.",
         "Search settings" => "Buscar ajustes",
         "Search thread titles and what was said in them." => "Busca en los títulos y mensajes de los hilos.",
         "Search threads" => "Buscar hilos",

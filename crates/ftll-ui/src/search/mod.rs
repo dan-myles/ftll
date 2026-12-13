@@ -19,10 +19,37 @@ use rune::{El, Span, Tx, col, row};
 use crate::app::State;
 use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 
+/// Keep the field mounted and ready for the next query. Escape still belongs to
+/// the enclosing palette or find bar when it already closes that surface.
+pub(crate) fn clear_button(
+    th: &Theme,
+    field: &'static str,
+    edit: &rune::TextEdit,
+    clear: fn(&mut State),
+) -> Option<El> {
+    use crate::i18n::Translate;
+    (!edit.text.is_empty()).then(|| {
+        crate::theme::parts::icon_button_at(th, &icon::X, th.tr("Clear search"), size::CHIP)
+            .key(format!("{field}-clear"))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                clear(s);
+                tx.focus(field, false);
+            })
+    })
+}
+
 /// The palette's message hits: few, under its own matches.
 pub const PALETTE_LIMIT: u32 = 8;
 /// The shortest query the palette asks the commander about.
 const PALETTE_MIN: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lookup {
+    #[default]
+    Unanswered,
+    Answered,
+    Failed,
+}
 
 /// Search state beyond the sidebar's field: the palette's server results and a pending reveal.
 #[derive(Debug, Default)]
@@ -30,6 +57,7 @@ pub struct SearchUi {
     /// The palette's query last sent, the request answering it, and what came back for it.
     pub palette_sent: String,
     pub palette_pending: Option<RequestId>,
+    pub palette_result: Lookup,
     pub palette_hits: Vec<SearchHit>,
     palette_channel: Option<String>,
     /// Bumped when the palette's hits change, so its rows are built again.
@@ -182,6 +210,12 @@ impl State {
 
     /// Takes a reply to the palette's search.
     pub(crate) fn search_update(&mut self, update: &Update) {
+        if let Update::Failed { request, .. } = update
+            && self.search_ui.palette_pending.as_ref() == Some(request)
+        {
+            self.search_ui.palette_pending = None;
+            self.search_ui.palette_result = Lookup::Failed;
+        }
         if let Update::Replied {
             request,
             reply: Reply::SearchResults { query, hits },
@@ -190,6 +224,7 @@ impl State {
         {
             self.search_ui.palette_pending = None;
             if *query == self.search_ui.palette_sent {
+                self.search_ui.palette_result = Lookup::Answered;
                 self.search_ui.palette_hits.clone_from(hits);
                 self.search_ui.palette_revision += 1;
             }
@@ -214,6 +249,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let query = palette_query(s);
     if query != s.search_ui.palette_sent {
         s.search_ui.palette_sent.clone_from(&query);
+        s.search_ui.palette_result = Lookup::Unanswered;
         s.search_ui.palette_hits.clear();
         s.search_ui.palette_revision += 1;
         s.search_ui.palette_pending = None;

@@ -201,6 +201,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let git = s.git_poll(tx);
     // terminal: lists to load, screens with new output.
     let terminal = crate::terminal::poll(s, tx);
+    // Discard stale message hits before the palette builds rows for a different query.
+    let search = crate::search::poll(s, tx);
     // Palette, keys and notifications: the palette's rows, quit-hold's hint, the menu bar.
     let palette = crate::palette::poll(s);
     let keys = crate::keys::poll(s, now, tx);
@@ -216,8 +218,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.queue_presence(now);
     // Automations: the editor's schedule, in the commander's words.
     let automations = crate::hub::automation::poll(s);
-    // Thread extras (U4): the palette's search, and a hit's message once its thread opened.
-    let search = crate::search::poll(s, tx);
     // Agents' visuals (V1): renders to ask for, blobs to decode, saves and opens.
     let visuals = crate::visual::poll(s, tx);
     // Artifacts (H5): pictures to ask for and decode, and a browser link to open.

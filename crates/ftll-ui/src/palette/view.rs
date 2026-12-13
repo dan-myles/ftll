@@ -86,6 +86,34 @@ fn row_key(s: &State, at: usize) -> String {
 fn results(s: &State, th: &Theme) -> El {
     let p = &s.palette;
     if p.shown.is_empty() {
+        let status = if s.search_ui.palette_pending.is_some() {
+            Some(("palette-searching", th.tr("Searching…")))
+        } else if s.search_ui.palette_result == crate::search::Lookup::Failed {
+            Some(("palette-search-failed", th.tr("Couldn’t search messages.")))
+        } else {
+            None
+        };
+        if let Some((key, label)) = status {
+            return crate::theme::text::line(th, label, crate::theme::text::UI)
+                .key(key)
+                .color(th.ink2)
+                .px(crate::theme::space::X3)
+                .py(crate::theme::space::X2);
+        }
+        if let Some(query) = s.palette_draft() {
+            let label = localized!(th, "New thread: {query}", "Nuevo hilo: {query}");
+            let version = p.rows_version;
+            return col().w_full().child(parts::palette_empty(th)).child(
+                parts::palette_item(th, true, None, &label, th.tr("Draft"), Some(Keys::Return))
+                    .key("palette-new-draft")
+                    .a11y_selected(true)
+                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                        if s.palette.rows_version == version && s.palette_draft().is_some() {
+                            s.palette_run(None, tx);
+                        }
+                    }),
+            );
+        }
         return parts::palette_empty(th);
     }
     let theme = *th;
@@ -130,6 +158,12 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let input = parts::palette_field(th, &p.query)
             .on_edit(|s: &mut State| &mut s.palette.query)
             .on_input_key(super::on_input_key);
+        let input = rune::row()
+            .center_y()
+            .child(input.grow(1.0).shrink().min_w(0.0))
+            .children(crate::search::clear_button(th, "palette-query", &p.query, |s| {
+                s.palette.query = Default::default()
+            }));
         let hints: &[(Keys, &str)] = if count == 0 {
             &[(Keys::Text("esc"), th.tr("Close"))]
         } else {

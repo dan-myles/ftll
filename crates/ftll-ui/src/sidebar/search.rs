@@ -17,6 +17,7 @@ pub struct Search {
     /// The query last sent, and the request answering it.
     pub sent: String,
     pub pending: Option<RequestId>,
+    pub failed: bool,
     /// The query `hits` answer.
     pub answered: String,
     pub hits: Vec<SearchHit>,
@@ -68,6 +69,7 @@ pub fn poll(s: &mut State) -> bool {
     }
     s.sidebar.search.sent.clone_from(&query);
     s.sidebar.search.cursor = 0;
+    s.sidebar.search.failed = false;
     if query.is_empty() {
         s.sidebar.search.pending = None;
         s.sidebar.search.answered.clear();
@@ -100,7 +102,11 @@ impl State {
     }
 
     pub fn clear_search(&mut self) {
-        self.sidebar.search.query = rune::TextEdit::default();
+        let search = &mut self.sidebar.search;
+        *search = Search {
+            channel: search.channel.take(),
+            ..Search::default()
+        };
     }
 
     pub fn move_search_cursor(&mut self, step: isize) {
@@ -144,12 +150,24 @@ pub fn field(s: &State, th: &Theme) -> El {
             .color(th.ink)
             .single_line()
             .grow(1.0)
+            .shrink()
+            .min_w(0.0)
             .on_edit(|s: &mut State| &mut s.sidebar.search.query)
             .on_input_key(on_key),
     )
+    .children(crate::search::clear_button(
+        th,
+        "sidebar-search",
+        &s.sidebar.search.query,
+        State::clear_search,
+    ))
     // Palette, keys and notifications: the keys Search has now.
     .children(
-        (!s.sidebar.search.active())
+        s.sidebar
+            .search
+            .query
+            .text
+            .is_empty()
             .then(|| s.keys.label("view.search"))
             .flatten()
             .map(|keys| text::line(th, keys, text::FIGURE).color(th.ink3)),
@@ -166,6 +184,8 @@ pub fn view(s: &State, th: &Theme) -> El {
                 th,
                 if waiting {
                     th.tr("Searching…")
+                } else if s.sidebar.search.failed {
+                    th.tr("Couldn’t search messages.")
                 } else {
                     th.tr("No threads match.")
                 },

@@ -15,6 +15,45 @@ pub fn unavailable(s: &mut State) {
     s.first_contact = crate::home::FirstContact::Unreachable;
 }
 
+pub fn searching(s: &mut State) {
+    projects(s);
+    s.sidebar.view = crate::sidebar::View::Search;
+    s.sidebar.search.query = rune::TextEdit::new("migration policy");
+    s.sidebar.search.sent = "migration policy".into();
+    s.sidebar.search.pending = Some("search-1".into());
+}
+
+pub fn no_matches(s: &mut State) {
+    searching(s);
+    s.apply(Update::Replied {
+        request: "search-1".into(),
+        reply: ftll_protocol::Reply::SearchResults {
+            query: "migration policy".into(),
+            hits: Vec::new(),
+        },
+    });
+}
+
+pub fn settings_empty(s: &mut State) {
+    crate::settings::scenes::general(s);
+    s.settings.query = rune::TextEdit::new("transcription");
+}
+
+pub fn palette_empty(s: &mut State) {
+    crate::palette::scenes::empty(s);
+    s.palette.query = rune::TextEdit::new("tablet layout");
+    s.search_ui.palette_sent = "tablet layout".into();
+    s.search_ui.palette_pending = Some("palette-1".into());
+    s.apply(Update::Replied {
+        request: "palette-1".into(),
+        reply: ftll_protocol::Reply::SearchResults {
+            query: "tablet layout".into(),
+            hits: Vec::new(),
+        },
+    });
+    s.palette_refresh();
+}
+
 pub fn no_threads(s: &mut State) {
     connected(s);
     s.apply(Update::Stream {

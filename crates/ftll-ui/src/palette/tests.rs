@@ -90,6 +90,11 @@ fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
     assert!(!offers(&rt.state, "thread.pin"));
     assert!(offers(&rt.state, "sidebar.toggle"));
 
+    key(&mut rt, Key::Text(">zzzzzz".into()), Mods::default());
+    assert!(rt.state.palette.shown.is_empty());
+    rt.click("palette-query-clear");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("palette-thread-t-approve").is_some());
     key(&mut rt, Key::Text("migration".into()), Mods::default());
     let first = rt.state.palette.shown[0].1 as usize;
     assert_eq!(

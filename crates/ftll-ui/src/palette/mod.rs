@@ -503,8 +503,37 @@ impl State {
         self.palette.cursor = self.palette.cursor.saturating_add_signed(by).min(last);
     }
 
+    /// Only a finished search can offer a draft. The view and Return share
+    /// this check so neither can create a thread while hits are still coming.
+    fn palette_draft(&self) -> Option<&str> {
+        let query = self.palette.query.text.trim();
+        (self.palette.open
+            && self.palette.shown.is_empty()
+            && !query.is_empty()
+            && !query.starts_with('>')
+            && self.search_ui.palette_result == crate::search::Lookup::Answered
+            && query == self.search_ui.palette_sent
+            && self.search_ui.palette_hits.is_empty()
+            && self
+                .store
+                .shell
+                .projects
+                .iter()
+                .any(|p| !p.sidebar.archived && !p.sidebar.scratch))
+        .then_some(query)
+    }
+
     /// Runs the highlighted row, or row `at`.
     pub fn palette_run(&mut self, at: Option<usize>, tx: &mut Tx) {
+        if let Some(query) = self.palette_draft() {
+            let prompt = query.to_owned();
+            self.close_palette();
+            self.follow_prompt(crate::prompt_links::PromptLink {
+                project: None,
+                prompt,
+            });
+            return;
+        }
         let at = at.unwrap_or(self.palette.cursor);
         let Some(&(_, i)) = self.palette.shown.get(at) else {
             return;

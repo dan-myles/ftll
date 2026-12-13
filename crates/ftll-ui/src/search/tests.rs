@@ -100,6 +100,77 @@ fn transcript(s: &mut State) {
 }
 
 #[test]
+fn clearing_a_pending_query_drops_its_reply_and_keeps_the_field_focused() {
+    let (mut rt, sent) = runtime(crate::scenes::states::searching);
+    rt.click("sidebar-search-clear");
+    frame(&mut rt);
+    rt.update(|s, _| {
+        s.apply(Update::Replied {
+            request: "search-1".into(),
+            reply: Reply::SearchResults {
+                query: "migration policy".into(),
+                hits: crate::search::scenes::hits(),
+            },
+        });
+    });
+    frame(&mut rt);
+    assert!(rt.state.sidebar.search.hits.is_empty());
+    assert!(rt.find("search-hint").is_some());
+    key(&mut rt, Key::Text("new".into()));
+    assert!(matches!(&sent.take()[..], [Command::ThreadSearch { query, .. }] if query == "new"));
+}
+
+#[test]
+fn a_failed_palette_lookup_is_distinct_from_an_empty_answer() {
+    let (mut rt, _) = runtime(|s| {
+        crate::palette::scenes::empty(s);
+        s.palette.query = rune::TextEdit::new("tablet layout");
+    });
+    assert!(rt.find("palette-searching").is_some());
+    assert!(rt.find("palette-new-draft").is_none());
+    rt.update(|s, _| {
+        s.apply(Update::Failed {
+            request: s.search_ui.palette_pending.clone().unwrap(),
+            command: None,
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "offline"),
+        });
+    });
+    frame(&mut rt);
+    assert!(rt.find("palette-search-failed").is_some());
+    assert!(rt.find("palette-new-draft").is_none());
+    rt.click("palette-query-clear");
+    frame(&mut rt);
+    assert!(rt.find("palette-search-failed").is_none());
+    assert!(rt.find("palette-rows").is_some());
+}
+
+#[test]
+fn an_empty_answer_can_start_a_draft_but_never_sends_it() {
+    let (mut rt, sent) = runtime(crate::scenes::states::palette_empty);
+    assert!(rt.find("palette-new-draft").is_some());
+    rt.click("palette-query");
+    frame(&mut rt);
+    key(&mut rt, Key::Enter);
+    let request = rt.state.opening().unwrap();
+    assert!(matches!(&sent.take()[..], [Command::ThreadCreate { .. }]));
+    rt.update(move |s, _| {
+        let thread = s.store.shell.thread(&"t-idle".into()).unwrap().clone();
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Thread { thread },
+        });
+    });
+    frame(&mut rt);
+    assert_eq!(rt.state.composer.draft.text, "tablet layout");
+    assert!(
+        !sent
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::MessageSend { .. }))
+    );
+}
+
+#[test]
 fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     let (mut rt, _) = runtime(crate::search::scenes::sidebar);
     assert!(rt.find("hit-t-fail").is_some(), "a branch hit from pi shows");

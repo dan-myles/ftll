@@ -271,6 +271,15 @@ Give the list its own search field and filters. Use the detail pane for a wrappi
 number, state and actions. Pull requests show the counts and ratio of added and removed
 lines in the same order as a turn's file changes.
 
+### Search
+
+A nonempty search field has a clear button at the end. Clearing keeps the field
+focused, drops old results and restores the previous settings page or the palette's
+initial rows. Keep Escape available to close the palette. Show “Searching…” while
+the commander is still checking messages and no local matches are available.
+When the commander confirms there are no results, offer New thread with the
+query as an unsent draft. Keep a failed search distinct from an empty one.
+
 ### Machines and Settings
 
 Show “Loading machines…” until the commander sends its list. When only the home

@@ -541,7 +541,13 @@ fn version(s: &State, th: &Theme) -> u64 {
     )
         .hash(&mut h);
     let search = &sidebar.search;
-    (&search.answered, search.cursor, search.pending.is_some()).hash(&mut h);
+    (
+        &search.answered,
+        search.cursor,
+        search.pending.is_some(),
+        search.failed,
+    )
+        .hash(&mut h);
     for hit in &search.hits {
         (&hit.thread, &hit.title, &hit.snippet).hash(&mut h);
     }
