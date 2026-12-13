@@ -439,6 +439,65 @@ fn allowed(scene: &str, f: &motion_gate::Finding, findings: &[motion_gate::Findi
         .map(|(.., why)| *why)
 }
 
+/// Rune reports intersecting ink even when another layer hides it. Require
+/// the moving row's solid panel to paint between the two titles on every frame.
+fn check_sidebar_titles(scene: &str, rec: &motion_gate::Recording) {
+    let mut frames = vec![(Vec::new(), Vec::new()); rec.frames];
+    for track in &rec.tracks {
+        let Some((_, path)) = track.path.split_once("/row-thread-") else {
+            continue;
+        };
+        let Some((id, child)) = path.split_once('/') else {
+            continue;
+        };
+        if !child.contains("/title-") && !child.contains("/crossing-") {
+            continue;
+        }
+        for &(frame, sample) in &track.frames {
+            let (titles, covers) = &mut frames[frame];
+            let paint = track.paint_at(frame).expect("recorded sidebar paint");
+            if child.contains("/title-")
+                && sample.op > 0.0
+                && let Some(rect) = sample.text_rect
+            {
+                titles.push((id, paint.rank, rect));
+            } else if sample.op == 1.0 && paint.colors[motion_gate::check::paint::C_FILL].a == 1.0 {
+                covers.push((id, paint.rank, sample.vis));
+            }
+        }
+    }
+    let mut crossings = 0;
+    for (frame, (titles, covers)) in frames.iter().enumerate() {
+        for (i, &(a, ar, first)) in titles.iter().enumerate() {
+            for &(b, br, second) in &titles[..i] {
+                let left = first[0].max(second[0]);
+                let right = (first[0] + first[2]).min(second[0] + second[2]);
+                let top = first[1].max(second[1]);
+                let bottom = (first[1] + first[3]).min(second[1] + second[3]);
+                if left >= right || top >= bottom {
+                    continue;
+                }
+                crossings += 1;
+                let front = if ar > br { a } else { b };
+                let protected = covers.iter().any(|&(id, rank, r)| {
+                    id == front
+                        && ar.min(br) < rank
+                        && rank < ar.max(br)
+                        && r[0] <= left
+                        && r[0] + r[2] >= right
+                        && r[1] <= top
+                        && r[1] + r[3] >= bottom
+                });
+                assert!(
+                    a != b && protected,
+                    "{scene} frame {frame}: {a} ({ar}) overlaps {b} ({br}) at {top}..{bottom}, covers {covers:?}"
+                );
+            }
+        }
+    }
+    assert!(crossings > 0, "{scene} never exercised a title crossing");
+}
+
 /// Rune's motion gate over each scene's script: nothing snaps, blinks or reverses where it should
 /// spring, and nothing asks for frames after the motion ended.
 #[test]
@@ -453,6 +512,12 @@ fn the_beats_spring_without_snapping() {
         run.play(1.5);
         run.quiet();
         run.play(0.5);
+        if matches!(
+            name,
+            "motion-sidebar" | "motion-approval" | "motion-groups" | "motion-working"
+        ) {
+            check_sidebar_titles(name, &run.rec);
+        }
         let findings = run.finish();
         for f in &findings {
             // Rolling digits can share a cell. A result or summary must never

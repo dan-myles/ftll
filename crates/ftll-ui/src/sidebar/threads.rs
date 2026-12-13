@@ -629,14 +629,16 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
 /// form. Bring it up before the titles meet and soften just the outer edge.
 pub(super) fn backing(th: &Theme, id: &ThreadId) -> El {
     let edge = Some(-META);
-    let mut fade = rune::Transition::opacity();
-    fade.insertion.opacity_window = (0.0, 0.5);
+    // A fast reorder can cross the next title on its very first frame.
+    // Expand the edges of an opaque panel instead of fading through it.
+    let mut lift = rune::Transition::scale(motion::PRESS_SCALE);
+    lift.insertion.opacity = 1.0;
     el().key(format!("crossing-{id}"))
         .pin(Some(0.0), edge, Some(0.0), edge)
         .clip_fade(0.0, META, 0.0, META)
         .child(el().w_full().h_full().radius(radius::CONTROL).fill(th.panel))
         .paint_order(-1)
-        .transition(fade)
+        .transition(rune::Transition::asymmetric(lift, rune::Transition::opacity()))
         .transition_motion(motion::HAND, motion::EXIT)
 }
 
