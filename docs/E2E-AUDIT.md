@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 81 | 0 | 0 | 81 |
-| NICE | 55 | 3 | 0 | 58 |
+| NICE | 56 | 2 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 253 | 3 | 0 | 256 |
+| Total | 254 | 2 | 0 | 256 |
 
 ## How to read the table
 
@@ -422,7 +422,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Captain view: overview, in-progress issues, crew beside the chat, drive](PARITY.md#L311) | CORE | a | `e2e/captain-ui.sh` asserts the crew view opens. Drive and issue navigation have Runtime tests. |
 | [Read-only planner profile for PMs and captains](PARITY.md#L312) | IMP | a | `e2e_hub` and `e2e_captain` inspect shell and edit denies in OpenCode. |
 | [Captains read and message each other](PARITY.md#L313) | NICE | a | `e2e_swarm` has two named swarms find and message each other and checks both answers. |
-| [Filter PRs by captain](PARITY.md#L314) | NICE | b | Captain simulation covers linked PRs and Rune checks the swarm picker. Live PR search uses no swarm. |
+| [Filter PRs by captain](PARITY.md#L314) | NICE | a | In `scripts/e2e/forge.sh`, the desktop lists two PRs from a read-only `gh` stand-in. Selecting the Triage swarm keeps its linked PR #12 and hides the unrelated PR #14. Choosing `All pull requests` restores both. |
 
 ### Swarms
 
