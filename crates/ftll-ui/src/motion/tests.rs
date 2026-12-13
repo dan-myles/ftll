@@ -474,6 +474,8 @@ fn the_beats_spring_without_snapping() {
             // share its line with the words it replaces, even for one frame.
             let labels: &[&str] = match name {
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
+                "motion-ssh" => &["ssh-step-", "ssh-transfer"],
+                "motion-backup" => &["backup-control."],
                 name if name.starts_with("motion-batch") => &["batch-landed-", "batch-foot."],
                 _ => &[],
             };

@@ -179,8 +179,8 @@ fn control(s: &State, th: &Theme) -> El {
         theme::button(th, "backup-now", th.tr("Back up now"), Tone::Secondary)
             .on_press(|s: &mut State| s.back_up_now())
     };
-    // Wrapped: `swap` keys what it is given, and the button keeps its own key.
-    motion::swap("backup-control", form, row().child(child))
+    // Keep the button's own key and clear its label before the status takes its place.
+    motion::words(th, row().key(format!("backup-control.{form}")).child(child))
 }
 
 /// The last backup's title and line: when, then how big and why.

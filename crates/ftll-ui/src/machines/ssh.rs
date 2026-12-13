@@ -13,7 +13,7 @@
 use crate::i18n::Translate;
 use ftll_protocol::machine::{self, Fleet, SshAdd, SshJob, StepState, Transfer};
 use ftll_protocol::{Command, Millis};
-use rune::{El, TextEdit, col, el, row, text_input};
+use rune::{El, TextEdit, col, row, text_input};
 
 use super::Asked;
 use crate::app::State;
@@ -271,10 +271,8 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
         ]))
 }
 
-/// One step: its mark and words, every line's words on one edge; the running one has the live
-/// strip at its end.
-// Motion (A1): a step the commander reports rises into the list; its words cross-fade as it
-// lands ("Copying" to "Copied"), its mark swaps, and the thinking strip fades as it goes.
+/// Keep the same line when a copy finishes. Clearing the figures first leaves
+/// room for the next step to arrive under it in the same fleet update.
 fn step_line(
     s: &State,
     th: &Theme,
@@ -283,98 +281,62 @@ fn step_line(
     words: &str,
     transfer: Option<Transfer>,
 ) -> El {
-    motion::enter(step_body(s, th, at, state, words, transfer))
-}
-
-fn step_words(th: &Theme, at: usize, words: &str, ink: rune::Color) -> El {
-    motion::swap(
-        &format!("ssh-step-{at}-words"),
-        words,
-        text::para(th, words.to_owned(), text::UI)
-            .color(ink)
-            .grow(1.0)
-            .shrink(),
-    )
-}
-
-fn step_body(
-    s: &State,
-    th: &Theme,
-    at: usize,
-    state: StepState,
-    words: &str,
-    transfer: Option<Transfer>,
-) -> El {
+    let (status, ink) = match state {
+        StepState::Running => (Status::Running, th.ink2),
+        StepState::Done => (Status::Done, th.ink2),
+        StepState::Failed => (Status::Failed, th.ink),
+    };
+    let copy = transfer.filter(|t| state == StepState::Running && t.total > 0);
     let line = row()
-        .key(format!("ssh-step-{at}"))
         .w_full()
         .gap(space::X3)
-        .center_y();
-    match state {
-        // A copy: the dithered track at how far it has got, with its figures, so it reads as
-        // progress in a still frame too.
-        StepState::Running if let Some(Transfer { sent, total }) = transfer.filter(|t| t.total > 0) => {
-            let mb = |bytes: u64| bytes.div_ceil(1024 * 1024);
-            col()
-                .key(format!("ssh-step-{at}"))
-                .w_full()
-                .gap(space::X2)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X3)
-                        .center_y()
-                        .child(el().w(size::MARK).child(motion::swap(
-                            "step-mark",
-                            Status::Running.name(),
-                            parts::mark(th, Status::Running),
-                        )))
-                        .child(step_words(th, at, words, th.ink2)),
-                )
-                .child(
-                    row()
-                        .key("ssh-transfer")
-                        .w_full()
-                        .pl(size::MARK + space::X3)
-                        .child(parts::progress_block(
-                            th,
-                            dither::id::HOST,
-                            sent as f32 / total as f32,
-                            !th.reduced_motion,
-                            s.appearance.pacer.tick(),
-                            &localized!(th, "{} of {} MB", "{} de {} MB", mb(sent), mb(total)),
-                            &format!("{} MB left", mb(total.saturating_sub(sent))),
-                        )),
-                )
-        }
-        StepState::Running => line
-            .child(el().w(size::MARK).child(motion::swap(
-                "step-mark",
-                Status::Running.name(),
-                parts::mark(th, Status::Running),
-            )))
-            .child(step_words(th, at, words, th.ink2))
-            .child(motion::appear(parts::thinking(
+        .center_y()
+        // The whole sheet moves as its height changes. Keep the words and
+        // the individual pixels of the new mark anchored to that line.
+        .child(motion::replace(
+            parts::mark(th, status).key(format!("ssh-step-{at}-mark.{}", status.name())),
+        ))
+        .child(motion::replace(
+            text::para(th, words, text::UI)
+                .key(format!("ssh-step-{at}-words.{}", status.name()))
+                .color(ink)
+                .grow(1.0)
+                .shrink(),
+        ))
+        .children((state == StepState::Running && copy.is_none()).then(|| {
+            motion::appear(parts::thinking(
                 th,
                 dither::id::HOST,
                 s.appearance.pacer.tick(),
                 th.ink3,
-            ))),
-        StepState::Done => line
-            .child(el().w(size::MARK).child(motion::swap(
-                "step-mark",
-                Status::Done.name(),
-                parts::mark(th, Status::Done),
-            )))
-            .child(step_words(th, at, words, th.ink2)),
-        StepState::Failed => line
-            .child(el().w(size::MARK).child(motion::swap(
-                "step-mark",
-                Status::Failed.name(),
-                parts::mark(th, Status::Failed),
-            )))
-            .child(step_words(th, at, words, th.ink)),
-    }
+            ))
+        }));
+    let progress = copy.map(|Transfer { sent, total }| {
+        let mb = |bytes: u64| bytes.div_ceil(1024 * 1024);
+        motion::screen(
+            row()
+                .key("ssh-transfer")
+                .w_full()
+                .pl(size::MARK + space::X3)
+                .child(parts::progress_block(
+                    th,
+                    dither::id::HOST,
+                    sent as f32 / total as f32,
+                    !th.reduced_motion,
+                    s.appearance.pacer.tick(),
+                    &localized!(th, "{} of {} MB", "{} de {} MB", mb(sent), mb(total)),
+                    &format!("{} MB left", mb(total.saturating_sub(sent))),
+                )),
+        )
+    });
+    motion::enter(
+        col()
+            .key(format!("ssh-step-{at}"))
+            .w_full()
+            .gap(space::X2)
+            .child(line)
+            .children(progress),
+    )
 }
 
 fn steps(s: &State, th: &Theme, job: Option<&SshJob>) -> El {
