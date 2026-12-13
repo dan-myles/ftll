@@ -329,7 +329,18 @@ fn a_review_and_a_merge_hold_the_page_until_github_answers() {
     );
 
     // The merge card: a method, and the head the page was read at.
+    let close_x = rt.presented("pulls-close-pr").unwrap().0[0];
     press(&mut rt, "pulls-merge");
+    for frame in 1..=30 {
+        let x = rt.presented("pulls-close-pr").unwrap().0[0];
+        assert!(
+            (x - close_x).abs() < 0.5,
+            "Close moved from {close_x} to {x} on frame {frame}"
+        );
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(held(&rt, "pulls-merge"));
+    assert_eq!(rt.presented("pulls-merge").unwrap().1, 0.0);
     press(&mut rt, "pulls-method-Rebase and merge");
     press(&mut rt, "pulls-merge-go");
     let (merge, command) = recorder.last();

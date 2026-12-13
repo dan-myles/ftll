@@ -337,7 +337,8 @@ fn list(s: &State, th: &Theme) -> El {
                 } else {
                     motion::hover(line, th.hover)
                 };
-                line.on_press(move |s: &mut State| s.pulls_select(number))
+                // A merged row must clear before the next title slides into its place.
+                motion::screen(line).on_press(move |s: &mut State| s.pulls_select(number))
             }))
     };
     col()
@@ -613,7 +614,9 @@ fn header(s: &State, th: &Theme) -> El {
                 .iter()
                 .map(|note| text::para(th, note.clone(), text::UI).color(th.ink2)),
         )
-        .child(labels(s, th));
+        .child(labels(s, th))
+        // Keep the last result above the disclosure so it never crosses the controls.
+        .children(said(s, th));
     // Motion (A1): the merge and close cards open in place, pushing the page down.
     if let Some(ask) = p.merge {
         out = out.child(motion::unfold(merge_card(s, th, ask)));
@@ -621,7 +624,7 @@ fn header(s: &State, th: &Theme) -> El {
     if p.confirm_close {
         out = out.child(motion::unfold(close_card(s, th)));
     }
-    out.children(said(s, th))
+    out
 }
 
 /// What the last act did, what's on its way, or why it failed.
@@ -765,8 +768,10 @@ fn actions(s: &State, th: &Theme) -> El {
                     s.pulls.merge = None;
                 },
             ))
-            .children(p.merge.is_none().then(|| {
-                action(
+            .child({
+                // The card owns the merge action while open. Keep the translated
+                // button's width so Close never slides under the pointer.
+                let merge = action(
                     th,
                     "pulls-merge",
                     th.tr("Merge…"),
@@ -775,10 +780,15 @@ fn actions(s: &State, th: &Theme) -> El {
                     } else {
                         Tone::Primary
                     },
-                    held,
+                    held || p.merge.is_some(),
                     |s: &mut State| s.pulls_ask_merge(true),
-                )
-            }));
+                );
+                if p.merge.is_some() {
+                    merge.opacity(0.0).inert().a11y_hidden()
+                } else {
+                    merge
+                }
+            });
     } else if state == PrState::Closed {
         out = out.child(action(
             th,

@@ -476,6 +476,7 @@ fn the_beats_spring_without_snapping() {
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],
+                "motion-pulls" => &["pulls-actions", "pulls-said", "pulls-rows/"],
                 name if name.starts_with("motion-batch") => &["batch-landed-", "batch-foot."],
                 _ => &[],
             };
