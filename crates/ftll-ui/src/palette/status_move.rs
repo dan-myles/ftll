@@ -3,7 +3,7 @@
 use ftll_client::{Topic, Update};
 use ftll_protocol::{Event, StreamItem, ThreadId};
 
-use super::{Glance, Section, State, other_items, source};
+use super::{Glance, Section, State, other_items, source, thread_source};
 use crate::sidebar::list::Keep;
 
 pub(crate) struct StatusMove {
@@ -13,9 +13,6 @@ pub(crate) struct StatusMove {
 
 impl StatusMove {
     pub(crate) fn before(s: &State, update: &Update, keep: Option<&Keep>) -> Option<Self> {
-        if !s.palette.open {
-            return None;
-        }
         let Update::Stream {
             topic: Topic::Shell,
             item: StreamItem::Event(record),
@@ -26,7 +23,7 @@ impl StatusMove {
         let Event::ThreadStatusChanged { thread, .. } = &record.event else {
             return None;
         };
-        if s.palette.built.as_ref()? != &source(s) || s.store.shell.seq.is_some_and(|seq| record.seq <= seq) {
+        if s.palette.indexed? != thread_source(s) || s.store.shell.seq.is_some_and(|seq| record.seq <= seq) {
             return None;
         }
         let at = keep
@@ -42,16 +39,15 @@ impl StatusMove {
         let Some(thread) = s.store.shell.threads.first().filter(|t| t.id == self.id) else {
             return;
         };
-        // Preserve the normal rebuild for changed actions, machines and swarms.
-        let Some(mut expected) = s.palette.built.clone() else {
-            return;
-        };
-        expected.shell = s.store.shell.seq;
-        expected.layout = s.sidebar.list.changes();
-        let others = s.palette.index.len() - s.palette.threads.len();
-        if expected != source(s) || s.palette.items[..others] != other_items(s) {
-            return;
-        }
+        // While closed only the thread prefix matters. Actions are checked again on open.
+        let now = thread_source(s);
+        let keep_results = s.palette.open
+            && s.palette.built.as_ref().is_some_and(|built| {
+                let mut expected = built.clone();
+                expected.threads = now;
+                let others = s.palette.index.len() - s.palette.threads.len();
+                expected == source(s) && s.palette.items[..others] == other_items(s)
+            });
         let p = &mut s.palette;
         // Archived threads and projects leave gaps in the shell positions.
         let n = p.threads.partition_point(|row| row.at < self.at);
@@ -74,7 +70,12 @@ impl StatusMove {
         } else {
             p.threads[..n].iter_mut().for_each(|row| row.at += 1);
         }
-        p.built = Some(expected);
+        p.indexed = Some(now);
+        if keep_results && let Some(built) = &mut p.built {
+            built.threads = now;
+        } else {
+            p.built = None;
+        }
         p.reordered = true;
     }
 }

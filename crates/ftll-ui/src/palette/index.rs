@@ -1,5 +1,5 @@
-//! The palette's search: every item's text lowercased once into one buffer when the palette
-//! opens (or what it lists changes), and a fuzzy match over it per keystroke that allocates
+//! The palette's search: every item's text lowercased once into one buffer,
+//! and a fuzzy match over it per keystroke that allocates
 //! nothing but the result list, which it reuses.
 //!
 //! A query matches an item when its characters appear in order. The score favours matches at
@@ -39,6 +39,18 @@ impl Index {
     pub fn clear(&mut self) {
         self.hay.clear();
         self.entries.clear();
+    }
+
+    /// Remove the non-thread suffix. Promotions only reorder entries within the prefix.
+    pub(super) fn truncate(&mut self, threads: usize) {
+        if let Some(first) = self.entries.get(threads) {
+            self.hay.truncate(first.hay.start as usize);
+            self.entries.truncate(threads);
+        }
+    }
+
+    pub(super) fn set_lift(&mut self, i: usize, lift: u32) {
+        self.entries[i].lift = lift;
     }
 
     pub fn len(&self) -> usize {

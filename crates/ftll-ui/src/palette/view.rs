@@ -7,7 +7,7 @@ use rune::{El, GrowthSpec, Tx, col};
 
 use super::{Pick, Section};
 use crate::app::State;
-use crate::theme::glass::{self, BlurSlot};
+use crate::theme::glass::{self, Admission, BlurSlot};
 use crate::theme::parts::{self, Keys};
 use crate::theme::{Theme, size};
 
@@ -146,8 +146,17 @@ fn results(s: &State, th: &Theme) -> El {
 /// The palette's layer: always mounted, so its glass leaves whole; the panel while open.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let p = &s.palette;
-    let leaving = s.appearance.blur.holder() == Some(PALETTE_GLASS);
-    let th_glass = glass::admitted(th, p.admission);
+    let holder = s.appearance.blur.holder();
+    let leaving = holder == Some(PALETTE_GLASS);
+    // A mount that changes the glass makes Rune commit the whole window again.
+    // Draw the expected material up front, then check it in mount order in case
+    // another surface took the slot in this frame.
+    let admission = match p.admission {
+        Admission::Pending if leaving || holder.is_none() => Admission::Blur,
+        Admission::Pending => Admission::Solid,
+        decided => decided,
+    };
+    let th_glass = glass::admitted(th, admission);
     let panel = p.open.then(|| {
         let th = &th_glass;
         let count = p.shown.len();
@@ -164,8 +173,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 (Keys::Text("↑ ↓"), th.tr("Choose")),
             ]
         };
-        parts::palette_with(th, input, vec![results(s, th)], count, window, hints)
-            .on_mount(|s: &mut State, _: &mut Tx| s.admit_palette())
+        parts::palette_with(th, input, vec![results(s, th)], count, window, hints).on_mount(
+            move |s: &mut State, tx: &mut Tx| {
+                s.admit_palette();
+                if s.palette.admission == admission {
+                    tx.live_only();
+                }
+            },
+        )
     });
     if panel.is_none() && !leaving {
         return rune::el().key("palette-closed");

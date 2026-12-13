@@ -302,7 +302,7 @@ impl State {
 
     /// Takes what the window remembered from the last launch.
     pub fn remember(&mut self, remembered: Remembered) {
-        self.palette.recents.clone_from(&remembered.recents);
+        self.palette.restore_recents(&remembered.recents);
         // Files panel: the panel reopens on its last tab, at its dragged width.
         if let Some(tab) = remembered.panel_tab.as_deref().and_then(crate::panel::tab_named) {
             self.git.tab = tab;

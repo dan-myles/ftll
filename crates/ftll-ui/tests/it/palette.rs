@@ -143,9 +143,7 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
     rt.on_key = Some(app::on_key);
     rt.poll = Some(app::poll);
     rt.frame(0.0);
-    // Opening: the items, the index and the first rows, in the key's own handler; the frame
-    // that follows draws it. (That frame's time is the window's: over 10,000 threads the
-    // sidebar draws every row, whatever overlay opens.)
+    // Time the handler with the shell already indexed. The following frame draws the rows.
     let timed = |rt: &mut Runtime<State>, f: fn(&mut State, &mut rune::Tx)| {
         let took = std::sync::Arc::new(std::sync::Mutex::new(Duration::ZERO));
         let out = took.clone();
@@ -173,8 +171,8 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
     eprintln!("open {open:?}, keystroke {typed:?}");
 }
 
-/// Opening the palette over 50,000 threads after the shell changed, which builds its items and
-/// index again: from the key to the frame that draws it, under one 120 Hz frame. It was 10.5 to
+/// Open over 50,000 threads after a status change, from the key to the frame that draws it.
+/// Keeping the index warm leaves room for the GPU in a 120 Hz frame. It was 10.5 to
 /// 17 ms (main b96795b): a scan of the projects twice per thread, a key made per item to check
 /// the recents, every project name copied per thread, and folding case a character at a time.
 /// The best of three opens, each after a thread's status changed.

@@ -1,7 +1,7 @@
 //! The command palette (⌘K): threads, projects, actions, settings, appearance, machines and
 //! swarms in one list, fuzzy and keyboard-first, with recent picks first. `>` lists actions only.
 //!
-//! - [`index`]: the search, built when the palette opens and per keystroke allocation-free.
+//! - [`index`]: the search, warmed from the shell and reused across opens.
 //! - [`view`]: the overlay, `ftll-design`'s palette glass.
 //!
 //! What it lists comes from the state (the shell's threads and projects, the fleet, the
@@ -128,6 +128,10 @@ const OPENING_COMMANDS: usize = 8;
 /// A waiting thread ranks ahead of otherwise equal matches.
 const WAITING_LIFT: u32 = 40;
 
+fn recent_lift(at: usize) -> u32 {
+    ((RECENTS - at) * 15) as u32
+}
+
 #[derive(Default)]
 pub struct Palette {
     pub open: bool,
@@ -139,6 +143,10 @@ pub struct Palette {
     /// The search index holds threads first, then the non-thread items in their natural order.
     threads: Vec<ThreadRow>,
     index: index::Index,
+    /// The shell the thread prefix belongs to, independent of available actions.
+    indexed: Option<ThreadSource>,
+    /// Index positions for the owned thread results, in materialization order.
+    result_rows: Vec<usize>,
     /// What the items were built from, so they're built again when it changes.
     built: Option<Source>,
     /// The query the results are for, and its folded bytes.
@@ -164,14 +172,19 @@ pub struct Palette {
     messages: Option<u64>,
 }
 
-/// What the item list is built from.
-#[derive(Debug, Clone, PartialEq)]
-struct Source {
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ThreadSource {
     shell: Option<ftll_protocol::Seq>,
     // A replacement snapshot can reorder the threads even at the same sequence number.
     layout: u64,
     threads: usize,
     projects: usize,
+}
+
+/// What the item list is built from.
+#[derive(Debug, Clone, PartialEq)]
+struct Source {
+    threads: ThreadSource,
     swarms: usize,
     machines: usize,
     keys: u64,
@@ -179,12 +192,18 @@ struct Source {
     context: when::Context,
 }
 
-fn source(s: &State) -> Source {
-    Source {
+fn thread_source(s: &State) -> ThreadSource {
+    ThreadSource {
         shell: s.store.shell.seq,
         layout: s.sidebar.list.changes(),
         threads: s.store.shell.threads.len(),
         projects: s.store.shell.projects.len(),
+    }
+}
+
+fn source(s: &State) -> Source {
+    Source {
+        threads: thread_source(s),
         swarms: s.orchestrators.len(),
         machines: s.store.fleet.as_ref().map_or(0, |f| f.machines.len()),
         keys: s.keys.keymap.generation,
@@ -261,12 +280,26 @@ fn other_items(s: &State) -> Vec<Item> {
 }
 
 impl Palette {
+    /// Loading saved picks can change every recent score, even on a warm shell.
+    pub(crate) fn restore_recents(&mut self, recents: &[String]) {
+        self.recents = recents.to_vec();
+        self.recent_rows.clear();
+        self.recent_rows.resize(recents.len(), None);
+        self.indexed = None;
+        self.built = None;
+    }
+
     /// Number of threads in the index, including those outside the current results.
     pub fn indexed_threads(&self) -> usize {
         self.threads.len()
     }
 
-    fn rebuild(&mut self, shell: &ftll_client::Shell, items: Vec<Item>) {
+    fn index_threads(&mut self, shell: &ftll_client::Shell, now: ThreadSource) {
+        if self.indexed == Some(now) {
+            return;
+        }
+        self.indexed = Some(now);
+        self.built = None;
         self.index.clear();
         // Resolve recent picks while scoring them. Threads can number in the tens of thousands,
         // so look their ids up once each, without parsing every saved key for every thread.
@@ -279,12 +312,6 @@ impl Palette {
             .collect();
         self.recent_rows.clear();
         self.recent_rows.resize(self.recents.len(), None);
-        let mut lift = |i: usize, recent: Option<usize>| {
-            recent.map_or(0, |at| {
-                self.recent_rows[at].get_or_insert(i);
-                ((RECENTS - at) * 15) as u32
-            })
-        };
         // Each project found once, not twice per thread by a scan, with its name shared by its threads.
         let mut projects: std::collections::HashMap<&ProjectId, (&ftll_protocol::Project, std::rc::Rc<str>)> =
             std::collections::HashMap::with_capacity(shell.projects.len());
@@ -305,22 +332,34 @@ impl Palette {
             }
             let waits = Glance::of(t).is_some_and(Glance::waits);
             let kind = project.map_or_else(|| no_project.clone(), |(_, name)| name.clone());
-            let recent = recent_threads.get(t.id.as_str()).copied();
-            self.index.push(
-                &t.title,
-                &kind,
-                lift(self.index.len(), recent) + if waits { WAITING_LIFT } else { 0 },
-            );
+            let recent = recent_threads.get(t.id.as_str()).map_or(0, |&at| {
+                self.recent_rows[at].get_or_insert(self.index.len());
+                recent_lift(at)
+            });
+            self.index
+                .push(&t.title, &kind, recent + if waits { WAITING_LIFT } else { 0 });
             self.threads.push(ThreadRow {
                 at,
                 kind,
                 section: if waits { Section::Waiting } else { Section::Threads },
             });
         }
+    }
+
+    fn other_rows(&mut self, items: Vec<Item>) {
+        // Thread entries can move, but the smaller lists always follow them in the text buffer.
+        self.index.truncate(self.threads.len());
+        for row in &mut self.recent_rows {
+            if row.is_some_and(|i| i >= self.threads.len()) {
+                *row = None;
+            }
+        }
         for item in &items {
-            let recent = self.recents.iter().position(|r| item.pick.is(r));
-            self.index
-                .push(&item.label, &item.kind, lift(self.index.len(), recent));
+            let recent = self.recents.iter().position(|r| item.pick.is(r)).map_or(0, |at| {
+                self.recent_rows[at].get_or_insert(self.index.len());
+                recent_lift(at)
+            });
+            self.index.push(&item.label, &item.kind, recent);
         }
         self.items = items;
         self.filtered = None;
@@ -331,8 +370,10 @@ impl Palette {
     /// Only hits need owned titles and ids. Save the picks before a shell update can move
     /// the threads under a press.
     fn materialize(&mut self, shell: &ftll_client::Shell) {
+        self.result_rows.clear();
         for (_, i) in &mut self.shown {
             if let Some(row) = self.threads.get(*i as usize) {
+                self.result_rows.push(*i as usize);
                 let t = &shell.threads[row.at];
                 *i = self.items.len() as u32;
                 self.items.push(Item {
@@ -347,6 +388,45 @@ impl Palette {
             }
         }
         self.own = self.items.len();
+    }
+
+    /// Rank the next open without folding all the thread titles again.
+    fn remember_pick(&mut self, item: usize, key: String) {
+        let others = self.index.len() - self.threads.len();
+        let row = item
+            .checked_sub(others)
+            .and_then(|i| self.result_rows.get(i))
+            .copied();
+        // A status event can move the displayed pick before its press arrives.
+        // Use the stable pick and let the next open resolve its new position.
+        if self.reordered {
+            self.indexed = None;
+        }
+        self.update_recent_lifts(false);
+        for i in (0..self.recents.len()).rev() {
+            if self.recents[i] == key {
+                self.recents.remove(i);
+                self.recent_rows.remove(i);
+            }
+        }
+        self.recents.insert(0, key);
+        self.recent_rows.insert(0, row);
+        self.recents.truncate(RECENTS);
+        self.recent_rows.truncate(RECENTS);
+        self.update_recent_lifts(true);
+    }
+
+    fn update_recent_lifts(&mut self, add: bool) {
+        for (at, &row) in self.recent_rows.iter().enumerate() {
+            if let Some(i) = row
+                && let Some(thread) = self.threads.get(i)
+            {
+                let waiting = thread.section == Section::Waiting;
+                let recent = if add { recent_lift(at) } else { 0 };
+                self.index
+                    .set_lift(i, recent + if waiting { WAITING_LIFT } else { 0 });
+            }
+        }
     }
 
     fn filter(&mut self, shell: &ftll_client::Shell) -> bool {
@@ -456,6 +536,8 @@ impl State {
 
     pub fn close_palette(&mut self) {
         self.palette.open = false;
+        self.palette.folded.clear();
+        self.palette.built = None;
         self.palette.query = TextEdit::default();
     }
 
@@ -473,7 +555,8 @@ impl State {
         let now = source(self);
         if self.palette.built.as_ref() != Some(&now) {
             let items = other_items(self);
-            self.palette.rebuild(&self.store.shell, items);
+            self.palette.index_threads(&self.store.shell, now.threads);
+            self.palette.other_rows(items);
             self.palette.built = Some(now);
         }
         let filtered = self.palette.filter(&self.store.shell);
@@ -544,15 +627,11 @@ impl State {
         let pick = self.palette.items[i as usize].pick.clone();
         // Thread extras (U4): a message hit isn't kept as a recent.
         if !matches!(pick, Pick::Message(_)) {
-            let key = pick.key();
-            self.palette.recents.retain(|r| *r != key);
-            self.palette.recents.insert(0, key);
-            self.palette.recents.truncate(RECENTS);
+            self.palette.remember_pick(i as usize, pick.key());
             self.save_remembered();
         }
         self.close_palette();
-        // The next open ranks with the new recents.
-        self.palette.built = None;
+
         match pick {
             Pick::Thread(id) => self.open_thread(id),
             Pick::Project(id) => self.new_thread(id),
@@ -578,6 +657,10 @@ impl State {
 /// the query.
 pub fn poll(s: &mut State) -> bool {
     if !s.palette.open {
+        // Warm once as the first shell arrives. No wake or view update is needed.
+        if s.palette.indexed.is_none() && s.store.shell.seq.is_some() {
+            s.palette.index_threads(&s.store.shell, thread_source(s));
+        }
         return false;
     }
     s.palette_refresh()

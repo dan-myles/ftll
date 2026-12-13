@@ -453,9 +453,10 @@ fn report() {
     }
 }
 
-/// A fresh open, including the index, over a long conversation after a shell change.
+/// A fresh open over a long conversation after a status change while closed.
 fn open_over_thread() -> Duration {
     let mut rt = opened(50_000, 5_000);
+    assert_eq!(rt.state.palette.indexed_threads(), 50_000);
     let change = Update::Stream {
         topic: Topic::Shell,
         item: StreamItem::Event(ftll_protocol::EventRecord {
@@ -482,11 +483,11 @@ fn open_over_thread() -> Duration {
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
 )]
-fn the_first_palette_frame_over_a_long_thread_takes_under_eight_ms() {
+fn the_first_palette_frame_over_a_long_thread_takes_under_five_ms() {
     let _alone = budget_alone();
     let best = (0..3).map(|_| open_over_thread()).min().unwrap();
     emit("palette.open_over_thread", 50_000, best);
-    assert!(best < Duration::from_millis(8), "best first frame {best:?}");
+    assert!(best < Duration::from_millis(5), "best first frame {best:?}");
 }
 
 /// A status event while typing used to lowercase and search every title again.

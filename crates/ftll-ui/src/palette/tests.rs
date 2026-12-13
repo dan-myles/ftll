@@ -72,7 +72,15 @@ fn command_k(rt: &mut Runtime<State>) {
 fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
     let (mut rt, saved) = runtime();
     rt.update(|s: &mut State, _| s.deselect());
+    rt.frame(1.0 / 60.0);
+    rt.check_live_only(false);
+    let rebuilds = rt.stats.rebuilds;
     command_k(&mut rt);
+    assert_eq!(rt.stats.rebuilds - rebuilds, 1, "the glass needs no second build");
+    assert_eq!(
+        rt.state.appearance.blur.holder(),
+        Some(super::view::PALETTE_GLASS)
+    );
     assert!(rt.state.palette.open);
     assert!(
         rt.find("palette-query").is_some(),
@@ -309,8 +317,17 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
     let mut seed = 23u32;
     let mut seq = 1;
     for batch in 0..120 {
-        s.palette.query = rune::TextEdit::new(queries[batch / 20]);
+        let query = queries[batch / 20];
+        s.palette.query = rune::TextEdit::new(query);
         s.palette_refresh();
+        let closed = batch % 5 == 4;
+        if closed {
+            if let Some(&(_, item)) = s.palette.shown.last() {
+                let key = s.palette.items[item as usize].pick.key();
+                s.palette.remember_pick(item as usize, key);
+            }
+            s.close_palette();
+        }
         // Some updates land together before a frame, including ties outside
         // the top 60, archived rows and transitions into and out of Waiting.
         for _ in 0..1 + batch % 3 {
@@ -336,6 +353,11 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
             });
         }
         assert!(s.palette.reordered, "batch {batch} rebuilt the index");
+        if closed {
+            assert_eq!(s.palette.indexed, Some(super::thread_source(&s)));
+            s.palette.open = true;
+            s.palette.query = rune::TextEdit::new(query);
+        }
         assert!(s.palette_refresh());
         let kept = std::mem::take(&mut s.palette);
         s.palette.open = true;
@@ -350,4 +372,53 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
         assert_eq!(kept.recent_rows, s.palette.recent_rows);
         s.palette = kept;
     }
+}
+
+#[test]
+fn the_palette_keeps_a_contested_blur_solid_until_it_closes() {
+    use crate::theme::glass::Admission;
+    let view = |s: &State, cx: &mut rune::Cx<State>| {
+        let menu = s.sidebar.closed.then(|| {
+            rune::el()
+                .key(crate::appearance::MENU_GLASS)
+                .size(20., 20.)
+                .on_mount(|s: &mut State, _| s.admit_menu())
+        });
+        rune::col()
+            .w_full()
+            .h_full()
+            .children(menu)
+            .child(super::view::view(s, &s.theme(cx), cx.window_size()))
+    };
+    let mut rt = Runtime::new(State::default(), view, (1180., 900.), Env::new(true, 2.));
+    rt.poll = Some(app::poll);
+    let blur = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("palette"))
+            .unwrap()
+            .backdrop_blur
+    };
+    // Both request the same slot in one frame. The menu mounts first.
+    rt.update(|s, tx| {
+        s.sidebar.closed = true;
+        s.open_palette(tx);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.state.palette.admission, Admission::Solid);
+    assert_eq!(blur(&rt), 0.);
+    rt.update(|s, _| s.sidebar.closed = false);
+    rt.settle_all();
+    for _ in 0..4 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.appearance.blur.holder(), None);
+    assert_eq!(blur(&rt), 0.);
+    rt.update(|s, _| s.close_palette());
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    rt.update(|s, tx| s.open_palette(tx));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.palette.admission, Admission::Blur);
+    assert!(blur(&rt) > 0.);
 }
