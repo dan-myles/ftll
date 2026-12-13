@@ -124,13 +124,32 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Takes the commander's data folder `dir`, creating it: one commander per folder. Held while the
-/// returned file is; the OS releases it however the process exits.
-pub fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+/// Exclusive use of a commander's data folder until this guard is dropped.
+#[must_use]
+#[derive(Debug)]
+pub struct CommanderLock(std::fs::File);
+
+impl Drop for CommanderLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can still hold a copy of the descriptor. Closing our
+        // copy alone would leave the next start blocked until the child runs again.
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "could not unlock the commander's data folder");
+        }
+    }
+}
+
+/// Takes the commander's data folder `dir`, creating it. One commander per folder.
+pub fn lock(dir: &std::path::Path) -> std::io::Result<CommanderLock> {
     private_dir(dir)?;
     let lock = std::fs::File::create(dir.join(config::LOCK))?;
-    lock.try_lock()
-        .map_err(|_| std::io::Error::other(format!("another ftll commander is using {}", dir.display())))?;
+    lock.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => {
+            std::io::Error::other(format!("another ftll commander is using {}", dir.display()))
+        }
+        std::fs::TryLockError::Error(error) => error,
+    })?;
+    let lock = CommanderLock(lock);
     // Export, import, backup (P3): a restore a crash cut short is finished before anything opens.
     backup::finish_pending(dir)?;
     Ok(lock)
@@ -238,6 +257,21 @@ pub async fn listen_and_serve(
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_child_between_fork_and_exec_cannot_extend_the_commander_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let owner = super::lock(dir).unwrap();
+        // A fork inherits the same open file description until exec closes the descriptor.
+        let inherited = owner.0.try_clone().unwrap();
+        assert!(super::lock(dir).is_err());
+        drop(owner);
+        let next = super::lock(dir).unwrap();
+        drop(inherited);
+        assert!(super::lock(dir).is_err());
+        drop(next);
+    }
 
     /// P1 and C2b: the commander's folder holds its token, certificate and keys. A new one is made
     /// 0700, and one an earlier version made 0755 is tightened when the commander opens it; an
