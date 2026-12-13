@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 79 | 2 | 0 | 81 |
-| NICE | 48 | 10 | 0 | 58 |
+| NICE | 50 | 8 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 244 | 12 | 0 | 256 |
+| Total | 246 | 10 | 0 | 256 |
 
 ## How to read the table
 
@@ -85,7 +85,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Markdown (GFM tables, task lists, links, details)](PARITY.md#L51) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed table cells, a task and a details disclosure after import. Find revealed the hidden body. |
 | [Syntax-highlighted code blocks with copy](PARITY.md#L52) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the Rust language label and confirmed Copy code in the desktop. Runtime tests check clipboard contents. This run did not compare token colors. |
 | [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | a | Live `scripts/e2e/file-links.sh` clicked a gateway reply linking to report.txt#L901. The Files viewer showed the expected text in chunk 7 with chunk 0 unmounted. The Runtime test checks that a pending edit survives a second link. |
-| [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | b | `thread::tests` draws a Mermaid fence and waits for math to replace the source. |
+| [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | a | `scripts/e2e/reading.sh` opened a gateway reply in the desktop and checked both Mermaid node labels and the rendered formula image with its TeX label. |
 | [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
 | [Reasoning/thinking display](PARITY.md#L56) | CORE | a | Live `scripts/e2e/turn-details.sh` sent a synthetic reasoning field through a local model endpoint, real OpenCode and FTLL. Opening the finished turn exposed a folded Thought. Clicking it revealed the sample text. The gateway turn supplied the usage check, not the sample. |
 | [Tool-call activity log (commands with live output, file reads, searches, web search, MCP/dynamic tools) grouped and expandable](PARITY.md#L57) | CORE | a | `e2e-transcript.sh` requires a tool call and draws the resulting snapshot in Rune. Expansion has Runtime coverage. |
@@ -98,7 +98,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | a | Live `scripts/e2e/turn-details.sh` checked elapsed time, input and output counts and the desktop Copy reply confirmation on a gateway turn. It did not read the system clipboard. |
 | [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |
 | [Read aloud (TTS)](PARITY.md#L67) | NICE | b | speech tests use a stand-in voice and check start, stop and plain text. |
-| [Visual HTML renders / MCP Apps inline](PARITY.md#L68) | NICE | b | `visual::tests` rerenders static HTML. The live chart test does not exercise HTML. |
+| [Visual HTML renders / MCP Apps inline](PARITY.md#L68) | NICE | a | `scripts/e2e/reading.sh` checked the gateway’s completed `ftll_visual` HTML call, waited for the desktop to display its decoded Blitz image and opened Expand. Interactive MCP Apps remain outside the native scope. |
 | [Visuals in chat (HTML and charts, rendered natively)](PARITY.md#L69) | IMP | a | `e2e_visual` posts a chart through the gateway and checks both rendered PNGs. |
 | [Suggested next prompt (beta)](PARITY.md#L70) | NICE | a | `e2e-composer.sh --gateway` requires a nonempty suggestion, inserts it with Tab and counts sends. |
 

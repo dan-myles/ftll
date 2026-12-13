@@ -373,6 +373,8 @@ mod placement;
 #[cfg(unix)]
 mod projects;
 #[cfg(unix)]
+mod reading;
+#[cfg(unix)]
 mod swarm;
 #[cfg(unix)]
 mod swarm_ui;
