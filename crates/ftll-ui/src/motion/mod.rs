@@ -50,12 +50,9 @@ pub fn beat(store: &Store, update: &Update) -> bool {
 }
 
 /// The events a user sees happen: threads arriving, leaving, moving and changing state or name;
-/// turns starting; items arriving in a transcript; a thread's queue and its messages' delivery;
+/// turns starting and finishing; items arriving in a transcript; a thread's queue and its messages' delivery;
 /// what a thread is set to and what its project trusts. Not text deltas, usage, or
-/// settings, which change in place or not at all on screen. Not a run finishing either: its work
-/// folds behind "Worked for", and Rune's growth stack holds the folded rows' room while they fade
-/// as the fold's head grows open, so the answer would dip before it rose. The fold lands at once
-/// until the transcript can collapse and fade in one move (docs/DESIGN.md §20.5).
+/// settings, which change in place or not at all on screen.
 fn event_beat(event: &Event) -> bool {
     use Event as E;
     matches!(
@@ -68,6 +65,7 @@ fn event_beat(event: &Event) -> bool {
             | E::ThreadStatusChanged { .. }
             | E::ThreadUnreadSet { .. }
             | E::RunStarted { .. }
+            | E::RunFinished { .. }
             | E::ItemUpserted { .. }
             | E::ItemsRemoved { .. }
             | E::ItemWithdrawn { .. }

@@ -408,7 +408,7 @@ A view says what kind of change it makes and never picks a duration. Helpers liv
 | Intent | Spring | What moves | Helper | Where |
 | --- | --- | --- | --- | --- |
 | **Enter** | `ENTER` 0.26 s; cards `SETTLE`; floats `FLOAT_IN` | opacity, and a short rise: 6 pt for a row (`ROW_RISE`), 16 for a card (`RISE`), 12 into the dock | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
-| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, the folded work |
+| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered approval |
 | **Move** | `SNAP` in a list or control; `GLIDE` for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, the panel and swarm tabs' lit pill, corner ticks |
 | **Emphasise** | `PRESS` 0.22 s, 0.18 bounce | the one overshoot: a press releasing, a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
 | **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | a dream ending, a batch into its summary |
@@ -456,7 +456,7 @@ motion for them (`Tx::animated`):
 
 - thread created, imported or launched, deleted, placed (settled, snoozed, pinned), reordered,
   changing status or unread, named (the agent's title, a rename from another device); a project
-  added, renamed or pinned, or trusted; a run starting; an item arriving or changing in a
+  added, renamed or pinned, or trusted; a run starting or finishing; an item arriving or changing in a
   transcript; a thread's queue changing or failing, and its messages' delivery while their
   machine is away; a PR linked, unlinked or changing state, an issue linked, Resumes at set, a
   worktree parked; what a thread is set to (its agent, model and mode) and its permissions;
@@ -476,8 +476,8 @@ motion for them (`Tx::animated`):
   (`waits_on`). First values usually land at once. In Accounts, Pull requests, Issues and
   Artifacts, the answer replaces a visible loading message and fades in.
 
-Not beats: streamed text (it has its own word reveal), usage, settings, snapshots
-and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
+Streamed text has its own word reveal. Usage, settings and snapshots land at once.
+Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
 `motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`, `motion-working`, `motion-groups`), through the
 same path; a
 `Step::Answer` replies to the request the app is waiting on, as its machine would.
@@ -538,6 +538,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Sidebar rows | At the top of Threads and Inbox, new rows open as old rows close on the same spring. Farther down, the visible row stays anchored. A new title clears the old one and rises 4 pt. On a detailed row, only the changed status fades in. The clock and project stay put. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
 | Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
+| Completed turn | When a run finishes, the work clears as its rows close. The final answer slides into place under “Worked for…” on one spring. | `motion-thread`, `fold_glide` on `SNAP` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
 | Approvals | The card rises into place while the sweep rests. The card clears before the outcome and header status rise together. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
@@ -587,11 +588,6 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 Left as they are, each with its reason (follow-ups):
 
-- **The fold** ("Worked for…") lands at once when a run finishes, as on main: Rune's growth stack
-  holds the folded rows' room while they fade as the fold's head grows open, so the answer dips
-  40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
-  transcript). In a Rune probe, a 20 pt heading replacing three 40 pt rows moved the answer
-  13.5 pt the wrong way before it settled.
 - **A sheet leaving** uses `FLOAT_OUT`. The scrim leaves a little sooner on `EXIT`.
   Keep the sheet's tint and blur steady through the wipe. A confirmation over an open
   sheet uses a solid fill so the two never compete for the blur.

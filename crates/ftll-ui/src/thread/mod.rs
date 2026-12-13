@@ -631,6 +631,8 @@ fn transcript(s: &State, th: &Theme) -> El {
                         space::X4
                     })
                 .growth(GrowthSpec::default())
+                // Clear the work before the answer crosses its old lines.
+                .child_exit_motion(rune::Anim::INSTANT)
                 .virtual_rows(
                     timeline.rows.len(),
                     ESTIMATED_ROW,
@@ -642,6 +644,7 @@ fn transcript(s: &State, th: &Theme) -> El {
                         // the previous reply paints it twice while the old copy fades.
                         col()
                             .w_full()
+                            .fold_glide(theme::motion::SNAP)
                             .child(row)
                             .children((running && last).then(|| live(s, &theme)))
                     },

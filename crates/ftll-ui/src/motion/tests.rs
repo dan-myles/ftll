@@ -54,6 +54,18 @@ fn beats_are_the_changes_a_user_sees_happen() {
         &store,
         &shell(Event::ThreadDeleted { thread: "t".into() })
     ));
+    assert!(super::beat(
+        &store,
+        &super::event(
+            Topic::Thread("t".into()),
+            1,
+            Event::RunFinished {
+                thread: "t".into(),
+                run: "r".into(),
+                outcome: ftll_protocol::RunOutcome::Completed,
+            },
+        )
+    ));
     // A thread's checkout changing, once the app has shown its status, and not before.
     let git = Update::Stream {
         topic: Topic::Thread("t".into()),
@@ -389,21 +401,12 @@ const SNAPS: &[&str] = &[
 ];
 
 /// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
-const ALLOWED: &[(&str, &str, &str, &str)] = &[
-    (
-        "motion-thread",
-        "",
-        "line-i5",
-        "a tool line's verb steps from Running to Ran, as every status word does (DESIGN §7)",
-    ),
-    (
-        "motion-thread",
-        "reversal",
-        "",
-        "the run's fold: not a beat, so the app lands it at once; the headless runtime animates \
-         every commit (DESIGN §20.5)",
-    ),
-];
+const ALLOWED: &[(&str, &str, &str, &str)] = &[(
+    "motion-thread",
+    "",
+    "line-i5",
+    "a tool line's verb steps from Running to Ran, as every status word does (DESIGN §7)",
+)];
 
 fn allowed(scene: &str, f: &motion_gate::Finding) -> Option<&'static str> {
     ALLOWED

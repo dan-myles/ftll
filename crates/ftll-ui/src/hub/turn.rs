@@ -90,7 +90,12 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
     } else {
         line
     };
-    let mut block = col().key(format!("item-{}", item.id)).w_full().child(line);
+    // The filter switches between a disclosure and a plain wake while the
+    // transcript folds. Clear the old label before the new one fades in.
+    let mut block = col()
+        .key(format!("item-{}", item.id))
+        .w_full()
+        .child(motion::screen(line));
     if many && open && (wake.events.len() > 1 || folded.is_none()) {
         for event in &wake.events {
             block = block.child(
