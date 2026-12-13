@@ -1955,6 +1955,13 @@ fn a_later_prompt_is_not_a_steer_across_server_death() {
     }
 }
 
+/// Stop withdrew the first steer after a model failure. The next two
+/// reached OpenCode during a stream gap and carried the same run on.
+#[test]
+fn a_withdrawn_steer_does_not_end_the_run_of_its_siblings() {
+    clean(crate::simulation::random_moves(40429));
+}
+
 /// Stop arrives before a restart replay goes out. The first attempt was
 /// already taken, so the run must show what happened to that attempt.
 #[test]

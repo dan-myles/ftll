@@ -2086,6 +2086,32 @@ impl Session {
         // Any other run has ended: nothing to stop.
     }
 
+    /// A Stop can withdraw the first steer handed on by an ended period
+    /// while the next period takes another. Keep the run until we know
+    /// whether any of its remaining steers carried it on.
+    fn prompt_withdrawn(&mut self) {
+        let Some(mut prompt) = self.prompt.take() else {
+            return;
+        };
+        if prompt.told() && prompt.discard == Discard::None {
+            self.not_taken(prompt.id.clone(), true, WITHDRAWN);
+        }
+        if let Some(done) = prompt.done.take() {
+            let _ = done.send(Err(BackendError::Cancelled));
+        }
+        if prompt.work.steers() && !self.steers.is_empty() {
+            let next = self.steers.remove(0);
+            prompt.id = next.id;
+            prompt.work = next.work;
+            prompt.settled_by = next.answered.map(|n| n + 1);
+            self.prompt = Some(prompt);
+            return;
+        }
+        let outcome = prompt.withdrawn_end();
+        self.emit_for(&prompt.run, BackendEventKind::RunFinished { outcome });
+        self.decide_backend();
+    }
+
     /// Asks OpenCode to withdraw our prompt if it hasn't taken it yet.
     fn withdraw(&mut self) {
         let Some(prompt) = self.prompt.as_mut() else {
@@ -2378,18 +2404,8 @@ impl Session {
                     .prompt
                     .as_ref()
                     .is_some_and(|prompt| cancelled == Some(prompt.id.as_str()));
-                if ours && let Some(mut prompt) = self.prompt.take() {
-                    if prompt.told() && prompt.discard == Discard::None {
-                        self.not_taken(prompt.id.clone(), true, WITHDRAWN);
-                    }
-                    if let Some(done) = prompt.done.take() {
-                        let _ = done.send(Err(BackendError::Cancelled));
-                    }
-                    // Withdrawn before OpenCode took it: the run ends here.
-                    let outcome = prompt.withdrawn_end();
-                    self.emit_for(&prompt.run, BackendEventKind::RunFinished { outcome });
-                    // A period held undecided for it is OpenCode's own.
-                    self.decide_backend();
+                if ours {
+                    self.prompt_withdrawn();
                 }
             }
             "session.inbox.delivered" => {
@@ -3281,6 +3297,20 @@ impl Session {
             let error = if withdrawn && !stranded { WITHDRAWN } else { LOST };
             self.not_taken(id, withdrawn, error);
         }
+        // Hand the run on before attributing even an already ended period.
+        // The read above removed withdrawn siblings from the remaining steers.
+        if admitted
+            && !self.steers.is_empty()
+            && self.prompt.as_ref().is_some_and(|prompt| {
+                prompt.stop
+                    && prompt.work.steers()
+                    && prompt.settled_by.is_some_and(|n| n <= fetch)
+                    && !snapshot.inbox.contains(&prompt.id)
+                    && !snapshot.messages.iter().any(|m| m["id"] == prompt.id)
+            })
+        {
+            self.prompt_withdrawn();
+        }
         let cursor = self.mark.cursor.clone();
         // An empty cursor stands for the session's start: everything stored is new.
         let start = cursor.as_deref() == Some("");
@@ -3454,6 +3484,12 @@ impl Session {
             .prompt
             .as_ref()
             .is_some_and(|prompt| snapshot.inbox.contains(&prompt.id));
+        // A steer promoted during this read has its own admission boundary.
+        let admitted = admitted
+            && self
+                .prompt
+                .as_ref()
+                .is_none_or(|prompt| !prompt.work.steers() || prompt.settled_by.is_some_and(|n| n <= fetch));
         // A cancellation can fall in a stream gap. For Discard, absence alone
         // before we tried to withdraw it can also mean admission failed.
         let withdrawn = self.prompt.as_ref().is_some_and(|prompt| {
@@ -3467,17 +3503,8 @@ impl Session {
         if unclear {
             self.owe();
         }
-        if withdrawn && let Some(mut prompt) = self.prompt.take() {
-            if prompt.told() && prompt.discard == Discard::None {
-                self.not_taken(prompt.id.clone(), true, WITHDRAWN);
-            }
-            if let Some(done) = prompt.done.take() {
-                let _ = done.send(Err(BackendError::Cancelled));
-            }
-            let outcome = prompt.withdrawn_end();
-            self.emit_for(&prompt.run, BackendEventKind::RunFinished { outcome });
-            // A period held undecided for it is OpenCode's own.
-            self.decide_backend();
+        if withdrawn {
+            self.prompt_withdrawn();
         }
         // Busy, with nothing after the last idle marker and no period known: the period that
         // marker closed is settling (OpenCode counts a session active until its cleanup is done,

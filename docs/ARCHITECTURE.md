@@ -265,7 +265,9 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   sent for, never one being stopped or one whose server died; anything else is `Busy`, and the
   message goes back to the queue. A steer OpenCode hasn't taken when its period ends starts a
   period of its own, which goes on as the same run. A Stop withdraws steers not yet taken before
-  it interrupts, waiting for the answer to any still on its way. A command or a compaction carries no id OpenCode
+  it interrupts, waiting for the answer to any still on its way. If Stop withdraws the first
+  steer but OpenCode takes a later one, that steer carries on the same run, even across a
+  stream gap. A command or a compaction carries no id OpenCode
   echoes, so the first period to open after it is admitted is its run. A replayed prompt OpenCode
   admits again is read back to its id: taken before in a period that has ended, that period's
   work goes to the replay's run. On `Busy` the daemon's run stays going, marked unsent, standing
