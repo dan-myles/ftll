@@ -2605,6 +2605,10 @@ impl Session {
     /// holds back no prompt waiting to go: nothing steers one into it. One of ours it took claims
     /// it (a replay waiting, say: OpenCode took the earlier send).
     fn open_recovered(&mut self, messages: &[Value]) {
+        self.open_recovered_as(messages, None);
+    }
+
+    fn open_recovered_as(&mut self, messages: &[Value], lost: Option<&[BackendEventKind]>) {
         if self.period.is_some() {
             return;
         }
@@ -2615,7 +2619,19 @@ impl Session {
                 .iter()
                 .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
         });
-        if !took {
+        if let Some(items) = lost {
+            let run = self
+                .prompt
+                .as_ref()
+                .filter(|_| took)
+                .map(|p| p.run.clone())
+                .unwrap_or_else(new_run);
+            self.lost_period(&run, messages, items);
+            if !took {
+                self.open_named(true, run);
+                return;
+            }
+        } else if !took {
             self.open(true);
             return;
         }
@@ -2647,6 +2663,10 @@ impl Session {
 
     /// Opens a period: one going, or (`recovered`) one a read found over already.
     fn open(&mut self, recovered: bool) {
+        self.open_named(recovered, new_run());
+    }
+
+    fn open_named(&mut self, recovered: bool, run: RunId) {
         if self.period.is_some() {
             return;
         }
@@ -2663,7 +2683,6 @@ impl Session {
         }
         let pending = self.prompt.is_some();
         self.number_period();
-        let run = new_run();
         let owner = if pending {
             Owner::Undecided(Vec::new())
         } else {
@@ -3681,17 +3700,35 @@ impl Session {
         }
     }
 
+    /// Identify an unfinished period before publishing any recovered items or
+    /// opening a historical run. The satellite knows which items it committed.
+    fn lost_period(&mut self, run: &RunId, messages: &[Value], items: &[BackendEventKind]) {
+        let messages = messages
+            .iter()
+            .filter(|m| m["type"] == "user")
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        let keys = items
+            .iter()
+            .filter_map(|item| match item {
+                BackendEventKind::Item { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        self.emit_for(run, BackendEventKind::PeriodLost { messages, keys });
+    }
+
     /// Ends the period `messages` (newest first) stored, which stopped without an idle marker (its
     /// server died), as failed: what it did shows, its calls send nothing more and their children
     /// are read for how they ended. Returns its last message, where it is accounted to.
     fn end_dead(&mut self, messages: &[Value]) -> Option<String> {
+        let recovered = recover(messages, &[], false);
         if self.period.is_none() {
-            self.open_recovered(messages);
+            self.open_recovered_as(messages, Some(&recovered.items));
         }
         self.claim_stored(messages);
         // Composer: steers it took are its.
         self.taken_steers(messages);
-        let recovered = recover(messages, &[], false);
         let claims = subagents(&recovered.items);
         self.take_items(recovered.items);
         // Its calls send nothing more; their children are read for how they ended.
@@ -3913,6 +3950,9 @@ impl Session {
                         }
                     }
                     if died || into_dead || late_idle {
+                        if start {
+                            self.lost_period(&run, &period[first..from], &recovered.items);
+                        }
                         recovered.outcome = Some(RunOutcome::Failed {
                             message: "OpenCode stopped before this run finished.".into(),
                         });
@@ -3984,6 +4024,9 @@ impl Session {
                 .any(|m| kind(m).as_deref() == Some("assistant") && m.pointer("/time/completed").is_none());
         let recovered = recover(older, &[], false);
         let claims = subagents(&recovered.items);
+        if unfinished && self.period.is_none() {
+            self.open_recovered_as(older, Some(&recovered.items));
+        }
         self.take_period(older, recovered.items);
         if unfinished {
             // Its calls send nothing more; their children are read for how they ended.

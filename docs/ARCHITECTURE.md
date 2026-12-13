@@ -303,11 +303,14 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 - **Recovery after a restart**: a thread with outbox rows is recovered the first time its gate
   is taken, by the startup task or by the user's next command for it, so nothing new reaches the
   thread before what was admitted earlier. Recovery drops rows whose message was rewound or whose
-  session was replaced, reserves a run (the thread shows working and Stop works), and sends the
-  rest in order as replays, the message moving to the run it is sent in. OpenCode dedupes by id
-  (409 `PromptConflictError` counts as sent), and the backend reads back to the id: a period that
-  took it before the restart goes to the replay's run, ending as it did (failed, if it died with
-  its server), so a reply it finished while ftlld was down still arrives. Recovery goes through
+  session was replaced and sends the rest in order. OpenCode deduplicates by message id
+  (409 `PromptConflictError` counts as sent). If the interrupted run already showed backend
+  work, FTLL reserves a replay run privately until OpenCode reports what happened. When the
+  server died mid-period, the original run keeps its prompt and output, stays Interrupted
+  and offers Resume. FTLL releases the reservation without publishing another run or error.
+  A user message alone is only evidence of admission. With no work previously shown, a dead
+  period still fails. A completion or explicit failure OpenCode recorded while ftlld was down
+  goes to the replay run as Completed or Failed, along with the prompt and output. Recovery visits
   threads in the order their rows were written, so a restart replays the same way every time.
   Sessions known from before are read back once, for what changed while no daemon listened.
   That read picks up from the session's checkpoint (`BackendEventKind::Checkpoint`): how far the
@@ -316,7 +319,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   A period's checkpoint goes out before its run's end, so a crash between the two ends the run as
   restarted rather than telling the period twice; one told twice all the same leaves what was shown
   where it is. On a server FTLL started, the read cuts what it finds at that start: a period the
-  restart killed fails there, and what is stored after is later periods'. A period told from
+  restart killed ends there. Work stored after that belongs to later periods. A period told from
   history is `RunRecovered`, not work keeping OpenCode busy now: a run standing in for that work
   stays, and a prompt waiting to go isn't turned away. One that took a prompt of ours waiting to
   go again (a replay) is that prompt's run; one that took it after another prompt (steered in) is

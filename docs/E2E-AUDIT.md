@@ -74,7 +74,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | a | Live `scripts/e2e/turn-details.sh` opened Details with Cmd+I after a gateway turn and checked its model, Git branch, context and token counts. No linked PR or tasks in this run. |
 | [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | b | windows tests cover independent window state and subscriptions. |
 | [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | a | Live `scripts/e2e/navigation.sh` used Cmd+1 and both Cmd+Shift+bracket shortcuts after a drag and checked the open thread each time. |
-| [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | a | Live `scripts/e2e/navigation.sh` restarted `ftll up` during a write approval. The original run was interrupted and OpenCode reported a failed recovery run. Resume sent `continue` once, recalled the original word and left the file unwritten. |
+| [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | a | Live `scripts/e2e/navigation.sh` restarted `ftll up` during a write approval. Only the original Interrupted run appeared, with no error item. Resume sent `continue` once, recalled the original word and left the file unwritten. |
 | [Session restart / `/clear` (fresh provider session in the same thread)](PARITY.md#L49) | IMP | a | `e2e_two_satellites::extras` clears a session and checks the old code word is gone. |
 
 ### Chat transcript rendering

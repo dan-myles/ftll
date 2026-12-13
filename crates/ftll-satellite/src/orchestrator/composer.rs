@@ -27,9 +27,8 @@
 //! - **Recovery before anything else.** After a restart, a thread with outbox rows is recovered
 //!   the first time its gate is taken, by [`Orchestrator::resume_outbox`] or by the user's next
 //!   command for it, whichever comes first. Recovery re-reads each row, drops what was rewound or
-//!   belongs to a replaced session, reserves a run so the thread shows working and Stop works,
-//!   and sends the rest in order as replays: the backend checks what became of each, so a reply it
-//!   finished while ftlld was down still arrives.
+//!   belongs to a replaced session and sends the rest in order. For work already shown, the
+//!   replay reserves its place privately until the backend reports what became of it.
 //!
 //! Like `message.send`, a command that starts work replies once the work is durably recorded; a
 //! backend failure after that ends the run as failed with an error item.
@@ -247,22 +246,81 @@ fn move_to_run(inner: &mut Inner, live: &Live, item: &TurnItemId, run: &RunId) -
     Ok(())
 }
 
-/// Reserves a run for a delivery recovered after a restart, so the thread shows it working and
-/// Stop works.
-pub(super) fn open_run(inner: &mut Inner, live: &Live, thread: ThreadId) -> Result<RunId, RpcError> {
-    if let Some(run) = inner.active.get(&thread) {
-        return Ok(run.clone());
+/// Replaying a prompt that already has output must leave that output and its
+/// prompt together until the backend tells us whether another run is needed.
+/// Retry's receipt and the change to its outbox row must survive another crash.
+fn start_delivery(
+    inner: &mut Inner,
+    live: &Live,
+    row: &Outbound,
+    replay: bool,
+    retry: Option<RequestId>,
+) -> Result<RunId, RpcError> {
+    let run = threads::new_run(row.thread.clone(), now());
+    let id = run.id.clone();
+    let defer = replay
+        && inner
+            .store
+            .shown_run(&row.thread, &row.message)
+            .map_err(internal)?
+            .is_some();
+    let mut batch = Batch::default();
+    if !defer {
+        batch.events = delivery_events(inner, run, &row.item)?;
     }
-    let run = threads::new_run(thread.clone(), now());
+    if let Some(request) = retry {
+        batch.events.push(Event::DeliveryRetrying {
+            thread: row.thread.clone(),
+            item: row.item.clone(),
+        });
+        batch.receipt = Some((request, Reply::Accepted));
+    }
+    if !batch.events.is_empty() {
+        inner.commit(live, batch)?;
+    }
+    if defer {
+        inner.reserved.insert(id.clone(), row.item.clone());
+    }
+    inner.active.insert(row.thread.clone(), id.clone());
+    Ok(id)
+}
+
+fn delivery_events(
+    inner: &Inner,
+    run: ftll_protocol::Run,
+    item: &TurnItemId,
+) -> Result<Vec<Event>, RpcError> {
+    let id = run.id.clone();
+    let mut events = vec![Event::RunStarted { run }];
+    if let Some(mut item) = inner.store.item(item).map_err(internal)? {
+        item.run = Some(id);
+        events.push(Event::ItemUpserted { item });
+    }
+    Ok(events)
+}
+
+/// Publish the reserved run and move its prompt in the same transaction.
+pub(super) fn publish_replay(
+    inner: &mut Inner,
+    live: &Live,
+    thread: &ThreadId,
+    id: &RunId,
+) -> Result<(), RpcError> {
+    let Some(item) = inner.reserved.get(id) else {
+        return Ok(());
+    };
+    let mut run = threads::new_run(thread.clone(), now());
+    run.id = id.clone();
+    let events = delivery_events(inner, run, item)?;
     inner.commit(
         live,
         Batch {
-            events: vec![Event::RunStarted { run: run.clone() }],
+            events,
             ..Batch::default()
         },
     )?;
-    inner.active.insert(thread, run.id.clone());
-    Ok(run.id)
+    inner.reserved.remove(id);
+    Ok(())
 }
 
 /// Whether `thread` has messages waiting to go once its run ends with `outcome`.
@@ -933,6 +991,15 @@ impl<B: Backend> Orchestrator<B> {
                         (None, Some(id.clone()))
                     }
                 };
+                // A replay turned away by a busy backend can return through
+                // the queue. Keep the same ownership rule on that path.
+                let defer = replay
+                    && active.is_none()
+                    && inner
+                        .store
+                        .shown_run(&thread, &message_id)
+                        .map_err(internal)?
+                        .is_some();
                 let (run, mut events) = match &active {
                     Some(run) => {
                         if !steer {
@@ -946,7 +1013,14 @@ impl<B: Backend> Orchestrator<B> {
                     None => {
                         let run = threads::new_run(thread.clone(), now());
                         let id = run.id.clone();
-                        (id, vec![Event::RunStarted { run }])
+                        (
+                            id,
+                            if defer {
+                                Vec::new()
+                            } else {
+                                vec![Event::RunStarted { run }]
+                            },
+                        )
                     }
                 };
                 // One back from the queue keeps its item and place, and joins the run it goes in
@@ -955,7 +1029,9 @@ impl<B: Backend> Orchestrator<B> {
                     Some(Linked {
                         mut item, outbound, ..
                     }) => {
-                        item.run = Some(run.clone());
+                        if !defer {
+                            item.run = Some(run.clone());
+                        }
                         let folders = match &mut item.body {
                             TurnItemBody::UserMessage { text, attachments } => {
                                 text.clone_from(&said);
@@ -1052,6 +1128,9 @@ impl<B: Backend> Orchestrator<B> {
                     ..Batch::default()
                 };
                 inner.commit(live, batch)?;
+                if defer {
+                    inner.reserved.insert(run.clone(), outbound.item.clone());
+                }
                 if active.is_none() {
                     inner.active.insert(thread, run.clone());
                 }
@@ -1177,7 +1256,7 @@ impl<B: Backend> Orchestrator<B> {
                     let outcome = RunOutcome::Interrupted {
                         reason: super::STOOD_IN.into(),
                     };
-                    let finish = super::finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?;
+                    let finish = super::finish_run(inner, &thread, &run, outcome).map_err(internal)?;
                     inner.commit(
                         live,
                         Batch {
@@ -1225,7 +1304,7 @@ impl<B: Backend> Orchestrator<B> {
                 let outcome = RunOutcome::Interrupted {
                     reason: super::STOOD_IN.into(),
                 };
-                let finish = super::finish_run(&inner.store, &owner, &run, outcome).map_err(internal)?;
+                let finish = super::finish_run(inner, &owner, &run, outcome).map_err(internal)?;
                 inner.commit(
                     live,
                     Batch {
@@ -1347,13 +1426,11 @@ impl<B: Backend> Orchestrator<B> {
                         inner.store.delivered(&check.item).map_err(internal)?;
                         return Ok(None);
                     }
-                    let started = !inner.active.contains_key(&check.thread);
-                    let run = open_run(inner, live, check.thread.clone())?;
-                    // A run opened for it is its run; one it joins is, once it goes in.
-                    if started {
-                        move_to_run(inner, live, &check.item, &run)?;
+                    if let Some(run) = inner.active.get(&check.thread) {
+                        return Ok(Some((false, run.clone())));
                     }
-                    Ok::<_, RpcError>(Some((started, run)))
+                    let run = start_delivery(inner, live, &check, true, None)?;
+                    Ok::<_, RpcError>(Some((true, run)))
                 })
                 .await;
             match ready {
@@ -1428,25 +1505,8 @@ impl<B: Backend> Orchestrator<B> {
                         "Retrying waits until the agent finishes; stop it or wait",
                     ));
                 }
-                let run = threads::new_run(thread.clone(), now());
-                let mut events = vec![Event::RunStarted { run: run.clone() }];
-                // It goes in the new run, which its answer belongs to.
-                if let Some(mut message) = inner.store.item(&item).map_err(internal)? {
-                    message.run = Some(run.id.clone());
-                    events.push(Event::ItemUpserted { item: message });
-                }
-                events.push(Event::DeliveryRetrying {
-                    thread: thread.clone(),
-                    item,
-                });
-                let batch = Batch {
-                    events,
-                    receipt: Some((request, Reply::Accepted)),
-                    ..Batch::default()
-                };
-                inner.commit(live, batch)?;
-                inner.active.insert(thread, run.id.clone());
-                Ok((row, replay, run.id))
+                let run = start_delivery(inner, live, &row, replay, Some(request))?;
+                Ok((row, replay, run))
             })
             .await?;
         let (item, thread) = (row.item.clone(), row.thread.clone());

@@ -69,6 +69,11 @@ pub(crate) struct Inner {
     // S4
     /// Runs going that the backend started on its own ([`BackendEventKind::RunStarted`]).
     own: std::collections::HashSet<RunId>,
+    /// Outbox reads of already shown work. Publish only if the read finds
+    /// new work or a real terminal outcome.
+    reserved: HashMap<RunId, TurnItemId>,
+    /// A dead period already shown in an interrupted run, until its end.
+    interrupted: HashMap<RunId, RunId>,
 }
 
 impl Inner {
@@ -82,6 +87,7 @@ impl Inner {
     /// active again. Composer: the messages sent in it reached the backend; their outbox rows go.
     fn ended(&mut self, thread: &ThreadId, run: &RunId) -> Result<(), RpcError> {
         self.store.clear_sent(run).map_err(internal)?;
+        self.reserved.remove(run);
         self.overtaken.remove(run);
         self.own.remove(run);
         if self.unsent.get(thread) == Some(run) {
@@ -244,12 +250,18 @@ pub(crate) fn not_found(what: impl std::fmt::Display) -> RpcError {
 
 /// Events that end `run`: every item it left running is closed, then the run finishes.
 fn finish_run(
-    store: &Store,
+    inner: &Inner,
     thread: &ThreadId,
     run: &RunId,
     outcome: RunOutcome,
 ) -> Result<Vec<Event>, StoreError> {
-    let mut events: Vec<Event> = store
+    // A private reservation that stood in for a busy backend was never
+    // published. It has no visible run to close.
+    if inner.reserved.contains_key(run) {
+        return Ok(Vec::new());
+    }
+    let mut events: Vec<Event> = inner
+        .store
         .running_items(run)?
         .into_iter()
         // Transcript: a subagent's card and work belong to its child session's own period, which
@@ -357,6 +369,8 @@ impl<B: Backend> Orchestrator<B> {
                 unsent: HashMap::new(),
                 overtaken: std::collections::HashSet::new(),
                 own: std::collections::HashSet::new(),
+                reserved: HashMap::new(),
+                interrupted: HashMap::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
                 idle: idle::Timers::default(),
@@ -408,6 +422,8 @@ impl<B: Backend> Orchestrator<B> {
         inner.active.clear();
         inner.waiting.clear();
         inner.unsent.clear();
+        inner.reserved.clear();
+        inner.interrupted.clear();
     }
 
     pub fn log(&self) -> &LogId {
@@ -890,6 +906,7 @@ impl<B: Backend> Orchestrator<B> {
                 if !inner.going(&thread, &run) {
                     return Ok(false);
                 }
+                composer::publish_replay(inner, live, &thread, &run)?;
                 let mut events = Vec::new();
                 if let Some(message) = error {
                     let error = TurnItem {
@@ -905,7 +922,7 @@ impl<B: Backend> Orchestrator<B> {
                     };
                     events.push(Event::ItemUpserted { item: error });
                 }
-                events.extend(finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?);
+                events.extend(finish_run(inner, &thread, &run, outcome).map_err(internal)?);
                 inner.commit(
                     live,
                     Batch {
@@ -1088,10 +1105,69 @@ fn apply_backend(
             tracing::debug!(session = %event.session, "event for a session no thread owns");
             continue;
         };
-        let named = event.run.clone();
+        let mut named = event.run.clone();
+        if let BackendEventKind::PeriodLost { messages, keys } = &event.kind {
+            if let Some(run) = &named
+                && (!inner.going(&thread, run) || inner.reserved.contains_key(run))
+            {
+                let mut owner = None;
+                for key in keys {
+                    owner = inner.store.interrupted_owner(&thread, key).map_err(internal)?;
+                    if owner.is_some() {
+                        break;
+                    }
+                }
+                if owner.is_none() {
+                    for id in messages {
+                        owner = inner.store.shown_run(&thread, id).map_err(internal)?;
+                        if owner.is_some() {
+                            break;
+                        }
+                    }
+                }
+                if let Some(owner) = owner {
+                    inner.interrupted.insert(run.clone(), owner);
+                }
+            }
+            continue;
+        }
+        if let Some(run) = &named {
+            if let Some(owner) = inner.interrupted.get(run).cloned() {
+                match &event.kind {
+                    BackendEventKind::RunFinished { .. } => {
+                        commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
+                        if let Some(item) = inner.reserved.remove(run) {
+                            inner.store.delivered(&item).map_err(internal)?;
+                            inner.ended(&thread, run)?;
+                        }
+                        inner.interrupted.remove(run);
+                        continue;
+                    }
+                    BackendEventKind::RunStarted
+                    | BackendEventKind::RunRecovered
+                    | BackendEventKind::RequestRecovered { .. }
+                    | BackendEventKind::Item {
+                        body: TurnItemBody::Error { .. },
+                        ..
+                    } => continue,
+                    _ => named = Some(owner),
+                }
+            } else if inner.reserved.contains_key(run)
+                && matches!(
+                    event.kind,
+                    BackendEventKind::Item { .. }
+                        | BackendEventKind::TextDelta { .. }
+                        | BackendEventKind::RunFinished { .. }
+                )
+            {
+                commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
+                composer::publish_replay(inner, live, &thread, run)?;
+            }
+        }
         // S4: a run of the backend's own told from its history, over already.
         let recovered = matches!(event.kind, BackendEventKind::RunRecovered);
         match event.kind {
+            BackendEventKind::PeriodLost { .. } => unreachable!(),
             BackendEventKind::Item {
                 key,
                 status,
@@ -1320,7 +1396,7 @@ fn apply_backend(
                         None => outcome,
                     }
                 };
-                let finish = finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?;
+                let finish = finish_run(inner, &thread, &run, outcome).map_err(internal)?;
                 commit_backend(inner, live, finish, &mut new_keys)?;
                 inner.ended(&thread, &run)?;
                 // Approvals: a subagent's requests outlive the run.
@@ -1342,7 +1418,7 @@ fn apply_backend(
                     let outcome = RunOutcome::Interrupted {
                         reason: STOOD_IN.into(),
                     };
-                    let finish = finish_run(&inner.store, &thread, &unsent, outcome).map_err(internal)?;
+                    let finish = finish_run(inner, &thread, &unsent, outcome).map_err(internal)?;
                     commit_backend(inner, live, finish, &mut new_keys)?;
                     inner.ended(&thread, &unsent)?;
                 }

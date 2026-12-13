@@ -91,6 +91,12 @@ pub enum BackendEventKind {
     /// after a gap or a restart): shown as [`Self::RunStarted`]'s is, but it is no work keeping the
     /// backend busy now. Named by the event's `run`.
     RunRecovered,
+    /// A stored period ended with its server. Before any of its items, identify
+    /// the prompts and output so the daemon can keep an interrupted owner.
+    PeriodLost {
+        messages: Vec<String>,
+        keys: Vec<String>,
+    },
     /// How far the backend has told this session: everything it reported before this event. The
     /// daemon keeps it with the session, durably once what came before is, and hands it back when
     /// it starts the backend again, so work done while no daemon listened is told, not taken as

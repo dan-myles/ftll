@@ -1751,6 +1751,36 @@ fn a_restart_during_approval_keeps_the_thread_resumable() {
         "no pending card: {:?}",
         report.trace
     );
+    let runs: Vec<_> = report
+        .trace
+        .iter()
+        .filter(|line| line.starts_with("run "))
+        .collect();
+    assert!(
+        matches!(runs.as_slice(), [start, end] if start.contains(" started") && end.contains(" ended Interrupted")),
+        "expected only the original interrupted run: {:#?}",
+        report.trace
+    );
+    clean(report);
+}
+
+/// The prompt was taken, but none of the reply reached the daemon. Without
+/// a previously shown answer, recovery must still report the server loss.
+#[test]
+fn a_dead_period_without_visible_work_still_fails() {
+    let report = scripted(
+        SEED_JOIN,
+        |world| world.fixed_tools = Some(0),
+        &[Send(0), Wait(30), Advance(0), Advance(0), Advance(0), Restart],
+    );
+    assert!(
+        report
+            .trace
+            .iter()
+            .any(|line| line.starts_with("run ") && line.contains(" ended Failed")),
+        "expected the recovered failure: {:#?}",
+        report.trace
+    );
     clean(report);
 }
 

@@ -684,7 +684,11 @@ impl Sim {
                 while taken < max {
                     match self.events.try_recv() {
                         Ok(event) => {
-                            if !matches!(event.kind, ftll_backend::BackendEventKind::Checkpoint { .. }) {
+                            if !matches!(
+                                event.kind,
+                                ftll_backend::BackendEventKind::Checkpoint { .. }
+                                    | ftll_backend::BackendEventKind::PeriodLost { .. }
+                            ) {
                                 taken += 1;
                             }
                             batch.push(event);
@@ -1185,6 +1189,7 @@ impl Sim {
                 ),
                 // S4: its cursor may be a message id FTLL minted (time in it): not traced.
                 ftll_backend::BackendEventKind::Checkpoint { .. } => "checkpoint".into(),
+                ftll_backend::BackendEventKind::PeriodLost { .. } => "lost period".into(),
                 other => format!("{other:?}"),
             };
             self.check

@@ -510,6 +510,39 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// An interrupted run that showed backend output before this message was
+    /// replayed. A user message alone only proves admission to the outbox.
+    /// The prompt can have moved on an earlier replay. Its JSON records the
+    /// current run, while items.run still names the first one.
+    pub(crate) fn shown_run(&self, thread: &ThreadId, message: &str) -> Result<Option<RunId>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT r.id FROM outbox o JOIN items i ON i.id = o.item
+                 JOIN runs r ON r.id = json_extract(i.json, '$.run')
+             WHERE o.thread = ?1 AND o.message = ?2 AND r.status = 'interrupted'
+               AND EXISTS (SELECT 1 FROM items shown JOIN item_keys k ON k.item = shown.id
+                           WHERE k.thread = o.thread AND json_extract(shown.json, '$.run') = r.id
+                             AND json_extract(shown.json, '$.parent') IS NULL
+                             AND json_extract(shown.json, '$.body.type') != 'user_message')",
+            )?
+            .query_row(params![thread.as_str(), message], |row| row.get(0).map(RunId))
+            .optional()?)
+    }
+
+    /// The interrupted owner of an item seen again while reading a dead period.
+    pub(crate) fn interrupted_owner(&self, thread: &ThreadId, key: &str) -> Result<Option<RunId>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT r.id FROM item_keys k JOIN items i ON i.id = k.item
+                 JOIN runs r ON r.id = json_extract(i.json, '$.run')
+             WHERE k.thread = ?1 AND k.key = ?2 AND r.status = 'interrupted'",
+            )?
+            .query_row(params![thread.as_str(), key], |row| row.get(0).map(RunId))
+            .optional()?)
+    }
+
     /// The thread's messages waiting to reach the backend, in the order they were admitted.
     pub fn outbox(&self, thread: &ThreadId) -> Result<Vec<Outbound>> {
         self.outbound_rows(
@@ -715,7 +748,8 @@ impl Store {
     /// Run `run` ended: the messages sent in it reached the backend's agent.
     pub fn clear_sent(&self, run: &RunId) -> Result<()> {
         self.conn().execute(
-            "DELETE FROM outbox WHERE sent = 1 AND item IN (SELECT id FROM items WHERE run = ?1)",
+            "DELETE FROM outbox WHERE sent = 1 AND EXISTS (
+                 SELECT 1 FROM items WHERE id = outbox.item AND json_extract(json, '$.run') = ?1)",
             [run.as_str()],
         )?;
         Ok(())

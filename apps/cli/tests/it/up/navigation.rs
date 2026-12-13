@@ -143,8 +143,6 @@ async fn navigate_and_resume_after_restart() {
     let auth = local_auth(&data.path().join("commander"));
     let mut app = Client::connect_as(up.addr, Some(auth)).await;
     home_online(&mut app).await;
-    // OpenCode can report the end of its own work during reconciliation.
-    // Identify the original run by ID and the resumed run by its new message.
     let stopped = tokio::time::timeout(WAIT, async {
         loop {
             let state = snapshot(&mut app, &id).await;
@@ -163,10 +161,8 @@ async fn navigate_and_resume_after_restart() {
         stopped.thread.status,
         stopped.runs.iter().map(|r| r.status).collect::<Vec<_>>()
     );
-    assert!(matches!(
-        stopped.thread.status,
-        ThreadStatus::Interrupted | ThreadStatus::Failed
-    ));
+    assert_eq!(stopped.runs.len(), 1);
+    assert_eq!(stopped.thread.status, ThreadStatus::Interrupted);
     let script = json!([
         {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
         {"t":0.2,"type":"move","key":"transcript-items","wait_s":60},
@@ -203,6 +199,17 @@ async fn navigate_and_resume_after_restart() {
     .expect("resumed run finished");
     let state = snapshot(&mut app, &id).await;
     assert_ne!(resumed, first);
+    assert_eq!(state.runs.len(), 2, "only the original turn and Resume");
+    assert_eq!(state.runs[0].id, first);
+    assert_eq!(state.runs[0].status, RunStatus::Interrupted);
+    assert_eq!(state.runs[1].id, resumed);
+    assert_eq!(state.runs[1].status, RunStatus::Completed);
+    assert!(
+        !state
+            .items
+            .iter()
+            .any(|item| matches!(item.body, TurnItemBody::Error { .. }))
+    );
     assert!(!folder.path().join("label.txt").exists());
     let messages: Vec<_> = state
         .items
