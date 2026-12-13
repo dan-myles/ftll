@@ -298,6 +298,117 @@ fn start(name: &str, schedule: Schedule) -> Draft {
     }
 }
 
+#[test]
+fn streaming_checkpoints_the_feed_and_recovers_an_unread_finish_once() {
+    use ftll_protocol::{Run, RunOutcome, RunStatus, Usage};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut world = World::new(1_000);
+    world.create(
+        "on-finish",
+        Draft {
+            name: "Follow up".into(),
+            trigger: Trigger::ThreadFinished {
+                ending: auto::Ending::Completed,
+                thread: None,
+            },
+            action: Action::StartThread {
+                template: Template {
+                    brief: "Review the work".into(),
+                    ..Template::default()
+                },
+            },
+        },
+    );
+    let id: ThreadId = "work".into();
+    world
+        .origin
+        .append_events(vec![
+            Event::ThreadCreated {
+                thread: thread(&id, "Work"),
+            },
+            Event::RunStarted {
+                run: Run {
+                    id: "run".into(),
+                    thread: id.clone(),
+                    status: RunStatus::Running,
+                    started_at: 1,
+                    ended_at: None,
+                },
+            },
+        ])
+        .unwrap();
+    world.deliver();
+    // A read of events.shell identifies a feed scan. Appending to the mirror still reads
+    // the sequence number to verify that the log advances.
+    let log = world.origin.log().clone();
+    let scans = Arc::new(AtomicUsize::new(0));
+    let count = scans.clone();
+    let mirror = world.core().mirror_store(&log).unwrap();
+    mirror.conn().authorizer(Some(move |ctx: AuthContext<'_>| {
+        if matches!(
+            ctx.action,
+            AuthAction::Read {
+                table_name: "events",
+                column_name: "shell"
+            }
+        ) {
+            count.fetch_add(1, Ordering::Relaxed);
+        }
+        Authorization::Allow
+    }));
+    // This connection sees only commits to the commander database.
+    let db = rusqlite::Connection::open(world.dir.path().join(ftll_commander::core::DATABASE)).unwrap();
+    let version = || {
+        db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let detail = |n| Event::ThreadUsage {
+        thread: id.clone(),
+        usage: Usage {
+            context_tokens: n,
+            context_window: None,
+        },
+    };
+    let mut last = version();
+    let mut writes = 0;
+    for n in 1..=1_025 {
+        world.origin.append_events(vec![detail(n)]).unwrap();
+        world.deliver();
+        let next = version();
+        writes += usize::from(next != last);
+        last = next;
+    }
+    assert_eq!(
+        (writes, scans.load(Ordering::Relaxed)),
+        (2, 0),
+        "one checkpoint per 512 records and no shell scans"
+    );
+
+    // Recovery relays the finish. The next batch contains only transcript detail, but must
+    // still retry the unfinished automation feed before the scheduler's next plan.
+    world
+        .origin
+        .append_events(vec![Event::RunFinished {
+            thread: id.clone(),
+            run: "run".into(),
+            outcome: RunOutcome::Completed,
+        }])
+        .unwrap();
+    world.core().crash_after_next_mirror();
+    world.deliver();
+    world.restart();
+    assert!(world.fires().is_empty());
+    world.origin.append_events(vec![detail(1_026)]).unwrap();
+    world.deliver();
+    assert_eq!(world.fires().len(), 1);
+    world.restart();
+    world.settle();
+    assert_eq!(world.sent.len(), 1);
+}
+
 /// H6 evidence, with an injected clock: 09:00 every day in New York fires at 14:00 UTC before
 /// clocks go forward (Sunday 8 March 2026) and at 13:00 UTC after; with the commander down from
 /// before Monday's 09:00 to after Wednesday's, it fires once when it is back, for Monday's slot,

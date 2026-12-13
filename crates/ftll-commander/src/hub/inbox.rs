@@ -114,13 +114,10 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             return Ok(false);
         }
     };
-    let store = mirror.store()?;
-    let records = store.events_after(from, None)?;
-    // A batch of transcript detail alone (no shell events) leaves the cursor where it is, unless
-    // it has fallen far behind: no write on the streaming path.
-    if records.is_empty() && last.0.saturating_sub(from.0) < 512 {
+    let Some(records) = mirror.feed_batch(from)? else {
         return Ok(false);
-    }
+    };
+    let store = mirror.store()?;
     let mut found = Vec::new();
     let mut touched = false;
     for record in records {

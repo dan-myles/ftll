@@ -103,6 +103,18 @@ impl Mirror {
         Ok(self.store.get_or_init(|| store))
     }
 
+    /// Feeders read only shell events. Once the relay has caught up, everything after
+    /// `relayed` is transcript detail. Skip the scan until the cursor needs a checkpoint
+    /// to bound the work after a restart. A lagging feeder still reads missed shell events.
+    pub(crate) fn feed_batch(&self, from: Seq) -> Result<Option<Vec<EventRecord>>> {
+        let checkpoint = self.last.0.saturating_sub(from.0) >= 512;
+        if !self.unrelayed && from >= self.relayed {
+            return Ok(checkpoint.then(Vec::new));
+        }
+        let records = self.store()?.events_after(from, None)?;
+        Ok((checkpoint || !records.is_empty()).then_some(records))
+    }
+
     pub(crate) fn index(&self) -> Result<Index> {
         let mut statement = self.store()?.conn().prepare(
             "SELECT id, json_extract(json, '$.status') IN ('needs_approval', 'needs_input') FROM threads",

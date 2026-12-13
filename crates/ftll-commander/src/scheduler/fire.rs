@@ -256,8 +256,10 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             return Ok(false);
         }
     };
+    let Some(records) = mirror.feed_batch(from)? else {
+        return Ok(false);
+    };
     let store = mirror.store()?;
-    let records = store.events_after(from, None)?;
     let mut found = Vec::new();
     let mut cancels: Vec<String> = Vec::new();
     for record in &records {
