@@ -3,6 +3,7 @@
 //! thread directory come back from disk.
 
 use ftll_commander::Core;
+use ftll_commander::core::{ShellStart, ThreadStart};
 use ftll_protocol::machine::{self, Load, MachineStatus, Registration};
 use ftll_protocol::{Event, EventRecord, LogId, Project, Seq, Thread, ThreadStatus};
 
@@ -112,16 +113,49 @@ fn a_batch_mirrored_before_a_crash_is_relayed_once_on_the_next_open() {
 }
 
 #[test]
-fn a_resumed_feed_that_repeats_events_changes_nothing() {
+fn a_resumed_feed_replays_unwatched_events_then_publishes_only_new_ones() {
     let dir = tempfile::tempdir().unwrap();
-    let sat = origin(2);
+    let mut sat = origin(1);
     let log = sat.log().clone();
+    let thread = ftll_protocol::ThreadId::from("t0");
+    sat.append_events(
+        [ThreadStatus::NeedsInput, ThreadStatus::Idle]
+            .into_iter()
+            .map(|status| Event::ThreadStatusChanged {
+                thread: thread.clone(),
+                status,
+            })
+            .collect(),
+    )
+    .unwrap();
     let all = sat.log_after(Seq(0), 100).unwrap();
     let mut core = Core::open(dir.path()).unwrap();
     let link = core.register(registration(&log), "sat".into(), 5).unwrap();
-    core.ingest(&log, link.generation, all[..2].to_vec()).unwrap();
+    let before = core.shell_snapshot().unwrap().seq;
+    let first = core.ingest(&log, link.generation, all[..2].to_vec()).unwrap();
+
+    let (mut shell, ShellStart::Events(replay), _) = core.shell_start(Some(before)).unwrap() else {
+        panic!("expected a shell replay");
+    };
+    assert_eq!(replay, first.relayed);
+    let mut feed = core
+        .thread_start(&thread, Some(all[0].seq), Some(&log))
+        .unwrap()
+        .unwrap();
+    let ThreadStart::Events(replay) = feed.start else {
+        panic!("expected a thread replay")
+    };
+    assert_eq!(replay, all[1..2]);
+
     let ingested = core.ingest(&log, link.generation, all.clone()).unwrap();
-    assert_eq!(ingested.mirrored, all[2..].to_vec());
+    assert_eq!(ingested.mirrored, all[2..]);
+    for record in &ingested.mirrored {
+        assert_eq!(feed.live.try_recv().unwrap(), *record);
+    }
+    for record in &ingested.relayed {
+        assert_eq!(shell.try_recv().unwrap(), *record);
+    }
+    assert!(feed.live.is_empty() && shell.is_empty());
     assert_eq!(core.mirror_events(&log).unwrap(), all);
     assert_eq!(relayed(&core).len(), all.len());
 }

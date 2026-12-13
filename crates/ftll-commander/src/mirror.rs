@@ -143,11 +143,19 @@ impl Mirror {
         }
         let mirrored = append.commit()?;
         self.last = last;
-        for record in &mirrored {
-            // No subscribers is fine.
-            let _ = self.live.send(record.clone());
-        }
+        publish(&self.live, &mirrored);
         Ok(mirrored)
+    }
+}
+
+/// Shell and thread subscriptions start under the same core lock as the commit.
+/// A later subscriber reads this batch from its snapshot or cursor replay.
+pub(crate) fn publish(live: &broadcast::Sender<EventRecord>, records: &[EventRecord]) {
+    if records.is_empty() || live.receiver_count() == 0 {
+        return;
+    }
+    for record in records {
+        let _ = live.send(record.clone());
     }
 }
 

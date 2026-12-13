@@ -401,9 +401,7 @@ impl Core {
     }
 
     fn publish(&self, records: &[EventRecord]) {
-        for record in records {
-            let _ = self.shell_live.send(record.clone());
-        }
+        crate::mirror::publish(&self.shell_live, records);
     }
 
     /// A satellite's link is up and it said who it is. Records it in the registry, starts a
