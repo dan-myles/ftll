@@ -216,9 +216,22 @@ pub fn appear(e: El) -> El {
 /// One thing changing form in place: `child`, keyed by `key` and its `form`. When the form
 /// changes, the old one fades out where it was on [`EXIT`] while the new one fades in on
 /// [`ENTER`]; neither travels. For a control whose look changes with its state (send becoming
-/// stop) and a line whose words change with a status. Replaces `child`'s key.
+/// stop). For status text, use [`words`] to keep the two labels apart. Replaces `child`'s key.
 pub fn swap(key: &str, form: impl std::fmt::Display, child: El) -> El {
     appear(child.key(format!("{key}.{form}")))
+}
+
+/// New words are readable on the first frame. Only the baseline moves, and the
+/// previous line clears before it does. A live update can replace another mid-rise.
+pub fn words(th: &Theme, label: El) -> El {
+    if th.reduced_motion {
+        replace(label)
+    } else {
+        label
+            .transition(Transition::offset(0.0, super::space::X1))
+            .transition_motion(ENTER, Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT)
+    }
 }
 
 /// A screen taking the main column (Settings, a swarm, the Inbox, a thread): it fades in on

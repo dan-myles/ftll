@@ -160,6 +160,8 @@ pub fn dreaming(s: &mut State) {
 /// A dream from its first file to its end, fed as a commander sends it.
 pub fn motion(s: &mut State) {
     let mut start = vec![moment(0, false)];
+    // The journal count arrives with the first completed step.
+    start[0].inputs = 0;
     start.extend(older());
     memory(s, start);
     let at = |done: usize, reading: bool| {

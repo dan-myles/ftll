@@ -495,11 +495,12 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
   Motion it stays still. The GPU draws the field at the same 12 fps as the thinking strip.
 - Head: the running mark, "Dreaming", the plan bar (one pixel square per file) and a rolling
   "2 of 5". One sentence of what it does.
-- Each file arrives as a line when the dream reaches it (enter): mark, path in mono, what is
-  happening. When its revision lands the mark swaps to done and the words cross-fade to what the
-  revision did ("revision 4 · 2 notes merged"). Files not reached yet aren't listed.
-- Ended: the head swaps to "Dreamt just now", the sentence to what it changed. H8 decides when the
-  card leaves; it should stay until the user opens the Memory tab once after it ends.
+- The journal label uses the UI face. Each file enters as the dream reaches it, with its
+  path in mono. When a revision lands the mark becomes a check. Its result replaces
+  "rewriting" at full contrast and rises 4 pt into place on `ENTER` (`motion::words`).
+- The heading and summary use the same rise when the run ends. The old text clears on the
+  first frame, so only one line of words is visible in each slot. Reduce Motion changes
+  the text in place.
 - As built (H8): the card is the real run (`hub::dreams::card`), fed by the swarm's hub stream; a
   file being read shows "rewriting" until its revision lands. The plan bar has a pixel per step
   reached, never one for a file not reached yet: how many a dream touches isn't known until it

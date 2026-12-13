@@ -470,11 +470,15 @@ fn the_beats_spring_without_snapping() {
         run.play(0.5);
         let findings = run.finish();
         for f in &findings {
-            // The rolling digits can share a cell. Result rows and the final summary
-            // must always have their own line, including the frame an agent finishes.
+            // Rolling digits can share a cell. A result or summary must never
+            // share its line with the words it replaces, even for one frame.
+            let labels: &[&str] = match name {
+                "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
+                name if name.starts_with("motion-batch") => &["batch-landed-", "batch-foot."],
+                _ => &[],
+            };
             let overlap = f.kind == "ink-overlap"
-                && name.starts_with("motion-batch")
-                && ["batch-landed-", "batch-foot."]
+                && labels
                     .iter()
                     .any(|key| f.element.contains(key) || f.detail.contains(key));
             let snap = SNAPS.contains(&f.kind) || overlap;

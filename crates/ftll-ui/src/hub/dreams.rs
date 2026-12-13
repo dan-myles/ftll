@@ -336,12 +336,13 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
         .steps
         .iter()
         .zip(&words)
-        .map(|(step, (path, meta))| DreamStep {
+        .map(|(step, (name, meta))| DreamStep {
             status: match step.state {
                 StepState::Reading => Status::Running,
                 StepState::Done => Status::Done,
             },
-            path,
+            name,
+            is_path: step.path != wire::INPUTS,
             meta,
         })
         .collect();

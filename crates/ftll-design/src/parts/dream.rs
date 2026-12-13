@@ -6,10 +6,12 @@
 //!   ends the field stops where it is; under Reduce Motion it never moves.
 //! - Each file the dream rewrites arrives as a line when the dream reaches it ([`motion::enter`]),
 //!   its mark running, and settles when its revision lands: the mark swaps to done and the words
-//!   cross-fade to what the revision did ([`motion::swap`]). Files not reached yet aren't listed;
+//!   lift into place once the old words clear. Files not reached yet aren't listed;
 //!   the plan bar and the rolling count say how far it is.
 //!
 //! [`Mode::Drift`]: crate::theme::dither::Mode::Drift
+
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rune::{El, col, el, row};
 
@@ -26,8 +28,10 @@ pub const BAND: f32 = 56.0;
 pub struct DreamStep<'a> {
     /// Running while the dream rewrites it, done when its revision landed, failed if it didn't.
     pub status: Status,
-    /// The memory file, as its path (`facts/build.md`).
-    pub path: &'a str,
+    /// The journal label or the memory file's path.
+    pub name: &'a str,
+    /// Only file paths use the code face.
+    pub is_path: bool,
     /// What is happening to it, or what its revision did.
     pub meta: &'a str,
 }
@@ -53,17 +57,25 @@ pub struct Dream<'a> {
 pub fn dream(th: &Theme, d: Dream) -> El {
     let done = d.plan.iter().filter(|s| **s == Status::Done).count();
     let spec = Spec::drift(th, 3.0, d.live, d.tick).intensity(0.8);
+    // The sentence can change while the dream is still live. Keep error messages out of keys.
+    let mut sentence = DefaultHasher::new();
+    d.sentence.hash(&mut sentence);
     let head = row()
         .key("dream-head")
         .w_full()
         .h(size::TOOL_LINE)
         .gap(space::X3)
         .center_y()
-        .child(mark(th, if d.live { Status::Running } else { Status::Done }))
-        .child(motion::swap(
-            "dream-word",
-            d.head,
-            line(th, d.head, text::UI_STRONG).color(th.ink),
+        .child(
+            mark(th, if d.live { Status::Running } else { Status::Done })
+                .instant_changes()
+                .motion(rune::Spring::NONE),
+        )
+        .child(motion::words(
+            th,
+            line(th, d.head, text::UI_STRONG)
+                .key(format!("dream-word.{}", d.live))
+                .color(th.ink),
         ))
         .child(el().grow(1.0))
         .child(plan_bar(th, d.plan))
@@ -78,20 +90,22 @@ pub fn dream(th: &Theme, d: Dream) -> El {
             th.ink3,
         ));
     let steps = d.steps.iter().map(|s| {
+        let face = if s.is_path { text::CODE } else { text::UI };
         motion::enter(
             row()
-                .key(format!("dream-{}", s.path))
+                .key(format!("dream-{}", s.name))
                 .w_full()
                 .h(size::TOOL_LINE)
                 .gap(space::X3)
                 .center_y()
-                .child(mark(th, s.status))
-                .child(line(th, s.path, text::CODE).color(th.ink2))
+                .child(mark(th, s.status).instant_changes().motion(rune::Spring::NONE))
+                .child(line(th, s.name, face).color(th.ink2))
                 .child(el().grow(1.0))
-                .child(motion::swap(
-                    &format!("dream-meta-{}", s.path),
-                    s.meta,
-                    line(th, s.meta, text::FIGURE).color(th.ink3),
+                .child(motion::words(
+                    th,
+                    line(th, s.meta, text::FIGURE)
+                        .key(format!("dream-meta-{}.{}", s.name, s.meta))
+                        .color(th.ink3),
                 )),
         )
     });
@@ -111,10 +125,12 @@ pub fn dream(th: &Theme, d: Dream) -> El {
                     .pb(space::X4)
                     .gap(space::X1)
                     .child(head)
-                    .child(motion::swap(
-                        "dream-sentence",
-                        d.live,
-                        text::para(th, d.sentence, text::UI).color(th.ink2).mb(space::X2),
+                    .child(motion::words(
+                        th,
+                        text::para(th, d.sentence, text::UI)
+                            .key(format!("dream-sentence.{}", sentence.finish()))
+                            .color(th.ink2)
+                            .mb(space::X2),
                     ))
                     .children(steps),
             ),
