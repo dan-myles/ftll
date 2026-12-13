@@ -784,6 +784,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Listing this thread's folder." => "Leyendo la carpeta del hilo.",
         "Listing" => "Enumerando",
         "Loaded skill" => "Habilidad cargada",
+        "Couldn’t load branches." => "No se pudieron cargar las ramas.",
         "Loading branches" => "Cargando ramas",
         "Loading models…" => "Cargando modelos…",
         "Loading pull requests…" => "Cargando solicitudes de cambio…",
@@ -970,6 +971,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No other machines yet" => "Aún no hay otros equipos",
         "No matches on this page." => "No hay coincidencias en esta página.",
         "No matches" => "Sin coincidencias",
+        "No issues match this search." => "No hay incidencias que coincidan con la búsqueda.",
+        "No pull requests match this search." => {
+            "No hay solicitudes de cambio que coincidan con la búsqueda."
+        }
         "No matching recent pull requests" => "No hay solicitudes recientes que coincidan",
         "No notes yet. The orchestrator keeps its index here, with the requests you asked for." => {
             "Aún no hay notas. El orquestador guarda aquí su índice y tus solicitudes."

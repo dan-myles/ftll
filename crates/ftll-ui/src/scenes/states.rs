@@ -34,6 +34,50 @@ pub fn no_matches(s: &mut State) {
     });
 }
 
+pub fn pulls_loading(s: &mut State) {
+    projects(s);
+    s.open_pulls("p-ftll".into());
+    s.notice = None;
+    s.pulls.listing = Some("pull-list".into());
+}
+
+pub fn pulls_empty(s: &mut State) {
+    pulls_loading(s);
+    s.pulls.listing = None;
+    s.pulls.listed = true;
+}
+
+pub fn issues_empty(s: &mut State) {
+    pulls_empty(s);
+    s.pulls.kind = crate::pulls::Kind::Issues;
+    s.pulls.issues.listed = true;
+}
+
+pub fn pulls_filtered(s: &mut State) {
+    pulls_empty(s);
+    s.pulls.searched = "label:accessibility".into();
+    s.pulls.query = rune::TextEdit::new(&s.pulls.searched);
+}
+
+pub fn issues_filtered(s: &mut State) {
+    issues_empty(s);
+    s.pulls.issues.searched = "label:accessibility".into();
+    s.pulls.issues.query = rune::TextEdit::new(&s.pulls.issues.searched);
+}
+
+pub fn model_empty(s: &mut State) {
+    crate::composer::scenes::models(s);
+    if let Some(crate::composer::Picker::Model { search, .. }) = &mut s.composer.picker {
+        **search = rune::TextEdit::new("vision");
+    }
+}
+
+pub fn provider_empty(s: &mut State) {
+    crate::settings::scenes::providers(s);
+    s.settings.providers.open = None;
+    s.settings.providers.filter = rune::TextEdit::new("Northstar");
+}
+
 pub fn settings_empty(s: &mut State) {
     crate::settings::scenes::general(s);
     s.settings.query = rune::TextEdit::new("transcription");

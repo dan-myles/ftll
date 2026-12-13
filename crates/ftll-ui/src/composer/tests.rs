@@ -266,6 +266,11 @@ fn mod_shift_m_opens_the_model_picker_and_return_picks() {
     press(&mut rt, Key::Command('m'), shift_cmd);
     assert!(matches!(rt.state.composer.picker, Some(Picker::Model { .. })));
     assert!(rt.find("model-opencode/big-pickle").is_some());
+    typed(&mut rt, "zzz");
+    assert!(rt.find("model-search-empty").is_some());
+    rt.click("model-search-clear");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("model-opencode/big-pickle").is_some());
     typed(&mut rt, "muse");
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.composer.picker, None);

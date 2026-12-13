@@ -279,6 +279,9 @@ initial rows. Keep Escape available to close the palette. Show “Searching…�
 the commander is still checking messages and no local matches are available.
 When the commander confirms there are no results, offer New thread with the
 query as an unsent draft. Keep a failed search distinct from an empty one.
+Clear keeps a selected issue or pull request filter, stops any active file search
+and removes find highlights. A file or branch picker can open only results that
+belong to the current query.
 
 ### Machines and Settings
 

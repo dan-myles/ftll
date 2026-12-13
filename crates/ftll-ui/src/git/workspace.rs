@@ -353,7 +353,9 @@ fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
         .label(th.tr("Find or make a branch"))
         .placeholder(th.tr("Find or make a branch"), th.ink3)
         .color(th.ink)
-        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .h(size::CONTROL)
         .px(space::X2)
         .on_edit(|s: &mut State| match &mut s.git.picker {
@@ -368,8 +370,9 @@ fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
         (
             &picker.refs,
             picker.cursor,
-            picker.loading,
+            picker.failed,
             picker.truncated,
+            &picker.answered,
             &picker.query.text,
             theme::key(th),
         )
@@ -394,14 +397,52 @@ fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
     .anchored_fit("git-branch", Side::Bottom, Align::Start, space::X1)
     .raise()
     .modal(true, |s: &mut State| s.close_branch_picker())
-    .child(glass::well(th, row().key("branch-field").w_full(), radius::CONTROL).child(field))
+    .child(
+        glass::well(th, row().key("branch-field").w_full().center_y(), radius::CONTROL)
+            .child(field)
+            .children(crate::search::clear_button(
+                th,
+                "branch-query",
+                &picker.query,
+                |s| {
+                    if let Some(picker) = &mut s.git.picker {
+                        picker.query = Default::default();
+                        picker.cursor = 0;
+                    }
+                },
+            )),
+    )
     .child(list)
 }
 
 fn rows(th: &Theme, picker: &Picker) -> El {
     let mut list = col().key("branch-list").w_full();
-    if picker.refs.is_empty() && !creatable(picker) {
-        let fact = if picker.loading {
+    let stale = picker.answered.as_deref() != Some(picker.query.text.trim());
+    if !stale && picker.failed {
+        return list.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::X2)
+                .px(space::X2)
+                .child(
+                    text::clipped(th, th.tr("Couldn’t load branches."), text::UI)
+                        .color(th.ink2)
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .child(
+                    theme::button(th, "branch-retry", th.tr("Try again"), Tone::Quiet).on_press_tx(
+                        |s: &mut State, tx: &mut Tx| {
+                            s.git_refs();
+                            tx.focus("branch-query", false);
+                        },
+                    ),
+                ),
+        );
+    }
+    if stale || (picker.refs.is_empty() && !creatable(picker)) {
+        let fact = if stale {
             th.tr("Loading branches")
         } else {
             th.tr("No branches found")

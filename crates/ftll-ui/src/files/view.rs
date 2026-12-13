@@ -100,7 +100,8 @@ fn search_bar(s: &State, th: &Theme) -> El {
         .label(th.tr("Search in files"))
         .placeholder(th.tr("Search in files"), th.ink3)
         .color(th.ink)
-        .w_full()
+        .shrink()
+        .min_w(0.0)
         .h(size::CONTROL)
         .px(space::X2)
         .on_edit(|s: &mut State| &mut s.files.search.query)
@@ -121,7 +122,16 @@ fn search_bar(s: &State, th: &Theme) -> El {
                 .center_y()
                 .pl(space::X2)
                 .child(icon::small(&icon::SEARCH, th.ink3))
-                .child(field),
+                .child(field)
+                .children(crate::search::clear_button(
+                    th,
+                    SEARCH_FIELD,
+                    &search.query,
+                    |s| {
+                        s.files.search.query = Default::default();
+                        s.files_search();
+                    },
+                )),
         )
         .child(toggle(
             th,

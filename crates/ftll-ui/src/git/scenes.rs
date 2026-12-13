@@ -320,6 +320,11 @@ pub fn branch_picker(s: &mut State) {
     });
 }
 
+pub fn branch_failed(s: &mut State) {
+    branch_create(s);
+    s.git.picker.as_mut().unwrap().failed = true;
+}
+
 pub fn branch_create(s: &mut State) {
     diff_turn(s);
     s.git.open = false;

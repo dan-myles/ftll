@@ -214,6 +214,10 @@ fn filters_search_and_a_pick_drop_replies_a_newer_request_replaced() {
         .filter(|(_, c)| matches!(c, Pr::Diff { .. }))
         .count();
     assert_eq!(diffs, 1, "one diff while the first is on its way");
+    press(&mut rt, "pulls-search-clear");
+    assert!(
+        matches!(recorder.last().1, Pr::List { query, filter: Filter::ReviewRequested, .. } if query.is_empty())
+    );
 }
 
 #[test]
@@ -324,6 +328,9 @@ fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
             })
             .collect()
     };
+    type_into(&mut rt, "issues-search", "label:perf");
+    press(&mut rt, "issues-search-clear");
+    assert!(matches!(issues_sent(&recorder).pop().unwrap().1, Issue::List { query, .. } if query.is_empty()));
     // The thread already on it is listed on its page and opens from there.
     assert!(rt.find("issues-thread-t-stream").is_some());
 

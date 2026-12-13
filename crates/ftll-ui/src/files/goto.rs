@@ -91,6 +91,9 @@ impl State {
 
     /// Opens the highlighted match, or match `at`.
     pub fn goto_pick(&mut self, at: Option<usize>) {
+        if self.files.goto.answered.as_deref() != Some(self.files.goto.query.text.trim()) {
+            return;
+        }
         let at = at.unwrap_or(self.files.goto.cursor);
         let Some(found) = self.files.goto.found.get(at) else {
             return;
@@ -163,7 +166,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let th = &th_glass;
         let mut items = Vec::with_capacity(g.found.len() + 1);
         let current = g.answered.as_deref() == Some(g.query.text.trim());
-        for (at, found) in g.found.iter().enumerate() {
+        let matches = if current { g.found.as_slice() } else { &[] };
+        for (at, found) in matches.iter().enumerate() {
             let (dir, name) = match found.path.rsplit_once('/') {
                 Some((dir, name)) => (dir, name),
                 None => ("", found.path.as_str()),
@@ -187,17 +191,21 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             );
         }
         if items.is_empty() {
-            items.push(match (&g.error, current) {
-                (Some(error), _) => parts::palette_empty(th).child(
-                    crate::theme::text::para(th, error.clone(), crate::theme::text::UI).color(th.ink2),
-                ),
-                _ => parts::palette_empty(th),
-            });
+            let message = if current {
+                g.error.as_deref().unwrap_or_else(|| th.tr("No matches"))
+            } else {
+                th.tr("Searching…")
+            };
+            items.push(crate::search::palette_note(th, message));
         }
-        let count = g.found.len();
+        let count = matches.len();
         let input = parts::palette_field(th, &g.query)
             .on_edit(|s: &mut State| &mut s.files.goto.query)
             .on_input_key(on_key);
+        let input = crate::search::palette_input(th, input, &g.query, |s| {
+            s.files.goto.query = Default::default();
+            s.files.goto.cursor = 0;
+        });
         let hints: &[(Keys, &str)] = if count == 0 {
             &[(Keys::Text("esc"), th.tr("Close"))]
         } else {

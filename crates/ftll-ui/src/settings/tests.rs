@@ -389,6 +389,12 @@ fn providers_turn_off_and_send_their_accounts_to_the_accounts_page() {
     providers_page(&mut rt, &recorder);
     assert!(rt.find("provider-anthropic").is_some());
     assert!(rt.find("add-acme").is_some(), "not set up yet: offered to add");
+    rt.click("providers-filter");
+    rt.paste("zzz");
+    step(&mut rt);
+    assert!(rt.find("providers-empty").is_some());
+    press(&mut rt, "providers-filter-clear");
+    assert!(rt.find("add-acme").is_some());
     // Turning a provider off adds it to what's off where the screen shows settings.
     press(&mut rt, "provider-on-anthropic");
     assert_eq!(
@@ -1443,7 +1449,24 @@ fn repository_layout_edits_stay_with_the_project_until_confirmed() {
     assert!(rt.find("repo-edit").is_none());
     press(&mut rt, "context-project-p-site");
     press(&mut rt, "repo-edit");
+    rt.update(|s, _| {
+        for name in ["store", "inventory", "auth", "billing", "design", "docs"] {
+            let mut p = s.store.shell.projects[0].clone();
+            p.id = name.into();
+            p.name = name.into();
+            s.store.shell.projects.push(p);
+        }
+    });
     press(&mut rt, "repo-add");
+    press(&mut rt, "repo-search");
+    rt.paste("not a project");
+    step(&mut rt);
+    assert!(rt.find("repo-add-p-ftll").is_none());
+    press(&mut rt, "repo-search-clear");
+    assert!(rt.find("repo-add-p-ftll").is_some());
+    rt.paste("ftll");
+    step(&mut rt);
+    assert!(rt.find("repo-add-store").is_none());
     press(&mut rt, "repo-add-p-ftll");
     press(&mut rt, "repo-folder-p-ftll");
     rt.key(KeyEvent {

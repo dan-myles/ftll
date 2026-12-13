@@ -38,6 +38,22 @@ pub(crate) fn clear_button(
     })
 }
 
+pub(crate) fn palette_input(th: &Theme, input: El, edit: &rune::TextEdit, clear: fn(&mut State)) -> El {
+    row()
+        .center_y()
+        .child(input.grow(1.0).shrink().min_w(0.0))
+        .children(clear_button(th, "palette-query", edit, clear))
+}
+
+pub(crate) fn palette_note(th: &Theme, message: &str) -> El {
+    text::para(th, message, text::UI)
+        .key("palette-note")
+        .color(th.ink2)
+        .wrap_anywhere()
+        .px(space::X3)
+        .py(space::X2)
+}
+
 /// The palette's message hits: few, under its own matches.
 pub const PALETTE_LIMIT: u32 = 8;
 /// The shortest query the palette asks the commander about.

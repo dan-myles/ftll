@@ -514,7 +514,9 @@ fn find_bar(s: &State, th: &Theme) -> El {
         .label(th.tr("Find in diff"))
         .placeholder(th.tr("Find in diff"), th.ink3)
         .color(th.ink)
-        .w_full()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .h(size::CONTROL)
         .px(space::X2)
         .on_edit(|s: &mut State| match &mut s.git.find {
@@ -522,6 +524,13 @@ fn find_bar(s: &State, th: &Theme) -> El {
             None => &mut s.git.scratch,
         })
         .single_line()
+        .on_input_key(|s: &mut State, key: &rune::KeyEvent, _: &mut Tx| {
+            if key.key == rune::Key::Escape {
+                s.close_diff_find();
+                return true;
+            }
+            false
+        })
         .on_submit(|s: &mut State, tx: &mut Tx| s.diff_find_step(false, tx));
     col()
         .key("diff-find")
@@ -530,7 +539,15 @@ fn find_bar(s: &State, th: &Theme) -> El {
         .py(space::X2)
         .gap(space::X1)
         .border_sides(glass::BOTTOM, th.line)
-        .child(glass::well(th, row().w_full(), radius::CONTROL).child(field))
+        .child(
+            glass::well(th, row().w_full().center_y(), radius::CONTROL)
+                .child(field)
+                .children(crate::search::clear_button(th, FIND_FIELD, &find.query, |s| {
+                    if let Some(find) = &mut s.git.find {
+                        *find = Default::default();
+                    }
+                })),
+        )
         .child(
             row()
                 .w_full()

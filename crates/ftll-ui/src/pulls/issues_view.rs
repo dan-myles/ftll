@@ -72,15 +72,23 @@ fn list(s: &State, th: &Theme) -> El {
             on,
             |s: &mut State, n| s.issues_filter(Filter::ALL[n]),
         ))
-        .child(line_field(
-            th,
-            "issues-search",
-            th.tr("Search issues"),
-            &i.query,
-            th.tr("Search, as on GitHub"),
-            query_seat,
-            State::issues_list,
-        ));
+        .child(
+            line_field(
+                th,
+                "issues-search",
+                th.tr("Search issues"),
+                &i.query,
+                th.tr("Search, as on GitHub"),
+                query_seat,
+                State::issues_list,
+            )
+            .children(crate::search::clear_button(th, "issues-search", &i.query, |s| {
+                s.pulls.issues.query = Default::default();
+                s.pulls.issues.rows.clear();
+                s.pulls.issues.listed = false;
+                s.issues_list();
+            })),
+        );
     let now = s.sidebar.now();
     let body = if let Some(error) = &i.list_error {
         note(th, "issues-list-error", th.tr("Couldn't read issues"), error)
@@ -98,7 +106,15 @@ fn list(s: &State, th: &Theme) -> El {
             Filter::Created => th.tr("You have no open issues here."),
             Filter::Closed => th.tr("No closed issues."),
         };
-        note(th, "issues-list-empty", th.tr("Nothing here"), sentence)
+        let sentence = if i.searched.is_empty() {
+            sentence
+        } else {
+            th.tr("No issues match this search.")
+        };
+        text::para(th, sentence, text::UI)
+            .key("issues-list-empty")
+            .color(th.ink2)
+            .padding(space::X5)
     } else {
         col()
             .key("issues-rows")

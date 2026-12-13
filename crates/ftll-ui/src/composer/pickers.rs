@@ -468,6 +468,13 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .color(th.ink3)
                         .padding(space::X2),
                 );
+            } else if models.is_empty() && !search.text.trim().is_empty() {
+                list = list.child(
+                    text::line(th, th.tr("No matches"), text::UI)
+                        .key("model-search-empty")
+                        .color(th.ink2)
+                        .padding(space::X2),
+                );
             }
             let mut provider = None;
             for (at, model) in models.iter().enumerate() {
@@ -514,7 +521,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 .placeholder(th.tr("Search models"), th.ink3)
                 .color(th.ink)
                 .single_line()
-                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
                 .px(space::X2)
                 .py(space::X2)
                 .on_edit_opt(|s: &mut State| match &mut s.composer.picker {
@@ -527,6 +536,16 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     }
                 })
                 .on_input_key(picker_key);
+            let field = row()
+                .w_full()
+                .center_y()
+                .child(field)
+                .children(crate::search::clear_button(th, "model-search", search, |s| {
+                    if let Some(Picker::Model { search, selected }) = &mut s.composer.picker {
+                        **search = Default::default();
+                        *selected = 0;
+                    }
+                }));
             ("composer", Some(glass::well(th, field, radius::CONTROL)))
         }
         Picker::Effort { selected } => {

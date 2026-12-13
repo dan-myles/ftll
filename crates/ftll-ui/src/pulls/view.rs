@@ -113,7 +113,9 @@ pub(super) fn line_field(
             .label(label.to_owned())
             .placeholder(placeholder, th.ink3)
             .color(th.ink)
-            .w_full()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
             .px(space::X3)
             .single_line()
             .on_edit(seat)
@@ -229,15 +231,23 @@ fn list(s: &State, th: &Theme) -> El {
             on,
             |s: &mut State, i| s.pulls_filter(Filter::ALL[i]),
         ))
-        .child(line_field(
-            th,
-            "pulls-search",
-            th.tr("Search pull requests"),
-            &p.query,
-            th.tr("Search, as on GitHub"),
-            query_seat,
-            State::pulls_list,
-        ))
+        .child(
+            line_field(
+                th,
+                "pulls-search",
+                th.tr("Search pull requests"),
+                &p.query,
+                th.tr("Search, as on GitHub"),
+                query_seat,
+                State::pulls_list,
+            )
+            .children(crate::search::clear_button(th, "pulls-search", &p.query, |s| {
+                s.pulls.query = Default::default();
+                s.pulls.rows.clear();
+                s.pulls.listed = false;
+                s.pulls_list();
+            })),
+        )
         .child(super::saved::controls(s, th))
         .children(swarm_filter(s, th));
     let now = s.sidebar.now();
@@ -266,10 +276,15 @@ fn list(s: &State, th: &Theme) -> El {
         };
         let sentence = if p.captain.is_some() {
             th.tr("No pull requests linked to this swarm in the first 100 matches. Try a narrower search.")
+        } else if !p.searched.is_empty() {
+            th.tr("No pull requests match this search.")
         } else {
             sentence
         };
-        note(th, "pulls-list-empty", th.tr("Nothing here"), sentence)
+        text::para(th, sentence, text::UI)
+            .key("pulls-list-empty")
+            .color(th.ink2)
+            .padding(space::X5)
     } else {
         col()
             .key("pulls-rows")

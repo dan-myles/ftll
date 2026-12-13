@@ -1257,13 +1257,21 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
         .label(th.tr("Find a provider"))
         .placeholder(th.tr("Find a provider"), th.ink3)
         .color(th.ink)
-        .w_full()
+        .single_line()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .px(space::X3)
         .py(space::X2)
-        .radius(theme::radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
         .on_edit(|s: &mut State| &mut s.settings.providers.filter);
+    let input = glass::well(th, row().w_full().center_y(), theme::radius::CONTROL)
+        .child(input)
+        .children(crate::search::clear_button(
+            th,
+            "providers-filter",
+            &s.settings.providers.filter,
+            |s| s.settings.providers.filter = Default::default(),
+        ));
     let mut rows = vec![row().w_full().px(space::X5).py(space::X3).child(input)];
     rows.extend(candidates.into_iter().take(ADD_LISTED).map(|p| {
         let how = match super::accounts::sign_in_methods(p).next() {
@@ -1287,6 +1295,15 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
             )
             .child(add_account_button(th, p, th.tr("Add account"), Tone::Secondary))
     }));
+    if total == 0 && !filter.is_empty() {
+        rows.push(
+            text::line(th, th.tr("No matches"), text::UI)
+                .key("providers-empty")
+                .color(th.ink2)
+                .px(space::X5)
+                .py(space::X2),
+        );
+    }
     if total > ADD_LISTED {
         rows.push(
             row().w_full().px(space::X5).py(space::X3).child(

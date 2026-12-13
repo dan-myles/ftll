@@ -382,6 +382,8 @@ pub fn bar(find: &Find, th: &Theme) -> El {
         .color(th.ink)
         .single_line()
         .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .px(space::X1)
         .on_edit_opt(|s: &mut State| s.transcript.find.as_mut().map(|find| &mut find.query))
         .on_submit(|s: &mut State, tx| s.find_step(false, tx))
@@ -401,6 +403,12 @@ pub fn bar(find: &Find, th: &Theme) -> El {
     )
     .child(glyph(Glyph::Search, th.ink3))
     .child(field)
+    .children(crate::search::clear_button(th, "find-input", &find.query, |s| {
+        if let Some(find) = &mut s.transcript.find {
+            *find = Default::default();
+            s.transcript.epoch += 1;
+        }
+    }))
     .child(
         text::line(th, count, text::FIGURE)
             .key("find-count")

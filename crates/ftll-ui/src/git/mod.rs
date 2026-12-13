@@ -128,7 +128,8 @@ pub struct Picker {
     pub refs: Vec<GitRef>,
     pub truncated: bool,
     pub cursor: usize,
-    pub loading: bool,
+    pub request: Option<RequestId>,
+    pub failed: bool,
     /// The query the refs answer.
     pub answered: Option<String>,
 }
@@ -505,12 +506,12 @@ impl State {
         match update {
             Update::Replied { request, reply } => {
                 if let Some(pending) = self.git.pending.remove(request) {
-                    self.git_replied(pending, Ok(reply));
+                    self.git_replied(request, pending, Ok(reply));
                 }
             }
             Update::Failed { request, error, .. } => {
                 if let Some(pending) = self.git.pending.remove(request) {
-                    self.git_replied(pending, Err((error.code, error.message.clone())));
+                    self.git_replied(request, pending, Err((error.code, error.message.clone())));
                 }
             }
             Update::Stream {
@@ -567,7 +568,12 @@ impl State {
         self.git.stale = true;
     }
 
-    fn git_replied(&mut self, pending: Pending, reply: Result<&Reply, (ErrorCode, String)>) {
+    fn git_replied(
+        &mut self,
+        request: &RequestId,
+        pending: Pending,
+        reply: Result<&Reply, (ErrorCode, String)>,
+    ) {
         match pending {
             Pending::Diff { thread, generation } => {
                 if self.selected.as_ref() != Some(&thread) || generation != self.git.generation {
@@ -598,15 +604,18 @@ impl State {
                 let Some(picker) = &mut self.git.picker else {
                     return;
                 };
-                if self.selected.as_ref() != Some(&thread) {
+                if self.selected.as_ref() != Some(&thread) || picker.request.as_ref() != Some(request) {
                     return;
                 }
-                picker.loading = false;
+                picker.request = None;
+                picker.answered = Some(query);
                 if let Ok(Reply::GitRefs { refs, truncated }) = reply {
                     picker.refs = refs.clone();
                     picker.truncated = *truncated;
-                    picker.answered = Some(query);
                     picker.cursor = picker.cursor.min(picker.refs.len().saturating_sub(1));
+                } else {
+                    picker.refs.clear();
+                    picker.failed = true;
                 }
             }
             Pending::Worktrees { project } => {
@@ -739,7 +748,7 @@ impl State {
         }
         // The picker asks again once the query moved past what its list answers.
         if let Some(picker) = &self.git.picker
-            && !picker.loading
+            && picker.request.is_none()
             && picker.answered.as_deref() != Some(picker.query.text.trim())
         {
             self.git_refs();
@@ -848,15 +857,29 @@ impl State {
             return;
         };
         let query = picker.query.text.trim().to_owned();
-        picker.loading = true;
-        self.git_send(
+        if picker.request.is_some() {
+            return;
+        }
+        picker.answered = None;
+        picker.failed = false;
+        let request = self.git_send(
             Command::GitRefs {
                 thread: thread.clone(),
                 query: Some(query.clone()).filter(|q| !q.is_empty()),
                 limit: 200,
             },
-            Pending::Refs { thread, query },
+            Pending::Refs {
+                thread,
+                query: query.clone(),
+            },
         );
+        if let Some(picker) = &mut self.git.picker {
+            picker.request = request;
+            if picker.request.is_none() {
+                picker.answered = Some(query);
+                picker.failed = true;
+            }
+        }
     }
 
     pub fn switch_branch(&mut self, branch: String) {
@@ -890,6 +913,9 @@ impl State {
     pub fn picker_pick(&mut self) {
         let Some(picker) = &self.git.picker else { return };
         let query = picker.query.text.trim().to_owned();
+        if picker.failed || picker.answered.as_deref() != Some(query.as_str()) {
+            return;
+        }
         match picker.refs.get(picker.cursor) {
             Some(r) => {
                 let name = r.name.clone();

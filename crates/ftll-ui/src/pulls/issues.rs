@@ -64,6 +64,8 @@ impl Acting {
 pub struct IssuesUi {
     pub filter: Filter,
     pub query: TextEdit,
+    /// Last submitted search, independent of the edits still in the field.
+    pub searched: String,
     pub rows: Vec<issues::Row>,
     pub me: Option<String>,
     pub listing: Option<RequestId>,
@@ -118,6 +120,7 @@ impl State {
         };
         let i = &mut self.pulls.issues;
         let query = i.query.text.trim().to_owned();
+        i.searched.clone_from(&query);
         i.list_error = None;
         let filter = i.filter;
         self.pulls.issues.listing = self.send(Command::Issues(Issue::List {

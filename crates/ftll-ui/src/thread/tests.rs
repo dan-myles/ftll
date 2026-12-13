@@ -871,6 +871,9 @@ fn return_searches_again_after_the_transcript_changed() {
     });
     step(&mut rt);
     assert_eq!(hits(&rt), ["a"]);
+    rt.click("find-input-clear");
+    step(&mut rt);
+    assert!(hits(&rt).is_empty() && rt.find("find-input").is_some());
 }
 
 /// Review item 10: a hit in a folded run of calls is unfolded and shown.

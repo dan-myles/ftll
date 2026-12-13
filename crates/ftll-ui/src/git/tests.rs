@@ -282,6 +282,8 @@ fn find_marks_matches_steps_through_them_and_escape_closes_it() {
     assert_eq!(rt.state.git.find.as_ref().unwrap().current, 1);
     press(&mut rt, "diff-find-prev");
     assert_eq!(rt.state.git.find.as_ref().unwrap().current, 0);
+    press(&mut rt, "diff-find-input-clear");
+    assert!(rt.state.git.marks(file, at).is_empty());
     // Focus is in the find field, inside the panel: Escape closes find, not the panel.
     key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.git.find.is_none());
@@ -319,6 +321,15 @@ fn the_branch_picker_lists_switches_and_makes_branches() {
         .last(|c| matches!(c, Command::GitRefs { .. }))
         .expect("refs asked");
     assert!(matches!(command, Command::GitRefs { query: None, .. }));
+    sent.take();
+    fail(&mut rt, &id, ErrorCode::Unreachable, "offline");
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        sent.take().is_empty(),
+        "a failed lookup waits for an explicit retry"
+    );
+    press(&mut rt, "branch-retry");
+    let (id, _) = sent.last(|c| matches!(c, Command::GitRefs { .. })).unwrap();
     let r = |name: &str, current: bool| GitRef {
         name: name.into(),
         remote: None,
@@ -380,6 +391,37 @@ fn the_branch_picker_lists_switches_and_makes_branches() {
         },
     );
     assert!(rt.find("branch-create").is_some());
+    press(&mut rt, "branch-query-clear");
+    assert!(rt.find("branch-create").is_none());
+    key(&mut rt, Key::Enter, Mods::default());
+    let reset = sent.take();
+    assert!(
+        !reset
+            .iter()
+            .any(|(_, c)| matches!(c, Command::GitBranchCreate { .. } | Command::GitSwitch { .. }))
+    );
+    let (id, _) = reset
+        .iter()
+        .find(|(_, c)| matches!(c, Command::GitRefs { query: None, .. }))
+        .unwrap();
+    reply(
+        &mut rt,
+        id,
+        Reply::GitRefs {
+            refs: vec![r("main", true)],
+            truncated: false,
+        },
+    );
+    key(&mut rt, Key::Text("fix/new thing".into()), Mods::default());
+    let (id, _) = sent.last(|c| matches!(c, Command::GitRefs { .. })).unwrap();
+    reply(
+        &mut rt,
+        &id,
+        Reply::GitRefs {
+            refs: Vec::new(),
+            truncated: false,
+        },
+    );
     key(&mut rt, Key::Enter, Mods::default());
     let (_, command) = sent
         .last(|c| matches!(c, Command::GitBranchCreate { .. }))

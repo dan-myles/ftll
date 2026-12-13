@@ -94,11 +94,7 @@ fn results(s: &State, th: &Theme) -> El {
             None
         };
         if let Some((key, label)) = status {
-            return crate::theme::text::line(th, label, crate::theme::text::UI)
-                .key(key)
-                .color(th.ink2)
-                .px(crate::theme::space::X3)
-                .py(crate::theme::space::X2);
+            return crate::search::palette_note(th, label).key(key);
         }
         if let Some(query) = s.palette_draft() {
             let label = localized!(th, "New thread: {query}", "Nuevo hilo: {query}");
@@ -158,12 +154,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let input = parts::palette_field(th, &p.query)
             .on_edit(|s: &mut State| &mut s.palette.query)
             .on_input_key(super::on_input_key);
-        let input = rune::row()
-            .center_y()
-            .child(input.grow(1.0).shrink().min_w(0.0))
-            .children(crate::search::clear_button(th, "palette-query", &p.query, |s| {
-                s.palette.query = Default::default()
-            }));
+        let input =
+            crate::search::palette_input(th, input, &p.query, |s| s.palette.query = Default::default());
         let hints: &[(Keys, &str)] = if count == 0 {
             &[(Keys::Text("esc"), th.tr("Close"))]
         } else {

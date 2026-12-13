@@ -187,6 +187,9 @@ fn cmd_p_finds_a_file_and_opens_it_in_the_panel() {
         rt.find("goto").is_some(),
         "Go to file opens in the frame ⌘P was pressed"
     );
+    typed(&mut rt, "old");
+    press(&mut rt, "palette-query-clear");
+    assert!(rt.state.files.goto.query.text.is_empty());
     typed(&mut rt, "o");
     typed(&mut rt, "rch");
     let asked = recorder.files();
@@ -243,6 +246,11 @@ fn a_content_search_streams_results_and_a_new_query_stops_the_old_one() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'f', true, false);
     assert!(rt.state.git.open && rt.state.git.tab == Tab::Files);
+    typed(&mut rt, "unused");
+    press(&mut rt, "files-search-input-clear");
+    assert!(rt.state.files.search.active.is_none());
+    assert_eq!(recorder.stopped.lock().unwrap().len(), 1);
+    recorder.stopped.lock().unwrap().clear();
     typed(&mut rt, "needle");
     let first = recorder
         .greps

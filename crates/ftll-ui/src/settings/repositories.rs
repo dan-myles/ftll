@@ -187,9 +187,28 @@ fn editor(s: &State, th: &Theme, d: &Draft) -> El {
             .collect::<Vec<_>>();
         if choices.len() > 6 || !query.is_empty() {
             form = form.child(
-                input(th, &d.search, "repo-search", th.tr("Find a project"))
-                    .placeholder(th.tr("Find a project"), th.ink3)
-                    .on_edit(|s: &mut State| &mut s.settings.repositories.as_mut().unwrap().search),
+                theme::glass::well(th, row().w_full().center_y(), theme::radius::CONTROL)
+                    .child(
+                        text_input(&d.search, th.text(text::UI))
+                            .key("repo-search")
+                            .label(th.tr("Find a project"))
+                            .placeholder(th.tr("Find a project"), th.ink3)
+                            .color(th.ink)
+                            .single_line()
+                            .px(space::X3)
+                            .py(space::X2)
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .on_edit_opt(|s: &mut State| {
+                                s.settings.repositories.as_mut().map(|d| &mut d.search)
+                            }),
+                    )
+                    .children(crate::search::clear_button(th, "repo-search", &d.search, |s| {
+                        if let Some(d) = &mut s.settings.repositories {
+                            d.search = TextEdit::default();
+                        }
+                    })),
             );
         }
         if !choices.is_empty() {
