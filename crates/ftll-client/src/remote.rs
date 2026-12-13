@@ -16,9 +16,8 @@ use std::time::Duration;
 
 use ftll_keychain::Keychain;
 use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
-use ftll_link::pairing::{self, Fingerprint, IrohTarget, Join, Joined};
-use ftll_link::tls::{Pin, TlsDialer};
-use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::pairing::{self, IrohTarget, Join, Joined};
+use ftll_link::routes::Routes;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError, Stream};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::Credential;
@@ -39,10 +38,7 @@ pub struct Remote {
 
 #[derive(Clone)]
 enum Via {
-    Tls {
-        addr: String,
-        pin: Fingerprint,
-    },
+    Tls(Routes),
     Iroh {
         target: Box<IrohTarget>,
         secret: SecretKey,
@@ -67,9 +63,7 @@ impl Remote {
     /// A dialer that reaches it with its identity pinned.
     pub(crate) fn dialer(&self) -> RemoteDialer {
         match &self.via {
-            Via::Tls { addr, pin } => {
-                RemoteDialer::Tls(TlsDialer::new(TcpDialer::new(addr.clone()), Pin::Exact(*pin)))
-            }
+            Via::Tls(routes) => RemoteDialer::Tls(routes.clone()),
             Via::Iroh { target, secret } => RemoteDialer::Iroh(Arc::new(IrohDial {
                 target: (**target).clone(),
                 secret: secret.clone(),
@@ -83,7 +77,7 @@ impl Remote {
 /// that lives as long as the connection.
 #[derive(Clone)]
 pub(crate) enum RemoteDialer {
-    Tls(TlsDialer<TcpDialer>),
+    Tls(Routes),
     Iroh(Arc<IrohDial>),
 }
 
@@ -199,10 +193,7 @@ pub fn load_in(dir: &Path, keychain: &Keychain) -> io::Result<Option<Remote>> {
         .ok_or_else(|| io::Error::other("the commander's fingerprint is damaged; connect again"))?;
     Ok(Some(Remote {
         commander: joined.commander.clone(),
-        via: Via::Tls {
-            addr: joined.commander,
-            pin,
-        },
+        via: Via::Tls(Routes::new(joined.commander, &joined.addrs, pin)?),
         token,
     }))
 }
@@ -280,7 +271,8 @@ pub async fn join_in(
                 code: link.code.clone(),
                 token: token.clone(),
             };
-            let dialer = TlsDialer::new(TcpDialer::new(link.endpoint.addr()), Pin::Exact(link.fingerprint));
+            let dialer =
+                Routes::new(link.endpoint.addr(), &[], link.fingerprint).map_err(|e| e.to_string())?;
             let stream = tokio::time::timeout(CONNECT, dialer.dial())
                 .await
                 .map_err(|_| format!("{} didn't answer within {}s.", link.endpoint, CONNECT.as_secs()))?
@@ -304,10 +296,7 @@ pub async fn join_in(
             Ok((
                 Remote {
                     commander: link.endpoint.addr(),
-                    via: Via::Tls {
-                        addr: link.endpoint.addr(),
-                        pin: link.fingerprint,
-                    },
+                    via: Via::Tls(dialer),
                     token,
                 },
                 commander,
@@ -404,7 +393,7 @@ mod tests {
         let link = format!(
             "ftll://10.0.0.2:7420/#{}.{}",
             pairing::new_code(),
-            Fingerprint([7; 32])
+            pairing::Fingerprint([7; 32])
         );
         assert!(check(&link).is_ok(), "{:?}", check(&link));
         let ask = check("ftll://10.0.0.2:7420").unwrap_err();
@@ -420,7 +409,7 @@ mod tests {
     fn a_paired_commander_loads_with_its_token_and_forgetting_it_leaves_none() {
         let dir = tempfile::tempdir().unwrap();
         let keychain = Keychain::file(dir.path());
-        let fingerprint = Fingerprint([7; 32]);
+        let fingerprint = pairing::Fingerprint([7; 32]);
         let record = Joined {
             commander: "10.0.0.2:7420".into(),
             fingerprint: fingerprint.to_string(),
@@ -441,7 +430,7 @@ mod tests {
             !format!("{remote:?}").contains(&token),
             "the token stays out of logs"
         );
-        assert!(matches!(remote.via, Via::Tls { pin, .. } if pin == fingerprint));
+        assert!(matches!(remote.via, Via::Tls(routes) if routes.fingerprint() == fingerprint));
         std::fs::remove_file(dir.path().join(pairing::JOINED)).unwrap();
         assert!(load_in(dir.path(), &keychain).unwrap().is_none());
     }

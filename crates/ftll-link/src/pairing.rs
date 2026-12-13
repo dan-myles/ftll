@@ -640,8 +640,8 @@ pub struct Joined {
     /// The relay, as the pairing link named it ([`RelayHint`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<String>,
-    /// The commander's direct addresses, as last known: from the link, then refreshed by each
-    /// connection.
+    /// Over iroh, direct addresses refreshed on each connection. Over pinned TCP, ordered
+    /// fallback addresses after `commander`, supplied locally at join time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addrs: Vec<String>,
 }

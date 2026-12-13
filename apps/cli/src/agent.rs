@@ -23,8 +23,7 @@ use std::time::{Duration, Instant};
 
 use ftll_keychain::Keychain;
 use ftll_link::pairing::Joined;
-use ftll_link::tls::TlsDialer;
-use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::routes::Routes;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError};
 use ftll_mcp::{Call, Host, Registry, ToolResult};
 use ftll_protocol::link::Role;
@@ -105,10 +104,8 @@ impl Reach {
                     .map_err(|error| Failure::failed(error.to_string()))?
                     .map_err(|error| Failure::failed(format!("reading the agent's token: {error}")))?
                     .ok_or_else(|| Failure::failed("the agent's token is missing; pair it again"))?;
-                let dialer = TlsDialer::new(
-                    TcpDialer::new(joined.commander.clone()),
-                    ftll_link::tls::Pin::Exact(pin),
-                );
+                let dialer = Routes::new(joined.commander.clone(), &joined.addrs, pin)
+                    .map_err(|error| Failure::failed(error.to_string()))?;
                 let stream = tokio::time::timeout(CONNECT, dialer.dial())
                     .await
                     .map_err(|_| {

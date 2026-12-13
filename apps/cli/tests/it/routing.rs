@@ -691,3 +691,121 @@ async fn the_app_moves_after_each_accepted_send() {
     drop(watcher);
     fleet.stop().unwrap();
 }
+
+/// Interrupt a real app link after the satellite accepted its send but before the reply
+/// can reach the app. The next address has to resume both the thread and the same request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ordered_routes_replay_a_lost_reply_without_a_second_turn() {
+    use ftll_link::pairing::PairingLink;
+    use ftll_protocol::link::Role;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::oneshot;
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut owner = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut owner, folder.path(), "sat-0").await;
+    let Ok(Reply::Pairing { pairing }) = owner
+        .command(Command::Machine(machine::Command::DevicePair {
+            role: Role::Client,
+            scopes: vec![machine::Scope::Read, machine::Scope::Operate],
+            ttl_secs: None,
+            host: None,
+            transport: Some("tcp".into()),
+        }))
+        .await
+    else {
+        panic!("the commander issues a pinned link")
+    };
+    let mut link: PairingLink = pairing.link.parse().unwrap();
+    let upstream = fleet.commander().addr;
+    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    link.endpoint.port = first.local_addr().unwrap().port();
+    let (pause, paused) = oneshot::channel();
+    let (ack, stopped) = oneshot::channel();
+    let proxy = tokio::spawn(async move {
+        // First connection redeems the code. The second is the live app.
+        let (mut device, _) = first.accept().await.unwrap();
+        let mut commander = TcpStream::connect(upstream).await.unwrap();
+        tokio::io::copy_bidirectional(&mut device, &mut commander)
+            .await
+            .unwrap();
+        let (mut app, _) = first.accept().await.unwrap();
+        let mut hq = TcpStream::connect(upstream).await.unwrap();
+        let (mut input, mut output) = app.split();
+        let (mut replies, mut requests) = hq.split();
+        let block_replies = async {
+            tokio::select! {
+                _ = paused => { ack.send(()).unwrap(); }
+                _ = tokio::io::copy(&mut replies, &mut output) => panic!("link ended early"),
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            _ = block_replies => unreachable!(),
+            _ = tokio::io::copy(&mut input, &mut requests) => panic!("app stopped early"),
+        }
+    });
+    let dir = root.path().join("app");
+    let joined = std::process::Command::new(FTLL)
+        .args([
+            "join",
+            &link.to_string(),
+            "--fallback",
+            &upstream.to_string(),
+            "--role",
+            "client",
+            "--name",
+            "roaming",
+            "--data-dir",
+        ])
+        .arg(&dir)
+        .env("FTLL_KEYCHAIN", "file")
+        .output()
+        .unwrap();
+    assert!(
+        joined.status.success(),
+        "{}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    let mut config = ftll_client::local_config("roaming");
+    config.remote(
+        ftll_client::remote::load_in(&dir, &ftll_keychain::Keychain::file(&dir))
+            .unwrap()
+            .unwrap(),
+    );
+    let (tx, rx) = mpsc::channel();
+    let app = App::start(config, move |update| {
+        let _ = tx.send(update);
+    })
+    .unwrap();
+    let mut roaming = Watcher {
+        app,
+        rx,
+        log: Vec::new(),
+    };
+    roaming.watch(&thread.id);
+    let mut observer = Watcher::start(&fleet);
+    observer.watch(&thread.id);
+    pause.send(()).unwrap();
+    tokio::time::timeout(WAIT, stopped).await.unwrap().unwrap();
+    let id = roaming.app.send(send(&thread.id, "say once"));
+    observer.finished(&thread.id, 1);
+    proxy.abort();
+    assert!(proxy.await.unwrap_err().is_cancelled());
+    roaming.wait("the original send receipt on route two", |u| {
+        matches!(u,
+        Update::Replied { request, reply: Reply::MessageSent { .. } } if request == &id)
+    });
+    roaming.finished(&thread.id, 1);
+    roaming.app.send(send(&thread.id, "say after"));
+    roaming.finished(&thread.id, 2);
+    assert_eq!(roaming.text(&thread.id), ["once", "after"]);
+    let events = events_in(&satellite_db(root.path(), "sat-0"), None);
+    assert_eq!(user_messages(&events, &thread.id, "say once"), 1);
+    saw_exactly(&roaming, &thread.id, &events);
+    drop((roaming, observer));
+    fleet.stop().unwrap();
+}

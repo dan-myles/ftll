@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use ftll_backend::Backend;
 use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
-use ftll_link::pairing::{Fingerprint, IrohTarget, Join, Joined, RelayHint};
-use ftll_link::tls::{MaybeTls, Pin, TlsDialer};
+use ftll_link::pairing::{IrohTarget, Join, Joined, RelayHint};
+use ftll_link::routes::Routes;
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped, Stream};
 use ftll_protocol::link::{Role, Welcome};
@@ -208,8 +208,8 @@ pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
 pub struct Target {
     /// `host:port`, or the commander's key over iroh.
     pub addr: String,
-    /// The commander's certificate fingerprint: dial with TLS and accept only it.
-    pub pin: Option<Fingerprint>,
+    /// Ordered addresses pinned to the commander's certificate, for TLS pairings.
+    pub pin: Option<Routes>,
     /// `Hello.auth`: a device token, or the local token on this machine.
     pub auth: Option<String>,
     /// Dial the commander by its iroh key instead.
@@ -342,16 +342,6 @@ impl From<std::net::SocketAddr> for Target {
     }
 }
 
-impl Target {
-    fn dialer(&self) -> MaybeTls<TcpDialer> {
-        let tcp = TcpDialer::new(self.addr.clone());
-        match self.pin {
-            Some(fingerprint) => MaybeTls::Tls(TlsDialer::new(tcp, Pin::Exact(fingerprint))),
-            None => MaybeTls::Plain(tcp),
-        }
-    }
-}
-
 /// Keeps a link to the commander at `target` up until `shutdown`, or until the commander refuses
 /// this satellite for good (a version or role mismatch, a bad or revoked credential).
 pub async fn run<B: Backend>(
@@ -383,7 +373,10 @@ pub async fn run_with<B: Backend>(
         )
         .await;
     }
-    run_over(server, target.dialer(), auth, heartbeat, shutdown).await
+    match target.pin {
+        Some(routes) => run_over(server, routes, auth, heartbeat, shutdown).await,
+        None => run_over(server, TcpDialer::new(target.addr), auth, heartbeat, shutdown).await,
+    }
 }
 
 /// As [`run_with`], reaching the commander through `dialer` and presenting `auth`: an

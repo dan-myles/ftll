@@ -95,9 +95,12 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
                     keychain.store().describe()
                 ))
             })?;
+            let fallbacks = if addr.is_some() { &[][..] } else { &joined.addrs };
+            let addr = addr.unwrap_or(joined.commander);
+            let routes = ftll_link::routes::Routes::new(addr.clone(), fallbacks, pin)?;
             Ok(Some(Target {
-                addr: addr.unwrap_or(joined.commander),
-                pin: Some(pin),
+                addr,
+                pin: Some(routes),
                 auth: Some(Credential::Token(token).to_auth()),
                 iroh: None,
             }))
@@ -184,7 +187,7 @@ mod tests {
         std::fs::write(root.path().join("commander").join(pairing::LOCAL_TOKEN), &token).unwrap();
         let found = target(&config(&dir, Some("127.0.0.1:7420"))).unwrap().unwrap();
         assert_eq!(found.auth, Some(format!("local:{token}")));
-        assert_eq!(found.pin, None);
+        assert!(found.pin.is_none());
         // A data folder elsewhere looks in this machine's FTLL folder too, after its own places.
         let elsewhere = tempfile::tempdir().unwrap();
         let looked = local_candidates(&elsewhere.path().join("sat2"), Some(root.path()));
@@ -219,7 +222,7 @@ mod tests {
             .unwrap();
         let found = target(&config(dir.path(), None)).unwrap().unwrap();
         assert_eq!(found.addr, "10.0.0.2:7420");
-        assert_eq!(found.pin, Some(fingerprint));
+        assert_eq!(found.pin.unwrap().fingerprint(), fingerprint);
         assert_eq!(found.auth, Some(format!("token:{token}")));
         let moved = target(&config(dir.path(), Some("10.0.0.9:7420")))
             .unwrap()

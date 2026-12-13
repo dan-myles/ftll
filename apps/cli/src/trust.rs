@@ -8,7 +8,7 @@
 //! ```text
 //! ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll pair --agent NAME [--scopes read,act] [--remote]
-//! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
+//! ftll join <ftll://link | host:port> [--fallback HOST:PORT]... [--role satellite|client] [--name N] [--data-dir D]
 //! ftll join --agent NAME <ftll://link>
 //! ftll devices [list | approve ID [--scopes …] | revoke ID] [--port N] [--data-dir D]
 //! ```
@@ -36,7 +36,7 @@ const POLL: Duration = Duration::from_secs(1);
 pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
        ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]";
 pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]";
-pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
+pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--fallback HOST:PORT]... [--role satellite|client] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
 pub const DEVICES_USAGE: &str =
     "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]";
 
@@ -445,7 +445,7 @@ fn paired_agent(name: &str, pairing: &machine::Pairing, remote: bool, http: bool
     };
     let dir = crate::agent::agent_dir(name)?;
     let keychain = Keychain::open(&dir);
-    run(join_with_code(&link, Role::Client, name, &dir, &keychain))?;
+    run(join_with_code(&link, Role::Client, name, &dir, &keychain, &[]))?;
     println!(
         "\nThe agent {name} may {}. Give it FTLL's tools as an MCP server:\n",
         names(&pairing.scopes)
@@ -651,6 +651,7 @@ fn default_dir(role: Role) -> Result<PathBuf, Failure> {
 }
 
 fn run_join(args: Vec<String>) -> Result<(), Failure> {
+    let mut fallbacks = Vec::new();
     let (mut target, mut role, mut name, mut data_dir) = (None, Role::Satellite, None, None);
     // MCP for everything
     let mut agent = None;
@@ -665,6 +666,7 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
             "--name" => name = Some(value("--name")?),
             "--data-dir" => data_dir = Some(PathBuf::from(value("--data-dir")?)),
             "--agent" => agent = Some(value("--agent")?),
+            "--fallback" => fallbacks.push(value("--fallback")?),
             flag if flag.starts_with("--") => return Err(Failure::Usage(format!("unknown argument {flag}"))),
             link if target.is_none() => target = Some(link.to_owned()),
             extra => return Err(Failure::Usage(format!("unexpected argument {extra:?}"))),
@@ -684,6 +686,11 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
         Some(dir) => dir,
         None => default_dir(role)?,
     };
+    if !fallbacks.is_empty() && !matches!(join, Join::Link(_)) {
+        return Err(Failure::Usage(
+            "--fallback needs a pinned link from ftll pair --transport tcp".into(),
+        ));
+    }
     let name = match name {
         Some(name) => name,
         None => default_name(role, &data_dir)?,
@@ -691,7 +698,7 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
     let keychain = Keychain::open(&data_dir);
     run(async {
         match join {
-            Join::Link(link) => join_with_code(&link, role, &name, &data_dir, &keychain).await,
+            Join::Link(link) => join_with_code(&link, role, &name, &data_dir, &keychain, &fallbacks).await,
             Join::Ask(endpoint) => join_by_asking(&endpoint, role, &name, &data_dir, &keychain).await,
             Join::Iroh(link) => {
                 join_iroh(&link.target, Some(&link.code), role, &name, &data_dir, &keychain).await
@@ -701,15 +708,14 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
     })
 }
 
-/// Dials `endpoint` with TLS pinned by `pin` and presents `credential` as `name` in `role`.
+/// Dials the TLS routes for `endpoint` and presents `credential` as `name` in `role`.
 async fn dial(
     endpoint: &Endpoint,
-    pin: Pin,
+    dialer: impl Dialer,
     role: Role,
     name: &str,
     credential: &Credential,
 ) -> Result<(Link, Welcome), LinkError> {
-    let dialer = TlsDialer::new(TcpDialer::new(endpoint.addr()), pin);
     let stream = tokio::time::timeout(CONNECT, dialer.dial())
         .await
         .map_err(|_| LinkError::closed(format!("{endpoint} didn't answer within {}s", CONNECT.as_secs())))?
@@ -739,7 +745,7 @@ fn store_token(keychain: &Keychain, account: &str, token: &str) -> Result<ftll_k
 }
 
 fn joined(
-    endpoint: &Endpoint,
+    target: (&Endpoint, &[String]),
     fingerprint: Fingerprint,
     role: Role,
     name: &str,
@@ -747,6 +753,7 @@ fn joined(
     welcome: &Welcome,
     store: ftll_keychain::Store,
 ) -> Result<(), Failure> {
+    let (endpoint, fallbacks) = target;
     let record = Joined {
         commander: endpoint.addr(),
         fingerprint: fingerprint.to_string(),
@@ -755,7 +762,7 @@ fn joined(
         joined: now(),
         endpoint: None,
         relay: None,
-        addrs: Vec::new(),
+        addrs: fallbacks.to_vec(),
     };
     let replaced = Joined::load(data_dir)
         .ok()
@@ -802,7 +809,10 @@ async fn join_with_code(
     name: &str,
     data_dir: &Path,
     keychain: &Keychain,
+    fallbacks: &[String],
 ) -> Result<(), Failure> {
+    let routes = ftll_link::routes::Routes::new(link.endpoint.addr(), fallbacks, link.fingerprint)
+        .map_err(|e| Failure::Usage(e.to_string()))?;
     let account = pairing::account(&link.fingerprint.to_string(), role, name);
     // The token is kept before it is sent, so a join that dies before the answer can be retried
     // with the same link: the commander admits the same code and token again.
@@ -815,19 +825,11 @@ async fn join_with_code(
         code: link.code.clone(),
         token,
     };
-    match dial(
-        &link.endpoint,
-        Pin::Exact(link.fingerprint),
-        role,
-        name,
-        &credential,
-    )
-    .await
-    {
+    match dial(&link.endpoint, routes, role, name, &credential).await {
         Ok((linked, welcome)) => {
             linked.close("joined");
             joined(
-                &link.endpoint,
+                (&link.endpoint, fallbacks),
                 link.fingerprint,
                 role,
                 name,
@@ -862,7 +864,8 @@ async fn join_by_asking(
     let mut credential = Credential::Ask(token.clone());
     let mut announced = false;
     loop {
-        match dial(endpoint, pin.clone(), role, name, &credential).await {
+        let dialer = TlsDialer::new(TcpDialer::new(endpoint.addr()), pin.clone());
+        match dial(endpoint, dialer, role, name, &credential).await {
             Ok((linked, welcome)) => {
                 linked.close("joined");
                 let fingerprint = pin
@@ -873,7 +876,15 @@ async fn join_by_asking(
                 if announced {
                     println!("Approved.");
                 }
-                return joined(endpoint, fingerprint, role, name, data_dir, &welcome, store);
+                return joined(
+                    (endpoint, &[]),
+                    fingerprint,
+                    role,
+                    name,
+                    data_dir,
+                    &welcome,
+                    store,
+                );
             }
             Err(LinkError::Refused(refusal)) if refusal.code == RefusalCode::Pending => {
                 if !announced {

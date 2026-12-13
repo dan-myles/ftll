@@ -149,6 +149,21 @@ scripts/e2e-approvals.sh                        # approvals, runtime modes and q
 scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind, through `ftll up`
 ```
 
+### Alternate routes to one commander
+
+Use a link from `ftll pair --transport tcp --role client` to give the app a preferred
+address and up to four fallbacks. For a satellite, omit `--role client` on both commands.
+
+```sh
+ftll join 'ftll://…' --role client --fallback studio.tailnet.example:7420 --fallback 127.0.0.1:17420
+```
+
+The address in the link comes first. The example tries a tailnet name next, then a local
+port you already forward over SSH to the same commander. Each path must present the
+certificate pinned in the link. The app and satellite save the order and try the next
+address after a disconnect, wrapping back to the first. Restart a running app or satellite
+after pairing. iroh manages its own paths.
+
 ### Performance budgets
 
 Budgets on the wall clock need optimised code and a quiet machine, so their tests are ignored in

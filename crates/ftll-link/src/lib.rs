@@ -27,6 +27,7 @@ pub mod machine;
 pub mod pairing;
 pub mod reconnect;
 mod rng;
+pub mod routes;
 pub mod testing;
 pub mod tls;
 pub mod transport;
