@@ -2056,10 +2056,11 @@ fn a_replayed_reply_still_identifies_its_original_interrupted_run() {
 
 /// A second outbox message joins the replay in 12101. A shared child
 /// card arrives while the replay waits for read-back in 35343. In 61
-/// and 875 the child reports after the replay reservation is gone.
+/// and 875 the child reports after the replay reservation is gone. In
+/// 18000, 27673 and 45521 a decided approval moves before its recovered tool.
 #[test]
 fn a_private_replay_never_owns_visible_items() {
-    for seed in [61, 875, 12101, 35343] {
+    for seed in [61, 875, 12101, 18000, 27673, 35343, 45521] {
         clean(crate::simulation::random(seed));
     }
 }

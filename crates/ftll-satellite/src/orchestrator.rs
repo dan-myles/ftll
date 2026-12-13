@@ -1158,7 +1158,9 @@ fn apply_backend(
             } else if inner.reserved.contains_key(run)
                 && matches!(
                     event.kind,
-                    BackendEventKind::Item { .. }
+                    // A replay can move a decided card before its tool arrives.
+                    BackendEventKind::RequestRecovered { .. }
+                        | BackendEventKind::Item { .. }
                         | BackendEventKind::TextDelta { .. }
                         | BackendEventKind::RunFinished { .. }
                 )
