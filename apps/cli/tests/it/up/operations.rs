@@ -1,4 +1,4 @@
-//! Move the commander, reconnect its satellite and use the restored thread through OpenCode.
+//! Check what survives a commander move or restart, through the CLI and OpenCode.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -147,5 +147,185 @@ async fn a_commander_move_keeps_one_working_copy() {
     .await
     .unwrap();
     gateway_turn(&mut app, &thread.id, "Reply with just Juniper.").await;
+    up.stop();
+}
+
+/// A follow-up belongs to the thread that set it. Another thread's completion cancels
+/// only the matching timer. A pause, edit and restart reuse the surviving timer's ID.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs OpenCode and the e2e gateway"]
+async fn an_agent_timer_survives_an_edit_and_catches_up_once() {
+    use super::{gateway_thread, gateway_tool_turn};
+    use crate::e2e_delegate::finished;
+    use ftll_protocol::automation::{self as auto, Action, Draft, FireState, Schedule, Trigger};
+    use ftll_protocol::{Request, RunOutcome, StreamItem};
+    use tokio::time::timeout;
+
+    async fn read(app: &mut Client, ready: impl Fn(&auto::Automations) -> bool) -> auto::Automations {
+        timeout(WAIT, async {
+            loop {
+                if let StreamItem::Automations(state) = app.next_item_within(WAIT).await
+                    && ready(&state)
+                {
+                    return *state;
+                }
+            }
+        })
+        .await
+        .expect("automation change")
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("home");
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, owner) = gateway_thread(&data, folder.path()).await;
+    let auth = local_auth(&data.join("commander"));
+    let Reply::Thread { thread: other } = app
+        .command(Command::ThreadCreate {
+            project: owner.project.clone(),
+            title: Some("Release".into()),
+            model: owner.model.clone(),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("second thread")
+    };
+    let mut watch = Client::connect_as(up.addr, Some(auth.clone())).await;
+    watch.request(Request::SubscribeAutomations).await.unwrap();
+    let cancel = format!("thread_finished:{}", other.id);
+    let first = serde_json::json!({"action":"schedule_timer","note":"Check notes","every_minutes":30});
+    let second = serde_json::json!({"action":"schedule_timer","note":"Check release","in_minutes":60,"cancel_on":cancel});
+    let ask = format!(
+        "Call the tool `ftll_project_hub` exactly twice. Use these exact JSON arguments for the first call: {first}. \
+         Use these exact JSON arguments for the second call: {second}. \
+         The thread ID is correct. Do not use any other tools. Reply only with scheduled."
+    );
+    gateway_tool_turn(&mut app, &owner.id, &ask, &["ftll_project_hub"]).await;
+    let both = read(&mut watch, |all| all.automations.len() == 2).await;
+    assert!(
+        both.automations
+            .iter()
+            .all(|a| a.owner.as_ref() == Some(&owner.id))
+    );
+    let kept = both.automations.iter().find(|a| a.cancel_on.is_none()).unwrap();
+    let id = kept.id.clone();
+    assert!(
+        both.automations
+            .iter()
+            .any(|a| a.cancel_on.as_deref() == Some(cancel.as_str()))
+    );
+    app.command(Command::MessageSend {
+        thread: other.id.clone(),
+        text: "Reply with just done.".into(),
+        attachments: vec![],
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        finished(up.addr, &auth, &other.id).await.outcome,
+        RunOutcome::Completed
+    );
+    read(&mut watch, |all| {
+        all.automations.len() == 1 && all.get(&id).is_some()
+    })
+    .await;
+    app.command(Command::Automation(auto::Command::Pause {
+        automation: id.clone(),
+    }))
+    .await
+    .unwrap();
+    read(&mut watch, |all| {
+        all.get(&id).is_some_and(|a| a.paused && a.next_at.is_none())
+    })
+    .await;
+    let draft = Draft {
+        name: "Edited follow-up".into(),
+        trigger: Trigger::Schedule {
+            schedule: Schedule::Interval { every_ms: 600_000 },
+        },
+        action: Action::ContinueThread {
+            thread: owner.id.clone(),
+            message: "Reply only with Juniper. Do not use tools.".into(),
+        },
+    };
+    app.command(Command::Automation(auto::Command::Update {
+        automation: id.clone(),
+        draft: draft.clone(),
+    }))
+    .await
+    .unwrap();
+    read(&mut watch, |all| {
+        all.get(&id)
+            .is_some_and(|a| a.paused && a.trigger == draft.trigger && a.name == draft.name)
+    })
+    .await;
+    app.command(Command::Automation(auto::Command::Resume {
+        automation: id.clone(),
+    }))
+    .await
+    .unwrap();
+    read(&mut watch, |all| {
+        all.get(&id)
+            .is_some_and(|a| !a.paused && a.next_at.is_some() && a.fires.is_empty())
+    })
+    .await;
+    drop((app, watch));
+    up.stop();
+
+    // Backdate just the due slot in the stopped fixture, keeping the persisted
+    // action, phase and identity. Three missed intervals collapse to one fire.
+    let due = ftll_store::now() - 1_500_000;
+    {
+        let db = ftll_store::Store::open(&data.join("commander/commander.sqlite"), &[]).unwrap();
+        assert_eq!(
+            db.conn()
+                .execute(
+                    "UPDATE automations SET next_at = ?1 WHERE id = ?2",
+                    (due, id.as_str())
+                )
+                .unwrap(),
+            1
+        );
+    }
+    let up = start(&data);
+    let mut watch = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+    watch.request(Request::SubscribeAutomations).await.unwrap();
+    let all = read(&mut watch, |all| {
+        all.get(&id)
+            .is_some_and(|a| a.last().is_some_and(|f| f.state == FireState::Done))
+    })
+    .await;
+    let a = all.get(&id).unwrap();
+    assert_eq!(a.fires.len(), 1);
+    assert_eq!(a.fires[0].key, format!("{id}/at/{due}"));
+    assert!(a.fires[0].reason.contains("missed while the commander was down"));
+    assert_eq!(a.fires[0].thread.as_ref(), Some(&owner.id));
+    assert_eq!(a.next_at, Some(due + 1_800_000));
+    // A fire can settle while its message is still queued on the way to the
+    // satellite. Wait for the second run before asking for the latest reply.
+    let state = snapshot(&mut watch, &owner.id).await;
+    if state.runs.len() == 1 {
+        timeout(WAIT, async {
+            loop {
+                if let StreamItem::Event(record) = watch.next_item_within(WAIT).await
+                    && matches!(record.event, ftll_protocol::Event::RunStarted { ref run, .. } if run.thread == owner.id)
+                {
+                    break;
+                }
+            }
+        }).await.expect("follow-up started");
+    }
+    let auth = local_auth(&data.join("commander"));
+    let turn = finished(up.addr, &auth, &owner.id).await;
+    assert_eq!(turn.outcome, RunOutcome::Completed);
+    assert!(turn.said.contains("Juniper"));
+    let mut observer = Client::connect_as(up.addr, Some(auth)).await;
+    let state = snapshot(&mut observer, &owner.id).await;
+    assert_eq!(state.runs.len(), 2);
+    println!(
+        "The gateway agent set two follow-ups. Completing the watched thread cancelled one. The edited timer resumed in place and delivered one turn for three missed slots."
+    );
     up.stop();
 }

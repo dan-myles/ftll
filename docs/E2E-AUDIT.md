@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 77 | 4 | 0 | 81 |
+| IMP | 79 | 2 | 0 | 81 |
 | NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 226 | 30 | 0 | 256 |
+| Total | 228 | 28 | 0 | 256 |
 
 ## How to read the table
 
@@ -400,8 +400,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Timers: once, interval, fixed time with weekdays and timezone](PARITY.md#L296) | CORE | a | `e2e/automation.sh` fires an interval and checks the resulting reply. Fixed times have scheduler tests. |
-| [Follow-up timers set by agents, cancel-on-event](PARITY.md#L297) | IMP | b | `tools::automation` checks follow-ups and event cancellation. |
-| [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | b | scheduler_simulation covers restart, pause and missed fires. |
+| [Follow-up timers set by agents, cancel-on-event](PARITY.md#L297) | IMP | a | Live `e2e/operations.sh` had a gateway agent set two follow-ups. Finishing a second thread cancelled only the timer watching that thread. |
+| [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | a | Live `e2e/operations.sh` paused, edited and resumed the same timer. The test backdated its due slot while the commander was stopped. After restart, three missed slots produced one history entry naming the original thread, one gateway reply there and the next scheduled slot. |
 | [Triggers: thread and task events, PR status, webhook](PARITY.md#L299) | IMP | a | `e2e_swarm` posts a webhook and checks the batch results. Other event triggers have component tests. |
 | [Actions: wake an orchestrator, start a thread from a template, launch a swarm](PARITY.md#L300) | CORE | a | `e2e_automation` checks a template thread. `e2e_swarm` checks a webhook-launched batch. |
 | [Automation tab with a schedule editor](PARITY.md#L301) | IMP | a | Live `e2e/automation.sh` opened the schedule editor from the desktop palette, previewed three dates and saved a one-minute interval. The commander returned the same schedule description and thread brief. |

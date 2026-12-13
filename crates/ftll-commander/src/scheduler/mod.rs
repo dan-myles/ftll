@@ -195,8 +195,14 @@ pub fn fires(
     automation: &AutomationId,
     limit: usize,
 ) -> crate::Result<Vec<Fire>> {
+    // The thread column tracks threads created by a fire for loop prevention.
+    // A continuation names its destination in the action saved at fire time,
+    // even if the user has since edited the automation.
     let mut statement = conn.prepare(
-        "SELECT key, at, reason, state, thread, message FROM automation_fires
+        "SELECT key, at, reason, state,
+                CASE WHEN state = 'done' AND json_extract(action, '$.kind') = 'continue_thread'
+                     THEN json_extract(action, '$.thread') ELSE thread END,
+                message FROM automation_fires
           WHERE automation = ?1 ORDER BY at DESC, key DESC LIMIT ?2",
     )?;
     let rows = statement.query_map(params![automation.as_str(), limit as i64], |r| {

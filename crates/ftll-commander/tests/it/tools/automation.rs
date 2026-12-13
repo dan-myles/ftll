@@ -331,10 +331,11 @@ async fn an_agents_follow_up_fires_on_the_clock_and_one_waiting_on_an_event_is_c
     // Six minutes on, by the commander's clock: the first fires and the agent gets its note.
     let later = ftll_store::now() + 6 * 60_000;
     scheduler::set_clock(&commander, Some(later)).await;
-    automation_until(&mut app, &follow, &timer, |a| {
+    let fired = automation_until(&mut app, &follow, &timer, |a| {
         a.last().is_some_and(|f| f.state == FireState::Done)
     })
     .await;
+    assert_eq!(fired.last().unwrap().thread.as_ref(), Some(&agent_thread.id));
     until("the agent to get its note", async || {
         (sent_to(&one, "check back on CI").len() == 1).then_some(())
     })
