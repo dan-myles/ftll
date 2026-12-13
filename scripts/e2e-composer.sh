@@ -8,6 +8,7 @@ opencode --version
 export FTLL_KEYCHAIN=file
 picker=choose_effort_then_send_multiline_markdown_on_the_gateway
 case "${1:-}" in
+    --mentions) check=e2e_composer::the_gateway_reads_a_thread_picked_with_a_project_and_model ;;
     --picker) check="e2e_composer::$picker" ;;
     --gateway) check=e2e_composer::the_composer_gaps_on_the_gateway ;;
     --move) check=routing::the_app_moves_after_each_accepted_send ;;
@@ -15,7 +16,7 @@ case "${1:-}" in
     --review) check=e2e_composer::the_app_reviews_a_merged_pull_without_posting ;;
     *)
         # Run the gateway checks by default when this machine has the test account.
-        skip=(--skip move_a_draft_between_checkouts_and_recall_it_after_sending --skip "$picker" --skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
+        skip=(--skip the_gateway_reads_a_thread_picked_with_a_project_and_model --skip move_a_draft_between_checkouts_and_recall_it_after_sending --skip "$picker" --skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
         if [[ -f "$HOME/.ftll-coord/secrets/e2e-gateway.env" ]]; then
             cargo build -p ftll-desktop -p ftll-cli
         else

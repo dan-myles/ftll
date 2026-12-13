@@ -6,11 +6,11 @@ priority. Unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 112 | 0 | 0 | 112 |
+| CORE | 113 | 0 | 0 | 113 |
 | IMP | 81 | 0 | 0 | 81 |
 | NICE | 57 | 2 | 0 | 59 |
 | Unranked | 7 | 0 | 0 | 7 |
-| Total | 257 | 2 | 0 | 259 |
+| Total | 258 | 2 | 0 | 260 |
 
 ## How to read the table
 
@@ -110,6 +110,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Attachments: images (paste/drag/pick), files, folder paths, large paste → file](PARITY.md#L72) | CORE | a | `e2e_composer` checks an attached file and workspace mention in a reply. The gateway run reads back an image. |
 | [Slash commands (provider commands + T3: `/model`, `/compact`, `/clear`, `/side`, `/goal`)](PARITY.md#L73) | CORE | a | `e2e_composer` exercises clear and compact. The gateway run executes /goal. Menu selection has Runtime tests. |
 | [`$` skills menu](PARITY.md#L74) | IMP | a | Live `scripts/e2e/contexts.sh` picked `$release-report` and checked that OpenCode received one skill attachment and followed its instructions. |
+| [`@` mentions](PARITY.md#L75) | CORE | a | Live `scripts/e2e-composer.sh --mentions` picked a sibling thread, same-machine checkout and model. The agent used `ftll_thread read` on the selected thread and returned its release code and the model ID. The message had no file attachments and the thread model stayed unchanged. Step 3 of `scripts/e2e-composer.sh` checks file mentions. |
 | [`#` PR references](PARITY.md#L76) | NICE | a | `e2e-composer.sh --pulls` reads GitHub, inserts a PR number in the desktop and verifies no send. |
 | [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | a | Live `scripts/e2e/contexts.sh` sent a terminal selection once and checked that the chip cleared. `scripts/e2e/projects.sh` verified the diff review chip. Browser annotations remain excluded. |
 | [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The commander saved the choice before the first send. Custom model entry remains component-tested. |

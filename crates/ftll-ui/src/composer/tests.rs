@@ -169,7 +169,8 @@ fn arrow_up_recalls_sent_prompts_and_down_comes_back() {
 #[test]
 fn at_opens_file_search_and_return_mentions_the_pick() {
     let (mut rt, recorder) = runtime(scenes::idle);
-    typed(&mut rt, "see @p");
+    // Use a path prefix that doesn't match a local thread, project or model.
+    typed(&mut rt, "see @/");
     let (failed, _) = recorder.last();
     rt.update(move |s, tx| {
         crate::motion::apply(
@@ -184,10 +185,10 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
     });
     rt.frame(1. / 60.);
     assert_eq!(rt.state.composer.popover, Popover::Closed);
-    assert_eq!(rt.state.composer.draft.text, "see @p");
-    typed(&mut rt, "r");
+    assert_eq!(rt.state.composer.draft.text, "see @/");
+    typed(&mut rt, "s");
     let (earlier, _) = recorder.last();
-    typed(&mut rt, "o");
+    typed(&mut rt, "r");
     let (empty, _) = recorder.last();
     let no_matches = |request| Update::Replied {
         request,
@@ -200,13 +201,13 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
     rt.update(move |s, tx| crate::motion::apply(s, no_matches(empty), tx));
     rt.frame(1.0 / 60.);
     assert!(rt.find("mention-empty").is_some());
-    typed(&mut rt, "j");
+    typed(&mut rt, "c");
     let (request, command) = recorder.last();
     assert_eq!(
         command,
         Command::FileSearch {
             project: "p-ftll".into(),
-            query: "proj".into(),
+            query: "/src".into(),
             limit: super::popovers::FILE_RESULTS,
         }
     );
@@ -226,6 +227,11 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
     assert!(crate::motion::ui_beat(&rt.state, &reply));
     rt.update(move |s, tx| crate::motion::apply(s, reply, tx));
     rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("File · apps/daemon/src"))
+    );
     let opacity = rt.presented("mention-1").unwrap().1;
     assert!(opacity > 0. && opacity < 1., "the results fade in");
     press(&mut rt, Key::Down, Mods::default());
@@ -1613,4 +1619,74 @@ fn typing_retargets_the_composer_while_the_toolbar_stays_put() {
             check_caret(&rt);
         }
     }
+}
+
+#[test]
+fn at_picks_a_thread_and_keeps_a_late_file_reply_out() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "See @proto");
+    assert!(rt.find("mention-thread-t-proto").is_some());
+    let (request, _) = recorder.last();
+    rt.click("mention-thread-t-proto");
+    rt.frame(1. / 60.);
+    assert!(rt.state.composer.draft.text.contains("ftll://thread/t-proto"));
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Files {
+                files: vec![FileMatch {
+                    path: "wrong.rs".into(),
+                    directory: false,
+                    positions: vec![],
+                }],
+            },
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.state.composer.draft.text.contains("ftll://thread/t-proto"));
+}
+
+#[test]
+fn project_and_model_mentions_are_text_without_switching_or_attaching_files() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "Use @web");
+    assert!(rt.find("mention-project-/Users/you/src/website").is_some());
+    press(&mut rt, Key::Tab, Mods::default());
+    let project = rt.state.current_project().unwrap();
+    let catalog = rt.state.composer.models.remove(&project).unwrap();
+    let request = RequestId("delayed-model-list".into());
+    rt.state
+        .composer
+        .asked
+        .insert(request.clone(), super::Asked::Models(project));
+    typed(&mut rt, "@big:pi");
+    assert!(rt.find("mention-model-opencode/big-pickle").is_none());
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Models {
+                models: catalog.models,
+                default: catalog.default,
+            },
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("mention-model-opencode/big-pickle").is_some());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(sends(&recorder).is_empty());
+    assert!(
+        !recorder
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::ThreadConfigure { .. }))
+    );
+    press(&mut rt, Key::Enter, Mods::default());
+    let Command::MessageSend {
+        text, attachments, ..
+    } = recorder.last().1
+    else {
+        panic!("message")
+    };
+    assert_eq!(text, r#"Use @"/Users/you/src/website" model:opencode/big-pickle"#);
+    assert!(attachments.is_empty());
 }

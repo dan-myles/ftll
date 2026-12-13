@@ -1567,3 +1567,98 @@ async fn a_prompt_link_changes_the_window_and_leaves_an_unsent_draft() {
         "The prompt URL opened one new thread, decoded the draft and changed the title. No message or run reached the commander."
     );
 }
+
+/// The only copy of the answer is in a sibling thread. The agent must follow the
+/// reference through ftll_thread, without a filesystem attachment or a model change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e-composer.sh --mentions"]
+async fn the_gateway_reads_a_thread_picked_with_a_project_and_model() {
+    use ftll_protocol::transcript::{Message, Role};
+    use serde_json::json;
+
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("quartz-checkout");
+    std::fs::create_dir(&folder).unwrap();
+    let (up, mut client, project, model) = gateway_project(data.path(), &folder).await;
+    let Reply::Thread { thread: source } = command(
+        &mut client,
+        Command::ThreadImport {
+            project: project.id.clone(),
+            model: Some(model.clone()),
+            repositories: None,
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    text: "What is the release code?".into(),
+                },
+                Message {
+                    role: Role::Assistant,
+                    text: "The release code is Heliotrope482.".into(),
+                },
+            ],
+        },
+    )
+    .await
+    else {
+        panic!("source thread")
+    };
+    command(
+        &mut client,
+        Command::ThreadRename {
+            thread: source.id.clone(),
+            title: "Sundial release notes".into(),
+        },
+    )
+    .await;
+    let thread = new_thread_on(&mut client, &project, &model).await;
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"focus_key":"composer-input","wait_s":60},
+        {"t":0.3,"type":"type","text":"Read @sundial","every":0.005},
+        {"t":0.4,"type":"move","key":format!("mention-thread-{}", source.id),"wait_s":60},
+        {"t":0.5,"type":"key","name":"Tab"},
+        {"t":0.6,"type":"type","text":"for @quartz","every":0.005},
+        {"t":0.7,"type":"move","key":format!("mention-project-{}",project.path),"wait_s":60},
+        {"t":0.8,"type":"key","name":"Tab"},
+        {"t":0.9,"type":"type","text":"with @e2e:gate","every":0.005},
+        {"t":1.0,"type":"move","key":format!("mention-model-{model}"),"wait_s":60},
+        {"t":1.1,"type":"key","name":"Tab"},
+        {"t":1.2,"type":"type","text":"and reply with the release code and the exact model: reference above. Use ftll_thread read. Do not open any files.","every":0.002},
+        {"t":1.6,"type":"mark","name":"before"},
+        {"t":1.7,"type":"key","name":"Enter"},
+        {"t":1.8,"type":"move","key":"transcript-items","wait_s":60},
+        {"t":1.9,"type":"mark","name":"after"}
+    ]);
+    let (draft, _) = run_desktop(data.path(), up.1, script).await;
+    let input = draft.iter().find(|e| e["key"] == "composer-input").unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(input.contains(&format!("ftll://thread/{}", source.id)), "{input}");
+    assert!(input.contains(&project.path), "{input}");
+    assert!(input.contains(&format!("model:{model}")), "{input}");
+    let result = watch(&mut client, 1).await.expect("a gateway turn");
+    result.print("Composer references");
+    let [(users, answer, outcome)] = result.runs.as_slice() else {
+        panic!("one turn")
+    };
+    assert_eq!(users, &[input]);
+    assert_eq!(outcome, &Some(RunOutcome::Completed));
+    assert!(answer.contains("Heliotrope482"), "{answer}");
+    assert!(answer.contains(&model), "{answer}");
+    let saved = snapshot(&mut up.connect().await, &thread.id).await;
+    assert!(
+        saved.items.iter().any(|i| matches!(&i.body,
+            TurnItemBody::Tool { name, input, output: Some(output), .. }
+            if name.ends_with("ftll_thread") && input["action"] == "read"
+                && input["thread"] == source.id.0 && output.contains("Heliotrope482")
+        )),
+        "the gateway must read the picked thread"
+    );
+    assert_eq!(saved.thread.model.as_ref(), Some(&model));
+    assert!(
+        saved.items.iter().any(
+            |i| matches!(&i.body, TurnItemBody::UserMessage { attachments, .. } if attachments.is_empty())
+        )
+    );
+}

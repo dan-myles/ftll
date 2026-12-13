@@ -1,7 +1,7 @@
 //! The composer: the message field and everything around it.
 //!
 //! - [`input`]: the field, its keys (Return or Cmd/Ctrl+Return, history, stash), sending.
-//! - [`popovers`]: `/` commands and `@` file mentions as you type.
+//! - [`popovers`]: `/` commands and `@` mentions as you type.
 //! - [`pickers`]: model and effort (variant), and the context window.
 //! - [`queue`]: messages waiting for the run, with send now, edit, reorder and remove.
 //! - [`attachments`]: pasted, dropped and picked files and images.
@@ -15,6 +15,7 @@ pub mod context;
 mod input;
 pub mod keys;
 pub mod limits;
+mod mentions;
 mod pickers;
 mod popovers;
 pub mod prefs;
@@ -304,6 +305,7 @@ impl State {
         };
         match (asked, reply) {
             (Asked::Models(project), Some(Reply::Models { models, default })) => {
+                let current = self.current_project().as_ref() == Some(&project);
                 self.composer.models.insert(
                     project,
                     Models {
@@ -311,6 +313,11 @@ impl State {
                         default: default.clone(),
                     },
                 );
+                // The first catalog can arrive after the user types @. Keep any
+                // displayed choice in place when adding the newly available models.
+                if current {
+                    self.refresh_model_mentions();
+                }
             }
             (Asked::Commands(project), Some(Reply::SlashCommands { commands })) => {
                 self.composer.commands.insert(project, commands.clone());
@@ -356,7 +363,12 @@ impl State {
             // The banner shows the failure. Don't leave a pending search or
             // an older set of selectable results over this draft.
             (Asked::Files, None) if self.composer.popover.expects_results(request) => {
-                self.composer.popover = Popover::Closed;
+                if let Popover::Files { local, asked, .. } = &mut self.composer.popover {
+                    *asked = None;
+                    if local.is_empty() {
+                        self.composer.popover = Popover::Closed;
+                    }
+                }
             }
             (Asked::Send(sent), None) => {
                 // The daemon refused it: put it back unless the user has moved on.

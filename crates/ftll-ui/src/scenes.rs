@@ -497,6 +497,7 @@ pub const SCENES: &[Scene] = &[
     ("composer-pr", crate::composer::scenes::pull_reference),
     ("composer-pr-history", crate::composer::scenes::past_pulls),
     ("composer-mention", crate::composer::scenes::mention),
+    ("composer-mentions", crate::composer::scenes::mixed_mentions),
     // `$` skills (U6)
     ("composer-skills", crate::composer::scenes::skills),
     // Context chips (U6)

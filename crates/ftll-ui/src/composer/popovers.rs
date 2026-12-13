@@ -1,5 +1,5 @@
 //! What opens above the field as you type: `/` lists commands (FTLL's and the backend's), `@`
-//! searches the workspace's files on the daemon, `$` lists the backend's skills (U6).
+//! finds threads, projects, models and workspace files, `$` lists the backend's skills (U6).
 
 use crate::i18n::Translate;
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
@@ -81,6 +81,7 @@ pub enum Popover {
         start: usize,
         query: String,
         selected: usize,
+        local: Vec<super::mentions::Mention>,
         results: Vec<FileMatch>,
         /// The newest search; replies to older ones are dropped.
         asked: Option<RequestId>,
@@ -134,15 +135,12 @@ impl Popover {
                 {
                     return None;
                 }
-                let results = match std::mem::take(self) {
-                    Popover::Files { results, .. } => results,
-                    _ => Vec::new(),
-                };
                 *self = Popover::Files {
                     start,
                     query: query.clone(),
                     selected: 0,
-                    results,
+                    local: Vec::new(),
+                    results: Vec::new(),
                     asked: None,
                 };
                 Some(query)
@@ -161,14 +159,16 @@ impl Popover {
         if let Popover::Files {
             asked,
             results,
-            selected,
+            local,
             ..
         } = self
             && asked.as_ref() == Some(request)
         {
             *asked = None;
-            *results = files;
-            *selected = 0;
+            *results = files
+                .into_iter()
+                .take(FILE_RESULTS as usize - local.len())
+                .collect();
         }
     }
 }
@@ -313,13 +313,28 @@ impl State {
                 }
             }
             Popover::Pulls(refs) => self.insert_pull(&refs, at),
-            Popover::Files { start, results, .. } => {
-                let Some(found) = results.get(at) else { return };
+            Popover::Files {
+                start,
+                query,
+                local,
+                results,
+                ..
+            } => {
                 let (_, caret) = self.composer.draft.range();
                 let draft = &mut self.composer.draft;
+                if token(&draft.text, caret) != Some(Token::Mention { start, query }) {
+                    return;
+                }
+                let text = if let Some(pick) = local.get(at) {
+                    pick.text()
+                } else if let Some(file) = results.get(at - local.len()) {
+                    self.composer.mentions.push(file.path.clone());
+                    format!("@{}", file.path)
+                } else {
+                    return;
+                };
                 draft.set_selection(start, caret);
-                draft.insert(&format!("@{} ", found.path));
-                self.composer.mentions.push(found.path.clone());
+                draft.insert(&format!("{text} "));
                 self.composer.popover = Popover::Closed;
             }
             // `$` skills (U6): the word becomes `$name`.
@@ -345,7 +360,7 @@ fn rows(composer: &Composer, s: &State) -> usize {
     match &composer.popover {
         Popover::Slash { .. } => s.slash_menu().len(),
         Popover::Pulls(refs) => refs.shown.len(),
-        Popover::Files { results, .. } => results.len(),
+        Popover::Files { local, results, .. } => local.len() + results.len(),
         Popover::Skills { query, .. } => skill_entries(query, s.composer_commands()).len(),
         Popover::Closed => 0,
     }
@@ -512,13 +527,14 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             }
         }
         Popover::Files {
+            local,
             results,
             selected,
             query,
             asked,
             ..
         } => {
-            if results.is_empty() {
+            if local.is_empty() && results.is_empty() {
                 let (key, hint) = if query.is_empty() {
                     ("mention-empty", th.tr("Type to search the workspace").to_owned())
                 } else if asked.is_some() {
@@ -528,8 +544,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         "mention-empty",
                         localized!(
                             th,
-                            "No files match {query:?}",
-                            "No hay archivos que coincidan con {query:?}"
+                            "No matches for {query:?}",
+                            "No hay coincidencias para {query:?}"
                         ),
                     )
                 };
@@ -540,7 +556,24 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .padding(space::X2),
                 ));
             }
-            for (at, found) in results.iter().enumerate() {
+            for (at, pick) in local.iter().enumerate() {
+                let (name, detail) = pick.label(th);
+                let title = row()
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .child(text::clipped(th, name.to_owned(), text::UI).color(th.ink));
+                list = list.child(motion::screen(entry_row(
+                    th,
+                    pick.key(),
+                    at == *selected,
+                    title,
+                    Some(detail),
+                    at,
+                )));
+            }
+            for (index, found) in results.iter().enumerate() {
+                let at = index + local.len();
                 let mut title = row().grow(1.0).shrink();
                 let (folder, name) = match found.path.rsplit_once('/') {
                     Some((folder, name)) => (Some(folder), name),
@@ -551,13 +584,21 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 } else {
                     name.to_owned()
                 };
-                title = title.child(text::line(th, name, text::UI).color(th.ink));
+                let kind = if found.directory {
+                    th.tr("Folder")
+                } else {
+                    th.tr("File")
+                };
+                title = title.child(text::clipped(th, name, text::UI).color(th.ink));
                 list = list.child(motion::screen(entry_row(
                     th,
                     format!("mention-{at}"),
                     at == *selected,
                     title,
-                    folder.map(str::to_owned),
+                    Some(match folder {
+                        Some(folder) => format!("{kind} · {folder}"),
+                        None => kind.to_owned(),
+                    }),
                     at,
                 )));
             }

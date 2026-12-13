@@ -51,7 +51,7 @@ pub fn usage_label(tokens: u64, window: Option<u64>) -> String {
 impl State {
     /// The models the picker offers: what the project's machine lists, less providers turned off
     /// in Settings, plus models added there by hand (Settings and providers).
-    fn picker_models(&self) -> Vec<ModelInfo> {
+    pub(super) fn picker_models(&self) -> Vec<ModelInfo> {
         let Some(project) = self.current_project() else {
             return Vec::new();
         };

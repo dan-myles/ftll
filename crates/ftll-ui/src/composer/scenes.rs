@@ -293,6 +293,7 @@ pub fn mention(s: &mut State) {
         positions: Vec::new(),
     };
     s.composer.popover = Popover::Files {
+        local: vec![],
         start: 29,
         query: "proj".into(),
         selected: 0,
@@ -567,4 +568,21 @@ pub fn attachments(s: &mut State) {
         Pending::bytes(log, "error.log".into(), "text/plain".into(), vec![b'x'; 2_400]),
         Pending::path(folder, "/Users/you/src/ftll/docs".into()),
     ]);
+}
+
+/// A model, a project and a thread alongside a matching workspace file.
+pub fn mixed_mentions(s: &mut State) {
+    idle(s);
+    s.store.shell.projects[1].name = "OpenCode docs".into();
+    s.store.shell.projects[1].path = "/Users/you/src/opencode-docs".into();
+    s.store.shell.threads[0].title = "Check OpenCode reconnects".into();
+    s.composer.set_draft("Compare the changes in @open");
+    s.draft_changed();
+    if let Popover::Files { results, .. } = &mut s.composer.popover {
+        results.push(FileMatch {
+            path: "crates/ftll-opencode/src/openapi.rs".into(),
+            directory: false,
+            positions: vec![],
+        });
+    }
 }
