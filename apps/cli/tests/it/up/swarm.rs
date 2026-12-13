@@ -12,6 +12,8 @@ use ftll_testkit::Client;
 
 use super::{gateway_thread, gateway_tool_turn, local_auth};
 
+mod review;
+
 const MODEL_WAIT: Duration = Duration::from_secs(240);
 
 async fn until(watch: &mut Client, what: &str, ready: impl Fn(&Hubs) -> bool) -> Hubs {
@@ -184,13 +186,18 @@ async fn crew(app: &mut Client, watch: &mut Client, thread: &Thread) {
     })
     .await
     .expect("a lease held by this crew member");
-    let Reply::MessageSent { run, .. } = app.command(Command::MessageSend {
-        thread: thread.id.clone(),
-        text: "Call the question tool now. Ask which color I prefer with options red and blue. Wait for my answer.".into(),
-        attachments: vec![],
-        delivery: Default::default(),
-    }).await.unwrap() else {
-        panic!("question turn")
+    let Reply::MessageSent { run, .. } = app
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "Call ftll_project_board with action get_task for task #1. Do not call any other tools."
+                .into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("Board request")
     };
     // Don't mistake the earlier Board approval for this turn's request.
     let waiting = until(watch, "a new request after the completion", |h| {
@@ -250,12 +257,12 @@ async fn crew(app: &mut Client, watch: &mut Client, thread: &Thread) {
     assert_eq!(lead.wakes[0].sources, std::slice::from_ref(&thread.id));
     assert_eq!(lead.wakes[0].events, expected);
     println!(
-        "The crew held issue #1. Its completion, question and interruption reached the lead in one wake."
+        "The crew held issue #1. Its completion, approval request and interruption reached the lead in one wake."
     );
 }
 
-async fn proposals(app: &mut Client, watch: &mut Client, project: &ProjectId) {
-    let journal = "Release retrospective: missing database backups caused two failed deployments. The team requested exactly one follow-up task, Add a backup check to CI, and one recurring habit, Verify backups before every deployment. Both are still pending. Propose both for user approval with dream_finish.";
+async fn proposals(app: &mut Client, watch: &mut Client, project: &ProjectId) -> (u64, dream::ProposedHabit) {
+    let journal = "Release retrospective: missing database backups caused two failed deployments. The team requested exactly one follow-up task, Add a backup check to CI, and one recurring habit, Verify backups before every deployment. Record the deployment risk in facts/deployment.md with a memory file write. Both are still pending. Propose both for user approval with dream_finish.";
     let write = |day: &str| {
         Command::Memory(memory::Command::Write {
             project: project.clone(),
@@ -335,6 +342,7 @@ async fn proposals(app: &mut Client, watch: &mut Client, project: &ProjectId) {
         "Dream covered {waiting} inputs, left one new entry unread and proposed task #{} and habit {}.",
         task.seq, habit.id
     );
+    (run, habit.clone())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -362,6 +370,7 @@ async fn crew_reports_dream_proposals_and_wake_budget() {
                 model: thread.model.clone(),
                 coalesce_ms: Some(coalesce),
                 wakes_per_hour: Some(budget),
+                rotate_turns: Some(1),
                 ..Default::default()
             },
         })
@@ -393,7 +402,7 @@ async fn crew_reports_dream_proposals_and_wake_budget() {
     )
     .await;
     crew(&mut app, &mut watch, &thread).await;
-    proposals(&mut app, &mut watch, project).await;
+    let (run, habit) = proposals(&mut app, &mut watch, project).await;
 
     // The dream's completion spends the only wake. Closing the issue must wait.
     accepted(&mut app, configure(0, 1)).await;
@@ -438,5 +447,65 @@ async fn crew_reports_dream_proposals_and_wake_budget() {
     assert_eq!(resumed.wakes.len(), 2);
     assert!(resumed.wakes[0].summaries.iter().any(|s| s.contains("#1")));
     println!("The hourly limit held issue #1 until reset, then delivered it exactly once.");
+    let [first, second] = resumed.sessions.as_slice() else {
+        panic!("a fresh PM after one turn")
+    };
+    assert_ne!(first, second);
+    assert_eq!(resumed.pm.as_ref(), Some(second));
+    assert_eq!(resumed.wakes[0].thread, *second);
+    assert!(resumed.wakes[0].rotation && !resumed.wakes[1].rotation);
+    let fresh = crate::e2e_composer::snapshot(&mut app, second).await;
+    let message = fresh
+        .items
+        .iter()
+        .find_map(|item| match &item.body {
+            TurnItemBody::UserMessage { text, .. } => Some(text),
+            _ => None,
+        })
+        .expect("rotation message");
+    assert!(message.starts_with("<ftll-rotation>") && message.contains(first.as_str()));
+    assert!(message.contains("Goal: Acknowledge each update") && message.contains("#1"));
+    assert_eq!(crate::e2e_composer::snapshot(&mut app, first).await.runs.len(), 1);
+    println!(
+        "The second wake rotated the PM and carried its predecessor, goal and issue into the new thread."
+    );
+    accepted(&mut app, configure(600_000, 10)).await;
+    review::review_dream(&mut app, project, run, &habit).await;
+    let other = tempfile::tempdir().unwrap();
+    let Reply::Project { project: triage } = app
+        .command(Command::ProjectAdd {
+            path: other.path().to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("second project")
+    };
+    let Reply::Thread { thread: volunteer } = app
+        .command(Command::ThreadCreate {
+            project: triage.id.clone(),
+            title: Some("Triage notes".into()),
+            model: thread.model.clone(),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("triage thread")
+    };
+    review::requests(&mut app, &triage.id, &data.path().join("commander")).await;
+    review::lifecycle(&mut app, &mut watch, &volunteer).await;
+    let auth = local_auth(&data.path().join("commander"));
+    tokio::time::timeout(super::WAIT, async {
+        while crate::e2e_delegate::threads(up.addr, &auth)
+            .await
+            .iter()
+            .any(|t| t.id == volunteer.id)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("deleted captain thread to leave the shell");
     up.stop();
 }

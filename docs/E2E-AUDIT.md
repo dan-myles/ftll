@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 51 | 30 | 0 | 81 |
+| IMP | 57 | 24 | 0 | 81 |
 | NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 196 | 60 | 0 | 256 |
+| Total | 202 | 54 | 0 | 256 |
 
 ## How to read the table
 
@@ -319,7 +319,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Project manager thread with model picker](PARITY.md#L238) | CORE | a | `e2e/hub.sh` configures the orchestrator model and verifies its reply. The picker has Runtime coverage. |
 | [Event inbox, coalescing and the wake loop](PARITY.md#L239) | CORE | a | `e2e_bootstrap` checks wake summaries and the Board result. Coalescing has simulation coverage. |
 | [Circuit breaker (hourly budget, tight loop, consecutive failures) with reset](PARITY.md#L240) | CORE | a | `e2e/swarm-inbox.sh` trips the hourly breaker, holds the completed issue until reset, then delivers it once. Tight loops and consecutive failures have component coverage. |
-| [Session rotation with a brief, model fallback and failure alert](PARITY.md#L241) | IMP | b | hub_simulation checks the rotation brief at turn 41. |
+| [Session rotation with a brief, model fallback and failure alert](PARITY.md#L241) | IMP | a | `e2e/swarm-inbox.sh` rotates after one turn, checks the new brief names the previous PM, goal and issue and reads the old thread. Model fallback and alerts retain simulation coverage. |
 | [Per-turn project context injection, capped, zero cost for non-hub projects](PARITY.md#L242) | CORE | a | `e2e/hub.sh` reads the bounded instruction entry from OpenCode. |
 | [Delegation charter: Board first, workers in worktrees](PARITY.md#L243) | IMP | b | `tools::hub` checks the charter. Bootstrap reaches review but does not assert worktree placement. |
 | [Worker model preferences (implementation, review) applied to delegations](PARITY.md#L244) | IMP | b | `tools::federation` checks implementation and review model choices. |
@@ -341,11 +341,11 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Memory files with revisions, actors, `expected_revision`, revert](PARITY.md#L256) | CORE | a | `e2e/memory.sh` compares an agent’s fact revision with the file on disk. Revert has component coverage. |
 | [Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/`](PARITY.md#L257) | CORE | a | `e2e_dream` checks a revised fact and untouched INSTRUCTIONS.md. Explicit refusal has component coverage. |
-| [Provisional habits: propose, probation, keep, dismiss, promote, prune stale](PARITY.md#L258) | IMP | b | `tools::memory` checks probation and user-signed promotion. The Memory tab tests press Promote. |
-| [Open user requests `R-n` that only the commander closes or reopens](PARITY.md#L259) | IMP | b | `tools::memory` checks request creation and refuses an agent’s attempt to erase it. |
+| [Provisional habits: propose, probation, keep, dismiss, promote, prune stale](PARITY.md#L258) | IMP | a | `e2e/swarm-inbox.sh` checks a dream habit on probation, keeps it, promotes it and reads it in Rules. Dismissal and pruning retain component coverage. |
+| [Open user requests `R-n` that only the commander closes or reopens](PARITY.md#L259) | IMP | a | `e2e/swarm-inbox.sh` opens a request, refuses to overwrite its line, closes it, reopens it and checks the line returns. |
 | [Memory search and paged reads](PARITY.md#L260) | CORE | a | `scripts/e2e/memory.sh --pages` found two mixed-case hits on line 2 in separate files. OpenCode followed the cursor from offset 0 to 3 and read the last word on page two through the gateway. |
 | [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | a | `scripts/e2e/memory.sh --pages` opened Rules at revision 2 in the desktop and reverted to revision 1. The rendered heading and paragraph and the commander’s revision 3 matched the original Markdown. |
-| [Disk safety: path, symlink and size limits on memory files](PARITY.md#L262) | IMP | b | `tools::memory` refuses invalid paths and symlinks. Memory crash tests check revision recovery. |
+| [Disk safety: path, symlink and size limits on memory files](PARITY.md#L262) | IMP | a | `e2e/swarm-inbox.sh` refuses an invalid path, a linked folder and an oversized file. It checks that no file appeared in either destination. |
 
 ### Dreaming
 
@@ -354,7 +354,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Dream runs as a dedicated read-only worker with revision-checked tools](PARITY.md#L263) | CORE | a | `e2e/dream.sh` runs a dedicated worker and reads back its revised facts. |
 | [Triggers: manual, idle, nightly at a set time](PARITY.md#L264) | CORE | a | `e2e_dream` starts a manual run. Idle and nightly schedules have component coverage. |
 | [`dream_inputs` coverage and `dream_finish` with proposed tasks and habits](PARITY.md#L265) | CORE | a | `e2e/swarm-inbox.sh` writes a journal, runs the real dream worker, and checks input coverage, proposed task and probation habit, then leaves a new entry for the next dream. |
-| [Dream run list, per-run revisions, revert a run; `partial` on time cap](PARITY.md#L266) | IMP | b | `hub::dreams::tests` and hub_simulation cover history, revert and a partial run at the cap. |
+| [Dream run list, per-run revisions, revert a run; `partial` on time cap](PARITY.md#L266) | IMP | a | `e2e/swarm-inbox.sh` reads the run’s revisions, reverts them and checks both file contents and history. The time cap retains simulation coverage. |
 | [Code-drift check on memory citations](PARITY.md#L267) | NICE | a | `e2e_dream` moves code and checks the corrected citation and revision. |
 
 ### Board
@@ -412,7 +412,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Create a captain: name, project, host, model, access](PARITY.md#L303) | CORE | a | `e2e/captain-ui.sh` creates a named swarm and checks the saved project, name and machine. |
-| [Promote a thread to a captain; demote, archive, delete](PARITY.md#L304) | IMP | b | `tools::captain` exercises lifecycle commands with a scripted fleet. |
+| [Promote a thread to a captain; demote, archive, delete](PARITY.md#L304) | IMP | a | `e2e/swarm-inbox.sh` promotes, archives, restores and demotes one thread, then promotes it again and checks deletion in both the hub and the thread list. |
 | [Crew: threads a captain starts join; add, release, move between crews](PARITY.md#L305) | CORE | a | `e2e_captain` verifies the launched thread joins the crew. Reassignment has component tests. |
 | [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | a | `e2e/swarm-inbox.sh` checks completed, waiting and failed turns in the captain inbox, then drains them in one manual wake. |
 | [Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned](PARITY.md#L307) | CORE | a | `e2e/swarm-inbox.sh` writes five Drive files, reads two revisions of NOTES.md and rejects a stale write. |
