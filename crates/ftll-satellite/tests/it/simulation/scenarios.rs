@@ -1966,3 +1966,12 @@ fn an_unanswered_retry_recovers_the_original_partial_reply() {
 fn concurrent_follow_ups_keep_their_own_child_work() {
     clean(crate::simulation::random(25656));
 }
+
+/// A replacement server can take a steer in the same tick as the crash
+/// or start handling a child report before storing its first message.
+#[test]
+fn a_replacement_server_does_not_inherit_the_dead_period() {
+    for seed in [36462, 36736] {
+        clean(crate::simulation::random(seed));
+    }
+}

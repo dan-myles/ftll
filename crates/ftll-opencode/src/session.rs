@@ -3334,6 +3334,18 @@ impl Session {
                             .is_none_or(|created| created <= died)
                     })
                     .unwrap_or(fresh.len());
+                // A replacement can take a waiting steer in the same clock
+                // tick as the crash. A prompt after an unfinished assistant
+                // step starts new work even when their timestamps tie.
+                let cut = fresh[cut..]
+                    .windows(2)
+                    .take_while(|pair| pair[0].pointer("/time/created").and_then(Value::as_f64) == Some(died))
+                    .position(|pair| {
+                        matches!(pair[0]["type"].as_str(), Some("user" | "synthetic"))
+                            && pair[1]["type"] == "assistant"
+                            && pair[1].pointer("/time/completed").is_none()
+                    })
+                    .map_or(cut, |offset| cut + offset + 1);
                 let older = fresh.split_off(cut);
                 std::mem::replace(&mut fresh, older)
             }
@@ -3382,7 +3394,17 @@ impl Session {
                 self.mark.markers = at_marker + 1;
             }
         }
-        let open = if newer.is_empty() {
+        // The new server can be active before it stores its first
+        // message. It cannot resume an unfinished step of the old server.
+        let restarted = snapshot.active
+            && died.is_some_and(|death| {
+                open.first().is_some_and(|m| {
+                    m.pointer("/time/created")
+                        .and_then(Value::as_f64)
+                        .is_some_and(|at| at < death)
+                })
+            });
+        let open = if newer.is_empty() && !restarted {
             open
         } else {
             if !baseline {
