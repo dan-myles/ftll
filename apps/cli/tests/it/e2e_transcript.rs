@@ -382,3 +382,134 @@ Only Saffron made the cut.
         "Find opened the hidden match in the first reply. The table, task, Rust block and Copy confirmation rendered."
     );
 }
+
+/// A provider may omit reasoning. Use known, synthetic text for the disclosure
+/// and keep both turns on the same real FTLL and OpenCode processes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/turn-details.sh"]
+async fn inspect_a_gateway_turn_and_expand_a_sample_reasoning_part() {
+    use super::e2e_bootstrap::git;
+    use super::e2e_composer::{gateway_project, install_endpoint, run_desktop, snapshot};
+    use super::e2e_delegate::{finished, local_auth};
+    use super::e2e_two_satellites::accounts::{STAND_IN_KEY, stand_in};
+    use serde_json::{Value, json};
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    git(folder.path(), &["init", "-q", "-b", "release"]);
+    git(folder.path(), &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let (up, mut client, project, gateway) = gateway_project(data.path(), folder.path()).await;
+    let auth = local_auth(&data.path().join("commander"));
+    let turn = async |client: &mut Client, model: &str, word: &str| {
+        let Reply::Thread { thread } = client
+            .command(Command::ThreadCreate {
+                project: project.id.clone(),
+                title: Some(format!("Check {word}")),
+                model: Some(model.into()),
+                workspace: Default::default(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("thread")
+        };
+        client
+            .command(Command::MessageSend {
+                thread: thread.id.clone(),
+                text: format!("Reply with exactly {word}."),
+                attachments: vec![],
+                delivery: Default::default(),
+            })
+            .await
+            .unwrap();
+        let answer = finished(up.1, &auth, &thread.id).await;
+        assert_eq!(answer.outcome, RunOutcome::Completed);
+        assert!(answer.said.contains(word));
+        snapshot(client, &thread.id).await
+    };
+    let has = |tree: &[Value], word: &str| {
+        tree.iter()
+            .any(|e| e["inert"] != true && e["text"].as_str().is_some_and(|s| s.contains(word)))
+    };
+    let real = turn(&mut client, &gateway, "Saffron").await;
+    assert!(real.usage.is_some_and(|u| u.context_tokens > 0));
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",real.thread.id),"wait_s":60},
+        {"t":0.2,"type":"move","key":"git-branch","wait_s":60},
+        {"t":0.3,"type":"move","key":"context-usage","wait_s":60},
+        {"t":0.4,"key":format!("copy-{}",real.runs[0].id),"wait_s":60},
+        {"t":0.5,"type":"move","key":"toast","wait_s":60},
+        {"t":0.6,"type":"mark","name":"before"},
+        {"t":0.7,"type":"key","name":"i","cmd":true},
+        {"t":0.8,"type":"move","key":"details-usage","wait_s":60},
+        {"t":0.9,"type":"mark","name":"after"}
+    ]);
+    let (copied, details) = run_desktop(data.path(), up.1, script).await;
+    assert!(has(&copied, "Copied the reply"));
+    assert!(copied.iter().any(|e| {
+        e["key"] == "turn-facts"
+            && e["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("s · ") && s.contains(" in · ") && s.contains(" out"))
+    }));
+    assert!(
+        copied
+            .iter()
+            .any(|e| e["key"] == "context-usage" && e["text"].as_str().is_some_and(|s| s.contains('/')))
+    );
+    for expected in [&gateway[..], "release", "tokens in context", " in · "] {
+        assert!(
+            details
+                .iter()
+                .any(|e| e["path"].as_str().is_some_and(|p| p.contains("details"))
+                    && e["text"].as_str().is_some_and(|s| s.contains(expected))),
+            "missing {expected}"
+        );
+    }
+    println!(
+        "The gateway reply showed duration, token counts and the context meter. Copy confirmed. Details showed the model, branch and usage."
+    );
+
+    let (url, _) = stand_in(true).await;
+    install_endpoint(&up, "Reasoning fixture", &url, "stand-in", STAND_IN_KEY).unwrap();
+    let model = "reasoning-fixture/stand-in";
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let Reply::Models { models, .. } = client
+            .command(Command::ModelList {
+                project: project.id.clone(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("models")
+        };
+        if models.iter().any(|m| m.id == model) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "sample model unavailable");
+    }
+    let sample = turn(&mut client, model, "pong").await;
+    let item = sample
+        .items
+        .iter()
+        .find(
+            |it| matches!(&it.body,TurnItemBody::Reasoning{text,streaming:false} if text.contains("Juniper")),
+        )
+        .expect("OpenCode mapped the sample reasoning");
+    let toggle = format!("reasoning-toggle-{}", item.id);
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",sample.thread.id),"wait_s":60},
+        {"t":0.3,"type":"move","key":format!("title-of-{}",sample.thread.id),"wait_s":60},
+        {"t":0.4,"type":"move","key":format!("copy-{}",sample.runs[0].id),"wait_s":60},
+        {"t":0.5,"key":format!("toggle-turn-{}",sample.runs[0].id),"wait_s":60},
+        {"t":0.7,"type":"move","key":toggle,"wait_s":60},
+        {"t":0.8,"type":"mark","name":"before"},
+        {"t":0.9,"key":toggle},
+        {"t":1.2,"type":"mark","name":"after"}
+    ]);
+    let (folded, expanded) = run_desktop(data.path(), up.1, script).await;
+    assert!(has(&folded, "Thought") && has(&folded, "pong") && !has(&folded, "Juniper"));
+    assert!(has(&expanded, "Juniper") && has(&expanded, "pong"));
+    println!("OpenCode delivered the local sample. The desktop hid Juniper until the disclosure opened.");
+}

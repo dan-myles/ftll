@@ -30,7 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 const MODEL_WAIT: Duration = Duration::from_secs(240);
 const PROMPT: &str = "Reply with exactly: pong";
-const STAND_IN_KEY: &str = "sk-e2e-standin-k1-7f3a9c21";
+pub(crate) const STAND_IN_KEY: &str = "sk-e2e-standin-k1-7f3a9c21";
 
 pub(crate) struct Stopping(pub(crate) Child);
 
@@ -107,7 +107,7 @@ pub(crate) fn gateway() -> Option<Endpoint> {
 /// A stand-in OpenAI-compatible server: lists one model, and answers every chat completion with
 /// "pong", streamed, only when sent `STAND_IN_KEY`. Returns its base URL and the Authorization
 /// headers it was sent.
-async fn stand_in() -> (String, Arc<Mutex<Vec<String>>>) {
+pub(crate) async fn stand_in(reasoning: bool) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -175,8 +175,16 @@ async fn stand_in() -> (String, Arc<Mutex<Vec<String>>>) {
                             "data: {{\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"stand-in\",\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":{finish}}}]}}\n\n"
                         )
                     };
+                    let thought = if reasoning {
+                        chunk(
+                            r#"{"role":"assistant","reasoning_content":"Reviewing **Juniper**."}"#,
+                            "null",
+                        )
+                    } else {
+                        String::new()
+                    };
                     format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{}{}data: [DONE]\n\n",
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{thought}{}{}data: [DONE]\n\n",
                         chunk(r#"{"role":"assistant","content":"pong"}"#, "null"),
                         chunk("{}", "\"stop\"")
                     )
@@ -211,7 +219,7 @@ async fn an_endpoint_added_once_on_the_commander_answers_a_thread_on_another_sat
             (endpoint, None)
         }
         None => {
-            let (base_url, seen) = stand_in().await;
+            let (base_url, seen) = stand_in(false).await;
             println!("endpoint: a stand-in at {base_url} (the gateway run is owed: no gateway file)");
             (
                 Endpoint {

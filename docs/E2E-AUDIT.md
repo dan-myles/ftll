@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 111 | 1 | 0 | 112 |
-| IMP | 34 | 47 | 0 | 81 |
+| CORE | 112 | 0 | 0 | 112 |
+| IMP | 37 | 44 | 0 | 81 |
 | NICE | 27 | 30 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 177 | 78 | 0 | 255 |
+| Total | 181 | 74 | 0 | 255 |
 
 ## How to read the table
 
@@ -70,7 +70,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Find in current thread (mod+f)](PARITY.md#L42) | IMP | a | Live `scripts/e2e-transcript.sh --gateway` used Cmd+F to jump from a new reply to a case-insensitive match inside closed details in the first imported reply. |
 | [Move thread to another project/folder](PARITY.md#L43) | NICE | a | `e2e_two_satellites::extras` moves the transcript to another project and checks the new session. |
 | [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |
-| [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | b | `details::tests` opens details by key and follows the fork link. |
+| [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | a | Live `scripts/e2e/turn-details.sh` opened Details with Cmd+I after a gateway turn and checked its model, Git branch, context and token counts. No linked PR or tasks in this run. |
 | [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | b | windows tests cover independent window state and subscriptions. |
 | [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | b | `sidebar::tests` exercises digit and bracket navigation. |
 | [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | b | `sidebar::tests` checks Resume. `e2e_composer` covers crash reconciliation without pressing Resume. |
@@ -86,7 +86,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | a | Live `scripts/e2e/file-links.sh` clicked a gateway reply linking to report.txt#L901. The Files viewer showed the expected text in chunk 7 with chunk 0 unmounted. The Runtime test checks that a pending edit survives a second link. |
 | [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | b | `thread::tests` draws a Mermaid fence and waits for math to replace the source. |
 | [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
-| [Reasoning/thinking display](PARITY.md#L56) | CORE | b | `thread::tests` folds and unfolds reasoning. |
+| [Reasoning/thinking display](PARITY.md#L56) | CORE | a | Live `scripts/e2e/turn-details.sh` sent a synthetic reasoning field through a local model endpoint, real OpenCode and FTLL. Opening the finished turn exposed a folded Thought. Clicking it revealed the sample text. The gateway turn supplied the usage check, not the sample. |
 | [Tool-call activity log (commands with live output, file reads, searches, web search, MCP/dynamic tools) grouped and expandable](PARITY.md#L57) | CORE | a | `e2e-transcript.sh` requires a tool call and draws the resulting snapshot in Rune. Expansion has Runtime coverage. |
 | [Tool-call visibility modes (show all / hide successful / hide all / Zen)](PARITY.md#L58) | IMP | b | `thread::tests` hides successful calls and then all calls. |
 | [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | a | Live `scripts/e2e/file-links.sh` expanded the gateway write in the changes card, checked the new line and opened the turn diff for result.txt. |
@@ -94,7 +94,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Images in messages (thumbnails, zoom, save)](PARITY.md#L62) | CORE | a | `e2e-composer.sh --gateway` sends an image and reads its thumbnail bytes. Zoom and decode have Runtime tests. |
 | [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the import notice alongside the new gateway reply. It did not exercise errors or compaction. |
 | [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | b | `thread::tests` expands a subagent card and redraws nested output. |
-| [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | b | thread items tests check duration and usage formatting. No live turn-footer copy check. |
+| [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | a | Live `scripts/e2e/turn-details.sh` checked elapsed time, input and output counts and the desktop Copy reply confirmation on a gateway turn. It did not read the system clipboard. |
 | [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |
 | [Read aloud (TTS)](PARITY.md#L67) | NICE | b | speech tests use a stand-in voice and check start, stop and plain text. |
 | [Visual HTML renders / MCP Apps inline](PARITY.md#L68) | NICE | b | `visual::tests` rerenders static HTML. The live chart test does not exercise HTML. |
@@ -124,7 +124,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Prompt stash (mod+s)](PARITY.md#L89) | NICE | b | `composer::tests` stashes and restores the draft. |
 | [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
 | [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
-| [Context window / usage-limit display and resume-at-reset](PARITY.md#L92) | IMP | b | composer and satellite sidebar tests simulate a reset. The live gateway only reads limits. |
+| [Context window / usage-limit display and resume-at-reset](PARITY.md#L92) | IMP | a | Live `scripts/e2e/turn-details.sh` checked a positive context count, the composer window meter and the Details context after a gateway reply. Exhaustion and automatic resume at reset remain component-tested. |
 | [Voice dictation](PARITY.md#L93) | NICE | b | speech tests check focus and the host request with a stand-in dictation service. |
 | [Prompt length validation (120k chars)](PARITY.md#L94) | NICE | b | `a_message_over_the_limit_is_held_back` checks the composer limit. |
 

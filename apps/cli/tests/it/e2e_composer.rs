@@ -471,17 +471,16 @@ fn add_gateway(up: &Up) -> Option<String> {
         values.get("BASE_URL")?.trim_end_matches('/'),
         values.get("MODEL")?,
     );
+    install_endpoint(up, "E2E gateway", base_url, model, &key)?;
+    println!("gateway added as an endpoint account; model e2e-gateway/{model}");
+    Some(format!("e2e-gateway/{model}"))
+}
+
+pub(super) fn install_endpoint(up: &Up, name: &str, base_url: &str, model: &str, key: &str) -> Option<()> {
     let mut add = Process::new(env!("CARGO_BIN_EXE_ftll"))
         .args(["accounts", "--port", &up.1.port().to_string(), "--data-dir"])
         .arg(up.2.join("commander"))
-        .args([
-            "add-endpoint",
-            "E2E gateway",
-            "--base-url",
-            base_url,
-            "--models",
-            model,
-        ])
+        .args(["add-endpoint", name, "--base-url", base_url, "--models", model])
         .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -498,10 +497,9 @@ fn add_gateway(up: &Up) -> Option<String> {
         String::from_utf8_lossy(&done.stdout),
         String::from_utf8_lossy(&done.stderr)
     );
-    assert!(!said.contains(&key), "the key never shows");
+    assert!(!said.contains(key), "the key never shows");
     assert!(done.status.success(), "ftll accounts add-endpoint failed: {said}");
-    println!("gateway added as an endpoint account; model e2e-gateway/{model}");
-    Some(format!("e2e-gateway/{model}"))
+    Some(())
 }
 
 /// The thread as the commander shows it now, from a fresh subscription.
