@@ -443,6 +443,7 @@ fn allowed(scene: &str, f: &motion_gate::Finding, findings: &[motion_gate::Findi
 /// the moving row's solid panel to paint between the two titles on every frame.
 fn check_sidebar_titles(scene: &str, rec: &motion_gate::Recording) {
     let mut frames = vec![(Vec::new(), Vec::new()); rec.frames];
+    let mut statuses = vec![std::collections::HashMap::new(); rec.frames];
     for track in &rec.tracks {
         let Some((_, path)) = track.path.split_once("/row-thread-") else {
             continue;
@@ -450,6 +451,14 @@ fn check_sidebar_titles(scene: &str, rec: &motion_gate::Recording) {
         let Some((id, child)) = path.split_once('/') else {
             continue;
         };
+        if let Some((_, label)) = child.split_once("/status-words.") {
+            for &(frame, sample) in &track.frames {
+                if sample.op > 0.0 && sample.text_rect.is_some() {
+                    let shown = statuses[frame].entry(id).or_insert(label);
+                    assert_eq!(*shown, label, "{scene} frame {frame}: two status lines on {id}");
+                }
+            }
+        }
         if !child.contains("/title-") && !child.contains("/crossing-") {
             continue;
         }
@@ -464,6 +473,14 @@ fn check_sidebar_titles(scene: &str, rec: &motion_gate::Recording) {
             } else if sample.op == 1.0 && paint.colors[motion_gate::check::paint::C_FILL].a == 1.0 {
                 covers.push((id, paint.rank, sample.vis));
             }
+        }
+    }
+    if scene == "motion-sidebar" {
+        for label in ["needs approval", "needs input", "failed"] {
+            assert!(
+                statuses.iter().any(|frame| frame.get("t-idle") == Some(&label)),
+                "missing sidebar status {label}"
+            );
         }
     }
     let mut crossings = 0;

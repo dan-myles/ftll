@@ -57,6 +57,9 @@ pub fn sidebar(s: &mut State) {
             )),
         ),
         (2.8, status(45, "t-run", ThreadStatus::Idle)),
+        // The same two-line row can change its question without changing height.
+        (4.0, status(47, "t-idle", ThreadStatus::NeedsInput)),
+        (4.65, status(48, "t-idle", ThreadStatus::Failed)),
     ];
     if let Some(thread) = arriving {
         // The new thread named by its agent, as it works: its new title rises in place.

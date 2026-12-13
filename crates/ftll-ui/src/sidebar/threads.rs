@@ -325,7 +325,14 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             Glance::Failed => th.fail,
             _ => th.ink3,
         };
-        items.push(text::clipped(th, words, text::FIGURE).color(ink).shrink());
+        // Keep the clock and other details still. Only the new status fades
+        // in, even when the row itself is moving into place.
+        items.push(motion::screen(
+            text::clipped(th, words, text::FIGURE)
+                .key(format!("status-words.{}", glance.label()))
+                .color(ink)
+                .shrink(),
+        ));
     }
     if let Some(machine) = away_machine(s, thread) {
         items.push(item(
@@ -600,8 +607,8 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 // A status changes in place. In a group the project takes the time's
                 // old spot, so retire that line before showing the clock at the other end.
                 let named = super::layout::away_from_project(&s.sidebar, thread);
-                let label = glance.map_or("", Glance::label);
-                let line = motion::swap("meta", label, row())
+                let line = row()
+                    .key("meta")
                     .w_full()
                     .h(META)
                     .gap(space::X3)

@@ -534,7 +534,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 | Screen | What moves now | How |
 | --- | --- | --- |
-| Sidebar rows | A new title clears the old one and rises 4 pt. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
+| Sidebar rows | A new title clears the old one and rises 4 pt. On a detailed row, only the changed status fades in. The clock and project stay put. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
 | Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
