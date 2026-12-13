@@ -3699,6 +3699,29 @@ impl Session {
             .map(str::to_owned)
     }
 
+    /// A replay lookup stops at its prompt. The checkpoint read can also
+    /// show a child report that started this same period before the prompt.
+    fn joined_background_work(&self, fresh: &[Value], id: &str) -> bool {
+        let Some(at) = fresh.iter().position(|m| m["id"] == id) else {
+            return false;
+        };
+        let older = &fresh[at + 1..];
+        let earlier = older.split(crate::mapper::is_idle).next().unwrap_or_default();
+        let Some(first) = earlier.last().filter(|m| m["type"] == "synthetic") else {
+            return false;
+        };
+        // An earlier user owns its own work. An unfinished step or a
+        // server death can mean the idle marker between periods is missing.
+        let created = |m: &Value| m.pointer("/time/created").and_then(Value::as_f64);
+        !earlier.iter().any(|m| {
+            m["type"] == "user" || (m["type"] == "assistant" && m.pointer("/time/completed").is_none())
+        }) && created(first)
+            .zip(created(&fresh[at]))
+            .is_some_and(|(before, taken)| {
+                !self.deaths.iter().any(|death| *death >= before && *death < taken)
+            })
+    }
+
     /// Composer: where each replayed prompt OpenCode admitted again went. Still pending, it is taken
     /// as usual; in the period going, that period owns it. In a period that has ended (it was taken
     /// before the restart), that period's work goes to the replay's run, and a replayed start ends
@@ -3733,6 +3756,7 @@ impl Session {
             .position(|m| cursor.is_some() && m.get("id").and_then(Value::as_str) == cursor)
             .unwrap_or(snapshot.messages.len());
         let fresh = &snapshot.messages[..at];
+        let checkpoint_known = cursor == Some("") || at < snapshot.messages.len();
         let (unread, replays): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays)
             .into_iter()
             .partition(|(_, _, before)| *before >= fetch);
@@ -3750,7 +3774,6 @@ impl Session {
                 .or(dead.filter(|_| died));
             match period {
                 Some(period) => {
-                    settled.push(id.clone());
                     // From the replay's own message on (newest first): with no idle marker between,
                     // what came before it may be another period that died.
                     let from = period
@@ -3810,6 +3833,17 @@ impl Session {
                         kind(m).as_deref() == Some("assistant") && m.pointer("/time/completed").is_none()
                     });
                     into_dead |= unfinished;
+                    // Let take_ended claim the whole period once, including
+                    // work OpenCode did before taking this retry.
+                    if start
+                        && checkpoint_known
+                        && !into_dead
+                        && !late_idle
+                        && self.joined_background_work(fresh, &id)
+                    {
+                        continue;
+                    }
+                    settled.push(id.clone());
                     // Past its own part, what a later period did: not the replay's run's.
                     let first = if into_dead { newer.len() - own.count() } else { 0 };
                     if into_dead {

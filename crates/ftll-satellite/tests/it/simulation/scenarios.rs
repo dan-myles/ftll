@@ -1975,3 +1975,10 @@ fn a_replacement_server_does_not_inherit_the_dead_period() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// A child report wakes OpenCode. It takes a retry between its reply and
+/// its tool, and the next read must keep both in the same run.
+#[test]
+fn a_retry_does_not_split_a_child_reports_reply_from_its_tool() {
+    clean(crate::simulation::random(8995));
+}
