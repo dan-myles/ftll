@@ -71,19 +71,22 @@ pub(super) async fn add_gateway(
     addr: std::net::SocketAddr,
     commander_dir: &std::path::Path,
     client: &mut Client,
+    endpoint: &(String, String, String),
+) -> String {
+    add_named_gateway(addr, commander_dir, client, endpoint, "E2E gateway").await
+}
+
+pub(super) async fn add_named_gateway(
+    addr: std::net::SocketAddr,
+    commander_dir: &std::path::Path,
+    client: &mut Client,
     (base_url, model, key): &(String, String, String),
+    name: &str,
 ) -> String {
     let mut add = Process::new(FTLL)
         .args(["accounts", "--port", &addr.port().to_string(), "--data-dir"])
         .arg(commander_dir)
-        .args([
-            "add-endpoint",
-            "E2E gateway",
-            "--base-url",
-            base_url,
-            "--models",
-            model,
-        ])
+        .args(["add-endpoint", name, "--base-url", base_url, "--models", model])
         .env(KEYCHAIN.0, KEYCHAIN.1)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -96,7 +99,7 @@ pub(super) async fn add_gateway(
     }
     let output = add.wait_with_output().unwrap();
     assert!(output.status.success(), "ftll accounts add-endpoint failed");
-    let wanted = format!("e2e-gateway/{model}");
+    let wanted = format!("{}/{model}", ftll_protocol::credential::provider_id(name));
     // The satellite takes the account before the thread uses it.
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

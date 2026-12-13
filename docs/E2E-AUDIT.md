@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 66 | 15 | 0 | 81 |
+| IMP | 73 | 8 | 0 | 81 |
 | NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 215 | 41 | 0 | 256 |
+| Total | 222 | 34 | 0 | 256 |
 
 ## How to read the table
 
@@ -321,18 +321,18 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Circuit breaker (hourly budget, tight loop, consecutive failures) with reset](PARITY.md#L240) | CORE | a | `e2e/swarm-inbox.sh` trips the hourly breaker, holds the completed issue until reset, then delivers it once. Tight loops and consecutive failures have component coverage. |
 | [Session rotation with a brief, model fallback and failure alert](PARITY.md#L241) | IMP | a | `e2e/swarm-inbox.sh` rotates after one turn, checks the new brief names the previous PM, goal and issue and reads the old thread. Model fallback and alerts retain simulation coverage. |
 | [Per-turn project context injection, capped, zero cost for non-hub projects](PARITY.md#L242) | CORE | a | `e2e/hub.sh` reads the bounded instruction entry from OpenCode. |
-| [Delegation charter: Board first, workers in worktrees](PARITY.md#L243) | IMP | b | `tools::hub` checks the charter. Bootstrap reaches review but does not assert worktree placement. |
-| [Worker model preferences (implementation, review) applied to delegations](PARITY.md#L244) | IMP | b | `tools::federation` checks implementation and review model choices. |
+| [Delegation charter: Board first, workers in worktrees](PARITY.md#L243) | IMP | a | `e2e/hubs.sh` asks the PM to create both tasks first, verifies the tool order and checks both worktrees start at the repository's HEAD. |
+| [Worker model preferences (implementation, review) applied to delegations](PARITY.md#L244) | IMP | a | `e2e/hubs.sh` launches without a model and checks each worker’s configured model. The PM and both workers use distinct provider IDs on the same test gateway. |
 | [Overview tab: metrics, active threads, workers, Outbox on top](PARITY.md#L245) | CORE | a | `e2e/outbox-ui.sh` opens the overview. `e2e_bootstrap` observes worker metrics and a wake. |
-| [Threads tab: Waiting on you, Working, Idle, Reminder set, Settled](PARITY.md#L246) | IMP | b | `hub::tests` groups a swarm’s threads. |
-| [PM thread view filter (All activity / For me), folded inbox cards](PARITY.md#L247) | IMP | b | `hub::tests` checks folded background work and filter changes. |
-| [Hubs section in the sidebar, user-ordered, with status and unread counts](PARITY.md#L248) | IMP | b | `hub::tests` drags swarm rows and checks unread counts. |
-| [Resizable hub split panes; PM chat beside the hub](PARITY.md#L249) | IMP | b | `hub::tests` drags the split beside the orchestrator. |
+| [Threads tab: Waiting on you, Working, Idle, Reminder set, Settled](PARITY.md#L246) | IMP | a | `e2e/hubs.sh` checks idle and reminder rows, expands Settled and excludes the PM. Waiting and working groups have Runtime coverage. |
+| [PM thread view filter (All activity / For me), folded inbox cards](PARITY.md#L247) | IMP | a | `e2e/hubs.sh` asks the PM to acknowledge a background message without tools. For me folds the wake and All activity reveals its reply. |
+| [Hubs section in the sidebar, user-ordered, with status and unread counts](PARITY.md#L248) | IMP | a | `e2e/hubs.sh` drags two swarms and checks the displayed order and saved ranks. Status and unread counts have Runtime coverage. |
+| [Resizable hub split panes; PM chat beside the hub](PARITY.md#L249) | IMP | a | `e2e/hubs.sh` drags the overview edge and measures the change in PM chat width. |
 | [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | b | `hub::tests` edits the project name and icon without moving the folder. |
 | [Several projects on one repository](PARITY.md#L251) | NICE | b | satellite git registers two worktrees of one repository with independent metadata. |
 | [Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent](PARITY.md#L252) | IMP | a | `e2e_bootstrap` verifies the goal, wake and task result. Replay has component coverage. |
 | [Self-project bootstrap from a thread](PARITY.md#L253) | NICE | a | `e2e_bootstrap` starts setup through an agent thread. The draft shortcut has Runtime coverage. |
-| [Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs`](PARITY.md#L254) | IMP | b | `tools::federation` checks listing, opt-out, deduplication and the hop limit. |
+| [Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs`](PARITY.md#L254) | IMP | a | `e2e/hubs.sh` lists two swarms, sends the same message twice and sees one delivery. Opt-out and hop limits have component coverage. |
 | [Usage tagged by role (PM, dream, worker, delegate)](PARITY.md#L255) | NICE | b | `tools::hub` checks role totals. `e2e_bootstrap` prints usage without asserting role attribution. |
 
 ### Memory

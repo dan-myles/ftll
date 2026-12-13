@@ -359,6 +359,8 @@ mod drafts;
 #[cfg(unix)]
 mod git;
 #[cfg(unix)]
+mod hubs;
+#[cfg(unix)]
 mod links;
 #[cfg(unix)]
 mod navigation;
