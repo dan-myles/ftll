@@ -976,6 +976,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 &a.waiting,
                 &a.snoozed,
                 &a.settled,
+                a.archived,
                 &a.heights
             )
         ) == format!(
@@ -989,6 +990,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 &b.waiting,
                 &b.snoozed,
                 &b.settled,
+                b.archived,
                 &b.heights
             )
         )
@@ -1018,6 +1020,8 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 thread.sidebar.shelf = Shelf::Settled;
             } else if i % 11 == 4 {
                 thread.sidebar.shelf = Shelf::Snoozed { until: None };
+            } else if i % 17 == 6 {
+                thread.sidebar.shelf = Shelf::Archived;
             }
         }
         // Working section (N1): on for some seeds, where a thread starting, stopping or starting
@@ -1635,6 +1639,57 @@ fn opening_settings_over_a_long_sidebar_rebuilds_nothing_and_builds_only_what_sh
     rt.update(|s, _| s.close_settings());
     frame(&mut rt);
     assert_eq!(crate::sidebar::BUILDS.with(std::cell::Cell::get), before);
+}
+
+#[test]
+fn the_archive_count_tracks_projects_and_threads_independently() {
+    let mut rt = big_runtime(20, 760.);
+    let mut project = rt.state.store.shell.projects[0].clone();
+    let mut send = |event, expected: Option<&str>| {
+        rt.update(move |s, _| {
+            let seq = s.store.shell.seq.unwrap().0 + 1;
+            s.apply(Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(EventRecord {
+                    seq: Seq(seq),
+                    at: seq as i64,
+                    event,
+                }),
+            });
+        });
+        frame(&mut rt);
+        // A disappearing button stays mounted until its exit motion ends.
+        rt.settle_all();
+        frame(&mut rt);
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("show-archived"))
+            .and_then(|e| e.label);
+        assert_eq!(label.as_deref(), expected);
+    };
+    project.sidebar.archived = true;
+    send(
+        Event::ProjectUpdated {
+            project: project.clone(),
+        },
+        Some("Archived, 1"),
+    );
+    let place = |place| Event::ThreadPlaced {
+        thread: "t0".into(),
+        place,
+    };
+    send(place(ARCHIVED), Some("Archived, 2"));
+    send(
+        Event::ThreadStatusChanged {
+            thread: "t1".into(),
+            status: ThreadStatus::Idle,
+        },
+        Some("Archived, 2"),
+    );
+    project.sidebar.archived = false;
+    send(Event::ProjectUpdated { project }, Some("Archived, 1"));
+    send(place(ACTIVE), None);
 }
 
 /// A thread arriving above the view, or one settling out of it, leaves the rows the reader is

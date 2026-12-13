@@ -131,19 +131,3 @@ pub fn view(s: &State, th: &Theme) -> El {
     }
     list
 }
-
-/// How many things the archived list holds, for its button.
-pub fn count(s: &State) -> usize {
-    s.store
-        .shell
-        .threads
-        .iter()
-        .filter(|t| t.sidebar.shelf == Shelf::Archived)
-        .count()
-        + s.store
-            .shell
-            .projects
-            .iter()
-            .filter(|p| p.sidebar.archived)
-            .count()
-}

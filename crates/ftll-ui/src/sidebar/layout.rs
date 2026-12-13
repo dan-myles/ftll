@@ -261,6 +261,8 @@ pub struct Layout<'a> {
     pub groups: Vec<Group<'a>>,
     pub snoozed: Vec<&'a Thread>,
     pub settled: Vec<&'a Thread>,
+    /// Archived projects and threads, including threads in hidden projects.
+    pub(super) archived: usize,
     /// The projects the sidebar lists, pinned first: what the + and the empty state look at.
     pub projects: Vec<&'a Project>,
     /// Every thread row the view draws, top to bottom: what next, previous and jump-to-N walk.
@@ -281,7 +283,9 @@ impl<'a> Layout<'a> {
         // Each project's flags and place, found once: a scan of the projects per thread, or per
         // comparison while sorting, made 50,000 threads cost tens of milliseconds.
         let mut flags: HashMap<&ProjectId, (bool, bool)> = HashMap::with_capacity(shell.projects.len());
+        let mut archived_count = 0;
         for p in &shell.projects {
+            archived_count += usize::from(p.sidebar.archived);
             let (archived, scratch) = flags.entry(&p.id).or_default();
             *archived |= p.sidebar.archived;
             *scratch |= p.sidebar.scratch;
@@ -302,14 +306,15 @@ impl<'a> Layout<'a> {
         let mut inbox = Vec::new();
         let (mut snoozed, mut settled) = (Vec::new(), Vec::new());
         let mut listed: Vec<&Thread> = Vec::new();
-        // Hub core: a swarm's orchestrator threads show as its Swarms row instead.
-        for thread in shell
-            .threads
-            .iter()
-            .filter(|t| !archived(&t.project) && !sidebar.hidden.contains(&t.id))
-        {
+        for thread in &shell.threads {
             let shelf = thread.sidebar.shelf;
+            // The archive shows every archived thread, even when its project is archived too.
             if shelf == Shelf::Archived {
+                archived_count += 1;
+                continue;
+            }
+            // A swarm's orchestrator threads show as its Swarms row instead.
+            if archived(&thread.project) || sidebar.hidden.contains(&thread.id) {
                 continue;
             }
             if sidebar.glance(thread).is_some_and(Glance::needs_you) {
@@ -503,6 +508,7 @@ impl<'a> Layout<'a> {
             groups,
             snoozed,
             settled,
+            archived: archived_count,
             projects,
             order,
         }

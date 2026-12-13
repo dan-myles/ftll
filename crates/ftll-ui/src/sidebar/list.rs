@@ -80,6 +80,7 @@ pub struct Index {
     /// The folds at the foot, by place in the shell's threads.
     pub snoozed: Vec<usize>,
     pub settled: Vec<usize>,
+    pub(super) archived: usize,
     /// What it was built from ([`structure`]).
     pub version: u64,
     /// The last change to row keys. A row can gain a second line without moving.
@@ -715,6 +716,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
             .collect(),
         snoozed: layout.snoozed.iter().map(|t| at(t)).collect(),
         settled: layout.settled.iter().map(|t| at(t)).collect(),
+        archived: layout.archived,
         ..Index::default()
     };
     // A row's key is its content's key under `row-`: the row and what it draws are two elements.

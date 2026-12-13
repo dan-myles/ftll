@@ -236,7 +236,7 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
         index.fold_places(layout::Fold::Snoozed).len(),
         index.fold_places(layout::Fold::Settled).len(),
     );
-    let archived = archived::count(s);
+    let archived = index.archived;
     let any = snoozed > 0 || settled > 0 || archived > 0;
     col()
         .key("quiet-entries")
