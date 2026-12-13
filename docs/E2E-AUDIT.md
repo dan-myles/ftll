@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 62 | 19 | 0 | 81 |
+| IMP | 66 | 15 | 0 | 81 |
 | NICE | 32 | 26 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 211 | 45 | 0 | 256 |
+| Total | 215 | 41 | 0 | 256 |
 
 ## How to read the table
 
@@ -364,8 +364,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Tasks: statuses, `#seq`, priority, labels, dependencies, unblocking](PARITY.md#L268) | CORE | a | `e2e_board` creates task #1 and tracks it to review. Blockers and labels have simulation coverage. |
 | [Leases: claim, renew, release, expiry event](PARITY.md#L269) | CORE | a | `e2e_board` checks that handoff releases the lease. Renewal and expiry have component tests. |
 | [In-review state until landed; linked branch, head SHA, PR](PARITY.md#L270) | IMP | a | `e2e/board.sh` checks InReview, branch, commit and round. |
-| [Review-round cap with a human-only grant](PARITY.md#L271) | IMP | b | board_simulation and `hub::board::tests` cover the cap and human grant. |
-| [Tasks link artifacts, shown on the task and the artifact](PARITY.md#L272) | IMP | b | `tools::artifact` and `hub::board::tests` check links in both directions. |
+| [Review-round cap with a human-only grant](PARITY.md#L271) | IMP | a | `e2e/swarm-ui.sh` checks two review rounds and a blocked third round, then grants the extra round as a user. Agent refusal retains component coverage. |
+| [Tasks link artifacts, shown on the task and the artifact](PARITY.md#L272) | IMP | a | `e2e/swarm-ui.sh` reads the plan title from the task detail and the task number and title from the plan. |
 | [Channels and posts (note, status, decision, handoff, question, review), mentions](PARITY.md#L273) | IMP | a | `e2e_board` sends a post and checks the mentioned worker receives a notice. Other channel controls need coverage. |
 | [Peer notices between workers with hop and rate limits](PARITY.md#L274) | NICE | a | `e2e_board` checks the first hop between gateway workers. Rate limits have component tests. |
 | [Board tab: Tasks and Posts views, faceted label filter, sort, pagination](PARITY.md#L275) | CORE | a | `e2e/swarm-ui.sh` opens the desktop Board, filters 52 tasks by label, checks newest first across two pages, then opens Posts. |
@@ -390,9 +390,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Versioned artifacts: publish, history, pin, archive, restore, tags](PARITY.md#L286) | CORE | a | `e2e/artifact.sh` checks both published versions and thread attribution. Pin and archive have component tests. |
 | [Kinds: markdown, json, image, code_ref, file_ref rendered natively](PARITY.md#L287) | CORE | a | `e2e/swarm-ui.sh` publishes all five kinds through OpenCode and opens each in the desktop. It checks Markdown, the decoded image, both reference paths and a nested JSON key. |
 | [Publish from an agent by upload or inline](PARITY.md#L288) | CORE | a | `e2e/artifact.sh` publishes inline, then uploads a file as the next version. |
-| [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | b | `tools::artifact` and `hub::artifacts::tests` exercise anchored comments, replies and resolution. |
+| [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | a | `e2e/swarm-ui.sh` quotes a passage, replies, resolves it and checks the returned byte range and reply thread. |
 | [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | a | `e2e/swarm-ui.sh` expands a live JSON artifact and checks that the index disappears while the reader, nested key and comment rail remain. |
-| [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | b | `tools::artifact` tests signed HTML URLs and invalid requests on an in-process commander. |
+| [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | a | `e2e/swarm-ui.sh` fetches the signed local URL and checks the HTML response. It leaves the system browser closed. |
 | [LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
 
 ### Automations
@@ -414,7 +414,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Create a captain: name, project, host, model, access](PARITY.md#L303) | CORE | a | `e2e/captain-ui.sh` creates a named swarm and checks the saved project, name and machine. |
 | [Promote a thread to a captain; demote, archive, delete](PARITY.md#L304) | IMP | a | `e2e/swarm-inbox.sh` promotes, archives, restores and demotes one thread, then promotes it again and checks deletion in both the hub and the thread list. |
 | [Crew: threads a captain starts join; add, release, move between crews](PARITY.md#L305) | CORE | a | `e2e_captain` verifies the launched thread joins the crew. Reassignment has component tests. |
-| [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | a | `e2e/swarm-inbox.sh` checks completion, approval, interruption and a single wake, then answers `ftll_ask_user` and sees the crew member clear. `tools::captain` checks the native question and answer. `captain_simulation` covers replay, interruption and the next turn. |
+| [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | a | `e2e/swarm-inbox.sh` checks completion, approval, interruption and a single wake, then answers `ftll_ask_user` and sees the crew member return to idle. The test tells the PM to acknowledge updates without tools. `tools::captain` checks the native question and answer. `captain_simulation` covers replay, interruption and the next turn. |
 | [Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned](PARITY.md#L307) | CORE | a | `e2e/swarm-inbox.sh` writes five Drive files, reads two revisions of NOTES.md and rejects a stale write. |
 | [`CREW.md` injected into every crew thread each turn](PARITY.md#L308) | CORE | a | `e2e_captain` reads the crew instruction entry back from OpenCode. |
 | [Issues tracked as Board tasks assigned to crew threads](PARITY.md#L309) | CORE | a | `e2e/swarm-inbox.sh` creates a Board issue, claims it for the crew thread, checks the lease and watches the open count drop from one to zero. |

@@ -53,6 +53,8 @@ async fn start_lead(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadI
     lead
 }
 
+mod review;
+
 async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
     let lead = start_lead(app, thread).await;
     let project = thread.project.clone();
@@ -65,7 +67,7 @@ async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
             priority: Some(1),
             labels: vec![if n == 52 { "other" } else { "release" }.into()],
             depends_on: vec![],
-            artifacts: vec![],
+            artifacts: if n == 1 { vec!["plan".into()] } else { vec![] },
         }))
         .await
         .unwrap();
@@ -82,13 +84,14 @@ async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
     .unwrap();
     let calls = json!([
         {"slug":"plan","title":"Plan","kind":"markdown","content":"# Release plan\n\nVerify the archive."},
+        {"slug":"report","title":"Report","kind":"html","content":"<h1>Release build 105</h1>"},
         {"slug":"counts","title":"Counts","kind":"json","content":"{\"build\":{\"count\":3}}"},
         {"slug":"source","title":"Source","kind":"code_ref","ref_path":"demo.rs","line":1,"end_line":1,"content":"fn demo() {}"},
         {"slug":"notes","title":"Notes","kind":"file_ref","ref_path":"notes.md"},
         {"slug":"pixel","title":"Pixel","kind":"image","path":"pixel.png"}
     ]);
     let publish = format!(
-        "Call ftll_project_artifact five times with action publish, once for each object in this array. \
+        "Call ftll_project_artifact six times with action publish, once for each object in this array. \
          Use the exact arguments. The files are already in the checkout. Do not call any other tools. \
          Then say done. {calls}"
     );
@@ -111,7 +114,7 @@ async fn prepare(app: &mut Client, thread: &Thread) -> ftll_protocol::ThreadId {
             "missing {spec}"
         );
     }
-    println!("The worker published all five native artifact kinds.");
+    println!("The worker published the five native kinds and an HTML report.");
     lead
 }
 
@@ -326,6 +329,7 @@ async fn board_artifacts_and_notifications() {
     );
     println!("The desktop host received both notices once and set the badge to two.");
     verify(&out);
+    review::check(&mut app, &mut pm, &thread).await;
     up.stop();
 }
 
