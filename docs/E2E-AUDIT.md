@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 57 | 24 | 0 | 81 |
-| NICE | 28 | 30 | 0 | 58 |
+| IMP | 59 | 22 | 0 | 81 |
+| NICE | 29 | 29 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 202 | 54 | 0 | 256 |
+| Total | 205 | 51 | 0 | 256 |
 
 ## How to read the table
 
@@ -109,9 +109,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Rich-text Markdown composer (Tiptap), Enter vs mod+Enter send setting](PARITY.md#L71) | CORE | a | Live `scripts/e2e-composer.sh --picker` sets modified Return as the send key. Return inserted a newline in the desktop draft and Cmd+Return sent both Markdown lines in one turn. The gateway replied Juniper. |
 | [Attachments: images (paste/drag/pick), files, folder paths, large paste → file](PARITY.md#L72) | CORE | a | `e2e_composer` checks an attached file and workspace mention in a reply. The gateway run reads back an image. |
 | [Slash commands (provider commands + T3: `/model`, `/compact`, `/clear`, `/side`, `/goal`)](PARITY.md#L73) | CORE | a | `e2e_composer` exercises clear and compact. The gateway run executes /goal. Menu selection has Runtime tests. |
-| [`$` skills menu](PARITY.md#L74) | IMP | b | `composer::tests` picks a skill. The fleet test asks a model to load one without the picker. |
+| [`$` skills menu](PARITY.md#L74) | IMP | a | Live `scripts/e2e/contexts.sh` picked `$release-report` and checked that OpenCode received one skill attachment and followed its instructions. |
 | [`#` PR references](PARITY.md#L76) | NICE | a | `e2e-composer.sh --pulls` reads GitHub, inserts a PR number in the desktop and verifies no send. |
-| [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | b | `composer::tests` attaches and removes chips. Terminal and review tests check their sources. |
+| [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | a | Live `scripts/e2e/contexts.sh` sent a terminal selection once and checked that the chip cleared. `scripts/e2e/projects.sh` verified the diff review chip. Browser annotations remain excluded. |
 | [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The commander saved the choice before the first send. Custom model entry remains component-tested. |
 | [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+E and saved a catalog effort variant without starting a turn. The subsequent send used a different model. |
 | [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
@@ -170,7 +170,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Integrated PTY terminals per thread (drawer), multiple tabs, splits, server-side scrollback (5k lines / 8 MiB), persists across reconnect](PARITY.md#L117) | CORE | a | PARITY records a terminal through ftll up on 2026-12-11. Splits, replay and selection have component coverage. |
-| [Terminal excerpt → composer context](PARITY.md#L118) | NICE | b | `terminal::tests` selects output and adds it to the draft. |
+| [Terminal excerpt → composer context](PARITY.md#L118) | NICE | a | Live `scripts/e2e/contexts.sh` selected text in a real PTY, added it to the draft and verified that the gateway read the selected word. |
 | [Run project scripts in terminals; dev-server port discovery + stop](PARITY.md#L119) | IMP | a | `e2e_repo` checks HTTP on the discovered port and verifies Stop closes it. |
 
 ### Editor integration
