@@ -105,6 +105,11 @@ results }`. All of these ride the existing commander-satellite link only.
   OAuth account exists, and after each run; compare to last applied; never log values), forget-all
   on revoke, report `credential.applied`.
 - The external OpenCode server (U2) gets the same apply path.
+- OpenCode 2.4.6 stores credentials in the session database. The separate server that
+  ignores project config (including for multi-repository threads) gets the active
+  FTLL-managed API key for each provider at startup and after account changes. Local
+  logins and OAuth refresh tokens stay on the primary server. Use a managed API key
+  or a custom endpoint for these isolated threads.
 - `doctor` reports accounts by name and state, never values.
 
 ### 4.3 OpenCode adapter (`crates/ftll-opencode`)

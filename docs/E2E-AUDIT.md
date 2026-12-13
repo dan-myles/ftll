@@ -8,9 +8,9 @@ priority. The five unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 37 | 44 | 0 | 81 |
-| NICE | 27 | 30 | 0 | 57 |
+| NICE | 28 | 30 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 181 | 74 | 0 | 255 |
+| Total | 182 | 74 | 0 | 256 |
 
 ## How to read the table
 
@@ -45,6 +45,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | b | satellite sidebar creates a scratch folder and promotes it. |
 | [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | a | Live `scripts/e2e/settings.sh` saved a project branch prefix in the desktop, read it through two agents and reset it to the default after relaunch. Machine inheritance remains component-tested. |
 | [`t3.json` repo config + project actions/scripts (setup on worktree create, dev, `runOnSettle`, `previewUrl`)](PARITY.md#L23) | IMP | a | `e2e_repo` runs a trusted ftll.json script, fetches its page and stops it. Setup and settle triggers have component tests. |
+| [Multi-repo projects / custom worktree layout](PARITY.md#L24) | NICE | a | `up::git::gateway_grouped_turn_restores_both_repositories` saved a nested layout on a disposable `ftll up`. One gateway turn edited `apps/shop/README.md` and `services/stock/README.md`. One rollback restored both files and the original checkouts stayed clean. Transfer and recovery have component tests. |
 | [Import existing agent sessions (Claude, Codex, Pi, ACP)](PARITY.md#L25) | NICE | a | `e2e_two_satellites::extras` imports a transcript and checks the next real reply has no imported code word. |
 | [Workspace file search (fuzzy filename + content grep)](PARITY.md#L26) | CORE | a | `up::ftll_up_searches_this_repository` checks indexed paths and streamed content matches. |
 

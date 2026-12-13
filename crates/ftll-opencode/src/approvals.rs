@@ -98,7 +98,7 @@ pub fn isolation(home: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::O
 
 /// [`isolation`] for the server that reads no project config (no project or ancestor config
 /// discovery, so no project plugins), keeping its sessions in a database of its own under `home`
-/// while sharing everything else, logins included.
+/// with managed API keys reconciled by the backend.
 pub fn without_project_config(home: &std::path::Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: Vec<_> = isolation(home)
         .into_iter()

@@ -97,6 +97,9 @@ pub struct OpenCode {
 pub const RESTRICTED: &str = "restricted:";
 
 struct Restricted {
+    /// Serialize startup with account changes. A failed or cancelled update
+    /// must reconcile before the next request can use an old selection.
+    keys_pending: tokio::sync::Mutex<bool>,
     /// Loadouts: changed by a restart, so a server started later takes the change too.
     config: std::sync::Mutex<ServerConfig>,
     events: EventSink,
@@ -252,6 +255,7 @@ impl OpenCode {
         Ok(Self {
             native,
             restricted: Some(Restricted {
+                keys_pending: tokio::sync::Mutex::default(),
                 config: std::sync::Mutex::new(restricted),
                 events,
                 instance: tokio::sync::OnceCell::new(),
@@ -339,7 +343,7 @@ impl OpenCode {
     /// The API client for the native server running now, for checks against OpenCode's own state;
     /// none for a backend made [`OpenCode::with_api`].
     // Settings and providers
-    /// The server whose logins agents use: the native one (the other shares its store).
+    /// The native server owns account selection and sign-in.
     fn provider_client(&self) -> Result<http::Client> {
         self.client()
             .ok_or_else(|| BackendError::Other("no opencode serve to ask".into()))
@@ -365,6 +369,16 @@ impl OpenCode {
             backend: ID,
             feature: "running a project without its own config",
         })?;
+        let mut pending = restricted.keys_pending.lock().await;
+        if *pending && restricted.instance.get().is_some() {
+            self.sync_restricted(restricted, false).await?;
+        }
+        let instance = self.start_restricted(restricted).await?;
+        *pending = false;
+        Ok(instance)
+    }
+
+    async fn start_restricted<'a>(&self, restricted: &'a Restricted) -> Result<&'a Instance> {
         restricted
             .instance
             .get_or_try_init(|| async {
@@ -375,6 +389,7 @@ impl OpenCode {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
                 let mut instance = Instance::start(&config, tx).await?;
+                credentials::sync_keys(&self.provider_client()?, &instance.running()?).await?;
                 instance.shared.instructions.enable();
                 // Recovery: the satellite's sessions on it, known before it started.
                 let own = instance.own;
@@ -399,6 +414,32 @@ impl OpenCode {
                 Ok(instance)
             })
             .await
+    }
+
+    /// A previous process may have used the restricted database. Reconcile
+    /// it on removal even if this process hasn't opened a restricted thread.
+    async fn sync_restricted(&self, restricted: &Restricted, removal: bool) -> Result<()> {
+        if let Some(instance) = restricted.instance.get() {
+            credentials::sync_keys(&self.provider_client()?, &instance.running()?).await?;
+        } else if removal {
+            let db = restricted
+                .config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .env
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "OPENCODE_DB")
+                .map(|(_, v)| std::path::PathBuf::from(v));
+            if let Some(db) = db
+                && tokio::fs::try_exists(db)
+                    .await
+                    .map_err(|e| BackendError::Other(e.to_string()))?
+            {
+                self.start_restricted(restricted).await?;
+            }
+        }
+        Ok(())
     }
 
     // Loadouts
@@ -600,12 +641,34 @@ impl Backend for OpenCode {
         account: &str,
         action: ftll_protocol::provider::AccountAction,
     ) -> Result<()> {
-        providers::account(&self.provider_client()?, provider, account, action).await
+        let Some(r) = &self.restricted else {
+            return providers::account(&self.provider_client()?, provider, account, action).await;
+        };
+        let mut pending = r.keys_pending.lock().await;
+        *pending = true;
+        let removal = action == ftll_protocol::provider::AccountAction::SignOut;
+        providers::account(&self.provider_client()?, provider, account, action).await?;
+        self.sync_restricted(r, removal).await?;
+        *pending = false;
+        Ok(())
     }
 
     // BYOK (K1)
     async fn credentials(&self, op: ftll_backend::CredentialOp) -> Result<ftll_backend::CredentialAnswer> {
-        credentials::run(&self.provider_client()?, op).await
+        use ftll_backend::CredentialOp;
+        let Some(r) = &self.restricted else {
+            return credentials::run(&self.provider_client()?, op).await;
+        };
+        let removal = matches!(op, CredentialOp::Delete { .. });
+        if !removal && !matches!(op, CredentialOp::Activate { .. } | CredentialOp::Create { .. }) {
+            return credentials::run(&self.provider_client()?, op).await;
+        }
+        let mut pending = r.keys_pending.lock().await;
+        *pending = true;
+        let result = credentials::run(&self.provider_client()?, op).await?;
+        self.sync_restricted(r, removal).await?;
+        *pending = false;
+        Ok(result)
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {
@@ -952,6 +1015,7 @@ mod tests {
         };
         let (mut backend, native) = super::OpenCode::with_api(api, sink.clone(), options);
         backend.restricted = Some(super::Restricted {
+            keys_pending: tokio::sync::Mutex::default(),
             config: std::sync::Mutex::new(super::ServerConfig::default()),
             events: sink,
             instance: tokio::sync::OnceCell::new(),

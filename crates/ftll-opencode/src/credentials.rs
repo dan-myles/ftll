@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ftll_backend::{BackendError, CredentialAnswer, CredentialOp, Result, StoredCredential};
-use ftll_protocol::credential::{Check, Endpoint, Value as Secret};
+use ftll_protocol::credential::{AccountId, Check, Endpoint, Kind, Value as Secret};
 use reqwest::Method as Http;
 use serde_json::{Value, json};
 
@@ -163,6 +163,52 @@ pub async fn run(client: &Client, op: CredentialOp) -> Result<CredentialAnswer> 
             check(&integration, &value, endpoint.as_ref()).await,
         )),
     }
+}
+
+/// OpenCode 2.4.6 stores credentials in the session database. The server that
+/// ignores project config has a separate database. Give it only the selected
+/// FTLL API key for each provider. Local logins and refresh tokens stay put.
+pub(crate) async fn sync_keys(native: &Client, restricted: &Client) -> Result<()> {
+    let mut missing = list(native)
+        .await?
+        .into_iter()
+        .filter(|c| {
+            c.active
+                && AccountId::parse_local(&c.id).is_some()
+                && c.value.check().is_ok_and(|info| info.kind == Kind::Key)
+        })
+        .map(|c| (c.id.clone(), c))
+        .collect::<BTreeMap<_, _>>();
+    for copy in list(restricted).await? {
+        if AccountId::parse_local(&copy.id).is_none() {
+            continue;
+        }
+        if let Some(key) = missing.get(&copy.id)
+            && key.integration == copy.integration
+            && key.value == copy.value
+        {
+            missing.remove(&copy.id);
+            if !copy.active {
+                run(restricted, CredentialOp::Activate { id: copy.id }).await?;
+            }
+        } else {
+            run(restricted, CredentialOp::Delete { id: copy.id }).await?;
+        }
+    }
+    for key in missing.into_values() {
+        run(
+            restricted,
+            CredentialOp::Create {
+                id: key.id,
+                integration: key.integration,
+                label: key.label,
+                value: key.value,
+                activate: true,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Every credential OpenCode keeps, with its value. Entries it can't read are skipped.

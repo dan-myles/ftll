@@ -547,6 +547,61 @@ async fn thread_session(backend: &ftll_opencode::OpenCode, folder: &Path, projec
         .unwrap()
 }
 
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH"]
+async fn isolated_sessions_follow_the_selected_managed_key_and_revocation() {
+    use ftll_backend::{Backend, CredentialAnswer, CredentialOp};
+    use ftll_protocol::credential::Value;
+
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (server, _events) = backend(home.path()).await;
+    let add = |id: &str, provider: &str, activate| CredentialOp::Create {
+        id: id.into(),
+        integration: provider.into(),
+        label: "Fixture".into(),
+        value: Value::key("local-test-only"),
+        activate,
+    };
+    let ids = async |client: &Client| {
+        let CredentialAnswer::List(keys) = ftll_opencode::credentials::run(client, CredentialOp::List)
+            .await
+            .unwrap()
+        else {
+            panic!("credential list")
+        };
+        keys.into_iter()
+            .filter(|k| k.active)
+            .map(|k| k.id)
+            .collect::<Vec<_>>()
+    };
+    let first = "ftll-acc_first.1";
+    let second = "ftll-acc_second.1";
+    server
+        .credentials(add("local-only", "local", true))
+        .await
+        .unwrap();
+    server.credentials(add(first, "fixture", true)).await.unwrap();
+    let session = thread_session(&server, folder.path(), false).await;
+    let (isolated, _) = server.client_for(&session).await.unwrap();
+    assert_eq!(ids(&isolated).await, [first]);
+    server.credentials(add(second, "fixture", false)).await.unwrap();
+    assert_eq!(ids(&isolated).await, [first]);
+    server
+        .credentials(CredentialOp::Activate { id: second.into() })
+        .await
+        .unwrap();
+    assert_eq!(ids(&isolated).await, [second]);
+    for id in [first, second] {
+        server
+            .credentials(CredentialOp::Delete { id: id.into() })
+            .await
+            .unwrap();
+    }
+    assert!(ids(&isolated).await.is_empty());
+    assert_eq!(ids(&server.client().unwrap()).await, ["local-only"]);
+}
+
 /// A repository with `AGENTS.md`, a subfolder with its own, and a plugin.
 fn instructed_repo(root: &Path, plugin_mark: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let repo = root.join("repo");

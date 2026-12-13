@@ -213,3 +213,142 @@ async fn branches_and_a_watched_pull_request() {
     println!("Check failure reached the watched PR and woke its agent.");
     up.stop();
 }
+
+/// A single OpenCode session edits the same file name in two project worktrees.
+/// The commander issues one plan and one rollback for the whole turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Git, OpenCode and the e2e gateway"]
+async fn gateway_grouped_turn_restores_both_repositories() {
+    use ftll_protocol::{RunOutcome, repo, settings};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    for name in ["shop", "stock"] {
+        git(&root, &["init", "-q", "-b", "main", name]);
+        let dir = root.join(name);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        fs::write(dir.join("README.md"), format!("{name} original\n")).unwrap();
+        git(&dir, &["add", "README.md"]);
+        git(&dir, &["commit", "-qm", "Start"]);
+    }
+    let (up, mut app, first) = gateway_thread_with(&data, &root.join("shop"), |cmd| {
+        cmd.env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .await;
+    let Reply::Project { project: second } = app
+        .command(Command::ProjectAdd {
+            path: root.join("stock").to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("second checkout")
+    };
+    let layout = serde_json::json!([
+        {"project": first.project, "folder":"apps/shop"},
+        {"project": second.id, "folder":"services/stock"}
+    ]);
+    let level = settings::Level::Project {
+        project: first.project.clone(),
+    };
+    let Reply::Settings(settings::Reply::Values { values }) = app
+        .command(Command::Settings(settings::Command::Set {
+            key: settings::REPOSITORIES.into(),
+            level: level.clone(),
+            value: Some(layout.clone()),
+            expect: None,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("saved layout")
+    };
+    assert_eq!(values.get(settings::REPOSITORIES, &level), Some(&layout));
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: first.project,
+            title: Some("Edit both readmes".into()),
+            model: first.model,
+            workspace: WorkspaceChoice::Local,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("grouped thread")
+    };
+    let ws = thread.workspace.as_ref().unwrap();
+    assert_eq!(serde_json::json!(ws.repositories), layout);
+    let home = Path::new(&ws.path);
+    let paths = ["apps/shop/README.md", "services/stock/README.md"];
+    let read = || paths.map(|p| fs::read_to_string(home.join(p)).unwrap());
+    let originals = ["shop original\n", "stock original\n"];
+    assert_eq!(read(), originals);
+    let prompt = "Use your file tools in the current directory. Replace apps/shop/README.md with the \
+        single line 'shop edited' and services/stock/README.md with the single line 'stock edited'. \
+        Omit the quotes. End each file with a newline. Change nothing else. Do not run git or commit. \
+        Reply done after editing both.";
+    let Reply::MessageSent { run, .. } = app
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: prompt.into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("turn")
+    };
+    let ended = super::super::e2e_delegate::finished(
+        up.addr,
+        &super::local_auth(&data.join("commander")),
+        &thread.id,
+    )
+    .await;
+    assert_eq!(ended.outcome, RunOutcome::Completed);
+    assert_eq!(read(), ["shop edited\n", "stock edited\n"]);
+    let plan = tokio::time::timeout(WAIT, async {
+        loop {
+            match app
+                .command(Command::Repo(repo::Command::GitRestorePlan {
+                    thread: thread.id.clone(),
+                    run: run.clone(),
+                }))
+                .await
+            {
+                Ok(Reply::Repo(repo::Reply::RestorePlan { plan })) => break plan,
+                Err(e) if e.code == ErrorCode::NotFound => tokio::task::yield_now().await,
+                other => panic!("restore plan: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("turn checkpoint");
+    let mut files = plan.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, paths);
+    assert_eq!(plan.yours, 0);
+    let Reply::Repo(repo::Reply::Restored { restored }) = app
+        .command(Command::Repo(repo::Command::GitRestore {
+            thread: thread.id,
+            run,
+            expect: plan.now,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("group restore")
+    };
+    assert_eq!(restored.files, 2);
+    assert_eq!(read(), originals);
+    for name in ["shop", "stock"] {
+        assert!(git(&root.join(name), &["status", "--porcelain"]).is_empty());
+    }
+    println!(
+        "One gateway turn edited {paths:?}. One rollback restored both originals. Registered checkouts stayed clean."
+    );
+    up.stop();
+}
