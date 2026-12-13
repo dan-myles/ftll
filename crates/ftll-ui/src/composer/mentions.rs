@@ -24,6 +24,20 @@ pub enum Mention {
     },
 }
 
+/// The query is already lowercase. Bound the window scan for long pasted queries.
+/// Unicode titles need whole-string lowercasing, including context-sensitive final sigma.
+fn contains_folded(text: &str, query: &str) -> bool {
+    if !text.is_ascii() || query.len() > 16 {
+        return text.to_lowercase().contains(query);
+    }
+    let Some((&first, rest)) = query.as_bytes().split_first() else {
+        return true;
+    };
+    text.as_bytes()
+        .windows(query.len())
+        .any(|window| window[0].to_ascii_lowercase() == first && window[1..].eq_ignore_ascii_case(rest))
+}
+
 impl Mention {
     pub fn label(&self, th: &Theme) -> (&str, String) {
         match self {
@@ -69,7 +83,7 @@ pub fn matches(s: &State, query: &str) -> Vec<Mention> {
             t.id != current.id
                 && t.sidebar.shelf != Shelf::Archived
                 && !shell.by_agent(&t.id)
-                && t.title.to_lowercase().contains(&query)
+                && contains_folded(&t.title, &query)
         })
         .map(|t| Mention::Thread {
             id: t.id.clone(),
@@ -84,11 +98,9 @@ pub fn matches(s: &State, query: &str) -> Vec<Mention> {
             None => &p.path,
         };
         let folder = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        (p.name.to_lowercase().contains(&query) || folder.to_lowercase().contains(&query)).then(|| {
-            Mention::Project {
-                name: p.name.clone(),
-                path: path.clone(),
-            }
+        (contains_folded(&p.name, &query) || contains_folded(folder, &query)).then(|| Mention::Project {
+            name: p.name.clone(),
+            path: path.clone(),
         })
     });
     let words: Vec<_> = query
@@ -153,6 +165,36 @@ impl State {
         }
         if let Some(index) = file {
             *selected = local.len() + index;
+        }
+    }
+}
+
+#[test]
+fn mention_search_preserves_lowercase_substrings() {
+    for title in [
+        "Publish README",
+        "İstanbul",
+        "ΟΣΟΣ",
+        "Kelvin",
+        "0123456789ABCDEFGHIJ",
+    ] {
+        for word in [
+            "",
+            "P",
+            "readme",
+            "MIss",
+            "İS",
+            "ΟΣ",
+            "ΟΣΟ",
+            "K",
+            "123456789abcdefghij",
+        ] {
+            let query = word.to_lowercase();
+            assert_eq!(
+                contains_folded(title, &query),
+                title.to_lowercase().contains(&query),
+                "{title:?} with {query:?}"
+            );
         }
     }
 }

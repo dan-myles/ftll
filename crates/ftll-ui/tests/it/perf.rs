@@ -1084,3 +1084,74 @@ fn settled_threads_changing_under_a_swarm_page_paint_within_a_frame() {
     );
     assert!(p99 < Duration::from_micros(8_333), "best p99 {p99:?}");
 }
+
+/// Local mention matching, from a keystroke through the frame that displays the choices.
+/// A path prefix misses every thread title. A common substring fills all four slots.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::mention_keys"
+)]
+fn mention_keys() {
+    use ftll_ui::composer::Popover;
+    use rune::{Key, KeyEvent, Mods};
+    let _alone = budget_alone();
+    for projects in [PROJECTS, 1] {
+        let mut state = State::default();
+        connected(&mut state);
+        let mut snapshot = shell(50_000);
+        if let Update::Stream {
+            item: StreamItem::Shell(shell),
+            ..
+        } = &mut snapshot
+        {
+            for (i, thread) in shell.threads.iter_mut().enumerate() {
+                thread.project = format!("p{}", i % projects).as_str().into();
+            }
+        }
+        state.apply(snapshot);
+        state.select("t0".into());
+        state.apply(transcript(0, 10));
+        let mut rt = runtime(state);
+        rt.frame(0.0);
+        rt.click("composer-input");
+        rt.frame(FRAME);
+        let press = |rt: &mut Runtime<State>, key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(FRAME);
+        };
+        press(&mut rt, Key::Text("@".into()));
+        for word in ["/src/lib.rs", "migration"] {
+            let mut times = Vec::new();
+            for _ in 0..8 {
+                let typing = word.chars().map(|c| Key::Text(c.to_string()));
+                let erasing = word.chars().map(|_| Key::Backspace);
+                for (i, key) in typing.chain(erasing).enumerate() {
+                    let started = Instant::now();
+                    press(&mut rt, key);
+                    times.push(started.elapsed());
+                    if i + 1 == word.len() {
+                        let Popover::Files { query, local, .. } = &rt.state.composer.popover else {
+                            panic!("missing menu for {word}");
+                        };
+                        assert_eq!(query, word);
+                        assert_eq!(local.len(), if word.starts_with('/') { 0 } else { 4 });
+                    }
+                }
+                assert_eq!(rt.state.composer.draft.text, "@");
+            }
+            let (_, p99) = emit_spread(
+                &format!("composer.mentions.{projects}.{word}"),
+                50_000,
+                &mut times,
+            );
+            assert!(
+                p99 < Duration::from_micros(8_333),
+                "{projects} projects, {word}: {p99:?}"
+            );
+        }
+    }
+}
