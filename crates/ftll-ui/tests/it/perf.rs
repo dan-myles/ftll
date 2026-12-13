@@ -405,25 +405,7 @@ fn report() {
     rt.update(|s, tx| s.open_palette(tx));
     rt.frame(FRAME);
     emit("palette.open", 50_000, started.elapsed());
-    // A single key can land on a scheduling stall. Type and delete through a query so the
-    // report separates typical input latency from the slow frames.
-    let mut keys = Vec::new();
-    for query in [
-        "m", "mi", "mig", "migr", "migra", "migrat", "migrate", "migrat", "migra", "migr", "mig", "mi",
-    ]
-    .into_iter()
-    .cycle()
-    .take(240)
-    {
-        let started = Instant::now();
-        rt.update(move |s, _| {
-            s.palette.query = rune::TextEdit::new(query);
-            ftll_ui::palette::poll(s);
-        });
-        rt.frame(FRAME);
-        keys.push(started.elapsed());
-    }
-    emit_spread("palette.key", 50_000, &mut keys);
+    palette_keys(&mut rt);
     waiting_keys();
     emit("palette.open_over_thread", 50_000, open_over_thread());
     // Scrolling a long run's work: pictures, visuals, code and diffs, every turn open.
@@ -654,6 +636,45 @@ fn backdated_replay() {
             "{view:?} replay {elapsed:?}"
         );
     }
+}
+
+/// Type and erase a title, a miss and a project name. Time through the frame showing the results.
+fn palette_keys(rt: &mut Runtime<State>) -> Duration {
+    use rune::{Key, KeyEvent, Mods};
+    let mut keys = Vec::new();
+    for word in ["migration", "zzz", "project-2"].into_iter().cycle().take(15) {
+        let typing = word.chars().map(|c| Key::Text(c.to_string()));
+        let erasing = word.chars().map(|_| Key::Backspace);
+        for (i, key) in typing.chain(erasing).enumerate() {
+            let started = Instant::now();
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(FRAME);
+            keys.push(started.elapsed());
+            if i + 1 == word.len() {
+                assert_eq!(rt.state.palette.query.text, word);
+                assert_eq!(rt.state.palette.shown.is_empty(), word == "zzz");
+            }
+        }
+        assert!(rt.state.palette.query.text.is_empty());
+    }
+    emit_spread("palette.key", 50_000, &mut keys).1
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::typing_over_fifty_thousand_threads"
+)]
+fn typing_over_fifty_thousand_threads() {
+    let _alone = budget_alone();
+    let mut rt = opened(50_000, 10);
+    rt.update(|s, tx| s.open_palette(tx));
+    rt.frame(FRAME);
+    let best = (0..3).map(|_| palette_keys(&mut rt)).min().unwrap();
+    assert!(best < Duration::from_micros(8_333), "best p99 {best:?}");
 }
 
 /// Arrow down through the empty query's waiting section, past the first screenful.

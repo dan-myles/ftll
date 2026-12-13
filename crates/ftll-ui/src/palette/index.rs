@@ -182,8 +182,12 @@ fn starts_word(hay: &[u8], at: usize) -> bool {
 
 /// How well `query` matches `hay`, or `None` when its characters aren't all in it, in order.
 fn score(hay: &[u8], name: usize, query: &[u8]) -> Option<u32> {
-    // A run of the whole query is the strongest match; at a word start in the name, more so.
-    if let Some(at) = find(hay, query) {
+    // Even a scattered match needs the first byte with room for the rest.
+    // Reject misses here so they don't scan the same title twice.
+    let last = hay.len().checked_sub(query.len())?;
+    let first = hay[..=last].iter().position(|&b| b == query[0])?;
+    // A whole run scores highest, especially at a word start in the name.
+    if let Some(at) = find(hay, query, first) {
         let mut s = 1000 + 20 * query.len() as u32;
         if starts_word(hay, at) {
             s += 400;
@@ -288,23 +292,17 @@ pub fn highlights(name: &str, query: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// Where `needle` first appears in `hay`.
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.len() > hay.len() {
-        return None;
-    }
-    let first = needle[0];
-    let last_start = hay.len() - needle.len();
-    let mut at = 0;
-    while at <= last_start {
-        let off = hay[at..=last_start].iter().position(|&h| h == first)?;
-        at += off;
-        if &hay[at..at + needle.len()] == needle {
+/// Look for a whole run, starting at the first occurrence of its first byte.
+fn find(hay: &[u8], needle: &[u8], mut at: usize) -> Option<usize> {
+    let last = hay.len() - needle.len();
+    loop {
+        // Many titles share a prefix. Check the last byte before comparing the whole run.
+        if hay[at + needle.len() - 1] == needle[needle.len() - 1] && &hay[at..at + needle.len()] == needle {
             return Some(at);
         }
         at += 1;
+        at += hay[at..=last].iter().position(|&b| b == needle[0])?;
     }
-    None
 }
 
 #[cfg(test)]
