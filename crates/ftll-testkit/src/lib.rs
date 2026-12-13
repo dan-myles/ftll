@@ -1429,9 +1429,16 @@ impl Daemon {
     }
 
     pub fn stop(self) {
+        drop(self.stop_and_wait());
+    }
+
+    /// Stop serving immediately. Before restarting on the same data, wait
+    /// for clone workers to exit so recovery can remove partial checkouts.
+    pub fn stop_and_wait(self) -> impl Future<Output = ()> {
         for task in self.tasks {
             task.abort();
         }
+        self.orchestrator.clones.stop()
     }
 
     // Commander

@@ -274,7 +274,8 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     );
 
     // One cut short by the satellite stopping: the next start ends it and removes its folder.
-    let silent2 = silent.replace("slow.git", "slower.git");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent2 = format!("git://{}/slower.git", listener.local_addr().unwrap());
     let Ok(repo::Reply::Clone { job: cut }) = repo_command(
         &mut client,
         repo::Command::CloneStart {
@@ -287,21 +288,57 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     else {
         panic!("the third clone starts");
     };
-    daemon.stop();
+    // Confirm git started and keep the socket open until the worker stops.
+    let (mut socket, _) = tokio::time::timeout(WAIT, listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(WAIT, daemon.stop_and_wait())
+        .await
+        .expect("clone workers stopped");
+    let mut request = Vec::new();
+    tokio::time::timeout(
+        WAIT,
+        tokio::io::AsyncReadExt::read_to_end(&mut socket, &mut request),
+    )
+    .await
+    .expect("git disconnected before recovery")
+    .unwrap();
+
+    // A crash after the job was saved but before git started leaves no pid.
+    let reserved = into.join("reserved");
+    std::fs::create_dir(&reserved).unwrap();
+    let saved = CloneJob {
+        id: "before-launch".into(),
+        path: reserved.to_string_lossy().into_owned(),
+        ..CloneJob::default()
+    };
+    let store =
+        ftll_satellite::store::Store::open(&data.path().join(ftll_satellite::config::DATABASE)).unwrap();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO clone_jobs (id, json) VALUES (?1, ?2)",
+            [&saved.id, &serde_json::to_string(&saved).unwrap()],
+        )
+        .unwrap();
+    drop(store);
     let restarted = Daemon::start(data.path()).await;
     restarted.orchestrator.recover_clones().await;
     let mut client = Client::connect(restarted.addr).await;
     let after = clones(&mut client).await;
-    let ended = after.iter().find(|j| j.id == cut.id).expect("still listed");
-    assert_eq!(ended.state, CloneState::Failed);
-    assert!(
-        ended.error.as_deref().unwrap_or_default().contains("stopped"),
-        "{ended:?}"
-    );
-    assert!(
-        !Path::new(&cut.path).exists(),
-        "a clone a restart cut short leaves no folder"
-    );
+    for cut in [&cut, &saved] {
+        let ended = after.iter().find(|j| j.id == cut.id).expect("still listed");
+        assert_eq!(ended.state, CloneState::Failed);
+        assert!(
+            ended.error.as_deref().unwrap_or_default().contains("stopped"),
+            "{ended:?}"
+        );
+        assert!(
+            !Path::new(&cut.path).exists(),
+            "a clone a restart cut short leaves no folder"
+        );
+    }
     server.abort();
     restarted.stop();
 }

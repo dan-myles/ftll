@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -49,6 +50,7 @@ struct Running {
 pub struct Clones {
     jobs: Mutex<HashMap<String, Running>>,
     config: Mutex<Config>,
+    stopping: AtomicBool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,6 +66,25 @@ pub struct Config {
 impl Clones {
     pub fn configure(&self, config: Config) {
         *lock(&self.config) = config;
+    }
+
+    /// Signal all workers now. A daemon restarting on this store waits for
+    /// their process groups to stop before it recovers interrupted jobs.
+    pub fn stop(&self) -> impl Future<Output = ()> + use<> {
+        let mut ended = Vec::new();
+        {
+            let jobs = lock(&self.jobs);
+            self.stopping.store(true, Ordering::Release);
+            for running in jobs.values() {
+                let _ = running.cancel.send(true);
+                ended.push(running.ended.clone());
+            }
+        }
+        async move {
+            for mut worker in ended {
+                let _ = worker.wait_for(|done| *done).await;
+            }
+        }
     }
 
     fn config(&self) -> Config {
@@ -363,6 +384,9 @@ impl<B: Backend> Orchestrator<B> {
         let (done, ended) = watch::channel(false);
         let full = {
             let mut jobs = lock(&self.clones.jobs);
+            if self.clones.stopping.load(Ordering::Acquire) {
+                return Err(failed("the satellite is stopping"));
+            }
             if let Some(running) = jobs.get(&id) {
                 return Ok(running.job.clone());
             }
@@ -395,14 +419,18 @@ impl<B: Backend> Orchestrator<B> {
         };
         let git = config.git.unwrap_or_else(|| PathBuf::from("git"));
         tokio::spawn(async move {
-            me.run_clone(id, git, cancelled).await;
+            me.run_clone(&id, git, cancelled).await;
+            lock(&me.clones.jobs).remove(&id);
             let _ = done.send(true);
         });
         Ok(job)
     }
 
-    async fn run_clone(&self, id: String, git: PathBuf, mut cancelled: watch::Receiver<bool>) {
-        let Some(job) = lock(&self.clones.jobs).get(&id).map(|r| r.job.clone()) else {
+    async fn run_clone(&self, id: &str, git: PathBuf, mut cancelled: watch::Receiver<bool>) {
+        if self.clones.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(job) = lock(&self.clones.jobs).get(id).map(|r| r.job.clone()) else {
             return;
         };
         let path = PathBuf::from(&job.path);
@@ -423,7 +451,7 @@ impl<B: Backend> Orchestrator<B> {
                 let pid = child.id();
                 // Recorded, so a restart can stop a git this satellite leaves behind.
                 if let Some(pid) = pid {
-                    let id = id.clone();
+                    let id = id.to_owned();
                     let _ = self
                         .with(move |inner, _| {
                             inner.store.conn().execute(
@@ -453,7 +481,7 @@ impl<B: Backend> Orchestrator<B> {
                                             last_error = text.clone();
                                         }
                                         let step = progress(&text);
-                                        self.clones.update(&id, |job| {
+                                        self.clones.update(id, |job| {
                                             if let Some((stage, percent)) = step {
                                                 job.stage = stage;
                                                 job.percent = percent;
@@ -473,15 +501,18 @@ impl<B: Backend> Orchestrator<B> {
                         }
                     }
                 };
-                if stopped {
-                    if let Some(pid) = pid {
-                        use nix::sys::signal::{SIGKILL, killpg};
-                        let _ = killpg(nix::unistd::Pid::from_raw(pid as i32), SIGKILL);
-                    }
-                    let _ = child.wait().await;
-                    Err(String::new())
+                // Git may close stderr before it exits. A stop must still
+                // reach the process group while we wait for its status.
+                let status = if stopped {
+                    None
                 } else {
-                    match child.wait().await {
+                    tokio::select! {
+                        status = child.wait() => Some(status),
+                        _ = cancelled.wait_for(|stop| *stop) => None,
+                    }
+                };
+                if let Some(status) = status {
+                    match status {
                         Ok(status) if status.success() => Ok(()),
                         Ok(_) if !last_error.is_empty() => Err(last_error
                             .trim_start_matches("fatal: ")
@@ -490,12 +521,24 @@ impl<B: Backend> Orchestrator<B> {
                         Ok(status) => Err(format!("git clone failed ({status})")),
                         Err(error) => Err(error.to_string()),
                     }
+                } else {
+                    if let Some(pid) = pid {
+                        use nix::sys::signal::{SIGKILL, killpg};
+                        let _ = killpg(nix::unistd::Pid::from_raw(pid as i32), SIGKILL);
+                    }
+                    let _ = child.wait().await;
+                    Err(String::new())
                 }
             }
         };
+        // Shutdown leaves the durable job for restart recovery. Only a
+        // user cancellation records Cancelled and removes the folder here.
+        if self.clones.stopping.load(Ordering::Acquire) {
+            return;
+        }
         let cancelled_now = *cancelled.borrow();
         let mut job = lock(&self.clones.jobs)
-            .get(&id)
+            .get(id)
             .map(|r| r.job.clone())
             .unwrap_or(job);
         match outcome {
@@ -530,7 +573,6 @@ impl<B: Backend> Orchestrator<B> {
         {
             tracing::error!(%error, "couldn't record a clone's end");
         }
-        lock(&self.clones.jobs).remove(&id);
         tracing::info!(job = %id, state = ?job.state, "a clone ended");
     }
 
