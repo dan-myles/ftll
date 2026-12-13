@@ -1,9 +1,12 @@
 # FTLL design system, version 5
 
-## Lookout
+## The workbench
 
-A commander can have agents working on several machines. Lookout makes it easy to see which
-ones are busy, which need an answer and what changed since you last looked.
+The rail keeps navigation in one place. A colour-dithered print sits behind the thread
+list. The conversation has a plain ground so a reader can follow a reply, compare edits
+and spot a request for a decision. Menus, sheets and the command palette float over the
+work on frosted glass. The telescope belongs to setup. In the workbench, small pixel
+marks distinguish activity, decisions and failures.
 
 ### Colour and type
 
@@ -43,39 +46,23 @@ with `cargo test -p ftll-ui --test it design::` in both appearances.
 
 ## 8. Performance
 
-Budget unchanged from v2 §7.1: 120 Hz, 8.33 ms frame, CPU p99 under 2 ms and GPU p99 under 4 ms
-while streaming in the thread layout, and zero frames at rest.
+At 120 Hz each frame has 8.33 ms. While a reply streams, keep CPU p99 under 2 ms
+and GPU p99 under 4 ms. A settled page draws zero frames. Keyboard focus, scrolling,
+content changes and one-shot transitions can wake it.
 
-Measured on the prototype (Apple M5 Max, release, headless, virtual clock at 120 fps, 1440×900@2x;
-traces in `proto-v3/perf/`):
+The sidebar worker decodes each photograph, prepares the print and solves the tint for
+legible text. It can read a prepared print from the disk cache. Keep the texture through
+scrolls and animate only the reveal mask. The compositor stops requesting frames when
+the reveal ends. Live status marks step at 12 Hz while visible. Reduce Motion skips the
+reveal and holds the active marks still.
 
-| Scenario | Frames | CPU p50 | CPU p95 | CPU p99 | Over 8.33 ms |
-| --- | --- | --- | --- | --- | --- |
-| Thread, reply streaming at 40 words/s + thinking strip (3 runs) | 359 each | 0.17–0.20 ms | 0.75–0.83 ms | 0.82–1.04 ms | 0 |
-| Palette open over the thread (1 blur) | 119 | 0.33 ms | 0.78 ms | 0.95 ms | 0 |
-| Onboarding hero, full reveal | 359 | 0.085 ms | 0.12 ms | 0.14 ms | 0 |
-| Fleet at rest, 5 s | 599 | (none drawn) | | | 0 |
-| Hero at rest after reveal, 6.6 s | 792 at rest | (none drawn) | | | 0 |
-| Glyph field as Rune text (rejected path) | 239 | 0.11 ms | 3.05 ms | 3.19 ms | 0 |
-
-GPU cost of the dither, measured as in §3.2: hero 0.54 ms, empty-state band 0.16 ms, Fleet meters
-0.005 ms, thinking strip 0.001 ms, against an empty 2880×1800 pass of 0.02–0.03 ms. The hero is
-the most expensive dither screen and spends at most 13% of the 4 ms GPU budget, only during its
-1.4 s reveal.
-
-What is not measured, plainly: GPU time for the rest of the frame (text, rects, the palette's
-blur) and presentation on a real 120 Hz display. There is no window server in this session.
-`scripts/perf-native.sh` from D1 remains the native proof. v3 removes all persistent blur, so the
-glass cost D1 measured for v2 is the upper bound.
-
-Rules added to v2 §7.2:
-
-1. Dither draws only at effect slots through the one compositor; no `El::pixels` animation.
-2. `Compositor::animating` is true only while a reveal runs. Live dither is stepped by `poll` at
-   12 fps.
-3. At most one full-width field per screen (onboarding only); in-app dither slots together cover
-   under 10% of the window.
-4. Dither slots are culled when clipped away (Rune skips slots whose scissor is empty).
+In paired release runs over 1,000 threads, moving photo preparation off the UI thread
+cut median first paint from 42.66 to 18.52 ms in dark mode and 34.56 to 9.25 ms in
+light mode. Dark mode ran first in each process. A separate palette check over 50,000
+threads and 5,000 turns compared retained and freshly blurred frames at 800, 960,
+1,180 and 1,440 pt, at 2× in both themes. All eight pairs matched byte for byte.
+First open took at most 6.46 ms CPU and 7.51 ms including the offscreen GPU wait.
+These are headless measurements. They exclude display presentation.
 
 The sidebar (sidebar-virtual, U1's 690 ms overlay frame): the list is a Rune `virtual_rows`
 column over `sidebar::list::Index`, one row per heading, swarm, project header and thread, each
@@ -264,6 +251,8 @@ Start swarm action and no Wake or Stop.
 
 Board keeps the task and post switch next to the sort order. Wrap the compact filters
 and counts before the list. Keep state and time at the right of each row.
+Empty Board and Artifacts tabs share a heading, one line and Open the chat.
+Keep the tab name in the tab strip.
 
 ### Pull requests and issues
 
@@ -275,15 +264,23 @@ lines in the same order as a turn's file changes.
 
 Keep the transcript visible during a disconnect. Use the neutral offline ring
 when the commander or a machine goes away. Offer Try again for the connection
-or Send when it’s back for a refused message. Only offer to queue the message
-when the commander can receive it. During reconnect, the app holds commands in
+while reconnecting. A refused message shows a short preview, Queue message and
+Cancel. The commander can keep it for up to 24 hours. Confirm the queue only after
+the commander accepts it. During reconnect, the app holds commands in
 memory. The composer says when the message will go and reminds the writer to
 keep FTLL open. Show the connection error only on request.
 
 A failed read belongs in the space where its result would appear. Use a pixel X,
 a short heading, the reason on a separate line and one label-width Try again
 button. Leave the field or filter in place. On retry, show loading until a
-reply arrives. An empty reply gets one sentence.
+reply arrives. A thread the commander says is gone leaves the sidebar immediately.
+Keep its explanation and Back to threads in the open pane. A missing project folder
+can be archived without deleting its threads. Keep that action away from private
+worktrees and projects with other checkouts. A failed visual offers Show source
+and keeps the complete source available to copy.
+
+Wait for the first Accounts response before offering to add the first account.
+An empty diff keeps the scope and Refresh. Hide zero counts, split controls and Find.
 
 ### Search
 
@@ -317,7 +314,8 @@ control when it fits. Let the control wrap below the explanation when space runs
 ### Sheets and dialogs
 
 Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. The palette,
-menus, pickers and sheets share a 12 pt blur, a fine top highlight and a soft shadow.
+menus, pickers and sheets share a 12 pt blur, a 64% tint, a fine top highlight and a soft shadow.
+Mount floating pickers in the window overlay list so they sample the whole page.
 Only one can blur at a time, including during dismissal. Other panels and all panels
 under Reduce Transparency use a solid fill.
 
@@ -327,7 +325,9 @@ it when the print, text, marks, clip or geometry underneath change. Live images 
 untracked effects inside the sampled area use Rune's own blur each time. Ignore a
 layer only when its final clip misses the whole area, including the blur's reach.
 Enable Rune's image marks before the first frame in compositor benchmarks, as the
-desktop host does. Dismissal releases the copy.
+desktop host does. At narrow widths the palette can overlap the sidebar. Wait for
+that exact print’s reveal to finish before retaining the blur. Changing the print
+or appearance starts a new reveal. Dismissal releases the copy.
 
 Put the action in the title, with a brief consequence or destination below.
 Keep the final actions together below a rule

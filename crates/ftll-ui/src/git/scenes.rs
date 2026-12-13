@@ -157,8 +157,8 @@ fn with_diff(s: &mut State, choice: Option<Choice>, kind: DiffKind, from: &str, 
     });
     s.git.open = true;
     s.git.tab = Tab::Diff;
-    s.git.chosen = choice;
     s.git_follow_selection();
+    s.git.chosen = choice;
     let diff = Diff {
         kind,
         from: from.into(),

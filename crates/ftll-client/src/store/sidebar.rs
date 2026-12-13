@@ -1,11 +1,17 @@
 //! The shell fold for sidebar events: places, order, unread and deletions. None of them counts as
 //! activity, so threads keep their place in recency order.
 
-use ftll_protocol::Event;
+use ftll_protocol::{Event, ThreadId};
 
 use super::Shell;
 
 impl Shell {
+    pub(super) fn forget_thread(&mut self, thread: &ThreadId) {
+        self.threads.retain(|t| &t.id != thread);
+        self.going.remove(thread);
+        self.agents.remove(thread);
+    }
+
     pub(super) fn apply_sidebar(&mut self, event: &Event, at: i64) {
         match event {
             Event::ProjectUpdated { project } => {
@@ -47,7 +53,7 @@ impl Shell {
                     t.group.clone_from(group);
                 }
             }
-            Event::ThreadDeleted { thread } => self.threads.retain(|t| &t.id != thread),
+            Event::ThreadDeleted { thread } => self.forget_thread(thread),
             _ => {}
         }
     }

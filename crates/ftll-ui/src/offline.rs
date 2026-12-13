@@ -32,8 +32,6 @@ pub struct Offline {
 pub struct Unsent {
     pub request: RequestId,
     pub command: Command,
-    /// The commander's words for it: which machine is offline.
-    pub message: String,
 }
 
 impl State {
@@ -59,11 +57,14 @@ impl State {
                 ..
             } = update
             {
-                self.notice = Some(localized!(
+                let name = crate::machines::name_of(self, machine);
+                let receipt = localized!(
                     self,
-                    "Queued. It sends when {machine} is back.",
-                    "En cola. Se enviará cuando {machine} vuelva a conectarse."
-                ));
+                    "1 message queued for {name}.",
+                    "1 mensaje en cola para {name}."
+                );
+                self.withdraw_toast();
+                self.sidebar.toast = Some(crate::sidebar::Toast::new(&receipt, None));
             }
         }
         if let Update::Failed {
@@ -73,10 +74,10 @@ impl State {
         } = update
             && error.code == ErrorCode::Unreachable
         {
+            self.cancel_offline_offer();
             self.offline.unsent = Some(Unsent {
                 request: request.clone(),
                 command: command.clone(),
-                message: error.message.clone(),
             });
         }
     }
@@ -91,6 +92,14 @@ impl State {
                 .or(self.offline.commander.as_deref())
                 .unwrap_or_else(|| self.tr("the commander")),
         )
+    }
+
+    /// A refusal stays with its original request until the user chooses.
+    /// Cancelling restores the draft if the composer is still free.
+    fn cancel_offline_offer(&mut self) {
+        if let Some(unsent) = self.offline.unsent.take() {
+            self.composer_reply(&unsent.request, None);
+        }
     }
 
     /// Sends the unreachable message again, to wait in the commander until its machine is back.
@@ -120,12 +129,13 @@ pub fn scene(s: &mut State) {
     use ftll_protocol::{ItemStatus, RpcError, Seq, StreamItem, ThreadSnapshot, TurnItem, TurnItemBody};
 
     crate::scenes::projects(s);
-    let thread = s
+    let mut thread = s
         .store
         .shell
         .thread(&"t-sqlite".into())
         .cloned()
         .expect("the projects scene has t-sqlite");
+    thread.machine = Some("studio".into());
     let item = |id: &str, ordinal, body| TurnItem {
         id: id.into(),
         thread: thread.id.clone(),
@@ -184,13 +194,47 @@ pub fn scene(s: &mut State) {
 /// The banner for an unreachable message, with its one action.
 pub fn banner(s: &State, th: &Theme) -> Option<El> {
     let unsent = s.offline.unsent.as_ref()?;
-    let send = theme::button(
-        th,
-        "send-when-back",
-        th.tr("Send when it's back"),
-        parts::Tone::Primary,
-    )
-    .on_press(|s: &mut State| s.send_when_back());
+    let Command::MessageSend {
+        thread, text: body, ..
+    } = &unsent.command
+    else {
+        return None;
+    };
+    let machine = s
+        .store
+        .threads
+        .get(thread)
+        .and_then(|v| v.thread.machine.as_ref())
+        .or_else(|| s.store.shell.thread(thread).and_then(|t| t.machine.as_ref()));
+    let name = machine.map_or_else(
+        || th.tr("this machine").to_owned(),
+        |id| crate::machines::name_of(s, id),
+    );
+    let preview = body
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .unwrap_or_default();
+    let mut chars = preview.chars();
+    let mut short: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() || preview != body.trim() {
+        short.push('…');
+    }
+    let message = if short.is_empty() {
+        localized!(
+            th,
+            "Can’t reach {name}. One message wasn’t sent.",
+            "No se puede conectar con {name}. Hay un mensaje sin enviar."
+        )
+    } else {
+        localized!(
+            th,
+            "Can’t reach {name}. “{short}” wasn’t sent.",
+            "No se puede conectar con {name}. No se envió «{short}»."
+        )
+    };
+    let send = theme::button(th, "send-when-back", th.tr("Queue message"), parts::Tone::Primary)
+        .on_press(State::send_when_back);
     Some(
         row()
             .key("banner")
@@ -203,10 +247,15 @@ pub fn banner(s: &State, th: &Theme) -> Option<El> {
             .border_sides(glass::BOTTOM, th.line)
             .child(parts::mark(th, Status::Offline))
             .child(
-                text::para(th, unsent.message.clone(), text::UI)
+                text::para(th, message, text::UI)
+                    .wrap_anywhere()
                     .color(th.ink)
                     .grow(1.0)
                     .shrink(),
+            )
+            .child(
+                theme::button(th, "cancel-offline", th.tr("Cancel"), parts::Tone::Quiet)
+                    .on_press(State::cancel_offline_offer),
             )
             .child(send),
     )
@@ -280,8 +329,12 @@ mod tests {
         });
         rt.frame(2.0 / 60.0);
         assert_eq!(
-            rt.state.notice.as_deref(),
-            Some("Queued. It sends when studio is back.")
+            rt.state
+                .sidebar
+                .toast
+                .as_ref()
+                .map(|toast| toast.message.as_str()),
+            Some("1 message queued for studio.")
         );
     }
 

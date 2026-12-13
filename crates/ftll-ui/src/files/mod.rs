@@ -38,6 +38,7 @@ use crate::git::Tab;
 pub enum Dir {
     Loading,
     Loaded { entries: Vec<Entry>, truncated: bool },
+    MissingRoot,
     Failed(String),
 }
 
@@ -517,6 +518,7 @@ impl State {
                         "Unexpected answer: {other:?}",
                         "Respuesta inesperada: {other:?}"
                     )),
+                    Err(error) if dir.is_empty() && error.code == ErrorCode::NotFound => Dir::MissingRoot,
                     Err(error) => Dir::Failed(error.message.clone()),
                 };
                 self.files.dirs.insert(dir, dir_state);

@@ -67,6 +67,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("state-inbox-clear", states::inbox_clear),
     ("state-thread-loading", states::thread_loading),
+    ("state-thread-unreachable", states::thread_unreachable),
     ("state-thread-missing", states::thread_missing),
     ("state-accounts-failed", states::accounts_failed),
     ("state-accounts-empty", states::accounts_empty),

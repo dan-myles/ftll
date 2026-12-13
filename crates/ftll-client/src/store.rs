@@ -62,7 +62,7 @@ pub enum Update {
     /// FTLL refused to follow `topic` (a thread it couldn't read, say), so it isn't followed.
     Unavailable {
         topic: Topic,
-        reason: String,
+        error: RpcError,
     },
 }
 
@@ -465,7 +465,7 @@ pub struct Store {
     pub shell: Shell,
     pub threads: HashMap<ThreadId, ThreadView>,
     /// Threads the daemon couldn't send, and why, until one is opened again.
-    pub unavailable: HashMap<ThreadId, String>,
+    pub unavailable: HashMap<ThreadId, RpcError>,
     /// The latest failed command, for the UI to show until the next one succeeds.
     pub last_error: Option<String>,
     // git
@@ -498,6 +498,7 @@ impl Store {
                     // Another log (wiped data, another machine): what came from the old one is gone.
                     self.shell = Shell::default();
                     self.threads.clear();
+                    self.unavailable.clear();
                     self.git.clear();
                     // Hub core
                     self.hubs = Default::default();
@@ -517,15 +518,21 @@ impl Store {
             Update::Failed { error, .. } => self.last_error = Some(error.message),
             Update::Unavailable {
                 topic: Topic::Thread(thread),
-                reason,
+                error,
             } => {
                 self.threads.remove(&thread);
-                self.unavailable.insert(thread, reason);
+                if error.code == ftll_protocol::ErrorCode::NotFound {
+                    // The subscription can beat the deletion on the shell stream. Leave its
+                    // cursor alone so the next event still applies.
+                    self.shell.forget_thread(&thread);
+                    self.git.remove(&thread);
+                }
+                self.unavailable.insert(thread, error);
             }
             Update::Unavailable {
                 topic: Topic::Shell,
-                reason,
-            } => self.last_error = Some(reason),
+                error,
+            } => self.last_error = Some(error.message),
             // Fleet UI and hub core: only a commander has these, and the app subscribes only there.
             // Automations: only a commander has these too.
             // Files panel: a refused search reaches the panel as its request's failure.
@@ -545,6 +552,7 @@ impl Store {
                 // Sidebar & thread management: a thread deleted anywhere leaves no transcript here.
                 if let Event::ThreadDeleted { thread } = &record.event {
                     self.threads.remove(thread);
+                    self.git.remove(thread);
                 }
             }
             (Topic::Thread(id), StreamItem::Thread(snapshot)) => {

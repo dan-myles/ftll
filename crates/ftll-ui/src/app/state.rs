@@ -106,6 +106,8 @@ impl State {
         self.relocate_update(&update);
         // Commander: a message its machine couldn't take now.
         self.offline_update(&update);
+        let offered = matches!(&update, Update::Failed { request, .. }
+            if self.offline.unsent.as_ref().is_some_and(|m| &m.request == request));
         // Fleet UI: answers to pairing, approval, revocation and renames.
         self.machines_update(&update);
         // Dogfood follow-ups (F3): who can reach the commander.
@@ -127,7 +129,8 @@ impl State {
         // Composer
         match &update {
             Update::Replied { request, reply } => self.composer_reply(request, Some(reply)),
-            Update::Failed { request, .. } => self.composer_reply(request, None),
+            // The offline offer owns the send until it is cancelled or answered.
+            Update::Failed { request, .. } if !offered => self.composer_reply(request, None),
             _ => {}
         }
         // Automations: saves, previews and secrets.
@@ -220,8 +223,9 @@ impl State {
         // keeps the list's index; any other change to the shell rebuilds it (Q2).
         let keep = crate::sidebar::list::Keep::before(self, &update);
         let palette_move = crate::palette::StatusMove::before(self, &update, keep.as_ref());
-        let (shell_seq, snapshot) = (
+        let (shell_seq, thread_count, snapshot) = (
             self.store.shell.seq,
+            self.store.shell.threads.len(),
             matches!(
                 &update,
                 Update::Stream {
@@ -240,17 +244,19 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || inline_failure || folder_failed {
+        if pulls_failed || inline_failure || folder_failed || offered {
             self.store.last_error = None;
         }
-        crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
+        let shell_changed =
+            snapshot || self.store.shell.seq != shell_seq || self.store.shell.threads.len() != thread_count;
+        crate::sidebar::list::Keep::after(self, keep, shell_changed);
         // Self-update (U6): machines being updated, as the fleet now shows them.
         if !self.machines.updating.is_empty() {
             self.updates_settled();
         }
         if hubs {
             self.hub_sync();
-        } else if snapshot || self.store.shell.seq != shell_seq {
+        } else if shell_changed {
             // Hub finish (H11): a reply read or unread moves a swarm's count.
             self.swarm_unread_sync();
         }

@@ -261,11 +261,22 @@ pub fn thread_loading(s: &mut State) {
     s.select("t-sqlite".into());
 }
 
+pub fn thread_unreachable(s: &mut State) {
+    thread_loading(s);
+    s.apply(Update::Unavailable {
+        topic: Topic::Thread("t-sqlite".into()),
+        error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Can’t reach studio."),
+    });
+}
+
 pub fn thread_missing(s: &mut State) {
     thread_loading(s);
     s.apply(Update::Unavailable {
         topic: Topic::Thread("t-sqlite".into()),
-        reason: "The thread is no longer available on studio".into(),
+        error: ftll_protocol::RpcError::new(
+            ftll_protocol::ErrorCode::NotFound,
+            "The thread is no longer available on studio.",
+        ),
     });
 }
 
@@ -303,8 +314,5 @@ pub fn files_empty(s: &mut State) {
 }
 
 pub fn files_error(s: &mut State) {
-    files(
-        s,
-        crate::files::Dir::Failed("The project folder is no longer available.".into()),
-    );
+    files(s, crate::files::Dir::MissingRoot);
 }

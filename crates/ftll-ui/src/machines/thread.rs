@@ -82,9 +82,8 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
     let name = m.machine.display_name().to_owned();
     let since = super::ago(th.language, s.sidebar.now(), m.machine.last_seen);
     let has_text = !s.composer.draft.text.trim().is_empty() || !s.composer.attachments.is_empty();
-    let send = parts::Button::new(th.tr("Send when it's back"))
+    let send = parts::Button::new(th.tr("Queue message"))
         .tone(Tone::Primary)
-        .look(if has_text { Look::Rest } else { Look::Disabled })
         .build(th)
         .key("send-when-online")
         .on_press(State::send_when_back_now);
@@ -114,7 +113,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                 .child(
                     text::para(
                         th,
-                        localized!(th, "{name} has been offline for {since}. Messages wait in the commander and go when it's back.", "{name} lleva {since} sin conexión. El coordinador retendrá los mensajes y los enviará al reconectarse."),
+                        localized!(th, "Can’t reach {name}. Last seen {since} ago. Messages wait up to 24 hours.", "No se puede conectar con {name}. Última conexión hace {since}. Los mensajes esperan hasta 24 horas."),
                         text::UI,
                     )
                     .color(th.ink2)
@@ -122,7 +121,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                     .shrink(),
                 )
                 .child(r#move)
-                .child(send),
+                .children(has_text.then_some(send)),
         )
         .w_full()
         .max_w(size::MEASURE),

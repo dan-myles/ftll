@@ -315,6 +315,26 @@ fn a_content_search_streams_results_and_a_new_query_stops_the_old_one() {
 }
 
 #[test]
+fn a_missing_project_root_can_be_archived_instead_of_retried() {
+    let (mut rt, recorder, _) = runtime();
+    chord(&mut rt, 'f', false, true);
+    let (request, _) = recorder.files().remove(0);
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: RpcError::new(ErrorCode::NotFound, "The folder is gone."),
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("files-retry").is_none());
+    press(&mut rt, "files-archive-project");
+    assert!(
+        matches!(&recorder.sent.lock().unwrap()[..], [(_, Command::ProjectArchive { project, archived: true })] if project.as_str() == "p-ftll")
+    );
+}
+
+#[test]
 fn the_tree_loads_each_folder_when_it_opens() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'f', false, true);

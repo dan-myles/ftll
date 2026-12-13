@@ -702,6 +702,9 @@ impl State {
         self.git.diff.set_files(files);
         // Projects and scripts: review comments under their lines in the new diff.
         self.review_sync();
+        if shown.files == 0 {
+            self.close_diff_find();
+        }
         self.git.shown = Some(shown);
         self.git.load = Load::Shown;
         if let Some(find) = &mut self.git.find {
@@ -1206,7 +1209,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let in_panel = tx.focus_within(panel::PANEL);
-    if key.is_command('f') && in_panel {
+    if key.is_command('f') && in_panel && s.git.shown.as_ref().is_some_and(|d| d.files > 0) {
         s.open_diff_find();
         tx.focus(panel::FIND_FIELD, true);
         return true;

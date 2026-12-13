@@ -74,7 +74,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .child(find::bar(find, th)),
         );
     }
-    thread = thread.child(transcript(s, th)).child(footer(s, th));
+    let missing = s
+        .selected
+        .as_ref()
+        .and_then(|id| s.store.unavailable.get(id))
+        .is_some_and(|error| error.code == ftll_protocol::ErrorCode::NotFound);
+    thread = thread
+        .child(transcript(s, th))
+        .children((!missing).then(|| footer(s, th)));
     thread
         .children(images::zoomed(s, th))
         // Agents' visuals (V1)
@@ -498,22 +505,33 @@ fn transcript(s: &State, th: &Theme) -> El {
     let Some(view) = s.thread() else {
         // Composer: a thread that couldn't be loaded says why, and can be asked for again.
         let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
-        let Some(reason) = unavailable else {
+        let Some(error) = unavailable else {
             return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
                 parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), th.tr("Loading")),
             ));
         };
-        return scroller.child(
-            crate::widgets::retry(
+        let title = th.tr("Couldn’t load this thread");
+        let status = if error.code == ftll_protocol::ErrorCode::NotFound {
+            crate::widgets::recovery(
                 th,
-                "retry-load",
-                th.tr("Couldn’t load this thread"),
-                reason,
-                State::retry_load,
+                title,
+                &error.message,
+                theme::button(
+                    th,
+                    "back-to-threads",
+                    th.tr("Back to threads"),
+                    parts::Tone::Primary,
+                )
+                .on_press_tx(|s: &mut State, tx| {
+                    s.sidebar.closed = false;
+                    s.show_view(crate::sidebar::View::Threads, tx);
+                    s.close_open_tab();
+                }),
             )
-            .key("transcript-status")
-            .max_w(size::MEASURE),
-        );
+        } else {
+            crate::widgets::retry(th, "retry-load", title, &error.message, State::retry_load)
+        };
+        return scroller.child(status.key("transcript-status").max_w(size::MEASURE));
     };
     let running = working(view);
     let timeline = &s.transcript.timeline;

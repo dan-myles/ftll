@@ -256,7 +256,7 @@ fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
     rt.update(|s, _| {
         s.apply(Update::Unavailable {
             topic: Topic::Thread("t-stream".into()),
-            reason: "Too large".into(),
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Internal, "Too large"),
         });
     });
     check_clock(false, &mut rt);

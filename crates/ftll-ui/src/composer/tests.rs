@@ -705,6 +705,40 @@ fn a_refused_message_comes_back_to_the_field() {
 }
 
 #[test]
+fn an_offline_offer_holds_the_refused_draft_until_cancel() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    for replacement in ["", "A different draft"] {
+        rt.update(|s, _| {
+            s.composer.set_draft("Ship it");
+            s.send_message();
+        });
+        let (request, command) = recorder.last();
+        rt.update(move |s, _| {
+            s.apply(Update::Failed {
+                request,
+                command: Some(command),
+                error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Offline."),
+            });
+        });
+        rt.frame(0.);
+        assert!(rt.state.composer.draft.text.is_empty());
+        assert!(rt.find("send-when-back").is_some() && rt.state.store.last_error.is_none());
+        rt.update(move |s, _| s.composer.set_draft(replacement));
+        rt.click("cancel-offline");
+        rt.frame(0.);
+        assert!(rt.state.offline.unsent.is_none());
+        assert_eq!(
+            rt.state.composer.draft.text,
+            if replacement.is_empty() {
+                "Ship it"
+            } else {
+                replacement
+            }
+        );
+    }
+}
+
+#[test]
 fn a_stopped_queue_says_it_is_paused_and_how_to_go_on() {
     let mut s = State::default();
     scenes::queue(&mut s);
@@ -1017,9 +1051,13 @@ fn an_unavailable_thread_can_be_asked_for_again() {
     rt.update(|s: &mut State, _| {
         let thread: ThreadId = "t-sqlite".into();
         s.store.threads.remove(&thread);
-        s.store
-            .unavailable
-            .insert(thread, "ftlld sent more than 80 MB at once".into());
+        s.store.unavailable.insert(
+            thread,
+            ftll_protocol::RpcError::new(
+                ftll_protocol::ErrorCode::Internal,
+                "ftlld sent more than 80 MB at once",
+            ),
+        );
     });
     rt.frame(2.0 / 60.0);
     let button = rt.presented("retry-load").unwrap().0;

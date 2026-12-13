@@ -81,6 +81,9 @@ pub fn stat(s: &State, th: &Theme) -> Option<El> {
     let (Tab::Diff, Some(shown)) = (s.git.tab, &s.git.shown) else {
         return None;
     };
+    if shown.files == 0 {
+        return None;
+    }
     Some(
         row()
             .key("diff-stat")
@@ -329,7 +332,8 @@ fn diff_tab(s: &State, th: &Theme) -> El {
                 .on_press(|s: &mut State| s.git_reload()),
         );
     detail = detail.child(el().grow(1.0));
-    if !matches!(choice, Choice::Commits) {
+    let has_files = !matches!(choice, Choice::Commits) && s.git.shown.as_ref().is_some_and(|d| d.files > 0);
+    if has_files {
         detail = detail
             .child(segments(
                 th,
@@ -354,7 +358,7 @@ fn diff_tab(s: &State, th: &Theme) -> El {
         .gap(space::X2)
         .border_sides(glass::BOTTOM, th.line)
         .child(kinds_row)
-        .child(detail)
+        .children((has_files || matches!(choice, Choice::Turn(_) | Choice::Commit { .. })).then_some(detail))
         .child(sides);
     let mut tab = col()
         .key("diff-tab")
@@ -363,7 +367,7 @@ fn diff_tab(s: &State, th: &Theme) -> El {
         .shrink()
         .min_h(0.0)
         .child(toolbar);
-    if s.git.find.is_some() && !matches!(choice, Choice::Commits) {
+    if s.git.find.is_some() && has_files {
         tab = tab.child(find_bar(s, th));
     }
     tab.child(content(s, th, &choice))

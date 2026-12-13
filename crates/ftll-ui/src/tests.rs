@@ -96,6 +96,31 @@ fn a_pending_snapshot_never_offers_an_empty_project_list() {
 }
 
 #[test]
+fn a_missing_thread_leads_back_to_the_list_without_another_subscription() {
+    let (mut rt, recorder) = runtime(scenes::states::thread_unreachable);
+    assert!(rt.find("thread-t-sqlite").is_some() && rt.find("retry-load").is_some());
+    press(&mut rt, "retry-load");
+    let seq = rt.state.store.shell.seq;
+    rt.update(|s, _| {
+        s.apply(Update::Unavailable {
+            topic: Topic::Thread("t-sqlite".into()),
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::NotFound, "Thread deleted."),
+        })
+    });
+    rt.frame(0.0);
+    rt.settle_all();
+    assert_eq!(rt.state.store.shell.seq, seq);
+    assert!(rt.find("thread-t-sqlite").is_none() && rt.find("thread-t-proto").is_some());
+    assert!(rt.find("retry-load").is_none() && rt.find("composer-input").is_none());
+    assert!(rt.find("back-to-threads").is_some());
+    press(&mut rt, "back-to-threads");
+    assert!(rt.find("thread-t-sqlite").is_none());
+    assert_eq!(*recorder.watched.lock().unwrap(), [ThreadId::from("t-sqlite")]);
+    assert!(rt.state.selected.is_none() && !rt.state.sidebar.closed);
+    assert_eq!(rt.state.sidebar.view, crate::sidebar::View::Threads);
+}
+
+#[test]
 fn a_lost_connection_keeps_the_thread_open_while_retrying() {
     let (mut rt, recorder) = runtime(scenes::states::disconnected);
     assert!(rt.find("retry-connection").is_some());

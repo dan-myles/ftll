@@ -19,6 +19,16 @@ pub(crate) fn retry(
     action: fn(&mut crate::app::State),
 ) -> rune::El {
     use crate::i18n::Translate;
+    use crate::theme::{self, parts};
+    recovery(
+        th,
+        title,
+        reason,
+        theme::button(th, key, th.tr("Try again"), parts::Tone::Primary).on_press(action),
+    )
+}
+
+pub(crate) fn recovery(th: &crate::theme::Theme, title: &str, reason: &str, action: rune::El) -> rune::El {
     use crate::theme::{self, parts, space, text};
     rune::col()
         .w_full()
@@ -41,9 +51,5 @@ pub(crate) fn retry(
                 .wrap_anywhere()
                 .selectable(true),
         )
-        .child(
-            rune::row()
-                .pt(space::X1)
-                .child(theme::button(th, key, th.tr("Try again"), parts::Tone::Primary).on_press(action)),
-        )
+        .child(rune::row().pt(space::X1).child(action))
 }

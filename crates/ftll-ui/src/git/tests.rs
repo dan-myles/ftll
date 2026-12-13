@@ -266,6 +266,20 @@ fn split_and_unified_toggle() {
 }
 
 #[test]
+fn empty_diffs_keep_navigation_without_counts_or_line_controls() {
+    let (rt, _) = runtime(scenes::diff_empty);
+    assert!(rt.find("diff-note").is_some() && rt.find("diff-refresh").is_some());
+    for key in [
+        "diff-stat",
+        "diff-mode-Unified",
+        "diff-mode-Split",
+        "diff-find-open",
+    ] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
+}
+
+#[test]
 fn find_marks_matches_steps_through_them_and_escape_closes_it() {
     let (mut rt, _) = runtime(scenes::diff_turn);
     press(&mut rt, "diff-find-open");

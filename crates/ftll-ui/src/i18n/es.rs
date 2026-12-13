@@ -2,6 +2,14 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "Queue message" => "Poner mensaje en cola",
+        "This folder is no longer available." => "Esta carpeta ya no está disponible.",
+        "Move this thread to a project with a working checkout." => {
+            "Mueve este hilo a un proyecto con una copia de trabajo disponible."
+        }
+        "Archive the project to hide it from the sidebar. Its threads are kept." => {
+            "Archiva el proyecto para ocultarlo de la barra lateral. Se conservan sus hilos."
+        }
         "Show source" => "Mostrar código fuente",
         "Hide source" => "Ocultar código fuente",
         "Ask the orchestrator to turn your goal into tasks." => {

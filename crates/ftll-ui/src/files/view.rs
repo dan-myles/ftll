@@ -39,6 +39,9 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
             .children(notice(s, th))
             .child(viewer::body(s, th, width));
     }
+    if matches!(s.files.dirs.get(""), Some(Dir::MissingRoot)) {
+        return tree(s, th);
+    }
     let searching = !s.files.search.query.text.trim().is_empty();
     col()
         .key("files-tab")
@@ -160,6 +163,55 @@ fn tree(s: &State, th: &Theme) -> El {
     };
     match s.files.dirs.get("") {
         None | Some(Dir::Loading) => return note("files-loading", th.tr("Loading files…")),
+        Some(Dir::MissingRoot) => {
+            let Some(thread) = s.thread().map(|view| &view.thread) else {
+                return note("files-missing", th.tr("This folder is no longer available."));
+            };
+            // A worktree can disappear while its project and sibling threads remain healthy.
+            let project = thread.project.clone();
+            let private = thread.workspace.is_some()
+                || s.store
+                    .shell
+                    .projects
+                    .iter()
+                    .find(|p| p.id == project)
+                    .is_none_or(|p| p.checkouts.len() > 1 || p.sidebar.archived);
+            let (reason, action) = if private {
+                (
+                    th.tr("Move this thread to a project with a working checkout."),
+                    crate::theme::button(
+                        th,
+                        "files-move-thread",
+                        th.tr("Move to project"),
+                        crate::theme::parts::Tone::Primary,
+                    )
+                    .on_press(|s: &mut State| {
+                        if let Some(thread) = s.selected.clone() {
+                            s.choose_project(thread);
+                        }
+                    }),
+                )
+            } else {
+                (
+                    th.tr("Archive the project to hide it from the sidebar. Its threads are kept."),
+                    crate::theme::button(
+                        th,
+                        "files-archive-project",
+                        th.tr("Archive project"),
+                        crate::theme::parts::Tone::Primary,
+                    )
+                    .on_press(move |s: &mut State| s.archive_project(project.clone(), true)),
+                )
+            };
+            return crate::widgets::recovery(
+                th,
+                th.tr("This folder is no longer available."),
+                reason,
+                action,
+            )
+            .key("files-missing")
+            .padding(space::X5);
+        }
         Some(Dir::Failed(message)) => {
             return crate::widgets::retry(
                 th,

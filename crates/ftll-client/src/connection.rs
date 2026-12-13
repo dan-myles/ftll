@@ -1049,14 +1049,15 @@ impl Connection {
             if error.code == ErrorCode::NotFound {
                 self.state.watched.remove(&thread);
             }
-            // Composer: the transcript says why it can't show, and offers to ask again.
+            // The transcript owns this failure. A second Failed would duplicate it in the banner.
             emit(
                 &self.sink,
                 Update::Unavailable {
                     topic: Topic::Thread(thread),
-                    reason: error.message.clone(),
+                    error,
                 },
             );
+            return;
         }
         // Files panel: a refused search is over (the line above dropped it too).
         emit(
