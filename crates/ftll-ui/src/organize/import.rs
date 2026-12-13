@@ -51,12 +51,56 @@ pub(super) struct Preview {
     conversation: Conversation,
     history: String,
     source: String,
-    starts: Vec<usize>,
+    pages: Vec<std::ops::Range<usize>>,
     page: usize,
     attach: bool,
 }
 
 const PAGE_CHARS: usize = 1800;
+const SEPARATOR: &str = "\n\n";
+
+/// Pack whole messages into each page. Only an oversized message needs a
+/// word break, or a character boundary for a long unbroken token.
+fn preview_pages(messages: &[String]) -> Vec<std::ops::Range<usize>> {
+    let mut pages = Vec::new();
+    let mut page = 0..0;
+    let mut used = 0;
+    for message in messages {
+        let mut text = message.as_str();
+        let mut count = text.chars().count();
+        if used > 0 {
+            let start = page.end + SEPARATOR.len();
+            if used + SEPARATOR.len() + count > PAGE_CHARS {
+                pages.push(page);
+                page = start..start;
+                used = 0;
+            } else {
+                used += SEPARATOR.len();
+                page.end = start;
+            }
+        }
+        while count > PAGE_CHARS {
+            // Avoid a page with just a speaker label before a long token.
+            let mut chars = text.char_indices();
+            let mut split = None;
+            for (i, (at, ch)) in chars.by_ref().take(PAGE_CHARS).enumerate() {
+                if i >= PAGE_CHARS / 2 && ch.is_whitespace() {
+                    split = Some((at + ch.len_utf8(), i + 1));
+                }
+            }
+            let (split, consumed) = split.unwrap_or((chars.offset(), PAGE_CHARS));
+            let end = page.end + split;
+            pages.push(page.start..end);
+            page = end..end;
+            count -= consumed;
+            text = &text[split..];
+        }
+        page.end += text.len();
+        used += count;
+    }
+    pages.push(page);
+    pages
+}
 
 impl Preview {
     fn new(language: crate::theme::Language, target: Target, conversation: Conversation) -> Self {
@@ -88,20 +132,15 @@ impl Preview {
                 format!("{who}\n{}", m.text)
             })
             .collect::<Vec<_>>();
-        let history = messages.join("\n\n");
+        let history = messages.join(SEPARATOR);
         // A frame only lays out the current page, including on large imports.
-        let mut starts: Vec<_> = history
-            .char_indices()
-            .step_by(PAGE_CHARS)
-            .map(|(i, _)| i)
-            .collect();
-        starts.push(history.len());
+        let pages = preview_pages(&messages);
         Self {
             target,
             source,
             conversation,
             history,
-            starts,
+            pages,
             page: 0,
             attach: false,
         }
@@ -231,10 +270,7 @@ impl State {
 
     fn turn_preview_page(&mut self, step: isize) {
         if let Some(p) = &mut self.organize.import.preview {
-            p.page = p
-                .page
-                .saturating_add_signed(step)
-                .min(p.starts.len().saturating_sub(2));
+            p.page = p.page.saturating_add_signed(step).min(p.pages.len() - 1);
         }
     }
 }
@@ -249,8 +285,8 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         .find(|p| p.id == preview.target.project)
         .map_or(th.tr("project"), |p| p.name.as_str());
     let page = preview.page;
-    let words = preview.history[preview.starts[page]..preview.starts[page + 1]].to_owned();
-    let pages = preview.starts.len() - 1;
+    let words = preview.history[preview.pages[page].clone()].to_owned();
+    let pages = preview.pages.len();
     let navigation = (pages > 1).then(|| {
         let turn = |key: &str, label: &str, step, disabled| {
             use theme::parts::{Button, Look};
@@ -293,7 +329,8 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         .radius(radius::CONTROL)
         .px(space::X3)
         .py(space::X3)
-        .child(motion::replace(
+        .child(motion::words(
+            th,
             col()
                 .key(format!("session-preview-{page}"))
                 .grow(1.0)
@@ -433,4 +470,33 @@ pub fn pages(s: &mut State) {
         (1.08, Step::Act(|s| s.turn_preview_page(-1))),
         (1.65, Step::Act(State::close_organize)),
     ]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_messages_keep_every_character_on_bounded_pages() {
+        let messages = [
+            "Usuario\n¿Listo?".to_owned(),
+            format!(
+                "Asistente\n{}{}",
+                "última línea ".repeat(200),
+                "界".repeat(PAGE_CHARS * 2)
+            ),
+            "Usuario\nGracias".to_owned(),
+        ];
+        let history = messages.join(SEPARATOR);
+        let pages = preview_pages(&messages);
+        let slices: Vec<_> = pages.iter().map(|range| &history[range.clone()]).collect();
+        assert_eq!(slices[0], messages[0]);
+        assert!(slices[1].ends_with(' '));
+        assert!(
+            slices
+                .iter()
+                .all(|s| !s.is_empty() && s.chars().count() <= PAGE_CHARS)
+        );
+        assert_eq!(slices[1..].concat(), messages[1..].join(SEPARATOR));
+    }
 }

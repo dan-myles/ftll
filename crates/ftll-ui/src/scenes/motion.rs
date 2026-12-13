@@ -166,6 +166,18 @@ pub fn thread(s: &mut State) {
             )),
         ),
         (2.7, status(15, "t-stream", ThreadStatus::Idle)),
+        // A title supplied after the turn replaces the open thread's heading.
+        (
+            3.2,
+            Step::update(event(
+                topic(),
+                16,
+                Event::ThreadRenamed {
+                    thread: "t-stream".into(),
+                    title: "Coalesce streamed replies".into(),
+                },
+            )),
+        ),
     ]));
 }
 

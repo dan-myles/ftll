@@ -293,8 +293,8 @@ fn bar(th: &Theme, b: Bar) -> El {
         }))
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
         .children(has_title.then(|| {
-            // Motion (A1): opening another thread names it at once (a fade would only delay it);
-            // a new title of the open one (the agent naming it, a rename) cross-fades in place.
+            // Motion (A1): opening another thread names it at once. A rename clears the old
+            // words before the new title rises on the same baseline.
             let thread = b.thread.as_ref().map(|t| t.as_str()).unwrap_or_default();
             theme::motion::replace(
                 row()
@@ -306,10 +306,10 @@ fn bar(th: &Theme, b: Bar) -> El {
                             .key("thread-title")
                             .shrink()
                             .min_w(0.0)
-                            .child(theme::motion::swap(
-                                "thread-title-words",
-                                &b.title,
+                            .child(theme::motion::words(
+                                th,
                                 text::clipped(th, b.title.clone(), text::READ_STRONG)
+                                    .key(format!("thread-title-words.{}", b.title))
                                     .color(th.ink)
                                     .shrink(),
                             )),

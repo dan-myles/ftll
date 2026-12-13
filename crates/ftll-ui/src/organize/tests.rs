@@ -458,6 +458,15 @@ fn import_waits_for_confirmation_and_attaches_the_export_only_to_the_new_draft()
         assert_eq!(rt.presented("session-preview").unwrap().0, well);
         let opacity = rt.presented(&format!("session-preview-{page}")).unwrap().1;
         assert_eq!(opacity, 1.0);
+        if page == 1 {
+            assert!(
+                rt.elements().iter().any(|e| e.path.contains("session-preview-1/")
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|text| text.starts_with("Assistant\nRun 19 "))),
+                "the second page starts at a complete speaker label"
+            );
+        }
     }
     press(&mut rt, "import-cancel");
     assert!(rt.find("import-conversation").is_none());
