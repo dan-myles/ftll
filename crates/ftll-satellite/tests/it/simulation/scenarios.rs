@@ -2079,3 +2079,10 @@ fn a_second_restart_preserves_the_owners_seen_before_replay() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// Two servers die before the first read-back commits its checkpoint.
+/// Only the second period took the pending replay.
+#[test]
+fn two_unfinished_periods_keep_their_own_prompts_and_work() {
+    clean(crate::simulation::random(37528));
+}

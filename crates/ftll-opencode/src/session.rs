@@ -3709,6 +3709,24 @@ impl Session {
     /// server died), as failed: what it did shows, its calls send nothing more and their children
     /// are read for how they ended. Returns its last message, where it is accounted to.
     fn end_dead(&mut self, messages: &[Value]) -> Option<String> {
+        // Several servers can die before a checkpoint lands. A new inbox
+        // drain after an unfinished assistant step starts another period,
+        // even when neither server wrote an idle marker. Read oldest first.
+        let mut end = messages.len();
+        for (at, pair) in messages.windows(2).enumerate().rev() {
+            if matches!(pair[0]["type"].as_str(), Some("user" | "synthetic"))
+                && pair[1]["type"] == "assistant"
+                && pair[1].pointer("/time/completed").is_none()
+            {
+                self.end_dead_period(&messages[at + 1..end]);
+                end = at + 1;
+            }
+        }
+        self.end_dead_period(&messages[..end]);
+        messages.first().and_then(|m| m["id"].as_str()).map(str::to_owned)
+    }
+
+    fn end_dead_period(&mut self, messages: &[Value]) {
         let recovered = recover(messages, &[], false);
         if self.period.is_none() {
             self.open_recovered_as(messages, Some(&recovered.items));
@@ -3727,12 +3745,6 @@ impl Session {
             .and_then(|period| period.orphaned.as_ref().map(|(m, _)| m.clone()))
             .unwrap_or_else(|| "OpenCode stopped before this run finished.".into());
         self.fail_period(&message);
-        // Dead, so final: accounted for, though no idle marker closes it.
-        messages
-            .first()
-            .and_then(|m| m.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
     }
 
     /// A replay lookup stops at its prompt. The checkpoint read can also
