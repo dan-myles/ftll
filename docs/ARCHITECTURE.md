@@ -483,8 +483,11 @@ request names a scope, never a path to the folder: the satellite resolves the th
 - **The index** (`index`): one per folder (at most 8, idle ones dropped), walked once with git's
   ignore rules (`ignore`, hidden files kept, `.git` and symlinks out), bounded by 200,000 paths and
   20 s. A watcher (FSEvents, inotify) keeps it current: a burst settles for 100 ms, then each
-  touched folder is listed one level deep and new folders walked; more than 512 folders, or a
-  watcher that lost track, walks everything again in the background. Searches never walk.
+  touched folder is listed one level deep and new folders walked. A loss event rebuilds the
+  named subtree. An unscoped loss or more than 512 touched folders starts a full background walk.
+  FSEvents can miss changes without reporting a loss. On macOS each search checks the root and
+  up to 31 more directory timestamps in rotation, listing only changed folders. Idle indexes
+  never poll. Opening the Files panel reads the directory directly.
   `files.find` scores the snapshot with nucleo's matcher behind a per-path character mask, on up
   to 8 threads: 0.45 ms p50 and 1.3 ms p95 per keystroke over 100,000 paths, round trip.
 - **Content search** (`grep`): the index's files, each at most 1 MB and not binary, searched with

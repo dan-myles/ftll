@@ -5,9 +5,10 @@
 //! searches that arrive during that walk wait for it. After that a watcher (FSEvents, inotify)
 //! keeps it current: a burst of changes is gathered for [`SETTLE`], then each touched folder is
 //! listed again one level deep (a new folder is walked), so a change costs what it touched. A
-//! burst touching more than [`MAX_RESCANS`] folders, or one the watcher lost track of, walks the
-//! whole folder again in the background. Without a watcher, a search older than [`FRESH_FOR`]
-//! walks again in the background. No search ever walks.
+//! named loss rebuilds just that subtree. An unscoped loss or more than [`MAX_RESCANS`] folders
+//! walks the whole folder again in the background. Without a watcher, a search older than [`FRESH_FOR`]
+//! walks again in the background. On macOS a search also checks a small batch of directory
+//! timestamps for changes that FSEvents never reported. Idle indexes do no polling.
 //!
 //! Searching scores every path with nucleo's fuzzy matcher, after a cheap filter (a bit per letter,
 //! digit and separator a path holds) drops paths missing a letter of the query, across threads
@@ -18,6 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+mod stamps;
 
 use ftll_protocol::files::FileMatch;
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
@@ -95,6 +99,8 @@ fn item(path: String, dir: bool) -> Item {
 
 /// The paths of one walk: `(relative path, is a folder)`, and whether it walked everything.
 pub struct Walked {
+    #[cfg(target_os = "macos")]
+    stamps: stamps::Stamps,
     pub paths: Vec<(String, bool)>,
     pub complete: bool,
 }
@@ -107,12 +113,16 @@ pub fn walk(root: &Path, dir: &str, room: usize) -> Walked {
     let found = Mutex::new(Vec::new());
     let full = AtomicBool::new(false);
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
-    ignore::WalkBuilder::new(&start)
+    let mut builder = ignore::WalkBuilder::new(&start);
+    #[cfg(target_os = "macos")]
+    let stamps = stamps::observe(&mut builder, root, dir, room);
+    #[cfg(not(target_os = "macos"))]
+    builder.filter_entry(|entry| entry.file_name() != ".git");
+    builder
         .hidden(false)
         .follow_links(false)
         .parents(true)
         .threads(threads)
-        .filter_entry(|entry| entry.file_name() != ".git")
         .build_parallel()
         .run(|| {
             Box::new(|entry| {
@@ -142,7 +152,10 @@ pub fn walk(root: &Path, dir: &str, room: usize) -> Walked {
                 WalkState::Continue
             })
         });
+
     Walked {
+        #[cfg(target_os = "macos")]
+        stamps: std::mem::take(&mut *lock(&stamps)),
         paths: found.into_inner().unwrap_or_else(PoisonError::into_inner),
         complete: !full.load(Ordering::Relaxed),
     }
@@ -151,6 +164,8 @@ pub fn walk(root: &Path, dir: &str, room: usize) -> Walked {
 /// The folder's paths, as changes are applied to them.
 #[derive(Default)]
 struct Tree {
+    #[cfg(target_os = "macos")]
+    stamps: stamps::Stamps,
     paths: BTreeMap<String, bool>,
     complete: bool,
     /// The most paths it holds.
@@ -172,6 +187,8 @@ impl Tree {
     /// Drops `path` and, for a folder, everything under it.
     fn remove(&mut self, path: &str) {
         if self.paths.remove(path) == Some(true) {
+            #[cfg(target_os = "macos")]
+            self.stamps.remove(path);
             let prefix = format!("{path}/");
             let under: Vec<String> = self
                 .paths
@@ -180,6 +197,8 @@ impl Tree {
                 .map(|(p, _)| p.clone())
                 .collect();
             for p in under {
+                #[cfg(target_os = "macos")]
+                self.stamps.remove(&p);
                 self.paths.remove(&p);
             }
         }
@@ -207,10 +226,21 @@ impl Tree {
             return;
         }
         let full = root.join(dir);
-        if !full.is_dir() {
+        if !full.is_dir() || full.canonicalize().ok().as_deref() != Some(full.as_path()) {
+            if dir.is_empty() {
+                self.paths.clear();
+                #[cfg(target_os = "macos")]
+                {
+                    self.stamps = stamps::Stamps::default();
+                    self.stamps.record(&full, dir);
+                }
+                return;
+            }
             self.remove(dir);
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.stamps.record(&full, dir);
         let now = walk_one(root, dir);
         let had = self.children(dir);
         let now_set: BTreeSet<&(String, bool)> = now.iter().collect();
@@ -231,7 +261,9 @@ impl Tree {
             }
             self.paths.insert(new.0.clone(), new.1);
             if new.1 {
-                let walked = walk(root, &new.0, room);
+                let walked = walk(root, &new.0, room - 1);
+                #[cfg(target_os = "macos")]
+                self.stamps.extend(walked.stamps);
                 self.complete &= walked.complete;
                 self.paths.extend(walked.paths);
             }
@@ -291,7 +323,19 @@ impl Index {
     /// An index of `root` (canonical) holding at most `max` paths, walked on the blocking pool
     /// now and watched after.
     pub fn start(root: PathBuf, max: usize) -> Arc<Index> {
-        let index = Arc::new(Index {
+        let index = Self::new(root, max);
+        let first = index.clone();
+        tokio::task::spawn_blocking(move || {
+            // inotify's recursive watch adds one per folder: blocking work, so it runs here.
+            first.watch();
+            first.rewalk();
+            first.ready.send_replace(true);
+        });
+        index
+    }
+
+    fn new(root: PathBuf, max: usize) -> Arc<Self> {
+        Arc::new(Index {
             root,
             max,
             tree: Mutex::default(),
@@ -304,15 +348,7 @@ impl Index {
             watched: AtomicBool::new(false),
             used: Mutex::new(Instant::now()),
             watcher: Mutex::new(None),
-        });
-        let first = index.clone();
-        tokio::task::spawn_blocking(move || {
-            // inotify's recursive watch adds one per folder: blocking work, so it runs here.
-            first.watch();
-            first.rewalk();
-            first.ready.send_replace(true);
-        });
-        index
+        })
     }
 
     /// The index now, once its first walk is in.
@@ -322,6 +358,11 @@ impl Index {
         let _ = ready.wait_for(|ready| *ready).await;
         if !self.watched.load(Ordering::Relaxed) && lock(&self.walked).elapsed() > FRESH_FOR {
             self.rewalk_in_background();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let index = self.clone();
+            let _ = tokio::task::spawn_blocking(move || index.reconcile()).await;
         }
         self.current()
     }
@@ -350,6 +391,10 @@ impl Index {
         self.walks.fetch_add(1, Ordering::Relaxed);
         let walked = walk(&self.root, "", self.max);
         let mut tree = lock(&self.tree);
+        #[cfg(target_os = "macos")]
+        {
+            tree.stamps = walked.stamps;
+        }
         tree.max = self.max;
         tree.paths = walked.paths.into_iter().collect();
         tree.complete = walked.complete;
@@ -386,11 +431,11 @@ impl Index {
         tokio::spawn(settle(Arc::downgrade(self), rx));
     }
 
-    /// Applies a burst of changed paths: each touched folder listed again, or everything walked
-    /// again when the burst is large or the watcher lost track. Blocks.
-    fn apply(&self, paths: BTreeSet<PathBuf>, lost: bool) {
+    /// Lists each touched folder and rebuilds any subtrees named in a loss event. Blocks.
+    fn apply(&self, paths: BTreeSet<PathBuf>, lost: BTreeSet<PathBuf>) {
         let mut dirs = BTreeSet::new();
-        for path in &paths {
+        let mut subtrees = BTreeSet::new();
+        for path in paths.union(&lost) {
             let Ok(relative) = path.strip_prefix(&self.root) else {
                 continue;
             };
@@ -401,6 +446,13 @@ impl Index {
             if relative.split('/').any(|part| part == ".git") {
                 continue;
             }
+            if lost.contains(path) {
+                if relative.is_empty() {
+                    self.rewalk();
+                    return;
+                }
+                subtrees.insert(relative.clone());
+            }
             // The folder it sits in changed; so did it, if it is a folder.
             let parent = relative.rsplit_once('/').map_or("", |(p, _)| p).to_owned();
             dirs.insert(parent);
@@ -408,18 +460,41 @@ impl Index {
                 dirs.insert(relative);
             }
         }
-        if !lost && dirs.is_empty() {
+        if dirs.is_empty() {
             return;
         }
-        if lost || dirs.len() > MAX_RESCANS {
+        if dirs.len() > MAX_RESCANS {
             self.rewalk();
             return;
         }
         let mut tree = lock(&self.tree);
+        // Forget only the named subtrees. Listing their parents admits them again
+        // through the usual ignore rules and walks them once if they still exist.
+        for dir in subtrees {
+            tree.remove(&dir);
+        }
         for dir in &dirs {
             tree.rescan(&self.root, dir);
         }
         self.publish(&tree);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn reconcile(&self) {
+        // Keep searches responsive during an in-flight walk or event burst. The
+        // next search will check the same batch if this one could not acquire it.
+        let mut tree = match self.tree.try_lock() {
+            Ok(tree) => tree,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        let changed = tree.stamps.changed(&self.root);
+        if !changed.is_empty() {
+            for dir in changed {
+                tree.rescan(&self.root, &dir);
+            }
+            self.publish(&tree);
+        }
     }
 
     /// The best `limit` paths for `query`, best first; an empty query lists files in path order.
@@ -435,16 +510,23 @@ async fn settle(
 ) {
     while let Some(first) = events.recv().await {
         let mut paths = BTreeSet::new();
-        let mut lost = false;
+        let mut lost = BTreeSet::new();
+        let mut lost_root = false;
         let mut take = |event: notify::Result<notify::Event>, paths: &mut BTreeSet<PathBuf>| match event {
             Ok(event) => {
-                lost |= event.need_rescan();
+                // notify maps MustScanSubDirs (including UserDropped and KernelDropped)
+                // to Rescan. Its SinceNow stream has no history to replay.
+                if event.need_rescan() || event.info() == Some("root changed") {
+                    lost_root |= event.paths.is_empty();
+                    lost.extend(event.paths);
+                    return;
+                }
                 // Reads and opens change nothing.
                 if !matches!(event.kind, notify::EventKind::Access(_)) {
                     paths.extend(event.paths);
                 }
             }
-            Err(_) => lost = true,
+            Err(_) => lost_root = true,
         };
         take(first, &mut paths);
         let until = tokio::time::Instant::now() + SETTLE;
@@ -461,7 +543,14 @@ async fn settle(
         // The first walk applies everything; changes during it are in it or come after.
         let mut ready = index.ready.subscribe();
         let _ = ready.wait_for(|ready| *ready).await;
-        let applied = tokio::task::spawn_blocking(move || index.apply(paths, lost)).await;
+        let applied = tokio::task::spawn_blocking(move || {
+            if lost_root {
+                index.rewalk();
+            } else {
+                index.apply(paths, lost);
+            }
+        })
+        .await;
         if applied.is_err() {
             return;
         }
@@ -557,6 +646,32 @@ pub fn rank(items: &[Item], query: &str, limit: usize) -> Vec<FileMatch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn search_repairs_silent_changes_even_after_an_unrelated_event() {
+        let place = tempfile::tempdir().unwrap();
+        let root = place.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/old"), "").unwrap();
+        // Use the real walk and search, without starting a watcher.
+        let index = Index::new(root.clone(), MAX_PATHS);
+        index.rewalk();
+        index.watched.store(true, Ordering::Relaxed);
+        index.ready.send_replace(true);
+        std::fs::rename(root.join("src/old"), root.join("src/new")).unwrap();
+        std::fs::create_dir_all(root.join("docs/deep")).unwrap();
+        std::fs::write(root.join("docs/deep/notes"), "").unwrap();
+        index.apply(BTreeSet::from([root.join("docs")]), BTreeSet::new());
+        assert_eq!(
+            index.snapshot().await.files().collect::<Vec<_>>(),
+            ["docs/deep/notes", "src/new"]
+        );
+        std::fs::remove_file(root.join("docs/deep/notes")).unwrap();
+        index.apply(BTreeSet::new(), BTreeSet::from([root.join("docs")]));
+        assert_eq!(index.current().files().collect::<Vec<_>>(), ["src/new"]);
+        assert_eq!(index.walks.load(Ordering::Relaxed), 1);
+    }
 
     fn items(list: &[&str]) -> Vec<Item> {
         list.iter()
