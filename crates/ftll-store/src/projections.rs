@@ -51,18 +51,18 @@ fn place_thread(tx: &Transaction<'_>, id: &str, change: impl FnOnce(&mut Thread)
 }
 
 fn save_item(tx: &Transaction<'_>, item: &TurnItem) -> Result<()> {
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO items (id, thread, run, ordinal, status, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (id) DO UPDATE SET status = excluded.status, json = excluded.json",
-        params![
-            item.id.as_str(),
-            item.thread.as_str(),
-            item.run.as_ref().map(|run| run.as_str()),
-            i64::try_from(item.ordinal).unwrap_or(i64::MAX),
-            status_text(&item.status)?,
-            serde_json::to_string(item)?
-        ],
-    )?;
+    )?
+    .execute(params![
+        item.id.as_str(),
+        item.thread.as_str(),
+        item.run.as_ref().map(|run| run.as_str()),
+        i64::try_from(item.ordinal).unwrap_or(i64::MAX),
+        status_text(&item.status)?,
+        serde_json::to_string(item)?
+    ])?;
     Ok(())
 }
 
@@ -163,14 +163,13 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                 )?;
             }
             // The upserted body is whole; text streamed before it is already in it.
-            tx.execute("DELETE FROM item_text WHERE item = ?1", [item.id.as_str()])?;
+            tx.prepare_cached("DELETE FROM item_text WHERE item = ?1")?
+                .execute([item.id.as_str()])?;
         }
         // One small insert per append: no decode or rewrite of the item while it streams.
         Event::ItemTextAppended { item, text, .. } => {
-            tx.execute(
-                "INSERT INTO item_text (item, text) VALUES (?1, ?2)",
-                params![item.as_str(), text],
-            )?;
+            tx.prepare_cached("INSERT INTO item_text (item, text) VALUES (?1, ?2)")?
+                .execute(params![item.as_str(), text])?;
         }
         // Sidebar & thread management
         Event::ProjectUpdated { project } => {

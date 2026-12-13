@@ -136,22 +136,7 @@ impl Append<'_> {
     /// Appends `event` and updates the projections it changes.
     pub fn event(&mut self, event: Event) -> Result<()> {
         projections::apply(&self.tx, &event, self.at)?;
-        self.tx.execute(
-            "INSERT INTO events (at, thread, shell, json) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                self.at,
-                event.thread().map(ThreadId::as_str),
-                event.in_shell(),
-                serde_json::to_string(&event)?
-            ],
-        )?;
-        let seq = Seq(u64::try_from(self.tx.last_insert_rowid()).unwrap_or_default());
-        self.records.push(EventRecord {
-            seq,
-            at: self.at,
-            event,
-        });
-        Ok(())
+        self.insert(event, self.at)
     }
 
     /// Remembers `reply` for `request`. Fails if the request already has a receipt.
@@ -170,17 +155,19 @@ impl Append<'_> {
         projections::apply(&self.tx, &record.event, record.at)?;
         let seq = i64::try_from(record.seq.0)
             .map_err(|_| StoreError::Invalid(format!("sequence number {} is out of range", record.seq.0)))?;
-        let inserted = self.tx.execute(
-            "INSERT INTO events (seq, at, thread, shell, json)
-             SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?1 > (SELECT COALESCE(MAX(seq), 0) FROM events)",
-            params![
+        let inserted = self
+            .tx
+            .prepare_cached(
+                "INSERT INTO events (seq, at, thread, shell, json)
+                 SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?1 > (SELECT COALESCE(MAX(seq), 0) FROM events)",
+            )?
+            .execute(params![
                 seq,
                 record.at,
                 record.event.thread().map(ThreadId::as_str),
                 record.event.in_shell(),
                 serde_json::to_string(&record.event)?
-            ],
-        )?;
+            ])?;
         if inserted != 1 {
             return Err(StoreError::Invalid(format!(
                 "mirrored event {} is not after the mirror's last",
@@ -195,15 +182,18 @@ impl Append<'_> {
     /// without changing this store's projections: a commander re-emitting a satellite's shell
     /// events into its own log.
     pub fn relay(&mut self, event: Event, at: Millis) -> Result<()> {
-        self.tx.execute(
-            "INSERT INTO events (at, thread, shell, json) VALUES (?1, ?2, ?3, ?4)",
-            params![
+        self.insert(event, at)
+    }
+
+    fn insert(&mut self, event: Event, at: Millis) -> Result<()> {
+        self.tx
+            .prepare_cached("INSERT INTO events (at, thread, shell, json) VALUES (?1, ?2, ?3, ?4)")?
+            .execute(params![
                 at,
                 event.thread().map(ThreadId::as_str),
                 event.in_shell(),
                 serde_json::to_string(&event)?
-            ],
-        )?;
+            ])?;
         let seq = Seq(u64::try_from(self.tx.last_insert_rowid()).unwrap_or_default());
         self.records.push(EventRecord { seq, at, event });
         Ok(())

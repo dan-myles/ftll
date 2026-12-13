@@ -260,6 +260,70 @@ fn a_mirror_holds_the_same_log_and_serves_the_same_snapshots() {
 }
 
 #[test]
+fn streaming_reuses_write_statements_on_the_origin_and_mirror() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut origin = Store::open_in_memory(&[]).unwrap();
+    let mut mirror = Store::open_mirror_in_memory(origin.log()).unwrap();
+    let mut events = vec![
+        Event::ProjectAdded { project: project() },
+        Event::ThreadCreated { thread: thread() },
+    ];
+    let reply = reply_streaming();
+    events.extend_from_slice(&reply);
+    let initial = origin.append_events(events).unwrap();
+    let mut append = mirror.begin().unwrap();
+    for record in initial {
+        append.mirror(record).unwrap();
+    }
+    append.commit().unwrap();
+
+    // SQLite calls the authorizer when compiling a statement, even when it writes no rows.
+    let prepares = Arc::new(AtomicUsize::new(0));
+    for store in [&origin, &mirror] {
+        store.conn().flush_prepared_statement_cache();
+        let count = prepares.clone();
+        store.conn().authorizer(Some(move |ctx: AuthContext<'_>| {
+            if matches!(
+                ctx.action,
+                AuthAction::Insert {
+                    table_name: "events" | "items" | "item_text"
+                } | AuthAction::Delete {
+                    table_name: "item_text"
+                }
+            ) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }));
+    }
+    // Replacing the body clears the previous delta. Each pair commits separately.
+    let mut updates = reply[1..].to_vec();
+    for n in 0..32 {
+        let Event::ItemTextAppended { text, .. } = &mut updates[1] else {
+            unreachable!()
+        };
+        *text = n.to_string();
+        let mut append = mirror.begin().unwrap();
+        for record in origin.append_events(updates.clone()).unwrap() {
+            append.mirror(record).unwrap();
+        }
+        append.commit().unwrap();
+    }
+    assert_eq!(
+        prepares.load(Ordering::Relaxed),
+        8,
+        "four statements per connection"
+    );
+    for store in [&origin, &mirror] {
+        let item = store.item(&"i1".into()).unwrap().unwrap();
+        assert!(matches!(item.body, TurnItemBody::AssistantMessage { text, .. } if text == "po31"));
+    }
+}
+
+#[test]
 fn a_mirror_refuses_an_event_it_already_has_or_another_log() {
     let mut origin = Store::open_in_memory(&[]).unwrap();
     origin
