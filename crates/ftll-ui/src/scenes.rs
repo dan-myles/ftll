@@ -615,6 +615,18 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
 }
 
 pub fn projects(s: &mut State) {
+    projects_with_thread(
+        s,
+        thread(
+            "t-stream",
+            "p-ftll",
+            "Stream replies into the transcript",
+            ThreadStatus::Running,
+        ),
+    );
+}
+
+pub(crate) fn projects_with_thread(s: &mut State, first: Thread) {
     connected(s);
     s.apply(Update::Stream {
         topic: Topic::Shell,
@@ -622,12 +634,7 @@ pub fn projects(s: &mut State) {
             seq: Seq(9),
             projects: vec![project("p-ftll", "ftll"), project("p-site", "website")],
             threads: vec![
-                thread(
-                    "t-stream",
-                    "p-ftll",
-                    "Stream replies into the transcript",
-                    ThreadStatus::Running,
-                ),
+                first,
                 thread("t-sqlite", "p-ftll", "Event log in SQLite", ThreadStatus::Idle),
                 thread(
                     "t-proto",

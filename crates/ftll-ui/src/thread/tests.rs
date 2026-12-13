@@ -108,6 +108,10 @@ fn reasoning_folds_and_unfolds() {
 #[test]
 fn a_subagent_card_opens_to_its_child_session_s_work() {
     let mut rt = runtime(scenes::subagent);
+    let open = &rt.state.thread().unwrap().thread;
+    assert_eq!(rt.state.selected.as_ref(), Some(&open.id));
+    assert_eq!(rt.state.store.shell.thread(&open.id), Some(open));
+    assert!(rt.find(&format!("thread-{}", open.id)).is_some());
     assert!(
         rt.find("line-c1").is_some(),
         "the open card shows the child's read"

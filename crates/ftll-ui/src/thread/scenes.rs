@@ -2,8 +2,8 @@
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
-    FilePatch, ImagePart, ItemStatus, Run, RunStatus, Seq, StreamItem, Thread, ThreadSnapshot, ThreadStatus,
-    Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
+    FilePatch, ImagePart, ItemStatus, Run, RunStatus, Seq, StreamItem, ThreadSnapshot, ThreadStatus, Todo,
+    TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
 use serde_json::json;
 
@@ -83,39 +83,20 @@ impl Script {
 
     /// [`Self::apply`] with finished turns left folded behind their heads, as a thread opens.
     pub fn apply_folded(&mut self, s: &mut State, title: &str) {
-        crate::scenes::projects(s);
         let running = self.runs.iter().any(|r| r.status == RunStatus::Running);
-        s.select(THREAD.into());
+        let status = if running {
+            ThreadStatus::Running
+        } else {
+            ThreadStatus::Idle
+        };
+        let thread = crate::scenes::thread(THREAD, "p-ftll", title, status);
+        crate::scenes::projects_with_thread(s, thread.clone());
+        s.select(thread.id.clone());
         s.apply(Update::Stream {
-            topic: Topic::Thread(THREAD.into()),
+            topic: Topic::Thread(thread.id.clone()),
             item: StreamItem::Thread(ThreadSnapshot {
                 seq: Seq(100),
-                thread: Thread {
-                    group: None,
-                    runtime_mode: Default::default(),
-                    grants: Vec::new(),
-                    project_config: true,
-                    id: THREAD.into(),
-                    project: "p-ftll".into(),
-                    title: title.into(),
-                    backend: "opencode".into(),
-                    model: Some("opencode/big-pickle".into()),
-                    variant: None,
-                    status: if running {
-                        ThreadStatus::Running
-                    } else {
-                        ThreadStatus::Idle
-                    },
-                    created_at: 0,
-                    updated_at: 0,
-                    sidebar: Default::default(),
-                    workspace: None,
-                    pr: None,
-                    issue: None,
-                    machine: None,
-                    resume_at: None,
-                    forked_from: None,
-                },
+                thread,
                 runs: std::mem::take(&mut self.runs),
                 items: std::mem::take(&mut self.items),
                 log: None,
