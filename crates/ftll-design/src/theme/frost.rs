@@ -55,7 +55,12 @@ fn words(i: &Instance) -> [[u32; 4]; 8] {
 }
 
 impl Inputs {
-    fn collect(&mut self, instances: &[Instance], marks: &[u32]) -> Option<usize> {
+    fn collect(
+        &mut self,
+        instances: &[Instance],
+        marks: &[u32],
+        print_age: Option<(u32, f32)>,
+    ) -> Option<usize> {
         let at = instances
             .iter()
             .rposition(|i| i.params[1] == rune::render::KIND_BACKDROP_BLUR)?;
@@ -115,8 +120,14 @@ impl Inputs {
                     self.prints.push(mark);
                 }
                 Kind::Effect => {
-                    let spec = dither::registered(i.effect_mark()?)?;
-                    if spec.reveal > 0.0 {
+                    let id = i.effect_mark()?;
+                    let spec = dither::registered(id)?;
+                    // A narrow window puts the print under the palette. The
+                    // mask stays in the list after its last visible frame.
+                    if spec.reveal > 0.0
+                        && !(spec.mode == dither::Mode::PrintMask
+                            && print_age.is_some_and(|(mark, age)| mark == id && age >= spec.reveal))
+                    {
                         return None;
                     }
                     self.effects.push(spec);
@@ -138,8 +149,12 @@ impl Frost {
         }
     }
 
-    fn plan<S>(&mut self, f: &Frame<'_, S>) -> Option<(u32, wgpu::Origin3d, wgpu::Extent3d)> {
-        let at = self.next.collect(&f.rt.instances, &f.rt.marks)?;
+    fn plan<S>(
+        &mut self,
+        f: &Frame<'_, S>,
+        print_age: Option<(u32, f32)>,
+    ) -> Option<(u32, wgpu::Origin3d, wgpu::Extent3d)> {
+        let at = self.next.collect(&f.rt.instances, &f.rt.marks, print_age)?;
         let target = f.target.texture();
         if !f.rt.surfaces.is_empty()
             || target.format() != f.format
@@ -176,9 +191,14 @@ impl Frost {
     }
 
     /// The host owns one cache per window and resets it with the device.
-    pub(super) fn draw<S>(&mut self, f: &mut Frame<'_, S>, hook: &mut EffectBackdropHook<'_>) -> bool {
+    pub(super) fn draw<S>(
+        &mut self,
+        f: &mut Frame<'_, S>,
+        print_age: Option<(u32, f32)>,
+        hook: &mut EffectBackdropHook<'_>,
+    ) -> bool {
         let clear = f.rt.clear_color();
-        let Some((at, origin, size)) = self.plan(f) else {
+        let Some((at, origin, size)) = self.plan(f, print_age) else {
             self.saved = None;
             f.ui.draw_with_backdrop(f.encoder, f.target, clear, hook);
             return false;
@@ -328,6 +348,38 @@ mod tests {
     use rune::{Env, Runtime, el};
 
     #[test]
+    fn overlapping_print_only_allows_reuse_after_its_own_reveal() {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                let th = Theme::new(true);
+                el().w_full()
+                    .h_full()
+                    .fill(th.base)
+                    .child(dither::resolve_print(
+                        &th,
+                        crate::theme::backdrop::Picture::Pillars,
+                        el().absolute(0., 0.).size(120., 160.).fill(th.panel),
+                    ))
+                    .child(glass::sheet(&th, el().absolute(60., 30.).size(136., 101.)))
+            },
+            (256., 160.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        let mark = rt.instances.iter().find_map(Instance::effect_mark).unwrap();
+        let duration = dither::registered(mark).unwrap().reveal;
+        let mut inputs = Inputs::default();
+        let mut admits = |age| inputs.collect(&rt.instances, &rt.marks, age).is_some();
+        assert!(!admits(None));
+        assert!(!admits(Some((mark, duration / 2.))));
+        assert!(!admits(Some((mark + 1, duration))));
+        assert!(admits(Some((mark, duration))));
+    }
+
+    #[test]
     fn reuse_matches_a_fresh_blur_and_only_the_backdrop_invalidates_it() {
         let Some(gpu) = Gpu::test_headless() else { return };
         let (device, queue) = (&gpu.device, &gpu.queue);
@@ -390,6 +442,7 @@ mod tests {
                         rt: &mut rt,
                         ui: &mut ui,
                     },
+                    None,
                     &mut |_, _| {},
                 )
             } else {
@@ -420,6 +473,6 @@ mod tests {
             .find(|i| i.kind() == Some(Kind::Layer))
             .unwrap();
         layer.clip[2] = 100.;
-        assert!(Inputs::default().collect(&rt.instances, &[]).is_none());
+        assert!(Inputs::default().collect(&rt.instances, &[], None).is_none());
     }
 }

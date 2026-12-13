@@ -579,7 +579,8 @@ impl<S: 'static> Compositor<S> for Dither {
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, f.size);
         let reveals = &mut self.reveals;
         let mut drawn: Vec<([f32; FLOATS], f32)> = Vec::new();
-        self.frost.draw(f, &mut |phase, site| {
+        let print_age = reveals.print.map(|(id, born)| (id, (reveals.time - born) as f32));
+        self.frost.draw(f, print_age, &mut |phase, site| {
             let rune::render::EffectPhase::Draw(pass) = phase else {
                 return;
             };
