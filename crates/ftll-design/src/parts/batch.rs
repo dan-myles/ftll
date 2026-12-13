@@ -3,7 +3,7 @@
 //!
 //! - One pixel mark per agent, in order. A mark swaps the moment its agent's state changes
 //!   (marks never fade: the silhouette is the news), so the grid fills in like a board.
-//! - The count rolls up as agents finish ([`motion::count`]). No progress track: the grid is
+//! - The count rolls up as agents finish ([`motion::tally`]). No progress track: the grid is
 //!   the progress, and a third way of saying it would be decoration.
 //! - The last three results move down together as a new one arrives at the top.
 //! - When every agent has landed the card settles in its own shape: the tally becomes the
@@ -163,10 +163,11 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                 .h(size::TOOL_LINE)
                 .gap(space::X1)
                 .center_y()
-                .child(motion::count(
+                .child(motion::tally(
                     th,
                     "batch-count",
                     done + failed + canceled,
+                    n,
                     text::FIGURE,
                     th.ink2,
                 ))
@@ -176,6 +177,7 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                         format!("{} {n} {}", th.word("of"), th.word("landed")),
                         text::FIGURE,
                     )
+                    .key("batch-card-total")
                     .color(th.ink3),
                 ),
         )

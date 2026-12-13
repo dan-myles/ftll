@@ -535,6 +535,44 @@ fn the_beats_spring_without_snapping() {
         ) {
             check_sidebar_titles(name, &run.rec);
         }
+        if name == "motion-batch-view" {
+            // Both tallies roll through 9 → 10. The words beside each
+            // count should hold their left edge for the whole batch.
+            for (key, count) in [
+                ("batch-card-total", "batch-count."),
+                ("batch-view-total", "batch-view-landed."),
+            ] {
+                let track = run.rec.tracks.iter().find(|t| t.path.ends_with(key)).expect(key);
+                let x = track.frames[0].1.rect[0];
+                for (frame, sample) in &track.frames {
+                    assert!(
+                        (sample.rect[0] - x).abs() < 0.5,
+                        "{key} moved at frame {frame}: {x} → {}",
+                        sample.rect[0]
+                    );
+                }
+                // Even separate columns can briefly read "19 of 12" if the
+                // tens arrive before the old ones clear.
+                let mut digits = vec![[false; 2]; run.rec.frames];
+                for face in run.rec.tracks.iter().filter(|t| t.path.contains(count)) {
+                    let digit = match face.text.as_deref() {
+                        Some("9") => 0,
+                        Some("1") => 1,
+                        _ => continue,
+                    };
+                    for &(frame, sample) in &face.frames {
+                        if sample.op > 0.0 && sample.text_rect.is_some() {
+                            digits[frame][digit] = true;
+                        }
+                    }
+                }
+                assert!(
+                    digits.contains(&[true, false]) && digits.contains(&[false, true]),
+                    "{count} missed the carry"
+                );
+                assert!(!digits.contains(&[true, true]), "{count} flashed 19 of 12");
+            }
+        }
         let findings = run.finish();
         for f in &findings {
             // Rolling digits can share a cell. A result or summary must never
@@ -550,7 +588,12 @@ fn the_beats_spring_without_snapping() {
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],
                 "motion-pulls" => &["pulls-actions", "pulls-said", "pulls-rows/"],
-                name if name.starts_with("motion-batch") => &["batch-landed-", "batch-foot."],
+                name if name.starts_with("motion-batch") => &[
+                    "batch-landed-",
+                    "batch-foot.",
+                    "batch-count.",
+                    "batch-view-landed.",
+                ],
                 _ => &[],
             };
             let overlap = f.kind == "ink-overlap"

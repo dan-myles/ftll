@@ -420,15 +420,17 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                 .min_w(0.0)
                 .gap(space::X1)
                 .center_y()
-                .child(motion::count(
+                .child(motion::tally(
                     th,
                     "batch-view-landed",
                     rollup.landed(),
+                    rollup.total(),
                     text::UI,
                     th.ink2,
                 ))
                 .child(
                     text::clipped(th, parts.join(" · "), text::UI)
+                        .key("batch-view-total")
                         .color(th.ink2)
                         .shrink(),
                 ),

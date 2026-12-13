@@ -514,8 +514,9 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 - Head: the running mark and the batch's title.
 - One pixel mark per agent, in order. A mark swaps the moment its agent's state changes (marks
   never fade: the silhouette is the news), so the grid fills in like a board.
-- A rolling count of agents landed. No progress track: the grid already is the progress, and a
-  third way of saying it was decoration (deslop review).
+- The card and the open batch reserve the width of the total in tabular digits.
+  Digits roll in place. When the count gains a digit, `motion::tally` replaces the
+  whole number so 9 goes straight to 10 without flashing 19.
 - Each new result rolls in from the top as earlier results slide down on `SNAP`. Rows
   falling out of the last three clear first, even when several agents finish together.
   Reduce Motion replaces each result in place.

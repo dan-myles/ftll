@@ -272,6 +272,25 @@ pub fn count(
     KIT.with(|k| rolling.build(k)).trace_name(COUNT_TRACE)
 }
 
+/// A tally before a fixed total. Reserve the tabular digits up front so the
+/// words after it stay put. Roll within a width, but replace the whole number
+/// on a carry so the new 1 never reads as 19 beside the departing 9.
+pub fn tally(
+    th: &Theme,
+    key: &str,
+    n: impl std::fmt::Display,
+    total: impl std::fmt::Display,
+    font: rune::TextStyle,
+    color: rune::Color,
+) -> El {
+    let n = n.to_string();
+    replace(
+        count(th, format!("{key}.{}", n.len()), n, font, color)
+            .w(rune::text::measure(&total.to_string(), &[], th.text(font), None).0)
+            .justify_end(),
+    )
+}
+
 /// The trace name of a rolling [`count`]: the layout audit knows its wheels hide their other
 /// faces on purpose.
 pub const COUNT_TRACE: &str = "count";
