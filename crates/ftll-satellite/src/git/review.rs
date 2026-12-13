@@ -510,7 +510,8 @@ impl<B: Backend> Orchestrator<B> {
 
     /// Runs a `pr.*` command.
     pub(crate) async fn pulls_command(&self, command: Command) -> Result<AnyReply, RpcError> {
-        let forge = self.git.forge();
+        let dir = self.pulls_dir(command.project().clone()).await?;
+        let forge = self.git.forge_for(&dir).await;
         let me = match forge.status().await {
             ftll_protocol::git::Forge::Ready { login } => login,
             other => {
@@ -522,7 +523,7 @@ impl<B: Backend> Orchestrator<B> {
         };
         let reply = match command {
             Command::List {
-                project,
+                project: _,
                 filter,
                 captain,
                 query,
@@ -536,25 +537,22 @@ impl<B: Backend> Orchestrator<B> {
                         "A search is at most {MAX_QUERY} characters on one line"
                     )));
                 }
-                let dir = self.pulls_dir(project).await?;
                 let rows = forge
                     .list(&dir, filter, &query, limit)
                     .await
                     .map_err(forge_error)?;
                 Reply::List { rows, me }
             }
-            Command::View { project, number } => {
-                let dir = self.pulls_dir(project).await?;
+            Command::View { number, .. } => {
                 let (mut view, _) = forge.page(&dir, number).await.map_err(forge_error)?;
                 view.me = me;
                 Reply::View { view: Box::new(view) }
             }
             Command::Diff {
-                project,
+                project: _,
                 number,
                 head,
             } => {
-                let dir = self.pulls_dir(project).await?;
                 let (text, cut) = forge.diff(&dir, number).await.map_err(forge_error)?;
                 if let Some(head) = head {
                     verify_head(forge.as_ref(), &dir, number, &head).await?;
@@ -570,11 +568,10 @@ impl<B: Backend> Orchestrator<B> {
                 thread,
                 head,
             } => self.review_guide(project, number, thread, head).await?,
-            Command::Act { project, number, act } => {
+            Command::Act { number, act, .. } => {
                 if let Some(why) = act.invalid() {
                     return Err(bad(why));
                 }
-                let dir = self.pulls_dir(project).await?;
                 // One act at a time on a pull request, from every client.
                 let held = self.git.repo_lock(&dir.join(format!(".ftll-pr-{number}")));
                 let _held = held.lock().await;

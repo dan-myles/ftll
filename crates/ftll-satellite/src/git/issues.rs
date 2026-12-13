@@ -224,18 +224,22 @@ pub(super) async fn act(gh: &Gh, dir: &Path, number: u64, act: &Act) -> Result<(
 }
 
 impl<B: Backend> Orchestrator<B> {
+    async fn issue_forge(
+        &self,
+        dir: &Path,
+    ) -> Result<(std::sync::Arc<dyn super::forge::Forge>, Option<String>), RpcError> {
+        let forge = self.git.forge_for(dir).await;
+        match forge.status().await {
+            ftll_protocol::git::Forge::Ready { login } => Ok((forge, login)),
+            other => Err(RpcError::new(
+                ErrorCode::Unsupported,
+                other.why().unwrap_or("Issues aren't available yet"),
+            )),
+        }
+    }
+
     /// Runs an `issue.*` command.
     pub(crate) async fn issues_command(&self, command: Command) -> Result<AnyReply, RpcError> {
-        let forge = self.git.forge();
-        let me = match forge.status().await {
-            ftll_protocol::git::Forge::Ready { login } => login,
-            other => {
-                let why = other
-                    .why()
-                    .unwrap_or("Issues aren't available on this machine yet");
-                return Err(RpcError::new(ErrorCode::Unsupported, why));
-            }
-        };
         match command {
             Command::List {
                 project,
@@ -249,6 +253,7 @@ impl<B: Backend> Orchestrator<B> {
                     )));
                 }
                 let dir = self.pulls_dir(project).await?;
+                let (forge, me) = self.issue_forge(&dir).await?;
                 let rows = forge
                     .issue_list(&dir, filter, &query, limit)
                     .await
@@ -257,6 +262,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             Command::View { project, number } => {
                 let dir = self.pulls_dir(project).await?;
+                let (forge, me) = self.issue_forge(&dir).await?;
                 let mut view = forge.issue_page(&dir, number).await.map_err(forge_error)?;
                 view.me = me;
                 Ok(AnyReply::Issues(Reply::View { view: Box::new(view) }))
@@ -266,6 +272,7 @@ impl<B: Backend> Orchestrator<B> {
                     return Err(bad(why));
                 }
                 let dir = self.pulls_dir(project).await?;
+                let (forge, _) = self.issue_forge(&dir).await?;
                 let held = self.git.repo_lock(&dir.join(format!(".ftll-issue-{number}")));
                 let _held = held.lock().await;
                 forge.issue_act(&dir, number, &act).await.map_err(forge_error)?;
@@ -286,6 +293,7 @@ impl<B: Backend> Orchestrator<B> {
                     None => None,
                     Some(number) => {
                         let dir = self.pulls_dir(found.project.clone()).await?;
+                        let (forge, _) = self.issue_forge(&dir).await?;
                         let view = forge.issue_page(&dir, number).await.map_err(forge_error)?;
                         Some(ThreadIssue {
                             number: view.row.number,

@@ -242,7 +242,8 @@ use serde::{Deserialize, Serialize};
 /// 86: N3, a thread can retain an ordered layout of repository worktrees.
 /// 87: N3, the commander pins the project's repository layout on create and import.
 /// 88: a satellite identifies the calling run so a crew question waits only for that turn.
-pub const PROTOCOL_VERSION: u32 = 88;
+/// 89: GitLab CLI availability for a checkout.
+pub const PROTOCOL_VERSION: u32 = 89;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -229,3 +229,151 @@ async fn filter_pull_requests_by_swarm() {
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gitlab_uses_glab_without_a_github_login() {
+    use ftll_protocol::{issues, pulls};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let repo = root.join("app");
+    git(&root, &["init", "-q", "-b", "main", "app"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", "git@gitlab.com:acme/tools/app.git"],
+    );
+    let glab = root.join("glab");
+    fs::write(&glab, r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = 'api --hostname gitlab.com --method'
+echo "$*" >> "$(dirname "$0")/calls"
+mr='{"iid":7,"web_url":"https://gitlab.com/acme/tools/app/-/merge_requests/7","title":"Ship","state":"opened","author":{"username":"ana"},"source_branch":"feature","target_branch":"main","target_project_id":3,"source_project_id":3,"sha":"0123456789abcdef","head_pipeline":{"status":"failed"}}'
+base='projects/acme%2Ftools%2Fapp'
+case "$5 $6" in
+  "GET user") echo '{"username":"tester"}' ;;
+  "GET $base/merge_requests/7") echo "$mr" ;;
+  "GET $base/merge_requests/7/notes?"*) echo '[{"id":9,"body":"Look here"}]' ;;
+  "GET $base/merge_requests/7/raw_diffs") printf 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' ;;
+  "GET $base/merge_requests?state=opened&scope=all&order_by=updated_at&per_page=10&search=a%26b") echo "[$mr]" ;;
+  "GET $base/issues?state=opened&scope=assigned_to_me&order_by=updated_at&per_page=10&search=")
+    echo '[{"iid":42,"web_url":"https://gitlab.com/acme/tools/app/-/issues/42","title":"First launch","state":"opened"}]' ;;
+  "POST $base/merge_requests/7/notes") test "$7 $8" = '--raw-field body=@literal' ;;
+  "PUT $base/merge_requests/7/merge") test "$7 $8 $9 ${10} ${11} ${12}" = '--raw-field sha=0123456789abcdef --field squash=true --field should_remove_source_branch=true' ;;
+  *) echo "unexpected $*" >&2; exit 2 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(&glab, fs::Permissions::from_mode(0o700)).unwrap();
+    let up = Up::start_with(&data, |cmd| {
+        cmd.arg("--no-opencode")
+            .env("FTLL_KEYCHAIN", "file")
+            .env("FTLL_GH", root.join("missing-gh"))
+            .env("FTLL_GLAB", &glab)
+            .env("FTLL_GITLAB_HOST", "gitlab.com")
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .unwrap();
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+    home_online(&mut app).await;
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: repo.to_string_lossy().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("project")
+    };
+    let id = project.id;
+    let Reply::Pulls(pulls::Reply::List { rows, me }) = app
+        .command(Command::Pulls(pulls::Command::List {
+            project: id.clone(),
+            filter: pulls::Filter::Open,
+            captain: None,
+            query: "a&b".into(),
+            limit: 10,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("merge requests")
+    };
+    assert_eq!(me.as_deref(), Some("tester"));
+    assert_eq!(rows[0].number, 7);
+    let Reply::Pulls(pulls::Reply::View { view }) = app
+        .command(Command::Pulls(pulls::Command::View {
+            project: id.clone(),
+            number: 7,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("merge request")
+    };
+    assert_eq!(view.files[0].path, "x");
+    assert_eq!(view.remarks[0].body, "Look here");
+    assert_eq!(view.row.checks, ftll_protocol::git::PrChecks::Failing);
+    for reference in ["!7", &view.url] {
+        let Reply::PullRequest { pr } = app
+            .command(Command::GitPrResolve {
+                project: id.clone(),
+                pr: reference.into(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("resolve")
+        };
+        assert_eq!(pr.head, "feature");
+    }
+    for act in [
+        pulls::Act::Review {
+            verdict: pulls::Verdict::Comment,
+            body: "@literal".into(),
+        },
+        pulls::Act::Merge {
+            method: pulls::Method::Squash,
+            head: view.head_oid.clone(),
+            delete_branch: true,
+        },
+    ] {
+        app.command(Command::Pulls(pulls::Command::Act {
+            project: id.clone(),
+            number: 7,
+            act,
+        }))
+        .await
+        .unwrap();
+    }
+    let Reply::Issues(issues::Reply::List { rows, .. }) = app
+        .command(Command::Issues(issues::Command::List {
+            project: id.clone(),
+            filter: issues::Filter::Assigned,
+            query: String::new(),
+            limit: 10,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("issues")
+    };
+    assert_eq!(rows[0].number, 42);
+    let calls = fs::read_to_string(root.join("calls")).unwrap();
+    assert_eq!(calls.matches("--method PUT").count(), 1);
+    assert_eq!(calls.matches("--method POST").count(), 1);
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "https://github.com/acme/app.git"],
+    );
+    let err = app
+        .command(Command::GitPrResolve {
+            project: id,
+            pr: "7".into(),
+        })
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("GitHub CLI"), "{err:?}");
+    up.stop();
+}

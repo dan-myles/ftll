@@ -304,7 +304,7 @@ async fn pull_request(
     number: u64,
     git_state: &super::Git,
 ) -> Result<(PathBuf, ftll_protocol::ThreadPr), RpcError> {
-    let forge = git_state.forge();
+    let forge = git_state.forge_for(root).await;
     if let Some(why) = forge.status().await.why() {
         return Err(RpcError::new(ErrorCode::Unsupported, why));
     }
@@ -322,7 +322,7 @@ async fn pull_request(
     let remote = super::ops::push_remote(None, &remotes)
         .ok_or_else(|| conflict("This repository has no remote to fetch the pull request from"))?;
     let local = format!("refs/ftll/pr/{number}");
-    let fetch = format!("+refs/pull/{number}/head:{local}");
+    let fetch = format!("+{}:{local}", forge.head_ref(number));
     git(
         root,
         ["fetch", "--no-tags", "--quiet", remote.as_str(), fetch.as_str()],

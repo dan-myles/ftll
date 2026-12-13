@@ -402,8 +402,15 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   against the project on that satellite. Skip applies to this push only. Git runs approved file
   copies in a temporary directory, so scripts that depend on adjacent files need those files in
   the checkout or the supported Husky layout.
-- **Pull requests** (`git/forge.rs`, `git/pr.rs`). GitHub through the user's own `gh` (or
-  `FTLL_GH`), behind a `Forge` trait. A thread's pull request is `Thread::pr`, changed only by
+- **Pull requests** (`git/forge.rs`, `git/gitlab.rs`, `git/pr.rs`). The satellite checks the
+  checkout's remote before checking sign-in. Sign in with `gh auth login` for GitHub or
+  `glab auth login` for GitLab. Set `FTLL_GH` or `FTLL_GLAB` to override a CLI path.
+  GitLab defaults to gitlab.com. Set `FTLL_GITLAB_HOST` on the satellite for a private host.
+  GitLab reads the latest 100 notes and the head pipeline. It supports opening and linking
+  merge requests, comments, approvals without a comment, merge or squash at a reviewed SHA,
+  labels, closing and reopening. Use GitLab for line discussions, reviewer or assignee edits,
+  requests for changes, marking a draft ready and rebase merges. Publishing a new repository
+  still uses GitHub. A thread's pull request is `Thread::pr`, changed only by
   `thread.pr_linked`, `thread.pr_updated` and `thread.pr_unlinked`, so the commander's mirror
   and every sidebar carry it. One loop (`keep_prs`) reads linked, open pull requests on a
   schedule with backoff and a rate-limit pause, links ones found on a thread's branch, and

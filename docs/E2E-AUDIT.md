@@ -8,9 +8,9 @@ priority. Unranked rows are included once each.
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
 | IMP | 81 | 0 | 0 | 81 |
-| NICE | 56 | 2 | 0 | 58 |
+| NICE | 57 | 2 | 0 | 59 |
 | Unranked | 7 | 0 | 0 | 7 |
-| Total | 256 | 2 | 0 | 258 |
+| Total | 257 | 2 | 0 | 259 |
 
 ## How to read the table
 
@@ -155,6 +155,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | a | `e2e/git-branches.sh` opens the local forge’s PR as a second thread and compares the worktree HEAD with the pushed commit. |
 | [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | a | `e2e/git-branches.sh` changes a stand-in check from passing to failing and observes the PR update and automatic follow-up on the watched thread. |
 | [Full PR review UI (list, filters, saved views, diff, comments, checks, reviewers, labels, merge, stacks, review guides)](PARITY.md#L111) | NICE | a | `e2e-composer.sh --review` opens a saved search, generates a guide and opens the diff for #186. Stack and write tests use a stand-in gh. |
+| [GitHub and GitLab](PARITY.md#L112) | NICE | a | `up::forge::gitlab_uses_glab_without_a_github_login` runs a commander and satellite with a stand-in `glab`. It checks merge requests, a diff, comments, pipeline status, an assigned issue and a merge pinned to the reviewed SHA, then switches the remote to GitHub. No live forge writes. |
 | [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | a | Live `scripts/e2e/forge.sh` used a read-only `gh` stand-in. The desktop started a thread on issue #42 with the exact brief unsent, verified the link through the commander and reopened the same thread from the issue page in a fresh desktop. |
 | [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | a | Live `up::git::restart_applies_saved_cleanup_and_keeps_the_project_override` restarted `ftll up` with two archived worktrees aged two days and an interrupted clone. The first pass applied the saved one-day rule, kept the project with cleanup disabled and restored the original branch on unarchive. |
 

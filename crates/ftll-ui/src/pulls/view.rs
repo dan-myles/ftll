@@ -250,7 +250,7 @@ fn list(s: &State, th: &Theme) -> El {
                 "pulls-search",
                 th.tr("Search pull requests"),
                 &p.query,
-                th.tr("Search, as on GitHub"),
+                th.tr("Search"),
                 query_seat,
                 State::pulls_list,
             )
@@ -388,7 +388,7 @@ fn page(s: &State, th: &Theme) -> El {
             th,
             "pulls-page-loading",
             th.tr("Loading"),
-            th.tr("Reading it on GitHub."),
+            th.tr("Loading details."),
         ),
         // The list says why there's nothing; the page stays empty beside it.
         (None, _) if p.list_error.is_some() || p.rows.is_empty() => el(),
@@ -444,7 +444,7 @@ fn files_page(s: &State, th: &Theme) -> El {
             th,
             "pulls-diff-loading",
             th.tr("Loading"),
-            th.tr("Reading the diff on GitHub."),
+            th.tr("Loading the diff."),
         )
     } else {
         let colors = *th;
@@ -594,7 +594,7 @@ fn header(s: &State, th: &Theme) -> El {
                 .mt(0.0),
         )
         .child(
-            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open on GitHub"))
+            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open in browser"))
                 .key("pulls-open-github")
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                     if tx.open_url(&url).is_err() {
@@ -821,7 +821,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         )),
         Mergeable::Blocked => Some((
             false,
-            th.tr("Required checks or reviews are missing, so GitHub may refuse it.")
+            th.tr("Required checks or reviews are missing. The merge may fail.")
                 .to_owned(),
         )),
         Mergeable::Behind => Some((
@@ -876,17 +876,20 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         row()
             .key("pulls-delete-branch")
             .role("switch")
-            .label(th.tr("Delete the branch on GitHub"))
+            .label(th.tr("Delete the remote branch"))
             .hit()
             .gap(space::X2)
             .center_y()
-            .child(
-                parts::switch(th, "pulls-delete-switch", delete).label(th.tr("Delete the branch on GitHub")),
-            )
+            .child(parts::switch(th, "pulls-delete-switch", delete).label(th.tr("Delete the remote branch")))
             .child(
                 text::line(
                     th,
-                    localized!(th, "Delete {} on GitHub", "Eliminar {} en GitHub", view.row.head),
+                    localized!(
+                        th,
+                        "Delete remote branch {}",
+                        "Eliminar la rama remota {}",
+                        view.row.head
+                    ),
                     text::UI,
                 )
                 .color(th.ink2),
@@ -914,7 +917,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
     .child(
         text::para(
             th,
-            th.tr("It merges the commits you're looking at. If the branch moved since, GitHub refuses it."),
+            th.tr("The merge will fail if the branch has changed since you reviewed it."),
             text::UI,
         )
         .color(th.ink3),

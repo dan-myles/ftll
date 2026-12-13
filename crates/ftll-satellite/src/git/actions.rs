@@ -383,7 +383,7 @@ impl<B: Backend> Orchestrator<B> {
         // Before committing anything: a pull request that can't be opened shouldn't leave a
         // commit and a push behind.
         if pr.is_some() {
-            let forge = self.git.forge();
+            let forge = self.git.forge_for(&target.dir).await;
             let state = forge.status().await;
             if let Some(why) = state.why() {
                 return Err(RpcError::new(ErrorCode::Unsupported, why));
@@ -505,7 +505,7 @@ impl<B: Backend> Orchestrator<B> {
                 "“{base}” is the base branch. Make a branch for this work before opening a pull request"
             )));
         }
-        let forge = self.git.forge();
+        let forge = self.git.forge_for(dir).await;
         let found = forge
             .view(dir, &on_remote)
             .await

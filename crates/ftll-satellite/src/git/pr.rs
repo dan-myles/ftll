@@ -350,16 +350,16 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) async fn pr_command(&self, command: Command) -> crate::store::Outcome {
         match command {
             Command::GitForge { thread } => {
-                self.load_thread(&thread).await?;
+                let target = self.git_target(&thread).await?;
                 Ok(Reply::Forge {
-                    forge: self.git.forge().status().await,
+                    forge: self.git.forge_for(&target.dir).await.status().await,
                 })
             }
             Command::GitPrLink { thread, pr } => {
                 let selector = selector(&pr)
                     .ok_or_else(|| bad(format!("“{pr}” is not a pull request number or URL")))?;
                 let target = self.git_target(&thread).await?;
-                let forge = self.git.forge();
+                let forge = self.git.forge_for(&target.dir).await;
                 if let Some(why) = forge.status().await.why() {
                     return Err(RpcError::new(ErrorCode::Unsupported, why));
                 }
@@ -477,7 +477,7 @@ impl<B: Backend> Orchestrator<B> {
         let dir = tokio::fs::canonicalize(&found.path)
             .await
             .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("The folder {} is gone", found.path)))?;
-        let forge = self.git.forge();
+        let forge = self.git.forge_for(&dir).await;
         if let Some(why) = forge.status().await.why() {
             return Err(RpcError::new(ErrorCode::Unsupported, why));
         }
@@ -507,11 +507,15 @@ impl<B: Backend> Orchestrator<B> {
             .git_target(thread)
             .await
             .map_err(|e| ForgeError::Failed(e.message))?;
-        let forge = self.git.forge();
+        let forge = self.git.forge_for(&target.dir).await;
         let me = match forge.status().await {
             ftll_protocol::git::Forge::Ready { login } => login,
             ftll_protocol::git::Forge::Missing => return Err(ForgeError::Missing),
-            _ => None,
+            other => {
+                return Err(ForgeError::Failed(
+                    other.why().unwrap_or("Forge unavailable").into(),
+                ));
+            }
         };
         self.git
             .prs
@@ -693,7 +697,6 @@ impl<B: Backend> Orchestrator<B> {
             .read(move |store| store.threads_without_prs(since))
             .await
             .unwrap_or_default();
-        let forge = self.git.forge();
         for thread in threads.into_iter().take(20) {
             let Ok(target) = self.git_target(&thread.id).await else {
                 continue;
@@ -711,6 +714,10 @@ impl<B: Backend> Orchestrator<B> {
             };
             let base = status.base.as_deref().map(|b| b.rsplit('/').next().unwrap_or(b));
             if base == Some(head.as_str()) {
+                continue;
+            }
+            let forge = self.git.forge_for(&target.dir).await;
+            if !forge.status().await.ready() {
                 continue;
             }
             self.git
@@ -745,9 +752,6 @@ impl<B: Backend> Orchestrator<B> {
         let timing = prs.timing();
         let started = Instant::now();
         if lock(&prs.paused_until).is_some_and(|until| until > started) {
-            return 0;
-        }
-        if !self.git.forge().status().await.ready() {
             return 0;
         }
         let threads = self
@@ -802,7 +806,7 @@ impl<B: Backend> Orchestrator<B> {
                 }
                 Err(ForgeError::RateLimited) => {
                     *lock(&prs.paused_until) = Some(Instant::now() + timing.rate_pause);
-                    tracing::warn!("GitHub's rate limit was reached; pull request reads pause");
+                    tracing::warn!("forge rate limit reached, pausing pull request reads");
                     break;
                 }
                 Err(error) => {

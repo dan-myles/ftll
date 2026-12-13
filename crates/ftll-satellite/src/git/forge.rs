@@ -1,9 +1,5 @@
-//! Pull requests on a forge. GitHub through its CLI, `gh`, signed in as the user: no tokens of
-//! FTLL's own, no service to run. Behind [`Forge`] so other forges can come later.
-//!
-//! Every call runs `gh` in the thread's workspace (gh finds the repository from its remotes),
-//! with a deadline, an output cap, and no prompts. What `gh` prints is read by pure parsers
-//! ([`detail`]).
+//! GitHub through gh and GitLab through glab. Both use the CLI's own login and bounded,
+//! non-interactive subprocesses on the satellite.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -25,8 +21,8 @@ pub const DEADLINE: Duration = Duration::from_secs(45);
 /// Most bytes one `gh` call may print.
 pub(super) const OUTPUT: usize = 8 * 1024 * 1024;
 /// How long a signed-in check is trusted, and a failed one.
-const READY_FOR: Duration = Duration::from_secs(10 * 60);
-const UNREADY_FOR: Duration = Duration::from_secs(60);
+pub(super) const READY_FOR: Duration = Duration::from_secs(10 * 60);
+pub(super) const UNREADY_FOR: Duration = Duration::from_secs(60);
 /// Characters of a pull request's description kept for a thread's brief.
 const BODY_KEPT: usize = 4000;
 
@@ -36,9 +32,9 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub enum ForgeError {
     #[error("the GitHub CLI (gh) isn't installed on this machine")]
     Missing,
-    #[error("GitHub's rate limit was reached; FTLL will try again later")]
+    #[error("The forge reached its rate limit. FTLL will try again later.")]
     RateLimited,
-    #[error("gh took longer than {0:?}")]
+    #[error("The forge CLI took longer than {0:?}")]
     Timeout(Duration),
     #[error("{0}")]
     Failed(String),
@@ -165,6 +161,10 @@ pub fn summarize(checks: &[Check]) -> PrChecks {
 
 /// A forge holding pull requests. Each call runs in `dir`, a checkout of the repository.
 pub trait Forge: Send + Sync {
+    fn head_ref(&self, number: u64) -> String {
+        format!("refs/pull/{number}/head")
+    }
+
     /// Whether it can be used now, and as whom. Cached; cheap to call often.
     fn status(&self) -> BoxFuture<'_, ForgeState>;
 
@@ -268,49 +268,7 @@ impl Gh {
     }
 
     pub(super) async fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, ForgeError> {
-        let mut command = tokio::process::Command::new(&self.bin);
-        if let Some(dir) = dir {
-            command.current_dir(dir);
-        }
-        command
-            .args(args)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("GH_SPINNER_DISABLED", "1")
-            .env("NO_COLOR", "1")
-            .env("CLICOLOR", "0")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => ForgeError::Missing,
-            _ => ForgeError::Failed(format!("gh could not start: {e}")),
-        })?;
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            return Err(ForgeError::Failed("gh had no pipes".into()));
-        };
-        let work = async move {
-            let (out, err) = tokio::join!(read_capped(stdout, OUTPUT), read_capped(stderr, 16 * 1024));
-            let status = child
-                .wait()
-                .await
-                .map_err(|e| ForgeError::Failed(e.to_string()))?;
-            let out = out.map_err(|e| ForgeError::Failed(e.to_string()))?;
-            let err = String::from_utf8_lossy(&err.unwrap_or_default()).into_owned();
-            if status.success() {
-                Ok(String::from_utf8_lossy(&out).into_owned())
-            } else if is_rate_limit(&err) {
-                Err(ForgeError::RateLimited)
-            } else {
-                Err(ForgeError::Failed(first_line(&err)))
-            }
-        };
-        tokio::time::timeout(DEADLINE, work)
-            .await
-            .unwrap_or(Err(ForgeError::Timeout(DEADLINE)))
+        run_cli(&self.bin, dir, args).await
     }
 
     async fn check(&self) -> ForgeState {
@@ -503,6 +461,54 @@ impl Gh {
     }
 }
 
+pub(super) async fn run_cli(bin: &Path, dir: Option<&Path>, args: &[&str]) -> Result<String, ForgeError> {
+    let mut command = tokio::process::Command::new(bin);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_SPINNER_DISABLED", "1")
+        .env("GLAB_SEND_TELEMETRY", "false")
+        .env("GLAB_CHECK_UPDATE", "false")
+        .env("NO_COLOR", "1")
+        .env("CLICOLOR", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => ForgeError::Missing,
+        _ => ForgeError::Failed(format!("The forge CLI could not start: {e}")),
+    })?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(ForgeError::Failed("The forge CLI had no pipes".into()));
+    };
+    let work = async move {
+        let (out, err) = tokio::join!(read_capped(stdout, OUTPUT), read_capped(stderr, 16 * 1024));
+        let status = child
+            .wait()
+            .await
+            .map_err(|e| ForgeError::Failed(e.to_string()))?;
+        let out = out.map_err(|e| ForgeError::Failed(e.to_string()))?;
+        let err = String::from_utf8_lossy(&err.unwrap_or_default()).into_owned();
+        if status.success() {
+            Ok(String::from_utf8_lossy(&out).into_owned())
+        } else if is_rate_limit(&err) {
+            Err(ForgeError::RateLimited)
+        } else {
+            Err(ForgeError::Failed(first_line(&err)))
+        }
+    };
+    tokio::time::timeout(DEADLINE, work)
+        .await
+        .unwrap_or(Err(ForgeError::Timeout(DEADLINE)))
+}
+
 fn is_rate_limit(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("rate limit") || lower.contains("secondary rate")
@@ -517,7 +523,7 @@ fn first_line(stderr: &str) -> String {
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
-        .unwrap_or("gh failed")
+        .unwrap_or("The forge CLI failed")
         .trim_start_matches("error: ")
         .chars()
         .take(500)
@@ -784,7 +790,7 @@ pub fn selector(text: &str) -> Option<String> {
     if text.is_empty() || text.len() > ftll_protocol::git::MAX_PR_REF {
         return None;
     }
-    let digits = text.trim_start_matches('#');
+    let digits = text.trim_start_matches(['#', '!']);
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return digits
             .parse::<u64>()
@@ -795,6 +801,11 @@ pub fn selector(text: &str) -> Option<String> {
     let url = text
         .strip_prefix("https://")
         .or_else(|| text.strip_prefix("http://"))?;
+    if let Some((_, n)) = url.split_once("/-/merge_requests/") {
+        return (!text.contains(char::is_whitespace)
+            && n.split(['?', '#', '/']).next()?.parse::<u64>().ok()? > 0)
+            .then(|| text.to_owned());
+    }
     let mut parts = url.split('/');
     let (_host, _owner, _repo, pull, number) = (
         parts.next()?,

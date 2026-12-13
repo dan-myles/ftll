@@ -39,7 +39,7 @@ impl<B: Backend> Orchestrator<B> {
                 .default
                 .ok_or_else(|| bad("Choose a text model or a thread model first."))?,
         };
-        let forge = self.git.forge();
+        let forge = self.git.forge_for(&dir).await;
         let ((page, _), (patch, cut)) =
             tokio::try_join!(forge.page(&dir, number), forge.diff(&dir, number)).map_err(forge_error)?;
         if page.head_oid != head || page.row.number != number || head.is_empty() {

@@ -414,19 +414,24 @@ pub struct ThreadPr {
     pub watch: bool,
 }
 
-/// Whether a machine can work with pull requests, through the GitHub CLI.
+/// Whether a machine can work with pull requests, through its forge CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Forge {
     /// Not known yet.
     #[default]
     Unknown,
-    /// `gh` is installed and signed in, as `login`.
-    Ready { login: Option<String> },
+    /// The selected CLI is installed and signed in as `login`.
+    Ready {
+        login: Option<String>,
+    },
     /// No `gh` on this machine.
     Missing,
     /// `gh` is installed but not signed in.
     SignedOut,
+    // GitLab
+    GlabMissing,
+    GlabSignedOut,
 }
 
 impl Forge {
@@ -442,6 +447,8 @@ impl Forge {
                 Some("Pull requests need the GitHub CLI. Install gh on this machine, then run gh auth login.")
             }
             Self::SignedOut => Some("Pull requests need GitHub sign-in. Run gh auth login on this machine."),
+            Self::GlabMissing => Some("Install glab on this machine, then run glab auth login for GitLab."),
+            Self::GlabSignedOut => Some("Sign in to GitLab with glab auth login on this machine."),
             Self::Ready { .. } | Self::Unknown => None,
         }
     }

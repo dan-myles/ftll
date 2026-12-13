@@ -238,7 +238,7 @@ impl<B: Backend> Orchestrator<B> {
                         .to_owned(),
                 ),
             ),
-            State::SignedOut | State::Unknown => (
+            State::SignedOut | State::Unknown | State::GlabMissing | State::GlabSignedOut => (
                 None,
                 Some("Publishing needs GitHub sign-in. Run gh auth login on this machine.".to_owned()),
             ),

@@ -110,7 +110,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
             th,
             "pulls-guide-loading",
             th.tr("Loading"),
-            th.tr("Reading the changes on GitHub."),
+            th.tr("Loading changes."),
         );
     };
     let Some(&file) = guide.order.get(guide.index) else {
@@ -216,7 +216,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         body = body.child(
             text::para(
                 th,
-                th.tr("Some patches are unavailable. Open the pull request on GitHub for the full diff."),
+                th.tr("Open the pull request in your browser to see the full diff."),
                 text::UI,
             )
             .color(th.ink2),

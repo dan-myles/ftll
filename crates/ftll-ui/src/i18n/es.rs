@@ -463,7 +463,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Default model" => "Modelo predeterminado",
         "Default" => "Predeterminado",
         "Delete it and its chat" => "Eliminar junto con su chat",
-        "Delete the branch on GitHub" => "Eliminar la rama en GitHub",
+        "Delete the remote branch" => "Eliminar la rama remota",
         "Delete the worktree too?" => "¿Eliminar también el árbol de trabajo?",
         "Delete worktree" => "Eliminar árbol de trabajo",
         "Delete" => "Eliminar",
@@ -711,6 +711,12 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "IntelliJ" => "IntelliJ",
         "Interrupted" => "Interrumpido",
         "Into" => "Destino",
+        "Install glab on this machine, then run glab auth login for GitLab." => {
+            "Instala glab en este equipo y ejecuta glab auth login para GitLab."
+        }
+        "Sign in to GitLab with glab auth login on this machine." => {
+            "Inicia sesión en GitLab con glab auth login en este equipo."
+        }
         "Issues" => "Incidencias",
         "It clones on the machine you choose, then opens as a project there. Closing this keeps it going." => {
             "Se clonará en el equipo que elijas y se abrirá allí como proyecto. Puedes cerrar esta ventana sin interrumpir la descarga."
@@ -723,8 +729,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Se rechazará el acceso. Para volver a solicitarlo habrá que iniciar otra vinculación desde ese equipo."
         }
         "It is" => "Es",
-        "It merges the commits you're looking at. If the branch moved since, GitHub refuses it." => {
-            "Se integrarán los commits que ves. GitHub rechazará la operación si la rama ha cambiado."
+        "The merge will fail if the branch has changed since you reviewed it." => {
+            "La integración fallará si la rama ha cambiado desde la revisión."
         }
         "It's working now. Moving stops its turn first." => {
             "El agente está trabajando. El traslado detendrá el turno."
@@ -1358,9 +1364,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Reading 1 file" => "Leyendo 1 archivo",
         "Reading Claude Code, OpenCode, Codex and Cursor" => "Leyendo Claude Code, OpenCode, Codex y Cursor",
         "Reading Slack…" => "Consultando Slack…",
-        "Reading it on GitHub." => "Leyendo en GitHub.",
-        "Reading the changes on GitHub." => "Leyendo los cambios en GitHub.",
-        "Reading the diff on GitHub." => "Leyendo las diferencias en GitHub.",
+        "Loading details." => "Cargando detalles.",
+        "Loading changes." => "Cargando los cambios.",
+        "Loading the diff." => "Cargando las diferencias.",
         "Reading the diff on this machine." => "Leyendo las diferencias en este equipo.",
         "Reading the diff. You can keep reviewing." => "Leyendo los cambios. Puedes seguir revisándolos.",
         "Reading the file on its machine." => "Leyendo el archivo en su equipo.",
@@ -1413,8 +1419,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Repository" => "Repositorio",
         "Request changes" => "Solicitar cambios",
         "Requesting changes" => "Solicitando cambios",
-        "Required checks or reviews are missing, so GitHub may refuse it." => {
-            "Faltan comprobaciones o revisiones obligatorias. GitHub podría rechazar la integración."
+        "Required checks or reviews are missing. The merge may fail." => {
+            "Faltan comprobaciones o revisiones obligatorias. La integración podría fallar."
         }
         "Reset" => "Restablecer",
         "Resolve" => "Resolver",
@@ -1505,7 +1511,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Search thread titles and what was said in them." => "Busca en los títulos y mensajes de los hilos.",
         "Search threads" => "Buscar hilos",
         "Search" => "Buscar",
-        "Search, as on GitHub" => "Buscar como en GitHub",
         "Searched the web" => "Buscó en la web",
         "Searched" => "Buscó",
         "Searching files…" => "Buscando archivos…",
@@ -1610,8 +1615,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Some have no value here; set them later in Settings." => {
             "Algunos aún no tienen valor. Podrás asignarlo en Ajustes."
         }
-        "Some patches are unavailable. Open the pull request on GitHub for the full diff." => {
-            "Faltan algunos parches. Abre la solicitud en GitHub para ver todos los cambios."
+        "Open the pull request in your browser to see the full diff." => {
+            "Abre la solicitud en el navegador para ver todos los cambios."
         }
         "Someone" => "Alguien",
         "Something on the Board waits on you" => "Algo en el tablero requiere tu atención",

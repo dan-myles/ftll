@@ -78,7 +78,7 @@ fn list(s: &State, th: &Theme) -> El {
                 "issues-search",
                 th.tr("Search issues"),
                 &i.query,
-                th.tr("Search, as on GitHub"),
+                th.tr("Search"),
                 query_seat,
                 State::issues_list,
             )
@@ -191,7 +191,7 @@ fn page(s: &State, th: &Theme) -> El {
             th,
             "issues-page-loading",
             th.tr("Loading"),
-            th.tr("Reading it on GitHub."),
+            th.tr("Loading details."),
         ),
         (None, _) if i.list_error.is_some() || i.rows.is_empty() => el(),
         (None, _) => note(
@@ -279,7 +279,7 @@ fn header(s: &State, th: &Theme) -> El {
         )
         .child(text::line(th, format!("#{}", r.number), text::CODE).color(th.ink2))
         .child(
-            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open on GitHub"))
+            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open in browser"))
                 .key("issues-open-github")
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                     if tx.open_url(&url).is_err() {

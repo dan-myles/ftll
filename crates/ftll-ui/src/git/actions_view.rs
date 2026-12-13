@@ -1064,15 +1064,14 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(
-                    theme::button(th, "pr-open", language.tr("Open on GitHub"), Tone::Secondary).on_press_tx(
-                        move |s: &mut State, tx: &mut Tx| {
+                    theme::button(th, "pr-open", language.tr("Open in browser"), Tone::Secondary)
+                        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                             if tx.open_url(&url).is_err() {
                                 tx.copy(url.clone());
                                 s.transcript.toast =
                                     Some(localized!(language, "Copied {url}", "Se copió {url}"));
                             }
-                        },
-                    ),
+                        }),
                 )
                 .child(
                     theme::button(th, "pr-refresh", language.tr("Refresh"), Tone::Quiet)
