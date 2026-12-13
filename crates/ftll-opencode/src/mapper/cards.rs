@@ -398,9 +398,18 @@ impl Mapper {
         let periods = &mut info.periods;
         match (kind, inbox) {
             ("session.inbox.enqueued", Some(id)) => {
-                if let Some(card) = periods.cards.iter_mut().find(|c| c.state == Attach::Awaiting) {
-                    card.to(Attach::Admitted(id.to_owned()), tick);
-                    card.prompt = Some(id.to_owned());
+                let mut waiting = periods.cards.iter_mut().filter(|c| c.state == Attach::Awaiting);
+                if let Some(first) = waiting.next() {
+                    if let Some(second) = waiting.next() {
+                        // The inbox names no call. Concurrent follow-ups may
+                        // enqueue in either order. Read their stored prompts.
+                        for card in [first, second].into_iter().chain(waiting) {
+                            card.to(Attach::Unknown, tick);
+                        }
+                    } else {
+                        first.to(Attach::Admitted(id.to_owned()), tick);
+                        first.prompt = Some(id.to_owned());
+                    }
                 }
             }
             ("session.inbox.delivered", Some(id)) => {
@@ -538,6 +547,7 @@ impl Mapper {
         // A card whose call's time is known took the period going then, or the first to begin
         // after: one that ended closes it with its own outcome, one going holds it.
         let mut placed = Vec::new();
+        let mut active_card = None;
         // Each card's call's prompt, to find it among what the child stored.
         let texts: std::collections::HashMap<String, String> = self
             .children
@@ -605,6 +615,7 @@ impl Mapper {
                         None if active => {
                             card.to(Attach::Period(now), tick);
                             card.prompt = Some(id.clone());
+                            active_card = Some(card.key.clone());
                             true
                         }
                         None => {
@@ -661,8 +672,9 @@ impl Mapper {
         info.periods.ended.clear();
         if active {
             info.periods.running = Some(true);
-            // What it does from here on is for the call that followed it up last.
-            if let Some(next) = info.next_card.take() {
+            // A stored prompt identifies the running follow-up even if a
+            // different call named this child last.
+            if let Some(next) = active_card.or(info.next_card.take()) {
                 info.card = next;
                 info.rebound = true;
             }

@@ -655,11 +655,9 @@ events; until then, read-backs are the recovery.
 
 Known costs and limits of the transcript's backend side, to revisit:
 
-- A child's admitted prompt carries no call id, so prompts are matched to cards in the order
-  their calls named the child. Two calls naming the same child side by side (each named it before
-  the other's prompt was admitted) can swap places: each card then shows the other's work, and
-  closes when the other's period ends. OpenCode runs a call's progress and prompt back to back,
-  so only such an interleaving would.
+- A child's admitted prompt carries no call id. When two calls name the same child before either
+  prompt arrives, FTLL reads the child's stored prompts to match them to calls. Identical prompts
+  can still be ambiguous. Recovered work then shares the child's recovery card.
 - A call whose events a server's exit took, whose child's period died with that server and ran
   again since, can't be told apart from the later period: its card shows how the child's latest
   period ended.

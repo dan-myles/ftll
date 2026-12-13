@@ -1959,3 +1959,10 @@ fn replays_keep_a_joint_inbox_drain_separate_from_an_unfinished_reply() {
 fn an_unanswered_retry_recovers_the_original_partial_reply() {
     clean(crate::simulation::random(28205));
 }
+
+/// Two follow-ups name the same child. Their prompts arrive in reverse
+/// order and the child takes them in different periods.
+#[test]
+fn concurrent_follow_ups_keep_their_own_child_work() {
+    clean(crate::simulation::random(25656));
+}
