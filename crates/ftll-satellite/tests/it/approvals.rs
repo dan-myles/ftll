@@ -129,12 +129,7 @@ async fn an_approval_waits_on_the_user_then_records_the_answer_once() {
     );
 }
 
-#[tokio::test]
-async fn an_answer_after_the_run_ended_is_expired() {
-    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let daemon = Daemon::start(data.path()).await;
-    let mut client = Client::connect(daemon.addr).await;
-    let thread = thread_in(&mut client, folder.path()).await;
+async fn pending_approval(client: &mut Client, thread: &Thread) -> RunId {
     client
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
@@ -170,6 +165,17 @@ async fn an_answer_after_the_run_ended_is_expired() {
             break;
         }
     }
+    run
+}
+
+#[tokio::test]
+async fn an_answer_after_the_run_ended_is_expired() {
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let thread = thread_in(&mut client, folder.path()).await;
+    let run = pending_approval(&mut client, &thread).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     client
         .command(Command::RunInterrupt {
             thread: thread.id.clone(),
@@ -366,13 +372,15 @@ async fn approvals_pending_at_a_restart_expire() {
     let daemon = Daemon::start(data.path()).await;
     let mut client = Client::connect(daemon.addr).await;
     let thread = thread_in(&mut client, folder.path()).await;
-    send(&mut client, &thread, "ask to push").await;
+    let run = pending_approval(&mut client, &thread).await;
     drop(client);
     daemon.stop();
 
     let daemon = Daemon::start(data.path()).await;
     let after = snapshot(&daemon, &thread).await;
-    assert_eq!(after.thread.status, ThreadStatus::Idle);
+    assert_eq!(after.runs[0].id, run);
+    assert_eq!(after.runs[0].status, ftll_protocol::RunStatus::Interrupted);
+    assert_eq!(after.thread.status, ThreadStatus::Interrupted);
     assert_eq!(request_item(&after).status, ItemStatus::Failed);
     let mut client = Client::connect(daemon.addr).await;
     let late = client.command(approve(&thread, ApprovalDecision::Once)).await;

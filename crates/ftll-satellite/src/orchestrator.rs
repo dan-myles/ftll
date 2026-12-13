@@ -320,6 +320,9 @@ impl<B: Backend> Orchestrator<B> {
                 item: threads::close(item, &outcome, now),
             });
         }
+        // Expiring a card returns its thread to idle. Finish interrupted runs last
+        // so those threads still offer Resume after the restart.
+        events.extend(approvals::expire_all(&store)?);
         for run in store.running_runs()? {
             events.push(Event::RunFinished {
                 thread: run.thread.clone(),
@@ -327,7 +330,6 @@ impl<B: Backend> Orchestrator<B> {
                 outcome: outcome.clone(),
             });
         }
-        events.extend(approvals::expire_all(&store)?);
         // A saved default may predate this machine's policy. Existing threads keep their
         // selected mode and cannot dispatch until the user chooses a permitted one.
         if let Some(max) = options.max_runtime_mode

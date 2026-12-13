@@ -388,6 +388,7 @@ impl Sim {
         let (backend, shared) = OpenCode::with_api(World::api(&self.world), sink, options);
         let store = Store::open(&self.dir.path().join("db")).unwrap();
         // As the daemon does at start: every thread's session, with how far it was told (S4).
+        let interrupted = store.running_runs().unwrap();
         let marks = store.session_marks().unwrap();
         backend.know(sessions.iter().map(|session| {
             (
@@ -402,6 +403,20 @@ impl Sim {
         self.shared = shared;
         self.events = events;
         self.orchestrator = Orchestrator::new_inline(store, Some(Arc::new(backend))).unwrap();
+        // Check the restored projection before outbox replay can start another run.
+        for run in interrupted {
+            let thread = run.thread;
+            let status = self
+                .orchestrator
+                .read(move |store| store.thread(&thread).unwrap().unwrap().status)
+                .await;
+            if status != ThreadStatus::Interrupted {
+                self.check.violations.push(format!(
+                    "restart interrupted run {} but left its thread {status:?}",
+                    run.id
+                ));
+            }
+        }
         tokio::spawn(self.orchestrator.clone().keep_titles());
         tokio::spawn(self.orchestrator.clone().resume_outbox());
         lock(&self.world).stream_up();

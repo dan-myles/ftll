@@ -1723,6 +1723,37 @@ fn a_steer_joins_only_its_own_runs_period() {
     clean(report);
 }
 
+/// Expiring an unanswered permission used to hide Resume on the interrupted thread.
+#[test]
+fn a_restart_during_approval_keeps_the_thread_resumable() {
+    let report = scripted(
+        SEED_JOIN,
+        |world| {
+            world.fixed_tools = Some(1);
+            world.fixed_asks = true;
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Publish(100),
+            Wait(30),
+            Drain(100),
+            Restart,
+        ],
+    );
+    assert!(
+        report
+            .trace
+            .iter()
+            .take_while(|line| !line.contains("ftlld restarts"))
+            .any(|line| line.contains("Running ApprovalRequest")),
+        "no pending card: {:?}",
+        report.trace
+    );
+    clean(report);
+}
+
 /// A message OpenCode admitted but hadn't taken when ftlld restarted (taking OpenCode's server
 /// with it) is sent again after the restart, with its id: it reaches OpenCode once.
 #[test]
