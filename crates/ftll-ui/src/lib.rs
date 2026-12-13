@@ -220,7 +220,13 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         .on_quit_request_with_reason(keys::quit::on_quit_request)
         .on_modifiers(keys::quit::on_modifiers)
         .on_placement(keys::on_placement)
-        .on_close(keys::on_close)
+        // Tx::quit can exit without a separate window close.
+        .on_quit(keys::on_close)
+        .on_close(|s, tx| {
+            if !rune::quitting() {
+                keys::on_close(s, tx);
+            }
+        })
         // Deep links (N1): `ftll://thread/…` and pairing links the system opens with the app.
         .on_open_url(links::on_open_url);
     if let Some(placement) = placement {
@@ -234,10 +240,12 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         if let Some((keybindings, remembered, device)) = remembered.take() {
             let notifier = notifier.take().map(|make| make(window, handle.clone()));
             let speech = speech.take();
+            let window = window.clone();
             let app = handle.clone();
             handle.update(move |s: &mut State, _| {
                 s.load_keybindings(keybindings.as_deref());
                 s.remember(remembered);
+                s.keys.window = Some(window);
                 s.keys.files = Some(Arc::new(UserFiles(ftll_client::userdata::Writer::start())));
                 // Settings and providers
                 s.load_device_settings(device);

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Launch the isolated integration test in the logged-in macOS session. The test owns
+# its child window and uses Rune's private inspector socket, never global input.
+set -euo pipefail
+[[ $(uname -s) == Darwin ]] || { echo "This suite requires macOS and a window server." >&2; exit 1; }
+cd "$(dirname "$0")/../.."
+root=$(mktemp -d /tmp/ftll-macos.XXXXXXXX)
+trap 'rm -rf "$root"' EXIT
+export FTLL_DATA_DIR="$root/data" FTLL_CONFIG_DIR="$root/config" FTLL_KEYCHAIN=file
+cargo build -p ftll-desktop -p ftll-cli
+cargo test -p ftll-cli --test it --no-run --message-format=json-render-diagnostics >"$root/build"
+bin=$(python3 -c 'import json,sys; print(next(r["executable"] for r in map(json.loads,sys.stdin) if r.get("executable") and r["target"]["name"]=="it"))' <"$root/build")
+touch "$root/out" "$root/err"
+open -n -g -W -a "$bin" --env FTLL_KEYCHAIN=file --env FTLL_DATA_DIR="$FTLL_DATA_DIR" \
+    --env FTLL_CONFIG_DIR="$FTLL_CONFIG_DIR" --env PATH="$PATH" \
+    --stdout "$root/out" --stderr "$root/err" \
+    --args "${1:-up::macos::dock_and_window_on_a_live_thread}" --exact --ignored --nocapture
+cat "$root/out" "$root/err"
+# Launch Services reports a successful launch even when the test fails.
+grep -q '^test result: ok. 1 passed; 0 failed' "$root/out"

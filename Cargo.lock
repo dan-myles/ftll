@@ -2192,6 +2192,7 @@ dependencies = [
  "ftll-store",
  "ftll-testkit",
  "jiff",
+ "png",
  "qrcode",
  "reqwest",
  "serde",

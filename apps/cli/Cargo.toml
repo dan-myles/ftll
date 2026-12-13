@@ -46,5 +46,8 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+png.workspace = true
+
 [lints]
 workspace = true

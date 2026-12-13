@@ -125,7 +125,51 @@ impl ftll_ui::notify::Notifier for Desktop {
             eprintln!("ftll-desktop: badge {count}");
         }
         self.window.set_taskbar(rune::Taskbar::new().badge(count, said));
+        #[cfg(all(target_os = "macos", debug_assertions))]
+        if std::env::var_os("FTLL_INSPECT_NATIVE").is_some() {
+            inspect_desktop(&self.window);
+        }
     }
+}
+
+/// Rune's live inspector sees the element tree, but the Dock and menu bar belong to AppKit.
+/// Read them back on the UI thread after Rune has applied the taskbar change.
+#[cfg(all(target_os = "macos", debug_assertions))]
+fn inspect_desktop(window: &rune::WindowHandle) {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(main);
+    if let Some(menu) = app.mainMenu() {
+        let names = (0..menu.numberOfItems())
+            .filter_map(|i| {
+                let sub = menu.itemAtIndex(i)?.submenu()?;
+                // The application menu itself has no title on an unbundled build.
+                if i == 0 {
+                    return Some(
+                        (0..sub.numberOfItems())
+                            .filter_map(|j| sub.itemAtIndex(j))
+                            .map(|item| item.title().to_string())
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                }
+                Some(sub.title().to_string())
+            })
+            .collect::<Vec<_>>();
+        eprintln!("ftll-desktop: menu {}", names.join("|"));
+    }
+    if let Some(p) = window.placement() {
+        eprintln!(
+            "ftll-desktop: frame {} {} {} {}",
+            p.position.0, p.position.1, p.content_size.0, p.content_size.1
+        );
+    }
+    let label = app.dockTile().badgeLabel();
+    eprintln!(
+        "ftll-desktop: Dock {}",
+        label.as_deref().map_or_else(|| "clear".into(), |s| s.to_string())
+    );
 }
 
 /// N2: macOS speaks and dictates; elsewhere read aloud and dictation stay hidden for now.

@@ -7,10 +7,10 @@ priority. The five unranked rows are included once each.
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 112 | 0 | 0 | 112 |
-| IMP | 79 | 2 | 0 | 81 |
+| IMP | 81 | 0 | 0 | 81 |
 | NICE | 50 | 8 | 0 | 58 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 246 | 10 | 0 | 256 |
+| Total | 248 | 8 | 0 | 256 |
 
 ## How to read the table
 
@@ -162,8 +162,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [File tree + file viewer/editor in the right panel (save, syntax highlight, md/html/csv/pdf/zip/office previews)](PARITY.md#L115) | IMP | a | `e2e/files-panel.sh` opens nested Rust, previews Markdown, its source and PNG, verifies saved bytes on the satellite, then checks a stale save retains the draft and leaves the external edit intact. Other preview formats remain open. |
-| [Right panel with tabs (Browser, Terminal, Files, Diff, PR, Linked items, Device, Side chat), reopen closed tab](PARITY.md#L116) | IMP | a | `e2e/files-panel.sh` opens Diff, Terminal, Plan, Pull request (stand-in gh), Details and Files on one gateway thread. Closes and reopens the panel, then restores Files and its dragged width after relaunch. |
+| [File tree, editor and previews (code, Markdown and images)](PARITY.md#L115) | IMP | a | `e2e/files-panel.sh` opens nested Rust, previews Markdown, its source and PNG, verifies saved bytes on the satellite, then checks a stale save retains the draft and leaves the external edit intact. Files shows HTML as source only (Blitz previews are for visuals and artifacts) and CSV as text without a table view. PDF needs a page renderer, ZIP an archive browser and Office a document reader. Files has none of those three. |
+| [Right panel (Diff, Terminal, Files, Plan, Pull request, Details), reopen last tab](PARITY.md#L116) | IMP | a | `e2e/files-panel.sh` opens Diff, Terminal, Plan, Pull request (stand-in gh), Details and Files on one gateway thread. It closes and reopens the panel, then restores Files and its dragged width after relaunch. Browser is out because live pages require a webview. Device is out because mirroring needs host tooling and video streaming. Details links parents and forks instead of a separate Linked items tab. Side chat opens its own window to keep the parent visible. |
 
 ### Terminal
 
@@ -198,7 +198,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Desktop/web notifications on completion or when input is needed (snooze-aware)](PARITY.md#L134) | CORE | a | PARITY records a bundled app notification for a live OpenCode approval. Snooze has Runtime coverage. |
-| [Dock/taskbar badge](PARITY.md#L135) | IMP | b | `notify::tests` checks the count. No observation of a changed system badge. |
+| [Dock/taskbar badge](PARITY.md#L135) | IMP | a | On macOS, `e2e/macos.sh` reads the running app's `NSDockTile.badgeLabel`. It starts empty, shows 1 for a gateway `ftll_ask_user` question in the Inbox and clears after the answer. |
 | [Screen-reader announcements / window-title status](PARITY.md#L136) | NICE | a | Live `e2e-approvals.sh --gateway` checked that the desktop window title counted the waiting approval and cleared it after Stop. Spoken announcements still have Rune coverage. |
 
 ### Keybindings & command palette
@@ -231,7 +231,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Bundled server lifecycle (spawn/own the local server, WSL backend on Windows)](PARITY.md#L150) | CORE | a | `bundle-macos.sh --check` starts the bundled daemon on clean data and connects the bundled desktop. |
 | [Deep links (`t3code://pair` etc.), default-browser handler](PARITY.md#L152) | NICE | a | Live `scripts/e2e/thread-windows.sh` selected another thread, then used `open -a` to send a real `ftll://thread/<id>` URL to the running isolated app and verified that the selected thread changed. The test bundle declares no URL schemes. |
-| [App menu, window state, quit-hold (Cmd+Q hold/double), spellcheck, context menus](PARITY.md#L153) | IMP | b | keys tests check quit confirmation and menus. Placement and spellcheck need desktop proof. |
+| [App menu, window state, quit-hold (Cmd+Q hold/double), spellcheck, context menus](PARITY.md#L153) | IMP | a | `e2e/macos.sh` reads the installed AppKit menus. Rune's native inspector pins a thread by context menu, checks the first ⌘Q hint and quits on the second press. The saved frame matches the native frame on relaunch. The locked console stopped on-screen presentation, so the offscreen desktop checks double press and key repeat, plus red spelling dots under `zzqplxwrrd` and none under `hello`. |
 | [`t3` CLI shim install / Add to PATH](PARITY.md#L154) | NICE | a | PARITY records a manual CLI shim check in a throwaway home. Palette tests use a stand-in. |
 
 ### Persistence, ops, diagnostics

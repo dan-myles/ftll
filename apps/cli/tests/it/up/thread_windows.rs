@@ -2,7 +2,7 @@
 use super::{WAIT, gateway_thread, gateway_turn, git::git};
 use crate::e2e_composer::snapshot;
 use ftll_protocol::{Command, Reply, TurnItemBody};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     fs,
     path::Path,
@@ -14,55 +14,9 @@ use tokio::{
     time::timeout,
 };
 
-struct Inspector(BufReader<UnixStream>);
+use super::macos::Inspector;
+
 impl Inspector {
-    async fn call(&mut self, method: &str, mut params: Value) -> Value {
-        params["timeout"] = json!(60);
-        if method == "input" {
-            params["awaitFrame"] = json!(false);
-        }
-        let request = json!({"jsonrpc":"2.0","method":method,"params":params,"id":1});
-        timeout(WAIT, async {
-            self.0
-                .get_mut()
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let mut line = String::new();
-            self.0.read_line(&mut line).await.unwrap();
-            let mut reply: Value = serde_json::from_str(&line).unwrap();
-            assert!(reply.get("error").is_none(), "{method} {params}: {reply}");
-            reply["result"].take()
-        })
-        .await
-        .unwrap_or_else(|_| panic!("desktop timeout on {method} {params}"))
-    }
-    async fn wait(&mut self, window: &str, key: &str) {
-        // Covered windows don't present a frame. An unbound key wakes Rune's
-        // input queue so the tree catches up even when the Mac is locked.
-        timeout(WAIT, async {
-            loop {
-                self.call("input", json!({"window":window,"type":"key","name":"F15"}))
-                    .await;
-                let tree = self.call("tree", json!({"window":window})).await;
-                if tree["tree"]["elements"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|e| e["exiting"] != true && e["key"] == key)
-                {
-                    break;
-                }
-            }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("waiting for {key} in {window}"));
-    }
-    async fn click(&mut self, window: &str, key: &str) {
-        self.wait(window, key).await;
-        self.call("input", json!({"window":window,"type":"click","key":key}))
-            .await;
-    }
     async fn draft(&mut self, window: &str, text: &str) {
         self.click(window, "composer-input").await;
         self.call("input", json!({"window":window,"type":"type","text":text}))

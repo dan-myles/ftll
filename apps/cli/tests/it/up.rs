@@ -364,6 +364,8 @@ mod git;
 mod hubs;
 #[cfg(unix)]
 mod links;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(unix)]
 mod navigation;
 #[cfg(unix)]

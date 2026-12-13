@@ -221,6 +221,8 @@ const PLACEMENT_SETTLE: f64 = 1.0;
 pub struct Keys {
     pub keymap: Keymap,
     pub files: Option<Arc<dyn Files>>,
+    /// The main window, for a final placement sample before it closes.
+    pub(crate) window: Option<rune::WindowHandle>,
     /// The app, to set its menu bar when the keys or what applies change. `None` headless.
     pub app: Option<Arc<AppHandle<State>>>,
     /// Weak handles let a language change reach open pop-outs without keeping them alive.
@@ -245,6 +247,7 @@ impl Default for Keys {
         Self {
             keymap: Keymap::defaults(),
             files: None,
+            window: None,
             app: None,
             windows: Default::default(),
             menu_shown: None,
@@ -346,6 +349,10 @@ pub fn on_placement(s: &mut State, placement: WindowPlacement, _: &mut Tx) -> bo
 
 /// The window closes or the app quits: what it remembers is written before it goes.
 pub fn on_close(s: &mut State, _: &mut Tx) {
+    // A covered window can quit before Rune delivers a pending placement at idle.
+    if let Some(placement) = s.keys.window.as_ref().and_then(rune::WindowHandle::placement) {
+        s.keys.remembered.placement = Some(placement);
+    }
     s.keys.remembered.recents.clone_from(&s.palette.recents);
     if let Some(files) = &s.keys.files {
         files.save_now(ftll_client::userdata::WINDOW, s.keys.remembered.write());
