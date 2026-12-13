@@ -325,28 +325,40 @@ impl Feeding<'_> {
     /// Sorts one message from the satellite into the batch or the load, and answers any request.
     fn take(&mut self, inbound: Inbound) {
         match inbound {
-            // Loadouts: a bundle that waited for OpenCode to go idle has now been taken.
-            Inbound::Notify(payload)
-                if let Ok(UplinkNotice::ConfigApplied { rev, hash, took }) =
-                    payload.decode::<UplinkNotice>() =>
-            {
+            Inbound::Notify(payload) => self.notice(payload),
+            Inbound::Request(request) => uplink(self.commander, self.machine, request),
+        }
+    }
+
+    fn notice(&mut self, payload: Payload) {
+        // Most notifications are log events. Trying UplinkNotice first makes serde buffer
+        // the entire event while looking for a top-level "notice" field that isn't there.
+        if let Ok(Notification::Stream { subscription, item }) = payload.decode() {
+            match item {
+                StreamItem::Event(record) if subscription == *self.subscription => self.batch.push(record),
+                // A live item for a client's relay ([`super::subscriptions`]).
+                item => match lock(self.relays).get(&subscription) {
+                    Some(relay) => {
+                        let _ = relay.send(item);
+                    }
+                    None => tracing::debug!(%subscription, "a stream item for no relay"),
+                },
+            }
+            return;
+        }
+
+        match payload.decode::<UplinkNotice>() {
+            Ok(UplinkNotice::Load(reported)) => *self.load = Some(reported),
+            Ok(UplinkNotice::Backend(health)) => self.commander.fleet().backend(self.machine, health),
+            // A bundle that waited for OpenCode to go idle has now been taken.
+            Ok(UplinkNotice::ConfigApplied { rev, hash, took }) => {
                 let (commander, machine) = (self.commander.clone(), self.machine.clone());
                 tokio::spawn(async move {
                     crate::loadout::push::record_applied(&commander, &machine, rev, &hash, took, None).await;
-                    // Fleet UI: drift may be gone.
                     commander.fleet().touch();
                 });
             }
-            // Fleet UI: the backend's health is the fleet's, not the log's.
-            Inbound::Notify(payload)
-                if let Ok(UplinkNotice::Backend(health)) = payload.decode::<UplinkNotice>() =>
-            {
-                self.commander.fleet().backend(self.machine, health);
-            }
-            Inbound::Notify(payload) => {
-                notice(payload, self.subscription, self.relays, self.batch, self.load)
-            }
-            Inbound::Request(request) => uplink(self.commander, self.machine, request),
+            Err(error) => tracing::debug!(%error, "ignored a notification from a satellite"),
         }
     }
 }
@@ -462,33 +474,5 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
     }
 }
 
-fn notice(
-    payload: Payload,
-    subscription: &RequestId,
-    relays: &Relays,
-    batch: &mut Vec<EventRecord>,
-    load: &mut Option<ftll_protocol::machine::Load>,
-) {
-    if let Ok(Notification::Stream {
-        subscription: id,
-        item,
-    }) = payload.decode()
-    {
-        match item {
-            StreamItem::Event(record) if id == *subscription => batch.push(record),
-            // A live item for a client's relay ([`super::subscriptions`]).
-            item => match lock(relays).get(&id) {
-                Some(relay) => {
-                    let _ = relay.send(item);
-                }
-                None => tracing::debug!(%id, "a stream item for no relay"),
-            },
-        }
-        return;
-    }
-    match payload.decode::<UplinkNotice>() {
-        Ok(UplinkNotice::Load(reported)) => *load = Some(reported),
-        Ok(UplinkNotice::ConfigApplied { .. } | UplinkNotice::Backend(_)) => {}
-        Err(error) => tracing::debug!(%error, "ignored a notification from a satellite"),
-    }
-}
+#[cfg(test)]
+mod tests;
