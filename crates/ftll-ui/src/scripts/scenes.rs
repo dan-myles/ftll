@@ -37,6 +37,7 @@ fn machine(id: &str, name: &str) -> FleetMachine {
         history: Vec::new(),
         backend: None,
         config: None,
+        host: None,
     }
 }
 

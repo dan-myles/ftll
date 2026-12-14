@@ -19,10 +19,18 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
 
 /// The fleet as `admin` (or not) sees it now.
 pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, RpcError> {
-    let (mut machines, config) = commander
-        .read(|core| (core.machines(), crate::loadout::machine_states(core)))
+    let (mut machines, config, values) = commander
+        .read(|core| {
+            (
+                core.machines(),
+                crate::loadout::machine_states(core),
+                // Build hosts and device mirrors (F1): each machine's roles.
+                crate::settings::store::load(core.conn()),
+            )
+        })
         .await;
     let config = config?;
+    let values = values.map_err(internal)?;
     for machine in &mut machines {
         machine.route = commander.route_of(&machine.id);
     }
@@ -42,6 +50,7 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
         devices,
         admin,
         ftll_store::now(),
+        &values,
     );
     // SSH bootstrap (P2): adding machines is an admin's, so are its jobs.
     if admin {

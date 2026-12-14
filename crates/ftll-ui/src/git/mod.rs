@@ -49,6 +49,8 @@ pub enum Tab {
     Pr,
     // Thread extras (U4)
     Details,
+    // Build hosts and device mirrors (F1)
+    Device,
 }
 
 impl Tab {
@@ -61,6 +63,8 @@ impl Tab {
             Tab::Pr => "Pull request",
             // Thread extras (U4)
             Tab::Details => "Details",
+            // Build hosts and device mirrors (F1)
+            Tab::Device => "Device",
         }
     }
 }

@@ -34,6 +34,8 @@ mod accounts;
 // MCP for everything: `ftll mcp serve`, `ftll call`, `ftll tools`.
 mod agent;
 mod doctor;
+// Build hosts and device mirrors (F1)
+mod fleet;
 mod loadout;
 mod mcp;
 mod trace;
@@ -139,6 +141,8 @@ fn main() -> ExitCode {
         "pair" => trust::pair(rest),
         "join" => trust::join(rest),
         "devices" => trust::devices(rest),
+        // Build hosts and device mirrors (F1)
+        "machines" if rest.first().map(String::as_str) == Some("role") => fleet::run(rest),
         "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
         "trace" => trace::run(rest),

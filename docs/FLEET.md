@@ -1,0 +1,355 @@
+# Build hosts, simulator hosts and device mirrors
+
+Status: design, 2026-12-14 (unit F1). Written against main at `95be292` (protocol 90) and Simlock
+0.11.0 as published on npm.
+
+## 0. The ask
+
+> we want mobile development to be good. So We also want this concept of a build machine, right,
+> that the commander has access to [...] build machines can be Linux or Mac or Windows depending on
+> what you need to build [...] We need iOS and Android device mirrors live streaming from those
+> [...] we need to automatically integrate Simlock. That'll be our way that agents sort of reach
+> out. [...] these Mac or Linux machines can also be simulators and build hosts, one or the other or
+> both [...] Just make sure whatever you're doing is idiomatic, it's canonical, it's backed by
+> research into what industry professionals do.
+
+In one sentence: any paired machine can offer **builds**, **devices**, both or neither; an agent on
+any machine asks FTLL for a build or a device by what it needs, not by where it is; and the app
+shows a leased device's screen live and lets a person drive it.
+
+## 1. What professionals do
+
+| System | What it teaches us | Source |
+| --- | --- | --- |
+| Buildkite agents | A host runs an agent with **tags** (`queue=mac`, `xcode=16`); a step names the tags it needs and any free matching agent takes it. Tags are free-form key=value; the agent sets OS and hostname tags itself. Checkouts persist per pipeline between jobs, which is the main build cache. | [Agent tags](https://buildkite.com/docs/agent/v3/cli-start#agent-targeting), [queues](https://buildkite.com/docs/agent/v3/queues) |
+| GitHub self-hosted runners | **Labels**: a runner gets `self-hosted`, its OS and arch automatically, plus custom ones; a job's `runs-on` lists labels and runs only where all match. One job per runner at a time; scale with more runners. The work directory persists between jobs. | [Labels](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/using-labels-with-self-hosted-runners) |
+| Bazel remote execution (REAPI) | Inputs are a **content-addressed tree**; the client asks the server which digests it is missing (`FindMissingBlobs`) and uploads only those. Workers match on **platform properties** (`OSFamily`, `container-image`). Outputs come back as digests. | [REAPI](https://github.com/bazelbuild/remote-apis/blob/main/build/bazel/remote/execution/v2/remote_execution.proto) |
+| Nix remote builders | `/etc/nix/machines` lists builders with **system types**, **supported features** (`big-parallel`, `kvm`) and **max jobs**; a derivation goes to a builder whose features cover its `requiredSystemFeatures`. Only missing store paths are copied (`nix copy`). | [Distributed builds](https://nix.dev/manual/nix/stable/advanced-topics/distributed-builds) |
+| Xcode Cloud, EAS Build | Hosted Mac builders selected by **Xcode version / image** per workflow; the project is synced from a commit, logs stream, artifacts (`.ipa`, `.app`, `.apk`) are kept per build, and caches (CocoaPods, DerivedData, node_modules) are restored by key. | [EAS caching](https://docs.expo.dev/build-reference/caching/), [Xcode Cloud environment](https://developer.apple.com/documentation/xcode/xcode-cloud-workflow-reference) |
+| Tart, Orka | macOS hosts are pets: you scale by adding Macs (or Apple-licensed VMs, two per Mac) and **labelling** them; CI agents run inside. | [Tart](https://tart.run/), [Orka](https://www.macstadium.com/orka) |
+| Simlock | One **lease** per agent; a host's daemon creates, boots, checks and cleans devices, queues requests when full, and expires leases by TTL. Workers join a gateway; screen as framed h264 over HTTP; input over a WebSocket. | [Docs](https://incubator.callstack.com/simlock/docs/introduction), npm `simlock@0.11.0` |
+| idb, simctl, scrcpy, emulator gRPC | The per-platform primitives Simlock drives: `simctl` and Meta's `idb` for iOS simulators, scrcpy's h264 stream and control socket for Android, the emulator's own gRPC screen and input. | [idb](https://fbidb.io/), [scrcpy](https://github.com/Genymobile/scrcpy), [emulator gRPC](https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android/android-grpc/) |
+| mobile-mcp, XcodeBuildMCP, sim-use, Maestro, Appium | Agents drive devices through a small tool surface: list, boot/lease, screenshot, tap at coordinates, type, read the accessibility tree, build and install. They all assume the device is on the agent's machine; none spans a fleet. | [mobile-mcp](https://github.com/mobile-next/mobile-mcp), [XcodeBuildMCP](https://github.com/cameroncooke/XcodeBuildMCP), [Maestro](https://maestro.mobile.dev/), [Appium](https://appium.io/) |
+
+What the systems agree on, and what FTLL copies:
+
+1. **Hosts advertise, jobs require.** A host carries labels (some detected, some typed by a person);
+   a job lists the labels it needs; matching is "all of them". Nobody routes by host name by
+   default, though everyone allows it.
+2. **One slot is one job.** Concurrency is a per-host number, not a scheduler.
+3. **Ship what is missing, by content hash.** A commit the host already has is a name, not bytes.
+4. **Keep the host's workspace warm.** The cheapest cache is the last checkout of the same project
+   on the same host, with its ignored build outputs left in place.
+5. **A device is leased, never shared.** One holder; a TTL is the safety net for every crash.
+
+## 2. Machine roles and labels
+
+A satellite can be a **build host**, a **device host**, both, or neither (the default). A role is
+an admin's choice per machine, on the Machines screen or from the CLI:
+
+```sh
+ftll machines role mac-studio --build on --devices on
+ftll machines role linux-box --build on --build-slots 4 --labels "gpu fast"
+ftll machines role mac-studio --devices off
+```
+
+On the Machines screen an admin turns each role on with a switch on the machine's tile. Both
+write the same settings, for that machine alone.
+
+Roles are machine-scoped settings (`docs/ARCHITECTURE.md`, `settings`), so they ride the config
+bundle the commander already pushes and survive a commander restart:
+
+| Setting | Type | Default |
+| --- | --- | --- |
+| `fleet.build` | bool | off |
+| `fleet.build_slots` | 1 to 16 | 1 |
+| `fleet.devices` | bool | off |
+| `fleet.labels` | list of `key` or `key=value`, up to 32 | empty |
+
+Each satellite **detects its facts** when it registers and every ten minutes after, off the Tokio
+workers, and sends them in its `Registration` (`labels`) and on change as a `machine.labels`
+notice. The commander keeps them in memory beside load and backend health, and serves each
+machine's roles and labels together as `FleetMachine::host` (protocol 92):
+
+| Label | How it is found |
+| --- | --- |
+| `os=macos` / `linux` / `windows`, `arch=arm64` / `x86_64` | the satellite's own build |
+| `xcode=16.4` | `xcodebuild -version` (only when `xcode-select -p` is a full Xcode) |
+| `android-sdk=35`, `android-emulator` | `$ANDROID_HOME` or `~/Library/Android/sdk`, newest `platforms/android-*`, `emulator/emulator` present |
+| `java=21` | `java -version` |
+| `msvc=17` | `vswhere -latest -property catalog_productLineVersion` |
+| `node=22`, `rust=1.92`, `swift=6.1` | `node -v`, `rustc -V`, `swift --version` |
+| `simlock=0.11.0` | `simlock --version` |
+| `android-emulator` | `emulator/emulator` in the SDK |
+
+On macOS, `java` is asked only after `/usr/libexec/java_home` answers, because `/usr/bin/java`
+offers to install a JDK in a window when there is none. A tile names what keeps a device host
+from working ("Simlock isn't installed", "Needs Xcode or the Android SDK to host devices").
+
+Detected labels and the admin's `fleet.labels` merge into one list. Matching is GitHub's
+`runs-on` rule: a job's labels must all be present; `key` matches any value; `key=value` matches
+exactly; `xcode>=16` compares versions. The commander shows each machine's labels on its tile and
+`ftll_build hosts` lists them, so an agent sees what it can ask for.
+
+Capacity is labelled the same way: `build_slots` builds at once, and for devices the host's Simlock
+capacity (`simlock config get capacity`) as reported by its daemon.
+
+## 3. Builds
+
+### 3.1 The tool
+
+One MCP tool, `ftll_build`, beside the other `ftll_*` tools. Its caller (thread, machine) comes from
+the link, never from arguments (AGENTS.md). Actions:
+
+| Action | Arguments | Answer |
+| --- | --- | --- |
+| `hosts` | | Each build host: name, labels, slots, builds running and queued, online. Empty with a sentence when there is none. |
+| `run` | `command` (a shell line, run by `sh -c` or `cmd /C`), `labels` or `host`, optional `dir` (inside the checkout), `env` (up to 32 pairs), `artifacts` (globs, up to 16), `timeout` (default 30 min, at most 4 h), `key` (an idempotency key), `wait` (seconds to block, default 0, at most 600) | The build id and its state; with `wait`, its exit code and the last 32 KB of its log if it finished. |
+| `status` | `build` | State, host, exit code, times, artifact list. |
+| `logs` | `build`, `after` (a byte offset) | Up to 32 KB from `after` and the next offset. |
+| `cancel` | `build` | The final state. |
+| `artifacts` | `build`, `into` (a folder in the caller's checkout) | The files written, with sizes. |
+| `list` | | The caller thread's builds, newest first, up to 50. |
+
+The description says what it is for in one line ("Run a command on one of the user's build hosts,
+such as a Mac with Xcode or a Linux box, with this thread's code") and tells the agent to call
+`hosts` first. When the fleet has no build host the tool is still listed (a tool list that changes
+under a running session is a cache miss in every harness) and `hosts` explains how to add one.
+
+A thread asks; the user decides. `run` executes commands on another machine, outside the thread's
+sandbox, so it follows the thread's permission mode: under `full-access` it runs, otherwise the
+first `run` on each host raises an approval in the Inbox ("Run builds on mac-studio for this
+thread?") and an approval of "always" becomes a `thread.grant` for that host.
+
+### 3.2 Workspace sync
+
+The build runs on the caller's **exact tree**: its commit plus its uncommitted changes. FTLL
+ships the least it can, the way REAPI and `nix copy` do:
+
+1. The caller's satellite reads `HEAD` and the dirty state: `git diff --binary HEAD` (staged and
+   unstaged tracked changes) and a tar of the untracked, unignored files
+   (`git ls-files --others --exclude-standard -z`), each capped at 64 MB, each a blob.
+2. The host keeps one bare mirror per project (`<data>/builds/<project>/repo.git`). The commander
+   asks the host whether it has the commit (`git cat-file -e`). If not, the caller makes a git
+   bundle of `HEAD` excluding the commits the host reports as its newest synced heads
+   (`git bundle create - HEAD --not <heads>`), which is a thin pack of only the missing objects.
+3. Bundle, diff and tar move as blobs on `ftll-link` lanes (iroh between machines; relayed by the
+   commander, as `blob.get` and `blob.put` already are). Blobs are content-addressed, so a retried
+   or repeated build sends nothing twice.
+4. The host fetches the bundle into the mirror, then prepares a slot's work tree
+   (`<data>/builds/<project>/slot-<n>`): `git checkout --force --detach <commit>`,
+   `git clean -ffd` (not `-x`, so ignored build outputs stay as the cache), `git apply --binary`
+   the diff, and unpacks the tar, every path confined to the slot after symlink resolution.
+
+A project without git is refused with an explicit error; FTLL does not rsync arbitrary folders.
+
+### 3.3 Logs, artifacts, cache
+
+- **Logs.** The host runs the command in its own process group with stdout and stderr merged,
+  appends to `<build>/log` and streams it on a `Tail` lane to the commander, which keeps the last
+  1 MB per build and serves `logs` and the app. The full log stays on the host for 7 days and is
+  fetched on demand.
+- **Artifacts.** When the command ends, the host expands the `artifacts` globs inside the slot
+  (confined, no symlinks out), hashes each file into its blob store (each at most 1 GB, 4 GB in
+  all) and records them on the build. `artifacts into` streams them to the caller's machine and
+  writes them under the folder named, confined to the caller's checkout. The app offers them for
+  download too. A `.app` bundle is tarred first.
+- **Cache.** The warm slot work tree is the cache (Buildkite, GitHub runners). The commander
+  prefers the host and slot that last built the same project, so `target/`, `DerivedData`,
+  `.gradle` and `node_modules` survive. Tool-level caches (`~/.gradle`, `~/.cargo`, sccache, ccache)
+  are the host's own and shared across projects as they would be for a person. FTLL adds no remote
+  cache service.
+
+### 3.4 Queue, cancel, failure
+
+The **commander owns the queue**, in its store (a `build` subject with its own migration list).
+A build is `queued → syncing → running → succeeded | failed | cancelled | lost`.
+
+- Placement picks, among online hosts with the `build` role whose labels match and a free slot:
+  the host that last built this project, then the fewest builds running. No free slot: the build
+  waits, first in, first out per label set. A claim is one SQLite transaction.
+- `cancel` of a queued build removes it; of a running one, sends `SIGTERM` to the process group,
+  then `SIGKILL` after 10 s (on Windows, `TerminateJobObject`).
+- A host whose link drops keeps running its builds and keeps its own record. On reconnect it
+  reports every build it holds; the commander reconciles. A host gone for longer than the build's
+  timeout marks its builds `lost`.
+- A thread that is deleted or archived cancels its queued and running builds. Each thread may have
+  4 builds queued or running at once; each fleet 64 queued.
+- `run` with the same `key` from the same thread returns the first build (idempotency); the tool
+  call's request id makes a resend safe without one.
+
+### 3.5 Windows build hosts
+
+The satellite runs as on any machine. Commands go through `cmd /C`, process groups are job
+objects, the slot lives under `%LOCALAPPDATA%\ftll\builds`, and `msvc`, `windows-sdk` labels come
+from `vswhere`. Nothing else differs.
+
+## 4. Devices through Simlock
+
+### 4.1 Decision: FTLL is the gateway
+
+Simlock can put many workers behind its own gateway. FTLL does not use it. Each device host runs
+Simlock's ordinary **single-host daemon**, listening on loopback only, and FTLL's commander routes
+leases between hosts over iroh as it routes everything else.
+
+Why:
+
+- **No extra infrastructure.** Simlock's gateway "does no TLS"; workers dial it by WebSocket at a
+  host name, behind a reverse proxy with a certificate, or in plain text on a trusted network
+  (Simlock docs, "Set up a gateway behind HTTPS"). FTLL already has an authenticated, encrypted
+  link between every pair of machines it knows.
+- **One trust system.** Only machines paired with the commander take part; Simlock's `slk_` tokens
+  never leave the host they were made on.
+- **Leases belong to threads.** FTLL needs every lease tied to a thread to release it when the
+  thread settles and to show it in the right place. Routing leases itself gives it that for free.
+- **What we give up** is Simlock's fleet-wide warm-pool routing. Placement by labels and free
+  capacity covers fleets of a handful of Macs; each host's own Simlock still queues, warms and
+  cleans its devices.
+
+### 4.2 Install and manage
+
+A device host needs Node 22.13+ and, for iOS, Xcode; for Android, the SDK with the emulator. Those
+are the user's tools, like `gh`. When an admin turns on `fleet.devices` on a machine without
+Simlock, the Machines screen and `ftll doctor` offer one fix, with a confirm:
+
+```sh
+npm install --global simlock@0.11.0
+simlock doctor --fix
+simlock config set capabilities.stream.enabled true
+simlock config set capabilities.input.enabled true
+simlock config set http.enabled true          # 127.0.0.1:4701, loopback
+simlock daemon install                        # launchd / systemd user unit
+simlock token create --role operator --label ftll
+```
+
+The token is kept in FTLL's keychain on that machine. The satellite runs `simlock doctor` with each
+`ftll doctor` and shows its findings as FTLL findings. FTLL pins a Simlock version and offers the
+update when it moves, through `simlock update`.
+
+### 4.3 Leases
+
+A new tool, `ftll_device`, mirrors Simlock's own MCP tools so agents that know Simlock know it:
+`list` (models, runtimes, physical devices, per host), `lease` (`platform`, `model` or `class`,
+`os`, optional `host` or `labels`), `status`, `release`, `run` (one `simctl`, `adb` or `devicectl`
+command with the device filled in, as Simlock's `run_on_device`), `rotate`, and `screenshot`
+(a PNG into the caller's checkout).
+
+- The commander places a lease on a device host with the platform (`ios` needs `os=macos` and
+  `xcode`), the labels asked for and free capacity, preferring the host the thread last built on
+  so a build's `.app` is already there.
+- The lease id is FTLL's: `ftll-<thread>-<n>`, passed as Simlock's `leaseId`, so creating it again
+  after a crash is idempotent (`LEASE_ID_TAKEN` means "it is ours").
+- The host satellite records the lease, renews it (Simlock's `POST /v1/leases/{id}/renew`) every
+  five minutes while its thread has a run going or someone is watching, and releases it when the
+  thread **settles**: no run for ten minutes, or the thread archived or deleted. If FTLL dies,
+  Simlock's own TTL (15 minutes) frees the device.
+- One lease per thread by default (Simlock's `lease.maxPerRequester` is 1); a swarm's agents each
+  get their own thread and so their own device.
+- On restart the host reads Simlock's `GET /v1/leases` and reconciles: a lease FTLL does not know
+  is left alone (a person's), one FTLL knows but Simlock lost is marked ended with Simlock's reason.
+
+An agent that already uses Simlock's own CLI or MCP server on a host keeps working; FTLL neither
+injects nor hides it. Agents in FTLL threads get `ftll_device` because it works from any machine.
+
+### 4.4 Physical devices
+
+Simlock enrols a phone plugged into a host (`simlock device add --platform ios <udid>`). The
+Devices view lists `simlock device attached` for each device host and offers Enrol to an admin.
+Enrolled phones are leased like simulators (`physical: true`) and stream where Simlock supports it.
+
+## 5. The device mirror
+
+### 5.1 Transport
+
+```text
+ app                         commander                 device host satellite        Simlock (loopback)
+ ─ device.watch(lease) ───▶  route ───────────────▶    GET /v1/leases/{id}/stream ─▶ capture
+ ◀── lane (Screen) ──────── relay ◀──────────────── frames (5-byte header, h264)
+ ── input on the same lane ─▶ relay ──────────────▶    WebSocket /v1/leases/{id}/input
+```
+
+- `device.watch { lease }` answers with a `LaneTicket` of a new kind, `Screen`. The lane carries
+  Simlock's frames unchanged one way (a 4-byte big-endian length, a tag byte: meta, keyframe,
+  delta, alive, ended) and input messages the other (Simlock's tag byte and JSON).
+- **Nothing is captured while nobody looks.** The host opens Simlock's stream only while at least
+  one lane is open and closes it with the last one; the app closes the lane when the view unmounts
+  or the window is hidden. Two viewers of one device share one upstream; a late joiner waits for
+  the next keyframe (Simlock sends one at least every 5 s).
+- Bounds: one frame at most 8 MB (Simlock's own limit), 4 watchers per device, and the lane's
+  credit window means a slow viewer drops to keyframes instead of buffering.
+
+### 5.2 Decode
+
+A new crate, `ftll-video`, turns frames into pictures, below `ftll-ui` and beside `ftll-client`.
+It is not machine access: it is a codec, as a font rasterizer is. Its output is Rune's own
+`rune::NativeSurface`, a latest-wins video surface that the view draws like an image.
+
+- **macOS and iOS:** VideoToolbox (`VTDecompressionSession`), in hardware, into IOSurface-backed
+  `CVPixelBuffer`s that `NativeSurface` imports without a copy (`rune-media`, `metal-backend`).
+- **Linux and Windows:** OpenH264 (Cisco, BSD-2, the decoder WebRTC stacks ship) in software, into
+  `NativeSurface`'s portable CPU frames (NV12). A phone at Simlock's default 720 px and 30 fps is a
+  few milliseconds a frame on one core. `NativeSurface` already takes D3D shared textures and Linux
+  dmabufs, so Media Foundation and VA-API can replace it later behind the same trait.
+- **MJPEG**, Simlock's fallback codec, decodes with `zune-jpeg` into BGRA CPU frames.
+
+Decoding runs on its own thread and keeps only the newest picture. The view asks for a redraw only
+when a new picture lands; an `alive` frame redraws nothing, so a still screen draws zero frames.
+
+### 5.3 Input
+
+The view maps a pointer to device pixels from the meta frame's size and the input socket's
+`{width, height, orientation}`:
+
+| Gesture | Message |
+| --- | --- |
+| Click | `touch` begin then end |
+| Drag | `touch` begin, moves at most 60 a second, end |
+| Wheel or trackpad scroll | `scroll` with `dx`, `dy` at the pointer |
+| Typing while the mirror has focus | `key` down and up with the USB HID usage |
+| Home, lock, app switcher, back, rotate | `button` and `orientation` from the toolbar |
+
+Input needs the `operate` scope; `read` devices can watch. The view shows when Simlock reports
+`inputUnavailable` or `keyboardUnavailable`.
+
+### 5.4 Where it lives
+
+1. **Thread side panel.** A thread holding a lease gets a Device tab in its side panel beside
+   Changes and Files: the mirror, its toolbar, and one line with model, OS and host. The thread
+   header shows a device chip while the lease lives.
+2. **Machines screen.** A tile shows its roles and labels, then one row per build running and per
+   device leased, with the thread that holds it.
+3. **Devices view**, a tab of the Machines screen beside Machines and Builds: a grid of every
+   leased and idle device across hosts, each a small live mirror only while it is on screen,
+   with Release and Open thread. Builds is the same for builds: queue, running, recent, logs.
+
+## 6. Security
+
+- Only paired satellites take either role; a role is off until an admin turns it on.
+- Builds run as the satellite's user in its slot folder, after the thread's approval rules
+  (section 3.1). They are as trusted as the agent's own shell on that host would be.
+- Leases are per thread and released by FTLL; another thread's agent cannot read, drive or
+  release a device it does not hold (the commander checks the caller from the link).
+- Simlock listens on loopback with an operator token kept by FTLL; no Simlock port is exposed.
+- Watching needs `read`, driving needs `operate`, enrolling phones and roles need `admin`.
+
+## 7. When there is no host
+
+- No build host: `ftll_build hosts` is empty with a sentence naming the Machines screen;
+  `run` fails with "No build host has os=macos xcode. Turn on Builds for a Mac on the Machines
+  screen." The Builds tab shows the same sentence and the machines that could be one.
+- A device host without Simlock, Xcode or the SDK: its tile names what is missing with the fix.
+- A host offline: queued builds wait, leases on it show offline, mirrors show the offline ring.
+
+## 8. Plan
+
+| PR | What | End-to-end check on this Mac |
+| --- | --- | --- |
+| 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. | A real `ftll up` reports its labels; the CLI sets a role. |
+| 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
+| 4 | Simlock install and management, `ftll_device` leases bound to threads. | A real iOS simulator lease (needs Xcode) and an Android emulator (needs the SDK). |
+| 5 | `ftll-video`, `device.watch`, the mirror view with input. | Real frames from a leased device into the view. |
+| 6 | Builds and Devices tabs, polish, PARITY and E2E-AUDIT rows. | All of the above from the app. |
+
+**This Mac today** has Command Line Tools but no Xcode and no Android SDK, so the device checks
+of PRs 4 and 5 cannot run on it until the user installs them. Those PRs test against Simlock's own
+HTTP API with a recorded stream and say so; the live runs are listed as owed in E2E-AUDIT.

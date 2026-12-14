@@ -361,6 +361,36 @@ impl State {
         }
     }
 
+    // Build hosts and device mirrors (F1)
+    /// Sets the commander setting `key` for `machine` alone, as a machine's tile does.
+    pub fn set_machine_setting(&mut self, machine: ftll_protocol::MachineId, key: &str, value: Value) {
+        let Some(def) = settings::def(key) else {
+            return;
+        };
+        if let Err(error) = def.check(&value) {
+            self.settings.error = Some(error);
+            return;
+        }
+        let level = Level::Machine { machine };
+        let command = Command::Settings(settings::Command::Set {
+            key: key.to_owned(),
+            level: level.clone(),
+            value: Some(value),
+            expect: None,
+        });
+        if let Some(id) = self.send(command) {
+            self.settings.asked.insert(
+                id,
+                Asked::Set {
+                    key: key.to_owned(),
+                    level,
+                },
+            );
+        } else {
+            self.machines.error = self.notice.take();
+        }
+    }
+
     /// Takes the value away where the screen shows it, so the next level shows through.
     pub fn reset_setting(&mut self, key: &str) {
         self.set_setting(key, None);

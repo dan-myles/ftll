@@ -101,6 +101,7 @@ pub fn fleet() -> Fleet {
                 ],
                 backend: opencode(),
                 config: Some(config("this-mac", true, 7)),
+                host: None,
             },
             FleetMachine {
                 machine: machine("studio", "linux", "x86_64", true, Some(Route::RelayedN0), 3),
@@ -109,12 +110,14 @@ pub fn fleet() -> Fleet {
                 ],
                 backend: opencode(),
                 config: Some(config("studio", true, 6)),
+                host: None,
             },
             FleetMachine {
                 machine: machine("pi", "linux", "aarch64", false, None, 0),
                 history: Vec::new(),
                 backend: None,
                 config: Some(config("pi", false, 6)),
+                host: None,
             },
         ],
         devices: vec![

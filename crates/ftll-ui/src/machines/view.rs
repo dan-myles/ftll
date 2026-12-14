@@ -56,6 +56,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
         _ => None,
     });
+    // Build hosts and device mirrors (F1): which tab shows, Machines while no machine has a role.
+    let fleet_tab = crate::fleet::view::shown_tab(s);
     let body = col()
         .key("machines-body")
         .w_full()
@@ -63,6 +65,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .gap(space::X6)
         .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
         .child(head(s, th, home.is_some()))
+        // Build hosts and device mirrors (F1): Machines, Builds, Devices.
+        .children(crate::fleet::view::switch(s, th))
         .children(s.machines.error.as_ref().map(|error| {
             row()
                 .key("machines-error")
@@ -78,30 +82,40 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 )
         }))
         .children(
-            [
-                waiting(s, th).map(|body| ("machines-waiting", th.tr("Waiting for you"), body)),
-                home.is_none()
-                    .then(|| machines(s, th, width))
-                    .flatten()
-                    .map(|body| ("machines-list", th.tr("Machines"), body)),
-                apps(s, th).map(|body| ("machines-apps", th.tr("Apps"), body)),
-            ]
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(i, (key, name, body))| {
-                col()
-                    .key(key)
-                    .w_full()
-                    .child(theme::instrument::heading(
-                        th,
-                        i + 1,
-                        name,
-                        key == "machines-waiting",
-                    ))
-                    .child(body)
-            }),
+            (fleet_tab == crate::fleet::Tab::Machines)
+                .then_some(())
+                .into_iter()
+                .flat_map(|()| {
+                    [
+                        waiting(s, th).map(|body| ("machines-waiting", th.tr("Waiting for you"), body)),
+                        home.is_none()
+                            .then(|| machines(s, th, width))
+                            .flatten()
+                            .map(|body| ("machines-list", th.tr("Machines"), body)),
+                        apps(s, th).map(|body| ("machines-apps", th.tr("Apps"), body)),
+                    ]
+                })
+                .flatten()
+                .enumerate()
+                .map(|(i, (key, name, body))| {
+                    col()
+                        .key(key)
+                        .w_full()
+                        .child(theme::instrument::heading(
+                            th,
+                            i + 1,
+                            name,
+                            key == "machines-waiting",
+                        ))
+                        .child(body)
+                }),
         );
+    // Build hosts and device mirrors (F1): the Builds and Devices tabs take the place of the list.
+    let body = match fleet_tab {
+        crate::fleet::Tab::Builds => body.child(crate::fleet::view::builds(s, th)),
+        crate::fleet::Tab::Devices => body.child(crate::fleet::view::devices(s, th, width)),
+        crate::fleet::Tab::Machines => body,
+    };
     col()
         .key("machines")
         .role("main")
@@ -215,6 +229,8 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         .center_y()
         .flex_wrap();
     let title = text::display(th, fact).key("machines-fact").color(th.ink);
+    // Build hosts and device mirrors (F1): Builds and Devices say how busy they are instead.
+    let line = crate::fleet::view::tab_line(s, th).unwrap_or(line);
     let detail = (!line.is_empty()).then(|| text::para(th, line, text::READ).color(th.ink2));
     if empty || home_only {
         return col()
@@ -569,6 +585,10 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             th.tr("Its history went backwards").to_owned(),
             th.ink,
         ));
+    }
+    // Build hosts and device mirrors (F1): what it offers the fleet.
+    if online && let Some(roles) = crate::fleet::view::roles(th, m, fleet(s).is_some_and(|f| f.admin)) {
+        facts = facts.child(roles);
     }
     // Revoking is for paired machines: the commander's own satellite has no device to revoke.
     let device = fleet(s).and_then(|f| {

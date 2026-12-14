@@ -219,6 +219,10 @@ pub struct Registration {
     /// Its agent backend as it stands when the link comes up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BackendHealth>,
+    // Build hosts and device mirrors (F1)
+    /// What it found it has: OS, arch, toolchains (`xcode=16.4`, `android-sdk=35`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<crate::fleet::Label>,
 }
 
 /// A request a satellite sends its commander, as the payload of a link request.
@@ -286,6 +290,10 @@ pub enum UplinkNotice {
     /// The agent backend's version and health, with each heartbeat.
     #[serde(rename = "machine.backend")]
     Backend(BackendHealth),
+    // Build hosts and device mirrors (F1)
+    /// The labels it detects changed (a toolchain installed or removed).
+    #[serde(rename = "machine.labels")]
+    Labels { labels: Vec<crate::fleet::Label> },
 }
 
 /// Machine commands a client sends its commander.
@@ -865,6 +873,10 @@ pub struct FleetMachine {
     /// Its loadout: the revision it runs against the one it should.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<crate::config::MachineState>,
+    // Build hosts and device mirrors (F1)
+    /// What it offers the fleet: roles, labels, how full it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<crate::fleet::Host>,
 }
 
 /// Everything the Machines screen shows, as [`crate::StreamItem::Fleet`]. Small (a fleet is a
@@ -925,6 +937,7 @@ mod tests {
             software: "ftll 0.1.0".into(),
             load: Load { running_runs: 2 },
             backend: None,
+            labels: Vec::new(),
         });
         let json = serde_json::to_string(&register).unwrap();
         assert_eq!(

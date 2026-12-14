@@ -117,6 +117,8 @@ pub fn body(s: &State, th: &Theme) -> El {
         Tab::Pr => super::actions_view::tab(s, th),
         // Thread extras (U4)
         Tab::Details => crate::details::body(s, th),
+        // Build hosts and device mirrors (F1)
+        Tab::Device => crate::fleet::mirror::tab(s, th, s.panel_wanted()),
     }
 }
 
@@ -129,6 +131,10 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     // Git actions: once the thread has a pull request, or its machine can open one.
     if s.thread_pr().is_some() || s.thread_forge().ready() {
         tabs.push(Tab::Pr);
+    }
+    // Build hosts and device mirrors (F1): while the thread holds a device.
+    if s.thread_lease().is_some() {
+        tabs.push(Tab::Device);
     }
     // Thread extras (U4)
     tabs.push(Tab::Details);

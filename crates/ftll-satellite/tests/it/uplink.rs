@@ -97,7 +97,11 @@ impl FakeCommander {
             let notice: UplinkNotice = payload.decode().unwrap();
             // Fleet UI: the backend's health rides each heartbeat beside the load.
             assert!(
-                matches!(notice, UplinkNotice::Load(_) | UplinkNotice::Backend(_)),
+                // Build hosts and device mirrors (F1): and labels once detected.
+                matches!(
+                    notice,
+                    UplinkNotice::Load(_) | UplinkNotice::Backend(_) | UplinkNotice::Labels { .. }
+                ),
                 "{notice:?}"
             );
         }

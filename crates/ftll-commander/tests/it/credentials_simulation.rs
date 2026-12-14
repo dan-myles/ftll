@@ -274,6 +274,7 @@ fn registration(index: usize) -> Registration {
         software: "ftll sim".into(),
         load: Load::default(),
         backend: None,
+        labels: Vec::new(),
     }
 }
 

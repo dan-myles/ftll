@@ -48,6 +48,8 @@ pub struct State {
     pub approvals: crate::approvals::Ui,
     // Fleet UI
     pub machines: crate::machines::Machines,
+    // Build hosts and device mirrors (F1)
+    pub fleet: crate::fleet::Fleet,
     // Self-update (U6)
     /// The app taking its commander's build.
     pub app_update: crate::app_update::AppUpdate,

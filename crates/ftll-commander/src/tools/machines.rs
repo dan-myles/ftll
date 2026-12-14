@@ -46,7 +46,12 @@ impl AgentTool for MachinesTool {
 }
 
 async fn list(act: &Act) -> Done {
-    let mut machines = act.commander.read(|core| core.machines()).await;
+    let (mut machines, values) = act
+        .commander
+        .read(|core| (core.machines(), crate::settings::store::load(core.conn())))
+        .await;
+    // Build hosts and device mirrors (F1): roles and labels beside each machine.
+    let values = values.unwrap_or_default();
     machines.sort_by(|a, b| a.id.cmp(&b.id));
     let mine = match &act.agent {
         Agent::Thread(caller) => Some(caller.machine.clone()),
@@ -54,13 +59,19 @@ async fn list(act: &Act) -> Done {
     };
     let listed: Vec<Listed> = machines
         .into_iter()
-        .map(|machine| Listed {
-            yours: Some(&machine.id) == mine.as_ref(),
-            online: machine.status == MachineStatus::Online,
-            running_runs: machine.load.map(|load| load.running_runs).unwrap_or_default(),
-            id: machine.id.0,
-            name: machine.name,
-            os: machine.os,
+        .map(|machine| {
+            let host = act.commander.fleet().host(&machine.id, &values);
+            Listed {
+                build_host: host.roles.build,
+                device_host: host.roles.devices,
+                labels: host.labels.iter().map(ToString::to_string).collect(),
+                yours: Some(&machine.id) == mine.as_ref(),
+                online: machine.status == MachineStatus::Online,
+                running_runs: machine.load.map(|load| load.running_runs).unwrap_or_default(),
+                id: machine.id.0,
+                name: machine.name,
+                os: machine.os,
+            }
         })
         .collect();
     ToolResult::json(&json!({ "machines": listed })).into()

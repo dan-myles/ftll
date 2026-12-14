@@ -40,6 +40,9 @@ struct Seen {
     /// `(step, most runs)`, oldest first, at most [`HISTORY_LEN`] steps.
     history: VecDeque<(u64, u32)>,
     backend: Option<BackendHealth>,
+    // Build hosts and device mirrors (F1)
+    /// What it last said it found it has.
+    labels: Vec<ftll_protocol::fleet::Label>,
 }
 
 fn step_of(now: Millis) -> u64 {
@@ -92,6 +95,63 @@ impl Live {
         }
     }
 
+    // Build hosts and device mirrors (F1)
+    /// `machine` detected `labels`, at registration or since.
+    pub fn labels(&self, machine: &MachineId, mut labels: Vec<ftll_protocol::fleet::Label>) {
+        labels.truncate(ftll_protocol::fleet::MAX_LABELS);
+        for label in &mut labels {
+            label.detected = true;
+        }
+        let changed = {
+            let mut seen = self.lock();
+            let slot = &mut seen.entry(machine.clone()).or_default().labels;
+            let changed = *slot != labels;
+            *slot = labels;
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// What `machine` offers by `values` (its roles and typed labels) beside what it detected.
+    pub fn host(
+        &self,
+        machine: &MachineId,
+        values: &ftll_protocol::settings::Values,
+    ) -> ftll_protocol::fleet::Host {
+        use ftll_protocol::fleet;
+        let detected = self
+            .lock()
+            .get(machine)
+            .map(|seen| seen.labels.clone())
+            .unwrap_or_default();
+        let typed = values
+            .resolve(fleet::LABELS, Some(machine), None)
+            .value
+            .as_str()
+            .and_then(|text| fleet::parse_labels(text).ok())
+            .unwrap_or_default();
+        let roles = fleet::roles(values, machine);
+        let has = |key: &str| detected.iter().any(|l| l.key == key);
+        let mut problems = Vec::new();
+        // Only once the machine has said what it has: an empty list is "not heard yet".
+        if roles.devices && !detected.is_empty() {
+            if !has("xcode") && !has("android-sdk") {
+                problems.push("Needs Xcode or the Android SDK to host devices".to_owned());
+            }
+            if !has("simlock") {
+                problems.push("Simlock isn't installed".to_owned());
+            }
+        }
+        fleet::Host {
+            roles,
+            labels: fleet::merge(&detected, &typed),
+            problems,
+            ..fleet::Host::default()
+        }
+    }
+
     /// The last hour of `machine`'s load at `now`, one figure per step, oldest first: steps it
     /// sent nothing in read 0, and steps before it was first heard of are left out.
     pub fn history(&self, machine: &MachineId, now: Millis) -> Vec<u32> {
@@ -130,6 +190,8 @@ impl Live {
         devices: Vec<ftll_protocol::machine::Device>,
         admin: bool,
         now: Millis,
+        // Build hosts and device mirrors (F1)
+        values: &ftll_protocol::settings::Values,
     ) -> Fleet {
         let machines = machines
             .into_iter()
@@ -144,6 +206,8 @@ impl Live {
                     // A backend's health is only as good as the machine's last word: none offline.
                     backend: online.then(|| self.health(&machine.id)).flatten(),
                     config,
+                    // Build hosts and device mirrors (F1)
+                    host: Some(self.host(&machine.id, values)),
                     machine,
                 }
             })

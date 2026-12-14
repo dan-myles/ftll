@@ -180,6 +180,7 @@ impl World {
             software: "ftll sim".into(),
             load: Load::default(),
             backend: None,
+            labels: Vec::new(),
         };
         let now = self.now;
         let registered = self.core().register(registration, "sat-1".into(), now).unwrap();

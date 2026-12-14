@@ -16,6 +16,7 @@ fn registration(log: &LogId) -> Registration {
         software: "ftll test".into(),
         load: Load::default(),
         backend: None,
+        labels: Vec::new(),
     }
 }
 

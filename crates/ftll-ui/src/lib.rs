@@ -50,6 +50,8 @@ pub mod copy;
 pub mod create;
 // Files panel
 pub mod files;
+// Build hosts and device mirrors (F1)
+pub mod fleet;
 // Thread extras (U4)
 pub mod details;
 pub mod git;

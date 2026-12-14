@@ -49,6 +49,8 @@ pub mod executor;
 pub mod trace;
 // Composer and Files panel: the one workspace file index, the tree, reads and search.
 pub mod files;
+// Build hosts and device mirrors (F1)
+pub mod fleet;
 pub mod git;
 pub mod hub;
 pub mod layout;

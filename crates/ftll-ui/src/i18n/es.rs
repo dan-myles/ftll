@@ -2,6 +2,55 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        // Build hosts and device mirrors (F1)
+        "Agents can lease iOS simulators and Android emulators here through Simlock." => {
+            "Los agentes pueden usar aquí simuladores de iOS y emuladores de Android mediante Simlock."
+        }
+        "Agents on any machine can run builds here with ftll_build." => {
+            "Los agentes de cualquier equipo pueden compilar aquí con ftll_build."
+        }
+        "Build host" => "Equipo de compilación",
+        "Builds at once" => "Compilaciones a la vez",
+        "Device host" => "Equipo de dispositivos",
+        "Extra labels builds and leases can ask for, such as gpu or fast, separated by spaces." => {
+            "Etiquetas adicionales que pueden pedir las compilaciones y los dispositivos, como gpu o fast, separadas por espacios."
+        }
+        "Fleet roles" => "Funciones en la flota",
+        "How many builds this machine runs at the same time." => {
+            "Cuántas compilaciones ejecuta este equipo a la vez."
+        }
+        "builds" => "compilaciones",
+        "Builds" => "Compilaciones",
+        "Devices" => "Dispositivos",
+        "Not a build host" => "No compila para otros",
+        "Not a device host" => "No aloja dispositivos",
+        "No builds yet" => "Aún no hay compilaciones",
+        "No device hosts" => "No hay equipos de dispositivos",
+        "Leased" => "Asignados",
+        "Hosts" => "Equipos",
+        "Release" => "Liberar",
+        "All devices" => "Todos los dispositivos",
+        "1 artifact" => "1 artefacto",
+        "Rotate" => "Girar",
+        "Lock" => "Bloquear",
+        "Home" => "Inicio",
+        "No device" => "Sin dispositivo",
+        "Opening the screen…" => "Abriendo la pantalla…",
+        "Sending the code" => "Enviando el código",
+        "Succeeded" => "Correcta",
+        "Lost with its host" => "Perdida con su equipo",
+        "No devices leased. Agents lease one with ftll_device." => {
+            "No hay dispositivos asignados. Los agentes piden uno con ftll_device."
+        }
+        "Agents run builds on build hosts with ftll_build. Turn on Builds for a machine on its tile." => {
+            "Los agentes compilan en equipos de compilación con ftll_build. Activa Compilaciones en la tarjeta de un equipo."
+        }
+        "A Mac with Xcode or a machine with the Android SDK can host simulators through Simlock. Turn on Devices on its tile." => {
+            "Un Mac con Xcode o un equipo con el SDK de Android puede alojar simuladores mediante Simlock. Activa Dispositivos en su tarjeta."
+        }
+        "The agent leases a simulator or emulator with ftll_device when it needs one." => {
+            "El agente pide un simulador o emulador con ftll_device cuando lo necesita."
+        }
         "Queue message" => "Poner mensaje en cola",
         "This folder is no longer available." => "Esta carpeta ya no está disponible.",
         "Move this thread to a project with a working checkout." => {

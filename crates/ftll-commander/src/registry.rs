@@ -57,6 +57,8 @@ impl Registry {
             load,
             // Fleet UI: health is the fleet's to keep, never the log's.
             backend: _,
+            // Build hosts and device mirrors (F1): so are labels.
+            labels: _,
         } = registration;
         let same = self.machines.get(&machine).is_some_and(|known| {
             known.name == name
@@ -170,6 +172,7 @@ mod tests {
             software: "ftll 0.1.0".into(),
             load: Load { running_runs: 1 },
             backend: None,
+            labels: Vec::new(),
         }
     }
 

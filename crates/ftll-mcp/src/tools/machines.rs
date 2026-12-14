@@ -16,7 +16,8 @@ pub const TYPED: &[&str] = &["list", "status"];
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "The user's machines that run FTLL threads. `list` (the default) gives each one's id, \
-name, whether it is online, and how many runs it has going; pass an id to the thread tool's `launch` to run \
+name, whether it is online, how many runs it has going, whether it is a build or device host, and its labels \
+(os, arch, toolchains such as xcode=16.4 or android-sdk=35); pass an id to the thread tool's `launch` to run \
 there. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
 the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. \
 `diagnose` runs `ftll doctor` on a machine and gives every finding. `diagnose`, `rename` and `remirror` need \
@@ -62,6 +63,16 @@ pub struct Listed {
     /// The machine the asking thread runs on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub yours: bool,
+    // Build hosts and device mirrors (F1)
+    /// It runs builds for agents on any machine (`ftll_build`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub build_host: bool,
+    /// It hosts simulators and emulators (`ftll_device`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_host: bool,
+    /// What it has and offers: `os=macos`, `xcode=16.4`, `gpu`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 #[cfg(test)]

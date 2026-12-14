@@ -1,0 +1,279 @@
+//! Build hosts, device hosts, builds and device leases (unit F1, [docs/FLEET.md]).
+//!
+//! A machine offers **builds**, **devices**, both or neither. It advertises what it can do as
+//! labels (`os=macos`, `xcode=16.4`, `android-sdk=35`), some detected and some set by an admin; a
+//! build or a lease names the labels it needs and goes to a host that has them all, the rule
+//! GitHub's `runs-on` and Buildkite's agent tags use.
+//!
+//! [docs/FLEET.md]: https://github.com/dan-myles/ftll/blob/main/docs/FLEET.md
+
+use serde::{Deserialize, Serialize};
+
+use crate::Millis;
+use crate::ids::{MachineId, ThreadId};
+
+/// The most labels one machine carries.
+pub const MAX_LABELS: usize = 32;
+/// The longest label, key and value together.
+pub const MAX_LABEL_LEN: usize = 64;
+/// The most builds one host runs at once.
+pub const MAX_BUILD_SLOTS: u32 = 16;
+
+/// The settings that make a machine a build or device host, set per machine.
+pub const BUILD: &str = "fleet.build";
+pub const BUILD_SLOTS: &str = "fleet.build_slots";
+pub const DEVICES: &str = "fleet.devices";
+pub const LABELS: &str = "fleet.labels";
+
+/// The labels a person typed, separated by spaces or commas.
+pub fn parse_labels(text: &str) -> Result<Vec<Label>, String> {
+    let mut labels: Vec<Label> = Vec::new();
+    for word in text.split([' ', ',']).filter(|w| !w.is_empty()) {
+        let label = Label::parse(word)
+            .ok_or_else(|| format!("{word} isn't a label: use key or key=value, lowercase"))?;
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    if labels.len() > MAX_LABELS {
+        return Err(format!("A machine takes at most {MAX_LABELS} labels"));
+    }
+    Ok(labels)
+}
+
+/// What `machine` offers, from the settings it runs with.
+pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
+    let get = |key| values.resolve(key, Some(machine), None).value;
+    Roles {
+        build: get(BUILD).as_bool().unwrap_or(false),
+        build_slots: get(BUILD_SLOTS)
+            .as_u64()
+            .map_or(1, |n| n.clamp(1, u64::from(MAX_BUILD_SLOTS)) as u32),
+        devices: get(DEVICES).as_bool().unwrap_or(false),
+    }
+}
+
+/// Detected labels and a person's together, sorted, a person's winning a key both have.
+pub fn merge(detected: &[Label], typed: &[Label]) -> Vec<Label> {
+    let mut all: Vec<Label> = typed.to_vec();
+    for label in detected {
+        if !all.iter().any(|l| l.key == label.key) {
+            all.push(label.clone());
+        }
+    }
+    all.sort_by(|a, b| a.key.cmp(&b.key).then(a.value.cmp(&b.value)));
+    all.truncate(MAX_LABELS);
+    all
+}
+
+/// One label: `key`, or `key=value`. Keys are lowercase ASCII letters, digits and `-`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Label {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Found on the machine rather than set by a person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detected: bool,
+}
+
+impl Label {
+    pub fn new(key: &str, value: Option<&str>) -> Self {
+        Self {
+            key: key.to_owned(),
+            value: value.map(str::to_owned),
+            detected: false,
+        }
+    }
+
+    pub fn detected(key: &str, value: Option<&str>) -> Self {
+        Self {
+            detected: true,
+            ..Self::new(key, value)
+        }
+    }
+
+    /// `key` or `key=value`, as a person types it.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (key, value) = match text.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (text, None),
+        };
+        let key_ok = !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        let value_ok = value.is_none_or(|v| {
+            !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic() && b != b'=' && b != b',')
+        });
+        (key_ok && value_ok && text.len() <= MAX_LABEL_LEN).then(|| Self::new(key, value))
+    }
+}
+
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.value {
+            Some(value) => write!(f, "{}={value}", self.key),
+            None => f.write_str(&self.key),
+        }
+    }
+}
+
+/// What a machine offers the fleet, as an admin set it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Roles {
+    /// Runs builds for agents on any machine.
+    pub build: bool,
+    /// How many builds at once, 1 to [`MAX_BUILD_SLOTS`].
+    pub build_slots: u32,
+    /// Hosts simulators, emulators and enrolled phones through Simlock.
+    pub devices: bool,
+}
+
+/// What a host has and offers: its roles, labels, and how full it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Host {
+    pub roles: Roles,
+    /// Detected and set labels together, sorted.
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    /// Builds running now.
+    #[serde(default)]
+    pub builds_running: u32,
+    /// Devices leased now, and how many the host's Simlock can hold.
+    #[serde(default)]
+    pub devices_leased: u32,
+    #[serde(default)]
+    pub device_capacity: u32,
+    /// What keeps a role from working, in words: "Xcode isn't installed", "Simlock isn't answering".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+}
+
+/// Where a build is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildState {
+    Queued,
+    /// The host is receiving the caller's tree.
+    Syncing,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    /// Its host went away for longer than the build's timeout.
+    Lost,
+}
+
+impl BuildState {
+    pub fn is_done(self) -> bool {
+        matches!(
+            self,
+            BuildState::Succeeded | BuildState::Failed | BuildState::Cancelled | BuildState::Lost
+        )
+    }
+}
+
+/// A file a build left behind, kept on its host by content hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artifact {
+    /// Relative to the build's work tree.
+    pub path: String,
+    pub size: u64,
+    pub blob: crate::lane::BlobId,
+}
+
+/// One build, as the commander keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Build {
+    pub id: String,
+    pub thread: ThreadId,
+    /// The host it runs on, once placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<MachineId>,
+    pub command: String,
+    /// The labels it asked for.
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    /// The commit it builds, and whether uncommitted changes rode along.
+    pub commit: String,
+    #[serde(default)]
+    pub dirty: bool,
+    pub state: BuildState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub queued_at: Millis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Millis>,
+    #[serde(default)]
+    pub artifacts: Vec<Artifact>,
+    /// The log's length so far.
+    #[serde(default)]
+    pub log_len: u64,
+}
+
+/// A device platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    Ios,
+    Android,
+}
+
+/// One device leased to a thread through its host's Simlock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    /// FTLL's id, also Simlock's `leaseId`: `ftll-<thread>-<n>`.
+    pub id: String,
+    pub thread: ThreadId,
+    pub host: MachineId,
+    pub platform: Platform,
+    /// "iPhone 16 Pro", "Pixel 9".
+    pub model: String,
+    /// "18.4", "35".
+    pub os: String,
+    #[serde(default)]
+    pub physical: bool,
+    pub since: Millis,
+    /// When Simlock frees it unless renewed.
+    pub expires: Millis,
+}
+
+/// Leases and builds across the fleet, for the Builds and Devices tabs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Activity {
+    pub builds: Vec<Build>,
+    pub leases: Vec<Lease>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Label, merge, parse_labels};
+
+    #[test]
+    fn typed_labels_win_over_detected_ones_and_bad_ones_are_refused() {
+        let typed = parse_labels("gpu, xcode=15.4 gpu").unwrap();
+        assert_eq!(typed.len(), 2, "duplicates fold");
+        let detected = [
+            Label::detected("xcode", Some("16.4")),
+            Label::detected("os", Some("macos")),
+        ];
+        let all: Vec<String> = merge(&detected, &typed).iter().map(Label::to_string).collect();
+        assert_eq!(all, ["gpu", "os=macos", "xcode=15.4"]);
+        assert!(parse_labels("GPU").is_err());
+    }
+
+    #[test]
+    fn labels_parse_as_people_type_them() {
+        assert_eq!(Label::parse("gpu"), Some(Label::new("gpu", None)));
+        assert_eq!(
+            Label::parse("xcode=16.4").map(|l| l.to_string()),
+            Some("xcode=16.4".to_owned())
+        );
+        for bad in ["", "GPU", "a=", "=b", "a=b=c", "a b", "a=b,c"] {
+            assert_eq!(Label::parse(bad), None, "{bad}");
+        }
+    }
+}

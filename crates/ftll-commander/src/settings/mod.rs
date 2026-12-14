@@ -134,6 +134,8 @@ async fn set(
         commander.loadouts().changed();
         // Outbox and the decision queue: the attention policy may have changed.
         commander.queue_signal().bump();
+        // Build hosts and device mirrors (F1): a machine's roles show on the Machines screen.
+        commander.fleet().touch();
     }
     Ok(wrap(Reply::Values { values }))
 }

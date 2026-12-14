@@ -1,0 +1,141 @@
+//! `ftll machines role`: what a machine offers the fleet (docs/FLEET.md §2), set from a shell.
+//!
+//! ```text
+//! ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--labels "gpu fast"]
+//! ```
+//!
+//! Each flag is one machine-level setting on the commander (`fleet.build`, `fleet.build_slots`,
+//! `fleet.devices`, `fleet.labels`); with no flag it shows what the machine has now.
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use ftll_protocol::fleet;
+use ftll_protocol::settings::{self, Level, Values};
+use ftll_protocol::{Command, MachineId, Reply};
+use serde_json::Value;
+
+use crate::loadout::{Args, Failure, connect, print_json, run_async};
+
+pub const USAGE: &str = "\
+ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--labels \"gpu fast\"]
+(takes --port N, --data-dir D and --json)";
+
+const QUICK: Duration = Duration::from_secs(60);
+
+pub fn run(args: Vec<String>) -> ExitCode {
+    match command(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => failure.exit(USAGE),
+    }
+}
+
+fn on_off(flag: &str, text: &str) -> Result<Value, Failure> {
+    match text {
+        "on" | "true" | "yes" => Ok(Value::Bool(true)),
+        "off" | "false" | "no" => Ok(Value::Bool(false)),
+        _ => Err(Failure::Usage(format!("{flag} takes on or off"))),
+    }
+}
+
+/// The settings the flags ask for, checked before anything is sent.
+fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
+    let mut changes = Vec::new();
+    if let Some(text) = args.flag("--build") {
+        changes.push((fleet::BUILD, on_off("--build", text)?));
+    }
+    if let Some(text) = args.flag("--build-slots") {
+        let n: u32 = text
+            .parse()
+            .map_err(|_| Failure::Usage("--build-slots takes a whole number".into()))?;
+        changes.push((fleet::BUILD_SLOTS, Value::from(n)));
+    }
+    if let Some(text) = args.flag("--devices") {
+        changes.push((fleet::DEVICES, on_off("--devices", text)?));
+    }
+    if let Some(text) = args.flag("--labels") {
+        changes.push((fleet::LABELS, Value::from(text)));
+    }
+    for (key, value) in &changes {
+        if let Some(def) = settings::def(key) {
+            def.check(value).map_err(Failure::Usage)?;
+        }
+    }
+    Ok(changes)
+}
+
+fn command(args: Vec<String>) -> Result<(), Failure> {
+    let args = Args::parse(args)?;
+    args.only(&["--build", "--build-slots", "--devices", "--labels"])?;
+    let [role, machine] = args.words.as_slice() else {
+        return Err(Failure::Usage("name one machine".into()));
+    };
+    if role != "role" {
+        return Err(Failure::Usage(format!("unknown machines command {role}")));
+    }
+    let machine = MachineId(machine.clone());
+    let changes = changes(&args)?;
+    let values = run_async(async {
+        let link = args.target.link("ftll machines role").await?;
+        let mut last = None;
+        let commands: Vec<settings::Command> = if changes.is_empty() {
+            vec![settings::Command::Get]
+        } else {
+            changes
+                .into_iter()
+                .map(|(key, value)| settings::Command::Set {
+                    key: key.to_owned(),
+                    level: Level::Machine {
+                        machine: machine.clone(),
+                    },
+                    value: Some(value),
+                    expect: None,
+                })
+                .collect()
+        };
+        for command in commands {
+            match connect::command(&link, Command::Settings(command), QUICK).await {
+                Ok(Reply::Settings(settings::Reply::Values { values })) => last = Some(values),
+                Ok(other) => {
+                    link.close("done");
+                    return Err(Failure::failed(format!("the commander answered {other:?}")));
+                }
+                Err(failure) => {
+                    link.close("done");
+                    return Err(failure);
+                }
+            }
+        }
+        link.close("done");
+        last.ok_or_else(|| Failure::failed("the commander answered nothing"))
+    })?;
+    show(&args, &machine, &values)
+}
+
+fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure> {
+    let roles = fleet::roles(values, machine);
+    let labels = values
+        .resolve(fleet::LABELS, Some(machine), None)
+        .value
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    if args.json {
+        return print_json(&serde_json::json!({
+            "machine": machine,
+            "build": roles.build,
+            "build_slots": roles.build_slots,
+            "devices": roles.devices,
+            "labels": labels,
+        }));
+    }
+    let word = |on: bool| if on { "on" } else { "off" };
+    println!("{machine}");
+    println!("  builds   {} ({} at once)", word(roles.build), roles.build_slots);
+    println!("  devices  {}", word(roles.devices));
+    if !labels.is_empty() {
+        println!("  labels   {labels}");
+    }
+    println!("Detected labels show on the Machines screen and in `ftll_machine list`.");
+    Ok(())
+}

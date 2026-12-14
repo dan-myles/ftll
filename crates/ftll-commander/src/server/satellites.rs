@@ -177,6 +177,8 @@ async fn register(
     if let Some(health) = registration.backend.clone() {
         commander.fleet().backend(&machine, health);
     }
+    // Build hosts and device mirrors (F1)
+    commander.fleet().labels(&machine, registration.labels.clone());
     commander.fleet().load(&machine, runs, ftll_store::now());
     let (linking, link) = (commander.clone(), link.clone());
     commander
@@ -350,6 +352,8 @@ impl Feeding<'_> {
         match payload.decode::<UplinkNotice>() {
             Ok(UplinkNotice::Load(reported)) => *self.load = Some(reported),
             Ok(UplinkNotice::Backend(health)) => self.commander.fleet().backend(self.machine, health),
+            // Build hosts and device mirrors (F1)
+            Ok(UplinkNotice::Labels { labels }) => self.commander.fleet().labels(self.machine, labels),
             // A bundle that waited for OpenCode to go idle has now been taken.
             Ok(UplinkNotice::ConfigApplied { rev, hash, took }) => {
                 let (commander, machine) = (self.commander.clone(), self.machine.clone());

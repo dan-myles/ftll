@@ -494,6 +494,65 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Agent,
         words: "add model catalog",
     },
+    // Build hosts and device mirrors (F1): what a machine offers the fleet (docs/FLEET.md).
+    Def {
+        key: crate::fleet::BUILD,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Build host",
+        about: "Agents on any machine can run builds here with ftll_build.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "build machine runner xcode gradle ci",
+    },
+    Def {
+        key: crate::fleet::BUILD_SLOTS,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Builds at once",
+        about: "How many builds this machine runs at the same time.",
+        control: Control::Number {
+            min: 1,
+            max: crate::fleet::MAX_BUILD_SLOTS as i64,
+            unit: "builds",
+        },
+        default: Default::Int(1),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "build slots concurrency parallel",
+    },
+    Def {
+        key: crate::fleet::DEVICES,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Device host",
+        about: "Agents can lease iOS simulators and Android emulators here through Simlock.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "simulator emulator simlock ios android phone mirror",
+    },
+    Def {
+        key: crate::fleet::LABELS,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Labels",
+        about: "Extra labels builds and leases can ask for, such as gpu or fast, separated by spaces.",
+        control: Control::Text {
+            placeholder: "gpu fast",
+        },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "label tag runs-on",
+    },
     Def {
         key: "opencode.server",
         page: Page::Providers,
@@ -1128,6 +1187,8 @@ impl Def {
             return Err(format!("{} is one line of at most {MAX_TEXT} bytes", self.title));
         }
         match self.key {
+            // Build hosts and device mirrors (F1)
+            crate::fleet::LABELS => crate::fleet::parse_labels(text).map(|_| ()),
             "slack.user" | "slack.channel" | "slack.team" | "slack.project" => {
                 let valid = match self.key {
                     "slack.project" => text

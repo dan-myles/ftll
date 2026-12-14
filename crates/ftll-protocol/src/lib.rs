@@ -51,6 +51,8 @@ pub mod event;
 pub mod executor;
 // Files panel
 pub mod files;
+// Build hosts and device mirrors (F1)
+pub mod fleet;
 pub mod git;
 pub mod hub;
 pub mod ids;
@@ -247,7 +249,9 @@ use serde::{Deserialize, Serialize};
 /// 90: the device settings catalogue defaults to a solid sidebar and names the instrument fonts.
 /// 91: T1, no Tailscale: `Reach` is this machine or the LAN (`tailnet` reads as `lan`),
 /// `Device::approved_by` and `machines.tailscale_approve` are gone.
-pub const PROTOCOL_VERSION: u32 = 91;
+/// 92: F1, build and device hosts: `fleet.*` machine settings, detected labels in a registration
+/// and `machine.labels`, and each fleet machine's `host`.
+pub const PROTOCOL_VERSION: u32 = 92;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

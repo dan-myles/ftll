@@ -663,3 +663,62 @@ async fn a_satellite_restored_from_an_old_backup_is_flagged_then_re_mirrored_on_
         items[0]
     );
 }
+
+// Build hosts and device mirrors (F1)
+/// A satellite's detected labels reach the fleet after it registers, and a role an admin sets
+/// for that machine alone shows on it and on no other machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_shows_the_labels_it_finds_and_the_roles_it_is_given() {
+    use ftll_protocol::fleet;
+    use ftll_protocol::settings::{self, Level};
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander")).await;
+    let mut one = Daemon::start(&prepared(root.path(), "one")).await;
+    let mut two = Daemon::start(&prepared(root.path(), "two")).await;
+    one.dial_commander("sat-1", local(&commander, addr), HEARTBEAT);
+    two.dial_commander("sat-2", local(&commander, addr), HEARTBEAT);
+    wait_machine(&commander, "sat-1", |m| m.status == MachineStatus::Online).await;
+    wait_machine(&commander, "sat-2", |m| m.status == MachineStatus::Online).await;
+
+    let mut app = linked(&commander, addr).await;
+    let set = app
+        .request(Request::Command(Command::Settings(settings::Command::Set {
+            key: fleet::BUILD.into(),
+            level: Level::Machine {
+                machine: "sat-1".into(),
+            },
+            value: Some(serde_json::Value::Bool(true)),
+            expect: None,
+        })))
+        .await;
+    assert!(set.is_ok(), "{set:?}");
+    let refused = app
+        .request(Request::Command(Command::Settings(settings::Command::Set {
+            key: fleet::LABELS.into(),
+            level: Level::Machine {
+                machine: "sat-1".into(),
+            },
+            value: Some(serde_json::Value::from("GPU!")),
+            expect: None,
+        })))
+        .await;
+    assert!(refused.is_err(), "a label must be lowercase: {refused:?}");
+
+    let fleet_id = app.id();
+    assert_eq!(
+        app.request_as(fleet_id.clone(), Request::SubscribeFleet).await,
+        Ok(Reply::Subscribed)
+    );
+    let mut seen = Vec::new();
+    read_until(&mut app, &fleet_id, &mut seen, |item| {
+        let StreamItem::Fleet(f) = item else { return false };
+        let host = |id: &str| f.machine(&id.into()).and_then(|m| m.host.clone());
+        host("sat-1").is_some_and(|h| {
+            h.roles.build
+                && h.labels.iter().any(|l| l.key == "os" && l.detected)
+                && h.labels.iter().any(|l| l.key == "arch")
+        }) && host("sat-2").is_some_and(|h| !h.roles.build && !h.roles.devices)
+    })
+    .await;
+}

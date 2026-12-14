@@ -31,6 +31,9 @@ struct Commander<B> {
     heartbeat: Duration,
     /// Over iroh: where to dial, refreshed by each link.
     iroh: Option<Arc<IrohUplink>>,
+    // Build hosts and device mirrors (F1)
+    /// The labels the last registration carried.
+    labels: Vec<ftll_protocol::fleet::Label>,
 }
 
 impl<B: Backend> Commander<B> {
@@ -110,6 +113,11 @@ impl<B: Backend> Session for Commander<B> {
             load: self.load().await,
             // Fleet UI
             backend: self.backend().await,
+            // Build hosts and device mirrors (F1): what is known now; a notice follows a change.
+            labels: {
+                self.labels = crate::fleet::cached();
+                self.labels.clone()
+            },
         };
         match link.request::<_, Reply>(&Uplink::Register(registration)).await? {
             Reply::Accepted => {
@@ -153,6 +161,23 @@ impl<B: Backend> Session for Commander<B> {
                 }
             }
         };
+        // Build hosts and device mirrors (F1): labels again every so often, sent when they change.
+        let labels = async {
+            let mut sent = self.labels.clone();
+            loop {
+                let now = crate::fleet::fresh(crate::fleet::REDETECT).await;
+                if now != sent {
+                    if link
+                        .notify(&UplinkNotice::Labels { labels: now.clone() })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    sent = now;
+                }
+                tokio::time::sleep(crate::fleet::REDETECT).await;
+            }
+        };
         tokio::select! {
             served = self.server.serve_link(link.clone(), incoming) => {
                 if let Err(error) = served {
@@ -160,6 +185,7 @@ impl<B: Backend> Session for Commander<B> {
                 }
             }
             () = heartbeat => {}
+            () = labels => {}
         }
     }
 }
@@ -175,6 +201,7 @@ pub async fn run_stream<B: Backend>(server: Arc<Server<B>>, stream: Stream) -> R
         server,
         heartbeat: HEARTBEAT,
         iroh: None,
+        labels: Vec::new(),
     };
     session.resume(&link, &welcome, None).await?;
     session.serve(link.clone(), incoming).await;
@@ -405,6 +432,7 @@ async fn run_session<B: Backend, D: Dialer>(
         server,
         heartbeat,
         iroh,
+        labels: Vec::new(),
     };
     let commander = dialer.describe();
     let stopped = Reconnect::new(dialer, config)

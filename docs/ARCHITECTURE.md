@@ -84,6 +84,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `provider` | One machine's providers, accounts and models as its harness reports them, and its own sign-in flow: `provider.*`, forwarded by the commander to the machine named (protocol 27) |
 | `repo` | A repository's own config (`ftll.json`, else `t3.json`) and its scripts' runs with their ports; clone jobs; `scripts.*`, `clone.*`, `git.pull`, `git.init`, `git.restore_plan`, `git.restore`, `git.restore_undo` (protocol 43) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
+| `fleet` | Build and device hosts (F1, [FLEET.md](FLEET.md)): labels and their matching, each machine's roles from the `fleet.*` settings, builds, artifacts and device leases (protocol 92) |
 | `files` | A workspace's files by `Scope` (a thread's checkout or a project's folder): `files.list`, `files.read` (text, image, or a refusal for binary and large files), `files.write` (only over the hash it was read with), `files.find` (fuzzy, from the machine's index), `files.editors` and `files.open` ("Open in" on the machine that has the file); content search as `subscribe_grep` with `StreamItem::Grep` batches |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
