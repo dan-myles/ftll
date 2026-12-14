@@ -425,6 +425,64 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     assert!(rt.find("artifacts").is_none() && rt.find("hub-overview").is_some());
 }
 
+#[test]
+fn late_comment_receipts_preserve_the_current_editor() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| super::scenes::markdown(s));
+    rt.frame(0.);
+    rt.settle_all();
+    let receipt = |comment| wire::Reply::Commented {
+        project: "p-ftll".into(),
+        slug: "login-plan".into(),
+        comment,
+    };
+    press(&mut rt, "artifact-draft");
+    rt.paste("Check this.");
+    rt.frame(1. / 60.);
+    press(&mut rt, "artifact-send-comment");
+    let first = id_of(&recorder, |c| {
+        matches!(c, wire::Command::Comment { parent: None, .. })
+    });
+    press(&mut rt, "artifact-draft");
+    rt.paste(" And this.");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.hub.artifacts.draft.text, "Check this. And this.");
+    reply(&mut rt, first, receipt(6));
+    assert_eq!(rt.state.hub.artifacts.draft.text, " And this.");
+    rt.paste(" More.");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.hub.artifacts.draft.text, " And this. More.");
+
+    press(&mut rt, "artifact-reply-open-1");
+    rt.paste("I agree.");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.hub.artifacts.reply.text, "I agree.");
+    press(&mut rt, "artifact-send-reply-1");
+    let first_reply = id_of(&recorder, |c| {
+        matches!(c, wire::Command::Comment { parent: Some(1), .. })
+    });
+    press(&mut rt, "artifact-send-reply-1");
+    assert_eq!(sent(&recorder).last().unwrap().0, first_reply);
+    press(&mut rt, "artifact-reply-1");
+    rt.paste(" Why?");
+    rt.frame(1. / 60.);
+    reply(&mut rt, first_reply, receipt(7));
+    assert_eq!(rt.state.hub.artifacts.replying, Some(1));
+    assert_eq!(rt.state.hub.artifacts.reply.text, " Why?");
+    press(&mut rt, "artifact-send-reply-1");
+    let sent = id_of(
+        &recorder,
+        |c| matches!(c, wire::Command::Comment { parent: Some(1), text, .. } if text == "Why?"),
+    );
+    rt.settle_all();
+    press(&mut rt, "artifact-reply-open-3");
+    rt.paste("Let's wait.");
+    rt.frame(1. / 60.);
+    reply(&mut rt, sent, receipt(8));
+    assert_eq!(rt.state.hub.artifacts.replying, Some(3));
+    assert_eq!(rt.state.hub.artifacts.reply.text, "Let's wait.");
+}
+
 /// The design audit runs every scene at 1180; the tab's layout changes at [`super::view::WIDE`],
 /// so its scenes are held at 1440 too: nothing clipped, and the document's title whole.
 #[test]

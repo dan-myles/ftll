@@ -942,6 +942,10 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
                 .fill(th.well)
                 .border(1.0, th.line)
                 .on_edit(|s: &mut State| &mut s.hub.artifacts.reply)
+                .on_input_change(|s: &mut State, _| {
+                    let a = &mut s.hub.artifacts;
+                    super::SentComment::edited(&mut a.reply_sent, &a.reply);
+                })
                 .on_submit(|s: &mut State, _| s.artifact_reply()),
         );
     }
@@ -964,7 +968,10 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
                     th.tr("Reply"),
                     Tone::Quiet,
                 )
-                .on_press(move |s: &mut State| s.artifact_replying(Some(id)))
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.artifact_replying(Some(id));
+                    tx.focus(format!("artifact-reply-{id}"), false);
+                })
             })
             .child(
                 theme::button(
@@ -1054,6 +1061,10 @@ fn rail(s: &State, th: &Theme, open: &Opened) -> El {
                     .fill(th.well)
                     .border(1.0, th.line)
                     .on_edit(|s: &mut State| &mut s.hub.artifacts.draft)
+                    .on_input_change(|s: &mut State, _| {
+                        let a = &mut s.hub.artifacts;
+                        super::SentComment::edited(&mut a.draft_sent, &a.draft);
+                    })
                     .on_submit(|s: &mut State, _| s.artifact_comment()),
             )
             .child(

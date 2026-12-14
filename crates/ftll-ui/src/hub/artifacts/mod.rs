@@ -104,6 +104,38 @@ enum Asked {
 
 type Fetched = (PicKey, Result<Vec<u8>, String>);
 
+/// The untrimmed field at submission. A receipt can remove this prefix, never a later edit.
+struct SentComment {
+    request: RequestId,
+    prefix: String,
+}
+
+impl SentComment {
+    fn edited(sent: &mut Option<Self>, field: &TextEdit) {
+        // Even typing the same words again after a replacement is a new draft.
+        if sent
+            .as_ref()
+            .is_some_and(|old| !field.text.starts_with(&old.prefix))
+        {
+            *sent = None;
+        }
+    }
+
+    fn acknowledge(self, field: &mut TextEdit) -> bool {
+        let Some(rest) = field.text.strip_prefix(&self.prefix) else {
+            return false;
+        };
+        if field.is_composing() {
+            return false;
+        }
+        let shift = |pos: usize| pos.saturating_sub(self.prefix.len());
+        let selection = (shift(field.anchor), shift(field.focus));
+        field.replace_text(rest.to_owned());
+        field.set_selection(selection.0, selection.1);
+        field.text.is_empty()
+    }
+}
+
 /// What the Artifacts tab holds between frames.
 #[derive(Default)]
 pub struct ArtifactsUi {
@@ -130,6 +162,8 @@ pub struct ArtifactsUi {
     /// Where that passage is in the text shown, when known.
     pub quote_at: Option<usize>,
     pub draft: TextEdit,
+    draft_sent: Option<SentComment>,
+    reply_sent: Option<SentComment>,
     /// The thread a reply is being written to, and its text.
     pub replying: Option<u64>,
     pub reply: TextEdit,
@@ -367,6 +401,8 @@ impl State {
     fn artifact_reset_reader(&mut self) {
         let artifacts = &mut self.hub.artifacts;
         artifacts.open = None;
+        artifacts.draft_sent = None;
+        artifacts.reply_sent = None;
         artifacts.share = None;
         artifacts.json = None;
         artifacts.toggled.clear();
@@ -450,7 +486,10 @@ impl State {
     /// A selection in the reader changed: a finished, non-empty one is the next comment's quote.
     /// `at` is about where it starts in the text, when the reader knows.
     pub fn artifact_select(&mut self, text: Option<&str>, at: Option<usize>) {
-        if let Some(quote) = text.and_then(quote_of) {
+        if let Some(quote) = text.and_then(quote_of)
+            && (self.hub.artifacts.quote.as_ref() != Some(&quote) || self.hub.artifacts.quote_at != at)
+        {
+            self.hub.artifacts.draft_sent = None;
             self.hub.artifacts.quote = Some(quote);
             self.hub.artifacts.quote_at = at;
         }
@@ -458,6 +497,7 @@ impl State {
 
     /// Drops the selected passage: the next comment is on the whole document.
     pub fn artifact_clear_quote(&mut self) {
+        self.hub.artifacts.draft_sent = None;
         self.hub.artifacts.quote = None;
         self.hub.artifacts.quote_at = None;
     }
@@ -469,7 +509,7 @@ impl State {
             return;
         };
         let text = artifacts.draft.text.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() || artifacts.draft_sent.is_some() {
             return;
         }
         let anchor = match &artifacts.quote {
@@ -491,12 +531,31 @@ impl State {
             parent: None,
         };
         self.hub.artifacts.error = None;
-        self.artifacts_ask(command, Asked::Comment(project, None));
+        self.send_comment(command, project, None);
+    }
+
+    fn send_comment(&mut self, command: wire::Command, project: ProjectId, parent: Option<u64>) {
+        if let Some(id) = self.send(Command::Artifact(command)) {
+            let a = &mut self.hub.artifacts;
+            a.asked.insert(id.clone(), Asked::Comment(project, parent));
+            if parent.is_some() {
+                a.reply_sent = Some(SentComment {
+                    request: id,
+                    prefix: a.reply.text.clone(),
+                });
+            } else {
+                a.draft_sent = Some(SentComment {
+                    request: id,
+                    prefix: a.draft.text.clone(),
+                });
+            }
+        }
     }
 
     /// Opens or closes the reply field under thread `comment`.
     pub fn artifact_replying(&mut self, comment: Option<u64>) {
         if self.hub.artifacts.replying != comment {
+            self.hub.artifacts.reply_sent = None;
             self.hub.artifacts.reply = TextEdit::default();
         }
         self.hub.artifacts.replying = comment;
@@ -513,7 +572,7 @@ impl State {
             return;
         };
         let text = artifacts.reply.text.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() || artifacts.reply_sent.is_some() {
             return;
         }
         let command = wire::Command::Comment {
@@ -525,7 +584,7 @@ impl State {
             parent: Some(parent),
         };
         self.hub.artifacts.error = None;
-        self.artifacts_ask(command, Asked::Comment(project, Some(parent)));
+        self.send_comment(command, project, Some(parent));
     }
 
     /// Resolves thread `comment`, or reopens it.
@@ -644,6 +703,14 @@ impl State {
             && !self.batch_hides_chat()
             && !self.hub.board.shown
             && match a.asked.get(request) {
+                Some(Asked::Comment(p, parent)) => {
+                    let sent = if parent.is_some() {
+                        &a.reply_sent
+                    } else {
+                        &a.draft_sent
+                    };
+                    p == project && sent.as_ref().is_some_and(|sent| &sent.request == request)
+                }
                 Some(Asked::List(p)) => p == project,
                 Some(Asked::Archived(p)) => success && a.show_archived && p == project,
                 Some(Asked::Read(p, slug, version)) => {
@@ -726,6 +793,8 @@ impl State {
                     .is_none_or(|o| o.version.version != shown.version)
                 {
                     artifacts.share = None;
+                    artifacts.draft_sent = None;
+                    artifacts.reply_sent = None;
                 }
                 artifacts.open = Some(Opened {
                     artifact: artifact.clone(),
@@ -743,22 +812,29 @@ impl State {
                 self.hub.artifacts.error = Some(error.message.clone());
             }
             (Asked::Change(p), Ok(_)) if current(&p) => self.artifacts_refresh(),
-            (Asked::Comment(p, parent), Ok(_)) if current(&p) => {
-                let artifacts = &mut self.hub.artifacts;
-                match parent {
-                    Some(_) => {
-                        artifacts.reply = TextEdit::default();
-                        artifacts.replying = None;
-                    }
-                    None => {
-                        artifacts.draft = TextEdit::default();
-                        artifacts.quote = None;
-                        artifacts.quote_at = None;
+            (Asked::Comment(p, parent), result) if current(&p) => {
+                let a = &mut self.hub.artifacts;
+                let sent = if parent.is_some() {
+                    &mut a.reply_sent
+                } else {
+                    &mut a.draft_sent
+                };
+                if let Some(sent) = sent.take_if(|sent| &sent.request == request) {
+                    if let Err(error) = result {
+                        a.error = Some(error.message.clone());
+                    } else if parent.is_some() {
+                        if sent.acknowledge(&mut a.reply) {
+                            a.replying = None;
+                        }
+                    } else if sent.acknowledge(&mut a.draft) {
+                        self.artifact_clear_quote();
                     }
                 }
-                self.artifacts_refresh();
+                if result.is_ok() {
+                    self.artifacts_refresh();
+                }
             }
-            (Asked::Change(p) | Asked::Comment(p, _), Err(error)) if current(&p) => {
+            (Asked::Change(p), Err(error)) if current(&p) => {
                 self.hub.artifacts.error = Some(error.message.clone());
             }
             (
