@@ -84,9 +84,8 @@ fn scopes_of(text: &str) -> Vec<Scope> {
     text.split(',').filter_map(Scope::parse).collect()
 }
 
-/// A device row: id, name, role, scopes, status, token hash, created, last seen, iroh key, and
-/// who let it in when no person did.
-const COLUMNS: &str = "id, name, role, scopes, status, token_hash, created, last_seen, endpoint, approved_by";
+/// A device row: id, name, role, scopes, status, token hash, created, last seen, iroh key.
+const COLUMNS: &str = "id, name, role, scopes, status, token_hash, created, last_seen, endpoint";
 
 struct DeviceRow {
     device: Device,
@@ -114,7 +113,6 @@ fn device_row(row: &Row<'_>) -> rusqlite::Result<DeviceRow> {
             phrase: None,
             links: 0,
             endpoint: None,
-            approved_by: row.get(9)?,
         },
         token_hash: row.get(5)?,
         endpoint: row
@@ -389,7 +387,6 @@ impl Devices {
             phrase: None,
             links: 0,
             endpoint: None,
-            approved_by: None,
         };
         insert(&tx, &device, &token_hash, key).map_err(unavailable)?;
         tx.execute(
@@ -455,7 +452,6 @@ impl Devices {
             phrase: None,
             links: 0,
             endpoint: None,
-            approved_by: None,
         };
         insert(&tx, &device, &token_hash, key).map_err(unavailable)?;
         tx.commit().map_err(unavailable)?;
@@ -571,40 +567,6 @@ impl Devices {
             scopes,
             ..row.device
         })
-    }
-
-    /// N3/S5: lets in the pending device whose token is `token`, approved by `by` rather than a
-    /// person (Tailscale vouching for it), with a client's default scopes. Returns it as it is now.
-    pub fn approve_by(&mut self, token: &str, by: &str) -> Result<Device> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let hash = pairing::hash(token);
-        let id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM devices WHERE token_hash = ?1 AND status = 'pending'",
-                [hash.as_slice()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(id) = id else {
-            return Err(Error::NotFound("no device waits with that token".into()));
-        };
-        let role: String = tx.query_row("SELECT role FROM devices WHERE id = ?1", [&id], |row| row.get(0))?;
-        let scopes = match role_of(&role) {
-            Role::Client => scopes::normalize(scopes::DEFAULT.to_vec()),
-            _ => Vec::new(),
-        };
-        tx.execute(
-            "UPDATE devices SET status = 'active', scopes = ?1, approved_by = ?2 WHERE id = ?3",
-            params![scope_text(&scopes), by, id],
-        )?;
-        tx.commit()?;
-        tracing::info!(device = %id, %by, "approved a device without a person");
-        let row = self
-            .by_id(&DeviceId(id))?
-            .ok_or_else(|| Error::NotFound("the device went".into()))?;
-        Ok(row.device)
     }
 
     /// Deletes `id`, its token hash with it, and returns it as it was. Its iroh key, if any, is

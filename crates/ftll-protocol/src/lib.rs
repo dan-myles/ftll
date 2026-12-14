@@ -215,7 +215,8 @@ use serde::{Deserialize, Serialize};
 /// 61: issues (N3): `issue.list`, `issue.view`, `issue.act` and `issue.link` with their replies,
 /// `Thread::issue` and the `thread.issue_set` event.
 /// 62: N1, the device setting `threads.working` (the sidebar's Working section).
-/// 63: Tailscale vouching: `Device::approved_by`, and the setting `machines.tailscale_approve`.
+/// 63: Tailscale vouching: `Device::approved_by`, and the setting `machines.tailscale_approve`
+/// (both removed in 91).
 /// 64: worktree cleanup (N3): `Workspace::parked`, the `thread.worktree_parked` event and the
 /// `worktrees.cleanup_archived_days` setting.
 /// 65: N1, thread groups: `thread.group_set` (command and event) and `Thread::group`.
@@ -244,7 +245,9 @@ use serde::{Deserialize, Serialize};
 /// 88: a satellite identifies the calling run so a crew question waits only for that turn.
 /// 89: GitLab CLI availability for a checkout.
 /// 90: the device settings catalogue defaults to a solid sidebar and names the instrument fonts.
-pub const PROTOCOL_VERSION: u32 = 90;
+/// 91: T1, no Tailscale: `Reach` is this machine or the LAN (`tailnet` reads as `lan`),
+/// `Device::approved_by` and `machines.tailscale_approve` are gone.
+pub const PROTOCOL_VERSION: u32 = 91;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

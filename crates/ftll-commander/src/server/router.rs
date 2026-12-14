@@ -141,8 +141,6 @@ async fn answer(
                 ));
             };
             listening.set(commander, reach).await?;
-            // N3/S5: Tailscale vouching follows where the commander is reached.
-            crate::reach::sync_tailnet(commander).await;
             Ok(Reply::Network {
                 network: crate::network::status(commander),
             })

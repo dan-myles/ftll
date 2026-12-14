@@ -1,10 +1,10 @@
 //! `ftll`, the headless FTLL binary. One binary for every role a machine runs.
 //!
 //! ```text
-//! ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
+//! ftll up [--listen lan|ADDR] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //! ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //!                [--commander ADDR]
-//! ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir D] [--name N]
+//! ftll commander [--listen lan|ADDR] [--port N] [--data-dir D] [--name N]
 //! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll join <ftll://link | host:port> [--fallback HOST:PORT]... [--role satellite|client] [--name N] [--data-dir D]
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
@@ -88,12 +88,12 @@ commands:
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
-ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
+ftll commander [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--fallback HOST:PORT]... [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
 ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]
-ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
+ftll up [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll path install [--dir DIR] [--no-profile] | uninstall | status [--json]
 ftll trace [summary] [--since 30m|2h|7d] [--limit N] [--data-dir PATH] [--json]

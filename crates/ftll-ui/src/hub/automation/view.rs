@@ -584,8 +584,8 @@ fn when_fields(s: &State, th: &Theme, e: &Editor) -> Vec<El> {
                 .unwrap_or(th.tr("the commander"));
             out.push(note(
                 th,
-                &localized!(th, "A POST to {base}/hooks/… from this machine, the LAN or the tailnet. The commander makes a \
-                     secret when you save and shows it once.", "Una solicitud POST a {base}/hooks/… desde este equipo, la red local o la red de Tailscale. Al guardar, el coordinador crea un secreto y lo muestra una sola vez."),
+                &localized!(th, "A POST to {base}/hooks/… from this machine or a nearby network. The commander makes a \
+                     secret when you save and shows it once.", "Una solicitud POST a {base}/hooks/… desde este equipo o una red cercana. Al guardar, el coordinador crea un secreto y lo muestra una sola vez."),
             ));
         }
     }

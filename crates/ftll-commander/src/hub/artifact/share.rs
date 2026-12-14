@@ -1,4 +1,4 @@
-//! One read-only link per immutable version on this commander's existing LAN/tailnet
+//! One read-only link per immutable version on this commander's existing LAN
 //! listener. Keep only the bytes that passed the scan. Revocation, expiry and restart
 //! all discard access. No link, response body or token goes into the log.
 

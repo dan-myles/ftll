@@ -2,15 +2,16 @@
 
 This audit covers every row marked `done` in [PARITY.md](PARITY.md). The initial inventory used
 `4737b1c61`. Each feature links to its source row. Mixed priorities count under their first
-priority. Unranked rows are included once each.
+priority. Unranked rows are included once each. T1 (2026-12-14) dropped the two Tailscale rows,
+now `out` in PARITY (user: no Tailscale dependency; iroh instead).
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 113 | 0 | 0 | 113 |
 | IMP | 81 | 0 | 0 | 81 |
-| NICE | 57 | 2 | 0 | 59 |
-| Unranked | 7 | 0 | 0 | 7 |
-| Total | 258 | 2 | 0 | 260 |
+| NICE | 57 | 1 | 0 | 58 |
+| Unranked | 6 | 0 | 0 | 6 |
+| Total | 257 | 1 | 0 | 258 |
 
 ## How to read the table
 
@@ -252,7 +253,6 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one commander. |
 | [LAN pairing (one-time URL/QR)](PARITY.md#L162) | — | a | reach checks live LAN pairing. `e2e/machines-ui.sh` pairs a third satellite. |
-| [Tailscale HTTPS route](PARITY.md#L163) | — | a | On this Mac's live tailnet address, `reach::tailnet_pairing_pins_the_commander_and_the_app_reads_its_fleet` rejected a wrong pin, joined through the CLI with the right one and read the fleet through the saved app pairing. No second device or browser HTTPS was tested. |
 | [Desktop-managed SSH (push runtime, forward ports)](PARITY.md#L164) | — | a | ssh uses real FTLL processes with a stand-in ssh and isolated remote home. |
 | [Several ordered routes per machine with failover](PARITY.md#L166) | — | a | `routing::ordered_routes_replay_a_lost_reply_without_a_second_turn` cut the app's first TCP proxy after a scripted satellite completed a turn. The app recovered its receipt and sent the next turn through the second address. Both routes were local. |
 | [Pairing auth with scoped session tokens, revocation, device approval](PARITY.md#L167) | — | a | trust checks device approval, scoped refusals and live revocation. |
@@ -302,7 +302,6 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll machines add --ssh` (push binary, join, install service)](PARITY.md#L224) | IMP | a | ssh tests push, join and relink through a local ssh stand-in. The actual remote login remains untested. |
 | [`ftll doctor`](PARITY.md#L225) | NICE | a | satellite doctor tests inspect data, port and OpenCode status through the CLI. |
 | [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | a | Live `e2e/operations.sh` refused a move while the commander ran, exported it after shutdown and blocked the source from restarting. After import, the same satellite reconnected and a gateway turn completed in the restored pinned project. |
-| [Tailscale `whois` auto-approval of tailnet peers](PARITY.md#L227) | NICE | b | Read-only `tailscale status --json` confirmed a running session and `tailscale whois --json` resolved this Mac’s own node and account. No second authorized device was available to request a join. Auto-approval is covered only by `auth::tests::tailscale_vouches_only_for_the_commanders_own_account` with a stand-in. |
 
 ### MCP tools
 
@@ -311,7 +310,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll` MCP server on every session, caller identity from the link](PARITY.md#L231) | CORE | a | `e2e/delegate.sh --stand-in` runs OpenCode and its MCP client with a local model stand-in. |
 | [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
 | [`ask_user`](PARITY.md#L233) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` answered OpenCode's two-option question with a custom reply in the desktop Inbox. The Inbox removed the question and the tool returned the reply in the proposed edit. |
-| [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | a | Live `e2e/operations.sh` paired two outside agents over HTTP MCP. A read-only agent listed tools and read the result but could not delegate. Both clients used loopback. No tailnet was available. |
+| [Outside agents: the commander's `/mcp` for the user's other agents, nearby networks only](PARITY.md#L234) | NICE | a | Live `e2e/operations.sh` paired two outside agents over HTTP MCP. A read-only agent listed tools and read the result but could not delegate. Both clients used loopback. |
 | [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | a | Live `scripts/e2e/settings.sh` matched the external action mappings against 204 advertised actions across 15 stdio MCP tools. OpenCode and a paired agent read the same override. The non-admin write failed. Other actions were checked for discovery only. |
 | [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |
 
@@ -397,7 +396,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | a | `e2e/swarm-ui.sh` quotes a passage, replies, resolves it and checks the returned byte range and reply thread. |
 | [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | a | `e2e/swarm-ui.sh` expands a live JSON artifact and checks that the index disappears while the reader, nested key and comment rail remain. |
 | [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | a | `e2e/swarm-ui.sh` fetches the signed local URL and checks the HTML response. It leaves the system browser closed. |
-| [LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
+| [LAN share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
 
 ### Automations
 

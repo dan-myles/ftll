@@ -6,7 +6,7 @@
 //! paired over TCP and TLS. Pairing links name the iroh key, the relay and the direct address.
 //!
 //! - `auto` (the default): the commander's own relay when other machines can reach it (a public
-//!   address, a VPS, a tailnet address), and n0's public relays and DNS when they can't (a private
+//!   address, a VPS, a shared or overlay address), and n0's public relays and DNS when they can't (a private
 //!   LAN address behind NAT). Checked again every [`RECHECK`]; a change rebinds the endpoint on
 //!   the same key and port, and is logged. Links reconnect and resume on their own.
 //! - `commander`: the commander's own relay ([`crate::relay`]), on the link port plus one. No n0
@@ -137,7 +137,7 @@ impl Settings {
 }
 
 /// Whether machines elsewhere can reach a commander named in links as `advertise`: a public
-/// address or a tailnet address can be; a private LAN address behind NAT can't be from outside
+/// address or a shared (100.64.0.0/10) address can be; a private LAN address behind NAT can't be from outside
 /// it; loopback is this machine only.
 pub fn reachable(advertise: IpAddr) -> bool {
     if advertise.is_loopback() || advertise.is_unspecified() {
@@ -181,7 +181,7 @@ fn reachability(
     };
     Some(format!(
         "Machines on this network reach this commander directly. From outside it, forward UDP {port}{relay} \
-         to this machine, put it on a VPN such as Tailscale, or start it with --relay auto or --relay n0 ({}).",
+         to this machine, or start it with --relay auto or --relay n0 ({}).",
         quic::N0_LIMITS
     ))
 }
@@ -722,7 +722,7 @@ mod tests {
             effective(&RelayChoice::Auto, ip("203.0.113.9"), None),
             RelayChoice::Commander
         );
-        // A tailnet address.
+        // Shared address space (carrier-grade NAT or an overlay network).
         assert_eq!(
             effective(&RelayChoice::Auto, ip("100.101.2.3"), None),
             RelayChoice::Commander

@@ -836,7 +836,7 @@ mod tests {
             Ok(RelayChoice::Url(_))
         ));
         assert!(
-            "tailscale"
+            "somewhere"
                 .parse::<RelayChoice>()
                 .unwrap_err()
                 .contains("auto, commander, n0, off")

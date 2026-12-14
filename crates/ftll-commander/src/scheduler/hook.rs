@@ -2,7 +2,7 @@
 //!
 //! A link opens with `FTLL-LINK/1` and no HTTP method starts with an F, so a connection whose
 //! first byte is any other ASCII capital is HTTP ([`sniff`]); over TLS too, once it is open. Only
-//! this machine, the LAN and the tailnet may call (no hosted relay reaches it, and iroh links never
+//! this machine and nearby networks (private, shared and link-local addresses) may call (no hosted relay reaches it, and iroh links never
 //! come here), and only with the automation's secret, as `Authorization: Bearer <secret>` or
 //! `X-FTLL-Secret`. The secret is sealed like every commander secret, compared in constant time,
 //! and never logged. An unknown automation and a wrong secret get the same answer.
@@ -57,7 +57,7 @@ pub async fn sniff(mut stream: Stream) -> io::Result<(bool, Stream)> {
     Ok((http, stream))
 }
 
-/// Whether `ip` is this machine, the LAN or the tailnet.
+/// Whether `ip` is this machine or a nearby network: private, shared (RFC 6598) or link-local.
 pub fn nearby(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -65,7 +65,7 @@ pub fn nearby(ip: IpAddr) -> bool {
             v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
-                // The tailnet: 100.64.0.0/10.
+                // Shared address space, 100.64.0.0/10 (carrier-grade NAT, overlay networks).
                 || (a == 100 && (64..128).contains(&b))
         }
         IpAddr::V6(v6) => {
@@ -74,7 +74,7 @@ pub fn nearby(ip: IpAddr) -> bool {
             }
             let first = v6.segments()[0];
             v6.is_loopback()
-                // Unique local (the tailnet's fd7a:115c:a1e0::/48 among them) and link-local.
+                // Unique local and link-local.
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80
         }
@@ -202,7 +202,7 @@ async fn answer(
     if !near {
         return refused(
             StatusCode::FORBIDDEN,
-            "webhooks are taken from this machine, the LAN and the tailnet only",
+            "webhooks are taken from this machine and nearby networks only",
         );
     }
     // MCP for everything: outside agents' MCP over HTTP shares this port and these rules.
@@ -397,7 +397,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_this_machine_the_lan_and_the_tailnet_are_nearby() {
+    fn only_this_machine_and_nearby_networks_are_nearby() {
         for near in [
             "127.0.0.1",
             "10.1.2.3",

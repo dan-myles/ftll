@@ -1,4 +1,4 @@
-//! `ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode]
+//! `ftll up [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode]
 //! [--opencode-bin PATH]`
 //!
 //! This machine's FTLL, the default install: the commander and this machine's satellite (its home
@@ -48,7 +48,7 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
         } else if arg == "--listen" {
             let value = args
                 .next()
-                .ok_or_else(|| invalid("--listen needs lan, tailscale or an address"))?;
+                .ok_or_else(|| invalid("--listen needs lan or an address"))?;
             listen = Some(ftll_commander::Listen::parse(&value).map_err(|error| invalid(&error))?);
         } else {
             rest.push(arg);

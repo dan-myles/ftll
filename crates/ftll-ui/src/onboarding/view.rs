@@ -1591,7 +1591,11 @@ fn machines(s: &State, th: &Theme) -> Page {
                     .then(|| {
                         text::para(
                             th,
-                            localized!(th, "To add a machine, let the LAN or your tailnet reach {name} above.", "Para añadir un equipo, permite arriba el acceso a {name} desde la red local o tu red de Tailscale."),
+                            localized!(
+                                th,
+                                "To add a machine, let other machines reach {name} above.",
+                                "Para añadir un equipo, permite arriba que otros equipos accedan a {name}."
+                            ),
                             text::READ,
                         )
                         .key("machine-reach-needed")
@@ -1621,7 +1625,10 @@ fn machines(s: &State, th: &Theme) -> Page {
                     th,
                     SLOT_PROGRESS,
                     s.appearance.pacer.tick(),
-                    &localized!(th, "Waiting for a machine to join, {}:{:02} left", "Esperando a que se conecte un equipo. Quedan {}:{:02}",
+                    &localized!(
+                        th,
+                        "Waiting for a machine to join, {}:{:02} left",
+                        "Esperando a que se conecte un equipo. Quedan {}:{:02}",
                         figures(left / 60, 2),
                         left % 60
                     ),

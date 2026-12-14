@@ -1,4 +1,4 @@
-//! `ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]`
+//! `ftll commander [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME]`
 //!
 //! Environment: `FTLL_DATA_DIR` (the data folder's parent, default `~/.ftll`), `FTLL_MACHINE`
 //! (what `--name` sets).
@@ -13,7 +13,7 @@ pub const FOLDER: &str = "commander";
 /// Held while a commander runs, so two never share a data folder.
 pub const LOCK: &str = "commander.lock";
 
-pub const USAGE: &str = "ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
+pub const USAGE: &str = "ftll commander [--listen lan|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
      [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N] [--override]";
 
 #[derive(Debug, Clone)]
@@ -67,7 +67,7 @@ impl Config {
                 "--listen" => {
                     let listen = args
                         .next()
-                        .ok_or_else(|| usage("--listen needs lan, tailscale or an address"))?;
+                        .ok_or_else(|| usage("--listen needs lan or an address"))?;
                     config.listen = Some(Listen::parse(&listen).map_err(|error| usage(&error))?)
                 }
                 "--port" => {

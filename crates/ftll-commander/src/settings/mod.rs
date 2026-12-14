@@ -134,8 +134,6 @@ async fn set(
         commander.loadouts().changed();
         // Outbox and the decision queue: the attention policy may have changed.
         commander.queue_signal().bump();
-        // N3/S5: Tailscale vouching may have been turned on or off.
-        crate::reach::sync_tailnet(commander).await;
     }
     Ok(wrap(Reply::Values { values }))
 }

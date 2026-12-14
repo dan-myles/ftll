@@ -1,4 +1,4 @@
-//! TLS 1.3 for links that leave the machine (LAN, Tailscale), with rustls on `aws-lc-rs`, which
+//! TLS 1.3 for TCP links that leave the machine, with rustls on `aws-lc-rs`, which
 //! prefers a post-quantum key exchange (X25519MLKEM768).
 //!
 //! There is no certificate authority. A commander makes a self-signed certificate on first run

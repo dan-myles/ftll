@@ -610,13 +610,7 @@ fn print_devices(devices: &[Device]) {
                 (1, _) => "linked now".to_owned(),
                 (n, _) => format!("linked now, {n} links"),
             };
-            // N3/S5: who let it in when no person did.
-            let by = device
-                .approved_by
-                .as_deref()
-                .map(|by| format!(", let in by {by}"))
-                .unwrap_or_default();
-            println!("  {}  {}  {role}, {seen}{by}", device.id, device.name);
+            println!("  {}  {}  {role}, {seen}", device.id, device.name);
         }
     }
 }

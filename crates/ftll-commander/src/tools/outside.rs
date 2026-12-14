@@ -4,9 +4,8 @@
 //! - **`tool.call` on a client link**, as `ftll mcp` (stdio) and `ftll call` send it. The link's
 //!   credential names the device ([`Identity`]); the request id is the call's idempotency key.
 //! - **MCP over HTTP** at `POST /mcp` on the commander's own port, beside webhooks: this machine,
-//!   the LAN and the tailnet only, `Authorization: Bearer <device token>`, one JSON-RPC message
-//!   per request ([`http`]). Plain HTTP from this machine and the tailnet (WireGuard encrypts it);
-//!   from the LAN only over TLS.
+//!   and nearby networks only, `Authorization: Bearer <device token>`, one JSON-RPC message per
+//!   request ([`http`]). Plain HTTP from this machine; from anywhere else only over TLS.
 //!
 //! An outside agent's name is its device's name. Its messages are attributed to it, and threads
 //! answer it in its mailbox (`agent:<name>`, the `inbox` tool).
@@ -142,24 +141,8 @@ fn json(value: &serde_json::Value) -> Response<Full<Bytes>> {
     response
 }
 
-/// Whether `peer` is on the tailnet (100.64.0.0/10, or Tailscale's fd7a:115c:a1e0::/48).
-fn tailnet(peer: &str) -> bool {
-    match peer.parse::<std::net::SocketAddr>().map(|addr| addr.ip()) {
-        Ok(std::net::IpAddr::V4(v4)) => {
-            let [a, b, ..] = v4.octets();
-            a == 100 && (64..128).contains(&b)
-        }
-        Ok(std::net::IpAddr::V6(v6)) => {
-            let s = v6.segments();
-            (s[0], s[1], s[2]) == (0xfd7a, 0x115c, 0xa1e0)
-        }
-        Err(_) => false,
-    }
-}
-
 /// `POST /mcp`: one JSON-RPC message from an outside agent, `peer`, over TLS when `secure`. The
-/// caller (the webhook listener) already checked that `peer` is this machine, the LAN or the
-/// tailnet.
+/// caller (the webhook listener) already checked that `peer` is this machine or the LAN.
 pub async fn http(
     commander: &Arc<Commander>,
     peer: &str,
@@ -195,9 +178,6 @@ pub async fn http(
         max_frame: ftll_protocol::link::MAX_FRAME,
         software: None,
     };
-    // The tailnet is encrypted end to end (WireGuard), so a token may cross it without TLS; the
-    // LAN may not.
-    let secure = secure || tailnet(peer);
     let trust = commander.trust().clone();
     let admitted = tokio::task::spawn_blocking(move || trust.admit_blocking(origin, secure, &hello)).await;
     let identity = match admitted {

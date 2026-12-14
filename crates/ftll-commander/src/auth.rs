@@ -25,8 +25,6 @@
 
 mod devices;
 pub mod scopes;
-// N3/S5
-pub mod tailnet;
 
 use std::collections::HashMap;
 use std::io;
@@ -92,7 +90,8 @@ pub const TRUST: Subject = Subject {
         revoked INTEGER NOT NULL
     );
     ",
-        // 3 (N3/S5): who let a device in when no person did ("Tailscale (dan@example.com)").
+        // 3 (N3/S5): who let a device in when no person did. Nothing writes it since T1 removed
+        // Tailscale vouching; the step stays, as every step on main does.
         "ALTER TABLE devices ADD COLUMN approved_by TEXT;",
     ],
     legacy: &[],
@@ -225,9 +224,6 @@ pub struct Trust {
     state: Mutex<State>,
     advertised: Mutex<Option<Advertised<Endpoint>>>,
     clock: Clock,
-    /// N3/S5: what Tailscale vouching needs, while it is on and the commander is reached over
-    /// the tailnet; `None` otherwise.
-    tailnet: Mutex<Option<tailnet::Tailnet>>,
 }
 
 impl std::fmt::Debug for Trust {
@@ -293,7 +289,6 @@ impl Trust {
             }),
             advertised: Mutex::new(None),
             clock,
-            tailnet: Mutex::new(None),
         }))
     }
 
@@ -372,44 +367,28 @@ impl Trust {
     /// in plaintext. Returns the stream and the admission that decides who it is.
     pub async fn secure(self: &Arc<Self>, stream: Stream) -> io::Result<(Stream, Admission)> {
         let origin = Origin::of(&stream.peer);
-        let peer = stream
-            .peer
-            .parse::<std::net::SocketAddr>()
-            .ok()
-            .map(|addr| addr.ip());
         if origin == Origin::Memory {
-            return Ok((stream, self.admission(origin, None, false)));
+            return Ok((stream, self.admission(origin, false)));
         }
         let (kind, stream) = tls::sniff(stream, OPENING).await?;
         match kind {
-            Sniffed::Plain => Ok((stream, self.admission(origin, peer, false))),
+            Sniffed::Plain => Ok((stream, self.admission(origin, false))),
             Sniffed::Tls => {
                 let stream = tokio::time::timeout(OPENING, self.acceptor.accept(stream))
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS took too long"))??;
-                Ok((stream, self.admission(origin, peer, true)))
+                Ok((stream, self.admission(origin, true)))
             }
         }
     }
 
-    fn admission(
-        self: &Arc<Self>,
-        origin: Origin,
-        peer: Option<std::net::IpAddr>,
-        secure: bool,
-    ) -> Admission {
+    fn admission(self: &Arc<Self>, origin: Origin, secure: bool) -> Admission {
         Admission {
             trust: self.clone(),
             origin,
-            peer,
             secure,
             key: None,
         }
-    }
-
-    /// N3/S5: turns Tailscale vouching on (with the commander's tailnet address and binary) or off.
-    pub fn set_tailnet(&self, tailnet: Option<tailnet::Tailnet>) {
-        *lock(&self.tailnet) = tailnet;
     }
 
     /// The admission for a link over iroh from `remote`, whose key QUIC proved.
@@ -417,8 +396,6 @@ impl Trust {
         Admission {
             trust: self.clone(),
             origin: Origin::Remote,
-            // Over iroh there is no address to ask Tailscale about: a person approves.
-            peer: None,
             secure: true,
             key: Some(*remote.as_bytes()),
         }
@@ -433,19 +410,6 @@ impl Trust {
     pub fn admit_key_blocking(
         &self,
         origin: Origin,
-        secure: bool,
-        key: Option<&devices::Key>,
-        hello: &Hello,
-    ) -> Result<Identity, Refusal> {
-        self.admit_peer_blocking(origin, None, secure, key, hello)
-    }
-
-    /// As [`Trust::admit_key_blocking`], from the address `peer` (a TCP link's): a machine that
-    /// asks to join from the tailnet may be let in on Tailscale's word (N3/S5).
-    pub fn admit_peer_blocking(
-        &self,
-        origin: Origin,
-        peer: Option<std::net::IpAddr>,
         secure: bool,
         key: Option<&devices::Key>,
         hello: &Hello,
@@ -504,32 +468,10 @@ impl Trust {
             }
             Credential::Ask(token) => {
                 let name = device_name(&hello.name)?;
-                let asked =
-                    lock(&self.state)
-                        .devices
-                        .ask(&token, hello.role, &name, now, &self.fingerprint(), key);
-                // N3/S5: waiting, from the tailnet, with vouching on: ask Tailscale (a process,
-                // so outside the lock), then let it in if it still waits.
-                let tailnet = lock(&self.tailnet).clone();
-                let vouchable = matches!(&asked, Err(refusal) if refusal.code == RefusalCode::Pending)
-                    && origin == Origin::Remote;
-                let vouched = match (vouchable, peer, tailnet) {
-                    (true, Some(peer), Some(tailnet)) => tailnet::vouch(&tailnet, peer),
-                    _ => None,
-                };
-                let Some(by) = vouched else {
-                    return asked;
-                };
                 let mut state = lock(&self.state);
-                match state.devices.approve_by(&token, &by) {
-                    Ok(_) => state
-                        .devices
-                        .login(&token, hello.role, now, &self.fingerprint(), key),
-                    // Approved or removed meanwhile: as it stands now.
-                    Err(_) => state
-                        .devices
-                        .ask(&token, hello.role, &name, now, &self.fingerprint(), key),
-                }
+                state
+                    .devices
+                    .ask(&token, hello.role, &name, now, &self.fingerprint(), key)
             }
         }
     }
@@ -852,8 +794,6 @@ impl Gate for Trust {
 pub struct Admission {
     trust: Arc<Trust>,
     origin: Origin,
-    /// The peer's address, for a TCP link (N3/S5: Tailscale vouching).
-    peer: Option<std::net::IpAddr>,
     secure: bool,
     /// The device's iroh key, proven by QUIC, for a link over iroh.
     key: Option<devices::Key>,
@@ -871,16 +811,15 @@ impl Authenticator for Admission {
     type Identity = Identity;
 
     async fn admit(&self, hello: &Hello) -> Result<Identity, Refusal> {
-        let (trust, origin, peer, secure, key, hello) = (
+        let (trust, origin, secure, key, hello) = (
             self.trust.clone(),
             self.origin,
-            self.peer,
             self.secure,
             self.key,
             hello.clone(),
         );
         let admitted = tokio::task::spawn_blocking(move || {
-            trust.admit_peer_blocking(origin, peer, secure, key.as_ref(), &hello)
+            trust.admit_key_blocking(origin, secure, key.as_ref(), &hello)
         })
         .await;
         match admitted {

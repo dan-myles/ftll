@@ -62,7 +62,7 @@ its own.
     │                                          servers, skills, agents, rules, secrets); later
     │                                          projects, captains and hub
     │  ftll-link: memory (ftll up), iroh (QUIC by key; the commander runs its own relay),
-    │  TCP+TLS on LAN or Tailscale, SSH stdio
+    │  TCP+TLS on loopback and the LAN, SSH to bootstrap a machine
     ▼
  satellite (one per machine; `ftll satellite`)
     ├─ SQLite event log, threads, checkouts and worktrees
@@ -117,7 +117,7 @@ cargo ftll up                                   # this machine's FTLL: commander
 cargo ftll up --no-opencode                     # ...without an agent backend
 cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
 cargo ftll satellite --commander 127.0.0.1:7421 # a satellite on this machine that dials it (local token)
-cargo ftll commander --listen lan               # take other machines' links over iroh and TLS (or --listen tailscale)
+cargo ftll commander --listen lan               # take other machines' links over iroh
 cargo ftll commander --relay commander          # never use n0's relays (default auto: n0 only when unreachable)
 cargo ftll pair                                 # on the commander: a one-time link and QR (iroh; --transport tcp for TLS)
 cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
@@ -155,10 +155,10 @@ Use a link from `ftll pair --transport tcp --role client` to give the app a pref
 address and up to four fallbacks. For a satellite, omit `--role client` on both commands.
 
 ```sh
-ftll join 'ftll://…' --role client --fallback studio.tailnet.example:7420 --fallback 127.0.0.1:17420
+ftll join 'ftll://…' --role client --fallback studio.example.lan:7420 --fallback 127.0.0.1:17420
 ```
 
-The address in the link comes first. The example tries a tailnet name next, then a local
+The address in the link comes first. The example tries a LAN name next, then a local
 port you already forward over SSH to the same commander. Each path must present the
 certificate pinned in the link. The app and satellite save the order and try the next
 address after a disconnect, wrapping back to the first. Restart a running app or satellite

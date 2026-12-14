@@ -49,8 +49,8 @@ devices; `ftll devices revoke NAME` cuts one off at once.
 ```
 
 Or over HTTP, straight to the commander's own port, with the device's token: `ftll pair --agent
-claude --http` prints it once. Plain HTTP is taken from this machine and the tailnet (WireGuard
-encrypts it); from the LAN only over TLS. Nothing else reaches it.
+claude --http` prints it once. Plain HTTP is taken from this machine only; from the LAN only over
+TLS. Nothing else reaches it.
 
 ```json
 {

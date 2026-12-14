@@ -747,7 +747,7 @@ fn set_up_again_is_an_action() {
 /// Choosing the LAN there asks the commander to listen on it; the link shows once it does. Where
 /// the command line chose, the choice shows why and takes no press.
 #[test]
-fn a_machine_can_be_added_once_the_lan_or_tailnet_reaches_the_commander() {
+fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
     use ftll_protocol::machine::{self, Network, Reach};
     let (mut rt, rec) = runtime(|s| {
         connected(s);
@@ -777,7 +777,7 @@ fn a_machine_can_be_added_once_the_lan_or_tailnet_reaches_the_commander() {
     assert!(rt.find("onboarding-continue").is_some() && rt.find("onboarding-back").is_some());
     assert!(rt.find("onboarding-skip").is_none());
 
-    rt.click("reach-LAN");
+    rt.click("reach-Other machines");
     rt.frame(1.0 / 60.0);
     let set = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Reach { reach: Reach::Lan })));
     assert!(
@@ -814,7 +814,7 @@ fn a_machine_can_be_added_once_the_lan_or_tailnet_reaches_the_commander() {
             network: network(Reach::ThisMachine, Some(why)),
         },
     );
-    rt.click("reach-LAN");
+    rt.click("reach-Other machines");
     rt.frame(1.0 / 60.0);
     assert!(
         !rec.asked()

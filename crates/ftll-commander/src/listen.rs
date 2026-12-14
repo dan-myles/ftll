@@ -1,18 +1,20 @@
-//! Where the commander listens: `--listen loopback|lan|tailscale|ADDR`.
+//! Where the commander listens: `--listen loopback|lan|ADDR`.
 //!
 //! Loopback is always among the addresses, so apps and `ftll pair` on this machine reach it with
 //! the local token. The other address takes TLS links from other machines (one port serves both;
 //! see [`crate::auth`]). Pairing links name the address other machines should dial.
 //!
 //! - `loopback` (the default): `127.0.0.1` only. Pairing works for this machine alone.
-//! - `lan`: every interface (`0.0.0.0`); links name this machine's LAN address.
-//! - `tailscale`: the tailnet address, from `tailscale ip -4`, or an interface in
-//!   `100.64.0.0/10` when the CLI isn't installed. No other service is involved.
+//! - `lan`: every interface (`0.0.0.0`); links name this machine's LAN address. iroh finds a
+//!   direct path over whichever interface reaches the peer (a VPN's too), and relays through the
+//!   commander when none does, so no network is special.
 //! - an address: that one, plus loopback.
+//!
+//! `tailscale`, from before T1, is read as `lan` with a warning, so old service flags still
+//! start.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::time::Duration;
 
 use ftll_link::pairing::Endpoint;
 use ftll_link::transport::tcp::TcpListener;
@@ -20,17 +22,13 @@ use ftll_link::transport::tcp::TcpListener;
 /// The warning on a pairing link when nothing outside this machine can reach it. A sentence, as
 /// the app shows it under the link and `ftll pair` prints it.
 pub const LOOPBACK_ONLY: &str = "Only this machine can use this link: the commander listens on 127.0.0.1 alone. \
-     To pair another machine, let the LAN or your tailnet reach it in the app (Settings, Machines), or start it \
-     with --listen lan or --listen tailscale.";
-
-/// How long `tailscale ip` may take.
-const TAILSCALE_CLI: Duration = Duration::from_secs(5);
+     To pair another machine, let other machines reach it in the app (Settings, Machines), or start it \
+     with --listen lan.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listen {
     Loopback,
     Lan,
-    Tailscale,
     Addr(IpAddr),
 }
 
@@ -40,7 +38,6 @@ impl Listen {
         match self {
             Listen::Loopback => "loopback".into(),
             Listen::Lan => "lan".into(),
-            Listen::Tailscale => "tailscale".into(),
             Listen::Addr(ip) => ip.to_string(),
         }
     }
@@ -49,7 +46,12 @@ impl Listen {
         match text {
             "loopback" | "localhost" => Ok(Listen::Loopback),
             "lan" => Ok(Listen::Lan),
-            "tailscale" => Ok(Listen::Tailscale),
+            // T1: before Tailscale went, this bound the tailnet address. Every interface
+            // serves the same machines now.
+            "tailscale" => {
+                tracing::warn!("--listen tailscale is gone; listening as --listen lan");
+                Ok(Listen::Lan)
+            }
             other => other
                 .trim_start_matches('[')
                 .trim_end_matches(']')
@@ -61,9 +63,7 @@ impl Listen {
                         Listen::Addr(ip)
                     }
                 })
-                .map_err(|_| {
-                    format!("--listen takes lan, tailscale, loopback or an IP address, not {other:?}")
-                }),
+                .map_err(|_| format!("--listen takes lan, loopback or an IP address, not {other:?}")),
         }
     }
 }
@@ -109,10 +109,6 @@ pub async fn bind(listen: &Listen, port: u16) -> io::Result<Bound> {
                 Some("no LAN address found on this machine; pass --host to `ftll pair` with one other machines can reach".to_owned()),
             ),
         },
-        Listen::Tailscale => {
-            let ip = tailscale_address().await?;
-            (Some(ip), ip, None)
-        }
         Listen::Addr(ip) if ip.is_unspecified() => (
             Some(*ip),
             lan_address().unwrap_or(loopback),
@@ -155,19 +151,21 @@ pub async fn bind(listen: &Listen, port: u16) -> io::Result<Bound> {
     })
 }
 
-pub(crate) fn is_tailnet(ip: Ipv4Addr) -> bool {
+/// Shared address space (100.64.0.0/10, RFC 6598): carrier-grade NAT and overlay networks.
+/// Never the LAN address a pairing link names when a private one exists.
+pub(crate) fn is_shared(ip: Ipv4Addr) -> bool {
     let [a, b, ..] = ip.octets();
     a == 100 && (64..128).contains(&b)
 }
 
-/// This machine's LAN address: a private IPv4 address that isn't the tailnet's, or else any
-/// non-loopback IPv4 address.
+/// This machine's LAN address: a private IPv4 address outside shared address space, or else
+/// any non-loopback IPv4 address.
 pub(crate) fn lan_address() -> Option<IpAddr> {
     let addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .ok()?
         .into_iter()
         .filter_map(|interface| match interface.ip() {
-            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() && !is_tailnet(ip) => Some(ip),
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() && !is_shared(ip) => Some(ip),
             _ => None,
         })
         .collect();
@@ -178,46 +176,6 @@ pub(crate) fn lan_address() -> Option<IpAddr> {
         .map(|ip| IpAddr::V4(*ip))
 }
 
-/// The tailnet address: `tailscale ip -4`, or an interface in `100.64.0.0/10`.
-async fn tailscale_address() -> io::Result<IpAddr> {
-    let cli = tokio::time::timeout(
-        TAILSCALE_CLI,
-        tokio::process::Command::new("tailscale")
-            .args(["ip", "-4"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await;
-    if let Ok(Ok(output)) = cli
-        && output.status.success()
-        && let Some(ip) = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find_map(|line| line.trim().parse::<Ipv4Addr>().ok())
-    {
-        return Ok(IpAddr::V4(ip));
-    }
-    let interface = tokio::task::spawn_blocking(|| {
-        if_addrs::get_if_addrs()
-            .ok()?
-            .into_iter()
-            .find_map(|interface| match interface.ip() {
-                IpAddr::V4(ip) if is_tailnet(ip) => Some(IpAddr::V4(ip)),
-                _ => None,
-            })
-    })
-    .await
-    .map_err(io::Error::other)?;
-    interface.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "no Tailscale address on this machine: `tailscale ip -4` found none and no interface is in \
-             100.64.0.0/10. Is Tailscale up?",
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,16 +183,20 @@ mod tests {
     #[test]
     fn listen_names_and_addresses_parse() {
         assert_eq!(Listen::parse("lan"), Ok(Listen::Lan));
-        assert_eq!(Listen::parse("tailscale"), Ok(Listen::Tailscale));
+        assert_eq!(
+            Listen::parse("tailscale"),
+            Ok(Listen::Lan),
+            "old flags still start"
+        );
         assert_eq!(Listen::parse("127.0.0.1"), Ok(Listen::Loopback));
         assert_eq!(
             Listen::parse("10.1.2.3"),
             Ok(Listen::Addr("10.1.2.3".parse().unwrap()))
         );
         assert_eq!(Listen::parse("[::1]"), Ok(Listen::Loopback));
-        assert!(Listen::parse("wifi").unwrap_err().contains("lan, tailscale"));
-        assert!(is_tailnet(Ipv4Addr::new(100, 101, 2, 3)));
-        assert!(!is_tailnet(Ipv4Addr::new(100, 128, 0, 1)));
+        assert!(Listen::parse("wifi").unwrap_err().contains("lan, loopback"));
+        assert!(is_shared(Ipv4Addr::new(100, 101, 2, 3)));
+        assert!(!is_shared(Ipv4Addr::new(100, 128, 0, 1)));
     }
 
     #[tokio::test]

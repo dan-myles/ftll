@@ -19,7 +19,8 @@ And the clarification:
 > but yeah b3 project hub doesnt have this sort of commander idea, this is my idea, but i want it really bad, but also b3 has a LOT of changes to make sort of these long term orchestrators possible, so yeah we have some original ideas here but also taking some features from open source projects !
 
 Standing decisions that still hold: native Rune only (no webviews, no Electron); no extra
-infrastructure (no hosted relay, cloud or accounts; LAN, Tailscale or SSH); native and fast; OpenCode
+infrastructure (no hosted relay, cloud or accounts; iroh with the commander's own relay, SSH to
+bootstrap); native and fast; OpenCode
 behind the `Backend` trait and no FTLL agent loop; no CLIProxyAPI; account switching is the user's
 choice and auto-rotation is opt-in; the UI never touches a machine; SQLite event log with UI state as
 a fold.
@@ -172,7 +173,7 @@ queue). Both read the commander log with the same cursor rules as the shell.
 | --- | --- | --- |
 | In-memory (`ftll up`) | none needed | none needed |
 | Loopback TCP (app on the commander's machine) | none | a token in `~/.ftll/commander/local.token`, mode 0600 |
-| LAN or Tailscale TCP | TLS 1.3 (rustls), self-signed commander certificate, **pinned** by fingerprint at pairing | device token |
+| LAN TCP | TLS 1.3 (rustls), self-signed commander certificate, **pinned** by fingerprint at pairing | device token |
 | SSH (`ssh host ftll satellite --stdio`) | SSH | SSH; the link is trusted as the SSH user |
 
 - **Commander identity.** `ftll commander` generates a certificate on first run. Its SHA-256
@@ -187,18 +188,19 @@ queue). Both read the commander log with the same cursor rules as the shell.
   `Hello.auth = token`.
 - **Scopes** for clients, narrowing only, after T3: `read`, `operate` (send, approve, terminals),
   `admin` (pair, revoke, config, secrets). Satellites have one fixed capability set.
-- **Device approval.** A device that connects with no code (typed address, or found on the tailnet)
+- **Device approval.** A device that connects with no code (typed address, or the commander's key alone)
   lands in `pending`. An `admin` client or `ftll devices approve <id>` admits it, after comparing a
   6-word phrase derived from both sides' keys shown on both screens.
 - **Revocation.** `device.revoke` deletes the token hash and drops that device's live links in the
   same transaction. A revoked satellite's mirror stays readable; its threads show as stranded and
   can be transferred if the machine is paired again.
-- **Tailscale.** No special case: bind the listener to the tailnet address (`--listen tailscale`
-  resolves it) and pair as on LAN. Opt-in (`machines.tailscale_approve`, off by default): while
-  the commander is reached over Tailscale, a machine that asks to join from the tailnet is let in
-  at once when `tailscale whois` says it is signed in to the commander's own account; anything else
-  (another account, a tagged node, a `whois` failure) waits for a person (N3/S5,
-  `crates/ftll-commander/src/auth/tailnet.rs`).
+- **No Tailscale (T1, user, 2026-12-14: "I don't want it to be dependent on tailscale
+  whatsoever").** FTLL doesn't name, call or special-case it. A machine on a VPN of any kind is
+  just another interface to iroh, which finds a direct path over it when one exists. N3/S5's
+  `tailscale whois` auto-approval and F3's `--listen tailscale` were removed; a person approves
+  every device that asks. `--listen tailscale` in old service flags and a `tailnet` choice in
+  `reach.json` read as `lan`, and the stored `machines.tailscale_approve` value is deleted
+  (settings step 2).
 - **No accounts.** A hosted commander later puts an account layer in front of the same listener and
   swaps the self-signed certificate for a real one. Satellites and clients still dial out to it with
   a token. Nothing in this section changes shape.
@@ -207,10 +209,9 @@ As built (unit C3):
 
 - **One port, two speeds.** The commander reads the first byte of each connection: a TLS handshake
   record (`0x16`) gets TLS 1.3 (rustls on aws-lc-rs, which prefers a post-quantum key exchange);
-  anything else is a plaintext link, admitted only from loopback. `--listen lan` binds `0.0.0.0`,
-  `--listen tailscale` the tailnet address and loopback, on the same port.
+  anything else is a plaintext link, admitted only from loopback. `--listen lan` binds `0.0.0.0` on the same port.
 - **Chosen in the app (F3).** Without `--listen`, the commander listens where the app last chose
-  (`machine.reach`: this machine only, LAN or Tailscale), kept in `reach.json` in its folder. A
+  (`machine.reach`: this machine only, or other machines), kept in `reach.json` in its folder. A
   change rebinds at once: the old listeners stop accepting (links already open stay), the new ones
   take the same port, and the iroh endpoint and the commander's relay move with them (iroh links
   reconnect on their own). If the new address can't be bound, the old one is bound again and the
@@ -265,7 +266,7 @@ As built (unit N1, iroh):
   needed. It admits only the commander itself, its devices' keys, and devices presenting an open
   pairing code's hash (`ftll join` before it has paired).
 - **Relay modes** (`--relay`): `auto` (the default) uses the commander's relay when other machines
-  can reach it (a public address, a VPS, a tailnet address) and n0's relays and DNS when they
+  can reach it (a public address, a VPS, a shared 100.64.0.0/10 address) and n0's relays and DNS when they
   can't (a private LAN address), re-checked every 30 s with a logged switch; `commander` never
   touches n0; `n0`; a relay's URL; `off` (LAN and direct only). mDNS announces the commander on
   the LAN unless it listens on loopback. In `commander` mode there is no n0 relay and no n0 DNS:
@@ -870,7 +871,7 @@ One scheduler on the commander, merging B3's timers and T3's scheduled tasks.
   down fires once on start (never a burst).
 - **Triggers**: thread finished or failed, task changed state, PR status changed (when the git unit
   lands), a webhook (`POST` to a per-automation path on the commander's listener, authenticated by a
-  per-automation secret; reachable on LAN or tailnet only, by the no-infrastructure rule), and a
+  per-automation secret; reachable from this machine and nearby networks only, by the no-infrastructure rule), and a
   follow-up timer an agent sets for itself with a cancel-on-event key.
 - **Actions**: wake a PM or captain with a prompt hint, start a new thread from a template (project,
   brief, model, placement), launch a swarm, or continue an existing thread.
@@ -1011,8 +1012,8 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `apps/cli/src/agent.r
   the link's device, under the request id (namespaced per device) with receipts like any call.
   `ftll mcp serve --agent NAME` is an MCP server on stdio that sends each `tools/call` as
   `tool.call`, resending under the same id on a new link if one drops; `ftll call` and `ftll tools`
-  do the same from the shell. `POST /mcp` on the commander's port (beside webhooks: this machine,
-  LAN and tailnet only; a bearer device token, plain HTTP only from loopback and the tailnet) serves
+  do the same from the shell. `POST /mcp` on the commander's port (beside webhooks: this machine
+  and nearby networks only; a bearer device token, plain HTTP only from loopback) serves
   the same tools. `ftll pair --agent NAME` mints the device (`read` and `operate` unless
   `--scopes`), redeems it at once and keeps its token in the keychain under `~/.ftll/agents/NAME`;
   `--remote` prints a link for `ftll join --agent` elsewhere. An outside agent's mailbox
@@ -1076,7 +1077,7 @@ quiet hours and DND apply to notifications, never to the queue itself.
 
 ```
 ftll up                         commander + home satellite in one process (default install)
-ftll commander [--listen lan|tailscale|ADDR] [--port 7420] [--data-dir D]
+ftll commander [--listen lan|ADDR] [--port 7420] [--data-dir D]
 ftll satellite [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 ftll satellite --stdio          a satellite speaking the link on stdin/stdout (for SSH)
 
@@ -1134,8 +1135,7 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
     what to do and what `ssh` said.
   - **Agents** can't add or unlink machines: like pairing, it is a person's trust decision
     (`ftll_mcp::coverage`).
-  - `--listen tailscale` needs nothing more: C3 and F3 bind the tailnet address, and an SSH link
-    doesn't need the commander reachable at all, since the commander dials out.
+  - An SSH link doesn't need the commander reachable at all, since the commander dials out.
 - The app's first run: connect to `127.0.0.1:7420`; if nothing answers, start the embedded
   `ftll up` detached (as it starts `ftlld` today). "Connect to a commander…" takes a pairing link
   instead, and the app then runs nothing locally.
@@ -1221,7 +1221,7 @@ Source shorthand: `H/` `apps/server/src/projectHub/`, `HM/` `apps/server/src/mcp
 
 Existing rows to edit: "Peer links: server-to-server delegation" → `out`, superseded by the commander
 (`ftll_thread` across machines). "Load balancing new threads across machines" → covered by
-"Placement" below. "Desktop-managed SSH", "LAN pairing", "Tailscale route", "Pairing auth" → keep,
+"Placement" below. "Desktop-managed SSH", "LAN pairing", "Pairing auth" → keep,
 evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automations" below.
 
 | Area | Feature | Priority | Status | FTLL evidence | Source |
@@ -1245,14 +1245,14 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Commander | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
 | Commander | `ftll doctor` | NICE | todo |  | T3 `S/cli/doctor.ts` |
 | Commander | Export and import of commander state; move a commander without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
-| Commander | Tailscale `whois` auto-approval of tailnet peers | NICE | done | N3/S5, see `docs/PARITY.md` | FTLL §2.2 |
+| Commander | Tailscale `whois` auto-approval of tailnet peers | — | out | user: no Tailscale dependency; iroh instead (T1) | FTLL §2.2 |
 | Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
 | Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
 | Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |
 | MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | todo |  | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
 | MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo |  | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
 | MCP tools | `ask_user` | CORE | todo |  | T3 `user_input_request` |
-| MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, tailnet only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
+| MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, nearby networks only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
 | Project hub | Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings | CORE | todo |  | `H/ProjectHubService.ts`, `HW/ProjectHubPage.tsx`; changelog `.21`, `.14` |
 | Project hub | Project manager thread with model picker | CORE | todo |  | `H/ProjectHubRuntime.ts`; changelog `.14` |
 | Project hub | Event inbox, coalescing and the wake loop | CORE | todo |  | `H/ProjectInboxService.ts`, `H/ProjectHubEventFeeders.ts` |
@@ -1309,7 +1309,7 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Artifacts | HTML artifacts: open in the system browser from a signed commander URL | IMP | todo | no inline render: no webviews | `H/ProjectArtifactBrowserPreview.ts`; changelog `.20` |
 | Artifacts | Interactive HTML "Artifact Studio" inline, with live data | — | out | out: needs a webview. HTML opens in the browser instead | `HW/ArtifactStudioFrame.tsx` |
 | Artifacts | Public and email-invited share links on hosted pages | — | out | out: hosted (`app.b3hub.dev`, `sandbox.b3tunnels.dev`). Equivalent below | `H/ProjectArtifactShareService.ts`, `HU/shareable-artifacts.md` |
-| Artifacts | LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
+| Artifacts | LAN share link served by the commander, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
 | Artifacts | External comments synced from shared pages | — | out | out: depends on hosted shares | `H/ProjectArtifactShareSyncService.ts` |
 | Automations | Timers: once, interval, fixed time with weekdays and timezone | CORE | todo |  | `H/ProjectTimerService.ts`, `HC` `ProjectHubTimerSchedule` |
 | Automations | Follow-up timers set by agents, cancel-on-event | IMP | todo |  | `HM/tools.ts` `schedule_timer` |
@@ -1337,7 +1337,7 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Swarms | `collect: review` starts a reviewer per result | NICE | todo |  | FTLL §3.5 |
 | Integrations | Slack bridge over B3's relay with one-click OAuth | — | out | out: hosted relay | `H/slack/SlackRelayTransport.test.ts`; changelog `.31` |
 | Integrations | Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts | NICE | todo | self-hostable: the commander dials Slack outbound; no FTLL infrastructure | `H/slack/*`, `HU/project-hub-slack.md` |
-| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. LAN, Tailscale, SSH instead | changelog `.28` |
+| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. iroh with the commander's own relay, SSH instead | changelog `.28` |
 | Integrations | Hosted web app | — | out | out: native only | changelog `.13` |
 | Integrations | Product analytics and automatic agent feedback | — | out | out: no telemetry service | changelog `.16`, `.21` |
 | Fork upkeep | Upstream scout, merge train, brand overlay, workflow lockdown, i18n merge, TestFlight and devbox release scripts | — | out | out: B3's own fork maintenance, not product | `HS/*` |
@@ -1691,7 +1691,7 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   never fires it again, a swarm's orchestrator ending its turn is never a trigger, and an
   automation that fires 30 times on events in an hour is paused.
 - **Webhooks** share the commander's port: a link opens with `FTLL-LINK/1`, so a first byte that
-  is any other capital is HTTP. Loopback, private, link-local and tailnet (100.64/10, ULA) peers
+  is any other capital is HTTP. Loopback, private, link-local, shared (100.64/10) and ULA peers
   only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
   as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
   logged; an unknown automation and a wrong secret get the same 401. Bodies are capped at 64 KB.
@@ -1881,7 +1881,7 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
   `ftll_swarm` take them). Automations launch batches (see Automations, "Batches (H10)").
 
 **P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
-Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`), `--listen tailscale`,
+Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`),
 "Add machine over SSH" in the Machines screen.
 Owns: `apps/cli/src/ssh.rs`, `ftll-link/src/stdio.rs` additions.
 Evidence: against `ssh localhost` with a second data dir: the machine appears online, runs a

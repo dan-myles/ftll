@@ -1,4 +1,4 @@
-//! Dogfood follow-ups (F3): who can reach the commander (this Mac only, the LAN, the tailnet),
+//! Dogfood follow-ups (F3): who can reach the commander (this Mac only, or other machines),
 //! in Settings, Machines and in onboarding's "Add another machine".
 //!
 //! - Read with `machine.network`, changed with `machine.reach`; the commander rebinds at once
@@ -36,8 +36,8 @@ impl Reach {
         self.network.as_ref()?.reach
     }
 
-    /// Whether another machine can reach the commander: the LAN or the tailnet, or an address
-    /// of its own (`--listen ADDR`).
+    /// Whether another machine can reach the commander: every interface, or an address of its
+    /// own (`--listen ADDR`).
     pub fn outside(&self) -> bool {
         self.network
             .as_ref()
@@ -46,13 +46,12 @@ impl Reach {
 }
 
 /// The segments, in order.
-const NAMES: [&str; 3] = ["This Mac only", "LAN", "Tailscale"];
+const NAMES: [&str; 2] = ["This Mac only", "Other machines"];
 
 fn index(choice: Choice) -> usize {
     match choice {
         Choice::ThisMachine => 0,
         Choice::Lan => 1,
-        Choice::Tailnet => 2,
     }
 }
 
@@ -60,9 +59,8 @@ fn index(choice: Choice) -> usize {
 pub fn about(choice: Choice) -> &'static str {
     match choice {
         Choice::ThisMachine => "Only apps on this Mac connect. Other machines can't reach the commander.",
-        Choice::Lan => "Machines on this network connect, encrypted, once they're paired.",
-        Choice::Tailnet => {
-            "Machines on your tailnet connect from anywhere, once they're paired. Tailscale must be up."
+        Choice::Lan => {
+            "Paired machines connect over iroh, encrypted: directly when they can, through a relay when they can't."
         }
     }
 }
@@ -129,7 +127,7 @@ impl State {
     }
 }
 
-/// The control: three segments, what the chosen one means, and why it can't change or didn't.
+/// The control: two segments, what the chosen one means, and why it can't change or didn't.
 pub fn control(s: &State, th: &Theme) -> El {
     let r = &s.machines.reach;
     let fixed = r.network.as_ref().and_then(|n| n.reach_fixed.clone());

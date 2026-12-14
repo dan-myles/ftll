@@ -11,7 +11,7 @@ pub fn connecting(s: &mut State) {
 
 pub fn unavailable(s: &mut State) {
     connecting(s);
-    s.machines.commander_route = Some("Tailscale · studio.tail1234.ts.net:7420".into());
+    s.machines.commander_route = Some("iroh · 3f9c2a7be01d…".into());
     s.first_contact = crate::home::FirstContact::Unreachable;
 }
 

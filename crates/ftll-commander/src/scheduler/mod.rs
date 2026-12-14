@@ -8,7 +8,7 @@
 //!   satellite's receipts make a thread start once. A schedule missed while the commander was down
 //!   fires once when it is back, never a burst.
 //! - [`hook`]: webhooks, `POST /hooks/<id>` on the commander's own port, from this machine, the
-//!   LAN or the tailnet, with the automation's secret.
+//!   LAN, with the automation's secret.
 //! - [`tool`]: `schedule_timer`, `list_timers` and `cancel_timer`, the follow-ups an agent sets
 //!   for itself through `project_hub`.
 //!

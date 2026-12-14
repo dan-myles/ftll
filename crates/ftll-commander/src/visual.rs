@@ -280,7 +280,7 @@ impl Visuals {
     }
 }
 
-/// Where a browser on this machine (or the LAN, or the tailnet) reaches the commander.
+/// Where a browser on this machine (or the LAN) reaches the commander.
 fn base(commander: &Commander) -> Result<String, RpcError> {
     let endpoint = commander.trust().advertised().ok_or_else(|| {
         RpcError::new(

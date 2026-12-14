@@ -158,7 +158,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | --- | --- |
 | `config` | Flags, environment and the data folder (`~/.ftll/commander`) |
 | `auth` | Who may link and what they may do: TLS on the shared port, the local token, devices and pairing codes (hashes only, a `trust` subject in `commander.sqlite`), scopes per request, approval and revocation that closes live links |
-| `listen` | `--listen loopback|lan|tailscale|ADDR`: the addresses bound, and the one pairing links name |
+| `listen` | `--listen loopback|lan|ADDR`: the addresses bound, and the one pairing links name |
 | `network` | iroh beside TCP: the endpoint, `--transport`, `--relay auto|commander|n0|URL|off` and its re-checks, each link's route (direct, LAN, relayed and by whom) |
 | `relay` | The commander's own iroh relay, in process: HTTPS with the commander's key, QUIC address discovery, only its own devices admitted |
 | `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
@@ -909,7 +909,7 @@ it. Automatic rotation across accounts is not built and stays opt-in if it ever 
 
 The plan is in [COMMANDER.md](COMMANDER.md) section 2: the app talks only to the commander;
 satellites dial out to it over a memory link (`ftll up`), iroh (QUIC by key, the default), TCP with
-TLS (LAN or Tailscale) or SSH stdio (`ssh host ftll satellite --stdio`). Today the app and `ftll up`
+TLS (loopback and the LAN) or SSH stdio (`ssh host ftll satellite --stdio`). Today the app and `ftll up`
 run on one machine over loopback.
 
 No hosted services and no cloud: everything runs on the user's machines. The one exception is a

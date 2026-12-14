@@ -794,7 +794,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Leave a comment" => "Dejar un comentario",
         "Leave a comment, or say what to change" => "Deja un comentario o explica qué cambiar",
         "Leave empty to ask the endpoint" => "Déjalo en blanco para consultar el servidor",
-        "Let my tailnet's machines in" => "Permitir equipos de mi red de Tailscale",
         "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault." => {
             "Permite que una persona active un enjambre desde Slack y responda a sus avisos. FTLL comparte títulos y opciones en la pestaña Inicio de Slack. Requiere SLACK_APP_TOKEN y SLACK_BOT_TOKEN en la bóveda del coordinador."
         }
@@ -833,11 +832,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         }
         "Machine name" => "Nombre del equipo",
         "Machine" => "Equipo",
-        "Machines on this network connect, encrypted, once they're paired." => {
-            "Los equipos vinculados de esta red se conectan con cifrado."
-        }
-        "Machines on your tailnet connect from anywhere, once they're paired. Tailscale must be up." => {
-            "Los equipos vinculados de tu red de Tailscale pueden conectarse desde cualquier lugar. Tailscale debe estar activo."
+        "Paired machines connect over iroh, encrypted: directly when they can, through a relay when they can't." => {
+            "Los equipos vinculados se conectan por iroh, con cifrado: directamente cuando pueden y, si no, a través de un relé."
         }
         "Machines" => "Equipos",
         "Match theme" => "Según el tema",
@@ -1710,7 +1706,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Swarms" => "Enjambres",
         "System" => "Sistema",
         "Tab to use" => "Tab para usar",
-        "Tailscale" => "Tailscale",
         "Taken by hand" => "Manual",
         "Tasks" => "Tareas",
         "Terminal output:" => "Salida del terminal:",
@@ -2009,7 +2004,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Try again" => "Reintentar",
         "Tue" => "mar",
         "Turn into project" => "Convertir en proyecto",
-        "Turn on Tailscale above to use this." => "Activa Tailscale arriba para usar esta opción.",
         "Turn" => "Turno",
         "Turned off" => "Desactivados",
         "Turned on, 1 model" => "Activado, 1 modelo",
@@ -2129,9 +2123,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Aquí verás los planes, informes, capturas de pantalla y referencias al código que publiquen los agentes. Puedes consultar cada versión y añadir comentarios."
         }
         "When it fires" => "Cuándo se activa",
-        "When other machines reach this commander over Tailscale, a machine signed in to the same Tailscale account that asks to join is approved at once, as Tailscale vouches for it. Off, every new machine waits for you to compare its phrase." => {
-            "Cuando otros equipos se conectan a este coordinador por Tailscale, se aprueban automáticamente los que usan la misma cuenta de Tailscale. Si desactivas esta opción, cada equipo nuevo espera a que compruebes su frase."
-        }
         "When quiet hours start, as 22:00." => "Inicio del horario de silencio, por ejemplo 22:00.",
         "When they end, as 07:00." => "Fin del horario de silencio, por ejemplo 07:00.",
         "When" => "Cuándo",

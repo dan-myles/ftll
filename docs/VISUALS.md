@@ -166,8 +166,8 @@ card carries the title, so the guide tells agents not to repeat it as a heading.
 - **Save as PNG** saves the render in the theme on screen, through the system's save panel
   (Rune's file handle; the app itself reads and writes no files).
 - **Open in browser** asks the commander for a short-lived page (`visual.open`): read-only,
-  served at `GET /visual/<token>` on the commander's port for ten minutes, to this machine, the
-  LAN and the tailnet, under `Content-Security-Policy: default-src 'none'`, with FTLL's fonts
+  served at `GET /visual/<token>` on the commander's port for ten minutes, to this machine and
+  nearby networks, under `Content-Security-Policy: default-src 'none'`, with FTLL's fonts
   served beside it.
 
 While it renders the card holds a quiet placeholder of the height the agent hinted. A failed

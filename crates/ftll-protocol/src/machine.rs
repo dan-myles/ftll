@@ -145,26 +145,26 @@ pub struct Network {
 }
 
 // Dogfood follow-ups (F3)
-/// Who can reach the commander: this machine alone (loopback), the local network (every
-/// interface, over TLS or iroh), or the tailnet (its Tailscale address, and loopback).
+/// Who can reach the commander: this machine alone (loopback), or other machines (every
+/// interface; iroh finds a direct path over any of them, else relays through the commander).
+/// `tailnet`, from before protocol 91, reads as `lan` (T1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reach {
     #[default]
     ThisMachine,
+    #[serde(alias = "tailnet")]
     Lan,
-    Tailnet,
 }
 
 impl Reach {
-    pub const ALL: [Reach; 3] = [Reach::ThisMachine, Reach::Lan, Reach::Tailnet];
+    pub const ALL: [Reach; 2] = [Reach::ThisMachine, Reach::Lan];
 
     /// The name `--listen` takes for it.
     pub fn listen_name(self) -> &'static str {
         match self {
             Reach::ThisMachine => "loopback",
             Reach::Lan => "lan",
-            Reach::Tailnet => "tailscale",
         }
     }
 
@@ -712,10 +712,6 @@ pub struct Device {
     /// Its iroh key, once it has linked over iroh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    // N3/S5
-    /// Who let it in when no person did: "Tailscale (dan@example.com)".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_by: Option<String>,
 }
 
 /// The answer to [`Command::DevicePair`].

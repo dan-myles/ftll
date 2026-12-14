@@ -967,57 +967,6 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
     assert_eq!(recorder.last().1, Command::Backup(Backup::List));
 }
 
-/// N3/S5: Tailscale vouching is a switch on Settings › Machines, off until turned on, and
-/// turning it on sends the one setting to the commander.
-#[test]
-fn letting_the_tailnets_machines_in_is_off_until_switched_on() {
-    use ftll_protocol::machine::{self, Network, Reach};
-    let (mut rt, recorder, _) = runtime(fleet);
-    rt.update(|s: &mut State, _| s.open_settings_page(Page::Machines));
-    step(&mut rt);
-    let (get, _) = recorder.find(|c| matches!(c, Command::Settings(settings::Command::Get)));
-    values(&mut rt, get, Values::default());
-    assert_eq!(
-        super::resolved(&rt.state, "machines.tailscale_approve")
-            .unwrap()
-            .value,
-        false,
-        "off by default"
-    );
-    let network = |reach| {
-        Ok(Reply::Network {
-            network: Network {
-                reach: Some(reach),
-                ..Default::default()
-            },
-        })
-    };
-    let (read, _) = recorder.find(|c| matches!(c, Command::Machine(machine::Command::Network)));
-    answer(&mut rt, read, network(Reach::Lan));
-
-    // On the LAN the commander vouches for no one: the switch says why and takes no press.
-    assert!(rt.find("waits-machines.tailscale_approve").is_some());
-    let sent = recorder.count();
-    rt.click("toggle-machines.tailscale_approve");
-    step(&mut rt);
-    assert_eq!(recorder.count(), sent, "a press while on the LAN sends nothing");
-
-    press(&mut rt, "reach-Tailscale");
-    let (set, _) = recorder.find(|c| matches!(c, Command::Machine(machine::Command::Reach { .. })));
-    answer(&mut rt, set, network(Reach::Tailnet));
-    assert!(rt.find("waits-machines.tailscale_approve").is_none());
-    press(&mut rt, "toggle-machines.tailscale_approve");
-    let (_, command) = recorder.last();
-    assert!(
-        matches!(
-            &command,
-            Command::Settings(settings::Command::Set { key, level: Level::Global, value: Some(v), .. })
-                if key == "machines.tailscale_approve" && *v == true
-        ),
-        "{command:?}"
-    );
-}
-
 // Diagnostics (N3/S5)
 #[test]
 fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {

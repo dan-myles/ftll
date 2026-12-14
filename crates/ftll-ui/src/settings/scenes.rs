@@ -457,20 +457,6 @@ pub fn machines(s: &mut State) {
     );
 }
 
-/// N3/S5: reached over Tailscale, with the tailnet's machines let in.
-pub fn machines_tailnet(s: &mut State) {
-    on_machines(
-        s,
-        ftll_protocol::machine::Network {
-            reach: Some(ftll_protocol::machine::Reach::Tailnet),
-            ..Default::default()
-        },
-    );
-    if let Some(values) = s.settings.commander.as_mut() {
-        values.put("machines.tailscale_approve", Level::Global, Some(json!(true)));
-    }
-}
-
 /// Dogfood follow-ups (F3): started with `--listen`, so the choice shows why it can't change.
 pub fn machines_fixed(s: &mut State) {
     on_machines(

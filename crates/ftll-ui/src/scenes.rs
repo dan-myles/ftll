@@ -446,11 +446,6 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::repositories_edit,
     ),
     ("settings-machines", crate::settings::scenes::machines),
-    // N3/S5
-    (
-        "settings-machines-tailnet",
-        crate::settings::scenes::machines_tailnet,
-    ),
     // Export, import, backup (P3)
     ("settings-backups", crate::settings::scenes::backups),
     (

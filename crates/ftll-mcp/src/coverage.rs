@@ -104,7 +104,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     (
         "machine.reach",
         Excluded(
-            "opening the commander to the LAN or the tailnet is a person's decision about their network, as \
+            "opening the commander to other machines is a person's decision about their network, as \
 pairing is; agents read it with `machine network`",
         ),
     ),

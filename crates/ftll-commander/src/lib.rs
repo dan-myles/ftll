@@ -10,9 +10,9 @@
 //! - [`config`]: flags, environment and the data folder (`~/.ftll/commander`).
 //! - [`auth`]: who may link: TLS with a pinned certificate, the local token, paired devices and
 //!   their scopes, pairing codes, approval and revocation.
-//! - [`listen`]: where the commander listens (`--listen lan|tailscale|ADDR`).
+//! - [`listen`]: where the commander listens (`--listen lan|ADDR`).
 //! - [`network`]: iroh, its relay mode (`--relay auto|commander|n0|URL|off`), and each link's route.
-//! - [`reach`]: who can reach it (this machine, the LAN, the tailnet), chosen in the app and
+//! - [`reach`]: who can reach it (this machine, or other machines too), chosen in the app and
 //!   changed while it runs.
 //! - [`relay`]: the commander's own iroh relay, run in this process.
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
@@ -247,8 +247,6 @@ pub async fn listen_and_serve(
     // Dogfood follow-ups (F3): the accept loops belong to the reach, which can move them.
     let (reach, mut failures) = reach::Reach::serve(&commander, dir, listen.clone(), fixed, bound);
     commander.set_reach(reach);
-    // N3/S5: Tailscale vouching, as reach and the setting have it now.
-    reach::sync_tailnet(&commander).await;
     listening(local);
     // Until a listener fails.
     failures.recv().await.unwrap_or(Ok(()))

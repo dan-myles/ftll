@@ -851,9 +851,9 @@ mod tests {
 
         // Without the fragment it's a request to be approved.
         assert_eq!(
-            "ftll://studio.tail1.ts.net:7420".parse::<Join>(),
+            "ftll://studio.example.lan:7420".parse::<Join>(),
             Ok(Join::Ask(Endpoint {
-                host: "studio.tail1.ts.net".into(),
+                host: "studio.example.lan".into(),
                 port: 7420
             }))
         );

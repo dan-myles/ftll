@@ -314,7 +314,7 @@ pub fn issue_rows() -> Vec<ftll_protocol::issues::Row> {
                 2,
             )
         },
-        issue(41, "Pairing over Tailscale asks twice", "bo", &["fleet"], 6),
+        issue(41, "Pairing over a relay asks twice", "bo", &["fleet"], 6),
         issue(39, "Search misses words in tool output", "cy", &[], 30),
         issue(36, "Export a thread as markdown", "you", &["idea"], 90),
     ]

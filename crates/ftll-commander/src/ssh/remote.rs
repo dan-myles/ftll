@@ -250,7 +250,7 @@ pub fn classify(target: &str, said: &str) -> Option<SshFailure> {
         return Some(failure(
             SshProblem::Unreachable,
             format!("{host} didn't answer."),
-            "Check that it's on, and on this network or your tailnet.",
+            "Check that it's on, and that this machine can reach it.",
             said_some,
         ));
     }

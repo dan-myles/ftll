@@ -52,15 +52,11 @@ pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 /// A configured target doesn't tell us which network carried a packet. Name the
-/// transport we actually dial, and recognise a Tailscale DNS name when present.
+/// transport we actually dial.
 pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
     if let Some(remote) = &config.remote {
         let endpoint = &remote.commander;
-        let via = match endpoint.rsplit_once(':') {
-            None => "iroh",
-            Some((host, _)) if host.to_ascii_lowercase().ends_with(".ts.net") => "Tailscale",
-            _ => "TLS",
-        };
+        let via = if endpoint.contains(':') { "TLS" } else { "iroh" };
         return format!("{via} · {endpoint}");
     }
     let via = if config.addr.ip().is_loopback() {

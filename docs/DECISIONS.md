@@ -367,7 +367,7 @@ Accepted the worker's choices:
 ## Relay mode auto (user, 2026-12-09)
 The user said: "yeah go with auto as default". This replaces the brief's default of `commander`.
 - **`--relay auto` (the default).**
-  - The commander's own relay only, with no n0 relay and no n0 DNS, when other machines can reach the commander: a public address, a VPS, or a tailnet address. Loopback counts too.
+  - The commander's own relay only, with no n0 relay and no n0 DNS, when other machines can reach the commander: a public address, a VPS, or a shared (100.64.0.0/10) address. Loopback counts too.
   - n0's public relays and DNS/pkarr when they can't, which means a private LAN address behind NAT. iroh then hole-punches to direct paths.
   - Same-LAN peers always go direct through mDNS.
   - Re-checked every 30 s. A change rebinds the endpoint on the same key and port and is logged; links reconnect and resume.

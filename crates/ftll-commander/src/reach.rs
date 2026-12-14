@@ -1,15 +1,14 @@
 //! Dogfood follow-ups (F3): who can reach the commander, chosen in the app (`machine.reach`)
 //! and changed while it runs.
 //!
-//! - **This machine only** listens on loopback; **LAN** on every interface; **Tailscale** on the
-//!   tailnet address and loopback ([`crate::listen`]). Other machines link over TLS or iroh
-//!   either way, and a plaintext link is still admitted only from loopback ([`crate::auth`]).
+//! - **This machine only** listens on loopback; **Other machines** on every interface
+//!   ([`crate::listen`]). Other machines link over iroh, and a plaintext link is still admitted
+//!   only from loopback ([`crate::auth`]). A `tailnet` choice kept before T1 reads as the LAN.
 //! - **A live rebind.** A change stops accepting on the old listeners (links already open stay:
 //!   each runs on a task of its own), binds the new ones on the same port, and moves the iroh
 //!   endpoint and the commander's relay to the new address. iroh links on the old endpoint
 //!   reconnect and resume on their own, as after `--relay auto` switches. If the new address
-//!   can't be bound (Tailscale isn't up), the old one is bound again and the change is refused
-//!   with the reason.
+//!   can't be bound, the old one is bound again and the change is refused with the reason.
 //! - **Kept.** The choice is written to `reach.json` in the commander's folder, and the next
 //!   start uses it.
 //! - **The command line wins.** `--listen` on `ftll up` or `ftll commander` (or in a service's
@@ -44,7 +43,6 @@ pub fn listen_for(choice: Choice) -> Listen {
     match choice {
         Choice::ThisMachine => Listen::Loopback,
         Choice::Lan => Listen::Lan,
-        Choice::Tailnet => Listen::Tailscale,
     }
 }
 
@@ -53,7 +51,6 @@ pub fn choice_of(listen: &Listen) -> Option<Choice> {
     match listen {
         Listen::Loopback => Some(Choice::ThisMachine),
         Listen::Lan => Some(Choice::Lan),
-        Listen::Tailscale => Some(Choice::Tailnet),
         Listen::Addr(_) => None,
     }
 }
@@ -238,7 +235,6 @@ fn reason(choice: Choice) -> &'static str {
     match choice {
         Choice::ThisMachine => "The commander couldn't listen on this machine alone",
         Choice::Lan => "The commander couldn't listen on the local network",
-        Choice::Tailnet => "The commander couldn't listen on the tailnet",
     }
 }
 
@@ -267,37 +263,13 @@ fn spawn(
         .collect()
 }
 
-// N3/S5
-/// Tailscale vouching on when the commander is reached over the tailnet and
-/// `machines.tailscale_approve` is on, with the commander's own tailnet address; off otherwise.
-/// Called at start and after a change of either. `FTLL_TAILSCALE` names another `tailscale`.
-pub async fn sync_tailnet(commander: &Arc<Commander>) {
-    let on = commander
-        .read(|core| {
-            crate::settings::store::load(core.conn())
-                .ok()?
-                .resolve("machines.tailscale_approve", None, None)
-                .value
-                .as_bool()
-        })
-        .await
-        .unwrap_or(false);
-    let over_tailnet = commander
-        .reach()
-        .is_some_and(|reach| reach.listen() == Listen::Tailscale);
-    let own = commander
-        .trust()
-        .advertised()
-        .and_then(|endpoint| endpoint.host.parse::<std::net::IpAddr>().ok())
-        .filter(|ip| crate::auth::tailnet::is_tailnet(*ip));
-    let tailscale = std::env::var_os("FTLL_TAILSCALE").map_or_else(|| "tailscale".into(), PathBuf::from);
-    let tailnet = match own {
-        Some(own) if on && over_tailnet => Some(crate::auth::tailnet::Tailnet { own, tailscale }),
-        _ => None,
-    };
-    tracing::info!(
-        vouching = tailnet.is_some(),
-        "Tailscale vouching for new machines"
-    );
-    commander.trust().set_tailnet(tailnet);
+#[cfg(test)]
+mod tests {
+    /// T1: a choice kept before Tailscale went still loads, as the LAN.
+    #[test]
+    fn a_kept_tailnet_choice_loads_as_the_lan() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(super::FILE), r#"{"reach":"tailnet"}"#).unwrap();
+        assert_eq!(super::kept(dir.path()), Some(super::Choice::Lan));
+    }
 }

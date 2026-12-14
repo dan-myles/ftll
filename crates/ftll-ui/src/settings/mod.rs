@@ -163,19 +163,6 @@ pub fn level_for(s: &State, def: &Def) -> Level {
     }
 }
 
-/// Why `key` can't be changed now, in a sentence, when another choice must come first.
-pub fn waits_on(s: &State, key: &str) -> Option<&'static str> {
-    match key {
-        // N3/S5: the commander vouches for tailnet machines only while it listens on the tailnet.
-        "machines.tailscale_approve"
-            if s.machines.reach.now() != Some(ftll_protocol::machine::Reach::Tailnet) =>
-        {
-            Some(s.tr("Turn on Tailscale above to use this."))
-        }
-        _ => None,
-    }
-}
-
 /// Whether a change to `key` at `level` waits on the commander.
 pub fn saving(s: &State, key: &str, level: &Level) -> bool {
     s.settings

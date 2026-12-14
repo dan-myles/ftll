@@ -25,6 +25,8 @@ pub const SETTINGS: Subject = Subject {
     CREATE TABLE settings_receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX settings_receipts_by_age ON settings_receipts (at);
     ",
+        // 2 (T1): Tailscale vouching is gone; its switch goes with it.
+        "DELETE FROM settings_values WHERE key = 'machines.tailscale_approve';",
     ],
     legacy: &[],
 };

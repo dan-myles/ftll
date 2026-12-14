@@ -279,7 +279,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             ],
         )]
         .into_iter()
-        // N3/S5: Tailscale vouching, and whatever else the page's schema holds.
+        // Whatever else the page's schema holds.
         .chain(schema_cards(s, th, page))),
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
@@ -615,13 +615,8 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
     if def.control == Control::Repositories {
         return super::repositories::view(s, th, def);
     }
-    let below = match super::waits_on(s, def.key) {
-        Some(why) => Some(
-            text::line(th, why, text::UI)
-                .key(format!("waits-{}", def.key))
-                .color(th.ink3),
-        ),
-        None if def.page == Page::Worktrees && def.scope == Scope::Device => {
+    let below = match () {
+        () if def.page == Page::Worktrees && def.scope == Scope::Device => {
             (current(s, def) != def.default_value()).then(|| {
                 parts::Button::new(th.tr("Reset"))
                     .tone(Tone::Quiet)
@@ -630,7 +625,7 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
                     .on_press(move |s: &mut State| s.reset_setting(def.key))
             })
         }
-        None if def.page == Page::Worktrees => {
+        () if def.page == Page::Worktrees => {
             let level = super::level_for(s, def);
             let unchanged = s.settings.commander.as_ref().is_some_and(|values| {
                 let inherited = if level == Level::Global {
@@ -642,13 +637,13 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
             });
             (!unchanged || super::saving(s, def.key, &level)).then(|| source(s, th, def))
         }
-        None if def.key.starts_with("slack.")
+        () if def.key.starts_with("slack.")
             && !super::saving(s, def.key, &Level::Global)
             && super::resolved(s, def.key).is_some_and(|r| r.value == def.default_value()) =>
         {
             None
         }
-        None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
+        () => (def.scope == Scope::Commander).then(|| source(s, th, def)),
     };
     let control = control(s, th, def);
     let r = action_row_with(th, th.tr(def.title), th.tr(def.about), below, control.0)
@@ -683,14 +678,6 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 None,
             )
         }
-        Control::Toggle if super::waits_on(s, key).is_some() => (
-            parts::switch(th, &format!("toggle-{key}"), false)
-                .label(th.tr(def.title))
-                .checked(false)
-                .opacity(0.4)
-                .disabled(true),
-            None,
-        ),
         Control::Toggle => {
             let on = value.as_bool().unwrap_or(false);
             (

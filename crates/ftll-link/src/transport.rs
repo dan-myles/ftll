@@ -1,7 +1,7 @@
 //! Transports: how a link gets its byte stream.
 //!
 //! - [`memory`]: two ends in one process, for `ftll up` and tests.
-//! - [`tcp`]: LAN, Tailscale and loopback. TLS wraps a [`Stream`] in unit C3 without changing
+//! - [`tcp`]: LAN and loopback. TLS wraps a [`Stream`] in unit C3 without changing
 //!   anything above it.
 //! - [`stdio`]: a satellite speaking the link on its stdin and stdout, started over SSH by the
 //!   commander (`ssh host ftll satellite --stdio`).
@@ -297,7 +297,7 @@ pub mod tcp {
         ))
     }
 
-    /// Dials `host:port`. Resolves on every dial, so a moved Tailscale or DNS name is followed.
+    /// Dials `host:port`. Resolves on every dial, so a moved DNS name is followed.
     #[derive(Debug, Clone)]
     pub struct TcpDialer {
         pub addr: String,
