@@ -124,6 +124,14 @@ impl State {
         self.fleet.focus = None;
     }
 
+    // Builds (F2)
+    /// Whether the open thread has builds the fleet knows of.
+    pub fn thread_has_builds(&self) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|thread| builds(self).iter().any(|b| &b.thread == thread))
+    }
+
     /// The lease the open thread holds.
     pub fn thread_lease(&self) -> Option<&Lease> {
         self.fleet.lease_of(self.selected.as_ref()?)

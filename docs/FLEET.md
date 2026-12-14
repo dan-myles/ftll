@@ -208,7 +208,8 @@ Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive
 - A thread archived or deleted cancels its open builds: the placement loop checks after every mirrored
   batch and at start, from the thread's state rather than the events, so a restart between them
   still catches it.
-- Not yet: build logs in a thread side panel.
+- A thread with builds gets a Builds tab in its side panel: its builds, newest first, each with
+  Cancel and its log, compact for the panel's width.
 
 ### 3.5 Windows build hosts
 

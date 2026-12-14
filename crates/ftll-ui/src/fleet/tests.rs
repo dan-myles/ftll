@@ -224,3 +224,55 @@ fn a_build_is_cancelled_and_its_log_read_as_it_grows() {
     assert!(rt.state.fleet.logs.get("b-gradle").is_none_or(Vec::is_empty));
     assert!(rt.find("build-log-b-gradle").is_none(), "closed");
 }
+
+/// A thread with builds gets a Builds tab in its panel, where its builds' logs open as in the
+/// Builds tab; a finished build's open log lists its artifacts; and a cancelled build loses its
+/// Cancel once the fleet says it is cancelling.
+#[test]
+fn a_threads_builds_open_in_its_panel_with_artifacts_and_cancel() {
+    let (mut rt, sent) = runtime_with(scenes::thread_builds);
+    assert!(
+        rt.find("panel-tab-builds").is_some(),
+        "the thread has a Builds tab"
+    );
+    assert!(rt.find("thread-builds").is_some());
+    assert!(
+        rt.find("build-b-ios").is_some() && rt.find("build-b-failed").is_some(),
+        "its own builds"
+    );
+    assert!(rt.find("build-b-gradle").is_none(), "not another thread's");
+
+    // The failed build's log opens and is read from the start.
+    press(&mut rt, "build-log-toggle-b-failed");
+    assert_eq!(
+        sent.0.lock().unwrap().last().cloned(),
+        Some(Command::Build(ftll_protocol::build::Command::Logs {
+            build: "b-failed".into(),
+            after: 0
+        }))
+    );
+    assert!(rt.find("build-log-b-failed").is_some());
+
+    // Cancel goes away once the commander says the build is stopping.
+    press(&mut rt, "build-cancel-b-ios");
+    let fleet = rt.state.store.fleet.as_mut().unwrap();
+    for build in &mut fleet.activity.builds {
+        if build.id == "b-ios" {
+            build.cancelling = true;
+        }
+    }
+    // State changed outside an event, as a fleet update does: draw again.
+    rt.invalidate();
+    rt.frame(3.0 / 60.0);
+    assert!(rt.find("build-cancel-b-ios").is_none(), "no second cancel");
+
+    // In the fleet's Builds tab, a finished build's open log lists what it kept.
+    let (mut rt, _) = runtime_with(scenes::builds);
+    press(&mut rt, "build-log-toggle-b-done");
+    assert!(rt.find("build-log-b-done").is_some());
+    assert!(
+        rt.find("build-artifact-b-done-0").is_some(),
+        "the artifact it kept"
+    );
+    assert_eq!(super::view::size_words(18_400_000), "17.5 MB");
+}

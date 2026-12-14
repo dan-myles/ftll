@@ -45,6 +45,8 @@ pub fn tab_named(name: &str) -> Option<Tab> {
         Tab::Details,
         // Build hosts and device mirrors (F1)
         Tab::Device,
+        // Builds (F2)
+        Tab::Builds,
     ]
     .into_iter()
     .find(|t| tab_name(*t) == name)
@@ -164,6 +166,12 @@ pub fn spec(tab: Tab) -> PanelTab {
             key: "device",
             name: "Device",
             icon: &icon::SMARTPHONE,
+        },
+        // Builds (F2)
+        Tab::Builds => PanelTab {
+            key: "builds",
+            name: "Builds",
+            icon: &icon::WRENCH,
         },
     }
 }

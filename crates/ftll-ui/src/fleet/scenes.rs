@@ -253,6 +253,14 @@ pub fn device_focus(s: &mut State) {
 }
 
 /// A thread whose agent leased an iPhone, its Device tab open.
+// Builds (F2)
+/// A thread with builds, its panel on Builds and the running one's log open.
+pub fn thread_builds(s: &mut State) {
+    crate::scenes::streaming(s);
+    with_fleet(s);
+    s.toggle_panel(crate::git::Tab::Builds);
+}
+
 pub fn thread_device(s: &mut State) {
     crate::scenes::streaming(s);
     with_fleet(s);

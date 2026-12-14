@@ -119,6 +119,8 @@ pub fn body(s: &State, th: &Theme) -> El {
         Tab::Details => crate::details::body(s, th),
         // Build hosts and device mirrors (F1)
         Tab::Device => crate::fleet::mirror::tab(s, th, s.panel_wanted()),
+        // Builds (F2)
+        Tab::Builds => crate::fleet::view::thread_builds(s, th),
     }
 }
 
@@ -135,6 +137,10 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     // Build hosts and device mirrors (F1): while the thread holds a device.
     if s.thread_lease().is_some() {
         tabs.push(Tab::Device);
+    }
+    // Builds (F2): once the thread has run one.
+    if s.thread_has_builds() {
+        tabs.push(Tab::Builds);
     }
     // Thread extras (U4)
     tabs.push(Tab::Details);

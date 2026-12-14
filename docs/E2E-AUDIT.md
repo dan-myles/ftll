@@ -443,7 +443,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Agents run builds on build hosts with the thread's exact tree](PARITY.md#L322) | IMP | a | `scripts/e2e/builds.sh`: `ftll up` and a second satellite in throwaway folders; an agent on the gateway calls `hosts`, runs `cargo test` on a crate with an uncommitted change, and the test of that change passes on the host. |
 | [Commander-owned queue, labels, slots, warm slots](PARITY.md#L323) | IMP | a | `scripts/e2e/builds.sh`: the first build's log says COLD and the second's WARM in the same slot; a build labelled `second` runs on the second satellite. Queueing behind a full slot and cancel run in `crates/ftll-commander/tests/it/builds.rs` with real satellites in process. |
 | [Artifacts back into the caller's checkout](PARITY.md#L324) | IMP | a | `scripts/e2e/builds.sh`: the built binary lands in the checkout's `out/` and prints the uncommitted change's text. |
-| [Builds tab live](PARITY.md#L325) | NICE | b | Runtime test `a_build_is_cancelled_and_its_log_read_as_it_grows` and scene `fleet-builds`. Not driven in the real app yet. |
+| [Builds tab live](PARITY.md#L325) | NICE | b | Runtime tests `a_build_is_cancelled_and_its_log_read_as_it_grows` and `a_threads_builds_open_in_its_panel_with_artifacts_and_cancel` (open, a log growing, cancel, artifacts, the thread panel's tab); scenes `fleet-builds` and `fleet-thread-builds`. Not driven in the real app yet: it needs the user's screen unlocked. |
 
 ### Integrations
 

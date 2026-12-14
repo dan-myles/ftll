@@ -51,6 +51,8 @@ pub enum Tab {
     Details,
     // Build hosts and device mirrors (F1)
     Device,
+    // Builds (F2): the thread's builds and their logs.
+    Builds,
 }
 
 impl Tab {
@@ -65,6 +67,8 @@ impl Tab {
             Tab::Details => "Details",
             // Build hosts and device mirrors (F1)
             Tab::Device => "Device",
+            // Builds (F2)
+            Tab::Builds => "Builds",
         }
     }
 }
