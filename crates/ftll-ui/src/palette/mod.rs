@@ -142,6 +142,8 @@ pub struct Palette {
     pub items: Vec<Item>,
     /// The search index holds threads first, then the non-thread items in their natural order.
     threads: Vec<ThreadRow>,
+    /// Thread indices currently shown in the waiting section, in row order.
+    waiting_rows: Vec<usize>,
     index: index::Index,
     /// The shell the thread prefix belongs to, independent of available actions.
     indexed: Option<ThreadSource>,
@@ -351,6 +353,7 @@ impl Palette {
         }
         let no_project: std::rc::Rc<str> = "".into();
         self.threads.clear();
+        self.waiting_rows.clear();
         self.threads.reserve(shell.threads.len());
         for (at, t) in shell.threads.iter().enumerate() {
             let project = projects.get(&t.project);
@@ -372,6 +375,9 @@ impl Palette {
                 kind,
                 section: if waits { Section::Waiting } else { Section::Threads },
             });
+            if waits {
+                self.waiting_rows.push(self.threads.len() - 1);
+            }
         }
     }
 
@@ -518,38 +524,43 @@ impl Palette {
     /// Before anything is typed: recent picks, what waits on you, the newest threads, then
     /// commands.
     fn opening(&mut self, commands_only: bool) {
-        let mut taken = vec![false; self.index.len()];
+        let recent = |i| self.recent_rows.contains(&Some(i));
         for &i in self.recent_rows.iter().flatten() {
             if !commands_only || self.section(i) == Section::Commands {
-                taken[i] = true;
                 self.shown.push((Section::Recent, i as u32));
             }
         }
-        let mut threads = 0;
-        let mut commands = 0;
-        for (i, taken) in taken.into_iter().enumerate() {
-            if taken {
-                continue;
-            }
-            let section = self.section(i);
-            let show = match section {
-                Section::Waiting => !commands_only,
-                Section::Threads if !commands_only && threads < OPENING_THREADS => {
-                    threads += 1;
-                    true
-                }
-                Section::Commands if commands_only || commands < OPENING_COMMANDS => {
-                    commands += 1;
-                    true
-                }
-                _ => false,
-            };
-            if show {
-                self.shown.push((section, i as u32));
-            }
+        if !commands_only {
+            self.shown.extend(
+                self.waiting_rows
+                    .iter()
+                    .copied()
+                    .filter(|&i| !recent(i))
+                    .map(|i| (Section::Waiting, i as u32)),
+            );
+            self.shown.extend(
+                self.threads
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, row)| row.section == Section::Threads && !recent(*i))
+                    .take(OPENING_THREADS)
+                    .map(|(i, _)| (Section::Threads, i as u32)),
+            );
         }
-        // Headings in their order; a stable sort keeps recency and activity within each.
-        self.shown.sort_by_key(|&(section, _)| section);
+        let limit = if commands_only {
+            usize::MAX
+        } else {
+            OPENING_COMMANDS
+        };
+        let offset = self.threads.len();
+        self.shown.extend(
+            self.items
+                .iter()
+                .enumerate()
+                .filter(|(i, item)| item.section == Section::Commands && !recent(offset + i))
+                .take(limit)
+                .map(|(i, _)| (Section::Commands, (offset + i) as u32)),
+        );
     }
 }
 

@@ -53,7 +53,8 @@ impl StatusMove {
         let n = p.threads.partition_point(|row| row.at < self.at);
         if let Some(row) = p.threads.get_mut(n).filter(|row| row.at == self.at) {
             let waits = Glance::of(thread).is_some_and(Glance::waits);
-            let changed = (row.section == Section::Waiting) != waits;
+            let was_waiting = row.section == Section::Waiting;
+            let changed = was_waiting != waits;
             row.section = if waits { Section::Waiting } else { Section::Threads };
             p.index
                 .promote(n, changed.then_some(waits), &p.folded, &mut p.hits);
@@ -67,6 +68,21 @@ impl StatusMove {
             p.threads[n].at = 0;
             p.threads[..n].iter_mut().for_each(|row| row.at += 1);
             p.threads[..=n].rotate_right(1);
+            // Only waiting rows ahead of the promoted thread move down.
+            let before = p.waiting_rows.partition_point(|&i| i < n);
+            for i in &mut p.waiting_rows[..before] {
+                *i += 1;
+            }
+            if changed {
+                if waits {
+                    p.waiting_rows.insert(0, 0);
+                } else {
+                    p.waiting_rows.remove(before);
+                }
+            } else if waits && n != 0 {
+                p.waiting_rows[..=before].rotate_right(1);
+                p.waiting_rows[0] = 0;
+            }
         } else {
             p.threads[..n].iter_mut().for_each(|row| row.at += 1);
         }

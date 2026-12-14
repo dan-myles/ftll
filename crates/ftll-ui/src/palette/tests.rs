@@ -386,6 +386,7 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
             );
         }
         assert_eq!(kept.recent_rows, s.palette.recent_rows);
+        assert_eq!(kept.waiting_rows, s.palette.waiting_rows, "batch {batch}");
         s.palette = kept;
     }
 }
