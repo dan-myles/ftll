@@ -108,6 +108,8 @@ impl Node {
 /// One tab: panes in a split tree, one of them focused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TermTab {
+    /// The first pane's unique id stays with the tab even after that pane closes.
+    id: PaneId,
     pub root: Node,
     pub focus: PaneId,
 }
@@ -134,7 +136,7 @@ pub struct Pane {
 #[derive(Default)]
 pub struct Group {
     pub tabs: Vec<TermTab>,
-    pub active: usize,
+    active: Option<PaneId>,
     pub panes: BTreeMap<PaneId, Pane>,
     /// The machine's list of the thread's terminals, on its way.
     listing: Option<ftll_client::TerminalList>,
@@ -144,7 +146,8 @@ pub struct Group {
 
 impl Group {
     pub fn tab(&self) -> Option<&TermTab> {
-        self.tabs.get(self.active)
+        let id = self.active?;
+        self.tabs.iter().find(|tab| tab.id == id)
     }
 
     pub fn focused(&self) -> Option<&Pane> {
@@ -216,19 +219,18 @@ impl Terminals {
 
 /// Puts pane `id` in a new tab, or beside the focused pane.
 fn place(group: &mut Group, id: PaneId, split: Option<Dir>) {
-    match (split, group.tabs.get_mut(group.active)) {
-        (Some(dir), Some(tab)) => {
-            let focus = tab.focus;
-            tab.root.split(focus, dir, id);
-            tab.focus = id;
-        }
-        _ => {
-            group.tabs.push(TermTab {
-                root: Node::Leaf(id),
-                focus: id,
-            });
-            group.active = group.tabs.len() - 1;
-        }
+    if let Some(dir) = split
+        && let Some(tab) = group.tabs.iter_mut().find(|t| Some(t.id) == group.active)
+    {
+        tab.root.split(tab.focus, dir, id);
+        tab.focus = id;
+    } else {
+        group.tabs.push(TermTab {
+            id,
+            root: Node::Leaf(id),
+            focus: id,
+        });
+        group.active = Some(id);
     }
 }
 
@@ -336,28 +338,22 @@ impl State {
         let Some(group) = self.terminal.threads.get_mut(&thread) else {
             return;
         };
-        let n = group.tabs.len() as isize;
-        if n == 0 {
+        let Some(index) = group.tabs.iter().position(|tab| Some(tab.id) == group.active) else {
             return;
-        }
-        group.active = (group.active as isize + step).rem_euclid(n) as usize;
-        if let Some(focus) = group.tab().map(|t| t.focus) {
-            tx.focus(pane_key(focus), false);
-        }
+        };
+        let next = (index as isize + step).rem_euclid(group.tabs.len() as isize) as usize;
+        let tab = &group.tabs[next];
+        group.active = Some(tab.id);
+        tx.focus(pane_key(tab.focus), false);
     }
 
-    pub fn terminal_show_tab(&mut self, index: usize, tx: &mut Tx) {
-        let Some(thread) = self.terminal_thread() else {
-            return;
-        };
-        let Some(group) = self.terminal.threads.get_mut(&thread) else {
-            return;
-        };
-        if index < group.tabs.len() {
-            group.active = index;
-            if let Some(focus) = group.tab().map(|t| t.focus) {
-                tx.focus(pane_key(focus), false);
-            }
+    fn terminal_show_tab(&mut self, id: PaneId, tx: &mut Tx) {
+        if let Some(thread) = &self.selected
+            && let Some(group) = self.terminal.threads.get_mut(thread)
+            && let Some(tab) = group.tabs.iter().find(|t| t.id == id)
+        {
+            group.active = Some(id);
+            tx.focus(pane_key(tab.focus), false);
         }
     }
 
@@ -476,9 +472,9 @@ impl State {
         else {
             return;
         };
-        if let Some(index) = group.tabs.iter().position(|t| t.panes().contains(&pane)) {
-            group.active = index;
-            group.tabs[index].focus = pane;
+        if let Some(tab) = group.tabs.iter_mut().find(|t| t.panes().contains(&pane)) {
+            group.active = Some(tab.id);
+            tab.focus = pane;
             tx.focus(pane_key(pane), false);
         }
     }
@@ -499,9 +495,10 @@ fn drop_pane(group: &mut Group, pane: PaneId) {
         } else {
             tab.focus
         };
-        group.tabs.insert(index, TermTab { root, focus });
-    } else if group.active >= group.tabs.len() {
-        group.active = group.tabs.len().saturating_sub(1);
+        group.tabs.insert(index, TermTab { root, focus, ..tab });
+    } else if group.active == Some(tab.id) {
+        // Only closing the selected tab chooses a neighbour.
+        group.active = group.tabs.get(index).or_else(|| group.tabs.last()).map(|t| t.id);
     }
 }
 
@@ -555,7 +552,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    for group in s.terminal.threads.values_mut() {
+    for (thread, group) in &mut s.terminal.threads {
         let mut closed = Vec::new();
         for pane in group.panes.values_mut() {
             changed |= pane.session.refresh();
@@ -563,9 +560,17 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 closed.push(pane.id);
             }
         }
+        let tabs = group.tabs.len();
         for pane in closed {
             drop_pane(group, pane);
             changed = true;
+        }
+        if group.tabs.len() < tabs
+            && s.git.open
+            && s.git.tab == PanelTab::Terminal
+            && s.selected.as_ref() == Some(thread)
+        {
+            tx.animated();
         }
     }
     // A deleted thread's terminals stopped on the machine; their panes go too.

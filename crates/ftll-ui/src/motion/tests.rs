@@ -624,6 +624,7 @@ fn the_beats_spring_without_snapping() {
             let labels: &[&str] = match name {
                 "motion-thread" => &["item-", "line-", "/b0", "thread-title-words."],
                 "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
+                "motion-terminal-tabs" => &["terminal-tabs/"],
                 "motion-mentions" => &["reference-list/"],
                 "motion-prompt-link" => &["home-recent-"],
                 "motion-import" => &["session-preview-"],

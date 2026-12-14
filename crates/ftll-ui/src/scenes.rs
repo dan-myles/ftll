@@ -328,6 +328,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-composer", crate::composer::scenes::multiline),
     ("motion-suggestion", crate::composer::scenes::suggestion_arrives),
     ("motion-references", crate::composer::scenes::references_arrive),
+    ("motion-terminal-tabs", crate::terminal::scenes::tabs),
     ("motion-mentions", crate::composer::scenes::mentions_arrive),
     ("motion-compare", crate::composer::scenes::compare_picks),
     ("motion-working", motion::working),

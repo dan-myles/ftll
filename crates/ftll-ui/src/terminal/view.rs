@@ -17,7 +17,7 @@ use super::keys::{self, Action, Button};
 use super::{Dir, Group, Node, Pane, PaneId, pane_key};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, icon, space, text};
+use crate::theme::{self, Theme, icon, motion, space, text};
 
 /// The most a paste sends.
 const MAX_PASTE: usize = 1024 * 1024;
@@ -25,10 +25,9 @@ const MAX_PASTE: usize = 1024 * 1024;
 /// The Terminal tab's body, `width` points wide.
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let group = s.selected.as_ref().and_then(|t| s.terminal.threads.get(t));
-    let Some(group) = group.filter(|g| !g.tabs.is_empty()) else {
+    let Some((group, tab)) = group.and_then(|g| Some((g, g.tab()?))) else {
         return empty(th, group.is_none_or(|g| g.loaded));
     };
-    let tab = &group.tabs[group.active.min(group.tabs.len() - 1)];
     let cell = tokens::cell(th);
     let palette = tokens::palette(th);
     col()
@@ -100,19 +99,22 @@ fn strip(th: &Theme, group: &Group, width: f32) -> Option<El> {
         }
     }
     let compact = width < parts::PANEL_TABS_FULL;
-    let tabs = names.iter().enumerate().map(|(i, name)| {
-        let on = i == group.active;
-        parts::panel_tab(
+    let tabs = group.tabs.iter().zip(&names).map(|(tab, name)| {
+        let id = tab.id;
+        let on = Some(id) == group.active;
+        // Clear the closed icon before its neighbour slides into the same slot.
+        motion::screen(parts::panel_tab(
             th,
-            format!("terminal-tab-{i}"),
+            format!("terminal-tab-{}", id.0),
             name,
             &icon::TERMINAL,
             on,
             on || !compact,
-        )
+        ))
+        .frame_motion(motion::SNAP)
         .shrink()
         .min_w(0.0)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(i, tx))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(id, tx))
     });
     Some(
         row()

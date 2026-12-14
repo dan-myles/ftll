@@ -104,7 +104,36 @@ pub fn split(s: &mut State) {
     feed(s, other, PROMPT);
     // Back to the split tab, its first pane focused.
     if let Some(group) = s.terminal.threads.get_mut(&thread) {
-        group.active = 0;
+        group.active = Some(first);
         group.tabs[0].focus = first;
     }
+}
+
+/// The first terminal closes on the machine while the middle tab has focus.
+pub fn tabs(s: &mut State) {
+    use crate::motion::{Feed, Step};
+
+    crate::composer::scenes::idle(s);
+    s.git.open = true;
+    s.git.tab = Tab::Terminal;
+    let thread = s.selected.clone().unwrap();
+    for title in ["Build", "Tests", "Logs"] {
+        let pane = s.terminal.add_offline(&thread, SIZE, None);
+        feed(s, pane, &format!("\x1b]0;{title}\x07{PROMPT}"));
+    }
+    let group = s.terminal.threads.get_mut(&thread).unwrap();
+    group.active = Some(group.tabs[1].id);
+    s.motion.play(Feed::new(vec![(
+        0.5,
+        Step::Act(|s| {
+            let group = s.terminal.threads.get_mut(s.selected.as_ref().unwrap()).unwrap();
+            let first = group.tabs[0].focus;
+            group
+                .panes
+                .get_mut(&first)
+                .unwrap()
+                .session
+                .with(|e| e.status = super::emulator::Status::Closed);
+        }),
+    )]));
 }

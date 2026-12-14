@@ -398,7 +398,10 @@ fn tabs_and_splits_have_their_keys() {
     key(&mut rt, Key::Command('t'), CMD);
     let group = |rt: &Runtime<State>| {
         let g = &rt.state.terminal.threads[&thread(rt)];
-        (g.tabs.len(), g.active)
+        (
+            g.tabs.len(),
+            g.tabs.iter().position(|t| Some(t.id) == g.active).unwrap(),
+        )
     };
     assert_eq!(group(&rt), (2, 1));
     let shift = Mods { shift: true, ..CMD };
@@ -409,7 +412,7 @@ fn tabs_and_splits_have_their_keys() {
         assert_eq!(group(&rt), (2, 1));
     }
     // The tab strip's tabs switch too.
-    rt.click("terminal-tab-0");
+    rt.click(&format!("terminal-tab-{}", tab.id.0));
     frames(&mut rt, 2);
     assert_eq!(group(&rt).1, 0);
     // ⌘W closes the focused pane, stopping its terminal on the machine.
@@ -427,6 +430,34 @@ fn tabs_and_splits_have_their_keys() {
     key(&mut rt, Key::Command('w'), CMD);
     assert!(machine.ops(index).contains(&TerminalOp::Close));
     assert_eq!(panes(&rt).len(), 2);
+}
+
+#[test]
+fn a_remote_close_keeps_the_selected_terminal_and_its_keyboard_focus() {
+    let (mut rt, machine) = shown();
+    key(&mut rt, Key::Command('t'), CMD);
+    let middle = panes(&rt)[0];
+    key(&mut rt, Key::Command('t'), CMD);
+    let key = format!("terminal-tab-{}", middle.0);
+    rt.click(&key);
+    frames(&mut rt, 45);
+    assert_eq!(panes(&rt), [middle]);
+    let start = rt.presented(&key).unwrap().0[0];
+    machine.send(0, TerminalEvent::Closed);
+    until(&mut rt, "the earlier tab to close", |rt| {
+        rt.state.terminal.threads[&thread(rt)].tabs.len() == 2
+    });
+    assert_eq!(panes(&rt), [middle]);
+    typed(&mut rt, "x");
+    assert_eq!(machine.written(1), b"x");
+    assert!(machine.written(2).is_empty());
+    let moving = rt.presented(&key).unwrap().0[0];
+    frames(&mut rt, 45);
+    let end = rt.presented(&key).unwrap().0[0];
+    assert!(
+        end < moving && moving < start,
+        "tab jumped: {start} → {moving} → {end}"
+    );
 }
 
 #[test]
