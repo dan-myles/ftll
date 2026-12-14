@@ -566,12 +566,47 @@ impl Palette {
 
 impl State {
     pub fn open_palette(&mut self, tx: &mut Tx) {
+        // The palette outranks every other transient surface: it holds the blur, and the app
+        // draws the rest solid while it is open (Q2). A surface drawn frosted over its rows would
+        // blur again on every frame they change.
+        self.appearance.blur.take(crate::palette::view::PALETTE_GLASS);
+        self.palette.admission = crate::theme::glass::Admission::Pending;
         self.palette.open = true;
         self.palette.query = TextEdit::default();
         self.palette.cursor = 0;
+        // Invoking the palette dismisses the popovers, as on macOS: an anchored one draws over
+        // everything, the palette included (Q2).
         self.sidebar.menu = None;
+        self.git.menu = None;
+        self.git.actions.menu = false;
+        self.git.picker = None;
+        self.files.open_in = false;
+        self.approvals.picker_open = false;
+        self.composer.picker = None;
+        self.machines.picker = None;
+        self.machines.host_menu = false;
+        self.scripts.menu = false;
+        self.pulls.choose_swarm = false;
         self.palette_refresh();
         tx.focus("palette-query", false);
+    }
+
+    /// Whether a modal sheet holds the screen: ⌘K does nothing then, as on a macOS sheet. Menus,
+    /// popovers and pages still open the palette.
+    pub fn modal_sheet(&self) -> bool {
+        self.machines_dialog()
+            || self.scripts.dialog()
+            || self.create.dialog()
+            || self.organize.dialog()
+            || self.hub.captains.create.is_some()
+            || self.hub.batches.start.is_some()
+            || self.sidebar.confirm_delete.is_some()
+            || self.git.remove.is_some()
+            || self.git.actions.sheet.is_some()
+            || self.git.actions.work.is_some()
+            || self.settings.providers.sign_in.is_some()
+            || self.settings.tools.form.is_some()
+            || self.settings.accounts.sheet.is_some()
     }
 
     pub fn close_palette(&mut self) {
@@ -584,7 +619,7 @@ impl State {
     pub fn toggle_palette(&mut self, tx: &mut Tx) {
         if self.palette.open {
             self.close_palette();
-        } else {
+        } else if !self.modal_sheet() {
             self.open_palette(tx);
         }
     }

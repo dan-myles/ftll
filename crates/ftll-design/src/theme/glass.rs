@@ -297,6 +297,13 @@ impl BlurSlot {
         };
     }
 
+    /// Gives the slot to the surface keyed `key` over whatever holds it: for the one surface that
+    /// outranks every other transient one (the palette), whose glass admits it as it mounts. The
+    /// app draws the others solid while it is open, so nothing frosted sits above its rows.
+    pub fn take(&mut self, key: &'static str) {
+        self.holder = Some(key);
+    }
+
     /// Frees the slot once Rune no longer draws its holder: call it from the app's `poll`, which
     /// runs at the start of every frame. It asks Rune (`Tx::read_presented`) whether the
     /// holder's glass was in the last frame drawn, leaving or not.

@@ -60,31 +60,34 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .child(column)
         .children(crate::panel::view(s, &th, window));
+    // While the palette is open it holds the blur, and every other transient surface draws
+    // solid under it (Q2): one frosted over its rows would blur again each frame they change.
+    let under = &th.solid(s.palette.open);
     // Sidebar & thread management
-    let mut overlays = sidebar::overlays(s, &th);
-    overlays.extend(crate::pulls::view::swarm_menu(s, &th));
-    overlays.extend(crate::settings::view::overlay(s, &th));
+    let mut overlays = sidebar::overlays(s, under);
+    overlays.extend(crate::pulls::view::swarm_menu(s, under));
+    overlays.extend(crate::settings::view::overlay(s, under));
     // Fleet UI
-    overlays.push(crate::machines::dialogs::view(s, &th));
-    overlays.extend(crate::git::workspace::overlays(s, &th, window));
+    overlays.push(crate::machines::dialogs::view(s, under));
+    overlays.extend(crate::git::workspace::overlays(s, under, window));
     // Git actions
-    overlays.extend(crate::git::actions_view::overlays(s, &th));
+    overlays.extend(crate::git::actions_view::overlays(s, under));
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
-    overlays.extend(crate::scripts::view::overlays(s, &th));
+    overlays.extend(crate::scripts::view::overlays(s, under));
     // Named swarms (H7): the create sheet.
-    overlays.push(crate::captains::create::overlay(s, &th));
+    overlays.push(crate::captains::create::overlay(s, under));
     // Batches (H10): the start sheet.
-    overlays.push(crate::captains::swarm::start::overlay(s, &th));
+    overlays.push(crate::captains::swarm::start::overlay(s, under));
     // Organize (N1): the custom snooze dialog.
-    overlays.push(crate::organize::view::overlay(s, &th));
+    overlays.push(crate::organize::view::overlay(s, under));
     // New and publish (N1): New project and Publish.
-    overlays.extend(crate::create::view::overlays(s, &th));
+    overlays.extend(crate::create::view::overlays(s, under));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
-    overlays.extend(crate::keys::quit::hint(s, &th));
+    overlays.extend(crate::keys::quit::hint(s, under));
     // Files panel: the Open in menu and Go to file.
-    overlays.extend(crate::files::view::overlays(s, &th, window));
+    overlays.extend(crate::files::view::overlays(s, under, window));
     // N2: the Quote toolbar over a settled transcript selection.
-    overlays.extend(thread::quote::overlay(s, &th, cx));
+    overlays.extend(thread::quote::overlay(s, under, cx));
     overlays.push(crate::palette::view::view(s, &th, window));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.

@@ -439,3 +439,69 @@ fn the_palette_keeps_a_contested_blur_solid_until_it_closes() {
     assert_eq!(rt.state.palette.admission, Admission::Blur);
     assert!(blur(&rt) > 0.);
 }
+
+/// A modal sheet holds the screen, so ⌘K does nothing over one. Over a popover the palette opens,
+/// dismisses it, and holds the window's one blur, so nothing frosted sits over its rows (Q2). The
+/// sheet's glass drawn over the palette blurred again on every palette frame.
+#[test]
+fn command_k_waits_for_a_sheet_and_the_palette_holds_the_blur_over_a_popover() {
+    let scene = |name: &str| scenes::SCENES.iter().find(|(n, _)| *n == name).unwrap().1;
+    let open = |name: &str| {
+        let mut state = State::default();
+        scene(name)(&mut state);
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(state, view, (1440.0, 900.0), env);
+        rt.on_key = Some(app::on_key);
+        rt.poll = Some(app::poll);
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt
+    };
+    let mut rt = open("machines-pair");
+    assert!(rt.find("pair-dialog").is_some());
+    command_k(&mut rt);
+    assert!(!rt.state.palette.open, "⌘K over a sheet opens nothing");
+    assert!(rt.find("pair-dialog").is_some());
+
+    let mut rt = open("git-workspace-menu");
+    assert!(rt.state.git.menu.is_some(), "the popover is open");
+    command_k(&mut rt);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.palette.open, "a popover leaves ⌘K alone");
+    assert!(
+        rt.state.git.menu.is_none(),
+        "and goes, as on macOS: anchored, it drew over the palette"
+    );
+    let frosted: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter(|e| e.backdrop_blur > 0.0)
+        .map(|e| e.key.clone())
+        .collect();
+    assert_eq!(frosted, [Some(crate::palette::view::PALETTE_GLASS.to_owned())]);
+
+    // A toast stays up under the palette, drawn solid.
+    let mut rt = open("sidebar-toast");
+    let toast = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(crate::appearance::TOAST_GLASS))
+            .map(|e| e.backdrop_blur)
+    };
+    assert!(
+        toast(&rt).is_some_and(|blur| blur > 0.0),
+        "the toast holds the blur"
+    );
+    command_k(&mut rt);
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.state.palette.open);
+    assert_eq!(toast(&rt), Some(0.0), "the toast stays, solid under the palette");
+}
