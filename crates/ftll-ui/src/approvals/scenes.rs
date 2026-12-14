@@ -396,10 +396,22 @@ pub fn approval_arrives(s: &mut State) {
                 Event::ItemUpserted { item: asked },
             )),
         ),
+        // The commander sends a thread's status to the shell and to the thread's own topic.
         (
             0.4,
             Step::update(event(
                 Topic::Shell,
+                21,
+                Event::ThreadStatusChanged {
+                    thread: THREAD.into(),
+                    status: ThreadStatus::NeedsApproval,
+                },
+            )),
+        ),
+        (
+            0.4,
+            Step::update(event(
+                Topic::Thread(THREAD.into()),
                 21,
                 Event::ThreadStatusChanged {
                     thread: THREAD.into(),

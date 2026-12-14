@@ -1792,3 +1792,25 @@ fn an_answered_act_is_a_beat_and_an_unasked_reply_is_not() {
         "a reply nobody waits on"
     );
 }
+
+/// An approval holding the run: once the card has landed the agent isn't working, so the
+/// transcript drops its live "Working" line and the live pacer rests. The amber card is the only
+/// live signal.
+#[test]
+fn an_approval_holding_the_run_leaves_the_card_the_only_live_signal() {
+    let mut rt = open(crate::approvals::scenes::approval_arrives, false);
+    rt.frame(0.0);
+    assert!(rt.find("live").is_some(), "working before the approval");
+    let mut t = 0.0;
+    while rt.state.motion.scripted() && t < 5.0 {
+        t += 1.0 / 60.0;
+        rt.frame(t);
+    }
+    rt.settle_all();
+    rt.frame(t + 1.0 / 60.0);
+    assert!(rt.find("live").is_none(), "no Working line under the card");
+    assert!(
+        !rt.state.live(),
+        "the live pacer rests while the run waits on you"
+    );
+}
