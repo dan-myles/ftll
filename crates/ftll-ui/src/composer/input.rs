@@ -220,7 +220,7 @@ impl State {
             return;
         }
         if let Some(query) = self.composer.popover.update(token) {
-            let picks = super::mentions::matches(self, &query);
+            let picks = super::mentions::search(self, &query);
             if let Popover::Files { local, .. } = &mut self.composer.popover {
                 *local = picks;
             }

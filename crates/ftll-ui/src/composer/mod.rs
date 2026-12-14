@@ -112,6 +112,7 @@ pub struct Composer {
     /// Paths picked from the `@` popover. Each still written in the draft when it's sent goes with
     /// it as a file.
     pub mentions: Vec<String>,
+    thread_miss: Option<mentions::ThreadMiss>,
     pub popover: Popover,
     suggestion: suggestion::Suggestion,
     pub picker: Option<Picker>,
@@ -160,6 +161,7 @@ impl Composer {
 
     /// Ends the current draft: reads still on their way for it are dropped when they arrive.
     fn next_draft(&mut self) {
+        self.thread_miss = None;
         self.suggestion = Default::default();
         self.generation += 1;
         self.reading.clear();

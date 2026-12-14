@@ -1622,6 +1622,64 @@ fn typing_retargets_the_composer_while_the_toolbar_stays_put() {
 }
 
 #[test]
+fn a_missed_mention_tracks_edits_renames_and_same_sequence_reconnects() {
+    use ftll_client::Topic;
+    use ftll_protocol::{Event, EventRecord, Seq, ShellSnapshot, StreamItem};
+
+    let (mut rt, _) = runtime(scenes::idle);
+    typed(&mut rt, "@protox");
+    let has_proto = |rt: &Runtime<State>| {
+        matches!(&rt.state.composer.popover, Popover::Files { local, .. }
+            if local.iter().any(|m| m.key() == "mention-thread-t-proto"))
+    };
+    assert!(!has_proto(&rt));
+    press(&mut rt, Key::Backspace, Mods::default());
+    assert!(has_proto(&rt));
+    typed(&mut rt, "xy");
+    assert!(!has_proto(&rt));
+    rt.update(|s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(10),
+                at: 10,
+                event: Event::ThreadRenamed {
+                    thread: "t-proto".into(),
+                    title: "ProtoXYZ".into(),
+                },
+            }),
+        })
+    });
+    typed(&mut rt, "z");
+    assert!(has_proto(&rt));
+    typed(&mut rt, "/");
+    assert!(!has_proto(&rt));
+    rt.update(|s, _| {
+        let shell = &s.store.shell;
+        let mut threads = shell.threads.clone();
+        threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == "t-proto")
+            .unwrap()
+            .title = "ProtoXYZ/src".into();
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Shell(ShellSnapshot {
+                seq: shell.seq.unwrap(),
+                projects: shell.projects.clone(),
+                threads,
+                default_runtime_mode: shell.default_runtime_mode,
+                agents: vec![],
+            }),
+        });
+    });
+    typed(&mut rt, "s");
+    assert!(has_proto(&rt));
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.state.composer.draft.text.contains("ftll://thread/t-proto"));
+}
+
+#[test]
 fn at_picks_a_thread_and_keeps_a_late_file_reply_out() {
     let (mut rt, recorder) = runtime(scenes::idle);
     typed(&mut rt, "See @proto");

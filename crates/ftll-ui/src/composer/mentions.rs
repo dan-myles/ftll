@@ -67,23 +67,66 @@ impl Mention {
     }
 }
 
+/// If no eligible title contains a prefix, none can contain an extension of it.
+/// Keep the shortest miss as the user types and backspaces through a path.
+pub(super) struct ThreadMiss {
+    thread: ftll_protocol::ThreadId,
+    project: ftll_protocol::ProjectId,
+    prefix: String,
+}
+
+pub(super) fn search(s: &mut State, query: &str) -> Vec<Mention> {
+    let query = query.to_lowercase();
+    let picks = matches(s, &query);
+    // Threads always get the first slot if there is a match. Bound retained text for pastes.
+    if !query.is_empty()
+        && query.len() <= 128
+        && !matches!(picks.first(), Some(Mention::Thread { .. }))
+        && let Some(current) = s.current_thread()
+        && !s
+            .composer
+            .thread_miss
+            .as_ref()
+            .is_some_and(|miss| miss.covers(current, &query))
+    {
+        s.composer.thread_miss = Some(ThreadMiss {
+            thread: current.id.clone(),
+            project: current.project.clone(),
+            prefix: query,
+        });
+    }
+    picks
+}
+
+impl ThreadMiss {
+    fn covers(&self, current: &ftll_protocol::Thread, query: &str) -> bool {
+        // Compare after folding. Appending a letter can change a final Greek sigma.
+        self.thread == current.id && self.project == current.project && query.starts_with(&self.prefix)
+    }
+}
+
 /// Leave space for files even when the query also matches a whole model family.
-pub fn matches(s: &State, query: &str) -> Vec<Mention> {
+fn matches(s: &State, query: &str) -> Vec<Mention> {
     let Some(current) = s.current_thread() else {
         return vec![];
     };
     if query.is_empty() {
         return vec![];
     }
-    let query = query.to_lowercase();
     let shell = &s.store.shell;
+    let missed = s
+        .composer
+        .thread_miss
+        .as_ref()
+        .is_some_and(|miss| miss.covers(current, query));
     let mut threads = shell
         .threads_in(&current.project)
+        .take(if missed { 0 } else { usize::MAX })
         .filter(|t| {
             t.id != current.id
                 && t.sidebar.shelf != Shelf::Archived
                 && !shell.by_agent(&t.id)
-                && contains_folded(&t.title, &query)
+                && contains_folded(&t.title, query)
         })
         .map(|t| Mention::Thread {
             id: t.id.clone(),
@@ -98,7 +141,7 @@ pub fn matches(s: &State, query: &str) -> Vec<Mention> {
             None => &p.path,
         };
         let folder = path.rsplit(['/', '\\']).next().unwrap_or(path);
-        (contains_folded(&p.name, &query) || contains_folded(folder, &query)).then(|| Mention::Project {
+        (contains_folded(&p.name, query) || contains_folded(folder, query)).then(|| Mention::Project {
             name: p.name.clone(),
             path: path.clone(),
         })
@@ -137,12 +180,18 @@ pub fn matches(s: &State, query: &str) -> Vec<Mention> {
     picks
 }
 
+impl super::Composer {
+    pub(crate) fn forget_thread_miss(&mut self) {
+        self.thread_miss = None;
+    }
+}
+
 impl State {
     pub(super) fn refresh_model_mentions(&mut self) {
         let Popover::Files { query, .. } = &self.composer.popover else {
             return;
         };
-        let picks = matches(self, query);
+        let picks = matches(self, &query.to_lowercase());
         let Popover::Files {
             local,
             selected,

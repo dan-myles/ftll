@@ -248,6 +248,9 @@ impl State {
         }
         let shell_changed =
             snapshot || self.store.shell.seq != shell_seq || self.store.shell.threads.len() != thread_count;
+        if shell_changed {
+            self.composer.forget_thread_miss();
+        }
         crate::sidebar::list::Keep::after(self, keep, shell_changed);
         // Self-update (U6): machines being updated, as the fleet now shows them.
         if !self.machines.updating.is_empty() {
