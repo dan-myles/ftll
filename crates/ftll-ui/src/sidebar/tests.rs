@@ -1884,3 +1884,31 @@ fn an_open_fold_of_thousands_builds_only_the_rows_in_view() {
         rows.rect
     );
 }
+
+#[test]
+fn a_scratch_folder_reads_scratch_wherever_a_list_names_its_project() {
+    let mut s = State::default();
+    scenes::sidebar_statuses(&mut s);
+    let scratch = "p-scratch".into();
+    assert_eq!(super::project_label(&s, &scratch).as_deref(), Some("Scratch"));
+    assert_eq!(
+        super::project_label(&s, &"p-ftll".into()).as_deref(),
+        Some("ftll")
+    );
+    let hit = ftll_protocol::sidebar::SearchHit {
+        thread: "t-scratch".into(),
+        project: scratch,
+        title: String::new(),
+        snippet: None,
+        item: None,
+        field: Default::default(),
+        marks: Vec::new(),
+        machine: None,
+        title_marks: Vec::new(),
+    };
+    assert_eq!(
+        crate::search::place(&s, &hit),
+        "Scratch",
+        "a search hit, as Home's Recent and Archived"
+    );
+}

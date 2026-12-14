@@ -614,13 +614,8 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         _ if thread.status == ThreadStatus::Running => Some(Status::Running),
         _ => None,
     };
-    let project = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == thread.project)
-        .map_or_else(|| th.tr("Scratch").to_owned(), |p| p.name.clone());
+    let project =
+        crate::sidebar::project_label(s, &thread.project).unwrap_or_else(|| th.tr("Scratch").to_owned());
     let mut meta = vec![project];
     if let Some(words) = glance
         .filter(|g| *g != Glance::Failed)

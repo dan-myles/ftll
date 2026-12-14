@@ -266,6 +266,18 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
 
 /// A quiet entry at the end of the list, on the threads' rhythm: an icon in the icon column,
 /// words and a count, all muted.
+/// A project's name as lists show it: a scratch folder reads "Scratch", as its sidebar group does,
+/// never its dated folder id.
+pub fn project_label(s: &State, project: &ProjectId) -> Option<String> {
+    s.store.shell.projects.iter().find(|p| &p.id == project).map(|p| {
+        if p.sidebar.scratch {
+            s.tr("Scratch").to_owned()
+        } else {
+            p.name.clone()
+        }
+    })
+}
+
 fn quiet_row(
     th: &Theme,
     key: &str,
@@ -297,7 +309,7 @@ fn quiet_row(
     )
     .child(text::line(th, words, text::UI).color(th.ink3))
     .child(el().grow(1.0))
-    .children(figure.map(|f| text::line(th, f, text::FIGURE).color(th.ink3)))
+    .children(figure.map(|f| text::figure(th, f)))
 }
 
 /// A section's header (Swarms, Threads), set apart from the project groups under it as

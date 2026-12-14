@@ -241,6 +241,7 @@ pub fn menu_before_forks(s: &mut State) {
 
 pub fn search(s: &mut State) {
     statuses(s);
+    s.sidebar.view = crate::sidebar::View::Search;
     s.sidebar.search.query = rune::TextEdit::new("event");
     s.sidebar.search.sent = "event".into();
     s.sidebar.search.pending = Some("search-1".into());

@@ -97,3 +97,9 @@ pub const CAPTION: TextStyle = READING.tracking(0.35);
 pub fn caption(th: &Theme, s: impl Into<String>) -> El {
     clipped(th, s, CAPTION).trace_name(CAPTION_TRACE).color(th.ink3)
 }
+
+/// A caption for a figure (a time, a count, a number) that holds its width: the words around it
+/// give way first, and it never truncates.
+pub fn figure(th: &Theme, s: impl Into<String>) -> El {
+    line(th, s, CAPTION).trace_name(CAPTION_TRACE).color(th.ink3)
+}

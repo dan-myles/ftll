@@ -114,7 +114,7 @@ pub fn row(s: &State, th: &Theme, o: &Orchestrator) -> El {
     // The open swarm reads as selected, as an open thread's row does; so does one being dragged.
     let dragged = at.is_some() && s.hub.drag.is_some_and(|(from, _)| Some(from) == at);
     let row = if open || dragged {
-        crate::theme::glass::lit(th, row)
+        parts::selected_row(th, row)
     } else {
         crate::theme::motion::hover(row, th.hover)
     };
@@ -175,5 +175,5 @@ pub fn heading(th: &Theme, name: &str) -> El {
         .mt(space::X3)
         .pl(space::X2)
         .center_y()
-        .child(text::line(th, name, text::UI).color(th.ink3))
+        .child(text::caption(th, name))
 }

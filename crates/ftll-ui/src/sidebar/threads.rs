@@ -276,14 +276,13 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             .min_w(0.0)
             .label(label)
             .child(icon::small(glyph, th.ink3))
-            .child(text::clipped(th, words, text::READING).color(th.ink3).shrink())
+            .child(text::caption(th, words).shrink())
     };
     let mut items = Vec::new();
     // Working section (N1): which project, first.
     if let Some(project) = working_project(s, thread) {
         items.push(
-            text::clipped(th, project, text::FIGURE)
-                .color(th.ink3)
+            text::caption(th, project)
                 .shrink()
                 .test_id(format!("working-project-{}", thread.id)),
         );
@@ -328,7 +327,7 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         // Keep the clock and other details still. Only the new status fades
         // in, even when the row itself is moving into place.
         items.push(motion::screen(
-            text::clipped(th, words, text::FIGURE)
+            text::caption(th, words)
                 .key(format!("status-words.{}", glance.label()))
                 .color(ink)
                 .shrink(),
@@ -392,18 +391,7 @@ fn working_project(s: &State, thread: &Thread) -> Option<String> {
     if !super::layout::away_from_project(&s.sidebar, thread) {
         return None;
     }
-    s.store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == thread.project)
-        .map(|p| {
-            if p.sidebar.scratch {
-                s.tr("Scratch").to_owned()
-            } else {
-                p.name.clone()
-            }
-        })
+    super::project_label(s, &thread.project)
 }
 
 fn has_meta(s: &State, thread: &Thread) -> bool {
@@ -572,7 +560,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         glass::lit(th, base)
     } else if selected {
         match s.appearance.selection {
-            crate::appearance::Selection::Fill => glass::lit(th, base).border(1.0, th.line_strong),
+            crate::appearance::Selection::Fill => parts::selected_row(th, base),
             crate::appearance::Selection::Outline => base.border(1.0, th.line_strong),
             crate::appearance::Selection::Lift => crate::theme::elevation_lift(th, base.fill(th.raised)),
         }

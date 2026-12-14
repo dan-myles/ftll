@@ -702,7 +702,13 @@ pub fn list_group(th: &Theme, name: &str) -> El {
         .px(space::X3)
         .pt(space::X1)
         .center_y()
-        .child(label(th, name, th.ink3))
+        .gap(space::X2)
+        .child(if th.capitals {
+            label(th, name, th.ink3)
+        } else {
+            text::caption(th, name)
+        })
+        .child(el().grow(1.0).h(1.0).fill(th.line))
 }
 
 /// The palette's query as a still, for specimens: the placeholder with the block cursor, or
@@ -796,8 +802,7 @@ pub fn palette_with(
             (crate::theme::Language::Spanish, 1) => "1 resultado".to_owned(),
             (crate::theme::Language::Spanish, n) => format!("{n} resultados"),
         };
-        foot.child(el().grow(1.0))
-            .child(line(th, results, text::FIGURE).color(th.ink3))
+        foot.child(el().grow(1.0)).child(text::figure(th, results))
     };
     let top = PALETTE_TOP.min(window_h * 0.15);
     let width = size::PALETTE.min(window_w - 2.0 * space::X4);

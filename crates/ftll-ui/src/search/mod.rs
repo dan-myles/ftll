@@ -17,7 +17,7 @@ use ftll_protocol::{Command, Reply, RequestId, SearchField, SearchHit, ThreadId,
 use rune::{El, Span, Tx, col, row};
 
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, size, space, text};
 
 /// Keep the field mounted and ready for the next query. Escape still belongs to
 /// the enclosing palette or find bar when it already closes that surface.
@@ -120,14 +120,7 @@ pub fn marked(th: &Theme, text_: &str, marks: &[[u32; 2]], strong: bool) -> El {
 
 /// Where a hit lives: its project, and its machine when there is more than one.
 pub fn place(s: &State, hit: &SearchHit) -> String {
-    let project = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == hit.project)
-        .map(|p| p.name.clone())
-        .unwrap_or_default();
+    let project = crate::sidebar::project_label(s, &hit.project).unwrap_or_default();
     let machine = s.store.fleet.as_ref().and_then(|fleet| {
         (fleet.machines.len() > 1).then(|| {
             fleet
@@ -159,9 +152,9 @@ pub fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
         .px(space::X2)
         .py(space::X1 + 1.0)
         .gap(1.0)
-        .radius(radius::CONTROL);
+        .border_sides(glass::BOTTOM, th.line);
     let item = if current {
-        glass::lit(th, item)
+        parts::selected_row(th, item)
     } else {
         motion::hover(item, th.hover)
     };
@@ -195,7 +188,8 @@ pub fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
                         .shrink()
                         .min_w(0.0),
                 )
-                .child(text::line(th, place(s, hit), text::UI).color(th.ink3)),
+                .center_y()
+                .child(text::caption(th, place(s, hit)).shrink()),
         )
         .children(snippet)
 }

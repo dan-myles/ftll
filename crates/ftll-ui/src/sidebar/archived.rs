@@ -7,7 +7,7 @@ use rune::{El, col, row};
 use super::Pane;
 use super::projects::icon_button;
 use crate::app::State;
-use crate::theme::parts::{self, Tone};
+use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, glass, icon, size, space, text};
 
 pub fn view(s: &State, th: &Theme) -> El {
@@ -41,7 +41,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                 )
                 .on_press(|s: &mut State| s.show_pane(Pane::Threads)),
             )
-            .child(parts::label(th, th.tr("Archived"), th.ink3)),
+            .child(text::line(th, th.tr("Archived"), text::SECTION).color(th.ink)),
     );
     if threads.is_empty() && projects.is_empty() {
         list = list.child(
@@ -85,14 +85,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         );
     }
     for thread in threads {
-        let project = s
-            .store
-            .shell
-            .projects
-            .iter()
-            .find(|p| p.id == thread.project)
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
+        let project = super::project_label(s, &thread.project).unwrap_or_default();
         let (restore, delete) = (thread.id.clone(), thread.id.clone());
         list = list.child(
             col()
@@ -103,7 +96,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .gap(space::X1)
                 .border_sides(glass::BOTTOM, th.line)
                 .child(text::clipped(th, thread.title.clone(), text::UI_STRONG).color(th.ink))
-                .child(text::clipped(th, project, text::UI).color(th.ink3))
+                .child(text::caption(th, project))
                 .child(
                     row()
                         .pt(space::X1)

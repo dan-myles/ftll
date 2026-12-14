@@ -53,7 +53,7 @@ pub fn chevron(th: &Theme, open: bool) -> El {
 /// Threads view's headers are.
 pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
     row()
-        .radius(radius::CONTROL)
+        .radius(radius::PIXEL)
         .key(key.to_owned())
         .role("heading")
         .label(name.to_owned())
@@ -62,11 +62,7 @@ pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
         .pl(threads::INDENT)
         .pr(space::X2)
         .center_y()
-        .child(
-            text::clipped(th, name.to_owned(), text::FIGURE)
-                .color(th.ink3)
-                .shrink(),
-        )
+        .child(text::caption(th, name).shrink())
         .child(rune::el().grow(1.0))
 }
 
@@ -117,12 +113,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             })
             // A group's one cue beside a project's header: its glyph, as quiet as the name.
             .child(icon::small(&icon::LIST_TREE, th.ink3))
-            .child(
-                text::clipped(th, title, text::FIGURE)
-                    .color(th.ink3)
-                    .grow(1.0)
-                    .shrink(),
-            )
+            .child(text::caption(th, title).grow(1.0).shrink())
             .child(
                 icon_button(th, button_key, th.tr("Group actions"), more(th.ink2))
                     .group_opacity(0.0, 1.0)
@@ -141,12 +132,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             .h(size::ROW)
             .pl(space::X2)
             .center_y()
-            .child(
-                text::clipped(th, title, text::FIGURE)
-                    .color(th.ink3)
-                    .grow(1.0)
-                    .shrink(),
-            );
+            .child(text::caption(th, title).grow(1.0).shrink());
     };
     let mark = match &group.of {
         Head::Project { icon: Some(mark), .. } => crate::organize::identity::mark(*mark, th),
@@ -159,7 +145,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         .gap(space::X2)
         .center_y()
         .group_opacity(1.0, 0.0)
-        .children(collapsed.then(|| text::line(th, group.len.to_string(), text::FIGURE).color(th.ink3)));
+        .children(collapsed.then(|| text::figure(th, group.len.to_string())));
     let threads = thread_count(th, group.len);
     let label = match waiting {
         0 => format!("{title}, {threads}"),
@@ -190,13 +176,13 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
-            .radius(radius::CONTROL),
+            .radius(radius::PIXEL),
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
     .child(mark)
-    .child(text::clipped(th, title, text::UI_STRONG).color(th.ink2).shrink())
-    .child(rune::el().grow(1.0))
+    .child(text::caption(th, title).color(th.ink2).shrink())
+    .child(rune::el().grow(1.0).h(1.0).fill(th.line))
     .child(counts);
     let actions = row()
         .key(format!("project-actions-{id}"))
@@ -276,7 +262,7 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
-            .radius(radius::CONTROL),
+            .radius(radius::PIXEL),
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_fold(fold))
@@ -288,7 +274,7 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
     )
     .child(text::line(th, name, text::UI).color(th.ink3))
     .child(rune::el().grow(1.0))
-    .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3));
+    .child(text::figure(th, count.to_string()));
     Some(
         col()
             .key(format!("fold-{slug}-group"))

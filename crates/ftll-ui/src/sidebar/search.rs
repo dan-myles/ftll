@@ -138,7 +138,9 @@ pub fn field(s: &State, th: &Theme) -> El {
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
-            .radius(radius::CONTROL),
+            .radius(radius::CONTROL)
+            .fill(th.well)
+            .border(1.0, th.line_strong),
         th.hover,
     )
     .child(icon::icon(&icon::SEARCH, th.ink2))
@@ -170,7 +172,7 @@ pub fn field(s: &State, th: &Theme) -> El {
             .is_empty()
             .then(|| s.keys.label("view.search"))
             .flatten()
-            .map(|keys| text::line(th, keys, text::FIGURE).color(th.ink3)),
+            .map(|keys| text::caption(th, keys)),
     )
 }
 

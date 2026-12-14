@@ -7,6 +7,13 @@ use crate::theme::{
     tint,
 };
 
+/// Square selection for lists, with the same edge as a selected thread.
+pub fn selected_row(th: &Theme, row: El) -> El {
+    glass::lit(th, row)
+        .radius(radius::PIXEL)
+        .border(1.0, th.line_strong)
+}
+
 /// A row in a pane: `[mark 10][10][label, truncates][meta]`, 30 pt, inset 8 from the pane.
 #[derive(Clone, Debug, Default)]
 pub struct PaneRow {
@@ -82,9 +89,9 @@ impl PaneRow {
             .pr(space::X2)
             .center_y()
             .gap(space::X2)
-            .radius(radius::CONTROL);
+            .radius(radius::PIXEL);
         r = if self.selected {
-            glass::lit(th, r)
+            selected_row(th, r)
         } else {
             match self.look {
                 Look::Hover => r.fill(th.hover),
@@ -125,7 +132,7 @@ impl PaneRow {
             )
         };
         if !self.meta.is_empty() && !self.renaming {
-            r = r.child(line(th, self.meta, text::FIGURE).color(th.ink3));
+            r = r.child(text::figure(th, self.meta));
         }
         r
     }
@@ -142,7 +149,7 @@ pub fn group(th: &Theme, name: &str, note: &str) -> El {
         .center_y()
         .child(label(th, name, th.ink3))
         .child(el().grow(1.0))
-        .child(line(th, note, text::FIGURE).color(th.ink3))
+        .child(text::figure(th, note))
 }
 
 /// A navigation row: words, no icon, with an optional tail (a count, a shortcut).
@@ -158,9 +165,9 @@ pub fn nav_row(th: &Theme, label: &str, selected: bool, tail: Option<El>) -> El 
         .px(space::X2)
         .center_y()
         .gap(space::X2)
-        .radius(radius::CONTROL);
+        .radius(radius::PIXEL);
     r = if selected {
-        glass::lit(th, r)
+        selected_row(th, r)
     } else {
         motion::hover(r, th.hover)
     };
@@ -377,9 +384,9 @@ pub fn palette_item_with(
         .px(space::X3)
         .center_y()
         .gap(space::X3)
-        .radius(radius::CONTROL);
+        .radius(radius::PIXEL);
     r = if selected {
-        glass::lit(th, r)
+        selected_row(th, r)
     } else {
         motion::hover(r, th.hover)
     };
@@ -404,7 +411,7 @@ pub fn palette_item_with(
                 .spans(marks)
                 .shrink(),
         )
-        .child(line(th, kind, text::UI).color(th.ink3))
+        .child(text::caption(th, kind).shrink())
         .child(el().grow(1.0));
     r.children(cap)
 }
@@ -421,9 +428,9 @@ pub fn menu_row(th: &Theme, label: &str, selected: bool, danger: bool, keys: Opt
         .px(space::X2)
         .center_y()
         .gap(space::X2)
-        .radius(radius::CONTROL);
+        .radius(radius::PIXEL);
     r = if selected {
-        glass::lit(th, r)
+        selected_row(th, r)
     } else {
         motion::hover(r, th.hover)
     };
@@ -486,7 +493,7 @@ pub fn pane_heading(
                 .child(icon::small(glyph, th.action)),
         )
         .child(line(th, name, text::SECTION).color(th.ink))
-        .children(count.map(|n| line(th, n.to_string(), text::FIGURE).color(th.ink3)))
+        .children(count.map(|n| text::figure(th, n.to_string())))
 }
 
 /// The mark a row shows for `s` in its trailing slot. Not started (`Idle`) shows none: in a row its
@@ -509,10 +516,11 @@ pub fn two_line_row(
     row()
         .key(key.to_owned())
         .trace_name(crate::audit::render::PANE_ROW_TRACE)
+        .border_sides(glass::BOTTOM, th.line)
         .label(title.to_owned())
         .w_full()
         .h(size::THREAD_TWO)
-        .radius(radius::CONTROL)
+        .radius(radius::PIXEL)
         .pl(space::X2)
         .pr(space::X2)
         .items_start()
@@ -542,7 +550,7 @@ pub fn two_line_row(
                         .center_y()
                         .child(meta.shrink().min_w(0.0))
                         .child(el().grow(1.0))
-                        .children(tail.map(|t| line(th, t, text::FIGURE).color(th.ink3))),
+                        .children(tail.map(|t| text::figure(th, t))),
                 ),
         )
 }
@@ -601,7 +609,7 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
         .label(label)
         .w_full()
         .h(size::THREAD_TWO)
-        .radius(radius::CONTROL)
+        .radius(radius::PIXEL)
         .pl(space::X2)
         .pr(space::X2)
         .items_start()
@@ -627,19 +635,17 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                         ),
                 )
                 .child(
-                    row().w_full().h(16.0).center_y().child(
-                        row()
-                            .center_y()
-                            .child(line(th, format!("{} {agents} · ", r.agents), text::FIGURE).color(th.ink3))
-                            // What waits on you a step stronger than the rest.
-                            .child(line(th, standing, text::FIGURE).color(if waits {
-                                th.ink2
-                            } else {
-                                th.ink3
-                            }))
-                            // Replies you haven't read, as a thread's row marks them.
-                            .children(unread.map(|u| line(th, u, text::FIGURE).color(th.ink2))),
-                    ),
+                    row()
+                        .w_full()
+                        .h(16.0)
+                        .center_y()
+                        .child(text::figure(th, format!("{} {agents} · ", r.agents)))
+                        .child(text::caption(th, standing).shrink().color(if waits {
+                            th.signal
+                        } else {
+                            th.ink3
+                        }))
+                        .children(unread.map(|u| text::figure(th, u).color(th.ink2))),
                 ),
         )
 }
@@ -722,6 +728,6 @@ pub fn pr_badge(th: &Theme, pr: &ThreadPr) -> El {
         .gap(space::X1)
         .center_y()
         .child(icon::small(&icon::GIT_PULL_REQUEST, colour))
-        .child(line(th, format!("#{}", pr.number), text::FIGURE).color(colour))
+        .child(text::figure(th, format!("#{}", pr.number)).color(colour))
         .children(checks)
 }

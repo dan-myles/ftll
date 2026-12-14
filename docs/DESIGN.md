@@ -207,7 +207,10 @@ count only when the fleet is known.
 Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
 title and time on one 36 pt line. For a branch, pull request, remote machine or a state
 that needs explaining, use a 48 pt row. Align times on the right and thread names on the
-left. The last 24 pt fade into the footer as you scroll. Dragging uses the list's
+left. A project name and a fine rule divide groups. Use mono captions for the
+project, state, branch and count. Keep conversation titles and search excerpts in
+Space Grotesk. The active search hit, palette entry and filled thread selection share
+one square outline. The last 24 pt fade into the footer as you scroll. Dragging uses the list's
 cached row heights. A drop applies only while the section still has the same threads in
 the same order.
 
