@@ -681,7 +681,9 @@ impl Status {
             Status::Waiting => ["#####", "#...#", "#.#.#", "#...#", "#####"],
             Status::Running => ["....#", "....#", "..#.#", "..#.#", "#.#.#"],
             Status::Online => [".....", ".###.", ".###.", ".###.", "....."],
-            Status::Done => [".....", "....#", "...##", "#.##.", ".##.."],
+            // A bold check whose arms join edge to edge: a corner-only join reads as broken at
+            // 2 pt pixels.
+            Status::Done => [".....", "....#", "#..##", "####.", ".##.."],
             Status::Failed => ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
             Status::Offline => ["#.#.#", ".....", "#...#", ".....", "#.#.#"],
             Status::Idle => [".....", ".....", "..#..", ".....", "....."],

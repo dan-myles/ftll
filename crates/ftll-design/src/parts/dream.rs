@@ -65,6 +65,15 @@ pub fn dream(th: &Theme, d: Dream) -> El {
     // The sentence can change while the dream is still live. Keep error messages out of keys.
     let mut sentence = DefaultHasher::new();
     d.sentence.hash(&mut sentence);
+    // While it runs, how many files the dream touches isn't known, so the counter names the step
+    // it's on; once it ends, it says how many landed of how many it reached.
+    let (counter, widest) = match (th.language, d.live) {
+        (crate::theme::Language::English, true) => (format!("step {}", d.plan.len()), "step 88"),
+        (crate::theme::Language::Spanish, true) => (format!("paso {}", d.plan.len()), "paso 88"),
+        (crate::theme::Language::English, false) => (format!("{done} of {}", d.plan.len()), "88 of 88"),
+        (crate::theme::Language::Spanish, false) => (format!("{done} de {}", d.plan.len()), "88 de 88"),
+    };
+    let room = rune::text::measure(widest, &[], th.text(text::FIGURE), None).0;
     let head = row()
         .key("dream-head")
         .w_full()
@@ -76,24 +85,36 @@ pub fn dream(th: &Theme, d: Dream) -> El {
                 .instant_changes()
                 .motion(rune::Spring::NONE),
         )
-        .child(motion::words(
-            th,
-            line(th, d.head, text::UI_STRONG)
-                .key(format!("dream-word.{}", d.live))
-                .color(th.ink),
-        ))
-        .child(el().grow(1.0))
-        .child(plan_bar(th, d.plan))
-        .child(motion::count(
-            th,
-            "dream-count",
-            match th.language {
-                crate::theme::Language::English => format!("{done} of {}", d.plan.len()),
-                crate::theme::Language::Spanish => format!("{done} de {}", d.plan.len()),
-            },
-            text::FIGURE,
-            th.ink3,
-        ));
+        // The heading and the counter share a baseline (the counter's figures are tabular). The
+        // plan bar sits after the heading, left-anchored, so a square the dream adds appears at
+        // its end and nothing before it moves; the counter's room is reserved for its widest
+        // form, so nothing shifts as it rolls.
+        .child(
+            row()
+                .key("dream-reading")
+                .grow(1.0)
+                .gap(space::X3)
+                .items_baseline()
+                .child(motion::words(
+                    th,
+                    line(th, d.head, text::UI_STRONG)
+                        .key(format!("dream-word.{}", d.live))
+                        .color(th.ink),
+                ))
+                .child(plan_bar(th, d.plan))
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .min_w(room)
+                        .justify_end()
+                        .items_baseline()
+                        .child(motion::swap(
+                            "dream-counter",
+                            d.live,
+                            motion::count(th, "dream-count", counter, text::FIGURE, th.ink3),
+                        )),
+                ),
+        );
     let shown = &d.steps[d.steps.len().saturating_sub(WINDOW)..];
     // Lines not reached yet hold their room, so the card keeps its height through the dream.
     let room =

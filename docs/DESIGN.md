@@ -501,8 +501,12 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
   together so the field holds steady at its edges. The clock stops as the band scrolls out of
   view or Texture turns off. When the dream ends the field holds its last position. Under Reduce
   Motion it stays still. The GPU draws the field at the same 12 fps as the thinking strip.
-- Head: the running mark, "Dreaming", the plan bar (one pixel square per file) and a rolling
-  "2 of 5". One sentence of what it does.
+- Head: the running mark, "Dreaming" and the plan bar after it (one pixel square per file,
+  left-anchored, so a new square appears at its end and nothing moves), and a rolling counter on
+  the heading's baseline in tabular figures, its room reserved for its widest form. While the
+  dream runs the counter names the step ("step 3"): how many files it touches isn't known yet,
+  so it never shows a total that grows. Once it ends it says "5 of 5". One sentence of what it
+  does.
 - The card is a fixed instrument (Industrial): it reserves three lines (`WINDOW`) from its first
   frame and never changes height, so the page under it never moves while the dream runs. The
   window is a ticker: the file the dream reaches rises in 4 pt at the foot on `ENTER`, and the
