@@ -1085,6 +1085,32 @@ fn settled_threads_changing_under_a_swarm_page_paint_within_a_frame() {
     assert!(p99 < Duration::from_micros(8_333), "best p99 {p99:?}");
 }
 
+fn install_models(rt: &mut Runtime<State>, n: usize) {
+    use ftll_protocol::ModelInfo;
+    use ftll_ui::composer::Models;
+    let models = (0..n)
+        .map(|i| {
+            let provider = format!("provider-{}", i / 32);
+            ModelInfo {
+                id: format!("{provider}/model-{i:04}"),
+                name: format!("Model {i:04}"),
+                provider: provider.clone(),
+                provider_name: provider,
+                variants: vec!["low".into(), "medium".into(), "high".into()],
+                context: Some(200_000),
+                images: true,
+            }
+        })
+        .collect();
+    rt.state.composer.models.insert(
+        "p0".into(),
+        Models {
+            models,
+            default: None,
+        },
+    );
+}
+
 /// Local mention matching, from a keystroke through the frame that displays the choices.
 /// A path prefix misses every thread title. A common substring fills all four slots.
 #[test]
@@ -1113,6 +1139,7 @@ fn mention_keys() {
         state.select("t0".into());
         state.apply(transcript(0, 10));
         let mut rt = runtime(state);
+        install_models(&mut rt, 1_024);
         rt.frame(0.0);
         rt.click("composer-input");
         rt.frame(FRAME);
@@ -1124,7 +1151,7 @@ fn mention_keys() {
             rt.frame(FRAME);
         };
         press(&mut rt, Key::Text("@".into()));
-        for word in ["/src/lib.rs", "migration"] {
+        for word in ["/src/lib.rs", "migration", "model-0007"] {
             let mut times = Vec::new();
             for _ in 0..8 {
                 let typing = word.chars().map(|c| Key::Text(c.to_string()));
@@ -1138,7 +1165,11 @@ fn mention_keys() {
                             panic!("missing menu for {word}");
                         };
                         assert_eq!(query, word);
-                        assert_eq!(local.len(), if word.starts_with('/') { 0 } else { 4 });
+                        if word == "model-0007" {
+                            assert!(rt.find("mention-model-provider-0/model-0007").is_some());
+                        } else {
+                            assert_eq!(local.len(), if word.starts_with('/') { 0 } else { 4 });
+                        }
                     }
                 }
                 assert_eq!(rt.state.composer.draft.text, "@");
@@ -1163,35 +1194,14 @@ fn mention_keys() {
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::model_catalog_keys"
 )]
 fn model_catalog_keys() {
-    use ftll_protocol::ModelInfo;
-    use ftll_ui::composer::{Models, Picker};
+    use ftll_ui::composer::Picker;
     use rune::{Key, KeyEvent, Mods};
     let _alone = budget_alone();
     let n = 1024;
     let mut runs = Vec::new();
     for _ in 0..3 {
         let mut rt = opened(100, 10);
-        let models = (0..n)
-            .map(|i| {
-                let provider = format!("provider-{}", i / 32);
-                ModelInfo {
-                    id: format!("{provider}/model-{i:04}"),
-                    name: format!("Model {i:04}"),
-                    provider: provider.clone(),
-                    provider_name: provider,
-                    variants: vec!["low".into(), "medium".into(), "high".into()],
-                    context: Some(200_000),
-                    images: true,
-                }
-            })
-            .collect();
-        rt.state.composer.models.insert(
-            "p0".into(),
-            Models {
-                models,
-                default: None,
-            },
-        );
+        install_models(&mut rt, n);
         let press = |rt: &mut Runtime<State>, key, mods| {
             let t = Instant::now();
             rt.key(KeyEvent { key, mods });

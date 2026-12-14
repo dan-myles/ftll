@@ -2,6 +2,8 @@
 //! slot for the approvals unit's permission mode, the context window, and send. The model
 //! picker is Cmd/Ctrl+Shift+M; the effort picker Cmd/Ctrl+Shift+E.
 
+use std::borrow::Cow;
+
 use crate::i18n::Translate;
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
 use ftll_protocol::{Command, ModelInfo};
@@ -51,21 +53,30 @@ pub fn usage_label(tokens: u64, window: Option<u64>) -> String {
 impl State {
     /// The models the picker offers: what the project's machine lists, less providers turned off
     /// in Settings, plus models added there by hand (Settings and providers).
-    pub(super) fn picker_models(&self) -> Vec<ModelInfo> {
+    pub(super) fn picker_models(&self) -> Cow<'_, [ModelInfo]> {
         let Some(project) = self.current_project() else {
-            return Vec::new();
+            return Cow::Borrowed(&[]);
         };
         let Some(models) = self.composer.models.get(&project) else {
-            return Vec::new();
+            return Cow::Borrowed(&[]);
         };
         let off = crate::settings::providers::disabled(self);
+        let custom_models = crate::settings::providers::custom(self);
+        let search = match &self.composer.picker {
+            Some(Picker::Model { search, .. }) => search.text.trim(),
+            _ => "",
+        };
+        // Mentions and arrow keys can read the catalog without copying every model and variant.
+        if off.is_empty() && custom_models.is_empty() && search.is_empty() {
+            return Cow::Borrowed(&models.models);
+        }
         let mut all: Vec<ModelInfo> = models
             .models
             .iter()
             .filter(|m| !off.contains(&m.provider))
             .cloned()
             .collect();
-        for custom in crate::settings::providers::custom(self) {
+        for custom in custom_models {
             let id = format!("{}/{}", custom.provider, custom.id);
             if off.contains(&custom.provider) || all.iter().any(|m| m.id == id) {
                 continue;
@@ -92,10 +103,10 @@ impl State {
                 },
             );
         }
-        if let Some(Picker::Model { search, .. }) = &self.composer.picker {
-            all.retain(model_filter(&search.text));
+        if !search.is_empty() {
+            all.retain(model_filter(search));
         }
-        all
+        Cow::Owned(all)
     }
 
     pub fn open_model_picker(&mut self) {
@@ -571,7 +582,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 );
             }
             if !models.is_empty() {
-                list = model_rows(th, models, *selected, thread.model.clone());
+                list = model_rows(th, models.into_owned(), *selected, thread.model.clone());
             }
             let field = text_input(search, th.text(text::UI))
                 .key("model-search")

@@ -38,6 +38,27 @@ fn contains_folded(text: &str, query: &str) -> bool {
         .any(|window| window[0].to_ascii_lowercase() == first && window[1..].eq_ignore_ascii_case(rest))
 }
 
+/// Each query word must start a word in the model id, name or provider.
+fn model_matches(fields: [&str; 3], words: &[&str]) -> bool {
+    if fields.iter().all(|field| field.is_ascii()) {
+        return words.iter().all(|word| {
+            fields.iter().any(|field| {
+                field.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| {
+                    part.as_bytes()
+                        .get(..word.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(word.as_bytes()))
+                })
+            })
+        });
+    }
+    let names = fields.join(" ").to_lowercase();
+    words.iter().all(|word| {
+        names
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|name| name.starts_with(word))
+    })
+}
+
 impl Mention {
     pub fn label(&self, th: &Theme) -> (&str, String) {
         match self {
@@ -151,20 +172,15 @@ fn matches(s: &State, query: &str) -> Vec<Mention> {
         .filter(|w| !w.is_empty())
         .collect();
     let enough = words.iter().flat_map(|w| w.chars()).nth(1).is_some();
-    let available = if enough { s.picker_models() } else { Vec::new() };
+    let available = enough.then(|| s.picker_models());
     let mut models = available
-        .into_iter()
-        .filter(|m| {
-            let names = format!("{} {} {}", m.id, m.name, m.provider_name).to_lowercase();
-            words.iter().all(|word| {
-                names
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|name| name.starts_with(word))
-            })
-        })
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| model_matches([&m.id, &m.name, &m.provider_name], &words))
         .map(|m| Mention::Model {
-            id: m.id,
-            name: m.name,
+            id: m.id.clone(),
+            name: m.name.clone(),
         });
     let mut picks = Vec::new();
     for _ in 0..4 {
@@ -219,7 +235,32 @@ impl State {
 }
 
 #[test]
-fn mention_search_preserves_lowercase_substrings() {
+fn mention_search_preserves_word_prefixes_and_lowercase_substrings() {
+    for fields in [
+        ["opencode/big-pickle", "Big Pickle", "OpenCode"],
+        ["local/ΟΣΟΣ", "İstanbul", "Kelvin"],
+    ] {
+        let folded = fields.join(" ").to_lowercase();
+        for words in [
+            &["pi", "open"][..],
+            &["big", "ickle"],
+            &["ος"],
+            &["οσο", "kel"],
+            &["i"],
+            &["東京"],
+        ] {
+            let expected = words.iter().all(|word| {
+                folded
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|part| part.starts_with(word))
+            });
+            assert_eq!(
+                model_matches(fields, words),
+                expected,
+                "{fields:?} with {words:?}"
+            );
+        }
+    }
     for title in [
         "Publish README",
         "İstanbul",
