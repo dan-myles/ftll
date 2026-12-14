@@ -17,7 +17,7 @@ use std::time::Duration;
 use ftll_keychain::Keychain;
 use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
 use ftll_link::pairing::{self, IrohTarget, Join, Joined};
-use ftll_link::routes::Routes;
+use ftll_link::tls::Pinned;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError, Stream};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::Credential;
@@ -34,11 +34,13 @@ pub struct Remote {
     pub commander: String,
     via: Via,
     token: String,
+    /// Test hook: where this app's iroh endpoint binds UDP ([`Remote::bind_iroh`]).
+    bind: Option<std::net::SocketAddr>,
 }
 
 #[derive(Clone)]
 enum Via {
-    Tls(Routes),
+    Tls(Pinned),
     Iroh {
         target: Box<IrohTarget>,
         secret: SecretKey,
@@ -60,6 +62,12 @@ impl Remote {
         Credential::Token(self.token.clone()).to_auth()
     }
 
+    /// Test hook: binds this app's iroh endpoint to `addr` only (T1's failover test binds IPv6
+    /// loopback, so its one direct path to an IPv4 commander is a proxy it can cut).
+    pub fn bind_iroh(&mut self, addr: std::net::SocketAddr) {
+        self.bind = Some(addr);
+    }
+
     /// A dialer that reaches it with its identity pinned.
     pub(crate) fn dialer(&self) -> RemoteDialer {
         match &self.via {
@@ -67,6 +75,7 @@ impl Remote {
             Via::Iroh { target, secret } => RemoteDialer::Iroh(Arc::new(IrohDial {
                 target: (**target).clone(),
                 secret: secret.clone(),
+                bind: self.bind,
                 endpoint: tokio::sync::Mutex::new(None),
             })),
         }
@@ -77,13 +86,14 @@ impl Remote {
 /// that lives as long as the connection.
 #[derive(Clone)]
 pub(crate) enum RemoteDialer {
-    Tls(Routes),
+    Tls(Pinned),
     Iroh(Arc<IrohDial>),
 }
 
 pub(crate) struct IrohDial {
     target: IrohTarget,
     secret: SecretKey,
+    bind: Option<std::net::SocketAddr>,
     endpoint: tokio::sync::Mutex<Option<Endpoint>>,
 }
 
@@ -97,8 +107,9 @@ impl Dialer for RemoteDialer {
                     match slot.as_ref().filter(|e| !e.is_closed()) {
                         Some(endpoint) => endpoint.clone(),
                         None => {
-                            let endpoint =
-                                ftll_link::iroh::bind(iroh.target.options(iroh.secret.clone())).await?;
+                            let mut options = iroh.target.options(iroh.secret.clone());
+                            options.bind = iroh.bind.or(options.bind);
+                            let endpoint = ftll_link::iroh::bind(options).await?;
                             *slot = Some(endpoint.clone());
                             endpoint
                         }
@@ -186,6 +197,7 @@ pub fn load_in(dir: &Path, keychain: &Keychain) -> io::Result<Option<Remote>> {
                 secret,
             },
             token,
+            bind: None,
         }));
     }
     let pin = joined
@@ -193,8 +205,9 @@ pub fn load_in(dir: &Path, keychain: &Keychain) -> io::Result<Option<Remote>> {
         .ok_or_else(|| io::Error::other("the commander's fingerprint is damaged; connect again"))?;
     Ok(Some(Remote {
         commander: joined.commander.clone(),
-        via: Via::Tls(Routes::new(joined.commander, &joined.addrs, pin)?),
+        via: Via::Tls(Pinned::new(joined.commander, pin)),
         token,
+        bind: None,
     }))
 }
 
@@ -271,8 +284,7 @@ pub async fn join_in(
                 code: link.code.clone(),
                 token: token.clone(),
             };
-            let dialer =
-                Routes::new(link.endpoint.addr(), &[], link.fingerprint).map_err(|e| e.to_string())?;
+            let dialer = Pinned::new(link.endpoint.addr(), link.fingerprint);
             let stream = tokio::time::timeout(CONNECT, dialer.dial())
                 .await
                 .map_err(|_| format!("{} didn't answer within {}s.", link.endpoint, CONNECT.as_secs()))?
@@ -298,6 +310,7 @@ pub async fn join_in(
                     commander: link.endpoint.addr(),
                     via: Via::Tls(dialer),
                     token,
+                    bind: None,
                 },
                 commander,
             ))
@@ -367,6 +380,7 @@ pub async fn join_in(
                         secret,
                     },
                     token,
+                    bind: None,
                 },
                 commander,
             ))

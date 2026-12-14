@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use ftll_keychain::Keychain;
 use ftll_link::pairing::{self, Joined};
-use ftll_link::routes::Routes;
+use ftll_link::tls::Pinned;
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError, Payload};
 use ftll_protocol::config;
@@ -132,8 +132,7 @@ impl Target {
                     .map_err(|error| Failure::failed(format!("reading the device token: {error}")))?
                     .ok_or_else(|| Failure::failed("this machine's device token is missing; join again"))?;
                 config.auth = Some(Credential::Token(token).to_auth());
-                let dialer = Routes::new(joined.commander.clone(), &joined.addrs, pin)
-                    .map_err(|error| Failure::failed(error.to_string()))?;
+                let dialer = Pinned::new(joined.commander.clone(), pin);
                 let stream = tokio::time::timeout(CONNECT, dialer.dial())
                     .await
                     .map_err(|_| {

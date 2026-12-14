@@ -692,14 +692,35 @@ async fn the_app_moves_after_each_accepted_send() {
     fleet.stop().unwrap();
 }
 
-/// Interrupt a real app link after the satellite accepted its send but before the reply
-/// can reach the app. The next address has to resume both the thread and the same request.
+/// The route the commander sees the app `name`'s link take, once it is `want`.
+async fn app_route_becomes(owner: &mut Client, name: &str, want: machine::Route) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let Ok(Reply::Network { network }) = owner.command(Command::Machine(machine::Command::Network)).await
+        else {
+            panic!("the commander reports its network")
+        };
+        let route = network
+            .links
+            .iter()
+            .find(|l| l.name == name)
+            .and_then(|l| l.route);
+        if route == Some(want) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{name} never went {want:?}: {route:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// T1: iroh's paths are the ordered routes. An app paired over iroh links directly (here through
+/// a UDP proxy, its one direct path); the direct path dies mid-turn, and the turn carries on
+/// through the commander's relay: one user message, one reply to the send, every delta once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ordered_routes_replay_a_lost_reply_without_a_second_turn() {
-    use ftll_link::pairing::PairingLink;
+async fn the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay() {
+    use ftll_link::pairing::{IrohLink, Joined, RelayHint};
+    use ftll_link::testing::UdpProxy;
     use ftll_protocol::link::Role;
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::oneshot;
 
     let root = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
@@ -713,48 +734,24 @@ async fn ordered_routes_replay_a_lost_reply_without_a_second_turn() {
             scopes: vec![machine::Scope::Read, machine::Scope::Operate],
             ttl_secs: None,
             host: None,
-            transport: Some("tcp".into()),
+            transport: None,
         }))
         .await
     else {
-        panic!("the commander issues a pinned link")
+        panic!("the commander issues a link")
     };
-    let mut link: PairingLink = pairing.link.parse().unwrap();
-    let upstream = fleet.commander().addr;
-    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    link.endpoint.port = first.local_addr().unwrap().port();
-    let (pause, paused) = oneshot::channel();
-    let (ack, stopped) = oneshot::channel();
-    let proxy = tokio::spawn(async move {
-        // First connection redeems the code. The second is the live app.
-        let (mut device, _) = first.accept().await.unwrap();
-        let mut commander = TcpStream::connect(upstream).await.unwrap();
-        tokio::io::copy_bidirectional(&mut device, &mut commander)
-            .await
-            .unwrap();
-        let (mut app, _) = first.accept().await.unwrap();
-        let mut hq = TcpStream::connect(upstream).await.unwrap();
-        let (mut input, mut output) = app.split();
-        let (mut replies, mut requests) = hq.split();
-        let block_replies = async {
-            tokio::select! {
-                _ = paused => { ack.send(()).unwrap(); }
-                _ = tokio::io::copy(&mut replies, &mut output) => panic!("link ended early"),
-            }
-            std::future::pending::<()>().await;
-        };
-        tokio::select! {
-            _ = block_replies => unreachable!(),
-            _ = tokio::io::copy(&mut input, &mut requests) => panic!("app stopped early"),
-        }
-    });
+    let link: IrohLink = pairing.link.parse().unwrap();
+    assert!(matches!(link.target.relay, RelayHint::Commander(_)), "{link:?}");
+    // The commander's endpoint is IPv4 loopback only; the app's will be IPv6 loopback only.
+    let upstream = *link.target.addrs.first().expect("the commander's direct address");
+    assert!(upstream.is_ipv4(), "{upstream}");
+    let proxy = UdpProxy::start(upstream).await.unwrap();
+
     let dir = root.path().join("app");
     let joined = std::process::Command::new(FTLL)
         .args([
             "join",
             &link.to_string(),
-            "--fallback",
-            &upstream.to_string(),
             "--role",
             "client",
             "--name",
@@ -770,12 +767,15 @@ async fn ordered_routes_replay_a_lost_reply_without_a_second_turn() {
         "{}",
         String::from_utf8_lossy(&joined.stderr)
     );
+    let mut record = Joined::load(&dir).unwrap().unwrap();
+    record.addrs = vec![proxy.front.to_string()];
+    record.save(&dir).unwrap();
+    let mut remote = ftll_client::remote::load_in(&dir, &ftll_keychain::Keychain::file(&dir))
+        .unwrap()
+        .unwrap();
+    remote.bind_iroh("[::1]:0".parse().unwrap());
     let mut config = ftll_client::local_config("roaming");
-    config.remote(
-        ftll_client::remote::load_in(&dir, &ftll_keychain::Keychain::file(&dir))
-            .unwrap()
-            .unwrap(),
-    );
+    config.remote(remote);
     let (tx, rx) = mpsc::channel();
     let app = App::start(config, move |update| {
         let _ = tx.send(update);
@@ -787,25 +787,31 @@ async fn ordered_routes_replay_a_lost_reply_without_a_second_turn() {
         log: Vec::new(),
     };
     roaming.watch(&thread.id);
-    let mut observer = Watcher::start(&fleet);
-    observer.watch(&thread.id);
-    pause.send(()).unwrap();
-    tokio::time::timeout(WAIT, stopped).await.unwrap().unwrap();
-    let id = roaming.app.send(send(&thread.id, "say once"));
-    observer.finished(&thread.id, 1);
-    proxy.abort();
-    assert!(proxy.await.unwrap_err().is_cancelled());
-    roaming.wait("the original send receipt on route two", |u| {
-        matches!(u,
-        Update::Replied { request, reply: Reply::MessageSent { .. } } if request == &id)
-    });
+    app_route_becomes(&mut owner, "roaming", machine::Route::Lan).await;
+
+    let id = roaming.app.send(send(&thread.id, "drip 400"));
+    roaming.deltas(&thread.id, 40);
+    proxy.cut();
+    app_route_becomes(&mut owner, "roaming", machine::Route::RelayedCommander).await;
     roaming.finished(&thread.id, 1);
     roaming.app.send(send(&thread.id, "say after"));
     roaming.finished(&thread.id, 2);
-    assert_eq!(roaming.text(&thread.id), ["once", "after"]);
+
+    let expected: String = (0..400).map(|i| format!("{i} ")).collect();
+    assert_eq!(roaming.text(&thread.id), [expected, "after".to_owned()]);
+    let replies = roaming
+        .log
+        .iter()
+        .filter(
+            |u| matches!(u, Update::Replied { request, reply: Reply::MessageSent { .. } } if request == &id),
+        )
+        .count();
+    assert_eq!(replies, 1, "one answer to the send");
     let events = events_in(&satellite_db(root.path(), "sat-0"), None);
-    assert_eq!(user_messages(&events, &thread.id, "say once"), 1);
+    assert_eq!(user_messages(&events, &thread.id, "drip 400"), 1, "one turn");
     saw_exactly(&roaming, &thread.id, &events);
-    drop((roaming, observer));
+    println!("The direct path died mid-turn; the turn finished once through the commander's relay.");
+    drop(roaming);
+    drop(proxy);
     fleet.stop().unwrap();
 }

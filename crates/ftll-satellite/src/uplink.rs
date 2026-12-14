@@ -13,7 +13,7 @@ use std::time::Duration;
 use ftll_backend::Backend;
 use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
 use ftll_link::pairing::{IrohTarget, Join, Joined, RelayHint};
-use ftll_link::routes::Routes;
+use ftll_link::tls::Pinned;
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped, Stream};
 use ftll_protocol::link::{Role, Welcome};
@@ -208,8 +208,8 @@ pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
 pub struct Target {
     /// `host:port`, or the commander's key over iroh.
     pub addr: String,
-    /// Ordered addresses pinned to the commander's certificate, for TLS pairings.
-    pub pin: Option<Routes>,
+    /// The commander's address pinned to its certificate, for TLS pairings.
+    pub pin: Option<Pinned>,
     /// `Hello.auth`: a device token, or the local token on this machine.
     pub auth: Option<String>,
     /// Dial the commander by its iroh key instead.

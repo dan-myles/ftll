@@ -95,12 +95,10 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
                     keychain.store().describe()
                 ))
             })?;
-            let fallbacks = if addr.is_some() { &[][..] } else { &joined.addrs };
             let addr = addr.unwrap_or(joined.commander);
-            let routes = ftll_link::routes::Routes::new(addr.clone(), fallbacks, pin)?;
             Ok(Some(Target {
+                pin: Some(ftll_link::tls::Pinned::new(addr.clone(), pin)),
                 addr,
-                pin: Some(routes),
                 auth: Some(Credential::Token(token).to_auth()),
                 iroh: None,
             }))

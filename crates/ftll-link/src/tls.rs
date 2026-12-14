@@ -275,6 +275,40 @@ impl<D> TlsDialer<D> {
     }
 }
 
+/// A commander at one `host:port`, over TCP and TLS pinned to its certificate: how a device
+/// that paired over TLS dials it. Other paths to the commander are iroh's (T1): one QUIC
+/// connection keeps direct, LAN and relayed paths and moves between them on its own.
+#[derive(Debug, Clone)]
+pub struct Pinned {
+    address: String,
+    pin: Fingerprint,
+}
+
+impl Pinned {
+    pub fn new(address: String, pin: Fingerprint) -> Self {
+        Self { address, pin }
+    }
+
+    pub fn fingerprint(&self) -> Fingerprint {
+        self.pin
+    }
+}
+
+impl Dialer for Pinned {
+    async fn dial(&self) -> io::Result<Stream> {
+        TlsDialer::new(
+            crate::transport::tcp::TcpDialer::new(self.address.clone()),
+            Pin::Exact(self.pin),
+        )
+        .dial()
+        .await
+    }
+
+    fn describe(&self) -> String {
+        format!("{} (TLS)", self.address)
+    }
+}
+
 /// Why a TLS dial failed when the commander presented the wrong certificate.
 pub fn mismatch(peer: &str, presented: Fingerprint, expected: Fingerprint) -> io::Error {
     io::Error::new(

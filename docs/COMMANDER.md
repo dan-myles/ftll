@@ -279,6 +279,43 @@ As built (unit N1, iroh):
   relayed through n0, with how long. `ftll machines` and `ftll doctor` print it; doctor says so in
   a sentence when a link has sat on n0's relay for a minute.
 
+Decision (T1, 2026-12-14): **iroh is the one path between machines.** The user: "We should be
+using iroh for a lot of this stuff instead of tailscale. I don't want it to be dependent on
+tailscale whatsoever".
+
+- **Apps, satellites, lanes and fleet traffic go over iroh.** Pairing links are iroh's by default,
+  and an SSH `--install` pairs over iroh too. One QUIC connection per link keeps every path it
+  finds (direct, LAN, the commander's relay, n0's only in `auto` when nothing else reaches) and
+  moves between them without reconnecting. These paths are the "ordered routes": a dead direct
+  path costs one path timeout (about 15 s on loopback), not a reconnect, so nothing is resent.
+  When every path is gone for longer than QUIC's idle timeout (a laptop asleep, no network),
+  the connection closes and the existing reconnect loop resumes from the cursor; receipts and
+  the Outbox keep a resend from running twice (§2.3). iroh follows network changes itself
+  (`Endpoint::network_change` is safe to call any time).
+- **TCP and TLS stay for two things only:** this machine's apps over loopback (with the local
+  token), and devices already paired over TLS, which keep working without pairing again. `ftll
+  pair --transport tcp` still makes a TLS link for a LAN where UDP is blocked and no relay is
+  wanted. The ordered TLS `--fallback` addresses (#330) are gone: one pinned address per TLS
+  pairing, and `ftll join --fallback` says to pair over iroh. Old `commander.json` files keep
+  their `addrs`; a TLS pairing ignores them.
+- **SSH bootstraps.** `ftll machines add --ssh` reaches a machine with the user's own SSH, copies
+  the build and starts it. With `--install` it pairs over iroh and the machine dials back on its
+  own. Without `--install`, the commander keeps the SSH session as the link (route `ssh`). This
+  stays as the exception for a machine the user won't put a service on: it needs no inbound path
+  and no relay, and it uses only SSH the user already has. It is not a failover route: the
+  machine has one link, and the commander opens it again when it drops.
+- **Failover guarantees are unchanged.** A path change inside a connection is invisible to the
+  link; a closed connection is a reconnect with resume, routed commands keep their request ids,
+  and Outbox entries once sent are only resent, never run twice.
+- **Evidence.** `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay`
+  (real fleet; the app's only direct path is a UDP proxy cut mid-turn: the commander reports the
+  link `relayed via the commander`, one user message, one reply, every delta once), and
+  `ftll-link`'s `failover::a_link_moves_to_the_relay_when_its_direct_path_dies_mid_stream`
+  (500 requests across the cut and a network change, each once, on one connection).
+- **What Machines shows.** Each link's route as the commander sees its selected path now: on
+  this machine, direct on the LAN, direct, relayed through the commander, relayed through n0, a
+  relay the user runs, or over SSH.
+
 ### 2.3 Reconnect, resume, offline satellites
 
 - **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`

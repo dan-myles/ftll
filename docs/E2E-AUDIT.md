@@ -254,7 +254,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one commander. |
 | [LAN pairing (one-time URL/QR)](PARITY.md#L162) | — | a | reach checks live LAN pairing. `e2e/machines-ui.sh` pairs a third satellite. |
 | [Desktop-managed SSH (push runtime, forward ports)](PARITY.md#L164) | — | a | ssh uses real FTLL processes with a stand-in ssh and isolated remote home. |
-| [Several ordered routes per machine with failover](PARITY.md#L166) | — | a | `routing::ordered_routes_replay_a_lost_reply_without_a_second_turn` cut the app's first TCP proxy after a scripted satellite completed a turn. The app recovered its receipt and sent the next turn through the second address. Both routes were local. |
+| [Several ordered routes per machine with failover](PARITY.md#L166) | — | a | `routing::the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_commanders_relay` cuts the app's only direct iroh path (a UDP proxy) mid-turn. The commander reported the link relayed through its own relay, the turn finished with one user message and one send reply, and the app saw every delta once. Going direct again after the path returns is iroh's own (its patchbay `link_outage_recovery`), not run here. |
 | [Pairing auth with scoped session tokens, revocation, device approval](PARITY.md#L167) | — | a | trust checks device approval, scoped refusals and live revocation. |
 | [Thread transfer to another machine (git bundle)](PARITY.md#L169) | — | a | `e2e/move.sh` checks the destination checkout and conversation after transfer. |
 

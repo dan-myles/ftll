@@ -149,20 +149,13 @@ scripts/e2e-approvals.sh                        # approvals, runtime modes and q
 scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind, through `ftll up`
 ```
 
-### Alternate routes to one commander
+### Routes to one commander
 
-Use a link from `ftll pair --transport tcp --role client` to give the app a preferred
-address and up to four fallbacks. For a satellite, omit `--role client` on both commands.
-
-```sh
-ftll join 'ftll://…' --role client --fallback studio.example.lan:7420 --fallback 127.0.0.1:17420
-```
-
-The address in the link comes first. The example tries a LAN name next, then a local
-port you already forward over SSH to the same commander. Each path must present the
-certificate pinned in the link. The app and satellite save the order and try the next
-address after a disconnect, wrapping back to the first. Restart a running app or satellite
-after pairing. iroh manages its own paths.
+A machine paired over iroh (the default) holds one QUIC connection to the commander that
+keeps every path it finds: direct, on the LAN, and through the commander's own relay. When the
+direct path dies (Wi-Fi drops, a VPN goes down) the connection moves to the relay and back
+without reconnecting, so nothing is resent. `ftll machines` shows each link's route now. TLS
+pairings (`ftll pair --transport tcp`) take one address; `--fallback` is gone.
 
 ### Performance budgets
 
