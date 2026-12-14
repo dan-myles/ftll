@@ -77,6 +77,8 @@ pub struct Live {
     /// Bumped as logs grow, apart from `changed`, so log bytes don't wake placement.
     logged: watch::Sender<u64>,
     driving: Mutex<HashSet<String>>,
+    /// Builds this commander has sent a stop for, for threads archived or deleted.
+    stopped: Mutex<HashSet<String>>,
     pub(crate) blobs: crate::blobs::Blobs,
     pub(crate) logs: Arc<logs::Logs>,
 }
@@ -103,6 +105,7 @@ impl Live {
             changed: watch::channel(0).0,
             logged: watch::channel(0).0,
             driving: Mutex::default(),
+            stopped: Mutex::default(),
             blobs: crate::blobs::Blobs::new(dir.join(crate::blobs::FOLDER)),
             logs: Arc::new(logs::Logs::new(dir.join("builds"))),
         }
@@ -126,6 +129,14 @@ impl Live {
         self.logged.subscribe()
     }
 
+    /// Whether a stop for build `id` is yet to be sent by this commander; marks it sent.
+    pub(crate) fn stopping(&self, id: &str) -> bool {
+        self.stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned())
+    }
+
     /// The right to drive build `id`, unless a driver has it.
     pub(crate) fn take(&self, id: &str) -> Option<Turn<'_>> {
         let fresh = self
@@ -137,6 +148,59 @@ impl Live {
             live: self,
             id: id.to_owned(),
         })
+    }
+}
+
+/// Open builds whose thread is gone or archived: their work is no longer wanted.
+fn abandoned(core: &crate::Core) -> crate::Result<Vec<String>> {
+    let mut found = Vec::new();
+    // One already stopping has been asked; its driver asks again after a relink or restart.
+    for row in queue::open(core.conn())?
+        .into_iter()
+        .filter(|row| !row.build.cancelling)
+    {
+        let thread = &row.build.thread;
+        let kept = match core.thread_store(thread)? {
+            Some(store) => store
+                .thread(thread)?
+                .is_some_and(|t| t.sidebar.shelf != ftll_protocol::sidebar::Shelf::Archived),
+            None => false,
+        };
+        if !kept {
+            found.push(row.build.id);
+        }
+    }
+    Ok(found)
+}
+
+/// Cancels the builds of threads that were deleted or archived, stopping them on their hosts.
+/// Read from state rather than from the events, so a restart between the two still catches them.
+async fn cancel_abandoned(commander: &Arc<Commander>) {
+    let cancelled = commander
+        .with(|inner| -> crate::Result<Vec<queue::Cancelled>> {
+            let mut done = Vec::new();
+            for id in abandoned(&inner.core)? {
+                if let Ok(cancelled) = queue::cancel(&mut inner.core, &id, None)? {
+                    done.push(cancelled);
+                }
+            }
+            Ok(done)
+        })
+        .await;
+    match cancelled {
+        Ok(cancelled) if !cancelled.is_empty() => {
+            commander.builds().touch();
+            for cancelled in cancelled {
+                if let queue::Cancelled::OnHost(build, host) = cancelled {
+                    // Once per build while this commander runs; its driver sends it again after a relink.
+                    if commander.builds().stopping(&build.id) {
+                        tool::stop_on(commander, &host, &build.id).await;
+                    }
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(error) => tracing::error!(%error, "could not cancel the builds of archived or deleted threads"),
     }
 }
 
@@ -179,6 +243,8 @@ pub async fn run(commander: Weak<Commander>) {
     let mut builds = strong.builds().changes();
     let mut links = strong.link_changes();
     let mut fleet = strong.fleet().changes();
+    // A mirrored batch can delete or archive a thread with builds.
+    let mut ingests = strong.ingests();
     match strong.read(|core| queue::open(core.conn())).await {
         Ok(open) => {
             for row in open.into_iter().filter(|row| row.build.host.is_some()) {
@@ -195,6 +261,8 @@ pub async fn run(commander: Weak<Commander>) {
         builds.borrow_and_update();
         links.borrow_and_update();
         fleet.borrow_and_update();
+        ingests.borrow_and_update();
+        cancel_abandoned(&commander).await;
         let hosts = candidates(&commander).await;
         let placed = commander
             .with(move |inner| queue::place(&mut inner.core, &hosts))
@@ -214,6 +282,7 @@ pub async fn run(commander: Weak<Commander>) {
             _ = builds.changed() => {}
             _ = links.changed() => {}
             _ = fleet.changed() => {}
+            _ = ingests.changed() => {}
             _ = tokio::time::sleep(RECHECK) => {}
         }
     }

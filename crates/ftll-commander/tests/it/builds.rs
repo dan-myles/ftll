@@ -287,6 +287,74 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
     let (list, _) = build(one, &thread, "c-list", json!({"action": "list"})).await;
     assert_eq!(list["builds"].as_array().unwrap().len(), 4, "{list}");
     assert_eq!(list["open"], 0);
+
+    // Archiving the thread cancels its builds, running and queued; deleting another thread
+    // cancels its queued one.
+    let (running, _) = build(
+        one,
+        &thread,
+        "c-arch-1",
+        json!({"action": "run", "command": "sleep 600", "labels": ["slow"]}),
+    )
+    .await;
+    let running = running["build"].as_str().unwrap().to_owned();
+    let (waiting, _) = build(
+        one,
+        &thread,
+        "c-arch-2",
+        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+    )
+    .await;
+    let waiting = waiting["build"].as_str().unwrap().to_owned();
+    wait_state(&commander, &running, "running").await;
+    let archived = app
+        .command(Command::ThreadShelve {
+            thread: thread.id.clone(),
+            shelf: ftll_protocol::sidebar::Shelf::Archived,
+        })
+        .await;
+    assert!(archived.is_ok(), "{archived:?}");
+    wait_state(&commander, &running, "cancelled").await;
+    wait_state(&commander, &waiting, "cancelled").await;
+
+    let other = match app
+        .command(Command::Placement(placement::Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+            workspace: Default::default(),
+            on: Place::Machine {
+                machine: "sat-1".into(),
+            },
+        }))
+        .await
+    {
+        Ok(Reply::Thread { thread }) => thread,
+        other => panic!("{other:?}"),
+    };
+    let full = app
+        .command(Command::ThreadRuntimeModeSet {
+            thread: other.id.clone(),
+            mode: ftll_protocol::RuntimeMode::FullAccess,
+        })
+        .await;
+    assert!(full.is_ok(), "{full:?}");
+    let (orphan, error) = build(
+        one,
+        &other,
+        "c-del-1",
+        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+    )
+    .await;
+    assert!(!error, "{orphan}");
+    let orphan = orphan["build"].as_str().unwrap().to_owned();
+    let deleted = app
+        .command(Command::ThreadDelete {
+            thread: other.id.clone(),
+        })
+        .await;
+    assert!(deleted.is_ok(), "{deleted:?}");
+    wait_state(&commander, &orphan, "cancelled").await;
 }
 
 async fn state(commander: &Arc<Commander>, id: &str) -> fleet::Build {

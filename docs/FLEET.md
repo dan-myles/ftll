@@ -205,7 +205,10 @@ Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive
   offsets). `logs` pages 32 KB at a time.
 - **A host's restart** loses the builds it was running: they read as failed with "This machine's
   FTLL stopped during the build." A host gone longer than a build's timeout plus a minute loses it.
-- Not yet: cancelling a thread's builds when it is archived or deleted, and the Builds tab live.
+- A thread archived or deleted cancels its open builds: the placement loop checks after every mirrored
+  batch and at start, from the thread's state rather than the events, so a restart between them
+  still catches it.
+- Not yet: build logs in a thread side panel.
 
 ### 3.5 Windows build hosts
 
