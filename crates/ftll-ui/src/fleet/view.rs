@@ -367,14 +367,18 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>, compa
         .key(format!("build-command-{}", build.id))
         .help(build.command.clone())
         .color(th.ink);
-    let meta = text::caption(th, second.join(" · "))
-        .wrap()
-        .key(format!("build-meta-{}", build.id))
-        .color(if build.state == BuildState::Failed {
-            th.ink
-        } else {
-            th.ink2
-        });
+    // Motion (A1): its words change with its state (Running to Cancelled): the old clear first.
+    let meta = theme::motion::words(
+        th,
+        text::caption(th, second.join(" · "))
+            .wrap()
+            .key(format!("build-meta-{}.{:?}", build.id, build.state))
+            .color(if build.state == BuildState::Failed {
+                th.ink
+            } else {
+                th.ink2
+            }),
+    );
     let time = row()
         .h(20.0)
         .center_y()
@@ -465,16 +469,23 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>, compa
                         .key(format!("build-artifact-{}-{n}", build.id))
                         .color(th.ink)
                 }))
-                .children(
-                    shown
-                        .is_empty()
-                        .then(|| text::caption(th, th.tr("Nothing printed yet")).color(th.ink3)),
-                )
-                .children(
-                    shown[start..]
-                        .iter()
-                        .map(|l| text::clipped(th, l.clone(), text::CODE).color(th.ink2)),
-                )
+                // Motion (A1): a log is a stream. Its lines land at once, each its own, and the
+                // placeholder steps out as the first arrives: a cut, never two words through
+                // each other.
+                .children(shown.is_empty().then(|| {
+                    theme::motion::replace(
+                        text::caption(th, th.tr("Nothing printed yet"))
+                            .key(format!("build-log-empty-{}", build.id))
+                            .color(th.ink3),
+                    )
+                }))
+                .children(shown[start..].iter().enumerate().map(|(n, l)| {
+                    theme::motion::replace(
+                        text::clipped(th, l.clone(), text::CODE)
+                            .key(format!("build-log-line-{}-{}", build.id, start + n))
+                            .color(th.ink2),
+                    )
+                }))
         }))
 }
 

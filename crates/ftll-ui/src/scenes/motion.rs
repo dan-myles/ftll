@@ -766,3 +766,79 @@ pub fn search(s: &mut State) {
         ),
     ]));
 }
+
+/// Builds (F2): a thread's build log growing in its panel as pages arrive, then the build
+/// cancelled and the fleet saying so.
+pub fn builds(s: &mut State) {
+    crate::fleet::scenes::thread_builds(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    s.fleet.open_log = None;
+    s.fleet.logs.clear();
+    s.fleet.read.clear();
+    s.motion.play(Feed::new(vec![
+        (
+            0.2,
+            Step::Act(|s| {
+                if let Some(id) = running_build(s) {
+                    s.toggle_build_log(id);
+                }
+            }),
+        ),
+        (0.7, Step::Answer(log_page)),
+        (1.1, Step::Answer(log_page)),
+        (1.5, Step::Answer(log_page)),
+        (
+            1.9,
+            Step::Act(|s| {
+                if let Some(id) = running_build(s) {
+                    s.cancel_build(id);
+                }
+            }),
+        ),
+        (2.4, Step::Answer(build_cancelled)),
+    ]));
+}
+
+/// The open thread's running build.
+fn running_build(s: &State) -> Option<String> {
+    let thread = s.selected.clone()?;
+    crate::fleet::builds(s)
+        .iter()
+        .find(|b| b.thread == thread && b.state == ftll_protocol::fleet::BuildState::Running)
+        .map(|b| b.id.clone())
+}
+
+/// The next page of the open log, answering the read on its way: six lines each.
+fn log_page(s: &State) -> Option<Update> {
+    let (request, build) = s.fleet.reading.clone()?;
+    let from = s.fleet.read.get(&build).copied().unwrap_or(0);
+    let text: String = (0..6)
+        .map(|i| format!("   Compiling ftll-step-{} v0.0.1\n", from / 64 + i))
+        .collect();
+    let next = from + text.len() as u64;
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Build(ftll_protocol::build::Reply::Log {
+            build,
+            text,
+            from,
+            next,
+            len: next,
+        }),
+    })
+}
+
+/// The fleet again, the running build now cancelled.
+fn build_cancelled(s: &State) -> Option<Update> {
+    let id = running_build(s)?;
+    let mut fleet = s.store.fleet.clone()?;
+    for b in &mut fleet.activity.builds {
+        if b.id == id {
+            b.state = ftll_protocol::fleet::BuildState::Cancelled;
+        }
+    }
+    Some(Update::Stream {
+        topic: Topic::Fleet,
+        item: StreamItem::Fleet(Box::new(fleet)),
+    })
+}

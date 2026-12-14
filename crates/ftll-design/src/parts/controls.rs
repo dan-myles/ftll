@@ -120,9 +120,14 @@ impl Button {
             .center()
             .radius(radius::CONTROL)
             .fill(fill);
-        if self.tone == Tone::Secondary {
-            b = b.radius(radius::PIXEL).border(1.0, th.line_strong);
-        }
+        // Motion (A1): every tone keeps its 1 pt border, transparent where it isn't drawn, so a
+        // button changing tone (Log opening reads as pressed) changes a colour, which springs,
+        // never the border's width, which steps.
+        b = if self.tone == Tone::Secondary {
+            b.radius(radius::PIXEL).border(1.0, th.line_strong)
+        } else {
+            b.border(1.0, Color::TRANSPARENT)
+        };
         let primary = self.tone == Tone::Primary;
         b = match (self.look, primary) {
             (Look::Rest, true) => motion::brighten(th, b),

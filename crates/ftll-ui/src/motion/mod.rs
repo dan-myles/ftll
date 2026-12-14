@@ -267,6 +267,9 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         || s.hub.captains.drive.waits_on(request)
         || s.hub.automations.asked.contains_key(request)
         || s.approvals.waits_on(request)
+        // Builds (F2): a page of the log the user opened, so the builds under it make room
+        // on a spring rather than jumping.
+        || s.fleet.reading.as_ref().is_some_and(|(r, _)| r == request)
         || s.hub.memory.waits_on(request)
         || s.hub.dreams.waits_on(request)
         || s.details.starting.as_ref().is_some_and(|(r, _)| r == request)

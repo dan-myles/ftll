@@ -347,6 +347,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-compare", crate::composer::scenes::compare_picks),
     ("motion-working", motion::working),
     ("motion-groups", motion::groups),
+    ("motion-builds", motion::builds),
     ("motion-diagnostics", motion::diagnostics),
     ("motion-prompt-link", motion::prompt_link),
     ("motion-import", crate::organize::import::pages),

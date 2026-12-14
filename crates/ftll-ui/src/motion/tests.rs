@@ -1346,6 +1346,14 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // H1's Artifact Studio: its live page fades out under the palette and back after.
         ("hub-artifacts-studio", "palette", |s, tx| s.toggle_palette(tx)),
+        // R2's Machines (#374): the pairing sheet with its numbered phrase, open and closed.
+        ("machines", "pair-sheet", |s, _| {
+            if s.machines.pair.is_some() {
+                s.close_machines_dialog();
+            } else {
+                crate::machines::scenes::pair(s);
+            }
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
