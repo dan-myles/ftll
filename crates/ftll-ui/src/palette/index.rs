@@ -25,7 +25,7 @@ struct Entry {
     hay: Range<u32>,
     /// Bytes of `hay` that are the name; the rest is detail (a project, a kind).
     name: u32,
-    /// Folded bytes present in the name, modulo 32. Collisions only cost an extra scan.
+    /// Folded byte mask for the name. Collisions only cost an extra scan.
     name_bytes: u32,
     /// Added to a match's score: recency, or a waiting thread's.
     lift: u32,
@@ -130,6 +130,30 @@ impl Index {
         }
     }
 
+    /// Exact substring candidates in entry order, restricted to the thread prefix.
+    pub(super) fn matching_names<'a>(
+        &'a self,
+        count: usize,
+        query: &'a str,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let required = byte_mask(query.as_bytes());
+        self.entries[..count]
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, entry)| {
+                if entry.name_bytes & required != required {
+                    return None;
+                }
+                let start = entry.hay.start as usize;
+                let name = &self.hay[start..start + entry.name as usize];
+                let found = match query.as_bytes() {
+                    [byte] => name.contains(byte),
+                    bytes => name.windows(bytes.len()).any(|w| w == bytes),
+                };
+                found.then_some(i)
+            })
+    }
+
     fn match_score(&self, e: &Entry, query: &[u8], required: u32) -> Option<u32> {
         let hay = &self.hay[e.hay.start as usize..e.hay.end as usize];
         let name = e.name as usize;
@@ -190,8 +214,11 @@ pub fn fold_into(out: &mut Vec<u8>, text: &str) {
 }
 
 fn byte_mask(text: &[u8]) -> u32 {
-    text.iter()
-        .fold(0, |bits, &b| bits | 1_u32.wrapping_shl(u32::from(b)))
+    // Put the path separator with punctuation. Modulo 32 alone pairs '/' with 'o'.
+    text.iter().fold(0, |bits, &b| {
+        let slot = if b == b'/' { b'?' } else { b };
+        bits | 1_u32.wrapping_shl(u32::from(slot))
+    })
 }
 
 fn required_bytes(query: &[u8]) -> u32 {

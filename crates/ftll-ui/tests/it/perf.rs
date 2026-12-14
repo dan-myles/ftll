@@ -1151,6 +1151,30 @@ fn mention_keys() {
             rt.frame(FRAME);
         };
         press(&mut rt, Key::Text("@".into()));
+        // Alternate misses so the previous prefix cannot answer the next query.
+        let mut misses = Vec::new();
+        for word in ["/", "z", "missing/path", "zz", "?"]
+            .into_iter()
+            .cycle()
+            .take(100)
+        {
+            let started = Instant::now();
+            press(&mut rt, Key::Text(word.into()));
+            misses.push(started.elapsed());
+            assert!(
+                matches!(&rt.state.composer.popover, Popover::Files { query, local, .. }
+                if query == word && local.is_empty())
+            );
+            for _ in word.chars() {
+                press(&mut rt, Key::Backspace);
+            }
+        }
+        let (_, p99) = emit_spread(
+            &format!("composer.mentions.{projects}.first_miss"),
+            50_000,
+            &mut misses,
+        );
+        assert!(p99 < Duration::from_micros(8_333), "first miss {p99:?}");
         for word in ["/src/lib.rs", "migration", "model-0007"] {
             let mut times = Vec::new();
             for _ in 0..8 {

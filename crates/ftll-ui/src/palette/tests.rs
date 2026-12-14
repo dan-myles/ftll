@@ -353,6 +353,16 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
             });
         }
         assert!(s.palette.reordered, "batch {batch} rebuilt the index");
+        // Mentions need the shell's order, independent of palette ranking and the result cap.
+        let project = &s.store.shell.projects[2].id;
+        let word = ["thread", "number 3", "project-2", "/"][batch % 4];
+        let titles = super::matching_titles(&s, project, word).unwrap();
+        let expected = s
+            .store
+            .shell
+            .threads_in(project)
+            .filter(|t| t.sidebar.shelf != Shelf::Archived && t.title.to_lowercase().contains(word));
+        assert!(titles.eq(expected), "mention order at batch {batch}");
         if closed {
             assert_eq!(s.palette.indexed, Some(super::thread_source(&s)));
             s.palette.open = true;

@@ -140,19 +140,20 @@ fn matches(s: &State, query: &str) -> Vec<Mention> {
         .thread_miss
         .as_ref()
         .is_some_and(|miss| miss.covers(current, query));
-    let mut threads = shell
+    let mut indexed = crate::palette::matching_titles(s, &current.project, query);
+    let mut scan = shell
         .threads_in(&current.project)
-        .take(if missed { 0 } else { usize::MAX })
-        .filter(|t| {
-            t.id != current.id
-                && t.sidebar.shelf != Shelf::Archived
-                && !shell.by_agent(&t.id)
-                && contains_folded(&t.title, query)
-        })
-        .map(|t| Mention::Thread {
-            id: t.id.clone(),
-            title: t.title.clone(),
-        });
+        .filter(|t| contains_folded(&t.title, query));
+    let mut threads = std::iter::from_fn(|| match &mut indexed {
+        _ if missed => None,
+        Some(titles) => titles.next(),
+        None => scan.next(),
+    })
+    .filter(|t| t.id != current.id && t.sidebar.shelf != Shelf::Archived && !shell.by_agent(&t.id))
+    .map(|t| Mention::Thread {
+        id: t.id.clone(),
+        title: t.title.clone(),
+    });
     let mut projects = shell.projects.iter().filter_map(|p| {
         if p.sidebar.archived || p.sidebar.scratch {
             return None;

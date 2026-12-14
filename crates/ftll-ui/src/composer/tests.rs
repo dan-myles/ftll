@@ -1679,6 +1679,9 @@ fn a_missed_mention_tracks_edits_renames_and_same_sequence_reconnects() {
     use ftll_protocol::{Event, EventRecord, Seq, ShellSnapshot, StreamItem};
 
     let (mut rt, _) = runtime(scenes::idle);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    assert!(rt.state.palette.indexed_threads() > 0);
     typed(&mut rt, "@protox");
     let has_proto = |rt: &Runtime<State>| {
         matches!(&rt.state.composer.popover, Popover::Files { local, .. }
