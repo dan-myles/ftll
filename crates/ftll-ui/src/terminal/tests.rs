@@ -473,6 +473,35 @@ fn the_buttons_open_and_split() {
 }
 
 #[test]
+fn showing_a_script_keeps_input_when_the_other_terminals_arrive() {
+    let (mut rt, machine) = runtime(crate::composer::scenes::idle);
+    let script = TerminalId::parse("script-dev").unwrap();
+    rt.update(|s, tx| s.show_script(&script, tx));
+    rt.update(|s, tx| s.show_script(&script, tx));
+    assert_eq!(machine.count(), 1, "a second Show before listing reuses the pane");
+    let mut other = machine.info(0);
+    other.id = TerminalId::parse("term-2").unwrap();
+    *machine.listed.lock().unwrap() = vec![machine.info(0), other];
+    until(&mut rt, "the terminal list", |_| machine.count() == 2);
+    typed(&mut rt, "x");
+    assert_eq!(machine.written(1), b"", "the list stole the keystroke");
+    assert_eq!(machine.written(0), b"x");
+
+    // A background script adds a tab. Only Show switches to it.
+    let next = TerminalId::parse("script-test").unwrap();
+    let thread = thread(&rt);
+    rt.update(|s, _| s.terminal_adopt(&thread, &next));
+    frames(&mut rt, 2);
+    typed(&mut rt, "y");
+    assert_eq!(machine.written(0), b"y");
+    rt.update(move |s, tx| s.show_script(&next, tx));
+    frames(&mut rt, 2);
+    typed(&mut rt, "z");
+    assert_eq!(machine.count(), 3);
+    assert_eq!(machine.written(2), b"z");
+}
+
+#[test]
 fn listed_terminals_are_attached_not_started() {
     let (mut rt, machine) = runtime(crate::scenes::streaming);
     let thread = thread(&rt);

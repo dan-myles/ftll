@@ -407,27 +407,40 @@ impl State {
         }
     }
 
+    /// A late list or script reply may add tabs while the user is typing.
+    /// Preserve an existing selection. A fresh list still opens on its last tab.
+    fn attach_in_background(&mut self, thread: &ThreadId, terminals: impl IntoIterator<Item = TerminalId>) {
+        let selected = self.terminal.threads.get(thread).and_then(|g| g.active);
+        for terminal in terminals {
+            self.terminal_attach(thread, Some(terminal), None);
+        }
+        if let Some(id) = selected
+            && let Some(group) = self.terminal.threads.get_mut(thread)
+        {
+            group.active = Some(id);
+        }
+    }
+
     /// Takes what the machine said: the thread's terminals to attach, or none (open one).
     fn terminal_listed(&mut self, thread: ThreadId, listed: Result<Vec<TerminalInfo>, RpcError>) {
-        let terminals = listed.unwrap_or_default();
         let held: Vec<TerminalId> = self
             .terminal
             .threads
             .get(&thread)
             .map(|g| g.panes.values().map(|p| p.terminal.clone()).collect())
             .unwrap_or_default();
-        let mut attached = false;
-        for info in terminals {
-            if !held.contains(&info.id) {
-                attached |= self.terminal_attach(&thread, Some(info.id), None).is_some();
-            }
-        }
+        let missing = listed
+            .unwrap_or_default()
+            .into_iter()
+            .map(|info| info.id)
+            .filter(|id| !held.contains(id));
+        self.attach_in_background(&thread, missing);
         let empty = self
             .terminal
             .threads
             .get(&thread)
             .is_none_or(|g| g.tabs.is_empty());
-        if !attached && empty {
+        if empty {
             self.terminal_attach(&thread, None, None);
         }
     }
@@ -444,32 +457,20 @@ impl State {
             .get(thread)
             .is_some_and(|g| g.loaded && !g.panes.values().any(|p| &p.terminal == terminal));
         if missing {
-            self.terminal_attach(thread, Some(terminal.clone()), None);
+            self.attach_in_background(thread, [terminal.clone()]);
         }
     }
 
     /// Shows `terminal`'s tab focused, attaching it first when this app hasn't yet.
     pub(crate) fn terminal_reveal(&mut self, thread: &ThreadId, terminal: &TerminalId, tx: &mut Tx) {
-        let loaded = self.terminal.threads.get(thread).is_some_and(|g| g.loaded);
-        if loaded {
-            self.terminal_adopt(thread, terminal);
-        } else if self
-            .terminal_attach(thread, Some(terminal.clone()), None)
-            .is_some()
-            && let Some(group) = self.terminal.threads.get_mut(thread)
-        {
-            // The rest come with the list; this one is shown first.
-            group.loaded = false;
-        }
-        let Some(group) = self.terminal.threads.get_mut(thread) else {
-            return;
-        };
-        let Some(pane) = group
-            .panes
-            .values()
-            .find(|p| &p.terminal == terminal)
+        let pane = self
+            .terminal
+            .threads
+            .get(thread)
+            .and_then(|g| g.panes.values().find(|p| &p.terminal == terminal))
             .map(|p| p.id)
-        else {
+            .or_else(|| self.terminal_attach(thread, Some(terminal.clone()), None));
+        let (Some(pane), Some(group)) = (pane, self.terminal.threads.get_mut(thread)) else {
             return;
         };
         if let Some(tab) = group.tabs.iter_mut().find(|t| t.panes().contains(&pane)) {
@@ -539,9 +540,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     for (thread, listed) in answered {
+        let initial = s.terminal.threads[&thread].active.is_none();
         s.terminal_listed(thread.clone(), listed);
-        // The tab showed for this thread: its terminal takes the keys.
-        if s.selected.as_ref() == Some(&thread)
+        // A delayed list mustn't take focus back from the draft or a script.
+        if initial
+            && s.git.open
+            && s.git.tab == PanelTab::Terminal
+            && s.selected.as_ref() == Some(&thread)
             && let Some(focus) = s
                 .terminal
                 .threads
