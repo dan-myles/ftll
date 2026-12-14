@@ -1344,6 +1344,8 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 rune::TextEdit::default()
             };
         }),
+        // H1's Artifact Studio: its live page fades out under the palette and back after.
+        ("hub-artifacts-studio", "palette", |s, tx| s.toggle_palette(tx)),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
