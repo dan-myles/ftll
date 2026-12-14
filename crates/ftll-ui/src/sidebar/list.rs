@@ -940,6 +940,11 @@ impl Index {
 
     /// Row `i`'s height, when it is known without laying it out.
     pub fn height(&self, s: &State, i: usize) -> Option<f32> {
+        // Thread heights are contiguous. A full rekey asks for all of them, even offscreen.
+        let base = *self.heights.get(i)?;
+        if base > 0.0 && s.sidebar.drag.is_none() {
+            return Some(base);
+        }
         Some(match &self.items[i] {
             Item::Heading { first, .. } => super::heading_height(s.sidebar.section_style, *first),
             Item::Swarm(_) => size::THREAD_TWO,
@@ -953,10 +958,6 @@ impl Index {
                 }
             }
             Item::Thread { section, index, .. } => {
-                let base = self.heights.get(i).copied()?;
-                if s.sidebar.drag.is_none() {
-                    return Some(base);
-                }
                 let drop =
                     |at: usize| threads::drop_line_at(s, &self.sections[*section], at).then_some(size::PIXEL);
                 let last = *index + 1 == self.sections[*section].len();
@@ -1011,7 +1012,7 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
         // Rune jump straight to a new range even on a large wheel step.
         .virtual_overscan(0.5, 0.25)
         .virtual_rows_version(rows)
-        .virtual_row_heights(|s: &State, i| index_of(s).and_then(|x| x.height(s, i)))
+        .virtual_row_heights(|s: &State, i| s.sidebar.list.index.borrow().as_ref()?.height(s, i))
         .virtual_row_heights_version(heights)
         .reveal_selected(true)
         .virtual_selected_row(selected.as_deref())
