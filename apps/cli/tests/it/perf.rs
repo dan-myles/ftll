@@ -411,6 +411,27 @@ async fn a_message_streams_back_through_the_commander_quickly() {
         "ingest.items",
         json!({"items": ITEMS, "log_events": events, "ms": ms(items), "events_per_s": events as f64 / items.as_secs_f64()}),
     );
+    // Opening the thread, now 2,000 tool calls and a 20,000-delta reply long: another app asks
+    // for it and gets its snapshot through the commander's mirror, best of five.
+    let opener = Watcher::start(bench.fleet.commander().addr, bench.fleet.commander().credential());
+    let mut opened = Vec::new();
+    for _ in 0..5 {
+        let id = bench.thread.id.clone();
+        let started = Instant::now();
+        opener.app.watch(id.clone());
+        let at = opener.until("the thread's snapshot", |update| {
+            matches!(update, Update::Stream { item: StreamItem::Thread(s), .. } if s.thread.id == id)
+        });
+        opened.push(at - started);
+        opener.app.unwatch(bench.thread.id.clone());
+    }
+    let open = opened.iter().copied().min().unwrap();
+    emit("thread.open_ms", json!({"best": ms(open), "items": ITEMS}));
+    // Part of the thread switch's 50 ms budget (docs/DESIGN.md §8.1): 4 ms when measured (Q2).
+    assert!(
+        open < Duration::from_millis(50),
+        "opening the thread took {open:?}"
+    );
     emit("commander.rss_load_mib", json!(rss_mib(commander)));
     emit("satellite.rss_load_mib", json!(rss_mib(satellite)));
 
