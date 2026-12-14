@@ -1,10 +1,10 @@
 //! Home: what the content area shows with no thread open (and behind ⌘K). One headline of where
 //! things stand, one primary New thread, then what waits on you, what runs across machines and the
-//! latest threads, on the sidebar's row rhythm. With no project yet, how to start.
+//! latest threads, in fixed columns. With no project yet, how to start.
 
 use crate::i18n::Translate;
 use ftll_protocol::{Thread, ThreadStatus};
-use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row};
+use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, el, row};
 
 use crate::app::State;
 use crate::sidebar::Glance;
@@ -216,7 +216,7 @@ fn build(s: &State, th: &Theme) -> El {
                 .h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .px(space::X8)
-                .pt(space::X12)
+                .pt(space::X8)
                 .pb(space::X8)
                 .items_center()
                 .child(body),
@@ -371,88 +371,94 @@ fn overview(s: &State, th: &Theme) -> El {
         (1, _) => localized!(th, "1 waiting on you", "1 pendiente"),
         (n, _) => localized!(th, "{n} waiting on you", "{n} pendientes"),
     };
-    let mut standing = Vec::new();
-    if running_count > 0 && waiting_count > 0 {
-        standing.push(localized!(
+    let projects = shell.projects.iter().filter(|p| !p.sidebar.archived).count();
+    let activity = if machines.is_empty() {
+        localized!(th, "Active agents", "Agentes activos")
+    } else {
+        localized!(
             th,
-            "{} working",
-            "{} en curso",
-            plural(th, running_count, "agent", "agents")
-        ));
-    }
-    if !machines.is_empty() {
-        standing.push(localized!(th, "on {}", "en {}", machines.join(th.tr(" and "))));
-    }
-    if standing.is_empty() {
-        standing.push(localized!(
-            th,
-            "{} in {}",
-            "{} en {}",
-            plural(th, listed, "thread", "threads"),
-            plural(
-                th,
-                shell.projects.iter().filter(|p| !p.sidebar.archived).count(),
-                "project",
-                "projects"
-            )
-        ));
-    }
-    let head = row()
-        .key("home-head")
-        .w_full()
-        .px(space::X2)
-        .gap(space::X4)
-        .flex_wrap()
-        .center_y()
-        .child(
-            col()
-                .grow(1.0)
-                .gap(space::X2)
-                .child(motion::count(
-                    th,
-                    "home-headline",
-                    headline,
-                    text::DISPLAY,
-                    th.ink,
-                ))
-                .child(
-                    text::para(th, standing.join(" · "), text::READ)
-                        .key("detail")
-                        .color(th.ink2),
-                ),
+            "Running on {}",
+            "En curso en {}",
+            machines.join(th.tr(" and "))
         )
-        .child(new_thread(th));
+    };
+    let reading = |n: usize, label: String, ink: rune::Color| {
+        col()
+            .gap(space::X2)
+            .w(0.)
+            .grow(1.)
+            .shrink()
+            .child(theme::instrument::number(th, n, theme::instrument::DISPLAY, ink))
+            .child(
+                text::caption(th, label.clone())
+                    .help(label)
+                    .color(if ink == th.signal { ink } else { th.ink2 }),
+            )
+    };
+    let head = theme::instrument::strip(
+        th,
+        row()
+            .key("home-head")
+            .px(space::X4)
+            .py(space::X2)
+            .w_full()
+            .gap(space::X6)
+            .center_y()
+            .flex_wrap()
+            .child(
+                row()
+                    .key("home-headline")
+                    .py(space::X2)
+                    .role("status")
+                    .label(headline)
+                    .grow(1.)
+                    .min_w(size::MACHINE)
+                    .gap(space::X4)
+                    .child(reading(
+                        waits,
+                        th.tr("Inbox").into(),
+                        if waits > 0 { th.signal } else { th.ink2 },
+                    ))
+                    .child(el().w(1.).fill(th.line_strong))
+                    .child(reading(running_count, activity, th.ink))
+                    .child(el().w(1.).fill(th.line_strong))
+                    .child(reading(
+                        listed,
+                        localized!(
+                            th,
+                            "Threads in {}",
+                            "Hilos en {}",
+                            plural(th, projects, "project", "projects")
+                        ),
+                        th.ink,
+                    )),
+            )
+            .child(new_thread(th)),
+    );
     let now = s.sidebar.now();
     let mut list = col().key("empty").w_full().max_w(size::MEASURE).child(head);
     let (failed_count, recent_count) = (failed.count, recent.count);
     let (failed, recent) = (failed.threads(), recent.threads());
     // Each section: what it shows first, and how many it holds.
-    let sections: [(&str, &'static rune::Icon, &str, &[&Thread], usize); 4] = [
+    let sections = [
         (
             "home-waiting",
-            &icon::INBOX,
             th.tr("Waiting on you"),
-            &waiting,
+            waiting.as_slice(),
             waiting_count,
         ),
         (
             "home-running",
-            &icon::SERVER,
             th.tr("Running"),
-            &running,
+            running.as_slice(),
             running_count,
         ),
-        ("home-failed", &icon::X, th.tr("Failed"), &failed, failed_count),
-        (
-            "home-recent",
-            &icon::CLOCK,
-            th.tr("Recent"),
-            &recent,
-            recent_count,
-        ),
+        ("home-failed", th.tr("Failed"), failed.as_slice(), failed_count),
+        ("home-recent", th.tr("Recent"), recent.as_slice(), recent_count),
     ];
-    for (key, glyph, name, threads, count) in sections {
-        // Swarms that wait lead Waiting on you; its count is the badges' count.
+    let mut section = 0;
+    for (key, name, threads, count) in sections {
+        // Swarms lead the waiting list.
         let swarm_rows = if key == "home-waiting" {
             swarms.as_slice()
         } else {
@@ -461,17 +467,15 @@ fn overview(s: &State, th: &Theme) -> El {
         if count == 0 && swarm_rows.is_empty() {
             continue;
         }
-        let total = motion::count(
-            th,
-            format!("{key}.count"),
-            count + swarm_rows.len(),
-            text::FIGURE,
-            th.ink3,
-        );
+        section += 1;
         list = list.child(
-            parts::pane_heading(th, key, glyph, name, None)
-                .mt(space::X8)
-                .child(total),
+            theme::instrument::heading(th, section, name, key == "home-waiting")
+                .key(key)
+                .mt(space::X3)
+                .children(
+                    (key == "home-recent" || key == "home-failed")
+                        .then(|| motion::count(th, format!("{key}.count"), count, text::READING, th.ink3)),
+                ),
         );
         for swarm in swarm_rows {
             list = list.child(swarm_row(th, swarm));
@@ -481,19 +485,24 @@ fn overview(s: &State, th: &Theme) -> El {
         }
         if count > LISTED {
             list = list.child(
-                row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
-                    text::line(
-                        th,
-                        localized!(
+                row()
+                    .w_full()
+                    .min_h(size::ROW)
+                    .pl(size::GLYPH + space::X3)
+                    .center_y()
+                    .child(
+                        text::line(
                             th,
-                            "{} more in the sidebar",
-                            "{} más en la barra lateral",
-                            count - LISTED
-                        ),
-                        text::UI,
-                    )
-                    .color(th.ink3),
-                ),
+                            localized!(
+                                th,
+                                "{} more in the sidebar",
+                                "{} más en la barra lateral",
+                                count - LISTED
+                            ),
+                            text::UI,
+                        )
+                        .color(th.ink3),
+                    ),
             );
         }
     }
@@ -532,6 +541,37 @@ impl<'a> Newest<'a> {
     }
 }
 
+/// Reserve the same leading lamp, metadata and clock positions in every bank.
+fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: String, time: String) -> El {
+    row()
+        .key(key)
+        .trace_name(ftll_design::audit::render::PANE_ROW_TRACE)
+        .w_full()
+        .h(size::THREAD)
+        .center_y()
+        .gap(space::X3)
+        .border_sides(glass::BOTTOM, th.line)
+        .child(
+            el().w(size::GLYPH)
+                .center()
+                .children(status.map(|st| parts::mark(th, st))),
+        )
+        .child(
+            text::clipped(th, title, text::UI)
+                .color(th.ink)
+                .w(0.)
+                .grow(1.)
+                .shrink(),
+        )
+        .child(text::caption(th, meta).color(th.ink3).w(0.).grow(0.6).shrink())
+        .child(
+            row()
+                .w(space::X12)
+                .child(el().grow(1.))
+                .child(text::caption(th, time).color(th.ink2)),
+        )
+}
+
 /// A swarm that waits on you: its name with the waiting mark, then why. Opens its page.
 fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) -> El {
     // Named swarms (H7): a named one opens its own page.
@@ -550,13 +590,13 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
     };
     // Motion (A1): a swarm that starts waiting on you rises into the list.
     motion::hover(
-        motion::enter(parts::two_line_row(
+        motion::enter(channel(
             th,
-            &format!("home-swarm-{}", swarm.id),
+            format!("home-swarm-{}", swarm.id),
             &swarm.name,
             Some(Status::Waiting),
-            text::clipped(th, why, text::FIGURE).color(th.ink3),
-            None,
+            why,
+            String::new(),
         ))
         .role("button")
         .label(swarm.name.clone())
@@ -566,7 +606,7 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
     .on_press(move |s: &mut State| opens.open(s))
 }
 
-/// A thread's row: its title with its state mark at the right, then its project, what it needs or
+/// A thread's row: its title with its state mark at the left, then its project, what it needs or
 /// where it runs, and how long ago at the right end. Opens it.
 /// `section` keys the row (`home-running-thread-t-1`): one key per place, so a thread that moves
 /// between sections never shares one with the row it leaves behind.
@@ -586,24 +626,26 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         .find(|p| p.id == thread.project)
         .map_or_else(|| th.tr("Scratch").to_owned(), |p| p.name.clone());
     let mut meta = vec![project];
-    if let Some(words) = glance.and_then(|g| g.words(th.language)) {
+    if let Some(words) = glance
+        .filter(|g| *g != Glance::Failed)
+        .and_then(|g| g.words(th.language))
+    {
         meta.push(words.into_owned());
-    } else if thread.status == ThreadStatus::Running {
-        meta.push(match machine_of(s, thread) {
-            Some(m) => localized!(th, "working on {m}", "trabajando en {m}"),
-            None => th.tr("working").into(),
-        });
+    } else if thread.status == ThreadStatus::Running
+        && let Some(machine) = machine_of(s, thread)
+    {
+        meta.push(machine);
     }
     let id = thread.id.clone();
     // Fade in on the final baseline once the row below has made room.
     // A thread changing sections keeps one identity across the two lists.
-    let entry = parts::two_line_row(
+    let entry = channel(
         th,
-        &format!("{section}-thread-{}", thread.id),
+        format!("{section}-thread-{}", thread.id),
         &thread.title,
         status,
-        text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
-        Some(ago(th.language, now, thread.updated_at)),
+        meta.join(" · "),
+        ago(th.language, now, thread.updated_at),
     );
     let entry = if th.reduced_motion {
         motion::replace(entry)

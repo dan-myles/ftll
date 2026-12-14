@@ -16,16 +16,16 @@ pub const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src da
 form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
 
 /// FTLL's faces for the browser page, served beside it ([`FONTS_PATH`]).
-pub const GEIST: &[u8] = include_bytes!("../../ftll-design/assets/fonts/Geist-Variable.ttf");
-pub const GEIST_MONO: &[u8] = include_bytes!("../../ftll-design/assets/fonts/GeistMono-Variable.ttf");
+pub const SANS: &[u8] = include_bytes!("../../ftll-design/assets/fonts/SpaceGrotesk-Variable.ttf");
+pub const MONO: &[u8] = include_bytes!("../../ftll-design/assets/fonts/JetBrainsMono-Variable.ttf");
 /// Where a page finds the fonts, relative to the server's root.
 pub const FONTS_PATH: &str = "/visual/fonts/";
 
 /// The font served at `path`, when it is one of FTLL's.
 pub fn font(path: &str) -> Option<&'static [u8]> {
     match path.strip_prefix(FONTS_PATH)? {
-        "geist.ttf" => Some(GEIST),
-        "geist-mono.ttf" => Some(GEIST_MONO),
+        "space-grotesk.ttf" | "geist.ttf" => Some(SANS),
+        "jetbrains-mono.ttf" | "geist-mono.ttf" => Some(MONO),
         _ => None,
     }
 }
@@ -116,8 +116,8 @@ pub fn browser_page(title: &str, body_document: &str) -> String {
     let head = format!(
         "<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
 <meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><title>{}</title>\
-<style>@font-face {{ font-family: Geist; src: url({FONTS_PATH}geist.ttf); font-weight: 100 900; }}\
-@font-face {{ font-family: \"Geist Mono\"; src: url({FONTS_PATH}geist-mono.ttf); font-weight: 100 900; }}\
+<style>@font-face {{ font-family: Space Grotesk; src: url({FONTS_PATH}space-grotesk.ttf); font-weight: 300 700; }}\
+@font-face {{ font-family: \"JetBrains Mono\"; src: url({FONTS_PATH}jetbrains-mono.ttf); font-weight: 100 800; }}\
 body {{ max-width: 960px; margin: 0 auto; }}</style>",
         escape(CSP),
         escape(title)

@@ -212,7 +212,7 @@ impl Writer<'_> {
                         out.push_str(" fill=\"currentColor\"");
                     }
                     if !has("font-family") {
-                        out.push_str(" font-family=\"Geist, sans-serif\"");
+                        out.push_str(" font-family=\"Space Grotesk, sans-serif\"");
                     }
                 }
                 out.push('>');

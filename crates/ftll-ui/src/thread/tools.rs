@@ -203,10 +203,9 @@ pub fn line_row(
         .w_full()
         .h(size::TOOL_LINE)
         .px(space::X2)
-        .fill(th.panel)
+        .border_sides(glass::HORIZONTAL, th.line)
         .gap(space::X2)
         .center_y()
-        .radius(radius::CHIP)
         .child(lead(th, item, status))
         .child(motion::words(
             th,
@@ -224,7 +223,7 @@ pub fn line_row(
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
-        .children(duration(item).map(|d| text::line(th, d, text::CODE).color(th.ink3)));
+        .children(duration(item).map(|d| text::caption(th, d)));
     if let Some(key) = toggle {
         line = motion::hover(
             line.role("button")

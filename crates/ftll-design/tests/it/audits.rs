@@ -26,6 +26,7 @@ enum Probe {
     OneBar,
     ExitingFloat { second: bool },
     SpillInScroll,
+    MenuAboveComposer,
     ScrolledOut,
     CutToAGlyph,
     TextPastItsBox,
@@ -68,7 +69,7 @@ fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
             .child(text::line(&th, "Read me", text::UI).absolute(20.0, 20.0)),
         Probe::WideDither => col().child(dither::slot(&th, 9004, Spec::field(&th, 1.0)).size(1440.0, 200.0)),
         Probe::TrackedText => rune::text("SPACED OUT").font(text::LABEL),
-        // A section label set in mono, as v3 did: v3.1 sets labels in sentence-case Geist.
+        // A section label set in mono, as v3 did: v3.1 sets labels in sentence-case Space Grotesk.
         Probe::MonoLabel => rune::text("Projects")
             .trace_name(text::LABEL_TRACE)
             .font(text::LABEL.tracking(0.0)),
@@ -123,6 +124,21 @@ fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
                         .transition(Transition::opacity())
                 }))
         }
+        Probe::MenuAboveComposer => el().size(360.0, 200.0).child(glass::card(
+            &th,
+            el().key("composer")
+                .absolute(0.0, 100.0)
+                .size(360.0, 100.0)
+                .child(glass::submenu(
+                    &th,
+                    el().key("mode-menu")
+                        .absolute(8.0, -80.0)
+                        .size(240.0, 76.0)
+                        .radius(0.0)
+                        .child(text::line(&th, "Inside menu", text::UI).absolute(8.0, 8.0))
+                        .child(text::line(&th, "Over composer", text::UI).absolute(8.0, 84.0)),
+                )),
+        )),
         Probe::SpillInScroll => col()
             .key("scroller")
             .size(300.0, 200.0)
@@ -353,6 +369,18 @@ fn layout_problems(p: Probe) -> Vec<String> {
         .iter()
         .map(ToString::to_string)
         .collect()
+}
+
+#[test]
+fn a_square_menus_text_must_stay_above_the_composer_inside_its_own_bounds() {
+    let found = layout_problems(Probe::MenuAboveComposer);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("Over composer")
+            && found[0].contains("spills out of its surface")
+            && found[0].contains("composer/mode-menu"),
+        "{found:?}"
+    );
 }
 
 #[test]

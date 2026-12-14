@@ -1,4 +1,4 @@
-//! The welcome and last step show the lake at full height. The steps between
+//! The welcome and last step show a phase plot at full height. The steps between
 //! them share a narrow column of completed and remaining work.
 //! A mark resolves once, the panel glides to its new width and the sweep
 //! runs only during a command. Reduce Motion keeps those cues still.
@@ -24,7 +24,7 @@ fn wide(w: f32) -> f32 {
 /// The step's column: it never runs wider than this.
 const COLUMN: f32 = 600.0;
 /// The foot hint's centre line, from the window's foot.
-const FOOT_CENTRE: f32 = space::X5 + 11.0;
+const FOOT_CENTRE: f32 = space::X10 + space::X2;
 /// The seconds counter's box.
 const SECONDS_W: f32 = 48.0;
 /// Where the slots this view draws live in the dither registry: past the app's own.
@@ -89,16 +89,16 @@ fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
         .border_sides(glass::RIGHT, th.line)
         .motion(motion::GLIDE)
         .children(cover.then(|| {
-            let approach = ob.step == Step::Welcome && ob.dish != super::Dish::Tracking && !th.reduced_motion;
-            let lake = station::cover(th, wide(w), h, approach);
+            let approach = ob.step == Step::Welcome && ob.plot != super::Plot::Tracking && !th.reduced_motion;
+            let plate = station::cover(th, wide(w), h, approach);
             if approach {
-                lake.on_mount(|s: &mut State, tx: &mut Tx| {
-                    s.onboarding.dish = super::Dish::Mounted;
+                plate.on_mount(|s: &mut State, tx: &mut Tx| {
+                    s.onboarding.plot = super::Plot::Mounted;
                     tx.live_only();
                     tx.request_poll();
                 })
             } else {
-                lake
+                plate
             }
         }))
         // The cover and the step list have different children ahead of the
@@ -122,7 +122,7 @@ fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
     // Keep the mark level with the foot hint across the window.
     let top = h - FOOT_CENTRE - mh / 2.0 - size::BAR;
     col().key("onboarding-signature").w_full().grow(1.0).child(
-        dither::slot(th, SLOT_MARK, station::signature(th, px, reveal))
+        dither::slot(th, SLOT_MARK, dither::Spec::mark(th, px, reveal))
             .key("onboarding-mark")
             .role("img")
             .label("FTLL")
@@ -386,21 +386,61 @@ fn failed(s: &State) -> bool {
     ob.step == Step::Agent && ob.report.as_ref().is_some_and(|r| !r.passed())
 }
 
-/// The first screen: what FTLL is, in one line, and one action.
+/// Print only facts the client knows. The fleet can arrive after setup opens.
+fn specification(s: &State, th: &Theme) -> El {
+    let entry = |label: &str, value: String| {
+        row()
+            .w_full()
+            .center_y()
+            .gap(space::X3)
+            .min_h(size::CONTROL)
+            .border_sides(glass::BOTTOM, th.line)
+            .child(text::caption(th, label))
+            .child(el().grow(1.))
+            .child(text::clipped(th, value, text::CODE).color(th.ink).shrink())
+    };
+    col()
+        .key("welcome-spec")
+        .w_full()
+        .border_sides(glass::TOP, th.line_strong)
+        .children(match &s.store.connection {
+            ftll_client::Connection::Connected { machine } => {
+                Some(entry(th.tr("Commander"), machine.to_string()))
+            }
+            _ => None,
+        })
+        .child(entry(th.tr("Agent"), "OpenCode".to_owned()))
+        .children(crate::machines::fleet(s).map(|fleet| {
+            entry(
+                &localized!(th, "Satellites", "Satélites"),
+                fleet.machines.len().to_string(),
+            )
+        }))
+}
+
+/// The first screen pairs the plot with the machine this setup will use.
 fn welcome(s: &State, th: &Theme, room: f32) -> El {
-    let name = machine(s);
-    let pad = side_pad(room);
+    let pad = ((room - size::GREETING) * 0.5).max(space::X8);
     let copy = col()
         .key("welcome")
         .w_full()
         .max_w(size::GREETING)
         .gap(space::X5)
-        .child(text::para(th, th.tr("Your agents, wherever they run."), text::HERO).color(th.ink))
         .child(
             text::para(
                 th,
-                localized!(th, "Start with OpenCode on {}. Add other machines whenever you like. FTLL keeps every thread here.", "Empieza con OpenCode en {}. Añade otros equipos cuando quieras. FTLL guarda aquí todos los hilos.",
-                    this_mac(th,&name)
+                localized!(th, "Your agents,\none console.", "Tus agentes,\nuna consola."),
+                text::HERO,
+            )
+            .color(th.ink),
+        )
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Start a thread on this machine. Connect others when you need them.",
+                    "Inicia un hilo en este equipo. Conecta otros cuando los necesites."
                 ),
                 text::READ,
             )
@@ -421,28 +461,33 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         .w_full()
         .grow(1.0)
         .px(pad)
+        .child(
+            row()
+                .key("welcome-index")
+                .w_full()
+                .h(size::BAR)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line_strong)
+                .gap(space::X3)
+                .child(text::caption(th, "01").color(th.ink))
+                .child(text::caption(th, localized!(th, "Setup", "Configuración")))
+                .child(el().grow(1.))
+                .child(text::caption(th, format!("FTLL  v{}", env!("CARGO_PKG_VERSION")))),
+        )
         .child(el().grow(1.0))
         .child(motion::stage_in(copy, 0.0))
-        .child(el().grow(1.2))
-        .child(foot_hint(th))
+        .child(el().grow(1.0))
+        .child(specification(s, th))
+        .child(foot_hint(th).pt(space::X6))
 }
 
 /// The welcome's one action. Not the machine's name: few people know their Mac's hostname.
 const GET_STARTED: &str = "Get started";
 
-/// "this Mac (stapler)", or "this Mac" before the commander has said its name.
-fn this_mac(th: &Theme, name: &str) -> String {
-    if name == th.tr("this Mac") {
-        name.into()
-    } else {
-        localized!(th, "this Mac ({name})", "este Mac ({name})")
-    }
-}
-
 /// The welcome's foot: how to come back here later.
 fn foot_hint(th: &Theme) -> El {
     row()
-        .pb(space::X5)
+        .pb(FOOT_CENTRE - size::KEY_CAP / 2.)
         .gap(space::X2)
         .center_y()
         .child(parts::key_cap(th, Keys::Text("⌘,")))

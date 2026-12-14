@@ -2,7 +2,7 @@
 //! [`Theme`] and, where a state can't be reached without a pointer or keyboard, a [`Look`] that
 //! forces it, so the gallery can show every state in a still.
 //!
-//! Two registers: the clean one (controls, cards, hairlines, Geist) for everything you read and act
+//! Two registers: the clean one (controls, cards, hairlines, Space Grotesk) for everything you read and act
 //! on, and the pixel one ([`mark`], [`ticks`], [`label`], [`cursor`], [`brand`], the dither
 //! parts in [`machine`]) for machine things.
 
@@ -48,7 +48,7 @@ pub enum Look {
 
 /// Stroked glyphs, 14 pt with a 1.5 pt stroke, drawn in the text colour. Only where they carry
 /// meaning: search, chevrons on things that open, the send arrow, and the return and shift keys
-/// Geist has no glyph for. Status is never a glyph: it is a pixel [`mark`].
+/// Space Grotesk has no glyph for. Status is never a glyph: it is a pixel [`mark`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
     Search,
@@ -208,7 +208,7 @@ pub fn ticks(e: El, c: Color, group: &str) -> El {
         })
 }
 
-/// The label voice in `c`: Geist Mono capitals, tracked. See [`text::label`].
+/// The label voice in `c`: JetBrains Mono capitals, tracked. See [`text::label`].
 pub fn label(th: &Theme, s: impl Into<String>, c: Color) -> El {
     text::label(th, s).color(c)
 }

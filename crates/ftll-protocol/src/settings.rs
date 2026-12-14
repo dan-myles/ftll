@@ -943,7 +943,7 @@ pub static DEFS: &[Def] = &[
         title: "Sidebar backdrop",
         about: "A picture behind the sidebar, printed in colour dots and fading out.",
         control: Control::Backdrop,
-        default: Default::Str("default"),
+        default: Default::Str("none"),
         scope: Scope::Device,
         levels: Levels::NONE,
         reach: Reach::App,
@@ -954,7 +954,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Appearance,
         section: "Text",
         title: "Text size",
-        about: "Every font in the app, Geist and Geist Mono, on top of the system's text size.",
+        about: "Scale Space Grotesk and JetBrains Mono relative to the system text size.",
         control: Control::Choice(&[
             choice("small", "Small"),
             choice("default", "Default"),

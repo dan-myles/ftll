@@ -415,7 +415,7 @@ pub fn hill(s: &mut State) {
         .map(Into::into)
         .collect();
     s.sidebar.clock = Some(T0 + 402_000);
-    // The shipped look: the backdrop through the sidebar's dithered material.
+    // Use the same frame as a fresh install.
     s.appearance.look = crate::APP_LOOK;
     s.orchestrators = vec![
         crate::sidebar::orchestrators::Orchestrator {

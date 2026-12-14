@@ -276,7 +276,7 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             .min_w(0.0)
             .label(label)
             .child(icon::small(glyph, th.ink3))
-            .child(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink())
+            .child(text::clipped(th, words, text::READING).color(th.ink3).shrink())
     };
     let mut items = Vec::new();
     // Working section (N1): which project, first.
@@ -512,7 +512,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let when = ago(th.language, s.sidebar.now(), thread.updated_at);
     let meta = has_meta(s, thread);
     let two = meta || s.sidebar.bare == Bare::TimeLeft;
-    let time = text::line(th, when, text::FIGURE).color(th.ink3);
+    let time = text::caption(th, when);
     // On one line with no state mark, the time takes the trailing slot.
     let (time_up, time_down) = if two {
         (None, Some(time))
@@ -560,7 +560,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .h(row_height(s, thread))
         .pl(INDENT)
         .pr(space::X2)
-        .radius(radius::CONTROL)
+        .radius(radius::PIXEL)
         // Two lines hang from the top: 4, the title's 24, the meta's 16, 4. One sits in 36.
         .items_start()
         .pt(if two {

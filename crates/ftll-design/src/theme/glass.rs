@@ -93,6 +93,7 @@ impl Surface {
 /// Which sides of a region carry its hairline, in Rune's `border_sides` order: `[top, right,
 /// bottom, left]`.
 pub type Sides = [f32; 4];
+pub const HORIZONTAL: Sides = [1.0, 0.0, 1.0, 0.0];
 pub const TOP: Sides = [1.0, 0.0, 0.0, 0.0];
 pub const RIGHT: Sides = [0.0, 1.0, 0.0, 0.0];
 pub const BOTTOM: Sides = [0.0, 0.0, 1.0, 0.0];

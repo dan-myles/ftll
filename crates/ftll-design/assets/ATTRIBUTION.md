@@ -2,8 +2,12 @@
 
 ## Fonts
 
-Geist and Geist Mono: SIL Open Font License 1.1, Copyright the Geist Project Authors; the licence
-is `fonts/OFL.txt`.
+Both variable fonts ship unmodified under the SIL Open Font License 1.1.
+
+- [Space Grotesk](https://github.com/google/fonts/tree/main/ofl/spacegrotesk), copyright 2020 The Space Grotesk Project Authors. See `fonts/spacegrotesk-OFL.txt`.
+- [JetBrains Mono](https://github.com/google/fonts/tree/main/ofl/jetbrainsmono), copyright 2020 The JetBrains Mono Project Authors. See `fonts/jetbrainsmono-OFL.txt`.
+
+The original phase portrait in `station/phase.png` is a monochrome drawing made for FTLL.
 
 ## The backdrop dither
 

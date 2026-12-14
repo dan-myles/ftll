@@ -41,7 +41,7 @@ fn main() {
             );
         }
     }
-    // FTLL's own chart: the layout's marks as SVG, its labels as HTML text in Geist.
+    // FTLL's own chart: the layout's marks as SVG, its labels as HTML text in Space Grotesk.
     let spec: ftll_chart::Spec =
         serde_json::from_str(&std::fs::read_to_string(dir.join("chart.json")).unwrap()).unwrap();
     spec.check().unwrap();

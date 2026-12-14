@@ -9,12 +9,12 @@ use rune::{Color, TextStyle, oklch};
 
 use super::{Theme, mix};
 
-/// Terminal text: Geist Mono at the code size, on a line just tall enough for box drawing to
+/// Terminal text: JetBrains Mono at the code size, on a line just tall enough for box drawing to
 /// join up.
-pub const TEXT: TextStyle = TextStyle::new(12.5, 400.0).mono().lh(17.0);
+pub const TEXT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(17.0);
 /// Bold terminal text.
-pub const TEXT_BOLD: TextStyle = TextStyle::new(12.5, 600.0).mono().lh(17.0);
-/// Geist Mono's advance, in ems: every glyph is 600 units of 1000 wide.
+pub const TEXT_BOLD: TextStyle = TextStyle::new(12.0, 600.0).mono().lh(17.0);
+/// JetBrains Mono's advance, in ems: every glyph is 600 units of 1000 wide.
 pub const ADVANCE: f32 = 0.6;
 /// What the rendered lint knows terminal output by: its colours are the program's, so they are
 /// checked against no role.
@@ -207,8 +207,8 @@ mod tests {
     #[test]
     fn cells_follow_the_text_scale() {
         let (w, h) = cell(&Theme::new(true));
-        assert!((w - 7.5).abs() < 1e-4 && (h - 17.0).abs() < 1e-4);
+        assert!((w - 7.2).abs() < 1e-4 && (h - 17.0).abs() < 1e-4);
         let (w, h) = cell(&Theme::new(true).text_scale(2.0));
-        assert!((w - 15.0).abs() < 1e-4 && (h - 34.0).abs() < 1e-4);
+        assert!((w - 14.4).abs() < 1e-4 && (h - 34.0).abs() < 1e-4);
     }
 }

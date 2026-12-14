@@ -12,7 +12,7 @@ use crate::sidebar::projects::chevron;
 use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// The widest a user message runs before it wraps.
-const USER_MESSAGE_MAX: f32 = 540.0;
+const USER_MESSAGE_MAX: f32 = size::MEASURE_MIN + space::X2;
 
 /// Reasoning shows this many lines while it streams collapsed.
 const THINKING_TAIL: usize = 3;

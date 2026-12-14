@@ -8,6 +8,7 @@ pub mod elevation;
 mod frost;
 pub mod glass;
 pub mod icon;
+pub mod instrument;
 pub mod logo;
 pub mod mark;
 pub mod motion;
@@ -75,7 +76,7 @@ pub mod size {
     /// Transcript and composer.
     pub const MEASURE: f32 = 704.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
-    /// About 90 characters at 15 pt Geist.
+    /// About 90 characters at 15 pt Space Grotesk.
     pub const PROSE: f32 = MEASURE;
     pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
@@ -126,23 +127,16 @@ pub mod size {
     pub const PLAN_PIXEL: f32 = 3.0 * PIXEL;
 }
 
-/// Controls have tighter corners than cards. Pixel marks keep square corners.
+/// Panel joints are square. Controls have a two-point edge break.
 pub mod radius {
-    /// Pixels: marks, meters, dither, the cursor, ticks.
     pub const PIXEL: f32 = 0.0;
-    /// Key caps, chips, pickers.
-    pub const CHIP: f32 = 5.0;
-    /// Rows, fields, menu items.
-    pub const CONTROL: f32 = 8.0;
-    /// Board cards: a step up from a row.
-    pub const BOARD: f32 = CONTROL + 2.0;
-    /// Cards, tables, the composer.
-    pub const CARD: f32 = 12.0;
-    /// Things that float, and the approval: palette, menus, dialogs.
-    pub const FLOAT: f32 = 16.0;
-    /// The onboarding card.
-    pub const STAGE: f32 = 20.0;
-    pub const SCALE: [f32; 7] = [PIXEL, CHIP, CONTROL, BOARD, CARD, FLOAT, STAGE];
+    pub const CHIP: f32 = 2.0;
+    pub const CONTROL: f32 = CHIP;
+    pub const BOARD: f32 = PIXEL;
+    pub const CARD: f32 = PIXEL;
+    pub const FLOAT: f32 = CONTROL;
+    pub const STAGE: f32 = PIXEL;
+    pub const SCALE: [f32; 2] = [PIXEL, CONTROL];
     /// Round ends on switches, counters and other compact indicators.
     pub const fn pill(height: f32) -> f32 {
         height / 2.0
@@ -301,7 +295,7 @@ pub struct Theme {
     pub text_scale: f32,
     pub texture: Texture,
     /// Mono labels in capitals (Settings). Off, the default since v3.1, sets labels in quiet
-    /// sentence-case Geist.
+    /// sentence-case Space Grotesk.
     pub capitals: bool,
 
     /// The window ground, the sidebar, bars.
@@ -465,11 +459,11 @@ impl Theme {
     }
 
     fn dark() -> Theme {
-        let ink = swatch("#ecf5f6");
-        let ok = oklch(0.78, 0.13, 152.0);
-        let fail = oklch(0.69, 0.17, 25.0);
-        let signal = oklch(0.81, 0.135, 70.0);
-        let action = swatch("#84ead8");
+        let ink = swatch("#f4f3ed");
+        let ok = oklch(0.8, 0.069, 152.0);
+        let fail = oklch(0.75, 0.102, 25.0);
+        let signal = swatch("#ffb239");
+        let action = ink;
         Theme {
             dark: true,
             reduced_motion: false,
@@ -479,48 +473,48 @@ impl Theme {
             texture: Texture::Full,
             language: Language::English,
             capitals: false,
-            base: swatch("#10191f"),
-            raised: swatch("#19262e"),
-            well: swatch("#0c141a"),
-            bubble: swatch("#1b3640"),
-            panel: swatch("#121f26"),
-            line: Color::WHITE.alpha(0.085),
-            line_strong: Color::WHITE.alpha(0.15),
+            base: swatch("#171816"),
+            raised: swatch("#242524"),
+            well: swatch("#0e0f0e"),
+            bubble: swatch("#313230"),
+            panel: swatch("#20211f"),
+            line: Color::WHITE.alpha(0.115),
+            line_strong: Color::WHITE.alpha(0.25),
             ink,
-            ink2: swatch("#b7c9cf"),
-            ink3: swatch("#94acb5"),
+            ink2: swatch("#c9cac4"),
+            ink3: swatch("#a6a7a0"),
             signal,
             signal_mark: signal,
             on_signal: oklch(0.21, 0.03, 70.0),
             signal_wash: signal.alpha(0.07),
-            live: swatch("#80d9e7"),
+            live: swatch("#e7e9e9"),
             fail,
-            merged: oklch(0.74, 0.14, 300.0),
+            merged: oklch(0.79, 0.036, 300.0),
             ok,
             action,
-            on_action: swatch("#0b2827"),
+            on_action: swatch("#151614"),
             hover: Color::WHITE.alpha(0.045),
             row_ground: Color::TRANSPARENT,
             press: Color::WHITE.alpha(0.08),
-            select: action.alpha(0.105),
+            select: Color::WHITE.alpha(0.105),
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.32),
             rail: oklcha(0.0, 0.0, 0.0, 0.16),
-            float: swatch("#1a2932").alpha(0.64),
+            float: swatch("#222320").alpha(0.90),
             shadow: Color::BLACK,
-            dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
-            dither_hi: oklcha(0.82, 0.07, 72.0, 0.85),
+            dither_lo: oklcha(0.56, 0.005, 90.0, 0.55),
+            dither_hi: oklcha(0.82, 0.008, 90.0, 0.85),
         }
     }
 
     fn light() -> Theme {
-        let ink = swatch("#102531");
-        let ok = oklch(0.47, 0.12, 152.0);
-        let fail = oklch(0.51, 0.18, 27.0);
-        let signal = swatch("#925600");
-        let action = swatch("#00685e");
+        let ink = swatch("#171816");
+        let ok = oklch(0.44, 0.074, 152.0);
+        let fail = oklch(0.49, 0.126, 27.0);
+        let signal = swatch("#8c4c00");
+        let action = swatch("#1b1c19");
         Theme {
             dark: false,
             reduced_motion: false,
@@ -530,39 +524,39 @@ impl Theme {
             texture: Texture::Full,
             language: Language::English,
             capitals: false,
-            base: swatch("#fafdfe"),
+            base: swatch("#f7f6f1"),
             raised: swatch("#ffffff"),
-            well: swatch("#eaf1f4"),
-            bubble: swatch("#e0f1f0"),
-            panel: swatch("#edf4f6"),
-            line: ink.alpha(0.095),
-            line_strong: ink.alpha(0.17),
+            well: swatch("#e4e3dd"),
+            bubble: swatch("#e5e5df"),
+            panel: swatch("#efeee9"),
+            line: ink.alpha(0.13),
+            line_strong: ink.alpha(0.27),
             ink,
-            ink2: swatch("#3c525b"),
-            ink3: swatch("#496069"),
+            ink2: swatch("#40413c"),
+            ink3: swatch("#575953"),
             signal,
-            signal_mark: swatch("#b67100"),
-            on_signal: swatch("#150c00"),
+            signal_mark: swatch("#b56600"),
+            on_signal: swatch("#060400"),
             signal_wash: signal.alpha(0.07),
-            live: swatch("#00677e"),
+            live: swatch("#252727"),
             fail,
-            merged: oklch(0.52, 0.17, 300.0),
+            merged: oklch(0.47, 0.044, 300.0),
             ok,
             action,
-            on_action: swatch("#ffffff"),
+            on_action: swatch("#fffefa"),
             hover: ink.alpha(0.04),
             row_ground: Color::TRANSPARENT,
             press: ink.alpha(0.075),
-            select: action.alpha(0.085),
+            select: ink.alpha(0.085),
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.11),
             del_bg: fail.alpha(0.10),
             scrim: oklcha(0.30, 0.01, 85.0, 0.16),
             rail: oklcha(0.30, 0.01, 85.0, 0.035),
-            float: swatch("#ffffff").alpha(0.64),
+            float: swatch("#ffffff").alpha(0.90),
             shadow: oklch(0.30, 0.02, 85.0),
-            dither_lo: oklcha(0.60, 0.03, 75.0, 0.50),
-            dither_hi: oklcha(0.55, 0.10, 55.0, 0.75),
+            dither_lo: oklcha(0.60, 0.005, 90.0, 0.50),
+            dither_hi: oklcha(0.40, 0.007, 90.0, 0.75),
         }
     }
 
@@ -644,9 +638,9 @@ impl Theme {
 pub enum Status {
     /// Waiting on you: a ring with a centre, amber.
     Waiting,
-    /// A thread working: three cyan signal bars.
+    /// A thread working: three rising bars.
     Running,
-    /// A machine that is up: a block, cyan.
+    /// A machine that is up: a solid block.
     Online,
     /// An X, red.
     Failed,

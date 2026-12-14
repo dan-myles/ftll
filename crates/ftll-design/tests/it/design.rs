@@ -494,7 +494,7 @@ fn mark_is_ftll() {
 }
 
 #[test]
-fn geist_is_registered_and_used() {
+fn bundled_families_are_registered_and_used() {
     let mut rt = open("transcript/tool-line/done", true);
     let registered: Vec<Vec<String>> = FONTS.iter().map(|f| rt.add_font(f.to_vec())).collect();
     assert_eq!(
@@ -511,10 +511,10 @@ fn geist_is_registered_and_used() {
             .unwrap_or_else(|| panic!("{text:?} is drawn"));
         e.text_style.as_ref().and_then(|s| s.family.clone())
     };
-    assert_eq!(family_of("Edited").as_deref(), Some("Geist"), "a UI line");
+    assert_eq!(family_of("Edited").as_deref(), Some("Space Grotesk"), "a UI line");
     assert_eq!(
         family_of("crates/ftll-commander/src/outbox.rs").as_deref(),
-        Some("Geist Mono"),
+        Some("JetBrains Mono"),
         "a CODE line"
     );
 }

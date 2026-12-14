@@ -183,37 +183,32 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
     let fold = format!("changes-fold-{}", run.id);
     let folded = s.transcript.is_expanded(&fold);
     let label = localized!(th, "Edited {} {noun}", "Edición de {} {noun}", files.len());
-    let mut card = col()
-        .key(format!("changes-{}", run.id))
-        .w_full()
-        .border_sides(glass::BOTTOM, th.line)
-        .pb(if folded { 0.0 } else { space::X1 })
-        .child(
-            motion::hover(
-                row()
-                    .key("changes-head")
-                    .role("button")
-                    .label(label.clone())
-                    .expanded(!folded)
-                    .focusable(true)
-                    .hit()
-                    .w_full()
-                    .h(size::BAR - space::X2)
-                    .px(space::X2)
-                    .radius(radius::CONTROL)
-                    .fill(th.panel)
-                    .gap(space::X2)
-                    .center_y(),
-                th.hover,
-            )
-            .child(icon::icon(&icon::FILE_DIFF, th.action))
-            .child(text::line(th, label, text::UI_STRONG).color(th.ink))
-            .child(rune::el().grow(1.0))
-            .child(counts(th, added, removed))
-            .child(parts::change_ratio(th, added, removed))
-            .child(crate::sidebar::projects::chevron(th, !folded))
-            .on_press(move |s: &mut State| s.toggle(&fold)),
-        );
+    let mut card = col().key(format!("changes-{}", run.id)).w_full().child(
+        motion::hover(
+            row()
+                .key("changes-head")
+                .role("button")
+                .label(label.clone())
+                .expanded(!folded)
+                .focusable(true)
+                .hit()
+                .w_full()
+                .h(size::BAR - space::X2)
+                .px(space::X2)
+                .border_sides(glass::HORIZONTAL, th.line_strong)
+                .fill(th.panel)
+                .gap(space::X2)
+                .center_y(),
+            th.hover,
+        )
+        .child(icon::icon(&icon::FILE_DIFF, th.action))
+        .child(text::line(th, label, text::UI_STRONG).color(th.ink))
+        .child(rune::el().grow(1.0))
+        .child(counts(th, added, removed))
+        .child(parts::change_ratio(th, added, removed))
+        .child(crate::sidebar::projects::chevron(th, !folded))
+        .on_press(move |s: &mut State| s.toggle(&fold)),
+    );
     if folded {
         return card;
     }
@@ -234,7 +229,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             .gap(space::X2)
             .center_y()
             .hover_group()
-            .radius(radius::CHIP)
+            .border_sides(glass::BOTTOM, th.line)
             .child(icon::small(&icon::FILE_TEXT, th.ink3))
             .child(
                 text::clipped(th, name.to_owned(), text::UI_STRONG)

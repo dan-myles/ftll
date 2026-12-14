@@ -351,10 +351,10 @@ pub(super) fn section_heading(
             th,
             format!("{key}-count"),
             count,
-            text::FIGURE,
+            text::READING,
             th.ink3,
         ))
-        .child(el().grow(1.0))
+        .child(el().grow(1.0).h(1.).fill(th.line))
         .children(actions);
     let head = if style == SectionStyle::Chevron {
         motion::hover(
@@ -615,7 +615,22 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
                 .h(BRAND_ROW)
                 .pl(space::X2 + threads::INDENT)
                 .center_y()
-                .child(parts::brand(th))
+                .pr(space::X4)
+                .gap(space::X3)
+                .border_sides(theme::glass::BOTTOM, th.line)
+                .child(theme::instrument::wordmark(th).key("brand").matched("ftll-mark"))
+                .child(el().grow(1.0))
+                .children(match &s.store.connection {
+                    ftll_client::Connection::Connected { machine } => Some(
+                        row()
+                            .gap(space::X2)
+                            .center_y()
+                            .shrink()
+                            .child(parts::mark(th, theme::Status::Online))
+                            .child(text::caption(th, machine.to_string()).color(th.ink2).shrink()),
+                    ),
+                    _ => None,
+                })
         };
         col()
             .w_full()

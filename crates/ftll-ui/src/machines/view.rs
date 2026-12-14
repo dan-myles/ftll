@@ -3,7 +3,7 @@
 //! then a tile per machine and a row per paired app.
 //!
 //! A tile reads top to bottom: its mark and name, what it is, its load over the last hour as the
-//! dithered meter (the one pixel element here, and it measures something), then its facts in
+//! segmented meter, then its facts in
 //! words: how it reaches the commander, its agent backend, its loadout.
 
 use crate::i18n::Translate;
@@ -60,7 +60,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .key("machines-body")
         .w_full()
         .max_w(max_width)
-        .gap(space::X8)
+        .gap(space::X6)
         .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
         .child(head(s, th, home.is_some()))
         .children(s.machines.error.as_ref().map(|error| {
@@ -77,13 +77,31 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         .shrink(),
                 )
         }))
-        .children(waiting(s, th))
-        .children(if home.is_none() {
-            machines(s, th, width)
-        } else {
-            None
-        })
-        .children(apps(s, th));
+        .children(
+            [
+                waiting(s, th).map(|body| ("machines-waiting", th.tr("Waiting for you"), body)),
+                home.is_none()
+                    .then(|| machines(s, th, width))
+                    .flatten()
+                    .map(|body| ("machines-list", th.tr("Machines"), body)),
+                apps(s, th).map(|body| ("machines-apps", th.tr("Apps"), body)),
+            ]
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, (key, name, body))| {
+                col()
+                    .key(key)
+                    .w_full()
+                    .child(theme::instrument::heading(
+                        th,
+                        i + 1,
+                        name,
+                        key == "machines-waiting",
+                    ))
+                    .child(body)
+            }),
+        );
     col()
         .key("machines")
         .role("main")
@@ -170,7 +188,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         theme::button(
             th,
             "connect-commander",
-            th.tr("Connect to a commander…"),
+            localized!(th, "Change commander…", "Cambiar de coordinador…").as_str(),
             if empty && !admin {
                 Tone::Primary
             } else {
@@ -180,8 +198,14 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         .on_press(State::open_connect)
     };
     let pair = || {
-        theme::button(th, "pair-machine", th.tr("Pair a machine"), Tone::Primary)
-            .on_press(State::pair_machine)
+        let pending = fleet(s).is_some_and(|f| f.devices.iter().any(|d| d.status == DeviceStatus::Pending));
+        theme::button(
+            th,
+            "pair-machine",
+            th.tr("Pair a machine"),
+            if pending { Tone::Secondary } else { Tone::Primary },
+        )
+        .on_press(State::pair_machine)
     };
     let ssh =
         || theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary).on_press(State::open_ssh);
@@ -232,15 +256,6 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         .child(actions)
 }
 
-fn section(th: &Theme, key: &str, name: &str, body: El) -> El {
-    col()
-        .key(key.to_owned())
-        .w_full()
-        .gap(space::X3)
-        .child(text::line(th, name, text::SECTION).color(th.ink))
-        .child(body)
-}
-
 /// Devices that asked to join without a code, each with the phrase to compare.
 fn waiting(s: &State, th: &Theme) -> Option<El> {
     let pending: Vec<&Device> = fleet(s)?
@@ -254,7 +269,7 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
     let cards = col()
         .w_full()
         .gap(space::X3)
-        .children(pending.into_iter().map(|device| {
+        .children(pending.into_iter().enumerate().map(|(index, device)| {
             let id = device.id.clone();
             let kind = match device.role {
                 Role::Client => th.tr("an app"),
@@ -263,8 +278,8 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
             let card = col()
                 .key(format!("pending-{}", device.id))
                 .w_full()
-                .padding(space::X5)
-                .gap(space::X3)
+                .padding(space::X4)
+                .gap(space::X2)
                 .child(
                     row()
                         .w_full()
@@ -293,15 +308,19 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
                                 th,
                                 &format!("review-{}", device.id),
                                 th.tr("Compare phrase"),
-                                Tone::Primary,
+                                if index == 0 {
+                                    Tone::Primary
+                                } else {
+                                    Tone::Secondary
+                                },
                             )
                             .on_press(move |s: &mut State| s.review(id.clone())),
                         ),
                 )
                 .children(device.phrase.as_ref().map(|phrase| parts::phrase(th, phrase)));
-            glass::waiting_edge(th, glass::card(th, card))
+            card.fill(th.panel).border_sides(glass::BOTTOM, th.line)
         }));
-    Some(section(th, "machines-waiting", th.tr("Waiting for you"), cards))
+    Some(cards)
 }
 
 fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
@@ -310,22 +329,22 @@ fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
         return None;
     }
     // Size columns from the available width once. A partial row keeps the same tracks.
-    let gap = space::X4;
-    let columns = ((width + gap) / (TILE + gap)).floor().clamp(1.0, 3.0);
-    let tile_width = ((width + gap) / columns - gap).floor().min(TILE + size::BAND);
+    let columns = (width / TILE).floor().clamp(1.0, 3.0);
+    let tile_width = (width / columns).floor().min(TILE + size::BAND);
     let tiles = row()
         .key("machine-tiles")
         .w_full()
         .flex_wrap()
         .items_start()
-        .gap(gap)
-        .children(
-            f.machines
-                .iter()
-                .enumerate()
-                .map(|(i, m)| tile(s, th, i, m).w(tile_width)),
-        );
-    Some(section(th, "machines-list", th.tr("Machines"), tiles))
+        .children(f.machines.iter().enumerate().map(|(i, m)| {
+            let cell = tile(s, th, i, m).w(tile_width);
+            if i % columns as usize == 0 {
+                cell
+            } else {
+                cell.child(el().absolute(0., 0.).w(1.).h_full().fill(th.line))
+            }
+        }));
+    Some(tiles)
 }
 
 /// What a route is called on a tile.
@@ -355,7 +374,13 @@ fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: run
         .gap(space::X2)
         .center_y()
         .children(status.map(|st| parts::mark(th, st)))
-        .child(text::clipped(th, words, text::UI).key(key).color(ink).shrink())
+        .child(
+            text::caption(th, words.clone())
+                .key(key)
+                .help(words)
+                .color(ink)
+                .shrink(),
+        )
 }
 
 fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
@@ -396,42 +421,42 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         .child(name)
         .children(home.then(|| parts::chip(th, "home", false, Look::Rest)))
         .child(el().grow(1.0))
-        .child(text::line(th, kind, text::FIGURE).color(th.ink3));
+        .child(text::caption(th, kind).shrink());
     // The meter: the last hour, or its empty baseline while the machine is away.
     let meter = if online && index < METERS {
         parts::load_meter(th, dither::id::METER + index as u32, &load(&m.history))
     } else {
         parts::load_meter(th, dither::id::METER + index.min(METERS - 1) as u32, &[])
     };
-    let runs = machine.load.map_or(0, |l| l.running_runs);
+    let runs = machine.load.filter(|_| online).map(|l| l.running_runs);
     let figures = row()
         .w_full()
         .gap(space::X3)
         .child(
-            text::line(
+            text::caption(
                 th,
-                match (online, runs) {
-                    (false, _) => localized!(
+                if online && runs.is_none() {
+                    localized!(th, "Load unavailable", "Carga no disponible")
+                } else if online {
+                    localized!(th, "Active runs", "Ejecuciones activas")
+                } else {
+                    localized!(
                         th,
                         "Offline for {}",
                         "Sin conexión desde hace {}",
                         ago(th.language, s.sidebar.now(), machine.last_seen)
-                    ),
-                    (true, 0) => th.tr("Idle").to_owned(),
-                    (true, 1) => th.tr("1 run going").to_owned(),
-                    (true, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
+                    )
                 },
-                text::FIGURE,
             )
             .key(format!("machine-load-{id}"))
             .color(th.ink2),
         )
         .child(el().grow(1.0))
-        .children(online.then(|| text::line(th, th.tr("last hour"), text::FIGURE).color(th.ink3)));
+        .children(online.then(|| text::caption(th, th.tr("last hour"))));
     let mut facts = col().w_full().gap(space::X1);
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
-        facts = facts.min_h(4.0 * th.text(text::UI).line_height + 3.0 * space::X1);
+        facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
         let route = machine
             .route
             .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
@@ -614,21 +639,31 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         .key(format!("machine-{id}"))
         .role("group")
         .label(machine.display_name().to_owned())
-        .padding(space::X4)
         .gap(space::X3)
-        .child(head)
+        .child(head.px(space::X4).mt(space::X3))
         .child(
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(meter)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X4)
+                        .center_y()
+                        .children(runs.map(|runs| {
+                            theme::instrument::number(th, runs as usize, theme::instrument::METER, th.ink)
+                        }))
+                        .child(meter.grow(1.).w(0.)),
+                )
                 .child(figures)
-                .pb(space::X3)
-                .border_sides(glass::BOTTOM, th.line),
+                .px(space::X4)
+                .py(space::X3)
+                .fill(th.well)
+                .border_sides(glass::HORIZONTAL, th.line),
         )
-        .child(facts)
-        .child(foot);
-    glass::card(th, card)
+        .child(facts.px(space::X4))
+        .child(foot.px(space::X4).pb(space::X3));
+    card.border_sides(glass::BOTTOM, th.line_strong)
 }
 
 /// Paired apps, one hairline row each.
@@ -692,7 +727,7 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                 )
             })),
     );
-    Some(section(th, "machines-apps", th.tr("Apps"), rows))
+    Some(rows)
 }
 
 fn os_name(os: &str) -> &str {
@@ -724,12 +759,12 @@ pub fn rail_button(s: &State, th: &Theme) -> El {
         .hit()
         .size(size::ICON_BUTTON, size::ICON_BUTTON)
         .center()
-        .radius(theme::radius::CONTROL);
+        .border(1., th.line_strong);
     let base = if on {
         base
     } else {
         theme::motion::hover(base, th.hover)
     };
-    base.child(icon::icon(&icon::SERVER, if on { th.ink } else { th.ink2 }))
+    base.child(icon::icon(&icon::SERVER, if on { th.on_action } else { th.ink2 }))
         .on_press(State::toggle_machines)
 }

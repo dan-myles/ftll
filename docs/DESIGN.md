@@ -1,43 +1,43 @@
-# FTLL design system, version 5
+# FTLL design system, version 6
 
-## The workbench
+## Industrial instrument
 
-The rail keeps navigation in one place. A colour-dithered print sits behind the thread
-list. The conversation has a plain ground so a reader can follow a reply, compare edits
-and spot a request for a decision. Menus, sheets and the command palette float over the
-work on frosted glass. The telescope belongs to setup. In the workbench, small pixel
-marks distinguish activity, decisions and failures.
+The rail, sidebar and header form a fixed frame. The reading column sits on a plain
+ground. The Home strip and Machines meters show live counts. The phase portrait on
+the setup cover is an illustration. Keep these large display elements out of the transcript.
 
 ### Colour and type
 
-Use the roles in `ftll_design::theme`. Dark mode pairs a blue-black ground with pale text.
-Light mode uses white over a blue-grey panel. In either appearance, a recessed field uses
-`well`, a document or decision uses `raised`, and the user's own words use `bubble`.
+Use the roles in `ftll_design::theme`. Warm white and graphite switch places between
+appearances. Use `well` for a recess, `raised` for a document or decision, `panel` for
+the list and `bubble` for the user's own words.
 
 | Role | Use |
 | --- | --- |
-| `action` with `on_action` | Primary button and active switches. Mint in dark mode, deep teal in light mode. |
-| `select` | The current row, tab or destination. Keep the title legible when the pointer leaves. |
-| `live` | Cyan for running work and online machines. Pair it with a state mark or words. |
-| `signal` | Amber only when someone needs to answer. A failure uses `fail` and an X. |
-| `ok`, `fail`, `merged` | Additions and deletions, checks and pull request state. |
+| `action` with `on_action` | Primary button, selected rail key and active switches. |
+| `select` | Current row or tab. Keep the title legible when the pointer leaves. |
+| `live` | Running work and online machines. Show a mark or words alongside it. |
+| `signal` | Amber only when someone needs to answer. |
+| `ok`, `fail`, `merged` | Diffs, errors, checks and pull request state. |
 
-Use Geist at 15/24 for messages and the composer, 13/20 for controls, 12/16 for times and
-counts. The two weights of running text share a line height. Use Geist Mono at 12.5/20 for
-paths and code. Keep the reading column at most 704 pt. Scale through `Theme::text` and let
-long prose wrap. Section names use `SECTION`, sheet titles 20/28, page titles 32/38 and the
-first greeting 48/52. Use sentence case and plain words.
+Space Grotesk uses tabular figures. Use 13/20 for controls, 15/24 for messages and
+the composer, 20/28 for titles, 32/38 for a page and 56/56 for the greeting. Compact
+prose sits at 12/16. Use JetBrains Mono at 12/20 for code and paths. Instrument captions,
+section numbers and timestamps use `text::caption` at 11/16 with 0.35 pt tracking.
+Both families ship as variable fonts with their SIL Open Font License notices.
+Scale through `Theme::text`, wrap long prose and keep the reading column at most 704 pt.
 
 ### Controls and motion
 
-Use 8 pt corners on buttons, 5 pt on the moving selection in a segmented control, 12 pt on
-cards and 16 pt on a floating sheet. The selected segment slides as one tile inside a recessed
-track. Sheets have one quiet rim. Only the top transient layer may sample the background.
+Join panels and tables on square 1 pt rules. Use square hairline keys for secondary
+actions, 2 pt corners on fields, and one filled primary action. The rail highlight moves
+behind the selected key. The focus ring stays outside the key. Use the short hand and
+press curves for pointer feedback. Only the top transient layer can sample the background.
 Reduce Transparency makes it opaque.
 
-An active agent draws a short sweep of evenly spaced ticks. Its crest travels across the row
-at 12 steps a second. It reports activity, so it has no percentage or completion track.
-Reduce Motion holds the crest in the middle. Finished work schedules no frames.
+The activity sweep steps at 12 Hz. Reduce Motion holds the crest in the middle.
+Each matrix number uses one Rune canvas with a numeric accessibility label. A change
+steps directly to the new pattern. Neither a count nor a history meter runs a clock.
 
 Use `cargo test -p ftll-design --test it` for the gallery and contrast table. After changing
 tokens, run `FTLL_BLESS=1 cargo test -p ftll-design --test it design::visuals_wear_the_same_tokens`
@@ -189,9 +189,9 @@ closed. The alternative frames in the scene catalogue remain available for compa
 A 44 pt rail runs down the left edge below the title bar. Keep Inbox, Threads, Search
 and Machines together at the top and Settings at the foot. Inbox counts unanswered
 requests. The rail stays in place when the 280 pt list folds away. The title bar and rail
-share a ground. The inset turns a 12 pt corner where they meet.
+share a ground and meet at a square joint. The sidebar shows the connected commander beside the wordmark.
 
-Match theme prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
+A new install starts with a solid panel. The optional Match theme setting prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
 Each 1 pt dot comes from a 4 × 4 Bayer pattern. Average a cell at a time, blur that small
 image and mix it back into the print below the wordmark. Cache the texture by picture,
 frost, theme and width. The list has one continuous tint, solved for the hardest dot.
@@ -199,11 +199,10 @@ Texture Quiet softens the picture. Off and Reduce Transparency use a solid panel
 changing the saved choice. Space, either photo, the Lookout strip and None are also in
 Settings under Appearance.
 
-Setup uses a tall landscape for the first and last screens and a wide one above the steps.
-Use light lettering over the ridge in both themes and the theme's ink over the strip's
-open sky. The images are embedded and decoded once. On the first welcome, the dish turns
-nine degrees around its bearing as the wordmark resolves over 1.1 seconds. The final page
-and Reduce Motion use the resting pose from first paint.
+Setup opens and closes with a phase portrait. On the first welcome it rotates nine
+degrees as the mark resolves. Reduce Motion and the last step use the resting pose.
+The facing page lists the build, agent and connected commander. Show a satellite
+count only when the fleet is known.
 
 Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
 title and time on one 36 pt line. For a branch, pull request, remote machine or a state
@@ -212,7 +211,7 @@ left. The last 24 pt fade into the footer as you scroll. Dragging uses the list'
 cached row heights. A drop applies only while the section still has the same threads in
 the same order.
 
-Three rising cyan bars mean the agent is running. A filled square marks an online machine.
+Three rising bars mean the agent is running. A filled square marks an online machine.
 The amber target asks for a decision. Use the darker `signal` for words and `signal_mark`
 for the small target and Inbox count. A red cross means failure. Use heavier type for
 unread titles. Preserve the user's choice of fill, outline or lift for the selected row.
@@ -238,10 +237,11 @@ Only a confirmed empty list offers the folder picker. Keep a cached thread reada
 the link drops later. If the first project has no threads yet, name the project that
 ⌘N will use and offer New thread. Leave the activity counts for the first turn.
 
-Lead with the number of decisions waiting, the number of agents working or “All quiet”.
-Set New thread beside the headline where it fits. Keep failures separate from decisions.
-Home, the dock and Inbox share the waiting count from the sidebar index. Show up to five
-entries in each group on Home and let the reader open a thread from its row.
+Home puts Inbox, active agents, thread count and New thread in one recessed strip.
+Home, the dock and Inbox share the waiting count. Give each visible group a sequential
+number, keep failures apart from decisions and show at most five threads per group.
+Machines uses the same numbered headings with a continuous band of meters.
+Keep the current run count beside the last hour of activity.
 
 Inbox pairs a list of requests with one reading column. Lead with the project or swarm,
 who asked, where the request came from and when. Bracket the active question in amber.
@@ -311,8 +311,7 @@ Pair a machine first. Other users can connect to another commander when the app 
 Each machine gets one column in a grid of up to three. A short last row keeps the same
 widths as the first. Show route, backend, configuration and approval above the actions.
 Each load sample covers part of the last hour. Height shows peak runs relative to the
-busiest sample or four runs, whichever is larger. Keep the cyan pattern visible at the
-peak. A machine with no samples gets only the baseline.
+busiest sample or four runs, whichever is larger. Use twelve segments per sample. Without samples the display stays unlit. Show a run count only when the machine reports its load.
 
 Settings groups destinations in a second column with search at the top. Use a rule below
 each section name and lighter rules between settings. Keep the explanation beside the
@@ -321,7 +320,7 @@ control when it fits. Let the control wrap below the explanation when space runs
 ### Sheets and dialogs
 
 Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. The palette,
-menus, pickers and sheets share a 12 pt blur, a 64% tint, a fine top highlight and a soft shadow.
+menus, pickers and sheets share a 12 pt blur, a 90% tint, a fine top highlight and a soft shadow.
 Mount floating pickers in the window overlay list so they sample the whole page.
 Only one of these panels can blur at a time, including during dismissal. While it
 is open, the controls over the transcript use solid fills. Reduce Transparency

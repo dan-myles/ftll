@@ -3,6 +3,38 @@ use ftll_design::parts::{self, Answer, Button};
 use ftll_design::theme::{Theme, over};
 use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
 
+#[test]
+fn change_meter_splits_its_eight_cells_by_the_file_counts() {
+    for dark in [true, false] {
+        let th = Theme::new(dark);
+        for (added, removed, green) in [
+            (1, 1, 4),
+            (172, 0, 8),
+            (38, 54, 3),
+            (0, 12, 0),
+            (1, u32::MAX, 1),
+            (0, 0, 0),
+        ] {
+            let mut rt = Runtime::new(
+                (dark, added, removed),
+                |&(dark, a, d), _| parts::change_ratio(&Theme::new(dark), a, d),
+                (80.0, 16.0),
+                Env::new(dark, 2.0),
+            );
+            rt.frame(0.0);
+            let cells: Vec<_> = rt
+                .elements()
+                .iter()
+                .map(|e| e.fill)
+                .filter(|c| c.a > 0.0)
+                .collect();
+            let mut expected = [if removed == 0 { th.line } else { th.fail }; 8];
+            expected[..green].fill(th.ok);
+            assert_eq!(cells, expected, "dark={dark}, +{added} -{removed}");
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Ask {
     Typed,

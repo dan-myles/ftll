@@ -6,7 +6,7 @@ use rune::{El, el, row};
 pub fn message(th: &Theme, e: El) -> El {
     e.px(space::X4)
         .py(space::X3)
-        .corners([radius::FLOAT, radius::CHIP, radius::FLOAT, radius::FLOAT])
+        .corners([radius::CHIP, radius::PIXEL, radius::CHIP, radius::CHIP])
         .fill(th.bubble)
 }
 
@@ -48,8 +48,8 @@ pub fn console_controls(th: &Theme, e: El) -> El {
     e.px(space::X2)
         .py(space::X2)
         .corners([radius::PIXEL, radius::PIXEL, radius::CARD, radius::CARD])
-        .fill(th.panel)
-        .border_sides(glass::TOP, th.line)
+        .fill(th.well)
+        .border_sides(glass::TOP, th.line_strong)
 }
 
 /// Keep the signal and stop control distinct, even without colour.

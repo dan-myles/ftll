@@ -1379,7 +1379,13 @@ fn the_common_moments_spring_without_snapping() {
 #[test]
 fn a_ready_print_resolves_once_per_theme_and_never_under_reduced_motion() {
     use crate::theme::dither::{self, Mode, Reveals};
-    let mut rt = open(crate::scenes::hill::hill, false);
+    let mut rt = open(
+        |s| {
+            crate::scenes::hill::hill(s);
+            s.appearance.look.backdrop = Some(ftll_design::theme::backdrop::Backdrop::Default);
+        },
+        false,
+    );
     let mask = |rt: &Runtime<State>| {
         rt.instances.iter().find_map(|instance| {
             let id = instance.effect_mark()?;

@@ -544,8 +544,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Introduce las cuatro tarifas en dólares por millón de tokens. Usa 0 para las gratuitas."
         }
         "Enter the secret" => "Introduce el secreto",
-        "Every font in the app, Geist and Geist Mono, on top of the system's text size." => {
-            "Ajusta Geist y Geist Mono en toda la aplicación a partir del tamaño del sistema."
+        "Scale Space Grotesk and JetBrains Mono relative to the system text size." => {
+            "Ajusta Space Grotesk y JetBrains Mono en toda la aplicación a partir del tamaño del sistema."
         }
         "Every machine gets it, those that join later too." => {
             "La recibirán todos los equipos, incluidos los que añadas después."

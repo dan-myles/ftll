@@ -309,7 +309,7 @@ fn resolve(ink: Ink, dim: bool, palette: &Palette) -> rune::Color {
 }
 
 /// One row: its fills, then its text. A row of one-cell characters is one text element with a
-/// span per run, spaced out to the runs' columns: every Geist Mono glyph is one cell wide, so
+/// span per run, spaced out to the runs' columns: every JetBrains Mono glyph is one cell wide, so
 /// the columns hold. A row with a wide character places each run at its column instead.
 fn row_el(th: &Theme, row: &Row, (cw, ch): (f32, f32), palette: &Palette) -> El {
     let mut e = el().h(ch).w_full().trace_name(tokens::TRACE);

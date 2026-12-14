@@ -10,7 +10,7 @@ use crate::theme::{
 /// What a button does on its surface. Amber never fills a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// The one filled action on a surface: mint on dark and deep teal on light.
+    /// The one filled action on a surface, in reverse video.
     Primary,
     /// A hairline around the label.
     Secondary,
@@ -103,10 +103,8 @@ impl Button {
         };
         let (fill, ink) = match self.tone {
             Tone::Primary => (th.action, th.on_action),
-            Tone::Secondary | Tone::Quiet => (
-                Color::TRANSPARENT,
-                if self.tone == Tone::Quiet { th.ink2 } else { th.ink },
-            ),
+            Tone::Secondary => (th.raised, th.ink),
+            Tone::Quiet => (Color::TRANSPARENT, th.ink2),
         };
         let busy = self.look == Look::Busy;
         let label_ink = if busy { Color::TRANSPARENT } else { ink };
@@ -123,12 +121,12 @@ impl Button {
             .radius(radius::CONTROL)
             .fill(fill);
         if self.tone == Tone::Secondary {
-            b = b.border(1.0, th.line_strong);
+            b = b.radius(radius::PIXEL).border(1.0, th.line_strong);
         }
         let primary = self.tone == Tone::Primary;
         b = match (self.look, primary) {
             (Look::Rest, true) => motion::brighten(th, b),
-            (Look::Rest, false) => motion::hover(b, th.hover),
+            (Look::Rest, false) => motion::hover(b, over(th.hover, fill)),
             (Look::Hover, true) => b.brightness(if th.dark {
                 tint::PRIMARY_HOVER_DARK
             } else {
@@ -143,7 +141,12 @@ impl Button {
         if self.look == Look::Rest {
             b = motion::press(b);
         }
-        b = b.child(line(th, self.label, text::UI_STRONG).color(label_ink));
+        let style = if self.large {
+            text::READ_STRONG
+        } else {
+            text::UI_STRONG
+        };
+        b = b.child(line(th, self.label, style).color(label_ink));
         if let Some(k) = self.keys {
             b = b.child(keys_row(
                 th,

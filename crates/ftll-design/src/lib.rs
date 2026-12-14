@@ -1,5 +1,5 @@
 //! FTLL's design system, version 3: dither over a clean ground. A flat, hairline product in
-//! Geist, with one machine layer under it drawn in pixels: ordered dither and glyph fields, the
+//! Space Grotesk, with one machine layer under it drawn in pixels: ordered dither and glyph fields, the
 //! pixel FTLL mark, pixel status marks, mono labels, a block cursor and corner ticks.
 //!
 //! - [`theme`]: every token. Colour roles, materials, elevation, radii, type, space, motion, the

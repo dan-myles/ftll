@@ -6,7 +6,7 @@ use rune::{El, el, row};
 
 use crate::app::State;
 use crate::sidebar::{TOGGLE_X, tabs, toggle};
-use crate::theme::{Theme, icon, parts, size, space};
+use crate::theme::{Theme, icon, parts, size, space, text};
 
 /// The bar, `window` points big.
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
@@ -101,10 +101,14 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     && !crate::queue::view::showing(s)
                     && crate::thread::header_in_bar(s))
                 .then(|| {
-                    crate::thread::header(s, th, window, true)
-                        .grow(1.0)
-                        .shrink()
-                        .w(0.0)
+                    let title = if s.selected.is_none() {
+                        row().px(space::X5).center_y().child(
+                            text::line(th, localized!(th, "Home", "Inicio"), text::READ_STRONG).color(th.ink),
+                        )
+                    } else {
+                        crate::thread::header(s, th, window, true)
+                    };
+                    title.grow(1.0).shrink().w(0.0)
                 }),
             );
     }

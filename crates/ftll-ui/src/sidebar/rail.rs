@@ -7,7 +7,7 @@ use super::View;
 use crate::app::State;
 use crate::theme::{Theme, icon, motion, radius, size, space, text};
 
-/// The Inbox count's capsule: as tall as a figure's line.
+/// The Inbox counter: as tall as a figure's line.
 const BADGE: f32 = text::FIGURE.line_height;
 
 /// Keep one highlight behind all five buttons, even on the long trip to Settings.
@@ -16,8 +16,8 @@ fn selected(s: &State, th: &Theme, top: f32) -> El {
     let lit = el()
         .key("rail-lit")
         .size(size::ICON_BUTTON, size::ICON_BUTTON)
-        .radius(radius::CONTROL)
-        .fill(th.select)
+        .radius(radius::PIXEL)
+        .fill(th.action)
         .motion(motion::SNAP);
     if s.sidebar.settings {
         return lit.pin(Some(x), None, None, Some(space::X3));
@@ -51,12 +51,12 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
         .focusable(true)
         .hit()
         .center()
-        .radius(radius::CONTROL);
+        .border(1., th.line_strong);
     if on {
         base = base.current(Current::Page);
     }
     let base = if on { base } else { motion::hover(base, th.hover) };
-    let ink = if on { th.action } else { th.ink2 };
+    let ink = if on { th.on_action } else { th.ink2 };
     base.child(icon::icon(glyph, ink))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
 }
@@ -75,7 +75,10 @@ pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
 
 /// The same destinations remain reachable when the list folds away.
 pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
-    buttons(s, th, inbox, space::X2).w(size::RAIL).h_full()
+    buttons(s, th, inbox, space::X2)
+        .w(size::RAIL)
+        .h_full()
+        .border_sides(crate::theme::glass::RIGHT, th.line)
 }
 
 fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
@@ -91,7 +94,7 @@ fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
             .h(BADGE)
             .min_w(BADGE)
             .px(space::X1)
-            .radius(BADGE / 2.0)
+            .radius(radius::CONTROL)
             .fill(th.signal_mark)
             .center()
             // Motion (A1): the count rolls as things arrive and are answered.
@@ -99,7 +102,7 @@ fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
                 th,
                 "rail-inbox-count",
                 waiting,
-                text::FIGURE,
+                text::READING,
                 th.on_signal,
             ))
     }));
@@ -115,7 +118,7 @@ fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
             .hit()
             .size(size::ICON_BUTTON, size::ICON_BUTTON)
             .center()
-            .radius(radius::CONTROL);
+            .border(1., th.line_strong);
         let base = if settings_on {
             base
         } else {
@@ -123,7 +126,7 @@ fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
         };
         base.child(icon::icon(
             &icon::SETTINGS,
-            if settings_on { th.ink } else { th.ink2 },
+            if settings_on { th.on_action } else { th.ink2 },
         ))
         .on_press(|s: &mut State| s.toggle_settings())
     };

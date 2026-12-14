@@ -243,7 +243,8 @@ use serde::{Deserialize, Serialize};
 /// 87: N3, the commander pins the project's repository layout on create and import.
 /// 88: a satellite identifies the calling run so a crew question waits only for that turn.
 /// 89: GitLab CLI availability for a checkout.
-pub const PROTOCOL_VERSION: u32 = 89;
+/// 90: the device settings catalogue defaults to a solid sidebar and names the instrument fonts.
+pub const PROTOCOL_VERSION: u32 = 90;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

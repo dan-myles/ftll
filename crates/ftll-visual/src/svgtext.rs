@@ -1,21 +1,21 @@
 //! Text in an inline SVG, drawn in FTLL's faces. Blitz hands each inline `<svg>` to usvg with a
 //! font database of the machine's own fonts that it keeps to itself, so an agent's labels would
 //! come out in whatever the machine has. So before Blitz sees a document, each inline SVG with
-//! text goes through usvg here, with Geist and Geist Mono only, and comes back with its text laid
+//! text goes through usvg here, with Space Grotesk and JetBrains Mono only, and comes back with its text laid
 //! out as paths.
 //!
 //! The SVG keeps its own root element, and so how the page sizes it; only what's inside is
 //! usvg's. `currentColor` still resolves against the page: the root's colour goes in as a marker
 //! colour and comes back out as `currentColor`. An SVG usvg can't read is left as it was.
 //!
-//! Only the PNG path does this. The page a browser opens keeps live text, in Geist through
+//! Only the PNG path does this. The page a browser opens keeps live text, in Space Grotesk through
 //! `@font-face`.
 
 use std::sync::{Arc, LazyLock};
 
 use usvg::fontdb;
 
-use crate::page::{GEIST, GEIST_MONO};
+use crate::page::{MONO, SANS};
 
 /// Stands in for the page's `currentColor` on the way through usvg.
 const MARKER: &str = "#fe01fd";
@@ -23,13 +23,13 @@ const MARKER: &str = "#fe01fd";
 /// FTLL's two faces, and every generic family mapped to them.
 static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     let mut db = fontdb::Database::new();
-    db.load_font_data(GEIST.to_vec());
-    db.load_font_data(GEIST_MONO.to_vec());
-    db.set_sans_serif_family("Geist");
-    db.set_serif_family("Geist");
-    db.set_cursive_family("Geist");
-    db.set_fantasy_family("Geist");
-    db.set_monospace_family("Geist Mono");
+    db.load_font_data(SANS.to_vec());
+    db.load_font_data(MONO.to_vec());
+    db.set_sans_serif_family("Space Grotesk");
+    db.set_serif_family("Space Grotesk");
+    db.set_cursive_family("Space Grotesk");
+    db.set_fantasy_family("Space Grotesk");
+    db.set_monospace_family("JetBrains Mono");
     Arc::new(db)
 });
 
@@ -125,7 +125,7 @@ fn flattened(svg: &str) -> Option<String> {
     source.push_str("</svg>");
     let options = usvg::Options {
         fontdb: FONTS.clone(),
-        font_family: "Geist".into(),
+        font_family: "Space Grotesk".into(),
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(&source, &options).ok()?;
@@ -157,14 +157,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn svg_text_becomes_paths_in_geist_and_keeps_the_page_colour() {
+    fn svg_text_becomes_paths_in_the_bundled_fonts_and_keeps_the_page_colour() {
         // Both faces answer to the names the database maps the generic families to.
         let families: Vec<String> = FONTS
             .faces()
             .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
             .collect();
-        assert!(families.contains(&"Geist".to_owned()), "{families:?}");
-        assert!(families.contains(&"Geist Mono".to_owned()), "{families:?}");
+        assert!(families.contains(&"Space Grotesk".to_owned()), "{families:?}");
+        assert!(families.contains(&"JetBrains Mono".to_owned()), "{families:?}");
 
         let document = r##"<html><head><style>p:before { content: "<svg><text>" }</style></head><body><p>a</p><svg width="100%" viewBox="10 20 400 200" fill="currentColor"><rect width="5" height="5" fill="#123456"/><svg><text x="1" y="9">inner</text></svg><text x="30" y="60" font-family="ui-monospace">Label</text></svg><svg width="10"><rect width="1" height="1"/></svg></body></html>"##;
         let out = in_ftll_faces(document);

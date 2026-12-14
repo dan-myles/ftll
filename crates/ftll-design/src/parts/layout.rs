@@ -177,9 +177,8 @@ pub struct LFrame {
 
 /// The L frame's top bar: the traffic lights' row, its centre line theirs.
 pub const L_BAR: f32 = size::BAR;
-/// The radius where the L turns: the inset's top-left corner, concentric with the rail's
-/// buttons one step out.
-pub const L_CORNER: f32 = 12.0;
+/// The rail, list and header meet at a square joint.
+pub const L_CORNER: f32 = radius::PIXEL;
 
 /// How wide the L frame's left side is: the rail, then the sidebar panel when it is open (and,
 /// with separate insets, the gap after it).

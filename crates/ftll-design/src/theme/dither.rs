@@ -34,7 +34,7 @@ pub enum Mode {
     Glyphs = 0,
     /// The FTLL mark, resolving out of ordered dither as its reveal runs.
     Mark = 1,
-    /// A history as dithered columns: machine load over the last hour. Offline: the baseline.
+    /// A machine’s last hour in segmented columns. Offline leaves the segments unlit.
     Bars = 2,
     /// A progress track: dense fill, a dithered leading edge, sparse ahead.
     Progress = 3,
@@ -157,7 +157,7 @@ impl Spec {
         }
     }
 
-    /// A load history: up to 24 values 0..1, oldest first. Empty: the offline baseline.
+    /// A load history: up to 24 values 0..1, oldest first. Empty leaves the meter unlit.
     pub fn bars(th: &Theme, load: &[f32]) -> Spec {
         let mut samples = [0f32; mark::SAMPLES];
         for (s, v) in samples.iter_mut().zip(load) {
@@ -165,7 +165,11 @@ impl Spec {
         }
         Spec {
             samples,
-            value: load.len().clamp(1, mark::SAMPLES) as f32,
+            value: if load.is_empty() {
+                mark::SAMPLES
+            } else {
+                load.len().min(mark::SAMPLES)
+            } as f32,
             ..Spec::new(Mode::Bars, th.live, th.live)
         }
     }

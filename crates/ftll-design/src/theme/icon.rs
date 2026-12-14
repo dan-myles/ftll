@@ -24,7 +24,7 @@ pub const KEY: f32 = 13.0;
 /// Every size an icon may be drawn at. Pixel marks (`size::MARK`) are the other icon role.
 pub const SIZES: [f32; 3] = [SIZE, SMALL, KEY];
 /// The stroke, in grid units (24 to the icon): 1.75, which is 1.17 pt at 16 pt and 1.02 pt at
-/// 14 pt. Lucide's own 2 read a little heavy beside Geist at 13 pt.
+/// 14 pt. Lucide's own 2 read a little heavy beside Space Grotesk at 13 pt.
 pub const STROKE: &str = "1.75";
 /// The grid every icon is drawn on.
 pub const GRID: f32 = 24.0;

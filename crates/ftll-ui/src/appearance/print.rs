@@ -165,6 +165,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut state = sidebar::tests::big_shell(1000);
         state.appearance.look = APP_LOOK;
+        state.appearance.look.backdrop = Some(Backdrop::Default);
         state.motion.waker = Some(Arc::new(move || {
             let _ = tx.send(());
         }));

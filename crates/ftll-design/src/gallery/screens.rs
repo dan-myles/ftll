@@ -387,7 +387,7 @@ fn ask(
     decision_card(th, focused, who, place, ask, code, actions)
 }
 
-/// A project's name over its asks: a name, so in Geist and its own case, never a label.
+/// A project's name over its asks: a name, so in Space Grotesk and its own case, never a label.
 fn project_heading(th: &Theme, name: &str, note: &str) -> El {
     row()
         .w_full()
@@ -1110,7 +1110,7 @@ pub fn settings(th: &Theme, s: &G, win: (f32, f32)) -> El {
             .child(setting(th, "Theme", "Paper or dark ground. System follows macOS.", segmented(th, "theme", &["System", "Dark", "Light"], if th.dark { 1 } else { 2 }), false))
             .child(setting(th, "Motion", "Springs and the dither reveals. Reduced follows the system setting.", segmented(th, "motion", &["Full", "Reduced"], 0), false))
             .child(setting(th, "Window translucency", "The desktop shows through the sidebar. Off until it is measured on a 120 Hz display.", switch(th, "translucency", false), false))
-            .child(setting(th, "Mono labels in capitals", "Section names and waiting labels in Geist Mono capitals, as v3 set them. Off, they are quiet sentence case.", switch(th, "capitals", false), true)),
+            .child(setting(th, "Mono labels in capitals", "Section names and waiting labels in JetBrains Mono capitals, as v3 set them. Off, they are quiet sentence case.", switch(th, "capitals", false), true)),
     ));
     let reset = col()
         .w_full()

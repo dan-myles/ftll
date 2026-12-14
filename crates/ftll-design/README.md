@@ -29,7 +29,7 @@ let app = window::apply(App::new(spec), Default::default());
 
 ## Reading and activity
 
-Geist carries the conversation and controls. Use Geist Mono for code, paths and commands.
+Space Grotesk carries the conversation and controls. Use JetBrains Mono for code, paths and commands.
 Separate regions with a 1 pt rule. Keep the reading column on `base` and put decisions on
 `raised`. Only a transient surface such as a palette, dialog or menu can blur.
 
@@ -93,9 +93,8 @@ assert!(report.violations.is_empty());
 
 ## What a host owes
 
-- **Font notices.** Geist and Geist Mono are under the SIL Open Font License 1.1, Copyright 2024
-  The Geist Project Authors. Show `window::FONT_LICENSE` in the app's About or notices, and
-  include `assets/fonts/OFL.txt` in the bundle.
+- **Font notices.** Include both SIL Open Font License notices from `assets/fonts/`.
+  The app can show both through `window::FONT_LICENSE`.
 - **Room.** Lay screens out with `parts::room(width)`: the main column keeps `size::MAIN_MIN`,
   the right panel shrinks to `PANEL_MIN` and then opens only as `parts::side_overlay`, and
   `Stage::clear_traffic_lights` keeps the bar off the window controls when the sidebar is gone.

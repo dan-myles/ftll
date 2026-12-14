@@ -3,18 +3,21 @@
 
 use rune::{App, Chrome, WindowOptions};
 
-/// Geist and Geist Mono (variable, weight 100 to 900), for `AppSpec::fonts`. SIL Open Font
-/// License 1.1, Copyright the Geist Project Authors; the licence is `assets/fonts/OFL.txt`.
+/// Variable fonts for the app, both bundled under SIL OFL 1.1.
 pub const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Geist-Variable.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Variable.ttf"),
+    include_bytes!("../assets/fonts/SpaceGrotesk-Variable.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"),
 ];
 
 /// `AppSpec::families`: (sans, mono).
-pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
+pub const FAMILIES: (&str, &str) = ("Space Grotesk", "JetBrains Mono");
 
 /// The licence the fonts ship under, for an about screen or a bundle's notices.
-pub const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
+pub const FONT_LICENSE: &str = concat!(
+    include_str!("../assets/fonts/spacegrotesk-OFL.txt"),
+    "\n",
+    include_str!("../assets/fonts/jetbrainsmono-OFL.txt")
+);
 
 /// Where macOS draws the first traffic light, in window points: centred on the top bar's 48 pt
 /// row (macOS 26 draws 14 pt buttons), and the close button centred on the rail's column below

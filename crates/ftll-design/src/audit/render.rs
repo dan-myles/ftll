@@ -242,7 +242,18 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                 problem(e, format!("text size {} is off the type scale", style.size));
             }
             let labelled = e.trace_name == Some(LABEL_TRACE);
-            if style.tracking > 0.01 && !labelled {
+            let caption = e.trace_name == Some(text::CAPTION_TRACE);
+            if caption
+                && ((style.size - th.text(text::CAPTION).size).abs() > 0.05
+                    || (style.tracking - th.text(text::CAPTION).tracking).abs() > 0.01
+                    || !style
+                        .family
+                        .as_deref()
+                        .is_some_and(|family| family.contains("Mono")))
+            {
+                problem(e, "instrument caption must use the mono caption style".into());
+            }
+            if style.tracking > 0.01 && !labelled && !caption {
                 problem(
                     e,
                     "is tracked out without being a label: mono capitals only through `label()`".into(),
@@ -251,7 +262,7 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
             if labelled && !th.capitals && style.family.as_deref().is_some_and(|f| f.contains("Mono")) {
                 problem(
                     e,
-                    "is a section label in mono: v3.1 sets labels in sentence-case Geist".into(),
+                    "is a section label in mono: v3.1 sets labels in sentence-case Space Grotesk".into(),
                 );
             }
             let label_size = if th.capitals { LABEL.size } else { UI.size };
@@ -513,7 +524,16 @@ pub fn layout(elements: &[ElementInfo], viewport: (f32, f32)) -> Vec<Problem> {
                 viewport.0, viewport.1, e.rect
             ));
         }
-        if let Some(surface) = ancestors(e).find(|a| a.fill.a > 0.0 && a.radius > 0.0) {
+        // Anchored menus live under the control that opens them but draw on their
+        // own surface. Check their contents against that surface even at zero radius.
+        if let Some(surface) = ancestors(e).find(|a| {
+            a.fill.a > 0.0
+                && (a.radius > 0.0
+                    || matches!(
+                        Surface::of(a),
+                        Some(Surface::Card | Surface::Float | Surface::SolidFloat | Surface::Toast)
+                    ))
+        }) {
             let [mx, my] = scrolls(e, Some(surface));
             let s = surface.rect;
             let r = e.rect;

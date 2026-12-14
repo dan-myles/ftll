@@ -132,7 +132,7 @@ fn connected(s: &mut State) {
     };
 }
 
-/// Track once on entry, then leave the dish on its bearing, even on return.
+/// Track once on entry, then leave the plot still, even on return.
 #[test]
 fn welcome_tracks_once_unless_motion_is_reduced() {
     for reduced in [false, true] {
@@ -150,7 +150,7 @@ fn welcome_tracks_once_unless_motion_is_reduced() {
         rt.poll = Some(crate::app::poll);
         rt.on_key = Some(crate::app::on_key);
         rt.set_system_reduced_motion(reduced);
-        let angle = |rt: &Runtime<State>| rt.presented_pose("lookout-dish").unwrap().rotation();
+        let angle = |rt: &Runtime<State>| rt.presented_pose("phase-plot").unwrap().rotation();
         rt.frame(0.0);
         let start = angle(&rt);
         for _ in 0..30 {
@@ -161,7 +161,7 @@ fn welcome_tracks_once_unless_motion_is_reduced() {
         } else {
             assert!(
                 start < angle(&rt) && angle(&rt) < 0.0,
-                "dish moved from {start} to {}",
+                "plot moved from {start} to {}",
                 angle(&rt)
             );
         }
@@ -195,6 +195,17 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         };
     });
     assert!(rt.find("welcome").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.contains("welcome-spec") && e.text.as_deref() == Some("forge"))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Satellites")),
+        "no fleet count until the commander sends it"
+    );
     assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Get started"));
     enter(&mut rt);
     assert_eq!(rt.state.onboarding.step, Step::Commander);

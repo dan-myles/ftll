@@ -31,7 +31,7 @@ pub const DEADLINE: Duration = Duration::from_secs(10);
 /// Renders waiting at once beyond those running.
 const QUEUE: usize = 16;
 
-use crate::page::{GEIST, GEIST_MONO};
+use crate::page::{MONO, SANS};
 
 /// FTLL's two faces, registered once; each document gets a clone. Every generic family maps to
 /// them, so a page names no font that isn't here, and the system's fonts are never read.
@@ -44,7 +44,7 @@ static FONTS: LazyLock<FontContext> = LazyLock::new(|| {
             .map(|(id, _)| id)
             .collect()
     };
-    let (sans, mono) = (ids(GEIST), ids(GEIST_MONO));
+    let (sans, mono) = (ids(SANS), ids(MONO));
     for g in [
         GenericFamily::SansSerif,
         GenericFamily::Serif,

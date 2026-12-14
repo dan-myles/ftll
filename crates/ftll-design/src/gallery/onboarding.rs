@@ -92,7 +92,7 @@ fn foot(th: &Theme, primary: El, hint: &str) -> El {
                 .build(th),
         )
         .child(el().grow(1.0))
-        .child(line(th, hint, text::UI).color(th.ink3))
+        .child(para(th, hint, text::UI).color(th.ink3).shrink())
 }
 
 fn settings_hint(th: &Theme) -> El {

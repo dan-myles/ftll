@@ -34,9 +34,9 @@ transcript card ◀── blob (PNG) ◀── visual.render ◀── app ─�
   hours (and when it opens) removes those unused for a week. A render whose bytes are also an
   artifact's body or a skill file stays. Asked for again, a collected render renders again.
 - **Text in FTLL's faces.** Blitz hands inline SVG to usvg with the machine's own fonts, so
-  before it draws a PNG, each inline SVG with text goes through usvg with Geist and Geist Mono
+  before it draws a PNG, each inline SVG with text goes through usvg with Space Grotesk and JetBrains Mono
   only and comes back with its text as paths (`ftll_visual::svgtext`). The browser page keeps
-  live text, in Geist through `@font-face`.
+  live text, in Space Grotesk through `@font-face`.
 - **Off the async threads.** Blitz runs on two render threads behind a bounded queue. A caller
   waits at most 10 s; a render that takes longer fails with that reason and its thread finishes
   on its own.
@@ -93,7 +93,7 @@ scatters have a legend. Never both.
 ## The stylesheet
 
 FTLL injects its tokens, then its stylesheet, then the agent's own styles. Plain HTML already
-looks like FTLL: Geist and Geist Mono, the type scale, hairline tables, `raised` ground. The
+looks like FTLL: Space Grotesk and JetBrains Mono, the type scale, hairline tables, `raised` ground. The
 tokens are generated from `ftll-design` (`theme::visual::css_tokens`) into
 `crates/ftll-visual/assets/tokens-{dark,light}.css`; `ftll-design`'s tests fail when they
 drift (`FTLL_BLESS=1` rewrites them).
@@ -152,7 +152,7 @@ its own. An SVG with no `fill` takes the text colour, so unfilled text stays rea
   network provider, so nothing remote could load anyway.
 - **Bounds.** 60 KB of HTML, 20,000 elements, 240 to 1,600 pt wide, 4,000 pt tall (taller is
   cut, saying so), 16 megapixels, 10 s.
-- **Text in inline SVG** is drawn by usvg with the machine's own sans-serif, not Geist. Prefer
+- **Text in inline SVG** is drawn by usvg with the machine's own sans-serif, not Space Grotesk. Prefer
   the `chart` action for charts, and HTML (`.flow`, tables) for labelled diagrams.
 - **Amber is reserved** for FTLL's "waiting on you". The palette never uses it; agents shouldn't.
 

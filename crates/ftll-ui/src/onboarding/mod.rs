@@ -60,7 +60,7 @@ impl Ask {
 
 /// The first paint establishes the angle. One poll hands the turn to Rune.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Dish {
+enum Plot {
     #[default]
     Initial,
     Mounted,
@@ -72,8 +72,8 @@ pub struct Onboarding {
     /// Shown instead of the app.
     pub open: bool,
     pub step: Step,
-    /// Only the first welcome in this setup session moves the dish.
-    dish: Dish,
+    /// Only the first welcome in this setup session moves the plot.
+    plot: Plot,
     /// The Commander step's choice: connect to a commander already running elsewhere.
     pub join: bool,
     /// The commander the app was on when the connect dialog opened: a connection to any other
@@ -823,8 +823,8 @@ impl State {
         if self.onboarding.open && self.onboarding.waiting_for_machine() {
             self.watch_machines();
         }
-        if self.onboarding.dish == Dish::Mounted {
-            self.onboarding.dish = Dish::Tracking;
+        if self.onboarding.plot == Plot::Mounted {
+            self.onboarding.plot = Plot::Tracking;
             if self.onboarding.open && self.onboarding.step == Step::Welcome {
                 tx.animated();
                 return true;

@@ -1,5 +1,5 @@
 //! FTLL's logo: the candidates the v3.1 logo tournament judged (docs/DESIGN.md §13), each drawn
-//! natively (vector paths, pixel rects or Geist set by hand), and the winner, [`WINNER`], which
+//! natively (vector paths, pixel rects or Space Grotesk set by hand), and the winner, [`WINNER`], which
 //! the brand slot, the app icon and the onboarding hero draw.
 //!
 //! Every candidate has the same three renderings: [`lockup`] (the sidebar's brand slot, a line of
@@ -12,9 +12,9 @@ use super::{Theme, mark, space};
 /// A logo direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Candidate {
-    /// "FTLL" in Geist 650, tracked in: the name, set with care, nothing else.
+    /// "FTLL" in Space Grotesk 650, tracked in: the name, set with care, nothing else.
     Wordmark,
-    /// "ftll" in Geist 600, tracked tight: quieter, closer to a command.
+    /// "ftll" in Space Grotesk 600, tracked tight: quieter, closer to a command.
     Lower,
     /// An italic F of three slanted bars beside the wordmark: the letter leaning forward.
     ItalicF,
@@ -73,10 +73,10 @@ fn path(d: &'static str, c: Color, side: f32) -> El {
     canvas(Shape::new().view_box(24.0, 24.0).fill_svg(d, c)).size(side, side)
 }
 
-/// The wordmark at cap height `h`, in `c`: Geist set by hand, so it tracks with its size.
+/// The wordmark at cap height `h`, in `c`: Space Grotesk set by hand, so it tracks with its size.
 fn word(text: &str, h: f32, weight: f32, track: f32, c: Color) -> El {
-    // Geist's cap height is 0.71 of its size.
-    let size = h / 0.71;
+    // Space Grotesk's cap height is 0.70 of its size.
+    let size = h / 0.70;
     rune::text(text)
         .font(TextStyle::new(size, weight).lh(size).tracking(size * track))
         .color(c)

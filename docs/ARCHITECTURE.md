@@ -867,7 +867,7 @@ panel's own `parts::panel_tab`. `alacritty_terminal` is the emulator
 on a thread of its own per terminal in 16 KB slices under its lock, so a frame never waits on
 more than one slice and never parses. Each frame copies only the rows the emulator marks damaged
 into a snapshot, and the view draws exactly the viewport: a row is one text element with a span
-per style run (Geist Mono's glyphs are all one cell, 0.6 em), memoised on the row's hash, with
+per style run (JetBrains Mono's glyphs are all one cell, 0.6 em), memoised on the row's hash, with
 fills for backgrounds and runs placed by column for rows with wide characters. Nothing per frame
 grows with the scrollback, nothing blinks, and an idle terminal asks for no frame. Colours are the
 program's, resolved against `ftll-design`'s terminal palette (16 ANSI colours per appearance,
