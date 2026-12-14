@@ -305,7 +305,7 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePat
         return col()
             .key(key)
             .w_full()
-            .child(tools::line_row(s, th, item, verb, path, None));
+            .child(tools::line_row(s, th, item, [verb, verb], path, None));
     }
     let mut cards = col().key(key).w_full().gap(space::X2);
     for (index, diff) in diffs.iter().enumerate() {

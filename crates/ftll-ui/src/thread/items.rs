@@ -146,7 +146,7 @@ pub(super) fn view(
                 s,
                 th,
                 item,
-                label,
+                [label, label],
                 &format!("{action} {}", resources.join(", ")),
                 None,
             ))

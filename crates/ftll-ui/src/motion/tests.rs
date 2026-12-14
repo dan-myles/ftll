@@ -345,6 +345,49 @@ fn the_action_changes_without_double_lettering_or_shifting_the_sweep() {
 }
 
 #[test]
+fn a_tool_verb_keeps_its_target_in_place_when_it_finishes() {
+    use crate::i18n::Translate;
+    use crate::theme::Language;
+
+    for (language, scale) in [(Language::English, 1.0), (Language::Spanish, 1.12)] {
+        for reduced in [false, true] {
+            let mut rt = open(crate::scenes::motion::thread, reduced);
+            rt.state.keys.remembered.language = language;
+            rt.set_system_text_scale(scale);
+            rt.frame(0.);
+            // Sample the settled command before and after completion at 1.4 s.
+            for _ in 0..72 {
+                rt.frame(1. / 60.);
+            }
+            let target = |rt: &Runtime<State>| {
+                let (rect, opacity) = rt.presented("line-i5-detail").expect("command");
+                assert_eq!(opacity, 1., "command faded with its verb");
+                rect[0]
+            };
+            let start = target(&rt);
+            let mut verbs = Vec::new();
+            for frame in 72..102 {
+                let x = target(&rt);
+                assert!(
+                    (x - start).abs() < 0.5,
+                    "command moved at frame {frame}: {start} → {x}"
+                );
+                let verb = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("line-i5-verb") && e.opacity > 0.)
+                    .and_then(|e| e.text)
+                    .expect("visible verb");
+                verbs.push(verb);
+                rt.frame(1. / 60.);
+            }
+            verbs.dedup();
+            assert_eq!(verbs, [language.tr("Running"), language.tr("Ran")]);
+        }
+    }
+}
+
+#[test]
 fn an_agent_waiting_for_an_answer_can_stop_but_has_no_sweep() {
     use crate::approvals::scenes;
     for scene in [scenes::approval_command, scenes::question] {
@@ -399,23 +442,6 @@ const SNAPS: &[&str] = &[
     "text-swap",
     "wakes-after-end",
 ];
-
-/// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
-const ALLOWED: &[(&str, &str, &str, &str)] = &[(
-    "motion-thread",
-    "",
-    "line-i5",
-    "a tool line's verb steps from Running to Ran, as every status word does (DESIGN §7)",
-)];
-
-fn allowed(scene: &str, f: &motion_gate::Finding) -> Option<&'static str> {
-    ALLOWED
-        .iter()
-        .find(|(s, kind, element, _)| {
-            scene.starts_with(s) && (kind.is_empty() || f.kind == *kind) && f.element.contains(element)
-        })
-        .map(|(.., why)| *why)
-}
 
 /// Rune reports intersecting ink even when another layer hides it. Require
 /// the moving row's solid panel to paint between the two titles on every frame.
@@ -578,11 +604,10 @@ fn the_beats_spring_without_snapping() {
                 && labels
                     .iter()
                     .any(|key| f.element.contains(key) || f.detail.contains(key));
-            let snap = SNAPS.contains(&f.kind) || overlap;
-            match (snap, allowed(name, f)) {
-                (true, None) => wrong.push(format!("{name}: {f}")),
-                (true, Some(why)) => println!("allowed {name}: {} {} ({why})", f.kind, f.element),
-                (false, _) => println!("noted {name}: {f}"),
+            if SNAPS.contains(&f.kind) || overlap {
+                wrong.push(format!("{name}: {f}"));
+            } else {
+                println!("noted {name}: {f}");
             }
         }
     }

@@ -24,6 +24,7 @@ pub const DETAIL_INDENT: f32 = space::X5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub verb: &'static str,
+    pub alternate: &'static str,
     pub detail: String,
 }
 
@@ -31,94 +32,72 @@ fn str_in<'a>(input: &'a Value, fields: &[&str]) -> Option<&'a str> {
     fields.iter().find_map(|f| input.get(f).and_then(Value::as_str))
 }
 
-/// The present or past verb for a call, by status.
-fn tense(status: ItemStatus, running: &'static str, done: &'static str) -> &'static str {
-    if status == ItemStatus::Running {
-        running
-    } else {
-        done
-    }
-}
-
-/// What a call did, from its name and input. OpenCode's own tools read as sentences; MCP tools
-/// (`server_tool`) name their server.
-#[cfg(test)]
-fn describe(item: &TurnItem) -> Line {
-    describe_in(crate::theme::Language::English, item)
-}
+/// What a call did, from its name and input. Keep both tenses so the command
+/// can hold its position when the call finishes, in either language.
 fn describe_in(language: crate::theme::Language, item: &TurnItem) -> Line {
-    let status = item.status;
+    let line = |running, done, detail| {
+        let (verb, alternate) = if item.status == ItemStatus::Running {
+            (running, done)
+        } else {
+            (done, running)
+        };
+        Line {
+            verb,
+            alternate,
+            detail,
+        }
+    };
     match &item.body {
-        TurnItemBody::CommandExecution { command, .. } => Line {
-            verb: tense(status, "Running", "Ran"),
-            detail: command.lines().next().unwrap_or_default().to_owned(),
-        },
+        TurnItemBody::CommandExecution { command, .. } => line(
+            "Running",
+            "Ran",
+            command.lines().next().unwrap_or_default().to_owned(),
+        ),
         TurnItemBody::Tool { name, input, .. } => {
             let detail = |fields: &[&str]| str_in(input, fields).unwrap_or_default().to_owned();
             match name.as_str() {
-                "read" | "view" => Line {
-                    verb: tense(status, "Reading", "Read"),
-                    detail: detail(&["path", "filePath", "file_path"]),
-                },
+                "read" | "view" => line("Reading", "Read", detail(&["path", "filePath", "file_path"])),
                 "grep" | "search" => {
                     let pattern = detail(&["pattern", "query"]);
                     let path = detail(&["path", "include"]);
-                    Line {
-                        verb: tense(status, "Searching", "Searched"),
-                        detail: if path.is_empty() {
+                    line(
+                        "Searching",
+                        "Searched",
+                        if path.is_empty() {
                             pattern
                         } else {
                             localized!(language, "{pattern}  in {path}", "{pattern}  en {path}")
                         },
-                    }
+                    )
                 }
-                "glob" | "list" | "ls" => Line {
-                    verb: tense(status, "Listing", "Listed"),
-                    detail: detail(&["pattern", "path"]),
-                },
-                "webfetch" | "fetch" => Line {
-                    verb: tense(status, "Fetching", "Fetched"),
-                    detail: detail(&["url"]),
-                },
-                "websearch" | "codesearch" => Line {
-                    verb: tense(status, "Searching the web", "Searched the web"),
-                    detail: detail(&["query"]),
-                },
+                "glob" | "list" | "ls" => line("Listing", "Listed", detail(&["pattern", "path"])),
+                "webfetch" | "fetch" => line("Fetching", "Fetched", detail(&["url"])),
+                "websearch" | "codesearch" => {
+                    line("Searching the web", "Searched the web", detail(&["query"]))
+                }
                 "execute" => {
                     let calls = item_calls(&item.body);
-                    Line {
-                        verb: tense(status, "Running code", "Ran code"),
-                        detail: match calls {
+                    line(
+                        "Running code",
+                        "Ran code",
+                        match calls {
                             0 => String::new(),
                             1 => language.tr("1 call").into(),
                             n => localized!(language, "{n} calls", "{n} llamadas"),
                         },
-                    }
+                    )
                 }
-                "skill" => Line {
-                    verb: tense(status, "Loading skill", "Loaded skill"),
-                    detail: detail(&["id", "name"]),
-                },
-                "question" => Line {
-                    verb: tense(status, "Asking", "Asked"),
-                    detail: detail(&["question"]),
-                },
+                "skill" => line("Loading skill", "Loaded skill", detail(&["id", "name"])),
+                "question" => line("Asking", "Asked", detail(&["question"])),
                 other => match other.split_once('_') {
-                    Some((server, tool)) if !server.is_empty() && !tool.is_empty() => Line {
-                        verb: tense(status, "Calling", "Called"),
-                        detail: format!("{server} › {tool}"),
-                    },
-                    _ => Line {
-                        verb: tense(status, "Using", "Used"),
-                        detail: other.to_owned(),
-                    },
+                    Some((server, tool)) if !server.is_empty() && !tool.is_empty() => {
+                        line("Calling", "Called", format!("{server} › {tool}"))
+                    }
+                    _ => line("Using", "Used", other.to_owned()),
                 },
             }
         }
-        _ => Line {
-            verb: "",
-            detail: String::new(),
-        },
+        _ => line("", "", String::new()),
     }
 }
 
@@ -210,7 +189,7 @@ pub fn line_row(
     s: &State,
     th: &Theme,
     item: &TurnItem,
-    verb: &str,
+    [verb, alternate]: [&str; 2],
     detail: &str,
     toggle: Option<String>,
 ) -> El {
@@ -218,6 +197,7 @@ pub fn line_row(
     let detail = &in_workspace(s, item, detail);
     let status = status(item);
     let active = matches!(status, Status::Running | Status::Waiting);
+    let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
     let mut line = row()
         .key(format!("line-{}", item.id))
         .w_full()
@@ -228,14 +208,17 @@ pub fn line_row(
         .center_y()
         .radius(radius::CHIP)
         .child(lead(th, item, status))
-        .child(text::line(th, verb.to_owned(), text::UI_STRONG).color(if active {
-            th.status(status)
-        } else {
-            th.ink2
-        }))
+        .child(motion::words(
+            th,
+            text::line(th, verb.to_owned(), text::UI_STRONG)
+                .key(format!("line-{}-verb", item.id))
+                .w(width(verb).max(width(alternate)).ceil())
+                .color(if active { th.status(status) } else { th.ink2 }),
+        ))
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
             text::clipped(th, detail.to_owned(), text::CODE)
+                .key(format!("line-{}-detail", item.id))
                 // The mark says it failed; the path stays readable.
                 .color(th.ink3)
                 .shrink(),
@@ -293,7 +276,7 @@ pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
         s,
         th,
         item,
-        th.tr(line.verb),
+        [th.tr(line.verb), th.tr(line.alternate)],
         &line.detail,
         Some(toggle),
     ));
@@ -457,11 +440,9 @@ mod tests {
         }
     }
 
-    fn line(verb: &'static str, detail: &str) -> Line {
-        Line {
-            verb,
-            detail: detail.into(),
-        }
+    fn describe(item: &TurnItem) -> (&'static str, String) {
+        let line = describe_in(crate::theme::Language::English, item);
+        (line.verb, line.detail)
     }
 
     #[test]
@@ -469,27 +450,27 @@ mod tests {
         let done = ItemStatus::Completed;
         assert_eq!(
             describe(&tool("read", json!({"path": "src/a.rs"}), done)),
-            line("Read", "src/a.rs")
+            ("Read", "src/a.rs".into())
         );
         assert_eq!(
             describe(&tool("read", json!({"path": "src/a.rs"}), ItemStatus::Running)),
-            line("Reading", "src/a.rs")
+            ("Reading", "src/a.rs".into())
         );
         assert_eq!(
             describe(&tool("grep", json!({"pattern": "fn main", "path": "src"}), done)),
-            line("Searched", "fn main  in src")
+            ("Searched", "fn main  in src".into())
         );
         assert_eq!(
             describe(&tool("webfetch", json!({"url": "https://example.com"}), done)),
-            line("Fetched", "https://example.com")
+            ("Fetched", "https://example.com".into())
         );
         assert_eq!(
             describe(&tool("github_create_issue", json!({}), done)),
-            line("Called", "github › create_issue")
+            ("Called", "github › create_issue".into())
         );
         assert_eq!(
             describe(&tool("mystery", json!({}), done)),
-            line("Used", "mystery")
+            ("Used", "mystery".into())
         );
     }
 

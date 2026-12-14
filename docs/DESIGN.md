@@ -537,7 +537,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | --- | --- | --- |
 | Sidebar rows | At the top of Threads and Inbox, new rows open as old rows close on the same spring. Farther down, the visible row stays anchored. A new title clears the old one and rises 4 pt. On a detailed row, only the changed status fades in. The clock and project stay put. A thread moving within its section carries the same backing as a move to Working. The clock clears before the running mark appears. Counts roll. | `sidebar::list::row` (enter), `threads::row_for` (words), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
-| Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
+| Transcript | Tool calls and replies open a row beneath the last message. That message keeps its place in the tree as the live strip moves on. Writing and Working share the width of the longer word. The pixel bars stay still and the sweep continues. Each tool reserves the wider of its two translated verbs so the command stays put when the call finishes. | `motion-thread`, `thread::live`, `thread::tools::line_row` |
 | Completed turn | When a run finishes, the work clears as its rows close. The final answer slides into place under “Worked for…” on one spring. | `motion-thread`, `fold_glide` on `SNAP` |
 | Jump to latest | The button rises above the composer and wipes shut towards it. Its backing follows the glass rules in §19. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
@@ -607,9 +607,8 @@ Left as they are, each with its reason (follow-ups):
   end, draws nothing and asks for no wake. Only a visible activity mark in full motion keeps
   its 12 fps tick. The clock resumes when the user returns to the thread or enables motion.
 - `the_beats_spring_without_snapping`: Rune's motion gate over every script. No snap, flash,
-  pop, jump, reversal, remount or late wake, except the ones listed above and the design's own
-  steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are
-  allowed with their reason.
+  pop, jump, reversal, remount or late wake. The gate has no scene exceptions. Deliberate
+  steps such as pixel marks and live dither carry `MotionIntent::STEP` or `CUT`.
 - `the_common_moments_spring_without_snapping`: starting setup and returning to Welcome, the palette, the right panel, the sidebar folding,
   Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu,
   the group dialog, tool output, reasoning, subagent cards, Markdown details, Find,
