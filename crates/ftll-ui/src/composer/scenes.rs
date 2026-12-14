@@ -306,26 +306,60 @@ pub fn mention(s: &mut State) {
     };
 }
 
-/// A file search returns while the draft is still being edited.
+/// The user selects a file before the matching model arrives above it.
 pub fn mentions_arrive(s: &mut State) {
     use crate::motion::{Feed, Step};
-    mention(s);
-    let Popover::Files { results, asked, .. } = &mut s.composer.popover else {
-        return;
-    };
-    let files = std::mem::take(results);
-    let request = ftll_protocol::RequestId::from("find-files");
-    *asked = Some(request.clone());
+    use ftll_protocol::{Reply, RequestId};
+    use rune::{Key, KeyEvent, Mods};
+
+    idle(s);
+    let project = s.current_project().unwrap();
+    let catalog = s.composer.models.remove(&project).unwrap();
+    let models = RequestId::from("list-models");
+    s.composer
+        .asked
+        .insert(models.clone(), super::Asked::Models(project));
+    s.composer.set_draft("Check the transition in @flash");
+    s.draft_changed();
+    let request = RequestId::from("find-files");
+    s.composer.popover.asked(request.clone());
     s.composer.asked.insert(request.clone(), super::Asked::Files);
+    let files = ["src/flash.rs", "tests/flash_test.rs"]
+        .map(|path| FileMatch {
+            path: path.into(),
+            directory: false,
+            positions: vec![],
+        })
+        .into();
+    fn key(s: &mut State, key: Key) {
+        super::popovers::key(
+            s,
+            &KeyEvent {
+                key,
+                mods: Mods::default(),
+            },
+        );
+    }
     s.motion.play(Feed::new(vec![
         (
             0.3,
             Step::update(Update::Replied {
                 request,
-                reply: ftll_protocol::Reply::Files { files },
+                reply: Reply::Files { files },
             }),
         ),
-        (1.1, Step::Act(|s| s.accept_popover(1))),
+        (0.6, Step::Act(|s| key(s, Key::Down))),
+        (
+            1.2,
+            Step::update(Update::Replied {
+                request: models,
+                reply: Reply::Models {
+                    models: catalog.models,
+                    default: catalog.default,
+                },
+            }),
+        ),
+        (1.9, Step::Act(|s| key(s, Key::Enter))),
     ]));
 }
 

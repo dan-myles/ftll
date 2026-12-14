@@ -556,6 +556,13 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .padding(space::X2),
                 ));
             }
+            // Grow the local block up from the files. Both blocks inherit the
+            // panel spring, so a row's hover spring can't move it through a neighbour.
+            let mut picks = col()
+                .key("mention-picks")
+                .w_full()
+                .gap(space::X1)
+                .clip_soft(space::X1);
             for (at, pick) in local.iter().enumerate() {
                 let (name, detail) = pick.label(th);
                 let title = row()
@@ -563,7 +570,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .shrink()
                     .min_w(0.)
                     .child(text::clipped(th, name.to_owned(), text::UI).color(th.ink));
-                list = list.child(motion::screen(entry_row(
+                picks = picks.child(motion::screen(entry_row(
                     th,
                     pick.key(),
                     at == *selected,
@@ -572,6 +579,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     at,
                 )));
             }
+            let mut files = col().key("mention-files").w_full().gap(space::X1);
             for (index, found) in results.iter().enumerate() {
                 let at = index + local.len();
                 let mut title = row().grow(1.0).shrink();
@@ -590,9 +598,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     th.tr("File")
                 };
                 title = title.child(text::clipped(th, name, text::UI).color(th.ink));
-                list = list.child(motion::screen(entry_row(
+                files = files.child(motion::screen(entry_row(
                     th,
-                    format!("mention-{at}"),
+                    format!("mention-file-{}", found.path),
                     at == *selected,
                     title,
                     Some(match folder {
@@ -601,6 +609,14 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     }),
                     at,
                 )));
+            }
+            if !local.is_empty() || !results.is_empty() {
+                let gap = if local.is_empty() || results.is_empty() {
+                    0.
+                } else {
+                    space::X1
+                };
+                list = list.gap(gap).child(picks).child(files);
             }
         }
     }

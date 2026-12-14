@@ -345,6 +345,46 @@ fn the_action_changes_without_double_lettering_or_shifting_the_sweep() {
 }
 
 #[test]
+fn a_late_model_keeps_the_selected_file_in_place() {
+    for reduced in [false, true] {
+        let mut rt = open(crate::composer::scenes::mentions_arrive, reduced);
+        rt.frame(0.);
+        let mut origin = None;
+        let mut faded_in = false;
+        // Down picks the second file at 0.6 s, the catalog lands at 1.2 s
+        // and Return accepts the highlighted row at 1.9 s.
+        for frame in 1..114 {
+            rt.frame(1. / 60.);
+            if frame < 66 {
+                continue;
+            }
+            let (rect, opacity) = rt
+                .presented("mention-file-tests/flash_test.rs")
+                .expect("selected file");
+            assert_eq!(opacity, 1., "file re-entered at frame {frame}");
+            let start = origin.get_or_insert(rect);
+            assert!(
+                rect.iter().zip(start.iter()).all(|(a, b)| (a - b).abs() < 0.5),
+                "file moved at frame {frame}: {start:?} → {rect:?}"
+            );
+            if let Some((_, opacity)) = rt.presented("mention-model-opencode/deepseek-v4.1-flash-free") {
+                faded_in |= opacity > 0. && opacity < 1.;
+            }
+        }
+        assert!(reduced || faded_in, "model appeared without a transition");
+        assert!(
+            rt.find("mention-model-opencode/deepseek-v4.1-flash-free")
+                .is_some()
+        );
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.state.composer.draft.text,
+            "Check the transition in @tests/flash_test.rs "
+        );
+    }
+}
+
+#[test]
 fn a_tool_verb_keeps_its_target_in_place_when_it_finishes() {
     use crate::i18n::Translate;
     use crate::theme::Language;
@@ -584,6 +624,7 @@ fn the_beats_spring_without_snapping() {
             let labels: &[&str] = match name {
                 "motion-thread" => &["item-", "line-", "/b0", "thread-title-words."],
                 "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
+                "motion-mentions" => &["reference-list/"],
                 "motion-prompt-link" => &["home-recent-"],
                 "motion-import" => &["session-preview-"],
                 "motion-board" => &["board-task-"],

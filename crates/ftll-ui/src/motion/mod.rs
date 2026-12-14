@@ -142,6 +142,19 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     // in place if the user kept typing. Let the reply handler decide first.
     let draft = matches!(update, Update::Replied { .. })
         .then_some((s.composer.generation, s.machines.picker.is_some()));
+    // A late catalog only changes the open picker if it adds matching models.
+    let mentions = |s: &State| match &s.composer.popover {
+        crate::composer::Popover::Files { local, .. } => local.len(),
+        _ => 0,
+    };
+    let catalog = matches!(
+        update,
+        Update::Replied {
+            reply: ftll_protocol::Reply::Models { .. },
+            ..
+        }
+    )
+    .then(|| mentions(s));
     let before = crossing_candidate(s, &update);
     s.apply(update);
     if let Some((id, old)) = before
@@ -155,7 +168,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let advanced = draft.is_some_and(|(generation, picking)| {
         generation != s.composer.generation || (!picking && s.machines.picker.is_some())
     });
-    if beat || arrival || advanced {
+    if beat || arrival || advanced || catalog.is_some_and(|before| mentions(s) > before) {
         tx.animated();
     }
 }

@@ -232,7 +232,10 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
             .iter()
             .any(|e| e.text.as_deref() == Some("File · apps/daemon/src"))
     );
-    let opacity = rt.presented("mention-1").unwrap().1;
+    let opacity = rt
+        .presented("mention-file-apps/daemon/src/projects.rs")
+        .unwrap()
+        .1;
     assert!(opacity > 0. && opacity < 1., "the results fade in");
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
