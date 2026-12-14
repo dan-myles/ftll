@@ -4,10 +4,12 @@
 //! - A band of Bayer landscape drifts one whole pixel at a time on the live tick ([`Mode::Drift`]):
 //!   weather passing over the memory, 12 steps a second, no frames between them. When the dream
 //!   ends the field stops where it is; under Reduce Motion it never moves.
-//! - Each file the dream rewrites arrives as a line when the dream reaches it ([`motion::enter`]),
-//!   its mark running, and settles when its revision lands: the mark swaps to done and the words
-//!   lift into place once the old words clear. Files not reached yet aren't listed;
-//!   the plan bar and the rolling count say how far it is.
+//! - The card is a fixed instrument: it never changes height, so the page under it never moves
+//!   while the dream runs. It reserves [`WINDOW`] lines from its first frame and shows the last
+//!   files the dream reached in them. Each file arrives at the foot ([`motion::enter`]), its mark
+//!   running; the others step up on `SNAP` and the oldest fades from the top. A file settles when
+//!   its revision lands: the mark swaps to done and the words settle once the old words clear.
+//!   The plan bar and the rolling count say how far it is, and how many files in all.
 //!
 //! [`Mode::Drift`]: crate::theme::dither::Mode::Drift
 
@@ -22,6 +24,9 @@ use crate::theme::{Status, Theme, glass, motion, radius, size, space};
 
 /// The band's height: a strip of weather, not a landscape to look at.
 pub const BAND: f32 = 56.0;
+
+/// How many of the files it reached the card shows: the latest, in a window of fixed height.
+pub const WINDOW: usize = 3;
 
 /// One file the dream reached.
 #[derive(Clone, Copy, Debug)]
@@ -89,25 +94,37 @@ pub fn dream(th: &Theme, d: Dream) -> El {
             text::FIGURE,
             th.ink3,
         ));
-    let steps = d.steps.iter().map(|s| {
+    let shown = &d.steps[d.steps.len().saturating_sub(WINDOW)..];
+    // Lines not reached yet hold their room, so the card keeps its height through the dream.
+    let room =
+        (0..WINDOW - shown.len()).map(|i| el().key(format!("dream-room-{i}")).w_full().h(size::TOOL_LINE));
+    let steps = shown.iter().map(|s| {
         let face = if s.is_path { text::CODE } else { text::UI };
-        motion::enter(
-            row()
-                .key(format!("dream-{}", s.name))
-                .w_full()
-                .h(size::TOOL_LINE)
-                .gap(space::X3)
-                .center_y()
-                .child(mark(th, s.status).instant_changes().motion(rune::Spring::NONE))
-                .child(line(th, s.name, face).color(th.ink2))
-                .child(el().grow(1.0))
-                .child(motion::words(
-                    th,
-                    line(th, s.meta, text::FIGURE)
-                        .key(format!("dream-meta-{}.{}", s.name, s.meta))
-                        .color(th.ink3),
-                )),
-        )
+        // The window is a ticker: a file arrives at the foot and rises in, and the lines above
+        // step up one place at once as the oldest steps out, like a counter ticking over. Nothing
+        // slides, so no line fades under another and no new words land on a moving line.
+        row()
+            .key(format!("dream-{}", s.name))
+            .w_full()
+            .h(size::TOOL_LINE)
+            .gap(space::X3)
+            .center_y()
+            .instant_changes()
+            .motion_intent(rune::MotionIntent::STEP)
+            .transition(rune::Transition::asymmetric(
+                rune::Transition::offset(0.0, motion::ROW_RISE).combined(rune::Transition::opacity()),
+                rune::Transition::opacity(),
+            ))
+            .transition_motion(motion::ENTER, rune::Anim::INSTANT)
+            .child(mark(th, s.status).instant_changes().motion(rune::Spring::NONE))
+            .child(line(th, s.name, face).color(th.ink2))
+            .child(el().grow(1.0))
+            .child(motion::words(
+                th,
+                line(th, s.meta, text::FIGURE)
+                    .key(format!("dream-meta-{}.{}", s.name, s.meta))
+                    .color(th.ink3),
+            ))
     });
     glass::card(
         th,
@@ -132,7 +149,8 @@ pub fn dream(th: &Theme, d: Dream) -> El {
                             .color(th.ink2)
                             .mb(space::X2),
                     ))
-                    .children(steps),
+                    .children(steps)
+                    .children(room),
             ),
     )
     .role("group")

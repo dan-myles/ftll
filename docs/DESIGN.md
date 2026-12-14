@@ -503,9 +503,15 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
   Motion it stays still. The GPU draws the field at the same 12 fps as the thinking strip.
 - Head: the running mark, "Dreaming", the plan bar (one pixel square per file) and a rolling
   "2 of 5". One sentence of what it does.
-- The journal label uses the UI face. Each file enters as the dream reaches it, with its
-  path in mono. When a revision lands the mark becomes a check. Its result replaces
-  "rewriting" at full contrast and rises 4 pt into place on `ENTER` (`motion::words`).
+- The card is a fixed instrument (Industrial): it reserves three lines (`WINDOW`) from its first
+  frame and never changes height, so the page under it never moves while the dream runs. The
+  window is a ticker: the file the dream reaches rises in 4 pt at the foot on `ENTER`, and the
+  lines above step up one place at once (`MotionIntent::STEP`) as the oldest steps out. Nothing
+  slides, so no line fades under another and no new words land on a moving line. The plan bar
+  and the count say how many files in all.
+- The journal label uses the UI face; file paths are mono. When a revision lands the mark becomes
+  a check. Its result replaces "rewriting" at full contrast and settles 2 pt into place on
+  `ENTER` (`motion::words`).
 - The heading and summary use the same rise when the run ends. The old text clears on the
   first frame, so only one line of words is visible in each slot. Reduce Motion changes
   the text in place.
