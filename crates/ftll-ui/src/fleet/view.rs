@@ -51,7 +51,6 @@ pub fn shown_tab(s: &State) -> Tab {
 
 /// The header's line on the Builds and Devices tabs: how busy they are.
 pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
-    let activity = &s.fleet.activity;
     match shown_tab(s) {
         Tab::Machines => None,
         Tab::Builds => {
@@ -77,7 +76,7 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
             })
         }
         Tab::Devices => {
-            let leased = activity.leases.len();
+            let leased = super::leases(s).len();
             let capacity: u32 = super::hosts(s)
                 .iter()
                 .filter(|(_, h)| h.roles.devices)
@@ -104,7 +103,7 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
 
 /// The roles block on a machine's tile: builds and devices with how full each is, problems,
 /// labels, and for an admin a switch for each role.
-pub fn roles(th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
+pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
     if !admin && !host.roles.build && !host.roles.devices && host.labels.is_empty() {
@@ -184,6 +183,9 @@ pub fn roles(th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
                 .child(text::caption(th, problem.clone()).color(th.ink).shrink()),
         );
     }
+    if admin && host.roles.devices {
+        block = block.children(setup(s, th, machine, host));
+    }
     if !host.labels.is_empty() {
         let labels = host
             .labels
@@ -199,6 +201,84 @@ pub fn roles(th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
         );
     }
     Some(block)
+}
+
+/// Setting Simlock up from a device host's tile: an offer while it is missing, a confirmation
+/// that says what happens, then what it did.
+fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host) -> Option<El> {
+    let setup = &s.fleet.setup;
+    let missing = host.problems.iter().any(|p| p.contains("Simlock"));
+    if setup.running(machine) {
+        return Some(
+            row()
+                .key(format!("simlock-running-{machine}"))
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, Status::Running))
+                .child(text::caption(th, th.tr("Setting Simlock up…")).color(th.live)),
+        );
+    }
+    if let Some(said) = setup.said.get(machine) {
+        let (status, words) = match said {
+            Ok(steps) => (Status::Done, steps.last().cloned().unwrap_or_default()),
+            Err(why) => (Status::Failed, why.clone()),
+        };
+        return Some(
+            row()
+                .key(format!("simlock-said-{machine}"))
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, status))
+                .child(text::caption(th, words).wrap().color(th.ink2).shrink()),
+        );
+    }
+    if setup.confirm.as_ref() == Some(machine) {
+        let id = machine.clone();
+        return Some(
+            col()
+                .key(format!("simlock-confirm-{machine}"))
+                .w_full()
+                .gap(space::X2)
+                .padding(space::X3)
+                .fill(th.well)
+                .child(
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Install Simlock {} on {machine} with npm and start it at login. It needs Node 22 or later.",
+                            "Instalar Simlock {} en {machine} con npm e iniciarlo al arrancar. Necesita Node 22 o posterior.",
+                            ftll_protocol::fleet::SIMLOCK_VERSION
+                        ),
+                        text::UI,
+                    )
+                    .color(th.ink),
+                )
+                .child(
+                    row()
+                        .gap(space::X2)
+                        .child(
+                            theme::button(th, &format!("simlock-cancel-{machine}"), th.tr("Cancel"), Tone::Quiet)
+                                .on_press(|s: &mut State| s.confirm_setup(None)),
+                        )
+                        .child(
+                            theme::button(th, &format!("simlock-go-{machine}"), th.tr("Set up Simlock"), Tone::Primary)
+                                .on_press(move |s: &mut State| s.setup_simlock(id.clone())),
+                        ),
+                ),
+        );
+    }
+    missing.then(|| {
+        let id = machine.clone();
+        theme::button(
+            th,
+            &format!("simlock-setup-{machine}"),
+            th.tr("Set up Simlock…"),
+            Tone::Secondary,
+        )
+        .on_press(move |s: &mut State| s.confirm_setup(Some(id.clone())))
+    })
 }
 
 /// A section: its number and name over its body.
@@ -555,12 +635,16 @@ fn device_card(s: &State, th: &Theme, lease: &Lease) -> El {
                         .color(th.ink3)
                         .grow(1.0),
                 )
-                .child(theme::button(
-                    th,
-                    &format!("device-release-{}", lease.id),
-                    th.tr("Release"),
-                    Tone::Secondary,
-                )),
+                .child({
+                    let id = lease.id.clone();
+                    theme::button(
+                        th,
+                        &format!("device-release-{}", lease.id),
+                        th.tr("Release"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.release_device(id.clone()))
+                }),
         )
 }
 
@@ -617,7 +701,7 @@ fn focused(s: &State, th: &Theme, lease: &Lease) -> El {
 
 /// The Devices tab: every leased device as a live card, then each device host and its room.
 pub fn devices(s: &State, th: &Theme, width: f32) -> El {
-    let leases = &s.fleet.activity.leases;
+    let leases = super::leases(s);
     if let Some(lease) = s
         .fleet
         .focus

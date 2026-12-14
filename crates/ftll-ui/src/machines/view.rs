@@ -587,7 +587,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         ));
     }
     // Build hosts and device mirrors (F1): what it offers the fleet.
-    if online && let Some(roles) = crate::fleet::view::roles(th, m, fleet(s).is_some_and(|f| f.admin)) {
+    if online && let Some(roles) = crate::fleet::view::roles(s, th, m, fleet(s).is_some_and(|f| f.admin)) {
         facts = facts.child(roles);
     }
     // Revoking is for paired machines: the commander's own satellite has no device to revoke.

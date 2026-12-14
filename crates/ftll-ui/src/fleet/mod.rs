@@ -70,14 +70,29 @@ pub struct Fleet {
     pub reading: Option<(RequestId, String)>,
     /// A cancel or read that failed, in words.
     pub error: Option<String>,
+    /// Setting Simlock up: the machine whose tile asks to confirm, and what each one did or is
+    /// doing.
+    pub setup: Setup,
+}
+
+/// Setting Simlock up on device hosts, from their tiles.
+#[derive(Debug, Clone, Default)]
+pub struct Setup {
+    /// The machine whose tile shows the confirmation.
+    pub confirm: Option<MachineId>,
+    /// Requests in flight, by the machine they set up.
+    pub asked: HashMap<ftll_protocol::RequestId, MachineId>,
+    /// What the last setup on each machine said: its steps, or why it failed.
+    pub said: HashMap<MachineId, Result<Vec<String>, String>>,
+}
+
+impl Setup {
+    pub fn running(&self, machine: &MachineId) -> bool {
+        self.asked.values().any(|m| m == machine)
+    }
 }
 
 impl Fleet {
-    /// The lease `thread` holds, if any.
-    pub fn lease_of(&self, thread: &ThreadId) -> Option<&Lease> {
-        self.activity.leases.iter().find(|l| &l.thread == thread)
-    }
-
     /// `thread`'s builds, newest first.
     pub fn builds_of<'a>(&'a self, thread: &'a ThreadId) -> impl Iterator<Item = &'a Build> + 'a {
         self.activity
@@ -113,6 +128,11 @@ pub fn host<'a>(s: &'a State, machine: &MachineId) -> Option<&'a Host> {
     crate::machines::fleet(s)?.machine(machine)?.host.as_ref()
 }
 
+/// Every device leased now, as the commander's fleet says.
+pub fn leases(s: &State) -> &[Lease] {
+    crate::machines::fleet(s).map_or(&[], |f| f.activity.leases.as_slice())
+}
+
 /// Whether any machine offers builds or devices: the tabs show only then.
 pub fn any_role(s: &State) -> bool {
     hosts(s).iter().any(|(_, h)| h.roles.build || h.roles.devices)
@@ -134,7 +154,70 @@ impl State {
 
     /// The lease the open thread holds.
     pub fn thread_lease(&self) -> Option<&Lease> {
-        self.fleet.lease_of(self.selected.as_ref()?)
+        let thread = self.selected.as_ref()?;
+        leases(self).iter().find(|l| &l.thread == thread)
+    }
+
+    /// Gives `lease` back now. The fleet shows it gone once the commander released it.
+    pub fn release_device(&mut self, lease: String) {
+        if self.focused_device() == Some(lease.as_str()) {
+            self.fleet.focus = None;
+        }
+        if self
+            .send(ftll_protocol::Command::Fleet(
+                ftll_protocol::fleet::Command::Release { lease },
+            ))
+            .is_none()
+        {
+            self.machines.error = self.notice.take();
+        }
+    }
+
+    /// Asks to confirm setting Simlock up on `machine`, or stops asking.
+    pub fn confirm_setup(&mut self, machine: Option<MachineId>) {
+        self.fleet.setup.confirm = machine;
+    }
+
+    /// Sets Simlock up on `machine`, as its tile's confirmation said.
+    pub fn setup_simlock(&mut self, machine: MachineId) {
+        self.fleet.setup.confirm = None;
+        if self.fleet.setup.running(&machine) {
+            return;
+        }
+        let command = ftll_protocol::Command::Fleet(ftll_protocol::fleet::Command::Setup {
+            machine: machine.clone(),
+        });
+        match self.send(command) {
+            Some(id) => {
+                self.fleet.setup.said.remove(&machine);
+                self.fleet.setup.asked.insert(id, machine);
+            }
+            None => self.machines.error = self.notice.take(),
+        }
+    }
+
+    pub(crate) fn setup_update(&mut self, update: &ftll_client::Update) {
+        use ftll_client::Update;
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(machine) = self.fleet.setup.asked.remove(request) else {
+            return;
+        };
+        let said = match outcome {
+            Ok(ftll_protocol::Reply::Fleet(ftll_protocol::fleet::Reply::SetUp { steps })) => {
+                Ok(steps.clone())
+            }
+            Ok(other) => Err(format!("{other:?}")),
+            Err(error) => Err(error.message.clone()),
+        };
+        self.fleet.setup.said.insert(machine, said);
+    }
+
+    fn focused_device(&self) -> Option<&str> {
+        self.fleet.focus.as_deref()
     }
 
     /// Turns a role on or off for `machine`: `ftll_protocol::fleet::BUILD` or `DEVICES`.

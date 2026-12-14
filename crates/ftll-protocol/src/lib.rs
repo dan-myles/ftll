@@ -257,7 +257,9 @@ use serde::{Deserialize, Serialize};
 /// 94: F2, builds: the `build.*` steps between a commander and its machines (snapshot, bundle,
 /// place, have, start, watch, status, stop), and a build's `project`, `error` and `cancelling`
 /// and an artifact's `dir`.
-pub const PROTOCOL_VERSION: u32 = 94;
+/// 95: F1, device leases: `device.*` from a commander to its device hosts, `fleet.release` and
+/// `fleet.setup` from apps, and leases in the fleet's `activity`.
+pub const PROTOCOL_VERSION: u32 = 95;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

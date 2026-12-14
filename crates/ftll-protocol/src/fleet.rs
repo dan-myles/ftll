@@ -349,9 +349,145 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+// Devices (F1): leases through each device host's Simlock (docs/FLEET.md §4).
+
+/// The Simlock FTLL installs and speaks.
+pub const SIMLOCK_VERSION: &str = "0.11.0";
+/// The most of a device command's stdout and of its stderr an agent gets back, from the end.
+pub const MAX_RUN_OUTPUT: usize = 32 * 1024;
+/// The most arguments one device command takes.
+pub const MAX_RUN_ARGS: usize = 64;
+/// The tools a device command may run, as Simlock's `exec` allows them.
+pub const RUN_TOOLS: [&str; 3] = ["simctl", "adb", "devicectl"];
+/// How long a lease lives without a renewal, as FTLL asks Simlock for it.
+pub const LEASE_TTL_MS: u64 = 15 * 60 * 1000;
+
+/// A lease id FTLL makes: `ftll-<thread>-<n>`, which Simlock takes as its own `leaseId` (1 to 64
+/// ASCII letters, digits, `-` or `_`, starting with a letter or digit). Thread ids that carry
+/// other characters have them replaced with `_`.
+pub fn lease_id(thread: &ThreadId, n: u32) -> String {
+    let thread: String = thread
+        .as_str()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    format!("ftll-{thread}-{n}")
+}
+
+/// What a lease asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAsk {
+    pub platform: Platform,
+    /// An exact model ("iPhone 16 Pro"), or the host's default phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// An exact version or a range (`>=18`), as Simlock reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// An enrolled phone rather than a simulator.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub physical: bool,
+}
+
+/// A device command's outcome: the command's own answer, not a failure of FTLL's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    /// Some output was cut to [`MAX_RUN_OUTPUT`].
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// What the commander asks a device host's satellite, on that satellite's own link. Wire names
+/// are dotted under `device.`. A satellite takes them only from the commander it dialed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Device {
+    /// The models and runtimes the host's Simlock can lease. Replies [`Reply::Catalog`].
+    #[serde(rename = "device.catalog")]
+    Catalog,
+    /// Lease a device as `lease` for `thread`, waiting while Simlock boots it. Asking again for
+    /// the same `lease` answers the lease it already is. Replies [`Reply::Leased`].
+    #[serde(rename = "device.lease")]
+    Lease {
+        lease: String,
+        thread: ThreadId,
+        ask: DeviceAsk,
+    },
+    /// Push the lease's end out by [`LEASE_TTL_MS`]. Replies [`Reply::Renewed`].
+    #[serde(rename = "device.renew")]
+    Renew { lease: String },
+    /// Give the device back; a lease already gone is released too. Replies `Accepted`.
+    #[serde(rename = "device.release")]
+    Release { lease: String },
+    /// Run one `simctl`, `adb` or `devicectl` command against the lease's device, Simlock filling
+    /// the device in. Replies [`Reply::Ran`].
+    #[serde(rename = "device.run")]
+    Run {
+        lease: String,
+        tool: String,
+        args: Vec<String>,
+    },
+    /// The FTLL leases the host's Simlock holds now, by id. Replies [`Reply::Held`].
+    #[serde(rename = "device.held")]
+    Held,
+    /// Install and start the pinned Simlock and give FTLL a token for it. Replies
+    /// [`Reply::SetUp`] with what each step did.
+    #[serde(rename = "device.setup")]
+    Setup,
+}
+
+/// What an app asks the commander about devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Command {
+    /// Give a leased device back now, whichever thread holds it. Replies `Accepted`.
+    #[serde(rename = "fleet.release")]
+    Release { lease: String },
+    /// Install and start Simlock on `machine`, a device host, as an admin confirmed. Replies
+    /// [`Reply::SetUp`].
+    #[serde(rename = "fleet.setup")]
+    Setup { machine: MachineId },
+}
+
+/// Replies to [`Device`] and [`Command`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "reply")]
+pub enum Reply {
+    #[serde(rename = "device.catalog")]
+    Catalog { catalog: serde_json::Value },
+    #[serde(rename = "device.leased")]
+    Leased { lease: Lease },
+    #[serde(rename = "device.renewed")]
+    Renewed { expires: Millis },
+    #[serde(rename = "device.ran")]
+    Ran { ran: Ran },
+    #[serde(rename = "device.held")]
+    Held { leases: Vec<String> },
+    #[serde(rename = "device.set_up")]
+    SetUp { steps: Vec<String> },
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Label, merge, parse_labels};
+    use super::{Label, lease_id, merge, parse_labels};
+
+    #[test]
+    fn lease_ids_are_ones_simlock_takes() {
+        let id = lease_id(&"t-01HX/odd id".into(), 2);
+        assert_eq!(id, "ftll-t-01HX_odd_id-2");
+        let long = lease_id(&"a".repeat(200).as_str().into(), 9);
+        assert!(long.len() <= 64, "{}", long.len());
+    }
 
     #[test]
     fn typed_labels_win_over_detected_ones_and_bad_ones_are_refused() {

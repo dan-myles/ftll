@@ -5,7 +5,7 @@
 //! [`frame`] draws a stand-in for a decoded screen frame: an app's screen as the device shows it,
 //! in the app's own colours, not FTLL's.
 
-use ftll_protocol::fleet::{Activity, Artifact, Build, BuildState, Host, Label, Lease, Platform, Roles};
+use ftll_protocol::fleet::{Artifact, Build, BuildState, Host, Label, Lease, Platform, Roles};
 use ftll_protocol::lane::BlobId;
 
 use super::Tab;
@@ -181,33 +181,34 @@ pub fn with_fleet(s: &mut State) {
     if let Some(fleet) = s.store.fleet.as_mut() {
         fleet.activity.builds = builds;
     }
-    s.fleet.activity = Activity {
-        builds: Vec::new(),
-        leases: vec![
-            Lease {
-                id: "ftll-t-stream-1".into(),
-                thread: "t-stream".into(),
-                host: "this-mac".into(),
-                platform: Platform::Ios,
-                model: "iPhone 16 Pro".into(),
-                os: "18.4".into(),
-                physical: false,
-                since: NOW - 12 * MIN,
-                expires: NOW + 13 * MIN,
-            },
-            Lease {
-                id: "ftll-t-copy-1".into(),
-                thread: "t-copy".into(),
-                host: "studio".into(),
-                platform: Platform::Android,
-                model: "Pixel 9".into(),
-                os: "35".into(),
-                physical: false,
-                since: NOW - 31 * MIN,
-                expires: NOW + 9 * MIN,
-            },
-        ],
-    };
+    // Build hosts and device mirrors (F1): leases come with the commander's fleet too.
+    let leases = vec![
+        Lease {
+            id: "ftll-t-stream-1".into(),
+            thread: "t-stream".into(),
+            host: "this-mac".into(),
+            platform: Platform::Ios,
+            model: "iPhone 16 Pro".into(),
+            os: "18.4".into(),
+            physical: false,
+            since: NOW - 12 * MIN,
+            expires: NOW + 13 * MIN,
+        },
+        Lease {
+            id: "ftll-t-copy-1".into(),
+            thread: "t-copy".into(),
+            host: "studio".into(),
+            platform: Platform::Android,
+            model: "Pixel 9".into(),
+            os: "35".into(),
+            physical: false,
+            since: NOW - 31 * MIN,
+            expires: NOW + 9 * MIN,
+        },
+    ];
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        fleet.activity.leases = leases;
+    }
     s.fleet
         .pictures
         .insert("ftll-t-stream-1".into(), Picture::StandIn(0));
@@ -244,6 +245,31 @@ pub fn builds(s: &mut State) {
 pub fn devices(s: &mut State) {
     machines(s);
     s.fleet.tab = Tab::Devices;
+}
+
+/// studio is a device host without Simlock: its tile offers to set it up.
+pub fn simlock_missing(s: &mut State) {
+    machines(s);
+    if let Some(fleet) = s.store.fleet.as_mut()
+        && let Some(studio) = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+        && let Some(host) = studio.host.as_mut()
+    {
+        host.labels.retain(|l| l.key != "simlock");
+        host.devices_leased = 0;
+        host.problems = vec!["Simlock isn't installed".into()];
+    }
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        fleet.activity.leases.retain(|l| l.host.as_str() != "studio");
+    }
+}
+
+/// The same, asking to confirm.
+pub fn simlock_confirm(s: &mut State) {
+    simlock_missing(s);
+    s.fleet.setup.confirm = Some("studio".into());
 }
 
 /// One device filling the Devices tab.

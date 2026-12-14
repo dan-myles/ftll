@@ -8,10 +8,10 @@ now `out` in PARITY (user: no Tailscale dependency; iroh instead).
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 113 | 0 | 0 | 113 |
-| IMP | 84 | 1 | 0 | 85 |
+| IMP | 86 | 1 | 0 | 87 |
 | NICE | 57 | 2 | 0 | 59 |
 | Unranked | 6 | 0 | 0 | 6 |
-| Total | 260 | 3 | 0 | 263 |
+| Total | 262 | 3 | 0 | 265 |
 
 ## How to read the table
 
@@ -450,3 +450,10 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | a | In `scripts/e2e/operations.sh`, a disposable commander selected a workspace, channel and member by name through a loopback Slack stand-in. The project lead received one mention, one bound reply and one answer to its Home question despite redelivery. No real Slack workspace was contacted. |
+
+### Build and device hosts
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Machine roles and labels](PARITY.md#build-and-device-hosts) | IMP | a | Live: a throwaway `ftll up` (FTLL_KEYCHAIN=file) took `ftll machines role stapler --build on --build-slots 2 --labels "gpu fast"`, `ftll settings` showed the three machine-level values, and `--labels GPU` was refused before sending. `mirror::a_machine_shows_the_labels_it_finds_and_the_roles_it_is_given` runs a real satellite's detection through a commander. |
+| [Setting Simlock up on a device host](PARITY.md#build-and-device-hosts) | IMP | a | Live `devices::setup_installs_and_starts_a_real_simlock_in_a_throwaway_home`: real npm installed Simlock 0.11.0 into a throwaway prefix, the daemon started in a throwaway `SIMLOCK_HOME` with no login service, FTLL made and then kept its token, and its client read the catalog. |

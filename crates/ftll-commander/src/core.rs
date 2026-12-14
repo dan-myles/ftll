@@ -170,6 +170,8 @@ impl Core {
                 &crate::swarm::SWARM,
                 // Builds (F2)
                 &crate::build::BUILD,
+                // Build hosts and device mirrors (F1)
+                &crate::devices::DEVICES,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

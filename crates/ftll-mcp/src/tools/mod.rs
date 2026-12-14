@@ -6,9 +6,11 @@
 
 // Artifacts (H5)
 pub mod artifact;
+// Build hosts and device mirrors (F1)
 pub mod ask;
 // Builds (F2): `ftll_build`.
 pub mod build;
+pub mod devices;
 // Named swarms (H7): `captain_drive`.
 pub mod captain;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
@@ -54,6 +56,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         captain::SPEC,
         // Builds (F2)
         build::SPEC,
+        // Build hosts and device mirrors (F1)
+        devices::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -80,6 +84,8 @@ pub const THREADS_ONLY: &[&str] = &[
     captain::NAME,
     // Builds (F2): a build carries the calling thread's code.
     build::NAME,
+    // Build hosts and device mirrors (F1): a lease is a thread's.
+    devices::NAME,
 ];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).

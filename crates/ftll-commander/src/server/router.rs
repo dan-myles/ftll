@@ -282,6 +282,19 @@ async fn answer(
             ErrorCode::BadRequest,
             "only a commander sends credentials.*, to its own satellites",
         )),
+        // Build hosts and device mirrors (F1)
+        Command::Fleet(ftll_protocol::fleet::Command::Release { lease }) => {
+            crate::devices::release(commander, &lease)
+                .await
+                .map(|()| Reply::Accepted)
+        }
+        Command::Fleet(ftll_protocol::fleet::Command::Setup { machine }) => {
+            crate::devices::setup(commander, &machine).await
+        }
+        Command::Device(_) => Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "only a commander sends device.*, to its own device hosts",
+        )),
         // Agents' visuals (V1)
         Command::Visual(command) => crate::visual::command(commander, command).await,
         // Artifacts (H5)

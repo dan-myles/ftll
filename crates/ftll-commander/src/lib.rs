@@ -53,6 +53,8 @@ pub mod config;
 pub mod core;
 // BYOK (K1)
 pub mod credentials;
+// Build hosts and device mirrors (F1)
+pub mod devices;
 pub mod executor;
 pub mod fleet;
 pub mod hub;

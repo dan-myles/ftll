@@ -979,6 +979,8 @@ mod board;
 // Agents' visuals (V1)
 #[path = "tools/visual.rs"]
 mod visual;
+// Build hosts and device mirrors (F1)
+mod devices;
 // Artifacts (H5)
 #[path = "tools/artifact.rs"]
 mod artifact;

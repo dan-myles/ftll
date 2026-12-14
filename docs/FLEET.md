@@ -243,29 +243,37 @@ Why:
 
 A device host needs Node 22.13+ and, for iOS, Xcode; for Android, the SDK with the emulator. Those
 are the user's tools, like `gh`. When an admin turns on `fleet.devices` on a machine without
-Simlock, the Machines screen and `ftll doctor` offer one fix, with a confirm:
+Simlock, its tile says "Simlock isn't installed" and offers Set up Simlock, which says what it will
+do and waits for a confirmation, then runs (`fleet.setup`, admin only):
 
 ```sh
-npm install --global simlock@0.11.0
-simlock doctor --fix
+npm install --global simlock@0.11.0           # skipped when 0.11.0 is already there
 simlock config set capabilities.stream.enabled true
 simlock config set capabilities.input.enabled true
 simlock config set http.enabled true          # 127.0.0.1:4701, loopback
 simlock daemon install                        # launchd / systemd user unit
-simlock token create --role operator --label ftll
+simlock daemon restart                        # takes the configuration
+simlock token create --role operator --label ftll   # skipped while FTLL's token still works
 ```
 
-The token is kept in FTLL's keychain on that machine. The satellite runs `simlock doctor` with each
-`ftll doctor` and shows its findings as FTLL findings. FTLL pins a Simlock version and offers the
-update when it moves, through `simlock update`.
+The token is kept in the satellite's data folder (`simlock.token`, mode 0600), and Simlock's
+address beside it when it isn't the default (`simlock.url`). Simlock 0.11.0 is pinned; running
+setup again installs the pinned version. Still to come: `simlock doctor`'s findings among
+`ftll doctor`'s.
 
 ### 4.3 Leases
 
-A new tool, `ftll_device`, mirrors Simlock's own MCP tools so agents that know Simlock know it:
-`list` (models, runtimes, physical devices, per host), `lease` (`platform`, `model` or `class`,
-`os`, optional `host` or `labels`), `status`, `release`, `run` (one `simctl`, `adb` or `devicectl`
-command with the device filled in, as Simlock's `run_on_device`), `rotate`, and `screenshot`
-(a PNG into the caller's checkout).
+A tool for threads, `ftll_device`, follows Simlock's own MCP tools so agents that know Simlock
+know it: `hosts` (each online device host with its labels and problems), `lease` (`platform`, an
+exact `model`, `os`, optional `host`, `physical`), `status`, `release`, and `run` (one `simctl`,
+`adb` or `devicectl` command with the device filled in, as Simlock's `run_on_device`; the last
+32 KB of each output). Rotating and screenshots go through `run` for now (`simctl io booted
+screenshot`).
+
+Under it, the commander sends the host's satellite `device.*` commands (`device.lease`,
+`device.renew`, `device.release`, `device.run`, `device.held`, `device.catalog`, `device.setup`)
+on that satellite's own link, which it takes only from its commander. The app sends `fleet.release`
+and, as an admin, `fleet.setup`.
 
 - The commander places a lease on a device host with the platform (`ios` needs `os=macos` and
   `xcode`), the labels asked for and free capacity, preferring the host the thread last built on
@@ -378,8 +386,8 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 | PR | What | End-to-end check on this Mac |
 | --- | --- | --- |
 | 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. | A real `ftll up` reports its labels; the CLI sets a role. |
-| 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
-| 4 | Simlock install and management, `ftll_device` leases bound to threads. | A real iOS simulator lease (needs Xcode) and an Android emulator (needs the SDK). |
+| 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. Unit F2. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
+| 4 | Simlock setup and management, `ftll_device` leases bound to threads. | Done against a real Simlock 0.11.0 in a throwaway home (setup, catalog, refusal) and a stand-in Simlock for leases. A real simulator lease needs Xcode or the Android SDK on the host. |
 | 5 | `ftll-video`, `device.watch`, the mirror view with input. | Real frames from a leased device into the view. |
 | 6 | Builds and Devices tabs, polish, PARITY and E2E-AUDIT rows. | All of the above from the app. |
 

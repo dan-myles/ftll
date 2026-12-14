@@ -75,6 +75,18 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
                 .map_or(0, |(_, n)| *n);
         }
     }
+    // Build hosts and device mirrors (F1): leased devices, and how many each host holds.
+    fleet.activity.leases = crate::devices::held(commander).await;
+    for m in &mut fleet.machines {
+        if let Some(host) = &mut m.host {
+            host.devices_leased = fleet
+                .activity
+                .leases
+                .iter()
+                .filter(|l| l.host == m.machine.id)
+                .count() as u32;
+        }
+    }
     // Thread transfer (H9): each thread's latest move.
     fleet.moves = commander
         .read(|core| crate::transfer::shown(core, ftll_store::now()))

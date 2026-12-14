@@ -235,6 +235,8 @@ impl Commander {
         tokio::spawn(crate::transfer::resume(commander.clone()));
         // Builds (F2): placement, and builds a restart left placed.
         tokio::spawn(crate::build::run(Arc::downgrade(&commander)));
+        // Build hosts and device mirrors (F1): leases settle and renew, and a crash's are finished.
+        tokio::spawn(crate::devices::run(Arc::downgrade(&commander)));
         Ok(commander)
     }
 

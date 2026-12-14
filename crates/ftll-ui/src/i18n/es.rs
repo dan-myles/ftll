@@ -3,6 +3,9 @@
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
         // Build hosts and device mirrors (F1)
+        "Setting Simlock up…" => "Configurando Simlock…",
+        "Set up Simlock" => "Configurar Simlock",
+        "Set up Simlock…" => "Configurar Simlock…",
         "Agents can lease iOS simulators and Android emulators here through Simlock." => {
             "Los agentes pueden usar aquí simuladores de iOS y emuladores de Android mediante Simlock."
         }

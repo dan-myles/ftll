@@ -64,6 +64,9 @@ pub struct Server<B> {
     // Builds (F2)
     /// This machine's builds, as a host and as where a thread's code is; `None` refuses them.
     pub builds: Option<Arc<crate::build::Builds>>,
+    // Build hosts and device mirrors (F1)
+    /// This machine's Simlock, for the commander's `device.*`; `None` refuses them.
+    pub simlock: Option<crate::devices::Source>,
 }
 
 impl<B: Backend> Server<B> {
@@ -81,7 +84,15 @@ impl<B: Backend> Server<B> {
             update: None,
             credentials: None,
             builds: None,
+            // Build hosts and device mirrors (F1)
+            simlock: None,
         }
+    }
+
+    // Build hosts and device mirrors (F1)
+    pub fn with_simlock(mut self, simlock: Option<crate::devices::Source>) -> Self {
+        self.simlock = simlock;
+        self
     }
 
     // BYOK (K1)
@@ -283,6 +294,15 @@ impl<B: Backend> Server<B> {
                             "this satellite doesn't install its agent",
                         )),
                     };
+                    let _ = answer(incoming, outcome);
+                });
+                return;
+            }
+            // Build hosts and device mirrors (F1): only the commander this satellite dialed.
+            Request::Command(ftll_protocol::Command::Device(device)) => {
+                let (simlock, machine, link) = (self.simlock.clone(), self.machine.clone(), link.clone());
+                tokio::spawn(async move {
+                    let outcome = crate::devices::command(simlock.as_ref(), machine, &link, device).await;
                     let _ = answer(incoming, outcome);
                 });
                 return;

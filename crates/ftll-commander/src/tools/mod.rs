@@ -30,6 +30,8 @@
 //! `ftll-mcp`, which the satellite lists.
 
 pub mod access;
+// Build hosts and device mirrors (F1)
+pub mod devices;
 // MCP for everything
 pub mod agent;
 pub mod ask;
@@ -259,7 +261,9 @@ impl Registry {
             // Named swarms (H7): `captain_drive`.
             .add(Arc::new(crate::captain::drive::tool::DriveTool))
             // Builds (F2): `ftll_build`.
-            .add(Arc::new(crate::build::tool::BuildTool));
+            .add(Arc::new(crate::build::tool::BuildTool))
+            // Build hosts and device mirrors (F1)
+            .add(Arc::new(devices::DeviceTool));
         registry
     }
 

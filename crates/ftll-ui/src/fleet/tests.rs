@@ -118,6 +118,55 @@ fn a_device_card_opens_its_mirror_large_and_goes_back() {
 }
 
 #[test]
+fn release_sends_the_commanders_release_for_that_lease() {
+    let (mut rt, sent) = runtime_with(scenes::devices);
+    press(&mut rt, "device-release-ftll-t-copy-1");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&Command::Fleet(ftll_protocol::fleet::Command::Release {
+            lease: "ftll-t-copy-1".into()
+        }))
+    );
+}
+
+#[test]
+fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
+    let (mut rt, sent) = runtime_with(scenes::simlock_missing);
+    press(&mut rt, "simlock-setup-studio");
+    assert!(
+        rt.find("simlock-confirm-studio").is_some(),
+        "it says what happens first"
+    );
+    assert!(
+        sent.0.lock().unwrap().is_empty(),
+        "nothing is sent before the confirmation"
+    );
+    press(&mut rt, "simlock-go-studio");
+    let id = {
+        let sent = sent.0.lock().unwrap();
+        assert_eq!(
+            sent.last(),
+            Some(&Command::Fleet(ftll_protocol::fleet::Command::Setup {
+                machine: "studio".into()
+            }))
+        );
+        RequestId(format!("r{}", sent.len()))
+    };
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("simlock-running-studio").is_some());
+    rt.update(move |s, _| {
+        s.apply(ftll_client::Update::Replied {
+            request: id.clone(),
+            reply: ftll_protocol::Reply::Fleet(ftll_protocol::fleet::Reply::SetUp {
+                steps: vec!["Simlock answers at http://127.0.0.1:4701".into()],
+            }),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("simlock-said-studio").is_some());
+}
+
+#[test]
 fn a_machine_without_roles_shows_no_switch() {
     let rt = runtime(crate::machines::scenes::screen);
     assert!(rt.find("fleet-tabs").is_none());
@@ -132,7 +181,7 @@ fn a_thread_holding_a_device_gets_a_device_tab_until_the_lease_ends() {
     );
     assert!(rt.find("panel-tab-device").is_some());
 
-    rt.state.fleet.activity.leases.clear();
+    rt.update(|s, _| s.store.fleet.as_mut().unwrap().activity.leases.clear());
     rt.frame(1.0 / 60.0);
     assert!(rt.find("panel-tab-device").is_none(), "no lease, no tab");
 }

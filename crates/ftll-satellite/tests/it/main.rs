@@ -10,6 +10,8 @@ mod composer_races;
 mod composer_recovery;
 // New and publish (N1)
 mod create;
+// Build hosts and device mirrors (F1)
+mod devices;
 mod e2e_sidebar;
 mod files;
 // Thread extras (U4)

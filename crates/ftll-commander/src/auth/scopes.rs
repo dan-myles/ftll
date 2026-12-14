@@ -212,6 +212,12 @@ fn command_scope(command: &Command) -> Scope {
         Command::Account(command) if command.changes() => Scope::Admin,
         Command::Account(_) => Scope::Read,
         Command::Credentials(_) => Scope::Admin,
+        // Build hosts and device mirrors (F1): releasing a device acts for the user; only a
+        // commander sends `device.*`.
+        // Setting Simlock up installs software on a machine: the admin's.
+        Command::Fleet(ftll_protocol::fleet::Command::Setup { .. }) => Scope::Admin,
+        Command::Fleet(_) => Scope::Operate,
+        Command::Device(_) => Scope::Admin,
         // Agents' visuals (V1): rendering and a page link read what is already in a thread.
         Command::Visual(_) => Scope::Read,
         // Artifacts (H5): reading, previews and links are reading; every change is the user's.

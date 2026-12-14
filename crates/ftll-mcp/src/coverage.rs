@@ -147,6 +147,12 @@ about their machines, as pairing is; agents see the machines with `machine list`
     ("tool.call", Excluded("the tool call itself")),
     // Thread transfer (H9): the client's move, and the commander's own steps of it.
     ("thread.move", Action("thread", "move")),
+    // Build hosts and device mirrors (F1)
+    ("fleet.release", Action("device", "release")),
+    (
+        "fleet.setup",
+        Excluded("installs software on a machine, which the person confirms in the app"),
+    ),
     ("transfer.freeze", TRANSFER_STEP),
     ("transfer.export", TRANSFER_STEP),
     ("transfer.import", TRANSFER_STEP),

@@ -9,6 +9,8 @@
 
 pub mod fleet;
 pub mod scripted;
+// Build hosts and device mirrors (F1)
+pub mod simlock;
 pub mod slack;
 
 pub use fleet::Fleet;
@@ -1322,6 +1324,9 @@ pub struct Daemon {
     // Thread transfer (H9)
     /// Its data folder: blobs go in `<data>/blobs`.
     pub data: std::path::PathBuf,
+    // Build hosts and device mirrors (F1)
+    /// The Simlock its uplink hands `device.*` to; none until a test sets one.
+    pub simlock: Option<ftll_satellite::devices::Source>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -1424,6 +1429,7 @@ impl Daemon {
             restarts,
             credentials,
             data: data.to_owned(),
+            simlock: None,
             tasks: vec![follow, serve, titles, serve_tools, serve_executor],
         }
     }
@@ -1439,6 +1445,14 @@ impl Daemon {
             task.abort();
         }
         self.orchestrator.clones.stop()
+    }
+
+    // Build hosts and device mirrors (F1)
+    /// Hands this satellite's `device.*` to the stand-in `simlock`.
+    pub fn use_simlock(&mut self, simlock: &simlock::Simlock) {
+        let client = ftll_satellite::devices::Simlock::new(&simlock.url, Some(simlock::TOKEN.into()))
+            .expect("a loopback stand-in");
+        self.simlock = Some(ftll_satellite::devices::Source::Fixed(Arc::new(client)));
     }
 
     // Commander
@@ -1465,7 +1479,9 @@ impl Daemon {
                 .with_builds(
                     self.data.join("builds"),
                     self.data.join(ftll_satellite::config::BLOBS),
-                ),
+                )
+                // Build hosts and device mirrors (F1)
+                .with_simlock(self.simlock.clone()),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

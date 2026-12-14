@@ -114,6 +114,8 @@ impl State {
         self.machines_update(&update);
         // Builds (F2): the open build log's pages.
         self.fleet_update(&update);
+        // Build hosts and device mirrors (F1): setting Simlock up.
+        self.setup_update(&update);
         // Dogfood follow-ups (F3): who can reach the commander.
         self.reach_update(&update);
         // Settings and providers: the commander's values, providers and tools.

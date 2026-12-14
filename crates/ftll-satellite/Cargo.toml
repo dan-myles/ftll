@@ -22,6 +22,9 @@ futures-util.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+# Build hosts and device mirrors (F1): the host's Simlock, over loopback HTTP.
+jiff.workspace = true
+reqwest.workspace = true
 notify.workspace = true
 # terminal
 portable-pty.workspace = true

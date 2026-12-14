@@ -44,6 +44,8 @@ pub mod credentials;
 // New and publish (N1)
 pub mod create;
 pub mod deferred;
+// Build hosts and device mirrors (F1)
+pub mod devices;
 // Diagnostics (N3/S5)
 pub mod diagnose;
 pub mod doctor;
@@ -517,7 +519,9 @@ where
             .with_doctor(Arc::new(checkup))
             .with_credentials(credentials)
             // Self-update (U6)
-            .with_update(update::Updater::new(config.data_dir.clone())),
+            .with_update(update::Updater::new(config.data_dir.clone()))
+            // Build hosts and device mirrors (F1)
+            .with_simlock(Some(devices::Source::Data(config.data_dir.clone()))),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

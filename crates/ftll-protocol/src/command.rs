@@ -440,6 +440,12 @@ pub enum Command {
     // Builds (F2)
     #[serde(untagged)]
     Build(crate::build::Command),
+    // Build hosts and device mirrors (F1): `fleet.*` from apps, and the commander's `device.*`
+    // to a device host.
+    #[serde(untagged)]
+    Fleet(crate::fleet::Command),
+    #[serde(untagged)]
+    Device(crate::fleet::Device),
 }
 
 impl Command {
@@ -488,6 +494,10 @@ impl Command {
                 | Command::Transfer(_)
                 // Builds (F2): the commander runs the queue, sending its steps itself.
                 | Command::Build(_)
+                // Build hosts and device mirrors (F1): the commander answers `fleet.*` and sends
+                // `device.*` itself, on a device host's own link.
+                | Command::Fleet(_)
+                | Command::Device(_)
         )
     }
 }
@@ -744,4 +754,7 @@ pub enum Reply {
     // Issues (N3)
     #[serde(untagged)]
     Issues(crate::issues::Reply),
+    // Build hosts and device mirrors (F1)
+    #[serde(untagged)]
+    Fleet(crate::fleet::Reply),
 }
