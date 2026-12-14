@@ -108,30 +108,19 @@ pub fn mark(th: &Theme, s: Status) -> El {
 
 /// A status mark in `c`: on a filled control, where the status colour would fight its fill.
 ///
-/// Every sidebar row and tool line draws one, so it is built from as few elements as the
-/// bitmap allows: runs of pixels merge down the rows they repeat on, and the waiting ring is the
-/// box's own border.
+/// Draw the whole bitmap on one canvas so a change of status never adds or removes layout
+/// nodes. The runs share one coordinate system and change in the same frame.
 pub fn mark_in(s: Status, c: Color) -> El {
-    let p = size::PIXEL;
-    // Motion (A1): a mark's silhouette is the news, so it swaps in one frame, never morphs.
-    let m = el()
+    let (rects, n) = mark_rects(s);
+    let mut shape = Shape::with_capacity(n);
+    for rect in &rects[..n] {
+        shape = shape.rect(rect.map(|v| f32::from(v) * size::PIXEL), c);
+    }
+    canvas(shape)
         .size(size::MARK, size::MARK)
         .role("icon")
         .label(s.name())
-        .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP);
-    if s == Status::Waiting {
-        return m
-            .border(p, c)
-            .child(el().absolute(2.0 * p, 2.0 * p).size(p, p).fill(c));
-    }
-    let (rects, n) = mark_rects(s);
-    rects[..n].iter().fold(m, |m, &[x, y, w, h]| {
-        m.child(
-            el().absolute(f32::from(x) * p, f32::from(y) * p)
-                .size(f32::from(w) * p, f32::from(h) * p)
-                .fill(c),
-        )
-    })
+        .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP)
 }
 
 /// `s`'s bitmap as rectangles `[x, y, w, h]` in pixels: each row's runs, merged with the same
@@ -264,15 +253,29 @@ pub fn marked(th: &Theme, s: Status, label: &str) -> El {
 mod tests {
     use super::*;
 
-    /// The merged rectangles cover exactly the bitmap's pixels, each once.
+    /// A status change must replace every pixel at once, without growing the layout tree.
     #[test]
-    fn mark_rects_cover_the_bitmap() {
+    fn a_mark_draws_the_new_bitmap_in_one_node_on_the_first_frame() {
+        let mut rt = rune::Runtime::new(
+            Status::Idle,
+            |s, _| mark_in(*s, Theme::new(true).ink),
+            (size::MARK, size::MARK),
+            rune::Env::new(true, 2.0),
+        );
+        rt.frame(0.0);
         for s in Status::ALL {
+            rt.update(move |state, _| *state = s);
+            rt.frame(1.0 / 120.0);
+            assert_eq!(rt.elements().len(), 1, "{s:?}");
             let mut grid = [[0u8; 5]; 5];
-            let (rects, n) = mark_rects(s);
-            for &[x, y, w, h] in &rects[..n] {
-                for row in grid.iter_mut().skip(y.into()).take(h.into()) {
-                    for cell in row.iter_mut().skip(x.into()).take(w.into()) {
+            let pixel = size::PIXEL * 2.0;
+            for instance in &rt.instances {
+                let [x, y, w, h] = instance.rect.map(|v| v / pixel);
+                assert!([x, y, w, h].iter().all(|v| v.fract() == 0.0));
+                // Every run in the mark's one colour.
+                assert_eq!(instance.fill, rt.instances[0].fill, "{s:?}");
+                for row in &mut grid[y as usize..(y + h) as usize] {
+                    for cell in &mut row[x as usize..(x + w) as usize] {
                         *cell += 1;
                     }
                 }
