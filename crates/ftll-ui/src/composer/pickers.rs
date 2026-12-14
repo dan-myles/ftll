@@ -19,16 +19,16 @@ pub enum Picker {
     Effort { selected: usize },
 }
 
-/// Models whose name, id or provider contains every word of `search`, in list order.
-pub fn filter<'a>(models: &'a [ModelInfo], search: &str) -> Vec<&'a ModelInfo> {
+/// Match every word anywhere in the name, id or provider, preserving list order.
+fn model_filter(search: &str) -> impl Fn(&ModelInfo) -> bool {
     let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
-    models
-        .iter()
-        .filter(|m| {
-            let hay = format!("{} {} {}", m.name, m.id, m.provider_name).to_lowercase();
-            words.iter().all(|w| hay.contains(w.as_str()))
-        })
-        .collect()
+    move |m| {
+        if words.is_empty() {
+            return true;
+        }
+        let hay = format!("{} {} {}", m.name, m.id, m.provider_name).to_lowercase();
+        words.iter().all(|w| hay.contains(w.as_str()))
+    }
 }
 
 /// `12k / 200k`, or just the tokens when the window is unknown.
@@ -92,10 +92,10 @@ impl State {
                 },
             );
         }
-        match &self.composer.picker {
-            Some(Picker::Model { search, .. }) => filter(&all, &search.text).into_iter().cloned().collect(),
-            _ => all,
+        if let Some(Picker::Model { search, .. }) = &self.composer.picker {
+            all.retain(model_filter(&search.text));
         }
+        all
     }
 
     pub fn open_model_picker(&mut self) {
@@ -184,15 +184,19 @@ impl State {
         }
     }
 
+    fn accept_model(&mut self, id: String) {
+        if self.composer.compare.is_some() {
+            self.toggle_comparison_model(id);
+        } else {
+            self.choose_model(id);
+        }
+    }
+
     fn accept_picker(&mut self, at: usize) {
         match &self.composer.picker {
             Some(Picker::Model { .. }) => {
                 if let Some(id) = self.picker_models().get(at).map(|m| m.id.clone()) {
-                    if self.composer.compare.is_some() {
-                        self.toggle_comparison_model(id);
-                    } else {
-                        self.choose_model(id);
-                    }
+                    self.accept_model(id);
                 }
             }
             Some(Picker::Effort { .. }) => {
@@ -209,7 +213,11 @@ impl State {
 
 /// Up, Down, Return and Escape in an open picker.
 fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    let count = s.picker_rows();
+    let count = match key.key {
+        Key::Up | Key::Down => s.picker_rows(),
+        Key::Enter | Key::Escape => 0,
+        _ => return false,
+    };
     let selected = match &mut s.composer.picker {
         Some(Picker::Model { selected, .. } | Picker::Effort { selected }) => selected,
         None => return false,
@@ -220,7 +228,7 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             let at = *selected;
             s.accept_picker(at);
-            if s.composer.compare.is_none() {
+            if s.composer.picker.is_none() {
                 tx.focus("composer-input", false);
             }
         }
@@ -427,7 +435,14 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     )
 }
 
-fn option_row(th: &Theme, key: String, selected: bool, label: String, detail: Option<El>, at: usize) -> El {
+fn option_row(
+    th: &Theme,
+    key: String,
+    selected: bool,
+    label: String,
+    detail: Option<El>,
+    pick: impl Fn(&mut State) + 'static,
+) -> El {
     let row = row()
         .key(key)
         .role("option")
@@ -438,18 +453,97 @@ fn option_row(th: &Theme, key: String, selected: bool, label: String, detail: Op
         .center_y()
         .radius(radius::CONTROL)
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-            s.accept_picker(at);
-            if s.composer.compare.is_none() {
+            pick(s);
+            if s.composer.picker.is_none() {
                 tx.focus("composer-input", false);
             }
         })
-        .child(text::line(th, label, text::UI).color(th.ink).grow(1.0))
+        .child(
+            text::clipped(th, label, text::UI)
+                .color(th.ink)
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0),
+        )
         .children(detail);
     if selected {
         glass::lit(th, row)
     } else {
         motion::hover(row, th.hover)
     }
+}
+
+/// Keep each provider heading with its first model so the selected key reveals both.
+fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Option<String>) -> El {
+    let th = *th;
+    let models = std::rc::Rc::new(models);
+    let keys = models.clone();
+    let selected_key = models.get(selected).map(|m| m.id.as_str());
+    let rows = models.clone();
+    col()
+        .key("picker-list")
+        .w_full()
+        .gap(1.0)
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            models.len(),
+            size::ROW,
+            move |_: &State, at| format!("picker-row-{}", keys[at].id).into(),
+            move |s: &State, at| {
+                let model = &rows[at];
+                let mut entry = col().w_full().gap(1.0);
+                if at == 0 || rows[at - 1].provider_name != model.provider_name {
+                    let account = crate::settings::accounts::active_label(s, &model.provider);
+                    entry = entry.child(
+                        row()
+                            .key(format!("picker-provider-{}", model.provider))
+                            .px(space::X3)
+                            .pt(space::X2)
+                            .gap(space::X2)
+                            .center_y()
+                            .child(parts::label(&th, model.provider_name.clone(), th.ink3))
+                            .children(account.map(|label| {
+                                text::clipped(&th, label, text::UI)
+                                    .key(format!("picker-account-{}", model.provider))
+                                    .color(th.ink2)
+                                    .shrink()
+                            })),
+                    );
+                }
+                let detail = match &s.composer.compare {
+                    Some(chosen) => {
+                        // Keep the name at the same width while the selection fades in or out.
+                        let label = th.tr("Selected");
+                        Some(if chosen.contains(&model.id) {
+                            motion::appear(text::line(&th, label, text::UI).color(th.ink3))
+                                .key(format!("chosen-{}", model.id))
+                        } else {
+                            row().w(rune::text::measure(label, &[], th.text(text::UI), None).0)
+                        })
+                    }
+                    None => (current.as_ref() == Some(&model.id))
+                        .then(|| text::line(&th, th.tr("current"), text::UI).color(th.ink3)),
+                };
+                let id = model.id.clone();
+                entry.child(option_row(
+                    &th,
+                    format!("model-{}", model.id),
+                    at == selected,
+                    model.name.clone(),
+                    detail,
+                    move |s| {
+                        // A catalog refresh can remove a mounted row before its click arrives.
+                        if matches!(s.composer.picker, Some(Picker::Model { .. }))
+                            && s.picker_models().iter().any(|m| m.id == id)
+                        {
+                            s.accept_model(id.clone());
+                        }
+                    },
+                ))
+            },
+        )
+        .reveal_selected(true)
+        .virtual_selected_row(selected_key.map(|id| format!("picker-row-{id}")).as_deref())
 }
 
 /// The open picker, above the whole card: it never covers the field it chooses for.
@@ -476,44 +570,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .padding(space::X2),
                 );
             }
-            let mut provider = None;
-            for (at, model) in models.iter().enumerate() {
-                if provider != Some(&model.provider_name) {
-                    provider = Some(&model.provider_name);
-                    // BYOK (K1): the account in use, when the provider has more than one.
-                    let account = crate::settings::accounts::active_label(s, &model.provider);
-                    list = list.child(
-                        row()
-                            .key(format!("picker-provider-{}", model.provider))
-                            .px(space::X3)
-                            .pt(space::X2)
-                            .gap(space::X2)
-                            .center_y()
-                            .child(parts::label(th, model.provider_name.clone(), th.ink3))
-                            .children(account.map(|label| {
-                                text::clipped(th, label, text::UI)
-                                    .key(format!("picker-account-{}", model.provider))
-                                    .color(th.ink2)
-                                    .shrink()
-                            })),
-                    );
-                }
-                let detail = match &s.composer.compare {
-                    Some(chosen) => chosen.contains(&model.id).then(|| {
-                        motion::appear(text::line(th, th.tr("Selected"), text::UI).color(th.ink3))
-                            .key(format!("chosen-{}", model.id))
-                    }),
-                    None => (Some(&model.id) == thread.model.as_ref())
-                        .then(|| text::line(th, th.tr("current"), text::UI).color(th.ink3)),
-                };
-                list = list.child(option_row(
-                    th,
-                    format!("model-{}", model.id),
-                    at == *selected,
-                    model.name.clone(),
-                    detail,
-                    at,
-                ));
+            if !models.is_empty() {
+                list = model_rows(th, models, *selected, thread.model.clone());
             }
             let field = text_input(search, th.text(text::UI))
                 .key("model-search")
@@ -562,7 +620,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     at == *selected,
                     label,
                     detail,
-                    at,
+                    move |s| s.accept_picker(at),
                 ));
             }
             ("composer", None)
@@ -635,12 +693,10 @@ mod tests {
             model("opencode/big-pickle", "Big Pickle"),
             model("opencode/flash", "DeepSeek Flash"),
         ];
-        let found: Vec<&str> = filter(&models, "deep fla")
-            .iter()
-            .map(|m| m.id.as_str())
-            .collect();
+        let deep = model_filter("deep fla");
+        let found: Vec<&str> = models.iter().filter(|m| deep(m)).map(|m| m.id.as_str()).collect();
         assert_eq!(found, ["opencode/flash"]);
-        assert_eq!(filter(&models, "opencode").len(), 2);
+        assert!(models.iter().all(model_filter("opencode")));
     }
 
     #[test]

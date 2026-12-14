@@ -1155,3 +1155,89 @@ fn mention_keys() {
         }
     }
 }
+
+/// The picker should build only the visible rows, even with a large model catalog.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::model_catalog_keys"
+)]
+fn model_catalog_keys() {
+    use ftll_protocol::ModelInfo;
+    use ftll_ui::composer::{Models, Picker};
+    use rune::{Key, KeyEvent, Mods};
+    let _alone = budget_alone();
+    let n = 1024;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let mut rt = opened(100, 10);
+        let models = (0..n)
+            .map(|i| {
+                let provider = format!("provider-{}", i / 32);
+                ModelInfo {
+                    id: format!("{provider}/model-{i:04}"),
+                    name: format!("Model {i:04}"),
+                    provider: provider.clone(),
+                    provider_name: provider,
+                    variants: vec!["low".into(), "medium".into(), "high".into()],
+                    context: Some(200_000),
+                    images: true,
+                }
+            })
+            .collect();
+        rt.state.composer.models.insert(
+            "p0".into(),
+            Models {
+                models,
+                default: None,
+            },
+        );
+        let press = |rt: &mut Runtime<State>, key, mods| {
+            let t = Instant::now();
+            rt.key(KeyEvent { key, mods });
+            rt.frame(FRAME);
+            t.elapsed()
+        };
+        let opened = press(
+            &mut rt,
+            Key::Command('m'),
+            Mods {
+                cmd: true,
+                shift: true,
+                ..Mods::default()
+            },
+        );
+        assert!(matches!(rt.state.composer.picker, Some(Picker::Model { .. })));
+        emit("composer.catalog.open", n, opened);
+        for _ in 0..50 {
+            rt.frame(FRAME);
+        }
+        let mut steps = Vec::new();
+        for _ in 0..64 {
+            steps.push(press(&mut rt, Key::Down, Mods::default()));
+        }
+        let down = emit_spread("composer.catalog.down", n, &mut steps).1;
+        assert!(matches!(
+            rt.state.composer.picker,
+            Some(Picker::Model { selected: 64, .. })
+        ));
+        let mut search = Vec::new();
+        for _ in 0..6 {
+            let word = "model-0007";
+            for c in word.chars() {
+                search.push(press(&mut rt, Key::Text(c.to_string()), Mods::default()));
+            }
+            assert!(rt.find("model-provider-0/model-0007").is_some());
+            assert!(rt.find("model-provider-0/model-0001").is_none());
+            for _ in word.chars() {
+                search.push(press(&mut rt, Key::Backspace, Mods::default()));
+            }
+        }
+        let search = emit_spread("composer.catalog.search", n, &mut search).1;
+        runs.push(opened.max(down).max(search));
+    }
+    assert!(
+        runs.iter().min().unwrap() < &Duration::from_micros(8_333),
+        "picker open and key p99 {runs:?}"
+    );
+}

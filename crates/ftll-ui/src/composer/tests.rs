@@ -311,6 +311,55 @@ fn mod_shift_m_opens_the_model_picker_and_return_picks() {
 }
 
 #[test]
+fn model_picker_reveals_wrapped_selection_and_accepts_the_filtered_row() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s, _| {
+        s.store.threads.get_mut(&"t-sqlite".into()).unwrap().thread.model = Some("opencode/test-127".into());
+        let catalog = s.composer.models.get_mut(&"p-ftll".into()).unwrap();
+        let sample = catalog.models[0].clone();
+        catalog.models = (0..128)
+            .map(|i| ftll_protocol::ModelInfo {
+                id: format!("opencode/test-{i}"),
+                name: format!("Test {i}"),
+                ..sample.clone()
+            })
+            .collect();
+    });
+    press(
+        &mut rt,
+        Key::Command('m'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    let visible = |rt: &mut Runtime<State>, id: usize| {
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let ([_, top, _, height], _) = rt.presented("picker").unwrap();
+        let (_, y) = rt.find(&format!("model-opencode/test-{id}")).unwrap();
+        assert!(
+            (top..top + height).contains(&y),
+            "row {id} at {y}, picker {top} + {height}"
+        );
+    };
+    visible(&mut rt, 127);
+    press(&mut rt, Key::Down, Mods::default());
+    visible(&mut rt, 0);
+    press(&mut rt, Key::Up, Mods::default());
+    visible(&mut rt, 127);
+    typed(&mut rt, "test-123");
+    visible(&mut rt, 123);
+    rt.click("model-opencode/test-123");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        matches!(recorder.last().1, Command::ThreadConfigure { model: Some(id), .. } if id == "opencode/test-123")
+    );
+}
+
+#[test]
 fn the_model_picker_offers_models_added_in_settings_and_hides_providers_turned_off() {
     use ftll_protocol::settings::{Level, Values};
     let (mut rt, _) = runtime(scenes::idle);
