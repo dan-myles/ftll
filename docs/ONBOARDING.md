@@ -292,8 +292,8 @@ safe. Done widens the panel again with the mark settled, so setup ends where it 
 
 | Step | Runs | Settles as |
 | --- | --- | --- |
-| Welcome | nothing | |
-| Commander | nothing for this Mac (the app already runs `ftll up`); to join another, C5's connect dialog | "stapler is the commander" |
+| Welcome | the role choice (O2): "Connect to my commander" opens C5's connect dialog and starts nothing; "This Mac is the commander" starts `ftll up` and waits for it | "stapler is the commander" |
+| Commander | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "stapler is the commander" |
 | Agent | `setup.doctor` on the home satellite: the `opencode` binary and its version, its server answering, a default model, the data folder. A failed check's fix runs with `setup.fix` (`npm install --global @opencode/cli@2.4.6` then a restart, or a restart alone) | "OpenCode 2.4.6 is ready" |
 | Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the commander's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
 | Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
@@ -306,6 +306,19 @@ the app asks once per connection and opens the saved step, settled lines filled 
 with projects and no saved progress predates onboarding and reads as finished. Settings has "Set
 up again". Live waits (the doctor, the scan, the copy, the install, a pairing link) step the
 thinking strip or the progress track on the app's 12 fps pacer and draw nothing at rest.
+
+**Roles first (O2, 2026-12-14).** The app no longer starts `ftll up` on launch. `ftll_client::app_launch`
+reads this Mac's role (`role.json` in the app's folder; a Mac set up before roles reads as a client
+when it paired with a commander, as the commander when `~/.ftll/commander` exists) and hands the
+window no connection when there is none. Until a role is chosen nothing runs, no folder is made
+(the window's own files wait too) and nothing is probed. The welcome's keys (`1`, `2`, `↑` `↓`, `↵`)
+choose: a client pairs through the connect dialog and the app opens on that commander; the
+commander starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
+`setup.state` and opens the agent check (or the app, when that commander is already set up).
+
+The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
+`ftll service install`), and a Mac with the app that should also run threads is a client that turns
+on "Also run threads on this Mac" later. Both are still owed: O2's later PRs build and test them.
 
 **Differences from sections 1 to 9, and why.**
 

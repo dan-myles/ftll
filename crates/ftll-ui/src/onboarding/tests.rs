@@ -137,7 +137,7 @@ fn connected(s: &mut State) {
 fn welcome_tracks_once_unless_motion_is_reduced() {
     for reduced in [false, true] {
         let mut s = State::default();
-        super::scenes::welcome(&mut s);
+        super::scenes::welcome_here(&mut s);
         let mut rt = Runtime::new(
             s,
             view,
@@ -195,22 +195,17 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         };
     });
     assert!(rt.find("welcome").is_some());
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.path.contains("welcome-spec") && e.text.as_deref() == Some("forge"))
+    // Roles (O2): already linked to this Mac's commander, the welcome highlights it, and ↵ moves
+    // straight on to the agent check.
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Start the commander")
     );
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("Satellites")),
-        "no fleet count until the commander sends it"
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Commander),
+        Some("forge is the commander")
     );
-    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Get started"));
-    enter(&mut rt);
-    assert_eq!(rt.state.onboarding.step, Step::Commander);
-    assert!(rt.find("commander-facts").is_some());
-    enter(&mut rt);
     // The agent check runs on arrival; Continue waits for it.
     assert_eq!(rt.state.onboarding.step, Step::Agent);
     assert_eq!(
@@ -822,4 +817,138 @@ fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
             .any(|c| matches!(c, Command::Machine(machine::Command::Reach { .. })))
     );
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(why)));
+}
+
+// Roles (O2)
+
+#[derive(Default)]
+struct Starts {
+    commander: Mutex<u32>,
+}
+
+impl crate::machines::Connector for Starts {
+    fn join(&self, _: String, _: u64) {}
+
+    fn go_local(&self) {}
+
+    fn remote(&self) -> Option<String> {
+        None
+    }
+
+    fn commander(&self) {
+        *self.commander.lock().unwrap() += 1;
+    }
+}
+
+fn spec_says(rt: &Runtime<State>, text: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.path.contains("welcome-spec") && e.text.as_deref() == Some(text))
+}
+
+/// A first launch connects to nothing. The welcome asks what this Mac is for, by keys alone: a
+/// client opens the connect dialog and starts nothing; the commander starts `ftll up` once, says
+/// why if it takes long, and when it answers moves on to the agent check.
+#[test]
+fn the_role_comes_first_and_only_the_commander_starts_anything() {
+    let starts = Arc::new(Starts::default());
+    let connector = starts.clone();
+    let (mut rt, rec) = runtime(|s| {
+        super::scenes::welcome(s);
+        s.store.connection = Connection::default();
+    });
+    rt.update(move |s: &mut State, _| s.machines.connector = Some(connector));
+    rt.frame(1.0 / 60.0);
+    // A client by default: the case with nothing to start.
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Connect to my commander")
+    );
+    assert!(spec_says(&rt, "Nothing"), "a client listens on nothing");
+    key(&mut rt, Key::Text("2".into()), Mods::default());
+    assert!(spec_says(&rt, "ftll up"));
+    key(&mut rt, Key::Up, Mods::default());
+    assert_eq!(rt.state.role_pick(), ftll_client::role::Role::Client);
+
+    enter(&mut rt);
+    assert!(rt.state.machines.connect.is_some(), "the connect dialog");
+    assert_eq!(*starts.commander.lock().unwrap(), 0, "a client starts nothing");
+    rt.update(|s: &mut State, _| s.close_connect());
+    rt.frame(1.0 / 60.0);
+
+    key(&mut rt, Key::Text("2".into()), Mods::default());
+    enter(&mut rt);
+    enter(&mut rt);
+    assert_eq!(*starts.commander.lock().unwrap(), 1, "started once");
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Starting FTLL"));
+    assert!(rt.find("onboarding-progress").is_some());
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Disconnected {
+            reason: "connection refused".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("welcome-trouble").is_none(),
+        "the first tries are expected to fail"
+    );
+    rt.update(|s: &mut State, _| s.onboarding.now += 30.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("welcome-trouble").is_some());
+
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("forge".into()),
+            log: "log-forge".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.onboarding.open,
+        "a joined commander would close it; this one is ours"
+    );
+    let state = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::State)));
+    reply(
+        &mut rt,
+        state,
+        Reply::Setup(setup::Reply::Progress {
+            progress: Progress {
+                step: Step::Welcome,
+                finished: false,
+                facts: Vec::new(),
+                saved: None,
+                folder: None,
+            },
+        }),
+    );
+    assert_eq!(rt.state.onboarding.step, Step::Agent);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Commander),
+        Some("forge is the commander")
+    );
+    assert!(
+        rec.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Setup(setup::Command::Doctor { .. })))
+    );
+}
+
+/// A client on a fresh Mac: whichever commander answers after the connect dialog is the one it
+/// joined, and the app opens on it.
+#[test]
+fn a_fresh_client_opens_on_the_commander_it_joined() {
+    let (mut rt, _) = runtime(|s| {
+        super::scenes::welcome(s);
+        s.store.connection = Connection::default();
+    });
+    enter(&mut rt);
+    assert!(rt.state.machines.connect.is_some());
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("tower".into()),
+            log: "log-tower".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.onboarding.open, "the app opens on tower");
 }

@@ -24,6 +24,12 @@ pub type Scene = (&'static str, fn(&mut State));
 pub const SCENES: &[Scene] = &[
     // Onboarding
     ("ob-welcome", crate::onboarding::scenes::welcome),
+    // Roles (O2)
+    (
+        "ob-welcome-commander",
+        crate::onboarding::scenes::welcome_commander,
+    ),
+    ("ob-welcome-starting", crate::onboarding::scenes::welcome_starting),
     ("ob-commander", crate::onboarding::scenes::commander),
     ("ob-commander-join", crate::onboarding::scenes::commander_join),
     ("ob-agent-checking", crate::onboarding::scenes::agent_checking),

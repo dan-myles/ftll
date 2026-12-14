@@ -288,7 +288,7 @@ fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
 #[test]
 fn welcome_returns_with_its_action_and_then_sleeps() {
     for reduced in [false, true] {
-        let mut rt = open(crate::onboarding::scenes::welcome, reduced);
+        let mut rt = open(crate::onboarding::scenes::welcome_here, reduced);
         rt.frame(0.);
         rt.update(|s, tx| {
             s.onboarding_continue();

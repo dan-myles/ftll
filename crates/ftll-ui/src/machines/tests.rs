@@ -49,6 +49,8 @@ impl super::Connector for Joins {
     fn remote(&self) -> Option<String> {
         None
     }
+
+    fn commander(&self) {}
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {

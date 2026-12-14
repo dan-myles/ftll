@@ -15,6 +15,9 @@ use crate::app::State;
 
 pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-welcome", welcome),
+    // Roles (O2)
+    ("ob-welcome-commander", welcome_commander),
+    ("ob-welcome-starting", welcome_starting),
     ("ob-commander", commander),
     ("ob-commander-join", commander_join),
     ("ob-agent-checking", agent_checking),
@@ -70,8 +73,25 @@ const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from stapler");
 const TOOLS: (Step, &str) = (Step::Tools, "Executor holds your tools");
 const PROJECT: (Step, &str) = (Step::Project, "ftll is the first project");
 
+/// Roles (O2): a first launch, linked to nothing, the client highlighted.
 pub fn welcome(s: &mut State) {
     base(s, Step::Welcome, &[]);
+    s.store.connection = Connection::default();
+}
+
+/// The welcome on a Mac already linked to its own commander: setup run again, or resumed.
+pub fn welcome_here(s: &mut State) {
+    base(s, Step::Welcome, &[]);
+}
+
+pub fn welcome_commander(s: &mut State) {
+    welcome(s);
+    s.onboarding.pick = Some(ftll_client::role::Role::Commander);
+}
+
+pub fn welcome_starting(s: &mut State) {
+    welcome_commander(s);
+    s.onboarding.starting = Some(-3.0);
 }
 
 pub fn commander(s: &mut State) {

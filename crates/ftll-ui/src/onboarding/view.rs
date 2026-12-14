@@ -9,7 +9,7 @@ use ftll_protocol::executor::{self, PINNED};
 use ftll_protocol::setup::{Check, Fix, Found, Step, Verdict};
 use rune::{El, Tx, col, el, row};
 
-use super::{Tools, count, executor_running, machine};
+use super::{MacRole, Tools, count, executor_running, machine};
 use crate::app::State;
 use crate::theme::dither::{self, id};
 use crate::theme::parts::{self, Button, Keys, Look, Tone};
@@ -386,9 +386,10 @@ fn failed(s: &State) -> bool {
     ob.step == Step::Agent && ob.report.as_ref().is_some_and(|r| !r.passed())
 }
 
-/// Print only facts the client knows. The fleet can arrive after setup opens.
+/// Roles (O2): what the highlighted role runs and keeps on this Mac, row by row, so the choice
+/// says what it changes before anything does.
 fn specification(s: &State, th: &Theme) -> El {
-    let entry = |label: &str, value: String| {
+    let entry = |label: String, value: El| {
         row()
             .w_full()
             .center_y()
@@ -397,30 +398,159 @@ fn specification(s: &State, th: &Theme) -> El {
             .border_sides(glass::BOTTOM, th.line)
             .child(text::caption(th, label))
             .child(el().grow(1.))
-            .child(text::clipped(th, value, text::CODE).color(th.ink).shrink())
+            .child(value.shrink())
+    };
+    let plain = |v: String| text::clipped(th, v, text::UI).color(th.ink);
+    let code = |v: String| text::clipped(th, v, text::CODE).color(th.ink);
+    let rows: Vec<(String, El)> = match s.role_pick() {
+        MacRole::Client => vec![
+            (
+                localized!(th, "Runs", "Ejecuta"),
+                plain(localized!(th, "This app only", "Solo esta app")),
+            ),
+            (
+                th.tr("Keeps").into(),
+                plain(localized!(
+                    th,
+                    "A pairing in the keychain",
+                    "Un emparejamiento en el llavero"
+                )),
+            ),
+            (
+                th.tr("Listens on").into(),
+                plain(localized!(th, "Nothing", "Nada")),
+            ),
+            (
+                localized!(th, "Threads run on", "Los hilos se ejecutan en"),
+                plain(localized!(
+                    th,
+                    "Your commander's machines",
+                    "Los equipos de tu coordinador"
+                )),
+            ),
+        ],
+        MacRole::Commander => vec![
+            (localized!(th, "Runs", "Ejecuta"), code("ftll up".into())),
+            (th.tr("Keeps").into(), code(s.onboarding.folder().to_owned())),
+            (
+                th.tr("Listens on").into(),
+                plain(localized!(
+                    th,
+                    "This Mac only, until you add a machine",
+                    "Solo este Mac, hasta que añadas un equipo"
+                )),
+            ),
+            (
+                localized!(th, "Threads run on", "Los hilos se ejecutan en"),
+                plain(localized!(
+                    th,
+                    "This Mac, with OpenCode",
+                    "Este Mac, con OpenCode"
+                )),
+            ),
+        ],
     };
     col()
         .key("welcome-spec")
         .w_full()
         .border_sides(glass::TOP, th.line_strong)
-        .children(match &s.store.connection {
-            ftll_client::Connection::Connected { machine } => {
-                Some(entry(th.tr("Commander"), machine.to_string()))
-            }
-            _ => None,
-        })
-        .child(entry(th.tr("Agent"), "OpenCode".to_owned()))
-        .children(crate::machines::fleet(s).map(|fleet| {
-            entry(
-                &localized!(th, "Satellites", "Satélites"),
-                fleet.machines.len().to_string(),
-            )
-        }))
+        .children(rows.into_iter().map(|(label, value)| entry(label, value)))
 }
 
-/// The first screen pairs the plot with the machine this setup will use.
+/// Roles (O2): one role as an engineered key: its number cap, what it is, and the check on the
+/// one highlighted.
+fn role_key(th: &Theme, role: MacRole, chosen: bool, title: String, detail: String) -> El {
+    let (key, cap) = match role {
+        MacRole::Client => ("role-client", "1"),
+        MacRole::Commander => ("role-commander", "2"),
+    };
+    let r = row()
+        .key(key)
+        .role("radio")
+        .label(title.clone())
+        .w_full()
+        .px(space::X5)
+        .py(space::X4)
+        .gap(space::X4)
+        .center_y()
+        .radius(radius::CARD)
+        .border(1.0, if chosen { th.line_strong } else { th.line })
+        .motion(motion::SNAP)
+        .child(parts::key_cap(th, Keys::Text(cap)))
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text::line(th, title, text::READ_STRONG).color(th.ink))
+                .child(prose(th, &detail, text::UI, th.ink2)),
+        );
+    let r = if chosen {
+        glass::lit(th, r).child(parts::glyph(parts::Glyph::Check, th.ink))
+    } else {
+        motion::hover(r.hit(), th.hover).child(el().size(size::GLYPH, size::GLYPH))
+    };
+    r.on_press(move |s: &mut State| s.pick_role(role))
+}
+
+/// The welcome's action for the highlighted role.
+fn role_action(s: &State) -> String {
+    if s.onboarding.starting.is_some() {
+        return localized!(s, "Starting FTLL", "Iniciando FTLL");
+    }
+    match s.role_pick() {
+        MacRole::Client => localized!(s, "Connect to my commander", "Conectar a mi coordinador"),
+        MacRole::Commander => localized!(s, "Start the commander", "Iniciar el coordinador"),
+    }
+}
+
+/// The first screen asks what this Mac is for, and nothing runs on it until that is answered.
 fn welcome(s: &State, th: &Theme, room: f32) -> El {
     let pad = ((room - size::GREETING) * 0.5).max(space::X8);
+    let ob = &s.onboarding;
+    let pick = s.role_pick();
+    let keys = col()
+        .key("welcome-roles")
+        .role("radiogroup")
+        .w_full()
+        .gap(space::X3)
+        .child(role_key(
+            th,
+            MacRole::Client,
+            pick == MacRole::Client,
+            localized!(th, "Connect to my commander", "Conectar a mi coordinador"),
+            localized!(
+                th,
+                "Use the commander you run on another machine.",
+                "Usa el coordinador que tienes en otro equipo."
+            ),
+        ))
+        .child(role_key(
+            th,
+            MacRole::Commander,
+            pick == MacRole::Commander,
+            localized!(th, "This Mac is the commander", "Este Mac es el coordinador"),
+            localized!(
+                th,
+                "It keeps your projects and threads, and runs them.",
+                "Guarda tus proyectos e hilos, y los ejecuta."
+            ),
+        ));
+    let busy = ob.starting.is_some();
+    let action = Button::new(role_action(s))
+        .tone(Tone::Primary)
+        .keys(Keys::Return)
+        .large()
+        .look(if busy { Look::Disabled } else { Look::Rest })
+        .build(th)
+        .key("onboarding-continue")
+        .on_press(|s: &mut State| s.onboarding_continue());
+    // Roles (O2): a start that takes long says why, once the first tries are past.
+    let trouble = ob
+        .starting
+        .filter(|since| ob.now - since > START_PATIENCE)
+        .and(ob.trouble.clone());
     let copy = col()
         .key("welcome")
         .w_full()
@@ -439,24 +569,33 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
                 th,
                 localized!(
                     th,
-                    "Start a thread on this machine. Connect others when you need them.",
-                    "Inicia un hilo en este equipo. Conecta otros cuando los necesites."
+                    "What is this Mac for? Nothing starts on it until you choose.",
+                    "¿Para qué es este Mac? Nada se inicia en él hasta que elijas."
                 ),
                 text::READ,
             )
             .color(th.ink2),
         )
-        .child(
-            row().pt(space::X4).gap(space::X3).center_y().child(
-                Button::new(th.tr(GET_STARTED))
-                    .tone(Tone::Primary)
-                    .keys(Keys::Return)
-                    .large()
-                    .build(th)
-                    .key("onboarding-continue")
-                    .on_press(|s: &mut State| s.onboarding_continue()),
-            ),
-        );
+        .child(keys)
+        .child(specification(s, th))
+        .children(ob.starting.map(|since| {
+            running_track(
+                s,
+                th,
+                &localized!(th, "Starting FTLL on this Mac", "Iniciando FTLL en este Mac"),
+                since,
+            )
+        }))
+        .children(trouble.map(|t| text::para(th, t, text::UI).color(th.ink2).key("welcome-trouble")))
+        .children(ob.error.clone().map(|e| {
+            row()
+                .key("onboarding-error")
+                .w_full()
+                .gap(space::X3)
+                .child(el().pt(space::X1).child(parts::mark(th, Status::Failed)))
+                .child(text::para(th, e, text::READ).color(th.ink).grow(1.0).shrink())
+        }))
+        .child(row().pt(space::X2).gap(space::X3).center_y().child(action));
     col()
         .w_full()
         .grow(1.0)
@@ -474,15 +613,14 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
                 .child(el().grow(1.))
                 .child(text::caption(th, format!("FTLL  v{}", env!("CARGO_PKG_VERSION")))),
         )
-        .child(el().grow(1.0))
+        .child(el().grow(1.0).min_h(space::X6))
         .child(motion::stage_in(copy, 0.0))
         .child(el().grow(1.0))
-        .child(specification(s, th))
         .child(foot_hint(th).pt(space::X6))
 }
 
-/// The welcome's one action. Not the machine's name: few people know their Mac's hostname.
-const GET_STARTED: &str = "Get started";
+/// Seconds a start may take before the welcome says what the link last heard.
+const START_PATIENCE: f64 = 8.0;
 
 /// The welcome's foot: how to come back here later.
 fn foot_hint(th: &Theme) -> El {
@@ -586,7 +724,7 @@ pub fn primary_action(s: &State) -> Option<String> {
     th.language = s.language();
     let page = match s.onboarding.step {
         Step::Accounts => connect(s, &th),
-        Step::Welcome => return Some(s.tr(GET_STARTED).into()),
+        Step::Welcome => return Some(role_action(s)),
         Step::Commander => commander(s, &th),
         Step::Agent => agent(s, &th),
         Step::Import => import(s, &th),

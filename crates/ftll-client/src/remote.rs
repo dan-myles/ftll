@@ -130,13 +130,7 @@ impl Dialer for RemoteDialer {
 
 /// The app's data folder: `$FTLL_DATA_DIR/client`, else `~/.ftll/client`.
 pub fn data_dir() -> Option<PathBuf> {
-    let root = match std::env::var_os("FTLL_DATA_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?).join(".ftll")
-        }
-    };
-    Some(root.join("client"))
+    Some(crate::role::root()?.join("client"))
 }
 
 fn sentence(text: &str) -> String {

@@ -56,6 +56,9 @@ pub trait Connector {
     fn go_local(&self);
     /// The commander this app is paired with, when it isn't this machine's.
     fn remote(&self) -> Option<String>;
+    // Roles (O2)
+    /// Makes this Mac the commander: keeps the role and starts `ftll up`, then connects to it.
+    fn commander(&self);
 }
 
 /// What the Machines screen and its dialogs hold.

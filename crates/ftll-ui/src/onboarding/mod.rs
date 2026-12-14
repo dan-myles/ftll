@@ -18,6 +18,7 @@ pub mod scenes;
 use std::collections::BTreeSet;
 
 use ftll_client::Update;
+use ftll_client::role::Role as MacRole;
 use ftll_protocol::config::{self, Assignment, Scope};
 use ftll_protocol::executor::{self, Mode};
 use ftll_protocol::link::Role;
@@ -122,6 +123,15 @@ pub struct Onboarding {
     // Dogfood follow-ups (F3)
     /// The commander's FTLL folder as it names it (`~/.ftll`), once it said.
     pub folder: Option<String>,
+    // Roles (O2)
+    /// The welcome's highlighted role, once the user moved it ([`State::role_pick`]).
+    pub pick: Option<MacRole>,
+    /// When "This Mac is the commander" started `ftll up`, until this Mac's FTLL answers.
+    pub starting: Option<f64>,
+    /// The link came up after the welcome started it: `setup.state`'s answer moves on from there.
+    started: bool,
+    /// Why this Mac's FTLL hasn't answered yet, while it starts.
+    pub trouble: Option<String>,
 }
 
 impl Onboarding {
@@ -173,6 +183,7 @@ impl Onboarding {
     /// Whether anything on this step is running: the live dither steps and the button waits.
     pub fn running(&self) -> bool {
         match self.step {
+            Step::Welcome => self.starting.is_some(),
             Step::Agent => self.doctor.busy() || self.fixing.busy(),
             Step::Import => self.scanning.busy() || self.applying.busy(),
             Step::Tools => self.installing.busy() || self.executor_ask.busy(),
@@ -262,6 +273,62 @@ impl State {
         }
     }
 
+    // Roles (O2)
+
+    /// The role the welcome has highlighted: the user's pick, else this Mac's commander when the
+    /// app already talks to one, else a client (the case with nothing to start).
+    pub fn role_pick(&self) -> MacRole {
+        self.onboarding.pick.unwrap_or(match self.store.connection {
+            ftll_client::Connection::Connected { .. } => MacRole::Commander,
+            _ => MacRole::Client,
+        })
+    }
+
+    /// Highlights `role` on the welcome.
+    pub fn pick_role(&mut self, role: MacRole) {
+        if !self.onboarding.running() {
+            self.onboarding.pick = Some(role);
+        }
+    }
+
+    /// Acts on the welcome's choice. A client opens the connect dialog and starts nothing on this
+    /// Mac; the commander starts `ftll up` (or, already linked to this Mac's, moves on to the
+    /// agent check).
+    fn choose_role(&mut self) {
+        let connected = matches!(self.store.connection, ftll_client::Connection::Connected { .. });
+        match self.role_pick() {
+            MacRole::Client => {
+                self.onboarding.join = true;
+                // Whatever answers next is the commander joined; on a fresh Mac nothing else will.
+                self.onboarding.joining_from = Some(if connected { machine(self) } else { String::new() });
+                self.open_connect();
+            }
+            MacRole::Commander => {
+                self.onboarding.join = false;
+                self.onboarding.joining_from = None;
+                if connected {
+                    let name = machine(self);
+                    self.onboarding
+                        .settle(Step::Commander, format!("{name} is the commander"));
+                    self.onboarding_go(Step::Agent);
+                    return;
+                }
+                let Some(connector) = self.machines.connector.clone() else {
+                    self.onboarding.error = Some(localized!(
+                        self,
+                        "This window can't start FTLL on this Mac.",
+                        "Esta ventana no puede iniciar FTLL en este Mac."
+                    ));
+                    return;
+                };
+                self.onboarding.error = None;
+                self.onboarding.trouble = None;
+                self.onboarding.starting = Some(self.onboarding.now);
+                connector.commander();
+            }
+        }
+    }
+
     /// Opens `step` and starts what it runs on arrival.
     pub fn onboarding_go(&mut self, step: Step) {
         let ob = &mut self.onboarding;
@@ -312,7 +379,7 @@ impl State {
         }
         let ob = &self.onboarding;
         match ob.step {
-            Step::Welcome => self.onboarding_go(Step::Commander),
+            Step::Welcome => self.choose_role(),
             // BYOK (K1): handled above, as the account step.
             Step::Accounts => self.leave_connect(),
             // Connecting happens in the Fleet UI's dialog; once linked, that commander is set up.
@@ -391,6 +458,11 @@ impl State {
             return;
         }
         if step == Step::Welcome || self.onboarding.running() {
+            return;
+        }
+        // Roles (O2): the role is chosen on the welcome, so the agent check goes back there.
+        if step == Step::Agent {
+            self.onboarding_go(Step::Welcome);
             return;
         }
         // Back from the setup step is the account step.
@@ -654,8 +726,13 @@ impl State {
                 self.onboarding.open = false;
                 self.onboarding.joining_from = None;
             }
-            // Where onboarding is, asked on every connection; a step open now stays open.
-            Update::Connected { .. } if !self.onboarding.open => {
+            // Where onboarding is, asked on every connection; a step open now stays open. Roles
+            // (O2): or this Mac's FTLL answered after the welcome started it.
+            Update::Connected { .. } if !self.onboarding.open || self.onboarding.starting.is_some() => {
+                if self.onboarding.starting.take().is_some() {
+                    self.onboarding.started = true;
+                    self.onboarding.trouble = None;
+                }
                 // Quietly: the app works without an answer, so a missing one is no banner.
                 let id = self
                     .outbox
@@ -665,6 +742,9 @@ impl State {
                     id,
                     since: self.onboarding.now,
                 };
+            }
+            Update::Disconnected { reason } if self.onboarding.starting.is_some() => {
+                self.onboarding.trouble = Some(sentence(reason));
             }
             Update::Replied { request, reply } => self.onboarding_replied(request, reply),
             Update::Failed { request, error, .. } => self.onboarding_failed(request, error),
@@ -702,12 +782,24 @@ impl State {
             if let Reply::Setup(setup::Reply::Progress { progress }) = reply {
                 ob.folder.clone_from(&progress.folder);
             }
+            let started = std::mem::take(&mut ob.started);
             if let Reply::Setup(setup::Reply::Progress { progress }) = reply
                 && !progress.finished
             {
                 ob.open = true;
                 ob.facts = progress.facts.clone();
-                self.onboarding_go(progress.step);
+                // Roles (O2): the welcome already chose this Mac as the commander.
+                if started && matches!(progress.step, Step::Welcome | Step::Commander) {
+                    let name = machine(self);
+                    self.onboarding
+                        .settle(Step::Commander, format!("{name} is the commander"));
+                    self.onboarding_go(Step::Agent);
+                } else {
+                    self.onboarding_go(progress.step);
+                }
+            } else if started {
+                // A commander already set up: the app opens on it.
+                ob.open = false;
             }
         } else if ob.doctor.is(request) || ob.fixing.is(request) {
             ob.doctor = Ask::default();
@@ -862,6 +954,23 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             _ => {}
+        }
+    }
+    // Roles (O2): the welcome's keys pick what this Mac is for.
+    if s.onboarding.step == Step::Welcome && !key.mods.cmd {
+        let other = match s.role_pick() {
+            MacRole::Client => MacRole::Commander,
+            MacRole::Commander => MacRole::Client,
+        };
+        let role = match &key.key {
+            Key::Up | Key::Down => Some(other),
+            Key::Text(text) if text == "1" => Some(MacRole::Client),
+            Key::Text(text) if text == "2" => Some(MacRole::Commander),
+            _ => None,
+        };
+        if let Some(role) = role {
+            s.pick_role(role);
+            return true;
         }
     }
     match &key.key {

@@ -95,7 +95,7 @@ pub mod widgets;
 // Thread windows (N1)
 mod windows;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ftll_client::{Client, ClientConfig, LocalDevice};
@@ -142,7 +142,7 @@ pub struct Platform {
 /// Opens the app and connects it with `config` once the window is up. Headless runs
 /// (`--snap out.png --scene NAME`) never connect: they draw the scene.
 pub fn run(config: ClientConfig) {
-    run_with(config, Platform::default());
+    run_with(ftll_client::Launch::configured(config), Platform::default());
 }
 
 /// AppKit connects to the spelling service on the first nonempty field.
@@ -172,27 +172,39 @@ pub fn run_scene(port: Option<u16>) {
     let handle = app.handle();
     app.on_ready(move |_| {
         if let Some(config) = config.take() {
-            connect(&handle, config);
+            let name = config.name.clone();
+            connect(&handle, &name, Some(config), Arc::new(AtomicBool::new(true)));
         }
     })
     .run();
 }
 
-/// The app's own files, saved through `ftll-client` off the UI thread.
-struct UserFiles(ftll_client::userdata::Writer);
+/// The app's own files, saved through `ftll-client` off the UI thread. Roles (O2): nothing is
+/// written until this Mac has a role, so a window opened and closed without choosing leaves no
+/// folder behind.
+struct UserFiles(ftll_client::userdata::Writer, Arc<AtomicBool>);
 
 impl keys::Files for UserFiles {
     fn save(&self, name: &'static str, contents: String) {
-        self.0.save(name, contents);
+        if self.1.load(Ordering::SeqCst) {
+            self.0.save(name, contents);
+        }
     }
 
     fn save_now(&self, name: &'static str, contents: String) {
-        self.0.save_now(name, contents);
+        if self.1.load(Ordering::SeqCst) {
+            self.0.save_now(name, contents);
+        }
     }
 }
 
-/// [`run`] with the host's [`Platform`].
-pub fn run_with(config: ClientConfig, platform: Platform) {
+/// [`run`] with the host's [`Platform`]. With no role chosen (`launch.config` is `None`) the
+/// window opens on the role choice and connects to nothing until the user picks one.
+pub fn run_with(launch: ftll_client::Launch, platform: Platform) {
+    let chosen = Arc::new(AtomicBool::new(launch.role.is_some()));
+    let choosing = launch.role.is_none();
+    let config = launch.config;
+    let name = launch.name;
     // Palette, keys and notifications: what the last launch left, read before the window opens
     // (it places the window). Small files, and no frame waits on them.
     let read = |name| ftll_client::userdata::read(name).ok().flatten();
@@ -241,6 +253,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     let handle = app.handle();
     let mut config = Some(config);
     let mut remembered = Some((keybindings, remembered, device));
+    let files_chosen = chosen.clone();
     app.on_ready(move |window| {
         // Palette, keys and notifications
         if let Some((keybindings, remembered, device)) = remembered.take() {
@@ -249,11 +262,20 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             let studio = studio.take();
             let window = window.clone();
             let app = handle.clone();
+            let files_chosen = files_chosen.clone();
             handle.update(move |s: &mut State, _| {
                 s.load_keybindings(keybindings.as_deref());
                 s.remember(remembered);
                 s.keys.window = Some(window);
-                s.keys.files = Some(Arc::new(UserFiles(ftll_client::userdata::Writer::start())));
+                s.keys.files = Some(Arc::new(UserFiles(
+                    ftll_client::userdata::Writer::start(),
+                    files_chosen,
+                )));
+                // Roles (O2): nothing chosen yet, so the first thing shown is what this Mac is for.
+                if choosing {
+                    s.onboarding.open = true;
+                    s.onboarding.step = ftll_protocol::setup::Step::Welcome;
+                }
                 // Settings and providers
                 s.load_device_settings(device);
                 s.register_window(app);
@@ -265,7 +287,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             });
         }
         let Some(config) = config.take() else { return };
-        connect(&handle, config);
+        connect(&handle, &name, config, chosen.clone());
     })
     .run();
 }
@@ -303,7 +325,9 @@ fn window_app(size: (f32, f32)) -> App<State> {
     ftll_design::window::apply(app, APP_LOOK)
 }
 
-fn connect(handle: &AppHandle<State>, config: ClientConfig) {
+/// Starts the window's link with `config`, or, with none (no role chosen yet), only readies the
+/// connector the role choice starts one through.
+fn connect(handle: &AppHandle<State>, name: &str, config: Option<ClientConfig>, chosen: Arc<AtomicBool>) {
     // Composer: attachment previews, and the app's own machine (files to attach, prefs).
     let wake = handle.clone();
     let images = rune::ImageCache::new(Arc::new(move || wake.update(|_: &mut State, _| {})));
@@ -325,14 +349,21 @@ fn connect(handle: &AppHandle<State>, config: ClientConfig) {
     // Fleet UI: the connection can move to another commander, so it is the host's to restart.
     let host = Host(Arc::new(Inner {
         handle: handle.clone(),
-        name: config.name.clone(),
+        name: name.to_owned(),
         generation: Arc::new(AtomicU64::new(0)),
-        remote: Mutex::new(config.remote.as_ref().map(|r| r.commander.clone())),
+        remote: Mutex::new(
+            config
+                .as_ref()
+                .and_then(|c| c.remote.as_ref().map(|r| r.commander.clone())),
+        ),
+        chosen,
     }));
-    let fixed = config.launch.is_none() && config.remote.is_none();
-    host.0.start(config);
-    if fixed {
-        return;
+    if let Some(config) = config {
+        let fixed = config.launch.is_none() && config.remote.is_none();
+        host.0.start(config);
+        if fixed {
+            return;
+        }
     }
     let connector: Arc<dyn machines::Connector + Send + Sync> = Arc::new(host);
     handle.update(move |s: &mut State, _| s.machines.connector = Some(connector));
@@ -349,9 +380,23 @@ struct Inner {
     generation: Arc<AtomicU64>,
     /// The paired commander, when the app talks to one on another machine.
     remote: Mutex<Option<String>>,
+    /// Roles (O2): this Mac has a role, so the app may keep its files.
+    chosen: Arc<AtomicBool>,
 }
 
 impl Inner {
+    /// Roles (O2): keeps `role` as this Mac's. Blocking: called on the connector's threads.
+    fn choose(&self, role: ftll_client::role::Role) {
+        if let Some(root) = ftll_client::role::root()
+            && let Err(error) = ftll_client::role::choose(&root, role)
+        {
+            let notice = format!("Could not keep this Mac's role: {error}");
+            self.handle
+                .update(move |s: &mut State, _| s.notice = Some(notice));
+        }
+        self.chosen.store(true, Ordering::SeqCst);
+    }
+
     fn set_remote(&self, remote: Option<String>) {
         *self
             .remote
@@ -408,6 +453,7 @@ impl machines::Connector for Host {
             };
             match outcome {
                 Ok((remote, commander)) => {
+                    inner.choose(ftll_client::role::Role::Client);
                     inner.set_remote(Some(remote.commander.clone()));
                     let mut config = ftll_client::local_config(&inner.name);
                     config.remote(remote);
@@ -437,7 +483,16 @@ impl machines::Connector for Host {
                     ));
                 });
             }
+            inner.choose(ftll_client::role::Role::Commander);
             inner.set_remote(None);
+            inner.start(ftll_client::local_config(&inner.name));
+        });
+    }
+
+    fn commander(&self) {
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            inner.choose(ftll_client::role::Role::Commander);
             inner.start(ftll_client::local_config(&inner.name));
         });
     }

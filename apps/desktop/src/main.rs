@@ -1,5 +1,7 @@
 //! The desktop host, `ftll-desktop`. All of the app lives in `ftll-ui`; this only opens it against
-//! this machine's FTLL, which `ftll-client` starts (`ftll up`) when none is running.
+//! the commander this Mac's role names (`ftll-client`'s `app_launch`). On a first launch that is
+//! none: the window asks what this Mac is for, and only "This Mac is the commander" starts
+//! `ftll up`.
 //! `cargo desktop` opens the window; `cargo desktop -- --snap ftll.png --scene streaming` renders it
 //! headless.
 //!
@@ -41,7 +43,7 @@ fn scene_port(
 }
 
 fn main() {
-    // Check before --check or app_config can launch FTLL or load a saved pairing.
+    // Check before --check or app_launch can launch FTLL or load a saved pairing.
     if std::env::args().any(|arg| arg == "--scene" || arg.starts_with("--scene=")) {
         let port = scene_port(
             std::env::args().any(|arg| arg == "--realtime"),
@@ -57,9 +59,10 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => println!("ftll-desktop {}", env!("CARGO_PKG_VERSION")),
         Some("--check") => std::process::exit(check()),
-        // Fleet UI: the commander this app paired with, else this machine's.
+        // Fleet UI, roles (O2): the commander this app paired with, this machine's when it is the
+        // commander, or nothing until the window asks what this Mac is for.
         _ => ftll_ui::run_with(
-            ftll_client::app_config("ftll-desktop"),
+            ftll_client::app_launch("ftll-desktop"),
             ftll_ui::Platform {
                 notifier: Some(Box::new(notifier)),
                 speech: platform_speech(),

@@ -8,6 +8,7 @@
 //! - [`terminal`]: terminals on the machine: attach, input, resize, close, across reconnects.
 //! - [`device`]: the app's own machine off the UI thread: files to attach, and preferences.
 //! - [`remote`]: a commander on another machine: pairing with it from a link, dialing it pinned.
+//! - [`role`]: what this Mac is for, chosen before anything starts.
 //! - [`userdata`]: the app's own small files: keybindings, and what the window remembers.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
@@ -21,6 +22,8 @@ pub mod local;
 pub mod session_file;
 // Fleet UI
 pub mod remote;
+// Roles (O2)
+pub mod role;
 pub mod store;
 pub mod terminal;
 // Palette, keys and notifications
@@ -52,19 +55,63 @@ pub fn local_config(name: &str) -> ClientConfig {
     }
 }
 
-// Fleet UI
-/// What the app connects to: the commander it paired with on another machine
-/// ([`remote::join`]), or else this machine's ([`local_config`]). Blocking: it may ask the OS
-/// keychain, so a host calls it before its window opens.
-pub fn app_config(name: &str) -> ClientConfig {
-    let mut config = local_config(name);
-    let Some(dir) = remote::data_dir() else {
-        return config;
-    };
-    match remote::load(&dir) {
-        Ok(Some(paired)) => config.remote(paired),
-        Ok(None) => {}
-        Err(error) => tracing::warn!(%error, "could not read the paired commander; using this machine's"),
+// Fleet UI, roles (O2)
+/// What the app opens with: this Mac's role, and the connection it makes at once. With no role
+/// chosen there is no connection: the window asks first, and nothing starts until it is told.
+pub struct Launch {
+    /// How the app names itself to a commander.
+    pub name: String,
+    pub role: Option<role::Role>,
+    pub config: Option<ClientConfig>,
+}
+
+impl Launch {
+    /// A connection the host already decided on, such as a test daemon.
+    pub fn configured(config: ClientConfig) -> Self {
+        Self {
+            name: config.name.clone(),
+            role: Some(role::Role::Commander),
+            config: Some(config),
+        }
     }
-    config
+}
+
+/// What the app connects to: the commander it paired with on another machine
+/// ([`remote::join`]), this machine's when it is the commander ([`local_config`]), or nothing
+/// until a role is chosen. Blocking: it reads small files and may ask the OS keychain, so a host
+/// calls it before its window opens. It writes nothing.
+pub fn app_launch(name: &str) -> Launch {
+    let Some(root) = role::root() else {
+        return Launch {
+            name: name.to_owned(),
+            role: None,
+            config: None,
+        };
+    };
+    let role = role::read(&root).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read this Mac's role; asking again");
+        None
+    });
+    let config = match role {
+        None => None,
+        Some(role::Role::Commander) => Some(local_config(name)),
+        Some(role::Role::Client) => match remote::load(&root.join("client")) {
+            Ok(Some(paired)) => {
+                let mut config = local_config(name);
+                config.remote(paired);
+                Some(config)
+            }
+            // A client with no commander yet: the window asks for one. It never starts `ftll up`.
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "could not read the paired commander");
+                None
+            }
+        },
+    };
+    Launch {
+        name: name.to_owned(),
+        role,
+        config,
+    }
 }

@@ -269,7 +269,14 @@ impl State {
                     s.register_window(app);
                     crate::keys::menu::sync(s);
                 });
-                crate::connect(&handle, config);
+                // A thread window opens only once this Mac has a role and a link.
+                let name = config.name.clone();
+                crate::connect(
+                    &handle,
+                    &name,
+                    Some(config),
+                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+                );
             }
         });
         let key = format!("thread-{}", ftll_client::new_request_id());
