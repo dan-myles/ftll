@@ -51,22 +51,26 @@ fn mark(mode: RuntimeMode) -> Status {
 /// out); [`picker_menu`] is its menu.
 pub fn picker(s: &State, th: &Theme, keys: bool) -> El {
     let mode = s.runtime_mode();
-    parts::picker(th, th.tr(mode_label(mode)))
-        .key("runtime-mode")
-        .label(localized!(
-            th,
-            "Permissions: {}",
-            "Permisos: {}",
-            th.tr(mode_label(mode))
-        ))
-        .focusable(true)
-        .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
-        .help(localized!(
-            th,
-            "Permissions, {PICKER_KEYS}",
-            "Permisos, {PICKER_KEYS}"
-        ))
-        .on_press(|s: &mut State| s.toggle_mode_picker())
+    parts::key_open(
+        th,
+        parts::picker(th, th.tr(mode_label(mode))),
+        s.approvals.picker_open,
+    )
+    .key("runtime-mode")
+    .label(localized!(
+        th,
+        "Permissions: {}",
+        "Permisos: {}",
+        th.tr(mode_label(mode))
+    ))
+    .focusable(true)
+    .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
+    .help(localized!(
+        th,
+        "Permissions, {PICKER_KEYS}",
+        "Permisos, {PICKER_KEYS}"
+    ))
+    .on_press(|s: &mut State| s.toggle_mode_picker())
 }
 
 /// The picker's menu while it is open, anchored to [`picker`]'s trigger: its own element, so a

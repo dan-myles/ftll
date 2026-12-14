@@ -603,10 +603,24 @@ pub fn search_field(th: &Theme) -> El {
     .child(key_cap(th, Keys::Text("⌘K")))
 }
 
-/// A picker in the composer: a quiet 26 pt chip with a chevron.
+/// A secondary control as a square key with a hairline edge (DESIGN.md, controls).
+pub fn hairline_key(th: &Theme, e: El) -> El {
+    e.radius(radius::PIXEL).border(1.0, th.line)
+}
+
+/// A key whose menu is open stays down: the select fill and a firmer edge, until the menu closes.
+pub fn key_open(th: &Theme, e: El, open: bool) -> El {
+    if open {
+        e.fill(th.select).border(1.0, th.line_strong)
+    } else {
+        e
+    }
+}
+
+/// A picker in the composer: a 26 pt hairline key with a chevron.
 pub fn picker(th: &Theme, label_text: &str) -> El {
     motion::hover(
-        row()
+        hairline_key(th, row())
             .key(format!("picker-{label_text}"))
             .role("button")
             .label(label_text.to_string())
@@ -614,8 +628,7 @@ pub fn picker(th: &Theme, label_text: &str) -> El {
             .min_h(size::PILL)
             .px(space::X2)
             .gap(space::X1)
-            .center()
-            .radius(radius::CHIP),
+            .center(),
         th.hover,
     )
     .child(line(th, label_text, text::UI).color(th.ink2))

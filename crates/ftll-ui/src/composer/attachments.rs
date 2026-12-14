@@ -12,7 +12,7 @@ use ftll_protocol::{Attachment, AttachmentKind};
 use rune::{ClipboardContent, El, FileDialogOptions, Image, SurfaceFit, Tx, el, row};
 
 use crate::app::State;
-use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, motion, parts, radius, size, space, text};
 
 /// Pasted text this long or longer goes as a file instead of into the prompt.
 pub const LONG_PASTE_BYTES: usize = 32 * 1024;
@@ -356,10 +356,11 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                     .child(parts::glyph(parts::Glyph::Paperclip, th.ink3))
             }
         } else {
-            text::line(th, kind, text::FIGURE).color(th.ink3)
+            text::caption(th, kind)
         };
+        // A pending attachment is a hairline key, like the toolbar's below it.
         strip = strip.child(
-            glass::well(
+            parts::hairline_key(
                 th,
                 row()
                     .key(format!("attachment-{id}"))
@@ -375,7 +376,6 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                     })
                     .gap(space::X1 + 2.0)
                     .center_y(),
-                radius::CHIP,
             )
             .child(leading)
             .child(

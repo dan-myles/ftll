@@ -12,8 +12,8 @@ use crate::theme::{Theme, glass, icon, motion, parts, radius, size, space, text}
 
 /// Lines shown before "Show all" on a long patch.
 const PREVIEW_LINES: usize = 14;
-/// The line number column: five digits of `CODE`.
-const NUMBER_WIDTH: f32 = 36.0;
+/// One line-number column (old or new): four digits of `CODE`.
+const NUMBER_WIDTH: f32 = 30.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
@@ -27,8 +27,10 @@ pub enum LineKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line<'a> {
     pub kind: LineKind,
-    /// The line's number in the new file, or the old one for a removed line.
-    pub number: Option<u32>,
+    /// The line's number in the old file: none on an added line.
+    pub old: Option<u32>,
+    /// The line's number in the new file: none on a removed line.
+    pub new: Option<u32>,
     pub text: &'a str,
 }
 
@@ -51,7 +53,8 @@ pub fn lines(patch: &str) -> Vec<Line<'_>> {
             in_hunk = true;
             out.push(Line {
                 kind: LineKind::Hunk,
-                number: None,
+                old: None,
+                new: None,
                 text: raw,
             });
             continue;
@@ -70,22 +73,20 @@ pub fn lines(patch: &str) -> Vec<Line<'_>> {
                 continue;
             }
         };
-        let number = match kind {
-            LineKind::Removed => {
-                old += 1;
-                Some(old - 1)
-            }
-            LineKind::Added => {
-                new += 1;
-                Some(new - 1)
-            }
-            _ => {
-                old += 1;
-                new += 1;
-                Some(new - 1)
-            }
-        };
-        out.push(Line { kind, number, text });
+        let at_old = (kind != LineKind::Added).then(|| {
+            old += 1;
+            old - 1
+        });
+        let at_new = (kind != LineKind::Removed).then(|| {
+            new += 1;
+            new - 1
+        });
+        out.push(Line {
+            kind,
+            old: at_old,
+            new: at_new,
+            text,
+        });
     }
     out
 }
@@ -94,8 +95,8 @@ pub fn lines(patch: &str) -> Vec<Line<'_>> {
 pub fn counts(th: &Theme, additions: u32, deletions: u32) -> El {
     row()
         .gap(space::X2)
-        .child(text::line(th, format!("+{additions}"), text::FIGURE).color(th.ok))
-        .child(text::line(th, format!("−{deletions}"), text::FIGURE).color(th.fail))
+        .child(text::figure(th, format!("+{additions}")).color(th.ok))
+        .child(text::figure(th, format!("−{deletions}")).color(th.fail))
 }
 
 /// A path as its file name and, when it has one, the folder it is in.
@@ -429,12 +430,17 @@ pub fn line_view(th: &Theme, line: &Line<'_>) -> El {
                 .child(text::line(th, "⋯", text::CODE).color(th.ink3));
         }
     };
-    let number = line.number.map(|n| n.to_string()).unwrap_or_default();
+    let number = |n: Option<u32>| {
+        text::line(th, n.map(|n| n.to_string()).unwrap_or_default(), text::CODE)
+            .color(th.ink3)
+            .w(NUMBER_WIDTH)
+    };
     let mut e = row()
         .w_full()
         .px(space::X3)
         .gap(space::X2)
-        .child(text::line(th, number, text::CODE).color(th.ink3).w(NUMBER_WIDTH))
+        .child(number(line.old))
+        .child(number(line.new))
         .child(text::line(th, sign, text::CODE).color(th.ink3).w(space::X2))
         .child(
             text::clipped(th, line.text.to_owned(), text::CODE)
@@ -458,15 +464,16 @@ mod tests {
     #[test]
     fn a_patch_reads_as_numbered_lines() {
         let got = lines(PATCH);
-        let kinds: Vec<_> = got.iter().map(|l| (l.kind, l.number, l.text)).collect();
+        let kinds: Vec<_> = got.iter().map(|l| (l.kind, l.old, l.new, l.text)).collect();
+        // Two gutters: a removed line has no new number, an added one no old number.
         assert_eq!(
             kinds,
             [
-                (LineKind::Hunk, None, "@@ -1,3 +1,3 @@"),
-                (LineKind::Context, Some(1), "fn main() {"),
-                (LineKind::Removed, Some(2), "    println!(\"hello\");"),
-                (LineKind::Added, Some(2), "    println!(\"hello, world\");"),
-                (LineKind::Context, Some(3), "}"),
+                (LineKind::Hunk, None, None, "@@ -1,3 +1,3 @@"),
+                (LineKind::Context, Some(1), Some(1), "fn main() {"),
+                (LineKind::Removed, Some(2), None, "    println!(\"hello\");"),
+                (LineKind::Added, None, Some(2), "    println!(\"hello, world\");"),
+                (LineKind::Context, Some(3), Some(3), "}"),
             ]
         );
     }
@@ -474,8 +481,8 @@ mod tests {
     #[test]
     fn a_new_file_counts_from_one() {
         let got = lines("--- /dev/null\n+++ a.md\n@@ -0,0 +1,2 @@\n+# A\n+b\n");
-        assert_eq!(got[1].number, Some(1));
-        assert_eq!(got[2].number, Some(2));
+        assert_eq!((got[1].old, got[1].new), (None, Some(1)));
+        assert_eq!(got[2].new, Some(2));
         assert!(got[1..].iter().all(|l| l.kind == LineKind::Added));
     }
 

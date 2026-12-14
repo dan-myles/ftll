@@ -382,7 +382,12 @@ Use solid fills at the latest reply, near images and agent visuals, and under
 Reduce Transparency. When attachments, queued messages, limits or machine
 status appear above the field, give the whole composer a solid backing.
 
-The message field and its controls share a single outline. Group attachments and dictation
+The message field and its controls share a single outline: the control strip draws the
+sides and foot itself, so its recessed fill never breaks the frame. Model, effort and access
+are square hairline keys; a key whose menu is open stays down (select fill, firmer edge).
+Context use reads as eight cells beside its figure, the same cells as a diff's ratio; the
+cells step aside before any key gives up a letter, and the figure stays. Durations, counts
+and diff totals use `text::figure`, which never truncates; state words use `text::caption`. Group attachments and dictation
 before the model, effort, host and access controls. Send becomes Queue or Steer during a
 run. A separate Stop control remains available then. On narrow panels the toolbar wraps.
 

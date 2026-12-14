@@ -38,18 +38,38 @@ pub fn change_ratio(th: &Theme, added: u32, removed: u32) -> El {
         }))
 }
 
+/// How full something is, on the same eight cells as [`change_ratio`]: lit cells in `ink`, the
+/// rest a hairline grey. Anything above nothing lights one cell. The figure beside it carries the
+/// exact reading; the meter is presentation only.
+pub fn level_meter(th: &Theme, used: u64, total: u64, ink: rune::Color) -> El {
+    const CELLS: u64 = 8;
+    let lit = (used.min(total) * CELLS + total / 2)
+        .checked_div(total)
+        .unwrap_or(0)
+        .max(u64::from(used > 0 && total > 0));
+    row()
+        .role("presentation")
+        .gap(size::PIXEL)
+        .children((0..CELLS).map(|n| {
+            el().size(space::X1, space::X2)
+                .fill(if n < lit { ink } else { th.line_strong })
+        }))
+}
+
 /// A single panel with an inset control strip. The input and the toolbar share
 /// their outer corners so the menus can still open above the controls.
 pub fn console(th: &Theme, e: El) -> El {
     glass::card_at(th, e, radius::CARD).border(1.0, th.line_strong)
 }
 
+/// The strip draws the panel's sides and foot itself: its fill reaches the panel's edge, so the
+/// one outline runs unbroken round the field and its controls.
 pub fn console_controls(th: &Theme, e: El) -> El {
     e.px(space::X2)
         .py(space::X2)
         .corners([radius::PIXEL, radius::PIXEL, radius::CARD, radius::CARD])
         .fill(th.well)
-        .border_sides(glass::TOP, th.line_strong)
+        .border(1.0, th.line_strong)
 }
 
 /// Keep the signal and stop control distinct, even without colour.

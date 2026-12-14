@@ -255,9 +255,9 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// A chip that opens a picker: its words, then a chevron; the words end in an ellipsis before the
 /// chip pushes anything out.
-fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color) -> El {
-    motion::hover(
-        row()
+fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: bool) -> El {
+    let chip = motion::hover(
+        parts::hairline_key(th, row())
             .key(key.to_owned())
             .role("button")
             .hit()
@@ -267,12 +267,12 @@ fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color) -> El {
             .min_w(0.0)
             .px(space::X2)
             .gap(space::X1)
-            .center_y()
-            .radius(radius::CHIP),
+            .center_y(),
         th.hover,
-    )
-    .child(text::clipped(th, words, text::UI).color(ink).shrink())
-    .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
+    );
+    parts::key_open(th, chip, open)
+        .child(text::clipped(th, words, text::UI).color(ink).shrink())
+        .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
 }
 
 /// Below this width the toolbar takes two rows: the chips, then access and the discs.
@@ -313,26 +313,32 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     let compact = width > 0.0 && width < TWO_ROWS;
     // A run adds the stop disc; the meter steps aside sooner.
     let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
-    let model_chip = picker_chip(th, "model-chip", model_label.clone(), th.ink)
-        .label(localized!(
-            th,
-            "Model: {model_label} ({}Shift+M)",
-            "Modelo: {model_label} ({}Shift+M)",
-            mod_key()
-        ))
-        .help(localized!(th, "Model, {}Shift+M", "Modelo, {}Shift+M", mod_key()))
-        // The model's name gives way last: never to less than a short name, nor wider than its own.
-        .min_w(
-            (rune::text::measure(&model_label, &[], th.text(text::UI), None).0
-                + 2.0 * space::X2
-                + space::X1
-                + size::MARK)
-                .min(140.0),
-        )
-        .on_press_tx(|s: &mut State, tx: &mut Tx| {
-            s.open_model_picker();
-            tx.focus("model-search", false);
-        });
+    let model_chip = picker_chip(
+        th,
+        "model-chip",
+        model_label.clone(),
+        th.ink,
+        matches!(s.composer.picker, Some(Picker::Model { .. })),
+    )
+    .label(localized!(
+        th,
+        "Model: {model_label} ({}Shift+M)",
+        "Modelo: {model_label} ({}Shift+M)",
+        mod_key()
+    ))
+    .help(localized!(th, "Model, {}Shift+M", "Modelo, {}Shift+M", mod_key()))
+    // The model's name gives way last: never to less than a short name, nor wider than its own.
+    .min_w(
+        (rune::text::measure(&model_label, &[], th.text(text::UI), None).0
+            + 2.0 * space::X2
+            + space::X1
+            + size::MARK)
+            .min(140.0),
+    )
+    .on_press_tx(|s: &mut State, tx: &mut Tx| {
+        s.open_model_picker();
+        tx.focus("model-search", false);
+    });
     let mut chips = row()
         .key("composer-chips")
         .grow(1.0)
@@ -350,20 +356,34 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
             .and_then(|t| t.variant.as_deref())
             .map_or_else(|| th.tr("Default").to_owned(), effort_label);
         chips = chips.child(
-            picker_chip(th, "effort-chip", effort.clone(), th.ink3)
-                .label(localized!(
-                    th,
-                    "Effort: {effort} ({}Shift+E)",
-                    "Esfuerzo: {effort} ({}Shift+E)",
-                    mod_key()
-                ))
-                .help(localized!(
-                    th,
-                    "Effort, {}Shift+E",
-                    "Esfuerzo, {}Shift+E",
-                    mod_key()
-                ))
-                .on_press(|s: &mut State| s.open_effort_picker()),
+            picker_chip(
+                th,
+                "effort-chip",
+                effort.clone(),
+                th.ink3,
+                matches!(s.composer.picker, Some(Picker::Effort { .. })),
+            )
+            // An effort is one short word; it never truncates.
+            .min_w(
+                rune::text::measure(&effort, &[], th.text(text::UI), None).0
+                    + 2.0 * space::X2
+                    + space::X1
+                    + size::MARK
+                    + 2.0,
+            )
+            .label(localized!(
+                th,
+                "Effort: {effort} ({}Shift+E)",
+                "Esfuerzo: {effort} ({}Shift+E)",
+                mod_key()
+            ))
+            .help(localized!(
+                th,
+                "Effort, {}Shift+E",
+                "Esfuerzo, {}Shift+E",
+                mod_key()
+            ))
+            .on_press(|s: &mut State| s.open_effort_picker()),
         );
     }
     chips = chips
@@ -387,7 +407,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     if length > MAX_PROMPT_CHARS * 9 / 10 {
         let color = if input::too_long(s) { th.fail } else { th.ink3 };
         bar = bar.child(
-            text::line(th, format!("{length} / {MAX_PROMPT_CHARS}"), text::FIGURE)
+            text::figure(th, format!("{length} / {MAX_PROMPT_CHARS}"))
                 .key("composer-length")
                 .color(color)
                 .px(space::X2),
@@ -398,12 +418,21 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     {
         let window = usage.context_window.or(model.and_then(|m| m.context));
         let full = window.is_some_and(|w| usage.context_tokens * 10 > w * 8);
+        let ink = if full { th.fail } else { th.ink3 };
         bar = bar.child(
-            text::line(th, usage_label(usage.context_tokens, window), text::FIGURE)
+            row()
                 .key("context-usage")
                 .label(th.tr("Context window used"))
-                .color(if full { th.fail } else { th.ink3 })
-                .px(space::X2),
+                .gap(space::X2)
+                .center_y()
+                .px(space::X2)
+                // The meter steps aside before any key gives up a letter; the figure stays.
+                .children(
+                    window
+                        .filter(|_| roomy(680.0))
+                        .map(|w| parts::level_meter(th, usage.context_tokens, w, ink)),
+                )
+                .child(text::figure(th, usage_label(usage.context_tokens, window)).color(ink)),
         );
     }
     let bar = bar.child(send_buttons(s, th));
@@ -512,11 +541,11 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                             .pt(space::X2)
                             .gap(space::X2)
                             .center_y()
-                            .child(parts::label(&th, model.provider_name.clone(), th.ink3))
+                            // Provider and account in one caption face, as a group header.
+                            .child(text::figure(&th, model.provider_name.clone()))
                             .children(account.map(|label| {
-                                text::clipped(&th, label, text::UI)
+                                text::caption(&th, label)
                                     .key(format!("picker-account-{}", model.provider))
-                                    .color(th.ink2)
                                     .shrink()
                             })),
                     );

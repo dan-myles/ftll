@@ -223,7 +223,7 @@ pub fn line_row(
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
-        .children(duration(item).map(|d| text::caption(th, d)));
+        .children(duration(item).map(|d| text::figure(th, d)));
     if let Some(key) = toggle {
         line = motion::hover(
             line.role("button")
@@ -392,10 +392,11 @@ fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
                                 .child(text::line(th, tool.to_owned(), text::UI).color(th.ink2))
                                 .child(text::clipped(th, args, text::CODE).color(th.ink3).shrink())
                                 .child(rune::el().grow(1.0))
-                                .child(
-                                    text::line(th, state.to_owned(), text::FIGURE)
-                                        .color(if state == "error" { th.fail } else { th.ink3 }),
-                                ),
+                                .child(text::caption(th, state).color(if state == "error" {
+                                    th.fail
+                                } else {
+                                    th.ink3
+                                })),
                         );
                     }
                 }

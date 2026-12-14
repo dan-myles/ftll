@@ -221,14 +221,10 @@ fn plan(key: String, th: &Theme, todos: &[ftll_protocol::Todo]) -> El {
             .child(parts::label(th, "Plan", th.ink2))
             .child(parts::plan_bar(th, &steps))
             .child(el().grow(1.0))
-            .child(
-                text::line(
-                    th,
-                    localized!(th, "{done} of {}", "{done} de {}", todos.len()),
-                    text::FIGURE,
-                )
-                .color(th.ink3),
-            ),
+            .child(text::figure(
+                th,
+                localized!(th, "{done} of {}", "{done} de {}", todos.len()),
+            )),
     );
     for (n, todo) in todos.iter().enumerate() {
         let active = todo.status == TodoStatus::InProgress;
@@ -417,7 +413,7 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
                 .grow(1.0)
                 .shrink(),
         )
-        .child(text::line(th, steps, text::FIGURE).color(th.ink3))
+        .child(text::figure(th, steps))
         .child(chevron(th, open))
         .on_press(move |s: &mut State| s.toggle(&toggle));
     // A hairline card, open or closed; open, its work hangs beneath it on a rule.
@@ -644,9 +640,9 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
         // Projects and scripts: the turn's files put back, after a confirmation.
         .child(crate::scripts::view::restore_button(th, run))
         .children((!facts.is_empty()).then(|| {
-            text::line(th, facts.join(" · "), text::FIGURE)
+            text::caption(th, facts.join(" · "))
                 .key("turn-facts")
-                .color(th.ink3)
+                .shrink()
                 .ml(space::X2)
         }))
 }
