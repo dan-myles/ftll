@@ -1,9 +1,11 @@
 <!doctype html>
 <html>
 <head>
+<!-- The live data this page reads: its own store, the swarm, the project's threads. -->
 <meta name="ftll-data" content="store swarm threads">
 <title>Launch board</title>
 <style>
+  /* FTLL's tokens and stylesheet are already in the page: use the variables, add only layout. */
   .bar { display: flex; gap: var(--space-2); align-items: center; margin: var(--space-4) 0; }
   button {
     font: inherit; font-size: var(--size-ui); color: var(--ink); background: var(--bubble);
@@ -30,17 +32,21 @@
   <span class="caption" id="theme"></span>
 </div>
 <table><thead><tr><th>Thread</th><th>Status</th></tr></thead><tbody id="list"></tbody></table>
-<p class="caption" id="sandbox">Checking the sandbox</p>
 <script>
   const $ = (id) => document.getElementById(id);
+  // Write only what changed: the same value again is a no-op, but skipping it saves a round trip.
   const say = (key, value) => {
     if (JSON.stringify(ftll.store.get(key)) !== JSON.stringify(value)) ftll.store.set(key, value);
   };
+
+  // The store: shared with every viewer and with agents (store_write), live.
   ftll.on("store", (store) => {
     $("count").textContent = store.count || 0;
     $("goal").textContent = store.goal === undefined ? "none" : store.goal;
     if (store.goal !== undefined) say("goal_seen", store.goal);
   });
+
+  // The project's threads, newest first.
   ftll.on("threads", (threads) => {
     $("threads").textContent = threads.length;
     $("list").replaceChildren(
@@ -57,68 +63,16 @@
     );
     say("threads_seen", threads.length);
   });
+
   ftll.on("swarm", (swarm) => say("swarm_seen", swarm.project));
+
   ftll.on("theme", (theme) => {
     $("theme").textContent = "Theme " + theme;
     say("theme_seen", theme);
   });
+
   $("plus").onclick = () => ftll.store.set("count", (ftll.store.get("count") || 0) + 1);
   $("reset").onclick = () => ftll.store.delete("count");
-
-  // Every way out should be shut.
-  const probes = {};
-  const probe = async (name, attempt) => {
-    try {
-      await attempt();
-      probes[name] = "open";
-    } catch (_) {
-      probes[name] = "blocked";
-    }
-  };
-  (async () => {
-    await probe("fetch", () => fetch("https://example.com/"));
-    await probe("file", () => fetch("file:///etc/hosts"));
-    await probe("xhr", () => new Promise((ok, no) => {
-      const x = new XMLHttpRequest();
-      x.onload = ok;
-      x.onerror = no;
-      x.open("GET", "https://example.com/");
-      x.send();
-    }));
-    await probe("websocket", () => new Promise((ok, no) => {
-      const w = new WebSocket("wss://example.com/");
-      w.onopen = ok;
-      w.onerror = no;
-    }));
-    await probe("storage", () => localStorage.setItem("x", "1"));
-    await probe("cookie", () => {
-      document.cookie = "a=1";
-      if (!document.cookie.includes("a=1")) throw new Error("no cookie");
-    });
-    await probe("image", () => new Promise((ok, no) => {
-      const img = new Image();
-      img.onload = ok;
-      img.onerror = no;
-      img.src = "https://www.google.com/favicon.ico";
-    }));
-    probes.origin = String(window.origin);
-    try {
-      probes.popup = window.open("https://example.com/") ? "open" : "blocked";
-    } catch (_) {
-      probes.popup = "blocked";
-    }
-    const here = location.href;
-    try {
-      location.href = "https://example.com/";
-    } catch (_) {}
-    try {
-      window.top.location.href = "file:///etc/hosts";
-    } catch (_) {}
-    await new Promise((done) => setTimeout(done, 1500));
-    probes.navigate = location.href === here ? "blocked" : "open";
-    $("sandbox").textContent = "Sandbox: " + Object.entries(probes).map(([k, v]) => k + " " + v).join(", ");
-    ftll.store.set("sandbox", probes);
-  })();
 </script>
 </body>
 </html>

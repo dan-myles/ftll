@@ -14,7 +14,11 @@ use super::macos::Desktop;
 use super::swarm_ui::start_lead;
 use super::{gateway_thread, gateway_tool_turn, local_auth};
 
-const PAGE: &str = include_str!("../../fixtures/studio-board.html");
+/// docs/VISUALS.md's example page, with the sandbox probes after it.
+const PAGE: &str = concat!(
+    include_str!("../../../../../docs/examples/studio-board.html"),
+    include_str!("../../fixtures/studio-probes.html")
+);
 const SLUG: &str = "launch-board";
 
 async fn store(app: &mut Client, project: &ProjectId) -> Value {

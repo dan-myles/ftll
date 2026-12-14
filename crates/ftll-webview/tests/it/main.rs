@@ -35,7 +35,11 @@ mod mac {
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
     use winit::window::{Window, WindowId};
 
-    const PAGE: &str = include_str!("../../../../apps/cli/tests/fixtures/studio-board.html");
+    // docs/VISUALS.md's example page, with the e2e's sandbox probes after it.
+    const PAGE: &str = concat!(
+        include_str!("../../../../docs/examples/studio-board.html"),
+        include_str!("../../../../apps/cli/tests/fixtures/studio-probes.html")
+    );
     const BRIDGE: &str = include_str!("../../../ftll-ui/src/hub/artifacts/studio/bridge.js");
     const SECOND: &str =
         "<!doctype html><p>two</p><script>ftll.on('store', () => ftll.store.set('second', true))</script>";

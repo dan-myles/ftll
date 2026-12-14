@@ -1,0 +1,60 @@
+<!-- The e2e tests append this to docs/examples/studio-board.html: it tries every way out of the
+     sandbox and reports through the page's store. Not part of the example agents copy. -->
+<p class="caption" id="sandbox">Checking the sandbox</p>
+<script>
+  const report = document.getElementById("sandbox");
+  // Every way out should be shut.
+  const probes = {};
+  const probe = async (name, attempt) => {
+    try {
+      await attempt();
+      probes[name] = "open";
+    } catch (_) {
+      probes[name] = "blocked";
+    }
+  };
+  (async () => {
+    await probe("fetch", () => fetch("https://example.com/"));
+    await probe("file", () => fetch("file:///etc/hosts"));
+    await probe("xhr", () => new Promise((ok, no) => {
+      const x = new XMLHttpRequest();
+      x.onload = ok;
+      x.onerror = no;
+      x.open("GET", "https://example.com/");
+      x.send();
+    }));
+    await probe("websocket", () => new Promise((ok, no) => {
+      const w = new WebSocket("wss://example.com/");
+      w.onopen = ok;
+      w.onerror = no;
+    }));
+    await probe("storage", () => localStorage.setItem("x", "1"));
+    await probe("cookie", () => {
+      document.cookie = "a=1";
+      if (!document.cookie.includes("a=1")) throw new Error("no cookie");
+    });
+    await probe("image", () => new Promise((ok, no) => {
+      const img = new Image();
+      img.onload = ok;
+      img.onerror = no;
+      img.src = "https://www.google.com/favicon.ico";
+    }));
+    probes.origin = String(window.origin);
+    try {
+      probes.popup = window.open("https://example.com/") ? "open" : "blocked";
+    } catch (_) {
+      probes.popup = "blocked";
+    }
+    const here = location.href;
+    try {
+      location.href = "https://example.com/";
+    } catch (_) {}
+    try {
+      window.top.location.href = "file:///etc/hosts";
+    } catch (_) {}
+    await new Promise((done) => setTimeout(done, 1500));
+    probes.navigate = location.href === here ? "blocked" : "open";
+    report.textContent = "Sandbox: " + Object.entries(probes).map(([k, v]) => k + " " + v).join(", ");
+    ftll.store.set("sandbox", probes);
+  })();
+</script>

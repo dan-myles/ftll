@@ -308,3 +308,85 @@ The page declares the live data it reads:
   drive a live dashboard.
 - Messages that aren't the bridge's (`v` other than 1) are ignored. A write from a page that didn't
   declare `store` is refused to the page.
+
+## Writing an interactive artifact
+
+For agents (and people) writing a page the studio runs. Publish it with `project_artifact`:
+`action: "publish"`, `kind: "html"`, and the page as `content` or, for anything long, a file in
+the checkout as `path`. At most 60 KB.
+
+[`examples/studio-board.html`](examples/studio-board.html) is a whole page to copy: a click
+counter kept in the store, the project's threads with their status, and the theme. It is also
+the page the studio's end-to-end tests run (`scripts/e2e/studio.sh` and
+`scripts/e2e/studio-probe.sh`, which append their sandbox probes to it), so it stays working.
+
+**1. Declare what it reads**, in the head. Topics not named here never reach the page, and a
+page that doesn't name `store` can't write it:
+
+```html
+<meta name="ftll-data" content="store swarm threads">
+```
+
+**2. Style with FTLL's tokens.** The page arrives with FTLL's tokens, faces and stylesheet
+already in its head (see The stylesheet, above), for the theme on screen, so plain HTML looks
+like FTLL in both themes. Use the variables (`var(--ink)`, `var(--live)`, `var(--space-3)`) and
+the classes (`.grid`, `.stat`, tables), not your own colours. Never amber: it means "waiting on
+you" in FTLL.
+
+**3. Listen, then render.** Data arrives as topics. `ftll.on` calls you with the value now,
+when there is one, and on every change after:
+
+```js
+ftll.on("threads", (threads) => render(threads));   // [{ id, title, status, updated_at }]
+ftll.on("swarm", (swarm) => header(swarm));         // { project, state, threads, waiting_on_you, … }
+ftll.on("theme", (theme) => chart.dark(theme === "dark"));
+```
+
+`ftll.get(topic)` reads the latest value once. The same values come as `ftll:<topic>` window
+events, for code that prefers `addEventListener`.
+
+**4. Keep state in the store**, not in `localStorage` (the sandbox has none):
+
+```js
+ftll.on("store", (store) => draw(store.count || 0));
+button.onclick = () => ftll.store.set("count", (ftll.store.get("count") || 0) + 1);
+reset.onclick = () => ftll.store.delete("count");
+```
+
+- `set` and `delete` return promises that reject with FTLL's reason (a bound, a missing
+  declaration, no connection). The page sees its own write come back through `on("store")`, as
+  every other viewer does, so render from the topic, not from what you just wrote.
+- Values are any JSON. `null` (or `undefined`) removes the key.
+- Bounds: a key is 1 to 128 bytes; a value at most 16 KB as JSON; at most 256 keys and 256 KB of
+  values per artifact.
+- The store belongs to the artifact's slug and outlives its versions: publishing a new version
+  keeps the data.
+- Agents write it too, while the user watches: `project_artifact` with `action: "store_write"`,
+  `slug`, `key`, `value` (and `store_read`). This is how an agent drives a live dashboard
+  without publishing again.
+- Writing the same value again is a no-op, so echoing back what you were sent can't loop. Still,
+  compare before you write (the example's `say`) to save the round trip.
+
+**5. Libraries.** Inline scripts and styles run. A library from a CDN loads only from
+`cdnjs.cloudflare.com`, `cdn.jsdelivr.net` or `unpkg.com`, over HTTPS, and only once the user
+allows that host on their device (the reader offers Allow when your page names one). Until then
+the page runs without it, so check before you use it:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  if (window.Chart) drawChart(); else drawTable();   // Allow not given (yet): still useful
+</script>
+```
+
+Pin an exact version. For charts FTLL already draws, prefer the `ftll_visual` `chart` action.
+
+**6. What doesn't work, by design.** No network: `fetch`, XHR, WebSocket and remote images fail
+(`connect-src 'none'`, also for allowed CDNs). No `localStorage`, `sessionStorage`, IndexedDB
+or cookies. No popups, no navigation (links and `location` do nothing), no frames, no forms
+that submit, no workers, no `alert`. Put everything the page needs inline, as `data:` URLs, or in
+the store.
+
+**7. Size.** Inline, the studio sizes its frame to the page's height (120 to 4,000 pt), so let
+the page grow with its content rather than fixing `height: 100vh`. Expanded, the page gets the
+whole tab and scrolls itself.
