@@ -21,6 +21,8 @@ const CARD: f32 = CARD_SCREEN + 2.0 * space::X5;
 const FOCUS_SCREEN: f32 = 240.0;
 /// Recent builds shown at most.
 const RECENT: usize = 8;
+/// Lines an open build log shows.
+const LOG_SHOWN: usize = 40;
 
 /// Machines, Builds, Devices: shown once any machine offers builds or devices.
 pub fn switch(s: &State, th: &Theme) -> Option<El> {
@@ -53,16 +55,12 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     match shown_tab(s) {
         Tab::Machines => None,
         Tab::Builds => {
-            let running = activity
-                .builds
+            let builds = super::builds(s);
+            let running = builds
                 .iter()
                 .filter(|b| matches!(b.state, BuildState::Running | BuildState::Syncing))
                 .count();
-            let queued = activity
-                .builds
-                .iter()
-                .filter(|b| b.state == BuildState::Queued)
-                .count();
+            let queued = builds.iter().filter(|b| b.state == BuildState::Queued).count();
             let hosts = super::hosts(s).iter().filter(|(_, h)| h.roles.build).count();
             Some(match (running, queued) {
                 (0, 0) => localized!(
@@ -320,24 +318,27 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>) -> El
                 .center_y()
                 .child(text::caption(th, time).color(th.ink2)),
         )
-        .children((!build.state.is_done()).then(|| {
+        .children((!build.state.is_done() && !build.cancelling).then(|| {
+            let id = build.id.clone();
             theme::button(
                 th,
                 &format!("build-cancel-{}", build.id),
                 th.tr("Cancel"),
                 Tone::Quiet,
             )
+            .on_press(move |s: &mut State| s.cancel_build(id.clone()))
         }))
-        .children(
-            (build.state == BuildState::Succeeded && !build.artifacts.is_empty()).then(|| {
-                theme::button(
-                    th,
-                    &format!("build-artifacts-{}", build.id),
-                    th.tr("Artifacts"),
-                    Tone::Secondary,
-                )
-            }),
-        );
+        .children(Some({
+            let id = build.id.clone();
+            // One label either way, so the row's buttons don't move; open reads as pressed.
+            let tone = if log.is_some() {
+                Tone::Secondary
+            } else {
+                Tone::Quiet
+            };
+            theme::button(th, &format!("build-log-toggle-{}", build.id), th.tr("Log"), tone)
+                .on_press(move |s: &mut State| s.toggle_build_log(id.clone()))
+        }));
     col()
         .key(format!("build-{}", build.id))
         .w_full()
@@ -347,22 +348,46 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>) -> El
         .border_sides(theme::glass::BOTTOM, th.line)
         .child(head)
         .children(log.map(|lines| {
+            // The last lines, without the empty one a finished line leaves.
+            let shown = lines.strip_suffix(&[String::new()]).unwrap_or(lines);
+            let start = shown.len().saturating_sub(LOG_SHOWN);
+            let artifacts = build
+                .artifacts
+                .iter()
+                .map(|a| format!("{}  {}", a.path, size_words(a.size)));
             col()
                 .key(format!("build-log-{}", build.id))
                 .w_full()
                 .padding(space::X3)
+                .gap(space::X1)
                 .fill(th.well)
+                .children(artifacts.map(|line| text::clipped(th, line, text::CODE).color(th.ink)))
                 .children(
-                    lines
+                    shown
+                        .is_empty()
+                        .then(|| text::caption(th, th.tr("Nothing printed yet")).color(th.ink3)),
+                )
+                .children(
+                    shown[start..]
                         .iter()
                         .map(|l| text::clipped(th, l.clone(), text::CODE).color(th.ink2)),
                 )
         }))
 }
 
+/// A file's size in words a person reads: 18.4 MB, 312 KB.
+fn size_words(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
+        b if b >= 1 << 10 => format!("{} KB", b >> 10),
+        b => format!("{b} B"),
+    }
+}
+
 /// The Builds tab: what runs, what waits, what finished.
 pub fn builds(s: &State, th: &Theme) -> El {
-    let all = &s.fleet.activity.builds;
+    let all = super::builds(s);
     if all.is_empty() {
         return empty(
             th,
@@ -378,30 +403,36 @@ pub fn builds(s: &State, th: &Theme) -> El {
         .filter(|b| matches!(b.state, BuildState::Running | BuildState::Syncing))
         .collect();
     let queued: Vec<&Build> = all.iter().filter(|b| b.state == BuildState::Queued).collect();
-    let recent: Vec<&Build> = all
-        .iter()
-        .rev()
-        .filter(|b| b.state.is_done())
-        .take(RECENT)
-        .collect();
+    let recent: Vec<&Build> = all.iter().filter(|b| b.state.is_done()).take(RECENT).collect();
     let sections = [
         ("builds-running", th.tr("Running"), running),
         ("builds-queued", th.tr("Queued"), queued),
         ("builds-recent", th.tr("Recent"), recent),
     ];
-    col().key("builds").w_full().gap(space::X6).children(
-        sections
-            .into_iter()
-            .filter(|(_, _, list)| !list.is_empty())
-            .enumerate()
-            .map(|(i, (key, name, list))| {
-                let body = col().w_full().children(
-                    list.into_iter()
-                        .map(|b| build_row(s, th, b, s.fleet.logs.get(&b.id).map(Vec::as_slice))),
-                );
-                section(th, key, i + 1, name, body)
-            }),
-    )
+    col()
+        .key("builds")
+        .w_full()
+        .gap(space::X6)
+        .children(
+            s.fleet
+                .error
+                .as_ref()
+                .map(|error| text::caption(th, error.clone()).wrap().color(th.ink)),
+        )
+        .children(
+            sections
+                .into_iter()
+                .filter(|(_, _, list)| !list.is_empty())
+                .enumerate()
+                .map(|(i, (key, name, list))| {
+                    let body = col().w_full().children(list.into_iter().map(|b| {
+                        let open = s.fleet.open_log.as_ref() == Some(&b.id);
+                        let log = open.then(|| s.fleet.logs.get(&b.id).map_or(&[][..], Vec::as_slice));
+                        build_row(s, th, b, log)
+                    }));
+                    section(th, key, i + 1, name, body)
+                }),
+        )
 }
 
 fn empty(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {

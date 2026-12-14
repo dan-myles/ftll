@@ -1460,7 +1460,12 @@ impl Daemon {
                 // BYOK (K1)
                 .with_credentials(self.credentials.clone())
                 // Thread transfer (H9): the commander carries a move's blobs on this link.
-                .with_blobs(self.data.join(ftll_satellite::config::BLOBS)),
+                .with_blobs(self.data.join(ftll_satellite::config::BLOBS))
+                // Builds (F2)
+                .with_builds(
+                    self.data.join("builds"),
+                    self.data.join(ftll_satellite::config::BLOBS),
+                ),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

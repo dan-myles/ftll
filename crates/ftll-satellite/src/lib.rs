@@ -33,7 +33,9 @@ pub mod approvals;
 // Artifacts (H5)
 pub mod artifacts;
 pub mod attachments;
+// Builds (F2)
 pub mod backends;
+pub mod build;
 // Projects and scripts
 pub mod clone;
 pub mod config;
@@ -505,6 +507,11 @@ where
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))
+            // Builds (F2)
+            .with_builds(
+                config.data_dir.join("builds"),
+                config.data_dir.join(config::BLOBS),
+            )
             .with_uplink(uplink_slot)
             .with_loadout(applier)
             .with_doctor(Arc::new(checkup))

@@ -2472,6 +2472,7 @@ dependencies = [
  "ftll-store",
  "ftll-testkit",
  "futures-util",
+ "globset",
  "http-body-util",
  "hyper",
  "hyper-util",

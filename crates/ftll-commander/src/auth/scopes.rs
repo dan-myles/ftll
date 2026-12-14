@@ -234,6 +234,10 @@ fn command_scope(command: &Command) -> Scope {
         // to its satellites, so a client asking one needs the most.
         Command::Transfer(command) if command.from_clients() => Scope::Operate,
         Command::Transfer(_) => Scope::Admin,
+        // Builds (F2): the host and checkout steps are the commander's own.
+        Command::Build(command) if command.from_clients() && command.changes() => Scope::Operate,
+        Command::Build(command) if command.from_clients() => Scope::Read,
+        Command::Build(_) => Scope::Admin,
         // Self-update (U6): replacing a machine's binary is the fleet's admin's; the apply is the
         // commander's own to its satellites.
         Command::Update(_) => Scope::Admin,

@@ -40,6 +40,8 @@
 pub mod automation;
 // Export, import, backup (P3)
 pub mod backup;
+// Builds (F2)
+pub mod build;
 pub mod captain;
 pub mod catalog;
 pub mod command;
@@ -252,7 +254,10 @@ use serde::{Deserialize, Serialize};
 /// 92: F1, build and device hosts: `fleet.*` machine settings, detected labels in a registration
 /// and `machine.labels`, and each fleet machine's `host`.
 /// 93: H1, the Artifact Studio's store: `artifact.kv` and `artifact::Summary::kv`.
-pub const PROTOCOL_VERSION: u32 = 93;
+/// 94: F2, builds: the `build.*` steps between a commander and its machines (snapshot, bundle,
+/// place, have, start, watch, status, stop), and a build's `project`, `error` and `cancelling`
+/// and an artifact's `dir`.
+pub const PROTOCOL_VERSION: u32 = 94;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

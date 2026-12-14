@@ -7,6 +7,8 @@
 // Artifacts (H5)
 pub mod artifact;
 pub mod ask;
+// Builds (F2): `ftll_build`.
+pub mod build;
 // Named swarms (H7): `captain_drive`.
 pub mod captain;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
@@ -50,6 +52,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         artifact::SPEC,
         // Named swarms (H7)
         captain::SPEC,
+        // Builds (F2)
+        build::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -74,6 +78,8 @@ pub const THREADS_ONLY: &[&str] = &[
     artifact::NAME,
     // Named swarms (H7)
     captain::NAME,
+    // Builds (F2): a build carries the calling thread's code.
+    build::NAME,
 ];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).

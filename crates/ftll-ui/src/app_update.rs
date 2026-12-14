@@ -208,6 +208,7 @@ mod tests {
             ssh: Vec::new(),
             moves: Vec::new(),
             software: Some("ftll 0.1.0 (build 4f2a9c1e7b03)".into()),
+            ..Default::default()
         };
         crate::machines::scenes::with_fleet(&mut s, fleet);
         assert!(!updatable(&s), "no bundle known yet");

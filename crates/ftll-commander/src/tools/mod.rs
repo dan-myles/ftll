@@ -257,7 +257,9 @@ impl Registry {
             // Artifacts (H5)
             .add(Arc::new(crate::hub::artifact::tool::ArtifactTool))
             // Named swarms (H7): `captain_drive`.
-            .add(Arc::new(crate::captain::drive::tool::DriveTool));
+            .add(Arc::new(crate::captain::drive::tool::DriveTool))
+            // Builds (F2): `ftll_build`.
+            .add(Arc::new(crate::build::tool::BuildTool));
         registry
     }
 

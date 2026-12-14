@@ -168,6 +168,8 @@ impl Core {
                 &crate::visual::VISUAL,
                 // Batches (H10)
                 &crate::swarm::SWARM,
+                // Builds (F2)
+                &crate::build::BUILD,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

@@ -33,6 +33,10 @@ const ACCOUNTS: Cover = Excluded(
 them in the app",
 );
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
+// Builds (F2)
+const BUILD_STEP: Cover = Excluded(
+    "a step of a build, which only the commander sends the machines involved; agents build with the build tool",
+);
 // Thread transfer (H9)
 const TRANSFER_STEP: Cover = Excluded(
     "a step of a move, which only the commander sends its satellites; agents move a thread with `thread move`",
@@ -172,6 +176,17 @@ person decides when, in the app's Machines screen",
         ),
     ),
     ("transfer.abandon", TRANSFER_STEP),
+    // Builds (F2): the app's cancel and log reads, and the commander's own steps.
+    ("build.cancel", Action("build", "cancel")),
+    ("build.logs", Action("build", "logs")),
+    ("build.snapshot", BUILD_STEP),
+    ("build.bundle", BUILD_STEP),
+    ("build.place", BUILD_STEP),
+    ("build.have", BUILD_STEP),
+    ("build.start", BUILD_STEP),
+    ("build.watch", BUILD_STEP),
+    ("build.status", BUILD_STEP),
+    ("build.stop", BUILD_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
     ("board.task_create", Action("project_board", "create_task")),
     ("board.task_set_status", Action("project_board", "update_task")),

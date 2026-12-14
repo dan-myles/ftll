@@ -240,6 +240,12 @@ pub fn asked(core: &mut Core, question: Question, run: Option<RunId>) -> crate::
     Ok(())
 }
 
+// Builds (F2)
+/// Question `id`'s answer, once it has one.
+pub(crate) fn answer_of(core: &Core, id: &QuestionId) -> crate::Result<Option<String>> {
+    Ok(question(core, id)?.and_then(|q| q.answer))
+}
+
 // Outbox and the decision queue
 /// Question `id`'s words, if there is one.
 pub(crate) fn text_of(core: &Core, id: &QuestionId) -> crate::Result<Option<String>> {

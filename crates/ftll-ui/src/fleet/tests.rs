@@ -136,3 +136,91 @@ fn a_thread_holding_a_device_gets_a_device_tab_until_the_lease_ends() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("panel-tab-device").is_none(), "no lease, no tab");
 }
+
+// Builds (F2)
+/// The Builds tab acts: Cancel asks the commander to stop a build; Log opens its log and reads it
+/// a page at a time, reads on when the fleet says it grew, and drops a page that arrives after
+/// the log was closed.
+#[test]
+fn a_build_is_cancelled_and_its_log_read_as_it_grows() {
+    use ftll_client::Update;
+    use ftll_protocol::build::{Command as BuildCommand, Reply as BuildReply};
+    use ftll_protocol::{Reply, StreamItem};
+
+    let (mut rt, sent) = runtime_with(scenes::builds);
+    let last = |sent: &Recorder| sent.0.lock().unwrap().last().cloned();
+    press(&mut rt, "build-cancel-b-ios");
+    assert_eq!(
+        last(&sent),
+        Some(Command::Build(BuildCommand::Cancel {
+            build: "b-ios".into()
+        }))
+    );
+
+    // The scene's open log closes; the gradle build's opens and is read from the start.
+    rt.state.fleet.logs.clear();
+    press(&mut rt, "build-log-toggle-b-gradle");
+    let read = |after| {
+        Some(Command::Build(BuildCommand::Logs {
+            build: "b-gradle".into(),
+            after,
+        }))
+    };
+    assert_eq!(last(&sent), read(0));
+    let request = rt.state.fleet.reading.clone().unwrap().0;
+    let page = |request: &RequestId, text: &str, from, next| Update::Replied {
+        request: request.clone(),
+        reply: Reply::Build(BuildReply::Log {
+            build: "b-gradle".into(),
+            text: text.into(),
+            from,
+            next,
+            len: next,
+        }),
+    };
+    rt.state
+        .apply(page(&request, "> Task :app:compile\n> Task :app:dex", 0, 36));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        rt.state.fleet.logs["b-gradle"],
+        ["> Task :app:compile", "> Task :app:dex"]
+    );
+    assert!(rt.find("build-log-b-gradle").is_some());
+
+    // The fleet says the log grew: the next page goes on from byte 36, finishing the cut line.
+    let mut fleet = rt.state.store.fleet.clone().unwrap();
+    for build in &mut fleet.activity.builds {
+        if build.id == "b-gradle" {
+            build.log_len = 60;
+        }
+    }
+    rt.state.apply(Update::Stream {
+        topic: ftll_client::Topic::Fleet,
+        item: StreamItem::Fleet(Box::new(fleet)),
+    });
+    assert_eq!(last(&sent), read(36));
+    let request = rt.state.fleet.reading.clone().unwrap().0;
+    rt.state
+        .apply(page(&request, "Debug\nBUILD SUCCESSFUL\n", 36, 60));
+    assert_eq!(
+        rt.state.fleet.logs["b-gradle"],
+        [
+            "> Task :app:compile",
+            "> Task :app:dexDebug",
+            "BUILD SUCCESSFUL",
+            ""
+        ]
+    );
+    assert_eq!(rt.state.fleet.reading, None, "all of it is read");
+
+    // A page for a log that was closed meanwhile changes nothing.
+    rt.state.fleet.read.insert("b-gradle".into(), 0);
+    rt.state.fleet.logs.clear();
+    press(&mut rt, "build-log-toggle-b-gradle");
+    press(&mut rt, "build-log-toggle-b-gradle");
+    let stale = rt.state.fleet.reading.clone().unwrap().0;
+    press(&mut rt, "build-log-toggle-b-gradle");
+    rt.state.apply(page(&stale, "late", 0, 4));
+    assert!(rt.state.fleet.logs.get("b-gradle").is_none_or(Vec::is_empty));
+    assert!(rt.find("build-log-b-gradle").is_none(), "closed");
+}

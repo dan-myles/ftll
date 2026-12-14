@@ -18,11 +18,16 @@ mod tests;
 
 use std::collections::HashMap;
 
+use ftll_client::Update;
 use ftll_protocol::fleet::{Activity, Build, Host, Lease};
-use ftll_protocol::{MachineId, ThreadId};
+use ftll_protocol::{MachineId, RequestId, ThreadId};
 use serde_json::Value;
 
 use crate::app::State;
+
+// Builds (F2)
+/// Log lines a build's open log keeps.
+pub const LOG_LINES: usize = 400;
 
 /// The Machines screen's tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -56,6 +61,15 @@ pub struct Fleet {
     pub logs: HashMap<String, Vec<String>>,
     /// The lease whose mirror fills the Devices tab.
     pub focus: Option<String>,
+    // Builds (F2)
+    /// The build whose log is open in the Builds tab.
+    pub open_log: Option<String>,
+    /// How far each open log has been read, in bytes.
+    pub read: HashMap<String, u64>,
+    /// The log read in flight, by request: the build it reads.
+    pub reading: Option<(RequestId, String)>,
+    /// A cancel or read that failed, in words.
+    pub error: Option<String>,
 }
 
 impl Fleet {
@@ -72,6 +86,14 @@ impl Fleet {
             .rev()
             .filter(move |b| &b.thread == thread)
     }
+}
+
+// Builds (F2)
+/// Builds across the fleet as the commander last said, newest first.
+pub fn builds(s: &State) -> &[Build] {
+    crate::machines::fleet(s)
+        .map(|f| f.activity.builds.as_slice())
+        .unwrap_or_default()
 }
 
 /// Each machine that offers anything, with what it offers.
@@ -112,8 +134,124 @@ impl State {
         self.set_machine_setting(machine, key, Value::Bool(on));
     }
 
+    // Builds (F2)
+    /// Stops build `id`, or takes it off the queue.
+    pub fn cancel_build(&mut self, id: String) {
+        let command = ftll_protocol::Command::Build(ftll_protocol::build::Command::Cancel { build: id });
+        if self.send(command).is_none() {
+            self.fleet.error = self.notice.take();
+        }
+    }
+
+    /// Opens build `id`'s log under its row, or closes it.
+    pub fn toggle_build_log(&mut self, id: String) {
+        if self.fleet.open_log.as_ref() == Some(&id) {
+            self.fleet.open_log = None;
+            return;
+        }
+        self.fleet.open_log = Some(id);
+        self.read_build_log(None);
+    }
+
+    /// Reads more of the open log when the commander has more than the app does: by `known`, the
+    /// builds a fleet update brings, else the fleet the app has.
+    fn read_build_log(&mut self, known: Option<&[Build]>) {
+        let Some(id) = self.fleet.open_log.clone() else {
+            return;
+        };
+        if self.fleet.reading.is_some() {
+            return;
+        }
+        let after = self.fleet.read.get(&id).copied().unwrap_or(0);
+        let len = known
+            .unwrap_or_else(|| builds(self))
+            .iter()
+            .find(|b| b.id == id)
+            .map_or(0, |b| b.log_len);
+        if after > 0 && after >= len {
+            return;
+        }
+        let command = ftll_protocol::Command::Build(ftll_protocol::build::Command::Logs {
+            build: id.clone(),
+            after,
+        });
+        match self.send(command) {
+            Some(request) => self.fleet.reading = Some((request, id)),
+            None => self.fleet.error = self.notice.take(),
+        }
+    }
+
+    pub(crate) fn fleet_update(&mut self, update: &Update) {
+        use ftll_protocol::build::Reply as BuildReply;
+        use ftll_protocol::{Reply, StreamItem};
+        match update {
+            // A build's log grew, or a build ended: read on.
+            Update::Stream {
+                item: StreamItem::Fleet(fleet),
+                ..
+            } => self.read_build_log(Some(&fleet.activity.builds)),
+            Update::Replied {
+                request,
+                reply:
+                    Reply::Build(BuildReply::Log {
+                        build,
+                        text,
+                        from,
+                        next,
+                        ..
+                    }),
+            } if self.fleet.reading.as_ref().is_some_and(|(r, _)| r == request) => {
+                self.fleet.reading = None;
+                // Only the log still open takes the page, and only where it left off.
+                if self.fleet.open_log.as_ref() == Some(build) {
+                    let lines = self.fleet.logs.entry(build.clone()).or_default();
+                    let had = self.fleet.read.get(build).copied().unwrap_or(0);
+                    if *from > had {
+                        lines.push("…".into());
+                    }
+                    if *from >= had || lines.is_empty() {
+                        append_lines(lines, text);
+                    }
+                    self.fleet.read.insert(build.clone(), *next);
+                    self.read_build_log(None);
+                }
+            }
+            Update::Failed { request, error, .. } => {
+                if self.fleet.reading.as_ref().is_some_and(|(r, _)| r == request) {
+                    self.fleet.reading = None;
+                }
+                if matches!(
+                    update,
+                    Update::Failed {
+                        command: Some(ftll_protocol::Command::Build(_)),
+                        ..
+                    }
+                ) {
+                    self.fleet.error = Some(error.message.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Fills the Devices tab with `lease`'s mirror, or goes back to the cards.
     pub fn focus_device(&mut self, lease: Option<String>) {
         self.fleet.focus = lease;
+    }
+}
+
+/// Appends `text` to `lines`, whose last line is the one still being written: a page that cut a
+/// line off goes on with it. Keeps the last [`LOG_LINES`].
+fn append_lines(lines: &mut Vec<String>, text: &str) {
+    let mut parts = text.split('\n');
+    match (parts.next(), lines.last_mut()) {
+        (Some(first), Some(last)) => last.push_str(first),
+        (Some(first), None) => lines.push(first.to_owned()),
+        (None, _) => {}
+    }
+    lines.extend(parts.map(str::to_owned));
+    if lines.len() > LOG_LINES {
+        let drop = lines.len() - LOG_LINES;
+        lines.drain(..drop);
     }
 }

@@ -60,6 +60,9 @@ fn build(
         ended_at: end.map(|e| NOW - e),
         artifacts: Vec::new(),
         log_len: 0,
+        project: "ftll".into(),
+        error: None,
+        cancelling: false,
     }
 }
 
@@ -129,7 +132,7 @@ pub fn with_fleet(s: &mut State) {
         2 * MIN + 14_000,
         None,
     );
-    ios.labels = labels(&[("xcode", Some("16"), false)]);
+    ios.labels = vec!["xcode>=16".to_owned()];
     let gradle = build(
         "b-gradle",
         "t-copy",
@@ -161,6 +164,7 @@ pub fn with_fleet(s: &mut State) {
         path: "app/build/outputs/apk/release/app-release.apk".into(),
         size: 18_400_000,
         blob: blob(1),
+        dir: false,
     }];
     let failed = build(
         "b-failed",
@@ -171,8 +175,14 @@ pub fn with_fleet(s: &mut State) {
         62 * MIN,
         Some(58 * MIN),
     );
+    // Builds (F2): builds come with the commander's fleet, newest first.
+    let mut builds = vec![failed, done, ios, gradle, queued];
+    builds.sort_by_key(|b| std::cmp::Reverse(b.queued_at));
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        fleet.activity.builds = builds;
+    }
     s.fleet.activity = Activity {
-        builds: vec![failed, done, ios, gradle, queued],
+        builds: Vec::new(),
         leases: vec![
             Lease {
                 id: "ftll-t-stream-1".into(),
@@ -212,6 +222,7 @@ pub fn with_fleet(s: &mut State) {
             "Ld Trips.app/Trips normal arm64".into(),
         ],
     );
+    s.fleet.open_log = Some("b-ios".into());
 }
 
 pub fn machines(s: &mut State) {

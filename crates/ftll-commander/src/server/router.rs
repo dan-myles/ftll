@@ -294,6 +294,8 @@ async fn answer(
         Command::Transfer(command) => crate::transfer::command(commander, id, command).await,
         // Self-update (U6)
         Command::Update(command) => crate::update::command(commander, id, command).await,
+        // Builds (F2)
+        Command::Build(command) => crate::build::command(commander, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

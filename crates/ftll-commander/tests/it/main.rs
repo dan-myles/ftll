@@ -2,6 +2,8 @@
 //! graph again. Add a module here, not a file under `tests/`.
 
 mod board_simulation;
+// Builds (F2)
+mod builds;
 // Named swarms (H7)
 mod captain_simulation;
 // BYOK (K1)

@@ -29,6 +29,7 @@
 //! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machine` and the rest of M1's, `ask_user`), which satellites
 //!   forward their agents' calls to.
 //! - [`loadout`]: loadouts, assignments and secrets, and pushing each satellite its config.
+//! - [`build`]: builds on build hosts: the queue, placement on slots, cancel (F2).
 //! - [`blobs`]: content-addressed files (skill files, for now), moved on lanes.
 //! - [`executor`]: Executor, the one MCP server, run here and tunnelled to every satellite.
 //! - [`catalog`]: every MCP server definition, and the gateway that lets Executor reach them.
@@ -43,6 +44,8 @@ pub mod auth;
 // Export, import, backup (P3)
 pub mod backup;
 pub mod blobs;
+// Builds (F2)
+pub mod build;
 // Named swarms (H7)
 pub mod captain;
 pub mod catalog;

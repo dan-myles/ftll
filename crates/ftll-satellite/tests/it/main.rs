@@ -3,6 +3,8 @@
 
 mod approvals;
 mod backend_events;
+// Builds (F2)
+mod build;
 mod composer;
 mod composer_races;
 mod composer_recovery;

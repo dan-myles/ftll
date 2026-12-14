@@ -224,6 +224,8 @@ impl Live {
             moves: Vec::new(),
             // Self-update (U6)
             software: Some(ftll_link::build::software().to_owned()),
+            // Builds (F2): filled by the fleet snapshot, from the queue.
+            activity: Default::default(),
         }
     }
 }

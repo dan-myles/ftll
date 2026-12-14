@@ -105,6 +105,8 @@ tokio-websockets = { version = "0.13.3", features = ["client", "ring", "getrando
 webpki-roots = "1"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 ignore = "0.4"
+# Builds (F2): a build's artifact globs.
+globset = "0.4"
 nucleo-matcher = "0.3"
 # `rustls` gives reqwest its own aws-lc provider: iroh turns on reqwest's TLS without one, and with
 # ring and aws-lc both in rustls there is no process default, so a client would panic when built.

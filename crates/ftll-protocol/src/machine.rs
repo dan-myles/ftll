@@ -909,6 +909,10 @@ pub struct Fleet {
     /// updated to it (`update.machine`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<String>,
+    // Builds (F2)
+    /// Builds across the fleet: every one queued or running and the newest done ones.
+    #[serde(default, skip_serializing_if = "crate::fleet::Activity::is_empty")]
+    pub activity: crate::fleet::Activity,
 }
 
 impl Fleet {

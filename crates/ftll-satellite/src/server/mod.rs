@@ -61,6 +61,9 @@ pub struct Server<B> {
     // Self-update (U6)
     /// Takes the commander's build; `None` refuses `update.apply`.
     pub update: Option<Arc<crate::update::Updater>>,
+    // Builds (F2)
+    /// This machine's builds, as a host and as where a thread's code is; `None` refuses them.
+    pub builds: Option<Arc<crate::build::Builds>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -77,6 +80,7 @@ impl<B: Backend> Server<B> {
             doctor: None,
             update: None,
             credentials: None,
+            builds: None,
         }
     }
 
@@ -109,6 +113,13 @@ impl<B: Backend> Server<B> {
     pub fn with_uplink(mut self, slot: crate::mcp::UplinkSlot) -> Self {
         self.orchestrator.hub.attach(slot.clone());
         self.uplink = slot;
+        self
+    }
+
+    // Builds (F2)
+    /// Keeps builds' mirrors, slots and runs in `dir`, their blobs with the machine's own.
+    pub fn with_builds(mut self, dir: PathBuf, blobs: PathBuf) -> Self {
+        self.builds = Some(Arc::new(crate::build::Builds::new(dir, blobs)));
         self
     }
 
@@ -220,6 +231,27 @@ impl<B: Backend> Server<B> {
                     ErrorCode::BadRequest,
                     "only this machine's commander moves threads",
                 ));
+                return;
+            }
+            // Builds (F2): only the commander this satellite dialed runs builds' steps.
+            Request::Command(ftll_protocol::Command::Build(command)) => {
+                match &self.builds {
+                    Some(builds) if link.remote().role == Role::Commander => {
+                        builds.request(&self.orchestrator, incoming, link, command);
+                    }
+                    Some(_) => {
+                        let _ = incoming.fail(RpcError::new(
+                            ErrorCode::BadRequest,
+                            "only this machine's commander runs builds",
+                        ));
+                    }
+                    None => {
+                        let _ = incoming.fail(RpcError::new(
+                            ErrorCode::Unsupported,
+                            "this machine's FTLL doesn't take builds",
+                        ));
+                    }
+                }
                 return;
             }
             // Self-update (U6): only the commander this satellite dialed hands it a build.

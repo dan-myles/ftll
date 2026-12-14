@@ -85,6 +85,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `repo` | A repository's own config (`ftll.json`, else `t3.json`) and its scripts' runs with their ports; clone jobs; `scripts.*`, `clone.*`, `git.pull`, `git.init`, `git.restore_plan`, `git.restore`, `git.restore_undo` (protocol 43) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
 | `fleet` | Build and device hosts (F1, [FLEET.md](FLEET.md)): labels and their matching, each machine's roles from the `fleet.*` settings, builds, artifacts and device leases (protocol 92) |
+| `build` | Builds (F2, [FLEET.md](FLEET.md) §3): a build's `Spec` and its bounds, label requirements (`key`, `key=value`, `key>=version`) and their matching, and the `build.*` steps a commander sends the machine with a thread's code and the host (protocol 94) |
 | `files` | A workspace's files by `Scope` (a thread's checkout or a project's folder): `files.list`, `files.read` (text, image, or a refusal for binary and large files), `files.write` (only over the hash it was read with), `files.find` (fuzzy, from the machine's index), `files.editors` and `files.open` ("Open in" on the machine that has the file); content search as `subscribe_grep` with `StreamItem::Grep` batches |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
@@ -165,6 +166,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
 | `registry` | Machines from the `machine.*` events: id, name, OS, build, log, online or offline with last seen; load from heartbeats, in memory |
 | `transfer` | Thread transfer (H9): `thread.move` driven step by step with receipts, the pins that keep a moving thread on one machine, blobs carried between satellites, rollback ([COMMANDER.md](COMMANDER.md) §2.4) |
+| `build` | Builds (F2, [FLEET.md](FLEET.md) §3): the queue (`build` subject: submit, place on a free slot of a matching host, cancel, each one transaction), a driver per placed build (sync, start, the log lane, lost hosts), the last megabyte of each log, and `ftll_build` |
 | `mirror` | One satellite log's mirror (`mirrors/<log>.sqlite`): the same events at the same seqs, folded into the same projections (`ftll_store::Append::mirror`) |
 | `server` | The listener; clients (shell and thread subscriptions served from the commander's log and the mirrors) and satellites (registration, `subscribe_log` from the mirror's cursor, batched ingest, heartbeats, going offline) |
 
@@ -204,6 +206,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | `files` | Workspace files (below): the tree, reads, small saves, the one file index (Go to file and the composer's `@` both search it), content search and "Open in" |
 | `scripts` | A repository's scripts in a thread's terminals (`script-<id>`), only once its project is trusted; setup on worktree create, settle scripts as turns end, the ports a running one listens on (`scripts/ports.rs`) |
 | `transfer` | Thread transfer (H9), this machine's side: freeze, export (manifest and git bundle), import (worktree, `thread.imported`, the session or a handoff brief), release, thaw and abandon |
+| `build` | Builds (F2): as the machine with a thread's code, its tree as blobs (commit, binary dirty diff, untracked files packed), thin bundles and artifacts placed back; as a build host, a bare mirror and slot work trees per project, each build's run in its own process group with its log, artifacts and stop |
 | `clone` | Clones as jobs on this machine: progress read from `git clone --progress`, cancel by process group, the folder reserved first and removed on failure, jobs a restart cut short ended (`clone_jobs`) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the

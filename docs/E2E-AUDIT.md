@@ -8,10 +8,10 @@ now `out` in PARITY (user: no Tailscale dependency; iroh instead).
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 113 | 0 | 0 | 113 |
-| IMP | 81 | 1 | 0 | 82 |
-| NICE | 57 | 1 | 0 | 58 |
+| IMP | 84 | 1 | 0 | 85 |
+| NICE | 57 | 2 | 0 | 59 |
 | Unranked | 6 | 0 | 0 | 6 |
-| Total | 257 | 2 | 0 | 259 |
+| Total | 260 | 3 | 0 | 263 |
 
 ## How to read the table
 
@@ -435,6 +435,15 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`swarm.launch`: items × brief × models, `max_parallel`, placement, retries](PARITY.md#L317) | CORE | a | `e2e/swarm.sh` limits concurrency and checks all four answers. Retry faults have simulation coverage. |
 | [Rollup row and view; one inbox event when the batch settles](PARITY.md#L318) | CORE | a | `e2e_swarm` checks the collected report. Exactly one Inbox event and the rollup view have component coverage. |
 | [`collect: review` starts a reviewer per result](PARITY.md#L319) | NICE | a | `e2e_swarm` checks distinct reviewer threads and the report after restart. |
+
+### Builds
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Agents run builds on build hosts with the thread's exact tree](PARITY.md#L322) | IMP | a | `scripts/e2e/builds.sh`: `ftll up` and a second satellite in throwaway folders; an agent on the gateway calls `hosts`, runs `cargo test` on a crate with an uncommitted change, and the test of that change passes on the host. |
+| [Commander-owned queue, labels, slots, warm slots](PARITY.md#L323) | IMP | a | `scripts/e2e/builds.sh`: the first build's log says COLD and the second's WARM in the same slot; a build labelled `second` runs on the second satellite. Queueing behind a full slot and cancel run in `crates/ftll-commander/tests/it/builds.rs` with real satellites in process. |
+| [Artifacts back into the caller's checkout](PARITY.md#L324) | IMP | a | `scripts/e2e/builds.sh`: the built binary lands in the checkout's `out/` and prints the uncommitted change's text. |
+| [Builds tab live](PARITY.md#L325) | NICE | b | Runtime test `a_build_is_cancelled_and_its_log_read_as_it_grows` and scene `fleet-builds`. Not driven in the real app yet. |
 
 ### Integrations
 

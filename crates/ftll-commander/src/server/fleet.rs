@@ -56,6 +56,25 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
     if admin {
         fleet.ssh = commander.ssh().jobs();
     }
+    // Builds (F2): every open build and the newest done, and how busy each host is.
+    let (shown, busy) = commander
+        .read(|core| {
+            (
+                crate::build::shown(core, crate::build::RECENT),
+                crate::build::busy(core),
+            )
+        })
+        .await;
+    fleet.activity.builds = shown.map_err(internal)?;
+    let busy = busy.map_err(internal)?;
+    for machine in &mut fleet.machines {
+        if let Some(host) = machine.host.as_mut() {
+            host.builds_running = busy
+                .iter()
+                .find(|(m, _)| m == &machine.machine.id)
+                .map_or(0, |(_, n)| *n);
+        }
+    }
     // Thread transfer (H9): each thread's latest move.
     fleet.moves = commander
         .read(|core| crate::transfer::shown(core, ftll_store::now()))
@@ -83,6 +102,8 @@ pub async fn subscribe(
     // Subscribed to the signals before the first read, so a change between them is not missed.
     let mut links = commander.link_changes();
     let mut changes = commander.fleet().changes();
+    // Builds (F2)
+    let mut builds = commander.builds().changes();
     let first = match snapshot(commander, admin).await {
         Ok(fleet) => fleet,
         Err(error) => {
@@ -108,6 +129,7 @@ pub async fn subscribe(
             tokio::select! {
                 changed = links.changed() => if changed.is_err() { return },
                 changed = changes.changed() => if changed.is_err() { return },
+                changed = builds.changed() => if changed.is_err() { return },
                 () = tokio::time::sleep(crate::fleet::RECHECK) => {}
             }
             let fleet = match snapshot(&commander, admin).await {

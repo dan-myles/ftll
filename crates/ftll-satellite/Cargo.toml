@@ -27,6 +27,7 @@ notify.workspace = true
 portable-pty.workspace = true
 vte.workspace = true
 ignore.workspace = true
+globset.workspace = true
 nucleo-matcher.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

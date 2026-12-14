@@ -178,6 +178,35 @@ A build is `queued → syncing → running → succeeded | failed | cancelled | 
 - `run` with the same `key` from the same thread returns the first build (idempotency); the tool
   call's request id makes a resend safe without one.
 
+### 3.4.1 As built (F2)
+
+Code: `ftll-protocol/src/build.rs`, `ftll-commander/src/build/` (`queue`, `drive`, `logs`, `tool`),
+`ftll-satellite/src/build/` (`tree`, `host`, `pack`), `ftll-mcp/src/tools/build.rs`. Protocol 94.
+
+- **Queue.** `builds` and `build_slots` in the commander's database (subject `build`). Placement
+  runs whenever a build is queued or ends, a link comes or goes, the fleet changes, and every 5 s
+  (roles and labels change with settings); it ranks a free slot that last built the project first,
+  then the host with the fewest builds running. A thread's `key` and the call's request id both
+  join a repeat to the first build.
+- **Approval is per thread, not per host.** The host is picked when the build is placed, after the
+  asking, so the question names the labels or host asked for: "Run a build on a host with xcode>=16
+  for this thread?" with Allow once, Always for this thread, Decline. Full access skips it.
+- **Sync** is §3.2 as written. A host's mirror keeps a ref per synced commit (the newest 32), which
+  are the commits `build.have` reports and the next bundle leaves out. Measured
+  (`ftll-satellite/tests/it/build.rs`): a 3,000-file repository with staged, unstaged, deleted,
+  untracked and ignored changes sends 7.5 MB the first time and about 500 bytes for the next commit
+  with the same dirty state, and the second build finds the first's `target/` in its slot.
+- **Untracked files and folder artifacts** travel in FTLL's own small pack format
+  (`ftll-satellite/src/build/pack.rs`), not tar: paths checked, nothing written through a symlink,
+  symlinks made last.
+- **Logs.** The host writes `runs/<build>/log` (with `[ftll]` lines for sync, the command and the
+  exit); the commander watches it on a `Tail` lane from the byte it has, so a dropped link resumes
+  where it stopped, and keeps the last megabyte (`<build>.<base>.log`, rotated without losing its
+  offsets). `logs` pages 32 KB at a time.
+- **A host's restart** loses the builds it was running: they read as failed with "This machine's
+  FTLL stopped during the build." A host gone longer than a build's timeout plus a minute loses it.
+- Not yet: cancelling a thread's builds when it is archived or deleted, and the Builds tab live.
+
 ### 3.5 Windows build hosts
 
 The satellite runs as on any machine. Commands go through `cmd /C`, process groups are job

@@ -437,6 +437,9 @@ pub enum Command {
     // Issues (N3)
     #[serde(untagged)]
     Issues(crate::issues::Command),
+    // Builds (F2)
+    #[serde(untagged)]
+    Build(crate::build::Command),
 }
 
 impl Command {
@@ -483,6 +486,8 @@ impl Command {
                 | Command::Backup(_)
                 // Thread transfer (H9): the commander runs a move, sending its steps itself.
                 | Command::Transfer(_)
+                // Builds (F2): the commander runs the queue, sending its steps itself.
+                | Command::Build(_)
         )
     }
 }
@@ -727,6 +732,9 @@ pub enum Reply {
     // Thread transfer (H9)
     #[serde(untagged)]
     Transfer(crate::transfer::Reply),
+    // Builds (F2)
+    #[serde(untagged)]
+    Build(crate::build::Reply),
     // Batches (H10)
     #[serde(untagged)]
     Swarm(crate::swarm::Reply),

@@ -181,6 +181,10 @@ pub struct Artifact {
     pub path: String,
     pub size: u64,
     pub blob: crate::lane::BlobId,
+    // Builds (F2)
+    /// A folder (an `.app` bundle), packed into the blob; placing it unpacks it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dir: bool,
 }
 
 /// One build, as the commander keeps it.
@@ -192,10 +196,11 @@ pub struct Build {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<MachineId>,
     pub command: String,
-    /// The labels it asked for.
+    /// The labels it asked for, as typed: `os=macos`, `xcode>=16` ([`crate::build::Want`]).
     #[serde(default)]
-    pub labels: Vec<Label>,
-    /// The commit it builds, and whether uncommitted changes rode along.
+    pub labels: Vec<String>,
+    /// The commit it builds, once its tree is read, and whether uncommitted changes rode along.
+    #[serde(default)]
     pub commit: String,
     #[serde(default)]
     pub dirty: bool,
@@ -212,6 +217,15 @@ pub struct Build {
     /// The log's length so far.
     #[serde(default)]
     pub log_len: u64,
+    // Builds (F2)
+    /// The project whose code it builds.
+    pub project: crate::ids::ProjectId,
+    /// Why it failed or was lost, when FTLL knows and the command's own log doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// A cancel was asked for and its host hasn't confirmed it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelling: bool,
 }
 
 /// A device platform.
@@ -241,11 +255,98 @@ pub struct Lease {
     pub expires: Millis,
 }
 
-/// Leases and builds across the fleet, for the Builds and Devices tabs.
+/// Builds across the fleet for the Builds tab, on [`crate::machine::Fleet::activity`]; leases
+/// ride `Fleet::leases` (F1), so the commander leaves `leases` here empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Activity {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub builds: Vec<Build>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leases: Vec<Lease>,
+}
+
+impl Activity {
+    pub fn is_empty(&self) -> bool {
+        self.builds.is_empty() && self.leases.is_empty()
+    }
+}
+
+// Builds (F2): label requirements, GitHub's `runs-on` rule with version comparison.
+/// One label requirement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Want {
+    /// `key`: the host has the label, with any value.
+    Has(String),
+    /// `key=value`.
+    Is(String, String),
+    /// `key>=version`, compared part by part as numbers where both parts are.
+    AtLeast(String, String),
+}
+
+impl Want {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let bad = || format!("{text} isn't a label requirement: use key, key=value or key>=version");
+        let key_ok = |key: &str| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let value_ok =
+            |v: &str| !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic() && b != b'=' && b != b',');
+        if text.len() > crate::fleet::MAX_LABEL_LEN + 1 {
+            return Err(bad());
+        }
+        if let Some((key, version)) = text.split_once(">=") {
+            return (key_ok(key) && value_ok(version))
+                .then(|| Want::AtLeast(key.to_owned(), version.to_owned()))
+                .ok_or_else(bad);
+        }
+        match text.split_once('=') {
+            Some((key, value)) => (key_ok(key) && value_ok(value))
+                .then(|| Want::Is(key.to_owned(), value.to_owned()))
+                .ok_or_else(bad),
+            None => key_ok(text).then(|| Want::Has(text.to_owned())).ok_or_else(bad),
+        }
+    }
+
+    /// Whether `labels` meet this requirement.
+    pub fn met_by(&self, labels: &[Label]) -> bool {
+        labels.iter().any(|label| match self {
+            Want::Has(key) => &label.key == key,
+            Want::Is(key, value) => &label.key == key && label.value.as_deref() == Some(value),
+            Want::AtLeast(key, version) => {
+                &label.key == key
+                    && label
+                        .value
+                        .as_deref()
+                        .is_some_and(|have| compare_versions(have, version).is_ge())
+            }
+        })
+    }
+}
+
+/// Whether `labels` meet every one of `wants`.
+pub fn matches(wants: &[Want], labels: &[Label]) -> bool {
+    wants.iter().all(|want| want.met_by(labels))
+}
+
+/// `16.4` against `16`: part by part, numbers as numbers, a missing part as 0.
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |v: &str| v.split(['.', '-']).map(str::to_owned).collect::<Vec<_>>();
+    let (a, b) = (parts(a), parts(b));
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).map_or("0", String::as_str);
+        let y = b.get(i).map_or("0", String::as_str);
+        let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(x), Ok(y)) => x.cmp(&y),
+            _ => x.cmp(y),
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+    std::cmp::Ordering::Equal
 }
 
 #[cfg(test)]
