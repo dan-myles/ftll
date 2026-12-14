@@ -489,7 +489,7 @@ motion for them (`Tx::animated`):
 
 Streamed text has its own word reveal. Usage, settings and snapshots land at once.
 Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
-`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`, `motion-working`, `motion-groups`), through the
+`motion-inbox`, `motion-thread`, `motion-approval`, `motion-approval-arrive`, `motion-pulls`, `motion-publish`, `motion-working`, `motion-groups`), through the
 same path; a
 `Step::Answer` replies to the request the app is waiting on, as its machine would.
 

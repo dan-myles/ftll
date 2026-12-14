@@ -315,6 +315,10 @@ pub const SCENES: &[Scene] = &[
     ("motion-inbox", motion::inbox),
     ("motion-thread", motion::thread),
     ("motion-approval", motion::approval),
+    (
+        "motion-approval-arrive",
+        crate::approvals::scenes::approval_arrives,
+    ),
     ("motion-onboarding", motion::onboarding),
     ("motion-board", crate::hub::board::scenes::progress),
     ("motion-named-swarm", motion::named_swarm),

@@ -1334,6 +1334,16 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // Read aloud (N2): Read aloud becoming Stop, and back.
         ("read-aloud", "read", |s, _| s.read_aloud("r1".into())),
+        // R2's composer (#363): the field grows as a draft runs to four lines, and shrinks back.
+        ("composer-idle", "grow", |s, _| {
+            s.composer.draft = if s.composer.draft.text.is_empty() {
+                rune::TextEdit::new(
+                    "Move the event log to WAL mode.\nThen run the migration on staging.\nCheck the backup restores.\nPush the branch.",
+                )
+            } else {
+                rune::TextEdit::default()
+            };
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;

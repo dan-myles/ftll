@@ -368,3 +368,44 @@ pub fn trust(s: &mut State) {
         },
     });
 }
+
+/// Motion (A1): the agent asks to run a command while the thread works. The approval card
+/// arrives into the dock, its amber brackets with it, as the thread starts waiting on you.
+pub fn approval_arrives(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_client::Topic;
+    use ftll_protocol::Event;
+    let done = item(
+        "c1",
+        1,
+        ItemStatus::Completed,
+        TurnItemBody::CommandExecution {
+            command: "cargo test -p ftll-daemon".into(),
+            output: Some("test result: ok. 16 passed".into()),
+            exit_code: Some(0),
+        },
+    );
+    open(s, ThreadStatus::Running, vec![done]);
+    let asked = item("a1", 2, ItemStatus::Running, command_body(None));
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::update(event(
+                Topic::Thread(THREAD.into()),
+                20,
+                Event::ItemUpserted { item: asked },
+            )),
+        ),
+        (
+            0.4,
+            Step::update(event(
+                Topic::Shell,
+                21,
+                Event::ThreadStatusChanged {
+                    thread: THREAD.into(),
+                    status: ThreadStatus::NeedsApproval,
+                },
+            )),
+        ),
+    ]));
+}
