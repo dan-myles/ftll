@@ -343,7 +343,10 @@ pub fn lit(th: &Theme, e: El) -> El {
 pub fn float_layer(th: &Theme, key: &str, glass: Option<El>, place: impl FnOnce(El) -> El) -> El {
     let open = glass.is_some();
     let glass = glass.map(|g| {
-        g.motion(motion::FLOAT_IN)
+        // Arriving seats on FLOAT_IN. Once open, the glass re-centring as its content grows or
+        // shrinks is layout making room, on GLIDE: a step's words that land at full contrast
+        // ride it up without a jump.
+        g.motion(motion::GLIDE)
             .transition(motion::float_in(th))
             .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
     });

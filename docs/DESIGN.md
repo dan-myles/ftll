@@ -401,23 +401,27 @@ every state change the user sees moves with intent, and nothing moves to decorat
 
 ### 20.1 Five intents
 
+Under the Industrial instrument (R2, #353) motion is mechanical: short, critically damped,
+precise. Nothing overshoots (every spring has zero bounce), arrivals rise a few points at most,
+and floats seat rather than drift down. The instrument settles; it never bounces.
+
 A view says what kind of change it makes and never picks a duration. Helpers live in
 `ftll_design::theme::motion`.
 
 | Intent | Spring | What moves | Helper | Where |
 | --- | --- | --- | --- | --- |
-| **Enter** | `ENTER` 0.26 s; cards `SETTLE`; floats `FLOAT_IN` | opacity, and a short rise: 6 pt for a row (`ROW_RISE`), 16 for a card (`RISE`), 12 into the dock | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
-| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered approval |
-| **Move** | `SNAP` in a list or control; `GLIDE` for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, the panel and swarm tabs' lit pill, corner ticks |
-| **Emphasise** | `PRESS` 0.22 s, 0.18 bounce | the one overshoot: a press releasing, a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
-| **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | a dream ending, a batch into its summary |
+| **Enter** | `ENTER` 0.22 s; cards `SETTLE`; floats `FLOAT_IN` 0.24 s | opacity, and a short rise: 4 pt for a row (`ROW_RISE`), 8 for a card (`RISE`), 8 into the dock; a float seats from 0.985 scale and 4 pt | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
+| **Exit** | `EXIT` 0.14 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered approval |
+| **Move** | `SNAP` 0.20 s in a list or control; `GLIDE` 0.34 s for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, the panel and swarm tabs' lit pill, corner ticks |
+| **Emphasise** | `PRESS` 0.18 s | a press releasing (to 0.98 scale and back), a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
+| **Settle** | `SETTLE` 0.28 s | a shape resolving into its rest form | `settle`, `swap` | a dream ending, a batch into its summary |
 
 Five patterns cover most of the app.
 
 - **Swap** (`motion::swap(key, form, child)`): one thing changing form in place. The old form
   fades out where it was on `EXIT` while the new one fades in on `ENTER`. Use this for controls
   such as Send becoming Queue or Steer.
-- **Words** (`motion::words`) clears the old label before its replacement rises 4 pt at full
+- **Words** (`motion::words`) clears the old label before its replacement settles 2 pt (`WORDS_RISE`) at full
   contrast. Under Reduce Motion the new words appear in place.
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
   Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
@@ -581,7 +585,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Edit project | The highlight follows the chosen icon. An invalid name shows a hint beside the label so the field and Save stay under the pointer. | `project-identity-edit`, `organize::identity` |
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
-| Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 16 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. The check and its ledger label clear together before their results rise. | `motion::stage_in`, `onboarding::view::ledger` |
+| Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 8 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. The check and its ledger label clear together before their results rise. | `motion::stage_in`, `onboarding::view::ledger` |
 | Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline and section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Rail | The selection glides behind the five buttons and retargets on a second press. | `sidebar::rail::selected`, `SNAP` |
 | Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |

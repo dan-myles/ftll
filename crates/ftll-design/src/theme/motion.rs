@@ -17,7 +17,7 @@
 //! | Enter | [`ENTER`], floats [`FLOAT_IN`], cards [`SETTLE`] | opacity, and a short rise; a card opening in the flow wipes open | [`enter`], [`appear`], [`arrive`], [`rise`], [`float_in`], [`unfold`] |
 //! | Exit | [`EXIT`] | opacity only, faster than any entrance | [`enter`], [`swap`], [`screen`] |
 //! | Move | [`SNAP`] in a list or control, [`GLIDE`] for panes | place: from where it was drawn | [`moves`] |
-//! | Emphasise | [`PRESS`] | the one overshoot: a release, a count rolling | [`press`], [`count`] |
+//! | Emphasise | [`PRESS`] | a press releasing, a count rolling; damped, no overshoot | [`press`], [`count`] |
 //! | Settle | [`SETTLE`] | a shape resolving into its rest form | [`settle`], [`swap`] |
 //!
 //! Four rules hold for all of them. A new target mid-flight springs on from where the value is
@@ -33,27 +33,31 @@ use super::Theme;
 
 /// Hover and press washes.
 pub const HAND: Spring = Spring::new(0.12, 0.0);
-/// Release after a press: the one small overshoot under the hand.
-pub const PRESS: Spring = Spring::new(0.22, 0.18);
+/// Release after a press: a short damped return, like a key coming back up (Industrial: no
+/// overshoot anywhere; the instrument settles, it never bounces).
+pub const PRESS: Spring = Spring::new(0.18, 0.0);
 /// Selection, tabs, options, corner ticks moving between targets.
-pub const SNAP: Spring = Spring::new(0.24, 0.0);
+pub const SNAP: Spring = Spring::new(0.20, 0.0);
 /// Cards arriving and resolving, disclosure, progress.
-pub const SETTLE: Spring = Spring::new(0.32, 0.0);
+pub const SETTLE: Spring = Spring::new(0.28, 0.0);
 /// Panes opening, layout making room, the onboarding card, the mark moving into the title row.
-pub const GLIDE: Spring = Spring::new(0.40, 0.0);
+pub const GLIDE: Spring = Spring::new(0.34, 0.0);
 /// Palette, menus, dialogs arriving.
-pub const FLOAT_IN: Spring = Spring::new(0.30, 0.12);
+pub const FLOAT_IN: Spring = Spring::new(0.24, 0.0);
 /// Palette, menus, dialogs leaving: opacity only.
-pub const FLOAT_OUT: Spring = Spring::new(0.18, 0.0);
+pub const FLOAT_OUT: Spring = Spring::new(0.16, 0.0);
 
 // The motion language (A1): the intents the tokens above don't already name.
 /// Enter: a row, an item or a line arriving in a list. Quicker than a card's [`SETTLE`]: a list
 /// takes many of these, and the content is what the eye wants, not the arrival.
-pub const ENTER: Spring = Spring::new(0.26, 0.0);
+pub const ENTER: Spring = Spring::new(0.22, 0.0);
 /// Exit: what leaves fades on this, quicker than anything enters, so it never holds the eye.
-pub const EXIT: Spring = Spring::new(0.16, 0.0);
+pub const EXIT: Spring = Spring::new(0.14, 0.0);
 /// How far a row or a line rises as it enters. A card rises [`RISE`].
-pub const ROW_RISE: f32 = 6.0;
+pub const ROW_RISE: f32 = 4.0;
+/// How far new status words settle onto their baseline ([`words`]): they are readable on their
+/// first frame, so the move is a click into place, not an arrival.
+pub const WORDS_RISE: f32 = 2.0;
 /// A count rolling to its new number, seconds: Rune's rolling text at a small counter's pace.
 pub const COUNT: f32 = 0.36;
 
@@ -74,18 +78,18 @@ pub const DECODE_STEPS: u32 = 3;
 /// The onboarding hero's card holds this long while the mark resolves, then rises.
 pub const CARD_DELAY: f32 = 0.5;
 /// How far a card rises as it arrives.
-pub const RISE: f32 = 16.0;
+pub const RISE: f32 = 8.0;
 /// How far the approval rises into the dock.
-pub const DOCK_RISE: f32 = 12.0;
+pub const DOCK_RISE: f32 = 8.0;
 
 /// Streaming words fade in over this long. Flushed at most every [`STREAM_FLUSH`].
 pub const REVEAL: f64 = 0.12;
 pub const STREAM_FLUSH: f64 = 0.033;
 
 /// Press scale for buttons and rows.
-pub const PRESS_SCALE: f32 = 0.97;
+pub const PRESS_SCALE: f32 = 0.98;
 /// Press scale for the round send button.
-pub const SEND_PRESS_SCALE: f32 = 0.94;
+pub const SEND_PRESS_SCALE: f32 = 0.96;
 
 /// Seconds a streaming word takes to fade in.
 pub fn reveal(th: &Theme) -> f64 {
@@ -121,12 +125,12 @@ pub fn brighten(th: &Theme, e: El) -> El {
     })
 }
 
-/// The palette, a menu or a dialog: scale 0.97 and 8 pt of travel in with opacity; opacity only
-/// out.
+/// The palette, a menu or a dialog: scale 0.985 and 4 pt of travel in with opacity; opacity
+/// only out. Industrial: it seats, it doesn't float down.
 pub fn float_in(_th: &Theme) -> Transition {
     Transition::asymmetric(
-        Transition::scale(0.97)
-            .combined(Transition::offset(0.0, -8.0))
+        Transition::scale(0.985)
+            .combined(Transition::offset(0.0, -4.0))
             .combined(Transition::opacity()),
         Transition::opacity(),
     )
@@ -241,7 +245,7 @@ pub fn words(th: &Theme, label: El) -> El {
         replace(label)
     } else {
         label
-            .transition(Transition::offset(0.0, super::space::X1))
+            .transition(Transition::offset(0.0, WORDS_RISE))
             .transition_motion(ENTER, Anim::INSTANT)
             .motion_intent(rune::MotionIntent::CUT)
     }
