@@ -585,26 +585,24 @@ fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
     area
 }
 
-/// The passages of open, unresolved threads, in order, and which of them is the focused one.
-fn lit(open: &Opened, focus: Option<u64>) -> (Vec<std::ops::Range<usize>>, Option<usize>) {
-    let mut ranges = Vec::new();
-    let mut lit_focus = None;
-    for comment in &open.comments {
-        if comment.parent.is_some() || comment.resolved {
-            continue;
-        }
-        if let Some((start, end)) = comment.range {
-            if focus == Some(comment.id) {
-                lit_focus = Some(ranges.len());
-            }
-            ranges.push(start as usize..end as usize);
-        }
-    }
-    (ranges, lit_focus)
-}
-
 fn markdown(s: &State, th: &Theme, open: &Opened, text_of: &str) -> El {
-    let (ranges, focus) = lit(open, s.hub.artifacts.focus);
+    // Anchors belong to the document. Resolving a thread only clears its wash.
+    // Keep each anchor addressable when the reviewer opens the resolved list.
+    let passages: Vec<_> = open
+        .comments
+        .iter()
+        .filter_map(|comment| {
+            let (start, end) = comment.range?;
+            let focused = s.hub.artifacts.focus == Some(comment.id)
+                && (!comment.resolved || s.hub.artifacts.show_resolved);
+            Some(crate::thread::markdown::Passage {
+                id: comment.id,
+                range: start as usize..end as usize,
+                focused,
+                resolved: comment.resolved,
+            })
+        })
+        .collect();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (
         theme::key(th),
@@ -612,8 +610,7 @@ fn markdown(s: &State, th: &Theme, open: &Opened, text_of: &str) -> El {
         &open.artifact.slug,
         open.version.version,
         text_of.len(),
-        &ranges,
-        focus,
+        &passages,
     )
         .hash(&mut hasher);
     let (theme, src) = (*th, text_of.to_owned());
@@ -630,7 +627,7 @@ fn markdown(s: &State, th: &Theme, open: &Opened, text_of: &str) -> El {
             let _ = kind;
         })
         .child(rune::memo("artifact-md", hasher.finish(), move || {
-            crate::thread::markdown::view_lit(&theme, &src, &ranges, focus)
+            crate::thread::markdown::view_lit(&theme, &src, &passages)
         }))
 }
 
@@ -850,8 +847,9 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
     let id = root.id;
     let focused = s.hub.artifacts.focus == Some(id);
     let asks = root.for_user && !root.resolved && !replies.iter().any(|r| r.actor == Actor::User);
-    // Motion (A1): a comment arriving rises into the rail; a resolved one fades as the rest close up.
-    let mut card = motion::enter(col())
+    // Clear a resolved thread before the next passage moves into its place.
+    let mut card = motion::screen(col())
+        .frame_motion(motion::SNAP)
         .key(format!("artifact-comment-{id}"))
         .w_full()
         .padding(space::X3)
@@ -917,7 +915,7 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
         .child(text::para(th, root.text.clone(), text::READ).color(th.ink));
     for reply in replies {
         card = card.child(
-            col()
+            motion::above_controls(th, col())
                 .key(format!("artifact-comment-{}", reply.id))
                 .w_full()
                 .pl(space::X4)
@@ -930,7 +928,8 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
     let replying = s.hub.artifacts.replying == Some(id);
     if replying {
         card = card.child(
-            text_input(&s.hub.artifacts.reply, th.text(text::UI))
+            motion::above_controls(th, text_input(&s.hub.artifacts.reply, th.text(text::UI)))
+                .frame_motion(motion::SNAP)
                 .key(format!("artifact-reply-{id}"))
                 .label(th.tr("Reply"))
                 .placeholder(th.tr("Reply"), th.ink3)
@@ -952,8 +951,10 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
     let resolved = root.resolved;
     card.child(
         row()
+            .key(format!("artifact-actions-{id}"))
+            .frame_motion(motion::SNAP)
             .gap(space::X2)
-            .child(if replying {
+            .child(motion::screen(if replying {
                 theme::button(
                     th,
                     &format!("artifact-send-reply-{id}"),
@@ -972,7 +973,7 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
                     s.artifact_replying(Some(id));
                     tx.focus(format!("artifact-reply-{id}"), false);
                 })
-            })
+            }))
             .child(
                 theme::button(
                     th,
@@ -1094,6 +1095,7 @@ fn rail(s: &State, th: &Theme, open: &Opened) -> El {
                 },
                 Tone::Quiet,
             )
+            .frame_motion(motion::SNAP)
             .on_press(move |s: &mut State| s.hub.artifacts.show_resolved = !showing),
         );
         if showing {

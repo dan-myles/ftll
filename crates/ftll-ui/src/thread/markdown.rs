@@ -256,10 +256,18 @@ fn styled(
 }
 
 // Artifacts (H5)
-/// `src` as Markdown with the passages `ranges` (UTF-8 byte ranges of `src`) lit, `focus` the one
-/// lit strongest: the comments on an artifact. A source whose long lines had to be cut for
-/// drawing is shown unlit, since the ranges no longer line up.
-pub fn view_lit(th: &Theme, src: &str, ranges: &[std::ops::Range<usize>], focus: Option<usize>) -> El {
+/// The byte range and review state of a passage in the open artifact.
+#[derive(Hash)]
+pub struct Passage {
+    pub id: u64,
+    pub range: std::ops::Range<usize>,
+    pub focused: bool,
+    pub resolved: bool,
+}
+
+/// A source whose long lines had to be cut for drawing is shown unlit,
+/// since the ranges no longer line up.
+pub fn view_lit(th: &Theme, src: &str, passages: &[Passage]) -> El {
     let (shown, originals) = cut_long_lines(th, src, None);
     let whole = matches!(shown, Cow::Borrowed(_));
     let src = shown.as_ref();
@@ -276,17 +284,21 @@ pub fn view_lit(th: &Theme, src: &str, ranges: &[std::ops::Range<usize>], focus:
         .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if whole {
-        md = md.highlights(ranges.iter().enumerate().map(|(n, range)| {
+        md = md.highlights(passages.iter().map(|passage| {
             // Never the find bar's current match: its ring is the signal colour.
-            let mark = match focus == Some(n) {
-                true => Highlight::new().bg(theme.line_strong),
-                false => Highlight::new().bg(theme.select),
-            }
-            .key(format!("artifact-mark-{n}"))
-            // No side padding: a passage that runs the line's full width stays inside it.
-            .pad(0.0)
-            .radius(radius::CHIP);
-            (vec![range.clone()], mark)
+            let mark = Highlight::new()
+                .bg(if passage.focused {
+                    theme.line_strong
+                } else if passage.resolved {
+                    rune::Color::TRANSPARENT
+                } else {
+                    theme.select
+                })
+                .key(format!("artifact-mark-{}", passage.id))
+                // No side padding: a passage that runs the line's full width stays inside it.
+                .pad(0.0)
+                .radius(radius::CHIP);
+            (vec![passage.range.clone()], mark)
         }));
     }
     md.build(&kit)

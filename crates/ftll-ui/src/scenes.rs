@@ -373,6 +373,10 @@ pub const SCENES: &[Scene] = &[
     ("hub-artifacts-html", crate::hub::artifacts::scenes::html),
     ("hub-artifacts-code", crate::hub::artifacts::scenes::code),
     ("hub-artifacts-empty", crate::hub::artifacts::scenes::empty),
+    (
+        "motion-artifact-comments",
+        crate::hub::artifacts::scenes::comments,
+    ),
     ("motion-artifacts-retry", crate::hub::artifacts::scenes::retry),
     ("swarms", crate::hub::scenes::sidebar),
     // Named swarms (H7)

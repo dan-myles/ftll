@@ -823,9 +823,9 @@ impl State {
                     if let Err(error) = result {
                         a.error = Some(error.message.clone());
                     } else if parent.is_some() {
-                        if sent.acknowledge(&mut a.reply) {
-                            a.replying = None;
-                        }
+                        // Leave the field ready for a follow-up. Closing here would first
+                        // shrink the card, then grow it again when the new reply arrives.
+                        sent.acknowledge(&mut a.reply);
                     } else if sent.acknowledge(&mut a.draft) {
                         self.artifact_clear_quote();
                     }

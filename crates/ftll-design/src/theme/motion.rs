@@ -213,6 +213,19 @@ pub fn appear(e: El) -> El {
     e.transition(Transition::opacity()).transition_motion(ENTER, EXIT)
 }
 
+/// An insertion above live controls. The controls and the inserted field take input
+/// immediately. Their shared spring makes room before the new line becomes visible.
+pub fn above_controls(th: &Theme, item: El) -> El {
+    if th.reduced_motion {
+        return replace(item);
+    }
+    let mut fade = Transition::opacity();
+    fade.insertion.opacity_window = (0.88, 1.0);
+    item.transition(fade)
+        .transition_motion(SNAP, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
+}
+
 /// One thing changing form in place: `child`, keyed by `key` and its `form`. When the form
 /// changes, the old one fades out where it was on [`EXIT`] while the new one fades in on
 /// [`ENTER`]; neither travels. For a control whose look changes with its state (send becoming

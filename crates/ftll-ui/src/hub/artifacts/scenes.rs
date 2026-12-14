@@ -324,6 +324,72 @@ pub fn empty(s: &mut State) {
     };
 }
 
+/// A reply posts, then the reviewer resolves its thread. Both receipts cause a fresh read.
+pub fn comments(s: &mut State) {
+    const ANSWER: &str = "That covers the shared office.";
+    fn refresh(s: &State, resolved: bool) -> Option<Update> {
+        let open = s.hub.artifacts.open.as_ref()?;
+        let mut comments = plan_comments();
+        comments[0].resolved = resolved;
+        let mut answer = comment(6, None, ANSWER, Actor::User, 0);
+        answer.version = open.version.version;
+        answer.parent = Some(1);
+        comments.push(answer);
+        Some(Update::Replied {
+            request: pending(s, Asked::Read(PROJECT.into(), open.artifact.slug.clone(), None))?,
+            reply: Reply::Artifact(wire::Reply::Artifact {
+                project: PROJECT.into(),
+                artifact: open.artifact.clone(),
+                version: open.version.clone(),
+                text: open.text.clone(),
+                comments,
+                tasks: open.tasks.clone(),
+            }),
+        })
+    }
+
+    markdown(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.artifact_replying(Some(1)))),
+        (
+            0.9,
+            Step::Act(|s| {
+                s.hub.artifacts.reply.replace_text(ANSWER);
+                s.artifact_reply();
+            }),
+        ),
+        (
+            1.3,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: pending(s, Asked::Comment(PROJECT.into(), Some(1)))?,
+                    reply: Reply::Artifact(wire::Reply::Commented {
+                        project: PROJECT.into(),
+                        slug: "login-plan".into(),
+                        comment: 6,
+                    }),
+                })
+            }),
+        ),
+        (1.4, Step::Answer(|s| refresh(s, false))),
+        (2.0, Step::Act(|s| s.artifact_resolve(1, true))),
+        (
+            2.1,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: pending(s, Asked::Change(PROJECT.into()))?,
+                    reply: Reply::Artifact(wire::Reply::Changed {
+                        project: PROJECT.into(),
+                        slug: "login-plan".into(),
+                    }),
+                })
+            }),
+        ),
+        (2.2, Step::Answer(|s| refresh(s, true))),
+    ]));
+}
+
 /// The initial listing times out. Retry brings back the index, then the selected plan.
 pub fn retry(s: &mut State) {
     crate::hub::scenes::page(s);

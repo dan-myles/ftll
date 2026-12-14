@@ -579,6 +579,36 @@ fn the_beats_spring_without_snapping() {
         ) {
             check_sidebar_titles(name, &run.rec);
         }
+        if name == "motion-artifact-comments" {
+            // Placeholder text has no ink box. Check the field's edges too, including
+            // the first frame of the new reply and the first frame of its editor.
+            let track = |key: &str| run.rec.tracks.iter().find(|t| t.path.ends_with(key)).expect(key);
+            let field = track("/artifact-reply-1");
+            let actions = track("/artifact-actions-1");
+            let posted = track("/artifact-comment-6");
+            for (top, bottom) in [(field, actions), (posted, field)] {
+                let mut seen = false;
+                for &(frame, a) in &top.frames {
+                    if a.op <= 0.0 {
+                        continue;
+                    }
+                    let Some((_, b)) = bottom.frames.iter().find(|(n, _)| *n == frame) else {
+                        continue;
+                    };
+                    seen = true;
+                    assert!(
+                        a.rect[1] + a.rect[3] <= b.rect[1] + 0.5,
+                        "frame {frame}: {} {:?} crosses {} {:?}",
+                        top.path,
+                        a.rect,
+                        bottom.path,
+                        b.rect
+                    );
+                }
+                assert!(seen, "missing handoff for {}", top.path);
+            }
+            assert!(run.rt.find("artifact-comment-1").is_none(), "the thread resolved");
+        }
         if name == "motion-batch-view" {
             // Both tallies roll through 9 → 10. The words beside each
             // count should hold their left edge for the whole batch.
@@ -629,6 +659,13 @@ fn the_beats_spring_without_snapping() {
                 "motion-prompt-link" => &["home-recent-"],
                 "motion-import" => &["session-preview-"],
                 "motion-board" => &["board-task-"],
+                "motion-artifact-comments" => &[
+                    "artifact-rail/",
+                    "artifact-comment-",
+                    "artifact-reply-",
+                    "artifact-resolve-",
+                    "artifact-send-reply-",
+                ],
                 "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
