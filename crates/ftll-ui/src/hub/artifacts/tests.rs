@@ -533,3 +533,223 @@ fn the_artifact_scenes_hold_their_layout_at_1440() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+// H1: the Artifact Studio
+
+/// A webview that keeps what it was asked: the pages opened, the messages posted, and whether it
+/// is still open.
+#[derive(Default)]
+struct FakeWeb {
+    opened: Mutex<Vec<super::studio::Page>>,
+    posted: Arc<Mutex<Vec<serde_json::Value>>>,
+    alive: Arc<Mutex<bool>>,
+    inbox: Mutex<Option<super::studio::Inbox>>,
+}
+
+struct FakeView {
+    posted: Arc<Mutex<Vec<serde_json::Value>>>,
+    alive: Arc<Mutex<bool>>,
+}
+
+impl super::studio::View for FakeView {
+    fn load(&self, _: super::studio::Page) {}
+
+    fn post(&self, json: &str) {
+        self.posted
+            .lock()
+            .unwrap()
+            .push(serde_json::from_str(json).unwrap());
+    }
+}
+
+impl Drop for FakeView {
+    fn drop(&mut self) {
+        *self.alive.lock().unwrap() = false;
+    }
+}
+
+impl super::studio::Host for FakeWeb {
+    // Headless, a slot never reaches a window: this one takes it at once.
+    fn ready(&self, _: &rune::NativeView) -> bool {
+        true
+    }
+
+    fn open(
+        &self,
+        _: &rune::NativeView,
+        page: super::studio::Page,
+        inbox: super::studio::Inbox,
+    ) -> Result<Box<dyn super::studio::View>, String> {
+        self.opened.lock().unwrap().push(page);
+        *self.inbox.lock().unwrap() = Some(inbox);
+        *self.alive.lock().unwrap() = true;
+        Ok(Box::new(FakeView {
+            posted: self.posted.clone(),
+            alive: self.alive.clone(),
+        }))
+    }
+}
+
+impl FakeWeb {
+    fn say(&self, message: serde_json::Value) {
+        self.inbox
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .push(&message.to_string());
+    }
+
+    fn topics(&self, name: &str) -> Vec<serde_json::Value> {
+        let posted = self.posted.lock().unwrap();
+        posted
+            .iter()
+            .filter(|m| m["topic"] == name)
+            .map(|m| m["data"].clone())
+            .collect()
+    }
+}
+
+const BOARD: &str = "<meta name=\"ftll-data\" content=\"store threads\">\
+<script src=\"https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js\"></script>\
+<button onclick=\"ftll.store.set('n', 1)\">Add</button>";
+
+/// An HTML artifact runs live: the webview opens with the page, its declared topics and the
+/// theme go to it once each and again only on a change, a write goes to the commander and its
+/// answer back to the page, the theme flips without a reload, the page sizes its frame, and
+/// leaving the tab closes the webview.
+#[test]
+fn an_html_artifact_runs_live_and_closes_when_hidden() {
+    let (mut rt, recorder) = runtime();
+    rt.poll = Some(app::poll);
+    let web = Arc::new(FakeWeb::default());
+    rt.state.hub.artifacts.studio.host = Some(web.clone());
+    press(&mut rt, "panel-tab-swarm-artifacts");
+    let list = id_of(&recorder, |c| {
+        matches!(c, wire::Command::List { archived: false, .. })
+    });
+    reply(
+        &mut rt,
+        list,
+        wire::Reply::Listing {
+            project: "p-ftll".into(),
+            summary: Summary::default(),
+            artifacts: vec![artifact("board", Kind::Html, 1)],
+        },
+    );
+    let open = id_of(&recorder, |c| matches!(c, wire::Command::Read { .. }));
+    reply(&mut rt, open, read("board", Kind::Html, 1, 1, BOARD, Vec::new()));
+    rt.frame(1.0 / 60.0);
+    rt.frame(2.0 / 60.0);
+    let opened = web.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1, "one webview");
+    let page = &opened[0];
+    assert!(page.html.contains("data-theme") && page.html.contains("ftll.store.set"));
+    // The library host isn't allowed yet: the page says so and offers Allow.
+    assert!(page.cdns.is_empty() && rt.find("artifact-studio-allow").is_some());
+    assert!(rt.find("artifact-studio").is_some() && rt.native_views().len() == 1);
+
+    // The store is asked for; the page says it's ready; each topic goes once.
+    let store = id_of(&recorder, |c| matches!(c, wire::Command::Kv { set: None, .. }));
+    reply(
+        &mut rt,
+        store,
+        wire::Reply::Kv {
+            project: "p-ftll".into(),
+            slug: "board".into(),
+            revision: 1,
+            entries: [("n".to_owned(), serde_json::json!(0))].into(),
+        },
+    );
+    web.say(serde_json::json!({ "v": 1, "op": "ready" }));
+    web.say(serde_json::json!({ "v": 1, "op": "size", "height": 640 }));
+    rt.frame(3.0 / 60.0);
+    rt.frame(4.0 / 60.0);
+    assert_eq!(web.topics("theme"), [serde_json::json!("dark")]);
+    assert_eq!(web.topics("store"), [serde_json::json!({ "n": 0 })]);
+    assert_eq!(web.topics("threads").len(), 1);
+    assert_eq!(rt.state.hub.artifacts.studio.height, Some(640.0));
+    // Nothing changed: nothing more goes.
+    let before = web.posted.lock().unwrap().len();
+    rt.frame(5.0 / 60.0);
+    assert_eq!(web.posted.lock().unwrap().len(), before);
+
+    // A write goes to the commander as the user; its answer resolves the page's call.
+    web.say(serde_json::json!({ "v": 1, "op": "store.set", "id": 7, "key": "n", "value": 1 }));
+    rt.frame(6.0 / 60.0);
+    let write = id_of(
+        &recorder,
+        |c| matches!(c, wire::Command::Kv { set: Some(set), .. } if set.key == "n" && set.value == Some(serde_json::json!(1))),
+    );
+    reply(
+        &mut rt,
+        write,
+        wire::Reply::Kv {
+            project: "p-ftll".into(),
+            slug: "board".into(),
+            revision: 2,
+            entries: [("n".to_owned(), serde_json::json!(1))].into(),
+        },
+    );
+    rt.frame(7.0 / 60.0);
+    let posted = web.posted.lock().unwrap().clone();
+    assert!(
+        posted.iter().any(|m| m["re"] == 7 && m["value"] == true),
+        "{posted:?}"
+    );
+    assert_eq!(web.topics("store").last(), Some(&serde_json::json!({ "n": 1 })));
+    // A message that isn't the bridge's is ignored.
+    web.say(serde_json::json!({ "op": "store.set", "id": 8, "key": "x", "value": 1 }));
+    rt.frame(8.0 / 60.0);
+    assert!(
+        sent(&recorder)
+            .iter()
+            .all(|(_, c)| !matches!(c, wire::Command::Kv { set: Some(s), .. } if s.key == "x"))
+    );
+
+    // The theme flips in place: no new webview.
+    rt.set_system_dark(false);
+    rt.frame(9.0 / 60.0);
+    rt.frame(10.0 / 60.0);
+    assert_eq!(web.topics("theme").last(), Some(&serde_json::json!("light")));
+    assert_eq!(web.opened.lock().unwrap().len(), 1);
+
+    // Allowing the library host reloads with it; leaving the tab closes the webview.
+    press(&mut rt, "artifact-studio-allow");
+    assert!(
+        rt.state
+            .keys
+            .remembered
+            .studio_cdns
+            .contains("cdnjs.cloudflare.com")
+    );
+    assert!(*web.alive.lock().unwrap());
+    rt.update(|s, _| s.close_artifacts());
+    rt.frame(11.0 / 60.0);
+    rt.frame(12.0 / 60.0);
+    assert!(!*web.alive.lock().unwrap(), "the webview closed with the tab");
+    assert!(rt.state.hub.artifacts.studio.slot.is_none() && rt.native_views().is_empty());
+}
+
+#[test]
+fn a_page_declares_its_data_and_gets_ftlls_head() {
+    use super::studio::{Topic, cdns_named, declared, document};
+    assert_eq!(
+        declared("<META content='swarm, store nope' NAME=\"ftll-data\"><meta name=x content=threads>"),
+        [Topic::Swarm, Topic::Store]
+    );
+    assert_eq!(cdns_named(BOARD), ["cdnjs.cloudflare.com"]);
+    let whole = document(
+        "<!doctype html><html><head><title>x</title></head><body>hi</body></html>",
+        true,
+        &[],
+    );
+    assert!(whole.starts_with("<!doctype html><html><head><meta charset"));
+    assert!(whole.contains("data-theme=\\\"dark\\\"") || whole.contains("\"data-theme\",\"dark\""));
+    let bare = document(
+        "<p>hi</p>",
+        false,
+        &[(Topic::Store, serde_json::json!({ "n": 1 }))],
+    );
+    assert!(bare.ends_with("<body><p>hi</p></body></html>") && bare.contains(r#""topic":"store""#));
+}

@@ -1,0 +1,29 @@
+[package]
+name = "ftll-webview"
+description = "The Artifact Studio's sandboxed system webview (WKWebView through wry), for the desktop host only"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The parent view: a Rune native view slot's container, by its window handle.
+rune.workspace = true
+
+# H1: the one webview FTLL embeds. macOS only for now: Rune hosts native views on macOS and iOS,
+# and elsewhere the studio falls back to the static preview.
+[target.'cfg(target_os = "macos")'.dependencies]
+wry.workspace = true
+
+[lints]
+workspace = true
+
+# One test binary, its own main: the probe needs AppKit's main thread and a login session, so it
+# runs only with FTLL_WEBVIEW_PROBE=1 (scripts/e2e/studio-probe.sh) and says it skipped otherwise.
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+harness = false
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+serde_json.workspace = true
+winit.workspace = true

@@ -23,6 +23,8 @@
 //! [`tool`] is the `project_artifact` tool and the client's `artifact.*` commands; [`page`] the
 //! HTML preview and the signed browser links.
 
+// H1: the Artifact Studio's store.
+pub mod kv;
 pub mod page;
 pub mod share;
 pub mod tool;
@@ -104,6 +106,24 @@ pub const ARTIFACT: Subject = Subject {
     );
     CREATE INDEX artifact_receipts_by_age ON artifact_receipts (at);
     CREATE TABLE artifact_changes (project TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    ",
+        // 2 (H1): each artifact's key-value store, which its interactive HTML reads and writes
+        // through the Artifact Studio, and a counter per artifact that moves with each write.
+        "
+    CREATE TABLE artifact_kv (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (project, slug, key)
+    );
+    CREATE TABLE artifact_kv_changes (
+        project TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY (project, slug)
+    );
     ",
     ],
     legacy: &[],
@@ -561,6 +581,8 @@ pub fn summary(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Resul
         revision: u64::try_from(revision.unwrap_or_default()).unwrap_or_default(),
         artifacts: count(artifacts),
         open_comments: count(open),
+        // H1
+        kv: kv::project_revision(conn, project)?,
     })
 }
 

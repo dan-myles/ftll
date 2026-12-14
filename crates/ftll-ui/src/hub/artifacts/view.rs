@@ -506,6 +506,119 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                 .map(|panel| sharing(th, panel, now)),
         )
         .children(tasks)
+        // H1: what a live page reads, and the libraries it would load.
+        .children(studio_lines(s, th, open))
+}
+
+// H1: the Artifact Studio
+
+/// Whether the open version runs live in the studio here.
+fn studio_live(s: &State, open: &Opened) -> bool {
+    let studio = &s.hub.artifacts.studio;
+    open.version.kind == Kind::Html && studio.host.is_some() && studio.failed.is_none()
+}
+
+/// Under a live page's head: the live data it declared, and a note on libraries this device
+/// doesn't let it load, with Allow.
+fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
+    use super::studio::{self, Topic};
+    let studio = &s.hub.artifacts.studio;
+    let mut out = Vec::new();
+    if open.version.kind != Kind::Html || studio.host.is_none() {
+        return out;
+    }
+    let Some(text) = open.text.as_deref() else {
+        return out;
+    };
+    if let Some(why) = &studio.failed {
+        out.push(
+            row()
+                .key("artifact-studio-failed")
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    text::clipped(
+                        th,
+                        localized!(
+                            th,
+                            "Showing the preview: the live page couldn't open ({why}).",
+                            "Se muestra la vista previa: la página en vivo no se pudo abrir ({why})."
+                        ),
+                        text::FIGURE,
+                    )
+                    .color(th.ink3)
+                    .shrink(),
+                )
+                .child(
+                    theme::button(th, "artifact-studio-retry", th.tr("Try again"), Tone::Quiet)
+                        .on_press(|s: &mut State| s.studio_retry()),
+                ),
+        );
+        return out;
+    }
+    let declared = studio::declared(text);
+    let reads: Vec<&str> = declared
+        .iter()
+        .filter(|t| matches!(t, Topic::Swarm | Topic::Threads))
+        .map(|t| match t {
+            Topic::Swarm => th.tr("the swarm"),
+            _ => th.tr("its threads"),
+        })
+        .collect();
+    let mut words = th.tr("Live").to_owned();
+    if !reads.is_empty() {
+        words.push_str(" · ");
+        words.push_str(&localized!(
+            th,
+            "reads {}",
+            "lee {}",
+            reads.join(&format!(" {} ", th.tr("and")))
+        ));
+    }
+    if declared.contains(&Topic::Store) {
+        words.push_str(" · ");
+        words.push_str(th.tr("keeps its own store"));
+    }
+    out.push(
+        text::clipped(th, words, text::FIGURE)
+            .key("artifact-studio-live")
+            .color(th.ink3),
+    );
+    let allowed = &s.keys.remembered.studio_cdns;
+    let blocked: Vec<&'static str> = studio::cdns_named(text)
+        .into_iter()
+        .filter(|host| !allowed.contains(*host))
+        .collect();
+    if !blocked.is_empty() {
+        let hosts = blocked.join(", ");
+        out.push(
+            row()
+                .key("artifact-studio-cdns")
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    text::clipped(
+                        th,
+                        th.tr("It loads libraries this device doesn't allow yet."),
+                        text::FIGURE,
+                    )
+                    .color(th.ink2)
+                    .shrink(),
+                )
+                .child(
+                    theme::button(
+                        th,
+                        "artifact-studio-allow",
+                        &localized!(th, "Allow {hosts}", "Permitir {hosts}"),
+                        Tone::Quiet,
+                    )
+                    .on_press(move |s: &mut State| s.studio_allow(&blocked)),
+                ),
+        );
+    }
+    out
 }
 
 fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
@@ -835,6 +948,10 @@ fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec
         (Kind::Markdown, Some(body)) => markdown(s, th, open, body),
         (Kind::Json, _) => json_tree(s, th),
         (Kind::Image, _) => picture(s, th, s.hub.artifacts.picture_key(th.dark)),
+        // H1: live in the studio, over its preview; the preview alone where there's none.
+        (Kind::Html, Some(_)) if studio_live(s, open) => {
+            super::studio::frame(s, th, picture(s, th, s.hub.artifacts.picture_key(th.dark)))
+        }
         (Kind::Html, _) => picture(s, th, s.hub.artifacts.picture_key(th.dark)),
         (Kind::CodeRef | Kind::FileRef, _) => reference(th, open),
         (_, None) => quiet(th, "artifact-loading", th.tr("Reading…")),
@@ -1193,6 +1310,31 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                 .child(quiet(th, "artifact-reading", th.tr("Reading…")))
         }
     };
+    // H1: an expanded live page fills the page, without the reader's measure, scroll or rail.
+    if let Some(open) = artifacts
+        .open
+        .as_ref()
+        .filter(|o| artifacts.expanded && studio_live(s, o))
+    {
+        return row()
+            .key("artifacts")
+            .role("region")
+            .label(th.tr("Artifacts"))
+            .grow(1.0)
+            .w_full()
+            .h(0.0)
+            .child(
+                col()
+                    .key("artifact-studio-full")
+                    .grow(1.0)
+                    .shrink()
+                    .w(0.0)
+                    .h_full()
+                    .px(space::X6)
+                    .pb(space::X6)
+                    .children(reader(s, th, open, wide, picker)),
+            );
+    }
     let mut page = row()
         .key("artifacts")
         .role("region")

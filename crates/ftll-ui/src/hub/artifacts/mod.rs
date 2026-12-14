@@ -21,6 +21,8 @@
 use crate::i18n::Translate;
 pub mod json;
 pub mod scenes;
+// H1: the Artifact Studio
+pub mod studio;
 #[cfg(test)]
 mod tests;
 pub mod view;
@@ -100,6 +102,8 @@ enum Asked {
     Share(ProjectId, String, u64),
     Preview(PicKey),
     Open,
+    // H1: the studio's store, read or written; a write names the page's call.
+    Kv(ProjectId, String, Option<u64>),
 }
 
 type Fetched = (PicKey, Result<Vec<u8>, String>);
@@ -183,6 +187,8 @@ pub struct ArtifactsUi {
     fetched: Arc<Mutex<Vec<Fetched>>>,
     opening: Option<String>,
     share: Option<SharePanel>,
+    // H1: the Artifact Studio
+    pub studio: studio::Studio,
 }
 
 #[derive(Default)]
@@ -208,6 +214,8 @@ impl std::fmt::Debug for ArtifactsUi {
 impl ArtifactsUi {
     pub fn set_cache(&mut self, cache: ImageCache, waker: rune::Waker) {
         self.cache = Some(cache);
+        // H1: the studio's page wakes the app with its messages.
+        self.studio.set_waker(waker.clone());
         self.waker = Some(waker);
     }
 
@@ -292,11 +300,13 @@ impl State {
         artifacts.error = None;
         if artifacts.project.as_ref() != Some(&project) {
             let (cache, waker) = (artifacts.cache.take(), artifacts.waker.take());
+            let studio = std::mem::take(&mut artifacts.studio);
             *artifacts = ArtifactsUi {
                 shown: true,
                 project: Some(project),
                 cache,
                 waker,
+                studio,
                 ..ArtifactsUi::default()
             };
         }
@@ -366,9 +376,11 @@ impl State {
         let artifacts = &mut self.hub.artifacts;
         if artifacts.project.is_some() && artifacts.project != open {
             let (cache, waker) = (artifacts.cache.take(), artifacts.waker.take());
+            let studio = std::mem::take(&mut artifacts.studio);
             *artifacts = ArtifactsUi {
                 cache,
                 waker,
+                studio,
                 ..ArtifactsUi::default()
             };
             return;
@@ -411,6 +423,8 @@ impl State {
         artifacts.replying = None;
         artifacts.focus = None;
         artifacts.error = None;
+        // H1: another artifact or version gets its own try at the studio.
+        artifacts.studio.failed = None;
     }
 
     /// Shows version `version` of the open artifact (the newest when it is the newest).
@@ -689,8 +703,9 @@ impl State {
 
     /// Only the visible selection can change the reader. A previous version may still
     /// have a read in flight, and the archive may have been folded shut.
-    pub(crate) fn artifact_beat(&self, request: &RequestId, success: bool) -> bool {
-        let a = &self.hub.artifacts;
+    /// Whether the Artifacts tab's reader is what the window shows (H1: the studio lives only
+    /// then).
+    pub(crate) fn artifacts_on_screen(&self) -> bool {
         let Some(project) = &self.hub.open else {
             return false;
         };
@@ -702,6 +717,14 @@ impl State {
             && self.open_captain_page().is_none()
             && !self.batch_hides_chat()
             && !self.hub.board.shown
+    }
+
+    pub(crate) fn artifact_beat(&self, request: &RequestId, success: bool) -> bool {
+        let a = &self.hub.artifacts;
+        let Some(project) = &self.hub.open else {
+            return false;
+        };
+        self.artifacts_on_screen()
             && match a.asked.get(request) {
                 Some(Asked::Comment(p, parent)) => {
                     let sent = if parent.is_some() {
@@ -886,6 +909,17 @@ impl State {
             (Asked::Open, Ok(Reply::Visual(VisualReply::Link { url, .. }))) => {
                 self.hub.artifacts.opening = Some(url.clone());
             }
+            // H1: the studio's store.
+            (Asked::Kv(p, slug, call), outcome) if current(&p) => {
+                let outcome = match outcome {
+                    Ok(Reply::Artifact(wire::Reply::Kv {
+                        revision, entries, ..
+                    })) => Ok((*revision, serde_json::to_value(entries).unwrap_or_default())),
+                    Ok(_) => Err(language.tr("FTLL answered something else.").to_owned()),
+                    Err(error) => Err(error.message.clone()),
+                };
+                self.studio_store(p, slug, call, outcome);
+            }
             (Asked::Open, Err(error)) => {
                 self.hub.artifacts.error = Some(localized!(
                     language,
@@ -1010,6 +1044,8 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 || matches!(p, Picture::Asked | Picture::Fetching { .. })
         });
     }
+    // H1: the studio opens, closes and talks with its page.
+    changed |= studio::poll(s);
     if let Some(url) = s.hub.artifacts.opening.take()
         && tx.open_url(&url).is_err()
     {

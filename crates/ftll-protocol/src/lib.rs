@@ -251,7 +251,8 @@ use serde::{Deserialize, Serialize};
 /// `Device::approved_by` and `machines.tailscale_approve` are gone.
 /// 92: F1, build and device hosts: `fleet.*` machine settings, detected labels in a registration
 /// and `machine.labels`, and each fleet machine's `host`.
-pub const PROTOCOL_VERSION: u32 = 92;
+/// 93: H1, the Artifact Studio's store: `artifact.kv` and `artifact::Summary::kv`.
+pub const PROTOCOL_VERSION: u32 = 93;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

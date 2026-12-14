@@ -8,10 +8,10 @@ now `out` in PARITY (user: no Tailscale dependency; iroh instead).
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
 | CORE | 113 | 0 | 0 | 113 |
-| IMP | 81 | 0 | 0 | 81 |
+| IMP | 81 | 1 | 0 | 82 |
 | NICE | 57 | 1 | 0 | 58 |
 | Unranked | 6 | 0 | 0 | 6 |
-| Total | 257 | 1 | 0 | 258 |
+| Total | 257 | 2 | 0 | 259 |
 
 ## How to read the table
 
@@ -396,6 +396,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | a | `e2e/swarm-ui.sh` quotes a passage, replies, resolves it and checks the returned byte range and reply thread. |
 | [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | a | `e2e/swarm-ui.sh` expands a live JSON artifact and checks that the index disappears while the reader, nested key and comment rail remain. |
 | [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | a | `e2e/swarm-ui.sh` fetches the signed local URL and checks the HTML response. It leaves the system browser closed. |
+| [Interactive HTML "Artifact Studio" inline, with live data](PARITY.md#L292) | IMP | b | `scripts/e2e/studio-probe.sh` runs the e2e page in a real WKWebView with the app's bridge: nine escapes blocked, origin `null`, a live store change answered, an in-place reload, and an open-policy control. The commander store test and a Runtime test cover the rest. `scripts/e2e/studio.sh` drives a gateway agent and the real desktop window. It needs an unlocked login session and has not run yet (2026-12-14, the console was locked). |
 | [LAN share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
 
 ### Automations

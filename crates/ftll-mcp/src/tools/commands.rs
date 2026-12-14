@@ -292,6 +292,8 @@ pub const ROWS: &[Row] = &[
     row("artifact", "tag", "artifact.tag"),
     row("artifact", "comment", "artifact.comment"),
     row("artifact", "resolve", "artifact.resolve"),
+    // H1: the Artifact Studio's store.
+    row("artifact", "kv", "artifact.kv"),
 ];
 
 /// The row for `tool`'s `action`, if it is one command.

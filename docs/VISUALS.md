@@ -184,3 +184,127 @@ Measured on this Mac (Apple M5 Max), release:
   once per process for Stylo and the font database.
 - Build: `ftll-visual` sits behind the commander only (`ftll-ui` and `apps/desktop` don't link
   it). See the PR for the clean and incremental build deltas.
+
+# The Artifact Studio (H1)
+
+An HTML artifact runs live and interactive in the swarm's Artifacts tab: in the reader, or at
+full size in its own pane. This is the one place FTLL embeds web content, at the user's request
+("we want the html artifact studio"). Everything else stays Rune-native.
+
+## Research
+
+- **Embedding.** Native apps embed the system webview: WKWebView on macOS and iOS, WebView2 on
+  Windows, WebKitGTK on Linux, most often through
+  [wry](https://github.com/tauri-apps/wry) (Tauri's). wry builds a webview as a child of any
+  view that hands it a `raw-window-handle` (`WebViewBuilder::build_as_child`), with custom
+  schemes (`WKURLSchemeHandler`), a navigation policy, an IPC channel
+  (`WKScriptMessageHandler`, reporting the sending frame's URL) and initialization scripts.
+- **Placing it in Rune.** Rune at FTLL's pinned rev already has the hook: `El::native_view` and
+  `rune::NativeView` (`crates/rune/src/native_view`). The slot's container `NSView` sits above the
+  `CAMetalLayer`. Its frame, rectangular scroll and ancestor clip, corner radius, opacity and
+  hit-testing commit in the same `CATransaction` as the Metal drawable, so the page moves with
+  the layout and scrolls clipped. The container hides under an `El::modal` and when unmounted,
+  and dropping the last clone detaches it. It implements `HasWindowHandle`, which is exactly
+  what wry needs. Off macOS and iOS it is a token that lays out but hosts nothing. No Rune change
+  was needed.
+- **The one gap.** A native view draws above everything Rune paints, and only modals hide it.
+  A non-modal overlay, such as FTLL's palette, would draw under the page. FTLL fades the studio
+  out while the palette is open, with A1's `EXIT` and `ENTER` springs, and keeps it alive. An
+  upstream ask is recorded for the user in `~/.ftll-coord/arch/RUNE-UPSTREAM.md`.
+- **Sandboxing, as others do it.** Claude's artifacts and ChatGPT's canvas run model HTML in an
+  iframe on a separate, sandboxed origin, with a CSP and a `postMessage` bridge to the host. T3
+  Code's studio frame (`HW/ArtifactStudioFrame.tsx`) does the same with
+  `sandbox="allow-scripts allow-forms allow-popups allow-downloads"` and no `allow-same-origin`,
+  so the page's origin is opaque. It double-buffers two iframes across versions and passes state
+  by `postMessage`. Its static previews use `default-src 'none'` CSPs. FTLL does this in one layer
+  instead of a nested frame: the document's own response carries the CSP `sandbox` directive,
+  which gives it the same opaque origin and flags.
+
+## How it works
+
+```text
+reader ── El::native_view(slot) ── ftll-webview (wry → WKWebView) ── ftll-studio://studio/doc/N
+   ▲                                     │ window.ipc (frame URL checked)
+   │ topics (only on change)             ▼
+ftll-ui studio ◀──── inbox ◀──── bridge.js: window.ftll v1
+   │ artifact.kv (read, write)
+   ▼
+commander: artifact_kv (SQLite), Summary::kv moves ──▶ every client re-reads
+```
+
+- **Crates.** `ftll-webview` (wry, macOS) is linked only by `apps/desktop`. `ftll-ui` reaches it
+  through `hub::artifacts::studio::Host`, given in `ftll_ui::Platform::studio`. With no host
+  (another platform, headless, scenes) HTML stays the commander's static preview. The host is the
+  studio's capability flag.
+- **Alive only while it shows.** The slot exists while the open artifact is an HTML version and
+  the Artifacts reader is what the window shows. The webview opens once the slot is in a window,
+  and leaving the tab, page or artifact drops both: no web process and no frames when hidden.
+  A theme flip, a new version or newly allowed CDN hosts reuse the same webview.
+- **The static preview stays.** It draws under the page, so it shows while the page loads, and in
+  its place when there is no studio or the webview failed (with why and Try again).
+- **Comments** stay on the artifact and its version, in the rail beside the page.
+
+## The sandbox
+
+`ftll_webview::csp`:
+
+```text
+sandbox allow-scripts allow-forms; default-src 'none';
+script-src 'unsafe-inline' 'unsafe-eval' [allowed CDNs]; style-src 'unsafe-inline' [allowed CDNs];
+font-src ftll-studio: data: [allowed CDNs]; img-src data: blob:; media-src data: blob:;
+connect-src 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; worker-src 'none';
+object-src 'none'; manifest-src 'none'; base-uri 'none'
+```
+
+- An opaque origin: no cookies, no `localStorage`, no popups, no top navigation.
+- No network: `fetch`, XHR, WebSocket, EventSource, beacons and remote images all fail. Scripts,
+  styles and fonts may come from the CDN hosts the user allowed on this device (cdnjs, jsDelivr,
+  unpkg; the reader offers Allow when a page names one). `connect-src` stays `'none'` regardless.
+- Every navigation but the document's own URL is cancelled: links, `location`, forms, frames,
+  `file://`. New windows are refused, downloads cancelled, permissions denied. The website data
+  store is non-persistent. Each document gets a fresh URL, so a late request for an old one finds
+  nothing. IPC is taken only from the document's URL, at most 64 KB a message.
+- FTLL's fonts are served on the scheme with `Access-Control-Allow-Origin: *`. FTLL's tokens (both
+  themes, keyed by `data-theme`) and the visuals stylesheet go into the document's head, so a page
+  looks as its preview does.
+
+Proven in a real WKWebView by `scripts/e2e/studio-probe.sh` (`crates/ftll-webview/tests/it`): the
+e2e page's probes report fetch, `file://`, XHR, WebSocket, a remote image, storage, cookies, a
+popup and navigation all blocked, with origin `null`. A control load under an open policy fetches
+the same remote image, so the probes can't pass by failing.
+
+## The bridge, version 1
+
+The page declares the live data it reads:
+
+```html
+<meta name="ftll-data" content="store swarm threads">
+```
+
+| `window.ftll` | |
+| --- | --- |
+| `version` | `1` |
+| `theme` | `"dark"` or `"light"`, also topic `theme` (sets `data-theme` on `<html>`) |
+| `on(topic, fn)` | `fn` with the topic's value now (if any) and on every change; returns a stop function. Also `ftll:<topic>` window events |
+| `get(topic)` | the topic's latest value |
+| `store.get(key)`, `store.all()` | the artifact's own key-value store |
+| `store.set(key, value)`, `store.delete(key)` | write it (a promise); `null` removes |
+
+| Topic | Value |
+| --- | --- |
+| `theme` | always sent |
+| `swarm` | `{ project, state, threads: { status: count }, waiting_on_you, artifacts, open_comments }` |
+| `threads` | the project's threads, newest first, at most 100: `{ id, title, status, updated_at }` |
+| `store` | the artifact's store, `{ key: value }` |
+
+- First values are in the document before its scripts run. After that a topic is sent again only
+  when its value changed, so a resting studio sends nothing.
+- **The store** is the commander's (`artifact.kv`, `artifact` migration step 2), per artifact slug
+  across versions: 128-byte keys, 16 KB values as JSON, 256 keys and 256 KB per artifact. Writes
+  are serialized under the commander's lock. A write that changes nothing moves no revision, so a
+  page echoing what it was sent never loops. Each change moves the hub's `Summary::kv`, and every
+  client showing the artifact reads it again. Agents read and write it with `project_artifact`
+  `store_read` and `store_write` (outside agents: the fleet `artifact` tool's `kv`), so an agent can
+  drive a live dashboard.
+- Messages that aren't the bridge's (`v` other than 1) are ignored. A write from a page that didn't
+  declare `store` is refused to the page.

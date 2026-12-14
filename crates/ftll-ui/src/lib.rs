@@ -134,6 +134,9 @@ pub struct Platform {
     pub notifier: Option<Box<dyn FnOnce(&rune::WindowHandle, AppHandle<State>) -> Arc<dyn notify::Notifier>>>,
     /// N2: the host's speech, for read aloud and dictation; none hides both.
     pub speech: Option<Arc<dyn speech::Speech>>,
+    /// H1: the host's sandboxed webview for the Artifact Studio; none keeps HTML artifacts as
+    /// their static preview.
+    pub studio: Option<Arc<dyn hub::artifacts::studio::Host>>,
 }
 
 /// Opens the app and connects it with `config` once the window is up. Headless runs
@@ -214,6 +217,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     let scheme = remembered.scheme;
     let mut notifier = platform.notifier;
     let mut speech = platform.speech;
+    let mut studio = platform.studio;
     let mut app = window_app((1180.0, 760.0))
         // Palette, keys and notifications: Edit's and Window's standard items, quit-hold, and
         // the window's place kept between launches.
@@ -242,6 +246,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         if let Some((keybindings, remembered, device)) = remembered.take() {
             let notifier = notifier.take().map(|make| make(window, handle.clone()));
             let speech = speech.take();
+            let studio = studio.take();
             let window = window.clone();
             let app = handle.clone();
             handle.update(move |s: &mut State, _| {
@@ -254,6 +259,8 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
                 s.register_window(app);
                 s.notify.sink = notifier;
                 s.speech.sink = speech;
+                // H1
+                s.hub.artifacts.studio.host = studio;
                 keys::menu::sync(s);
             });
         }

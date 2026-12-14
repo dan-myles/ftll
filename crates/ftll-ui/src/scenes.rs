@@ -377,6 +377,16 @@ pub const SCENES: &[Scene] = &[
     ("hub-artifacts-json", crate::hub::artifacts::scenes::json),
     ("hub-artifacts-image", crate::hub::artifacts::scenes::image),
     ("hub-artifacts-html", crate::hub::artifacts::scenes::html),
+    // H1: the Artifact Studio
+    ("hub-artifacts-studio", crate::hub::artifacts::scenes::studio_live),
+    (
+        "hub-artifacts-studio-full",
+        crate::hub::artifacts::scenes::studio_full,
+    ),
+    (
+        "hub-artifacts-studio-failed",
+        crate::hub::artifacts::scenes::studio_failed,
+    ),
     ("hub-artifacts-code", crate::hub::artifacts::scenes::code),
     ("hub-artifacts-empty", crate::hub::artifacts::scenes::empty),
     (

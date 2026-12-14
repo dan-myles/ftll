@@ -237,6 +237,40 @@ impl Handler for ArtifactTool {
                     line,
                     limit,
                 } => return read_one(ctx, slug, version, line, limit).await,
+                // H1: the Artifact Studio's store, as the agent.
+                Action::StoreRead { slug } => {
+                    return read(ctx, move |core, project| {
+                        let (revision, entries) = super::kv::read(core.conn(), project, &slug)?;
+                        Ok(ToolResult::json(
+                            &json!({ "slug": slug, "revision": revision, "store": entries }),
+                        ))
+                    })
+                    .await;
+                }
+                Action::StoreWrite { slug, key, value } => {
+                    let (project, thread) = (ctx.caller.project().clone(), ctx.caller.id().clone());
+                    let done = ctx
+                        .commander
+                        .with(move |inner| {
+                            let core = &inner.core;
+                            role(core, &project, &thread)?;
+                            let set = wire::KvSet { key, value };
+                            super::kv::write(core, &project, &slug, set, ftll_store::now())
+                                .map(|store| (slug, store))
+                        })
+                        .await;
+                    return match done {
+                        Ok((slug, ((revision, entries), changed))) => {
+                            if changed {
+                                ctx.commander.hub_signal().bump();
+                            }
+                            Done::fresh(ToolResult::json(
+                                &json!({ "slug": slug, "revision": revision, "store": entries }),
+                            ))
+                        }
+                        Err(error) => refused(error),
+                    };
+                }
                 Action::History { slug } => {
                     return read(ctx, move |core, project| {
                         let versions = super::history(core.conn(), project, &slug)?;
@@ -466,6 +500,32 @@ pub async fn command(
         Command::Open {
             slug, version, dark, ..
         } => return super::page::open(commander, project, slug, version, dark).await,
+        // H1: the Artifact Studio's store, read or written as the user.
+        Command::Kv { slug, set, .. } => {
+            let (p, s) = (project.clone(), slug.clone());
+            let ((revision, entries), changed) = match set {
+                None => (
+                    commander
+                        .read(move |core| super::kv::read(core.conn(), &p, &s))
+                        .await?,
+                    false,
+                ),
+                Some(set) => {
+                    commander
+                        .with(move |inner| super::kv::write(&inner.core, &p, &s, set, ftll_store::now()))
+                        .await?
+                }
+            };
+            if changed {
+                commander.hub_signal().bump();
+            }
+            return Ok(ftll_protocol::Reply::Artifact(Reply::Kv {
+                project,
+                slug,
+                revision,
+                entries,
+            }));
+        }
         Command::Read { slug, version, .. } => {
             let found = {
                 let (project, slug) = (project.clone(), slug.clone());
@@ -579,7 +639,8 @@ pub async fn command(
                 Command::Share { .. }
                 | Command::Read { .. }
                 | Command::Preview { .. }
-                | Command::Open { .. } => {
+                | Command::Open { .. }
+                | Command::Kv { .. } => {
                     unreachable!("answered above")
                 }
             }

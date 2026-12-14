@@ -66,6 +66,32 @@ pub const READ_MAX: u32 = 2_000;
 /// How long a browser link to an HTML artifact works, in milliseconds.
 pub const LINK_TTL: Millis = 10 * 60 * 1000;
 
+// H1: the Artifact Studio's store
+/// The most bytes of a store key, of one value as JSON, keys in one artifact's store, and bytes
+/// of its values together.
+pub const MAX_KV_KEY: usize = 128;
+pub const MAX_KV_VALUE: usize = 16 * 1024;
+pub const MAX_KV_KEYS: usize = 256;
+pub const MAX_KV_BYTES: usize = 256 * 1024;
+
+/// `key` as a store key, or why not: 1 to [`MAX_KV_KEY`] bytes, no control characters.
+pub fn check_kv_key(key: &str) -> Result<(), String> {
+    if key.is_empty() || key.len() > MAX_KV_KEY || key.chars().any(char::is_control) {
+        return Err(format!(
+            "a store key is 1 to {MAX_KV_KEY} bytes with no control characters"
+        ));
+    }
+    Ok(())
+}
+
+/// One write to an artifact's store: `value` for `key`, or none to remove it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KvSet {
+    pub key: String,
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+}
+
 /// What an artifact is, which decides how it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -324,6 +350,10 @@ pub struct Summary {
     /// Comment threads not resolved.
     #[serde(default)]
     pub open_comments: u32,
+    // H1: the Artifact Studio's store
+    /// Grows with every write to any of its artifacts' stores, apart from `revision`.
+    #[serde(default)]
+    pub kv: u64,
 }
 
 // Passages
@@ -550,6 +580,16 @@ pub enum Command {
         version: u64,
         dark: bool,
     },
+    // H1: the Artifact Studio's store
+    /// An artifact's key-value store, which its interactive HTML reads and writes through the
+    /// studio's bridge: read it, or with `set` write one key first. Replies [`Reply::Kv`].
+    #[serde(rename = "artifact.kv")]
+    Kv {
+        project: ProjectId,
+        slug: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set: Option<KvSet>,
+    },
 }
 
 impl Command {
@@ -565,7 +605,8 @@ impl Command {
             | Command::Resolve { project, .. }
             | Command::Preview { project, .. }
             | Command::Share { project, .. }
-            | Command::Open { project, .. } => project,
+            | Command::Open { project, .. }
+            | Command::Kv { project, .. } => project,
         }
     }
 
@@ -578,6 +619,7 @@ impl Command {
                 | Command::Comment { .. }
                 | Command::Resolve { .. }
                 | Command::Share { .. }
+                | Command::Kv { set: Some(_), .. }
         )
     }
 }
@@ -627,6 +669,16 @@ pub enum Reply {
         project: ProjectId,
         slug: String,
         comment: u64,
+    },
+    // H1: the Artifact Studio's store
+    /// An artifact's whole store after the read or write, at its own `revision` (it grows with
+    /// each write to this artifact's store).
+    #[serde(rename = "artifact.kv")]
+    Kv {
+        project: ProjectId,
+        slug: String,
+        revision: u64,
+        entries: std::collections::BTreeMap<String, serde_json::Value>,
     },
 }
 

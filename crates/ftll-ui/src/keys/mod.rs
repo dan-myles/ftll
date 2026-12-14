@@ -97,6 +97,9 @@ pub struct Remembered {
     // Dogfood follow-ups (F3)
     /// Where each project's new threads start, as last chosen there: `true` in a worktree.
     pub workspaces: std::collections::BTreeMap<String, bool>,
+    // H1: the Artifact Studio
+    /// The library hosts (CDNs) this device lets interactive artifacts load scripts from.
+    pub studio_cdns: std::collections::BTreeSet<String>,
 }
 
 /// At most this many recent picks are kept.
@@ -155,6 +158,19 @@ impl Remembered {
                     .collect()
             })
             .unwrap_or_default();
+        // H1: only hosts the studio offers.
+        let studio_cdns = v
+            .get("studio_cdns")
+            .and_then(Value::as_array)
+            .map(|hosts| {
+                hosts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|h| crate::hub::artifacts::studio::CDNS.contains(h))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             language: match v.get("language").and_then(Value::as_str) {
                 Some("es") => crate::theme::Language::Spanish,
@@ -167,6 +183,7 @@ impl Remembered {
             panel_tab,
             panel_width,
             workspaces,
+            studio_cdns,
         }
     }
 
@@ -210,6 +227,10 @@ impl Remembered {
                 })
                 .collect();
             m.insert("workspaces".into(), Value::Object(workspaces));
+        }
+        // H1: the Artifact Studio
+        if !self.studio_cdns.is_empty() {
+            m.insert("studio_cdns".into(), json!(self.studio_cdns));
         }
         serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default() + "\n"
     }

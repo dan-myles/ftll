@@ -69,6 +69,7 @@ fn listing() -> Listing {
             revision: 1,
             artifacts: artifacts.len() as u32,
             open_comments: 2,
+            ..Summary::default()
         },
         artifacts,
     }
@@ -304,6 +305,40 @@ pub fn html(s: &mut State) {
     );
     picture(s, "release-report", 2, Some(true), TABLE_DARK, 2.0);
     picture(s, "release-report", 2, Some(false), TABLE_LIGHT, 2.0);
+}
+
+// H1: the Artifact Studio
+
+/// The live page's source in the studio scenes: it declares the store, the swarm and its threads,
+/// and loads a library from a CDN this device hasn't allowed.
+const BOARD: &str = r#"<meta name="ftll-data" content="store swarm threads">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<h1>Launch board</h1>"#;
+
+fn studio(s: &mut State) {
+    open(s, "release-report", Kind::Html, Some(BOARD), "", Vec::new());
+    picture(s, "release-report", 2, Some(true), TABLE_DARK, 2.0);
+    picture(s, "release-report", 2, Some(false), TABLE_LIGHT, 2.0);
+    s.hub.artifacts.studio.host = Some(std::sync::Arc::new(super::studio::StandIn));
+    s.hub.artifacts.studio.height = Some(520.0);
+}
+
+/// An interactive HTML artifact live in the reader: what it reads, the library it would load
+/// with Allow, and the frame the webview fills.
+pub fn studio_live(s: &mut State) {
+    studio(s);
+}
+
+/// The live page expanded to full size, the index, the reader's column and the rail gone.
+pub fn studio_full(s: &mut State) {
+    studio(s);
+    s.hub.artifacts.expanded = true;
+}
+
+/// The webview couldn't open: the preview stands in, with why and Try again.
+pub fn studio_failed(s: &mut State) {
+    studio(s);
+    s.hub.artifacts.studio.failed = Some("WebKit is unavailable".into());
 }
 
 /// A reference to code in the publisher's checkout.

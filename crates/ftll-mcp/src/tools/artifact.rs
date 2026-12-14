@@ -17,13 +17,17 @@ pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Your project's artifacts: documents you publish for the user to read and review in the \
 swarm's Artifacts tab. Each has a `slug`; publishing a slug again makes its next version, and every version \
-stays readable. Kinds: markdown, html (no scripts; the user sees a preview and can open it in a browser), \
+stays readable. Kinds: markdown, html (at most 60 KB; shown live in the app's studio, as a static preview elsewhere), \
 json, image, code_ref (a span of code in your checkout: `ref_path`, `line`, `end_line`, and the code as \
 `content`), file_ref (a file in your checkout: `ref_path`). Actions: `list`; `read` (paged by line, with \
 its comments); `history`; `publish` (`slug`, `title`, `kind`, and `content` inline or `path`, a file in your \
 checkout, for anything large or binary; `note` says what changed); `pin`, `unpin`, `archive`, `restore`, \
 `tag`; `comment` (on a passage with `quote`, or the whole document; `reply_to` answers a comment; \
-`for_user: true` asks the user, who sees it in their Inbox); `resolve` (`comment`, `resolved`).",
+`for_user: true` asks the user, who sees it in their Inbox); `resolve` (`comment`, `resolved`). An html \
+artifact may be interactive: the user's app runs it live in a sandbox (scripts, no network) with `window.ftll` \
+for live data it declares in `<meta name=\"ftll-data\" content=\"store swarm threads\">`. `store_read` and \
+`store_write` (`key`, `value`; null removes it) reach that artifact's key-value store, which the page sees \
+change live.",
     schema,
 };
 
@@ -34,7 +38,7 @@ fn schema() -> Value {
             "action": {
                 "type": "string",
                 "enum": ["list", "read", "history", "publish", "pin", "unpin", "archive", "restore", "tag",
-                         "comment", "resolve"],
+                         "comment", "resolve", "store_read", "store_write"],
                 "description": "What to do."
             },
             "slug": {
@@ -70,7 +74,9 @@ fn schema() -> Value {
             "reply_to": { "type": "integer", "minimum": 1, "description": "comment: the comment this answers." },
             "for_user": { "type": "boolean", "description": "comment: it asks the user, and waits in their Inbox until answered." },
             "comment": { "type": "integer", "minimum": 1, "description": "resolve: the comment." },
-            "resolved": { "type": "boolean", "description": "resolve: false reopens it (true by default)." }
+            "resolved": { "type": "boolean", "description": "resolve: false reopens it (true by default)." },
+            "key": { "type": "string", "description": "store_write: the key in the artifact's store." },
+            "value": { "description": "store_write: any JSON value for `key` (at most 16 KB); null removes it." }
         },
         "required": ["action"]
     })
@@ -79,7 +85,7 @@ fn schema() -> Value {
 pub const USAGE: &str = "Call it with `action` set to `list`; `read` or `history` (with `slug`); `publish` \
 (with `slug`, `title`, `kind`, and `content` or `path`); `pin`, `unpin`, `archive` or `restore` (with \
 `slug`); `tag` (with `slug`, `tags`); `comment` (with `slug`, `text`, and `quote` or `reply_to`); `resolve` \
-(with `slug`, `comment`).";
+(with `slug`, `comment`); `store_read` (with `slug`); `store_write` (with `slug`, `key`, `value`).";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -136,6 +142,16 @@ pub enum Action {
         comment: u64,
         #[serde(default)]
         resolved: Option<bool>,
+    },
+    // H1: the Artifact Studio's store
+    StoreRead {
+        slug: String,
+    },
+    StoreWrite {
+        slug: String,
+        key: String,
+        #[serde(default)]
+        value: Option<Value>,
     },
 }
 

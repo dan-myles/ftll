@@ -19,6 +19,7 @@ members = [
     "crates/ftll-visual",
     "crates/ftll-chart",
     "crates/ftll-otlp",
+    "crates/ftll-webview",
 ]
 
 [workspace.package]
@@ -45,6 +46,8 @@ ftll-mcp = { path = "crates/ftll-mcp" }
 ftll-visual = { path = "crates/ftll-visual" }
 ftll-chart = { path = "crates/ftll-chart" }
 ftll-otlp = { path = "crates/ftll-otlp" }
+# H1: the Artifact Studio's system webview, linked by the desktop host only.
+ftll-webview = { path = "crates/ftll-webview" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit, rune-notify and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.
@@ -118,6 +121,10 @@ regex = "1"
 tempfile = "3"
 toml = "1"
 thiserror = "2"
+# H1: the Artifact Studio, the one webview (WKWebView on macOS), inside a Rune native view.
+wry = { version = "0.58.2", default-features = false }
+# H1: the studio probe's window (Rune's patched winit, below), a safe parent for the webview.
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "process", "sync", "time", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

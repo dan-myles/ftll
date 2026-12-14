@@ -90,7 +90,16 @@ impl Desktop {
     pub(super) async fn open(data: &Path, up: &Up, args: &[&str]) -> Self {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
-        let mut child = tokio::process::Command::new(bin)
+        // H1: a shell outside the login session starts the window through a launcher.
+        let mut child = match std::env::var_os("FTLL_DESKTOP_LAUNCHER") {
+            Some(launcher) => {
+                let mut command = tokio::process::Command::new(launcher);
+                command.arg(&bin);
+                command
+            }
+            None => tokio::process::Command::new(&bin),
+        };
+        let mut child = child
             .args(args)
             .current_dir(out.path())
             .args(["--inspect-socket", "app.sock"])
@@ -152,6 +161,20 @@ impl Desktop {
             .expect("inspector quit")
             .unwrap();
         assert!(status.success(), "{status}");
+    }
+
+    // H1: waits for a line the desktop prints, reading its log meanwhile.
+    pub(super) async fn log_until(&mut self, wanted: &str) {
+        timeout(WAIT, async {
+            while let Some(line) = self.log.next_line().await.unwrap() {
+                if line == wanted {
+                    return;
+                }
+            }
+            panic!("desktop exited before {wanted}")
+        })
+        .await
+        .unwrap_or_else(|_| panic!("desktop never printed {wanted}"));
     }
 
     async fn dock(&mut self, expected: &str) {

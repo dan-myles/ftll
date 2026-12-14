@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 // N2: read aloud and dictation with macOS's own speech.
 #[cfg(target_os = "macos")]
 mod speech;
+// H1: the Artifact Studio's webview.
+mod studio;
 
 use ftll_client::Update;
 
@@ -61,6 +63,7 @@ fn main() {
             ftll_ui::Platform {
                 notifier: Some(Box::new(notifier)),
                 speech: platform_speech(),
+                studio: studio::host(),
             },
         ),
     }

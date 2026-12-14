@@ -378,6 +378,9 @@ mod placement;
 mod projects;
 #[cfg(unix)]
 mod reading;
+#[cfg(target_os = "macos")]
+// H1: the Artifact Studio, live in the desktop's webview.
+mod studio;
 #[cfg(unix)]
 mod swarm;
 #[cfg(unix)]

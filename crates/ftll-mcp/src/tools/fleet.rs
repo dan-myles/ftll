@@ -484,7 +484,8 @@ pub const ARTIFACT_SPEC: ToolSpec = spec(
     "A swarm's artifacts, for agents outside FTLL (threads publish with project_artifact). `list` \
 (`archived`), `read` (`slug`, `version`), `history`, and as the user: `pin` (`pinned`), `archive` (`archived`; \
 false restores), `tag` (`tags`), `comment` (`version`, `anchor`, `text`, `parent`), `resolve` (`comment`, \
-`resolved`). Every action takes `project` and, but `list`, `slug`.",
+`resolved`), `kv` (its interactive HTML's key-value store: read it, or with `set` `{key, value}` write one \
+key, a null value removing it). Every action takes `project` and, but `list`, `slug`.",
     artifact_schema,
 );
 
@@ -495,7 +496,8 @@ fn artifact_schema() -> Value {
         json!({}),
         &[
             "project", "slug", "version", "archived", "pinned", "tags", "anchor", "text", "parent",
-            "comment", "resolved",
+            "comment", "resolved", // H1: the Artifact Studio's store
+            "set",
         ],
     )
 }
