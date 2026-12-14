@@ -440,12 +440,14 @@ fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
             mark
         }
     } else {
+        // One of several: a square hairline cell, a filled inner square once chosen, as the
+        // status marks and keys are drawn.
         rune::el()
             .size(side, side)
-            .radius(radius::pill(side))
+            .radius(radius::PIXEL)
             .center()
             .border(1.0, edge)
-            .children(picked.then(|| rune::el().size(6.0, 6.0).radius(radius::pill(6.0)).fill(th.ink)))
+            .children(picked.then(|| rune::el().size(6.0, 6.0).radius(radius::PIXEL).fill(th.ink)))
     }
 }
 
@@ -508,19 +510,12 @@ fn pending_question(
             row()
                 .gap(space::X2)
                 .center_y()
-                .child(
-                    text::line(
-                        th,
-                        question.header.clone(),
-                        if asks { text::FIGURE } else { text::READ_STRONG },
-                    )
-                    .color(if asks { th.ink3 } else { th.ink }),
-                )
-                .children(
-                    question
-                        .multiple
-                        .then(|| text::line(th, th.tr("pick any"), text::FIGURE).color(th.ink3)),
-                ),
+                .child(if asks {
+                    text::caption(th, question.header.clone())
+                } else {
+                    text::line(th, question.header.clone(), text::READ_STRONG).color(th.ink)
+                })
+                .children(question.multiple.then(|| text::caption(th, th.tr("pick any")))),
         )
         .children(asks.then(|| ask(th, question.question.clone()).pb(space::X1)));
     for (at, option) in question.options.iter().enumerate() {

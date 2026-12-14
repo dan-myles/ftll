@@ -103,7 +103,9 @@ pub fn brief_row(s: &State, th: &Theme) -> El {
         .w_full()
         .pt(space::X1)
         .pb(space::X2)
-        .child(glass::card(
+        // Open in the main pane, the card is the current row: a square selection, and Read
+        // goes, since it is already being read.
+        .child((if open { parts::selected_row } else { glass::card })(
             th,
             col()
                 .w_full()
@@ -118,18 +120,20 @@ pub fn brief_row(s: &State, th: &Theme) -> El {
                         .pt(space::X2)
                         .gap(space::X2)
                         .center_y()
-                        .child(
+                        .children((!open).then(|| {
                             Button::new(th.tr("Read"))
-                                .tone(if open { Tone::Primary } else { Tone::Secondary })
+                                .tone(Tone::Secondary)
                                 .build(th)
                                 .key("queue-brief-read")
-                                .on_press(|s: &mut State| s.open_brief()),
-                        )
+                                .on_press(|s: &mut State| s.open_brief())
+                        }))
                         .child(
                             Button::new(th.tr("Dismiss"))
                                 .tone(Tone::Quiet)
                                 .build(th)
                                 .key("queue-brief-dismiss")
+                                // Alone on its line, its words start on the card's inset.
+                                .ml(if open { -space::X3 } else { 0.0 })
                                 .on_press(|s: &mut State| s.dismiss_brief()),
                         ),
                 ),
@@ -257,6 +261,30 @@ fn source(s: &State, e: &Entry) -> String {
     parts.join(" · ")
 }
 
+/// The decision's head, on a rule: where it stands in the queue as a small matrix readout, then
+/// who asks, where and when in the caption face.
+fn head(s: &State, th: &Theme, e: &Entry) -> El {
+    let entries = s.store.queue.as_ref().map_or(&[][..], |q| &q.entries[..]);
+    let at = entries.iter().position(|x| x.key == e.key).map_or(1, |i| i + 1);
+    let of = super::total(s).unwrap_or(0).max(entries.len()).max(at);
+    row()
+        .key("queue-source")
+        .w_full()
+        .gap(space::X3)
+        .center_y()
+        .pb(space::X3)
+        .border_sides(glass::BOTTOM, th.line)
+        .child(crate::theme::instrument::number(
+            th,
+            at,
+            crate::theme::instrument::INDEX,
+            th.ink,
+        ))
+        .child(text::figure(th, localized!(th, "of {of}", "de {of}")))
+        .child(parts::separator(th))
+        .child(text::caption(th, source(s, e)).shrink())
+}
+
 fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     let key = e.key.clone();
     // A request reads as its card does in its thread: the same card, the same buttons and keys.
@@ -310,11 +338,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     let mut column = column
         .w_full()
         .gap(space::X3)
-        .child(
-            text::para(th, source(s, e), text::READ_STRONG)
-                .color(th.ink)
-                .key("queue-source"),
-        )
+        .child(head(s, th, e))
         .children(detail)
         .child(card);
     if let Some((_, message)) = s.queue.error.as_ref().filter(|(k, _)| *k == e.key) {
@@ -443,24 +467,21 @@ fn brief_page(s: &State, th: &Theme) -> El {
                     .color(th.ink3),
                 ),
         )
+        // A ledger, as Home's: numbered divisions on a rule, their lines on hairlines, no boxes.
         .children(
             sections
                 .into_iter()
                 .filter(|(_, _, lines)| !lines.is_empty())
-                .map(|(name, status, lines)| {
+                .enumerate()
+                .map(|(at, (name, status, lines))| {
                     col()
                         .w_full()
                         .key(format!("queue-brief-{name}"))
-                        .child(parts::heading(th, name, &lines.len().to_string()))
-                        .child(glass::card(
-                            th,
-                            col().w_full().children(
-                                lines
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, line)| brief_line(s, th, line, status, i + 1 < lines.len())),
-                            ),
-                        ))
+                        .child(
+                            theme::instrument::heading(th, at + 1, name, status == Status::Waiting)
+                                .child(text::figure(th, lines.len().to_string())),
+                        )
+                        .children(lines.iter().map(|line| brief_line(s, th, line, status, true)))
                 }),
         )
         .child(
@@ -477,7 +498,7 @@ fn brief_line(s: &State, th: &Theme, line: &Line, status: Status, rule: bool) ->
     let r = row()
         .w_full()
         .min_h(size::ROW + 4.0)
-        .px(space::X4)
+        .px(space::X2)
         .py(space::X1)
         .gap(space::X3)
         .center_y()

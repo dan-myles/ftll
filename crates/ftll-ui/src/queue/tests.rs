@@ -290,6 +290,10 @@ fn notifications_and_the_badge_follow_the_queue_once_each() {
     });
     press(&mut rt, "queue-brief-read");
     assert!(rt.find("queue-brief-page").is_some());
+    assert!(
+        rt.find("queue-brief-read").is_none(),
+        "an open brief offers no Read, only Dismiss"
+    );
     press(&mut rt, "queue-brief-dismiss");
     rt.update(|s: &mut State, _| s.open_settings_page(ftll_protocol::settings::Page::Notifications));
     rt.frame(1.0 / 60.0);

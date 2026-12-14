@@ -246,9 +246,12 @@ number, keep failures apart from decisions and show at most five threads per gro
 Machines uses the same numbered headings with a continuous band of meters.
 Keep the current run count beside the last hour of activity.
 
-Inbox pairs a list of requests with one reading column. Lead with the project or swarm,
-who asked, where the request came from and when. Bracket the active question in amber.
-Keep the command, edit, or choices visible above the answer controls.
+Inbox pairs a list of requests with one reading column. Head the decision with its place
+in the queue as a small matrix number (`instrument::INDEX`) and "of N", then who asked,
+where and when in the caption face, all on one rule. Bracket the active question in amber.
+Keep the command, edit, or choices visible above the answer controls. The question keeps
+the transcript's reading size; its quiet header is a caption. The brief after a pause is a
+ledger like Home's: numbered divisions with their counts, lines on hairlines, no boxes.
 
 ### Swarms and Board
 

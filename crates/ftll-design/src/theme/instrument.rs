@@ -19,6 +19,8 @@ const DIGITS: [[u8; 7]; 10] = [
 /// The wider display sits above the Home ledger. Other counters share a row with a meter.
 pub const DISPLAY: f32 = 6.;
 pub const METER: f32 = 5.;
+/// A position in a queue ("03 of 5") at the head of a decision.
+pub const INDEX: f32 = 3.5;
 
 pub fn number(th: &Theme, value: usize, pitch: f32, ink: Color) -> El {
     // Keep six-digit totals within a narrow Home column. Preserve the exact value.
