@@ -719,8 +719,8 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                             .color(th.ink)
                             .grow(1.0)
                             .shrink(),
-                        text::line(th, scopes.join(", "), text::FIGURE).color(th.ink3),
-                        text::line(th, seen, text::FIGURE).color(th.ink2),
+                        text::caption(th, scopes.join(", ")),
+                        text::figure(th, seen).color(th.ink2),
                         theme::button(
                             th,
                             &format!("revoke-app-{}", device.id),

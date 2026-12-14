@@ -29,7 +29,7 @@ Scale through `Theme::text`, wrap long prose and keep the reading column at most
 
 ### Controls and motion
 
-Join panels and tables on square 1 pt rules. Use square hairline keys for secondary
+Join panels and tables on square 1 pt rules. A switch is a hardware slide: a square track (2 pt corner) and a square knob; off, a recess with a firm edge. Use square hairline keys for secondary
 actions, 2 pt corners on fields, and one filled primary action. The rail highlight moves
 behind the selected key. The focus ring stays outside the key. Use the short hand and
 press curves for pointer feedback. Only the top transient layer can sample the background.
@@ -245,6 +245,9 @@ Home puts Inbox, active agents, thread count and New thread in one recessed stri
 Home, the dock and Inbox share the waiting count. Give each visible group a sequential
 number, keep failures apart from decisions and show at most five threads per group.
 Machines uses the same numbered headings with a continuous band of meters.
+A pairing phrase is a readout: six numbered cells, two rows of three, in a recessed strip
+(`parts::phrase`) that keeps its cells' width. The Machines row and the approve sheet use the
+same part, so the words sit in the same cells on both screens. Transfer sizes are figures.
 Keep the current run count beside the last hour of activity.
 
 Inbox pairs a list of requests with one reading column. Head the decision with its place

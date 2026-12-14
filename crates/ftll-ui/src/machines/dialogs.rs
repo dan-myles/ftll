@@ -73,7 +73,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
             "In the app on the other device, choose Connect to a commander and paste this link, or scan it.",
         )
     } else {
-        th.tr("Run the copied command on the other machine, then start its satellite there. It joins under the name it runs as.")
+        th.tr("Copy this command and run it on the other machine, then start its satellite there. It joins under the name it runs as.")
     };
     let body = match (&pair.pairing, &pair.error) {
         (Some(pairing), _) => {

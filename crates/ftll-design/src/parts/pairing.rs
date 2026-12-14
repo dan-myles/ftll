@@ -52,22 +52,45 @@ pub fn qr(th: &Theme, link: &str, module: f32) -> Option<El> {
     Some(square)
 }
 
-/// The comparison phrase: its six words in mono, two rows of three, so reading it aloud keeps
-/// its place. A person approves only when both screens show the same words.
+/// The comparison phrase as a readout: six numbered cells in a recessed strip, two rows of three,
+/// so reading it aloud ("three, atlas") keeps its place. A person approves only when both screens
+/// show the same words in the same cells.
 pub fn phrase(th: &Theme, words: &str) -> El {
+    use crate::theme::glass;
     let words: Vec<&str> = words.split_whitespace().collect();
-    col()
-        .key("pairing-phrase")
-        .role("group")
-        .label(format!("{}: {}", th.word("Phrase"), words.join(" ")))
-        .gap(space::X1)
-        .children(words.chunks(3).map(|three| {
-            row().gap(space::X3).children(three.iter().map(|word| {
-                text::line(th, *word, text::CODE)
-                    .color(th.ink)
-                    .min_w(space::X12 + space::X6)
-            }))
-        }))
+    let rows = words.chunks(3).count();
+    let strip = crate::theme::instrument::strip(
+        th,
+        col().key("pairing-phrase").role("group").label(format!(
+            "{}: {}",
+            th.word("Phrase"),
+            words.join(" ")
+        )),
+    )
+    .children(words.chunks(3).enumerate().map(|(r, three)| {
+        let line = row().children(three.iter().enumerate().map(|(c, word)| {
+            let cell = row()
+                .w(space::X12 * 3.0)
+                .px(space::X3)
+                .py(space::X2)
+                .gap(space::X2)
+                .center_y()
+                .child(text::figure(th, (r * 3 + c + 1).to_string()))
+                .child(text::line(th, *word, text::CODE).color(th.ink));
+            if c + 1 < three.len() {
+                cell.border_sides(glass::RIGHT, th.line)
+            } else {
+                cell
+            }
+        }));
+        if r + 1 < rows {
+            line.border_sides(glass::BOTTOM, th.line)
+        } else {
+            line
+        }
+    }));
+    // A row around it keeps the strip at its cells' width inside a stretching column.
+    row().w_full().child(strip)
 }
 
 /// The link as text to copy: mono, cut at the field's width with the whole of it in the label.

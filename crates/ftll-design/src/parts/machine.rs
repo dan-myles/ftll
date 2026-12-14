@@ -245,9 +245,9 @@ pub fn progress_block(th: &Theme, id: u32, value: f32, live: bool, tick: u64, do
         .child(
             row()
                 .w_full()
-                .child(line(th, done, text::FIGURE).color(th.ink2))
+                .child(text::figure(th, done).color(th.ink2))
                 .child(el().grow(1.0))
-                .child(line(th, left, text::FIGURE).color(th.ink3)),
+                .child(text::figure(th, left)),
         )
 }
 

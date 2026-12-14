@@ -104,7 +104,14 @@ pub fn fleet() -> Fleet {
                 host: None,
             },
             FleetMachine {
-                machine: machine("studio", "linux", "x86_64", true, Some(Route::RelayedN0), 3),
+                machine: machine(
+                    "studio",
+                    "linux",
+                    "x86_64",
+                    true,
+                    Some(Route::RelayedCommander),
+                    3,
+                ),
                 history: vec![
                     1, 2, 3, 4, 4, 3, 4, 4, 2, 3, 4, 4, 3, 3, 4, 4, 4, 3, 2, 3, 4, 4, 3, 3,
                 ],

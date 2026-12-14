@@ -1510,8 +1510,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Run by FTLL" => "Gestionado por FTLL",
         "Run new threads without it" => "Omitirla en hilos nuevos",
         "Run now" => "Ejecutar ahora",
-        "Run the copied command on the other machine, then start its satellite there. It joins under the name it runs as." => {
-            "Ejecuta el comando copiado en el otro equipo e inicia su satélite. Se unirá con el nombre que use al ejecutarse."
+        "Copy this command and run it on the other machine, then start its satellite there. It joins under the name it runs as." => {
+            "Copia este comando y ejecútalo en el otro equipo; luego inicia allí su satélite. Se unirá con el nombre que use al ejecutarse."
         }
         "Run these commands?" => "¿Ejecutar estos comandos?",
         "Run this command?" => "¿Ejecutar este comando?",

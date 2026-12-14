@@ -179,7 +179,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
         .center_y()
         .child(rune::el().size(icon::SMALL, icon::SMALL))
         .child(text::line(th, th.tr("Any machine"), text::UI).color(th.ink))
-        .child(text::line(th, now_on, text::FIGURE).color(th.ink3))
+        .child(text::caption(th, now_on).shrink())
         .child(row().grow(1.0))
         .children(any.then(|| icon::small(&icon::CHECK, th.ink)));
     menu = menu.child(if any {
@@ -220,7 +220,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
             .child(text::line(th, name, text::UI).color(if offline { th.ink3 } else { th.ink }))
             .child(row().grow(1.0))
             .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)))
-            .children(offline.then(|| text::line(th, th.tr("Offline"), text::FIGURE).color(th.ink3)));
+            .children(offline.then(|| text::caption(th, th.tr("Offline"))));
         menu = menu.child(match (chosen, offline) {
             (true, _) => glass::lit(th, item),
             (false, true) => item,

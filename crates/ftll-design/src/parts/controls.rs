@@ -403,23 +403,30 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
         }))
 }
 
-/// An on and off switch: an action-coloured track when on.
+/// An on and off switch, drawn as a hardware slide: a square track with a square knob. On, the
+/// track takes the action colour; off, it is a recess with a firm edge.
 pub fn switch(th: &Theme, key: &str, on: bool) -> El {
-    let (w, h, k) = (34.0, 20.0, 16.0);
-    el().key(key.to_string())
+    let (w, h, k) = (34.0, 20.0, 14.0);
+    let inset = (h - k) / 2.0;
+    let track = el()
+        .key(key.to_string())
         .role("switch")
         .focusable(true)
         .hit()
         .size(w, h)
-        .radius(radius::pill(h))
-        .fill(if on { th.action } else { th.line_strong })
-        .child(
-            el().absolute(if on { w - k - 2.0 } else { 2.0 }, 2.0)
-                .size(k, k)
-                .radius(radius::pill(k))
-                .motion(motion::SNAP)
-                .fill(if on { th.on_action } else { th.raised }),
-        )
+        .radius(radius::CHIP);
+    let track = if on {
+        track.fill(th.action)
+    } else {
+        track.fill(th.well).border(1.0, th.line_strong)
+    };
+    track.child(
+        el().absolute(if on { w - k - inset } else { inset }, inset)
+            .size(k, k)
+            .radius(radius::PIXEL)
+            .motion(motion::SNAP)
+            .fill(if on { th.on_action } else { th.ink3 }),
+    )
 }
 
 /// Which of `names` fit in `width` points beside a More tab: `shown` in order, the selected one

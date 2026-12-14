@@ -137,7 +137,7 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     );
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
-        Some("Relayed through n0")
+        Some("Relayed through the commander")
     );
     assert_eq!(
         text(&rt, "machine-backend-studio").as_deref(),
