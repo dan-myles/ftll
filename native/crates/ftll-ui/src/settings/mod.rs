@@ -36,6 +36,8 @@ pub mod scenes;
 mod slack;
 pub mod tools;
 pub mod view;
+// Worker tools (B1.6)
+pub mod worker_tools;
 
 #[cfg(test)]
 mod tests;
