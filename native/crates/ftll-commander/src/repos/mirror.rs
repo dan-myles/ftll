@@ -167,14 +167,21 @@ impl Mirrors {
     }
 }
 
-/// Creates the mirror at `path` if it isn't there, points it at `url`, and fetches.
+/// Creates the mirror at `path` if it isn't there (a bare clone, so its HEAD names the upstream's
+/// default branch), points it at `url`, and fetches.
 async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(), String> {
     if !path.join("HEAD").is_file() {
-        tokio::fs::create_dir_all(path)
+        let parent = path.parent().unwrap_or(path);
+        tokio::fs::create_dir_all(parent)
             .await
             .map_err(|e| format!("making the mirror's folder: {e}"))?;
-        git(path, &["init", "--bare", "--quiet"]).await?;
-        git(path, &["config", "remote.origin.url", url]).await?;
+        let mut args = vec!["clone", "--bare", "--quiet"];
+        if let Some(program) = upload_pack {
+            args.extend(["--upload-pack", program]);
+        }
+        let target = path.to_string_lossy().into_owned();
+        args.extend([url, target.as_str()]);
+        git(parent, &args).await?;
         // Branches and tags only: `--mirror` would also take every `refs/pull/*` on GitHub.
         git(
             path,
@@ -193,9 +200,12 @@ async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(),
         .await?;
         // A mirror is read by bundles, never checked out; nothing should repack it mid-read.
         git(path, &["config", "gc.auto", "0"]).await?;
-    } else {
-        git(path, &["config", "remote.origin.url", url]).await?;
+        if let Some(program) = upload_pack {
+            git(path, &["config", "remote.origin.uploadpack", program]).await?;
+        }
+        return Ok(());
     }
+    git(path, &["config", "remote.origin.url", url]).await?;
     match upload_pack {
         Some(program) => {
             git(path, &["config", "remote.origin.uploadpack", program]).await?;
@@ -207,6 +217,85 @@ async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(),
     };
     git(path, &["fetch", "--prune", "--quiet", "origin"]).await?;
     Ok(())
+}
+
+impl Mirrors {
+    /// The upstream's default branch, as the mirror's HEAD names it.
+    pub async fn default_branch(&self, key: &RepoKey) -> Option<String> {
+        git(&self.path(key), &["symbolic-ref", "--short", "HEAD"])
+            .await
+            .ok()
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+    }
+
+    /// A bundle at `file` of `key`'s branches and tags without what `have` (commits a machine
+    /// holds) reaches. `false` when the machine lacks nothing.
+    pub async fn bundle_for(&self, key: &RepoKey, have: &[String], file: &Path) -> Result<bool, String> {
+        let path = self.path(key);
+        // Only commits the mirror knows can be left out; ask about them all at once.
+        let known = if have.is_empty() {
+            Vec::new()
+        } else {
+            let listed = have
+                .iter()
+                .map(|h| format!("{h}^{{commit}}\n"))
+                .collect::<String>();
+            let out = git_input(&path, &["cat-file", "--batch-check=%(objectname)"], &listed).await?;
+            out.lines()
+                .filter(|line| !line.ends_with("missing") && line.len() >= 40)
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut revs = String::from("--branches\n--tags\n");
+        for commit in &known {
+            revs.push_str(&format!("^{commit}\n"));
+        }
+        let target = file.to_string_lossy().into_owned();
+        match git_input(&path, &["bundle", "create", "--quiet", &target, "--stdin"], &revs).await {
+            Ok(_) => Ok(true),
+            Err(why) if why.contains("empty bundle") => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+}
+
+/// [`git`] with `input` on its stdin.
+async fn git_input(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = tokio::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("couldn't run git: {e}"))?;
+    let mut stdin = child.stdin.take().expect("piped");
+    let input = input.to_owned();
+    let writer = tokio::spawn(async move {
+        let _ = stdin.write_all(input.as_bytes()).await;
+    });
+    let out = tokio::time::timeout(GIT_DEADLINE, child.wait_with_output())
+        .await
+        .map_err(|_| format!("git {} took too long", args[0]))?
+        .map_err(|e| format!("couldn't run git: {e}"))?;
+    let _ = writer.await;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
+        Err(format!("git {} failed: {line}", args[0]))
+    }
 }
 
 /// Runs `git args` in `dir` with no prompt, under a deadline; its stdout, or why it failed.

@@ -92,6 +92,43 @@ impl Blobs {
         Ok(blob)
     }
 
+    // Repos, not folders (G1)
+    /// A file to fill and then [`Blobs::store_file`]: under the store's `tmp`, so a crash leaves
+    /// nothing a sweep doesn't remove.
+    pub fn staged_file(&self, what: &str) -> std::io::Result<PathBuf> {
+        std::fs::create_dir_all(self.dir.join("tmp"))?;
+        let n = STAGED.fetch_add(1, Ordering::Relaxed);
+        Ok(self
+            .dir
+            .join("tmp")
+            .join(format!("{what}.{}.{n}", std::process::id())))
+    }
+
+    /// Moves `file` (from [`Blobs::staged_file`]) into the store, hashing it as it reads, and
+    /// returns its id and size. Blocking.
+    pub fn store_file(&self, file: &Path) -> std::io::Result<(BlobId, u64)> {
+        use std::io::Read;
+        let mut reader = std::fs::File::open(file)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 256 * 1024];
+        let mut size = 0u64;
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            size += read as u64;
+            hasher.update(&buffer[..read]);
+        }
+        let blob = BlobId::parse(&hex(&hasher.finalize())).expect("a sha-256 digest");
+        if self.has(&blob) {
+            std::fs::remove_file(file)?;
+        } else {
+            std::fs::rename(file, self.path(&blob))?;
+        }
+        Ok((blob, size))
+    }
+
     fn staging(&self, blob: &BlobId) -> PathBuf {
         let n = STAGED.fetch_add(1, Ordering::Relaxed);
         self.dir

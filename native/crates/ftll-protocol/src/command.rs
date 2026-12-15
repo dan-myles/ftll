@@ -446,6 +446,9 @@ pub enum Command {
     // Builds (F2)
     #[serde(untagged)]
     Build(crate::build::Command),
+    // Repos, not folders (G1): the commander's steps to its machines.
+    #[serde(untagged)]
+    Repos(crate::repos::Command),
     // Build hosts and device mirrors (F1): `fleet.*` from apps, and the commander's `device.*`
     // to a device host.
     #[serde(untagged)]
@@ -507,6 +510,8 @@ impl Command {
                 | Command::Transfer(_)
                 // Builds (F2): the commander runs the queue, sending its steps itself.
                 | Command::Build(_)
+                // Repos, not folders (G1): the commander sends these steps itself.
+                | Command::Repos(_)
                 // Build hosts and device mirrors (F1): the commander answers `fleet.*` and sends
                 // `device.*` itself, on a device host's own link.
                 | Command::Fleet(_)
@@ -766,6 +771,9 @@ pub enum Reply {
     // Builds (F2)
     #[serde(untagged)]
     Build(crate::build::Reply),
+    // Repos, not folders (G1)
+    #[serde(untagged)]
+    Repos(crate::repos::Reply),
     // Batches (H10)
     #[serde(untagged)]
     Swarm(crate::swarm::Reply),

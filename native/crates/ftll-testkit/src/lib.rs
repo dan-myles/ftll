@@ -1483,6 +1483,11 @@ impl Daemon {
                     self.data.join("builds"),
                     self.data.join(ftll_satellite::config::BLOBS),
                 )
+                // Repos, not folders (G1)
+                .with_repos(
+                    self.data.join("repos"),
+                    self.data.join(ftll_satellite::config::BLOBS),
+                )
                 // Build hosts and device mirrors (F1)
                 .with_simlock(self.simlock.clone())
                 .with_fleet(self.fleet.clone()),

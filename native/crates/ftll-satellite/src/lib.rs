@@ -80,6 +80,8 @@ pub mod trust;
 pub mod uplink;
 // Self-update (U6)
 pub mod update;
+// Repos, not folders (G1)
+pub mod repos;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -529,6 +531,8 @@ where
                 config.data_dir.join("builds"),
                 config.data_dir.join(config::BLOBS),
             )
+            // Repos, not folders (G1)
+            .with_repos(config.data_dir.join("repos"), config.data_dir.join(config::BLOBS))
             .with_uplink(uplink_slot)
             .with_loadout(applier)
             .with_doctor(Arc::new(checkup))

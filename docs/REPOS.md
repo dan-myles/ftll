@@ -196,6 +196,13 @@ One protocol change for the model and the satellite steps, at main's number plus
    `repos::a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more` (six asks, one
    upstream fetch counted by its `upload-pack`) and
    `repos::the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking`.
-2. Satellite clone and fetch from the commander; pushes through the commander.
+2. Satellite clone and fetch from the commander; pushes through the commander. **Built:** the
+   commander's steps `repos.heads`, `repos.receive` and `repos.send` (protocol 106),
+   `ftll-commander/src/repos/carry.rs` (`ensure`, `push`), `ftll-satellite/src/repos.rs` (copies
+   under `<data>/repos/`). The mirror is a bare clone, so its HEAD names the upstream's default
+   branch, which a new copy checks out. Test
+   `repos::satellites_clone_from_the_mirror_and_push_through_the_commander`: two satellites over
+   real links, one upstream fetch for both copies, and a branch pushed twice (the second leased on
+   the first) lands upstream.
 3. The repository model, migration, protocol and UI.
 4. The e2e.
