@@ -154,7 +154,7 @@ pub struct Summary {
     pub reports: u32,
     pub comments: u32,
     /// A report or comment says how to get past it.
-    pub workaround: bool,
+    pub has_workaround: bool,
     pub created: Millis,
     pub updated: Millis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,10 +173,10 @@ pub struct Issue {
     pub details: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workaround: Option<String>,
-    /// The newest [`MAX_SHOWN`], newest first.
-    pub reports: Vec<Report>,
-    /// The newest [`MAX_SHOWN`], oldest first.
-    pub comments: Vec<Comment>,
+    /// Its reports: the newest [`MAX_SHOWN`], newest first. (The summary counts them all.)
+    pub filed: Vec<Report>,
+    /// Its comments: the newest [`MAX_SHOWN`], oldest first.
+    pub discussion: Vec<Comment>,
 }
 
 /// Which issues a list holds.
@@ -369,4 +369,47 @@ pub enum Reply {
     Page(Page),
     #[serde(rename = "feedback.issue")]
     Issue(Box<Issue>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_round_trip_through_the_untagged_reply() {
+        let page = Page {
+            query: Query::default(),
+            issues: Vec::new(),
+            total: 0,
+            stats: Stats::default(),
+        };
+        let issue = Issue {
+            summary: Summary {
+                seq: 1,
+                title: "t".into(),
+                status: Status::Triage,
+                priority: 2,
+                tags: vec!["ci".into()],
+                reporter: "m on s".into(),
+                reports: 1,
+                comments: 0,
+                has_workaround: false,
+                created: 1,
+                updated: 2,
+                task: None,
+                merged_into: None,
+            },
+            intent: "i".into(),
+            details: "d".into(),
+            workaround: None,
+            filed: Vec::new(),
+            discussion: Vec::new(),
+        };
+        for reply in [Reply::Page(page), Reply::Issue(Box::new(issue))] {
+            let reply = crate::Reply::Feedback(reply);
+            let text = serde_json::to_string(&reply).unwrap();
+            let back: crate::Reply = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+            assert_eq!(back, reply);
+        }
+    }
 }

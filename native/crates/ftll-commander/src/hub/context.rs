@@ -20,6 +20,12 @@ small enough for one worker. 2. Launch one worker per task with ftll_thread laun
 the task (#seq); it claims the task and completes it with its branch and head. 3. Review with a worker launched with \
 purpose: review, then land or reopen the task. Never edit files yourself.\n";
 
+// Issues agents file (I1)
+/// Every thread's nudge to report friction outside its task, once, and carry on.
+pub const ISSUE_LINE: &str = "Issues: when something outside your task gets in your way (a failing tool, a missing \
+permission, a stale shim, a flaky command, an FTLL bug), report it once with ftll_issue, with the workaround if you \
+found one, then carry on with your task.";
+
 /// Workers listed before the rest are summed up.
 const LISTED: usize = 20;
 
@@ -30,7 +36,12 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
     // Named swarms (H7): a captain's or crew thread's block goes first.
     let merged = crate::captain::context::merge(core, machine, thread, hub)?;
     // Fleet roles (F1): every thread hears where builds and simulators go, ahead of the rest.
-    Ok(match (fleet_line(core, machine), merged) {
+    // Issues agents file (I1): and that friction outside its task is worth one report.
+    let line = match fleet_line(core, machine) {
+        Some(fleet) => format!("{fleet}\n{ISSUE_LINE}"),
+        None => ISSUE_LINE.to_owned(),
+    };
+    Ok(match (Some(line), merged) {
         (None, merged) => merged,
         (Some(line), Some(mut context)) => {
             context.text = format!("{line}\n{}", context.text);

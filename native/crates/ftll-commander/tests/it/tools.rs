@@ -980,6 +980,9 @@ mod agents;
 // Board
 #[path = "tools/board.rs"]
 mod board;
+// Issues agents file (I1)
+#[path = "tools/issues.rs"]
+mod issues;
 // Agents' visuals (V1)
 #[path = "tools/visual.rs"]
 mod visual;

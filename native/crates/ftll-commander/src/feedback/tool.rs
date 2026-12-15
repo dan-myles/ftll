@@ -79,7 +79,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                         "title": issue.title,
                         "status": issue.status.name(),
                         "reports": issue.reports,
-                        "workaround": issue.workaround,
+                        "workaround": issue.has_workaround,
                         "match": (score * 100.0).round() / 100.0,
                     })).collect::<Vec<_>>(),
                 }))),

@@ -547,7 +547,7 @@ fn summary_of(conn: &Connection, seq: u64) -> rusqlite::Result<Option<Summary>> 
         reporter: first.map(|report| report.who()).unwrap_or_default(),
         reports,
         comments,
-        workaround: workaround || commented,
+        has_workaround: workaround || commented,
         created,
         updated,
         task: task_project.zip(task_seq).map(|(project, seq)| TaskLink {
@@ -614,8 +614,8 @@ pub fn issue(conn: &Connection, seq: u64) -> rusqlite::Result<Option<Issue>> {
         intent,
         details,
         workaround,
-        reports: reports(conn, seq, MAX_SHOWN, false)?,
-        comments,
+        filed: reports(conn, seq, MAX_SHOWN, false)?,
+        discussion: comments,
     }))
 }
 
@@ -700,7 +700,7 @@ pub fn page(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
             *by_machine.entry(report.machine.to_string()).or_default() += 1;
         }
         if let Some(summary) = summary_of(conn, row.seq)? {
-            if summary.workaround {
+            if summary.has_workaround {
                 stats.with_workaround += 1;
             }
             summaries.insert(row.seq, summary);
@@ -719,8 +719,8 @@ pub fn page(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
         let mut keep = Vec::new();
         for row in matching {
             let has = match summaries.get(&row.seq) {
-                Some(summary) => summary.workaround,
-                None => summary_of(conn, row.seq)?.is_some_and(|s| s.workaround) || row.workaround,
+                Some(summary) => summary.has_workaround,
+                None => summary_of(conn, row.seq)?.is_some_and(|s| s.has_workaround) || row.workaround,
             };
             if has {
                 keep.push(row);
