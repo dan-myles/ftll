@@ -82,7 +82,7 @@ pub fn running<'a>(s: &'a State, swarm: &Orchestrator) -> Vec<&'a Batch> {
             _ => false,
         })
         .collect();
-    batches.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    batches.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     batches
 }
 
