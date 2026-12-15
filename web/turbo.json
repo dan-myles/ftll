@@ -1,14 +1,10 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "stream",
-  "globalDependencies": [
-    "bunfig.toml"
-  ],
+  "globalDependencies": ["bunfig.toml"],
   "tasks": {
     "build": {
-      "outputs": [
-        "dist/**"
-      ],
+      "outputs": ["dist/**"],
       "outputLogs": "new-only"
     },
     "dev": {
@@ -29,9 +25,7 @@
     },
     "lint:fix": {
       "cache": false,
-      "dependsOn": [
-        "format:fix"
-      ]
+      "dependsOn": ["format:fix"]
     },
     "clean": {
       "cache": false
@@ -40,9 +34,7 @@
       "outputLogs": "new-only"
     },
     "@ftll/infra#test": {
-      "dependsOn": [
-        "@ftll/site#build"
-      ],
+      "dependsOn": ["@ftll/site#build"],
       "outputLogs": "new-only"
     }
   }
