@@ -1645,13 +1645,21 @@ impl Client {
 
     /// The next stream item and the subscription it belongs to.
     pub async fn next_stream_within(&mut self, limit: Duration) -> (RequestId, StreamItem) {
+        self.try_next_stream_within(limit)
+            .await
+            .expect("the daemon sends in time: Elapsed(())")
+    }
+
+    /// As [`Client::next_stream_within`], or `None` when nothing came within `limit`, so the
+    /// caller can say what it was waiting for.
+    pub async fn try_next_stream_within(&mut self, limit: Duration) -> Option<(RequestId, StreamItem)> {
         let inbound = tokio::time::timeout(limit, self.incoming.next())
             .await
-            .expect("the daemon sends in time")
+            .ok()?
             .expect("the daemon hung up");
         match inbound {
             Inbound::Notify(payload) => match payload.decode().expect("a readable notification") {
-                Notification::Stream { subscription, item } => (subscription, item),
+                Notification::Stream { subscription, item } => Some((subscription, item)),
             },
             Inbound::Request(request) => panic!("the daemon sent a request: {request:?}"),
         }
