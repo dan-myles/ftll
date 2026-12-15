@@ -431,3 +431,126 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 **This Mac today** has Command Line Tools but no Xcode and no Android SDK, so the device checks
 of PRs 4 and 5 cannot run on it until the user installs them. Those PRs test against Simlock's own
 HTTP API with a recorded stream and say so; the live runs are listed as owed in E2E-AUDIT.
+
+## 9. 3D modelling with Baku (B1)
+
+Status: design, 2026-12-14 (unit B1), against Baku 0.6.1 and main at `2bf4b6c` (protocol 96).
+
+> along with ios previews we want blender previews of something being built in realtime, not
+> actual blender though [...] install one of those headless blender clones that are only for
+> agents [...] so agents can also make 3D models!!
+
+[Baku](https://github.com/anomalyco/baku) is a headless Blender 5.3 for agents: a warm daemon per
+document, the `ba` CLI and an MCP server (`ba mcp`), scripts in Psychoscript (bpy in JavaScript),
+exact rollback and snapshots, and isolated GPU render workers. Linux x86_64 and macOS arm64.
+
+### 9.1 What was checked
+
+- **Licence.** GPL-3.0-or-later (it links Blender in-process). FTLL doesn't link, ship or modify
+  it: it downloads Baku's own release on an admin's say-so and runs `ba` as a separate program
+  over stdio. That is "aggregate" use under GPL §5, the same as running `git`. Nothing forbids it.
+- **Install.** Baku's installer takes `--version`, `BAKU_PREFIX` and `BAKU_INSTALL`, checks the
+  release's ed25519 signature on `SHA256SUMS` and each archive's hash, and keeps the previous
+  version for a running daemon. Measured into a throwaway prefix on this Mac: 10 s, 778 MB.
+- **Speed, measured on this Mac (M-series, Metal), 640 × 360, warm session:**
+
+  | What | Time |
+  | --- | --- |
+  | First `session.reset` (cold daemon) | 9.6 s |
+  | First render in a session (renderer start) | 1.5 s Workbench, 2.3 s EEVEE |
+  | `render.frame` preset `workbench` | 3 to 7 ms render, 6 ms in all |
+  | `render.frame` preset `eevee_fast` | 39 to 44 ms render, 45 ms in all |
+  | Orbit frame: `script.run` that moves the camera, renders Workbench, throws | 30 to 57 ms, camera put back |
+
+  So a frame per committed edit costs nothing worth counting, and orbiting from the app is
+  feasible at about 20 frames a second with Workbench, EEVEE when the drag ends.
+
+- **No event stream.** Baku has no subscription to scene changes. Every edit is a tool call,
+  though, and its result says whether it changed the scene (`changed`), which is all FTLL needs.
+
+### 9.2 A host capability, like Simlock
+
+- **Labels.** `baku=0.6.1` from `ba --version`, and `baku-gpu` where Baku renders on a GPU: Apple
+  silicon (Metal) always, Linux when `nvidia-smi -L` lists one. `ba` is looked for on the PATH and
+  in `~/.local/bin`, Baku's default link. The tile shows Baku among the machine's labels.
+- **Setup** is `fleet.setup { machine, tool: "baku" }` (admin; the tile's "Set up Baku" says what
+  it will install and waits for a confirmation). It downloads `install.sh` from the v0.6.1 GitHub
+  release, checks its SHA-256 against the one pinned in FTLL, and runs it with `--version 0.6.1`:
+  Baku's default prefix (`~/.local/share/baku`) and link (`~/.local/bin/ba`), so the user's own
+  agents and terminal share it. Running it again keeps a current 0.6.1. Nothing is installed
+  without that confirmation.
+- **Doctor.** `ftll doctor` says which Baku a machine has, and fails when FTLL set Baku up there
+  and `ba` is gone. A cold `ba status` takes no session, so the check starts nothing.
+
+### 9.3 Agents get Baku
+
+OpenCode runs one config per satellite, not per thread. Baku's recommended pooled entry
+(`ba mcp`, `pool: true`) shares one MCP connection, and in the MCP revision OpenCode speaks
+(legacy `initialize`), one connection has one current session, switched with `ba_session_use`.
+Two threads on one machine would swap each other's scene. So:
+
+- **The satellite serves a `baku` MCP server** on loopback, as it does `ftll` and `executor`.
+  OpenCode puts the calling session in every `tools/call` (`_meta["ai.opencode/sessionID"]`), the
+  satellite maps it to a thread, and forwards the call to that thread's own `ba mcp --session
+  ftll-<thread>` child, started on the thread's first Baku call. The caller comes from the link,
+  never from arguments. `ba_session_use` and `session_list` are not listed, so a thread sees only
+  its own scene. Tool names and schemas are Baku's own, so agents and the skill read the same.
+- **The skill.** On a machine with Baku the satellite adds Baku's `skills` folder
+  (`<prefix>/current/skills`, holding `baku/SKILL.md`) to the OpenCode config's `skills`.
+- **Settling.** When a thread settles (archived, deleted, or no run for ten minutes, as a lease
+  does), the satellite saves the scene to the thread's Baku folder, sends the `.blend` and the
+  last frame to the thread as artifacts, shuts the session down and ends its child. Baku parks an
+  idle session by itself after ten minutes too, so a crash loses at most what Baku's own parking
+  keeps.
+- **A thread on a machine without Baku** reaches a Baku host through the commander, as
+  `ftll_device` reaches a device host: the satellite's `baku` server forwards the call over its
+  link and the commander places the thread's Baku session on a host labelled `baku` (preferring
+  `baku-gpu`), and keeps it there. Baku's own render workers (`ba worker join/host`) don't answer
+  this: they lend a GPU to a machine that already runs Baku's editor, and pair by pasted tickets
+  outside FTLL's trust. They stay Baku's own business on a host. File paths in calls are on the
+  host; results come back through artifacts.
+
+### 9.4 The 3D tab
+
+A thread that has used Baku gets a **3D** tab in its side panel, beside Device and Builds.
+
+```text
+ app                      commander             Baku host satellite              ba mcp child
+ ─ baku.watch(thread) ─▶  route ────────────▶   lane (Stage) ◀── take n ──── script_run committed
+ ◀─ lane: take, frame ──  relay ◀───────────     render the take (eevee_fast)  ─▶ render.frame
+ ── orbit {yaw,pitch} ─▶  relay ────────────▶   one orbit frame (workbench)   ─▶ script.run, throw
+```
+
+- **A take** is one committed edit: a Baku call whose result has `changed` (`script_run`,
+  `mesh_bmesh_ops`, `session_open`, `session_reset`, `snapshot_restore`). The satellite numbers
+  the thread's takes and keeps each one's tool, what changed and when, in its Baku folder.
+- **Frames only while watched.** `baku.watch { thread }` answers a ticket for a `Stage` lane. While
+  at least one lane is open, each new take is rendered once, through the thread's own child,
+  with preset `eevee_fast` (Cycles at 4 samples without a GPU) from FTLL's viewport camera, and
+  sent down the lane as a PNG. With nobody watching, takes are only counted: no render, no
+  bytes. A take the agent already rendered (`post.preview`) uses the agent's image instead.
+- **The viewport camera** is made inside a `script.run` that frames every visible object from the
+  viewer's yaw and pitch, renders, then throws, so Baku's atomic rollback removes the camera and
+  the agent's scene and undo history stay as they were (measured: the agent's camera is back
+  where it was). A scene with no camera of its own still shows.
+- **Orbiting.** A drag sends `orbit {yaw, pitch}` up the lane; the satellite keeps only the
+  newest and renders it with Workbench, then once with EEVEE when the drag stops. Calls queue
+  behind the agent's in Baku's session, so orbiting during a long edit waits for it.
+- **Newest frame only.** The satellite holds one frame for the lane; a slow viewer skips frames.
+  A frame is at most 8 MB, rendered at the viewer's size (it sends it up), at most 1280 × 720.
+- **Filmstrip.** The tab shows the frame (a new one cuts in with a short cross-fade, A1's motion
+  tokens), then a strip of the takes seen while watching, with step back and forward (← →) that
+  show earlier frames. Stepping only looks: it never restores the agent's scene. One line says
+  what Baku is doing: the agent's call running, "Rendering take 7", or idle.
+- **Costs nothing when hidden**: the tab unmounting closes the lane, the satellite stops
+  rendering, and the decode thread ends.
+
+### 9.5 Plan
+
+| PR | What |
+| --- | --- |
+| B1.1 | This section; `baku` and `baku-gpu` labels; `fleet.setup` for Baku with the pinned installer; doctor. |
+| B1.2 | The satellite's `baku` MCP server, per-thread sessions, the skill, settling with artifacts. |
+| B1.3 | Takes, the `Stage` lane, `baku.watch`, the 3D tab with filmstrip and orbit. |
+| B1.4 | Threads on machines without Baku, through the commander. |
+| B1.5 | End to end on the gateway: "model a low-poly lighthouse on a rock", 5+ frames live, artifacts back. PARITY and E2E-AUDIT. |
