@@ -1,0 +1,36 @@
+name: PR closed
+
+# Workers merge on local checks, so a PR's CI can still be queued or running after the PR is
+# merged or closed. Those runs prove nothing anymore and hold macOS runners that main and releases
+# need. When a PR closes, this cancels its branch's unfinished pull_request runs. It never touches
+# push runs (main), tag runs (releases) or another branch's runs.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    # A fork's pull_request token can't write, and a fork's runs aren't ours to cancel.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this PR's unfinished CI runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          for status in queued in_progress waiting pending requested; do
+            gh api "repos/$REPO/actions/runs?event=pull_request&status=$status&per_page=100" \
+              --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | select(.head_branch == env.BRANCH) | select(any(.pull_requests[]?; .number == ($PR | tonumber)) or (.pull_requests | length) == 0) | .id"
+          done | sort -u | while read -r run; do
+            echo "cancelling run $run (PR #$PR, branch $BRANCH)"
+            gh api -X POST "repos/$REPO/actions/runs/$run/cancel" || echo "run $run had already finished"
+          done
