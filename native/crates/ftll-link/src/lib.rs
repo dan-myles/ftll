@@ -31,6 +31,8 @@ pub mod reconnect;
 mod rng;
 pub mod testing;
 pub mod tls;
+// The fleet map (V2)
+pub mod traffic;
 pub mod transport;
 
 pub use error::LinkError;

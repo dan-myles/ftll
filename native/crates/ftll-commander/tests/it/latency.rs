@@ -65,7 +65,8 @@ fn watch(addr: SocketAddr, auth: Option<String>, thread: ThreadId, name: &str) -
                 | StreamItem::Grep(_)
                 | StreamItem::Automations(_)
                 | StreamItem::Queue(_)
-                | StreamItem::Board(_) => {}
+                | StreamItem::Board(_)
+                | StreamItem::Flows(_) => {}
             }
         },
     )

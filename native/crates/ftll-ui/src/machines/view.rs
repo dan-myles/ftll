@@ -127,6 +127,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         crate::fleet::Tab::Builds => body.child(crate::fleet::view::builds(s, th)),
         crate::fleet::Tab::Devices => body.child(crate::fleet::view::devices(s, th, width)),
         crate::fleet::Tab::Machines => body,
+        // The fleet map (V2)
+        crate::fleet::Tab::Map => body.child(crate::fleet::map::view::view(s, th, width)),
     };
     col()
         .key("machines")
@@ -514,7 +516,7 @@ fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: run
         )
 }
 
-fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
+pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let machine = &m.machine;
     let id = machine.id.clone();
     let online = machine.status == MachineStatus::Online;
@@ -990,7 +992,7 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
     Some(rows)
 }
 
-fn os_name(os: &str) -> &str {
+pub(crate) fn os_name(os: &str) -> &str {
     match os {
         "macos" => "macOS",
         "linux" => "Linux",

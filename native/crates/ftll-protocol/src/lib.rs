@@ -59,6 +59,8 @@ pub mod secret;
 pub mod files;
 // Build hosts and device mirrors (F1)
 pub mod fleet;
+// The fleet map (V2)
+pub mod flows;
 pub mod git;
 pub mod hub;
 pub mod ids;
@@ -291,7 +293,8 @@ use serde::{Deserialize, Serialize};
 /// inbox kind, and the swarm setting `triage_issues`.
 /// 106: G1, repos: the commander's `repos.heads`, `repos.receive` and `repos.send` to its machines.
 /// 107: C1, the Chief of Staff: `chief.snapshot` and `chief.open`, with `chief::Reply::Chief`.
-pub const PROTOCOL_VERSION: u32 = 107;
+/// 108: V2, the fleet map: `Request::SubscribeFlows`, `StreamItem::Flows` and `flows::*`.
+pub const PROTOCOL_VERSION: u32 = 108;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

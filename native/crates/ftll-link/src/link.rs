@@ -206,6 +206,9 @@ pub(crate) struct Shared {
     epoch: Instant,
     /// The connection's other streams, when the transport has them: one per lane.
     pub(crate) mux: Option<Arc<dyn Mux>>,
+    // The fleet map (V2)
+    /// What this link has carried, by channel and lane kind.
+    pub(crate) traffic: crate::traffic::Traffic,
 }
 
 impl Shared {
@@ -239,6 +242,7 @@ impl Shared {
             return Err(self.close_reason());
         }
         self.queued.fetch_add(len, Ordering::Relaxed);
+        self.traffic.sent(crate::traffic::slot(None), len);
         self.control.send(Out::Frame(frame.to_bytes())).map_err(|_| {
             self.queued.fetch_sub(len, Ordering::Relaxed);
             self.close_reason()
@@ -541,6 +545,17 @@ impl Link {
         self.error().is_some()
     }
 
+    // The fleet map (V2)
+    /// What this link has carried so far, and its last round trip: the transport's own where it
+    /// measures one (iroh), else the keepalive's.
+    pub fn traffic(&self) -> crate::traffic::TrafficSample {
+        let mut sample = self.shared.traffic.sample();
+        if let Some(rtt) = self.shared.mux.as_ref().and_then(|m| m.rtt()) {
+            sample.rtt = Some(rtt);
+        }
+        sample
+    }
+
     /// Resolves when the link closes, with the reason.
     pub async fn closed(&self) -> LinkError {
         let mut watch = self.shared.closed.subscribe();
@@ -829,6 +844,7 @@ fn start(
         activity: activity.clone(),
         epoch: Instant::now(),
         mux: mux.clone(),
+        traffic: Default::default(),
         remote,
         config,
     });
@@ -1008,6 +1024,12 @@ fn dispatch(
     incoming: &mpsc::UnboundedSender<(usize, Inbound)>,
     frame: Frame,
 ) -> Result<(), String> {
+    // The fleet map (V2): lane chunks count as their lane reads them; the rest is control.
+    if !matches!(frame, Frame::LaneData { .. }) {
+        shared
+            .traffic
+            .read(crate::traffic::slot(None), 4 + frame.wire_len());
+    }
     match frame {
         Frame::Handshake(_) => return Err("a second handshake".into()),
         Frame::Request {
@@ -1089,7 +1111,10 @@ fn dispatch(
         Frame::Ping(nonce) => {
             let _ = shared.push_frame(&Frame::Pong(nonce), true);
         }
-        Frame::Pong(_) => {}
+        Frame::Pong(nonce) => {
+            let now = shared.epoch.elapsed().as_micros() as u64;
+            shared.traffic.ponged(nonce, now);
+        }
         Frame::Goodbye(reason) => {
             shared.close(
                 LinkError::closed(format!("the other side said goodbye: {reason}")),
@@ -1163,6 +1188,9 @@ async fn keepalive(shared: std::sync::Weak<Shared>) {
             return;
         }
         nonce += 1;
+        shared
+            .traffic
+            .pinged(nonce, shared.epoch.elapsed().as_micros() as u64);
         let _ = shared.push_frame(&Frame::Ping(nonce), true);
     }
 }

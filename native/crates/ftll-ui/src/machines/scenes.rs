@@ -320,6 +320,8 @@ pub(crate) fn fleet_projects(s: &mut State) {
 pub fn screen(s: &mut State) {
     fleet_projects(s);
     s.open_machines();
+    // The fleet map (V2) is the default tab; these scenes show the tiles.
+    s.fleet.tab = crate::fleet::Tab::Machines;
 }
 
 /// O2: Machines on a MacBook that is a client of the commander `this-mac`, which is its own

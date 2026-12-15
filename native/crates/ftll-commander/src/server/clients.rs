@@ -201,6 +201,8 @@ async fn handle(
         Request::SubscribeBoard { view } => {
             crate::hub::board::view::subscribe(commander, incoming, link, &id, view).await
         }
+        // The fleet map (V2)
+        Request::SubscribeFlows => crate::flows::subscribe(commander, incoming, link, &id).await,
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);

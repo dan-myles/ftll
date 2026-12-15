@@ -485,6 +485,14 @@ impl<B: Backend> Server<B> {
                 ));
                 return;
             }
+            // The fleet map (V2)
+            Request::SubscribeFlows => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has one link; its commander has the fleet's",
+                ));
+                return;
+            }
             // Commander
             Request::SubscribeLog { after, at } => {
                 self.subscribe_log(incoming, link, subscriptions, id, after, at)

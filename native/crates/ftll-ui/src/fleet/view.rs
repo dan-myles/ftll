@@ -24,25 +24,39 @@ const RECENT: usize = 8;
 /// Lines an open build log shows.
 const LOG_SHOWN: usize = 40;
 
-/// Machines, Builds, Devices: shown once any machine offers builds or devices.
-pub fn switch(s: &State, th: &Theme) -> Option<El> {
-    if !super::any_role(s) {
-        return None;
+/// The tabs a fleet has: Map and Machines, and Builds and Devices once a machine offers them.
+pub fn tabs(s: &State) -> Vec<Tab> {
+    let mut tabs = vec![Tab::Map, Tab::Machines];
+    if super::any_role(s) {
+        tabs.extend([Tab::Builds, Tab::Devices]);
     }
-    let names: Vec<&str> = Tab::ALL.iter().map(|t| th.tr(t.name())).collect();
-    let on = Tab::ALL.iter().position(|t| *t == s.fleet.tab).unwrap_or(0);
-    Some(row().w_full().child(parts::segmented_on(
-        th,
-        "fleet-tabs",
-        &names,
-        on,
-        |s: &mut State, i| s.fleet_tab(Tab::ALL[i]),
-    )))
+    tabs
 }
 
-/// The tab the screen shows: Machines while no machine has a role.
+/// Map, Machines, Builds, Devices: shown once the commander's fleet is here.
+pub fn switch(s: &State, th: &Theme) -> Option<El> {
+    s.store.fleet.as_ref()?;
+    let shown = tabs(s);
+    let names: Vec<&str> = shown.iter().map(|t| th.tr(t.name())).collect();
+    let now = shown_tab(s);
+    let on = shown.iter().position(|t| *t == now).unwrap_or(0);
+    Some(
+        row()
+            .w_full()
+            .child(parts::segmented_on(th, "fleet-tabs", &names, on, pick_tab)),
+    )
+}
+
+/// The tab at `i` among the fleet's tabs.
+fn pick_tab(s: &mut State, i: usize) {
+    if let Some(tab) = tabs(s).get(i) {
+        s.fleet_tab(*tab);
+    }
+}
+
+/// The tab the screen shows: the one picked, while this fleet has it.
 pub fn shown_tab(s: &State) -> Tab {
-    if super::any_role(s) {
+    if tabs(s).contains(&s.fleet.tab) {
         s.fleet.tab
     } else {
         Tab::Machines
@@ -52,7 +66,7 @@ pub fn shown_tab(s: &State) -> Tab {
 /// The header's line on the Builds and Devices tabs: how busy they are.
 pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     match shown_tab(s) {
-        Tab::Machines => None,
+        Tab::Map | Tab::Machines => None,
         Tab::Builds => {
             let builds = super::builds(s);
             let running = builds

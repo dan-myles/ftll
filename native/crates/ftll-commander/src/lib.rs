@@ -57,6 +57,8 @@ pub mod credentials;
 pub mod devices;
 pub mod executor;
 pub mod fleet;
+// The fleet map (V2)
+pub mod flows;
 pub mod hub;
 pub mod listen;
 pub mod loadout;

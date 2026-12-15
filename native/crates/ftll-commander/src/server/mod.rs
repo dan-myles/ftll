@@ -449,6 +449,16 @@ impl Commander {
         self.with(move |inner| f(&inner.core)).await
     }
 
+    // The fleet map (V2)
+    /// Each online machine with its newest link.
+    pub(crate) fn linked_machines(&self) -> Vec<(MachineId, Link)> {
+        lock(&self.links)
+            .iter()
+            .filter(|(_, linked)| !linked.link.is_closed())
+            .map(|(machine, linked)| (machine.clone(), linked.link.clone()))
+            .collect()
+    }
+
     /// `machine`'s newest link, while it is online.
     pub(crate) fn linked(&self, machine: &MachineId) -> Option<Linked> {
         lock(&self.links).get(machine).cloned()

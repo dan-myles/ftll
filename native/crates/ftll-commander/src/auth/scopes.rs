@@ -39,7 +39,9 @@ pub fn required(request: &Request) -> Scope {
         // Outbox and the decision queue
         | Request::SubscribeQueue => Scope::Read,
         // Board
-        | Request::SubscribeBoard { .. } => Scope::Read,
+        | Request::SubscribeBoard { .. }
+        // The fleet map (V2)
+        | Request::SubscribeFlows => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -301,6 +303,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeQueue => "follow the Inbox".into(),
         // Board
         Request::SubscribeBoard { .. } => "follow a Board".into(),
+        // The fleet map (V2)
+        Request::SubscribeFlows => "watch the fleet map".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

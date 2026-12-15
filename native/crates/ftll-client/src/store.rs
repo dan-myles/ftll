@@ -33,6 +33,10 @@ pub enum Topic {
     // Board
     /// The Board page the app watches ([`ftll_protocol::hub::board::BoardPage`]).
     Board,
+    // The fleet map (V2)
+    /// The commander's links and what moves on them, while the map is watched
+    /// ([`ftll_protocol::flows::Flows`]).
+    Flows,
 }
 
 /// Everything a connection reports.
@@ -487,6 +491,9 @@ pub struct Store {
     /// The Board page the app watches ([`crate::Outbox::watch_board`]), as the commander last
     /// sent it. Its `view` says which page it is.
     pub board: Option<ftll_protocol::hub::board::BoardPage>,
+    // The fleet map (V2)
+    /// The last sample of the commander's links, while the map is watched.
+    pub flows: Option<ftll_protocol::flows::Flows>,
 }
 
 impl Store {
@@ -508,6 +515,8 @@ impl Store {
                     self.queue = None;
                     // Board
                     self.board = None;
+                    // The fleet map (V2)
+                    self.flows = None;
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -538,7 +547,13 @@ impl Store {
             // Files panel: a refused search reaches the panel as its request's failure.
             Update::Unavailable {
                 topic:
-                    Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue | Topic::Board,
+                    Topic::Fleet
+                    | Topic::Hub
+                    | Topic::Grep(_)
+                    | Topic::Automations
+                    | Topic::Queue
+                    | Topic::Board
+                    | Topic::Flows,
                 ..
             } => {}
         }
@@ -580,6 +595,8 @@ impl Store {
             (Topic::Queue, StreamItem::Queue(queue)) => self.queue = Some(*queue),
             // Board
             (Topic::Board, StreamItem::Board(page)) => self.board = Some(*page),
+            // The fleet map (V2)
+            (Topic::Flows, StreamItem::Flows(flows)) => self.flows = Some(*flows),
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }
