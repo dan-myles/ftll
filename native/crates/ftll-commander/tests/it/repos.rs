@@ -20,7 +20,14 @@ use crate::routing::commander;
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
         .current_dir(dir)
-        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
         .args(args)
         .output()
         .unwrap();
@@ -106,7 +113,13 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     );
     assert_eq!(fetches(&count), 2);
     let head = git(&work, &["rev-parse", "HEAD"]);
-    assert!(mirrors.refs(&key).await.unwrap().contains(&("refs/heads/main".to_owned(), head)));
+    assert!(
+        mirrors
+            .refs(&key)
+            .await
+            .unwrap()
+            .contains(&("refs/heads/main".to_owned(), head))
+    );
 
     // A host that can't be reached: an error that says so, then no more asks until the backoff ends.
     let gone = RepoKey::parse("example.com/org/gone").unwrap();
@@ -114,7 +127,11 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
     let asked = mirrors.asked();
     assert!(mirrors.fetch(&gone, &missing).await.is_err());
     assert!(mirrors.fetch(&gone, &missing).await.is_err());
-    assert_eq!(mirrors.asked(), asked + 1, "the second ask waited out the backoff");
+    assert_eq!(
+        mirrors.asked(),
+        asked + 1,
+        "the second ask waited out the backoff"
+    );
 }
 
 /// What the fake GitHub saw.
@@ -135,42 +152,43 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
             };
             let seen = serving.clone();
             tokio::spawn(async move {
-                let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
-                    let seen = seen.clone();
-                    async move {
-                        let header = |name: &str| {
-                            request
-                                .headers()
-                                .get(name)
-                                .and_then(|v| v.to_str().ok())
-                                .map(str::to_owned)
-                        };
-                        let path = request.uri().path().to_owned();
-                        seen.lock().unwrap().requests.push((
-                            path.clone(),
-                            header("authorization"),
-                            header("if-none-match"),
-                        ));
-                        let reply = hyper::Response::builder()
-                            .header("x-ratelimit-limit", "5000")
-                            .header("x-ratelimit-remaining", "4999")
-                            .header("x-ratelimit-reset", "4102444800");
-                        let reply = match path.as_str() {
-                            "/user/repos" if header("if-none-match").as_deref() == Some("\"v1\"") => {
-                                reply.status(304).body(Full::new(Bytes::new()))
-                            }
-                            "/user/repos" => reply
-                                .status(200)
-                                .header("etag", "\"v1\"")
-                                .body(Full::new(Bytes::from(r#"[{"full_name":"org/app"}]"#))),
-                            _ => reply
-                                .status(429)
-                                .header("retry-after", "120")
-                                .body(Full::new(Bytes::from(r#"{"message":"slow down"}"#))),
-                        };
-                        Ok::<_, Infallible>(reply.unwrap())
-                    }
-                });
+                let service =
+                    hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                        let seen = seen.clone();
+                        async move {
+                            let header = |name: &str| {
+                                request
+                                    .headers()
+                                    .get(name)
+                                    .and_then(|v| v.to_str().ok())
+                                    .map(str::to_owned)
+                            };
+                            let path = request.uri().path().to_owned();
+                            seen.lock().unwrap().requests.push((
+                                path.clone(),
+                                header("authorization"),
+                                header("if-none-match"),
+                            ));
+                            let reply = hyper::Response::builder()
+                                .header("x-ratelimit-limit", "5000")
+                                .header("x-ratelimit-remaining", "4999")
+                                .header("x-ratelimit-reset", "4102444800");
+                            let reply = match path.as_str() {
+                                "/user/repos" if header("if-none-match").as_deref() == Some("\"v1\"") => {
+                                    reply.status(304).body(Full::new(Bytes::new()))
+                                }
+                                "/user/repos" => reply
+                                    .status(200)
+                                    .header("etag", "\"v1\"")
+                                    .body(Full::new(Bytes::from(r#"[{"full_name":"org/app"}]"#))),
+                                _ => reply
+                                    .status(429)
+                                    .header("retry-after", "120")
+                                    .body(Full::new(Bytes::from(r#"{"message":"slow down"}"#))),
+                            };
+                            Ok::<_, Infallible>(reply.unwrap())
+                        }
+                    });
                 let _ = hyper::server::conn::http1::Builder::new()
                     .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
                     .await;
@@ -195,7 +213,11 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
         let seen = seen.lock().unwrap();
         assert_eq!(seen.requests.len(), 2);
         assert_eq!(seen.requests[0].1.as_deref(), Some("Bearer t0k"));
-        assert_eq!(seen.requests[1].2.as_deref(), Some("\"v1\""), "the second GET was conditional");
+        assert_eq!(
+            seen.requests[1].2.as_deref(),
+            Some("\"v1\""),
+            "the second GET was conditional"
+        );
     }
     let budget = github.budget();
     assert_eq!((budget.remaining, budget.limit), (Some(4999), Some(5000)));

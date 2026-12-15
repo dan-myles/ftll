@@ -151,7 +151,12 @@ impl Mirrors {
     pub async fn refs(&self, key: &RepoKey) -> Result<Vec<(String, String)>, String> {
         let out = git(
             &self.path(key),
-            &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags"],
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/heads",
+                "refs/tags",
+            ],
         )
         .await?;
         Ok(out
@@ -171,15 +176,30 @@ async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(),
         git(path, &["init", "--bare", "--quiet"]).await?;
         git(path, &["config", "remote.origin.url", url]).await?;
         // Branches and tags only: `--mirror` would also take every `refs/pull/*` on GitHub.
-        git(path, &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"]).await?;
-        git(path, &["config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"]).await?;
+        git(
+            path,
+            &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
+        )
+        .await?;
+        git(
+            path,
+            &[
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/tags/*:refs/tags/*",
+            ],
+        )
+        .await?;
         // A mirror is read by bundles, never checked out; nothing should repack it mid-read.
         git(path, &["config", "gc.auto", "0"]).await?;
     } else {
         git(path, &["config", "remote.origin.url", url]).await?;
     }
     match upload_pack {
-        Some(program) => git(path, &["config", "remote.origin.uploadpack", program]).await?,
+        Some(program) => {
+            git(path, &["config", "remote.origin.uploadpack", program]).await?;
+        }
         None => {
             // Unset fails when it isn't set; that's fine.
             let _ = git(path, &["config", "--unset", "remote.origin.uploadpack"]).await;
@@ -203,13 +223,24 @@ pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         .output();
     let out = tokio::time::timeout(GIT_DEADLINE, run)
         .await
-        .map_err(|_| format!("git {} took longer than {} minutes", args[0], GIT_DEADLINE.as_secs() / 60))?
+        .map_err(|_| {
+            format!(
+                "git {} took longer than {} minutes",
+                args[0],
+                GIT_DEADLINE.as_secs() / 60
+            )
+        })?
         .map_err(|e| format!("couldn't run git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let line = err
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
         Err(format!("git {} failed: {line}", args[0]))
     }
 }

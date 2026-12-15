@@ -213,7 +213,10 @@ impl Secrets {
             .ok()?
             .into_iter()
             .find(|reference| reference.name == name && reference.scheme == store.scheme())?;
-        store.resolve(&reference).ok().map(|value| value.expose().to_owned())
+        store
+            .resolve(&reference)
+            .ok()
+            .map(|value| value.expose().to_owned())
     }
 
     // Issues agents file (I1)

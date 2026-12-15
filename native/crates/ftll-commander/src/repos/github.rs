@@ -79,7 +79,9 @@ impl Cache {
         self.entries.insert(key.clone(), kept);
         self.order.push_back(key);
         while self.entries.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
-            let Some(oldest) = self.order.pop_front() else { break };
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
             if let Some(gone) = self.entries.remove(&oldest) {
                 self.bytes -= gone.size;
             }
@@ -164,7 +166,10 @@ impl GitHub {
         }
         let token = self.token().await;
         let url = format!("{}{path}", lock(&self.base));
-        let key = format!("{}\u{0}{url}", token.as_deref().map_or("", |t| &t[..t.len().min(8)]));
+        let key = format!(
+            "{}\u{0}{url}",
+            token.as_deref().map_or("", |t| &t[..t.len().min(8)])
+        );
         let mut request = self.request(reqwest::Method::GET, &url, token.as_deref());
         if let Some(kept) = lock(&self.cache).entries.get(&key) {
             if let Some(etag) = &kept.etag {
@@ -257,7 +262,10 @@ impl GitHub {
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
         self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        request.send().await.map_err(|e| Error::Unreachable(e.to_string()))
+        request
+            .send()
+            .await
+            .map_err(|e| Error::Unreachable(e.to_string()))
     }
 
     /// Keeps what GitHub said about the budget; a success ends any run of limits.
@@ -305,7 +313,11 @@ impl GitHub {
         };
         budget.strikes = budget.strikes.saturating_add(1);
         budget.waiting_until = Some(until);
-        tracing::warn!(status, until, "GitHub limited FTLL; nothing goes to it until then");
+        tracing::warn!(
+            status,
+            until,
+            "GitHub limited FTLL; nothing goes to it until then"
+        );
         Error::Limited { until }
     }
 }

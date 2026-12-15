@@ -191,7 +191,11 @@ One protocol change for the model and the satellite steps, at main's number plus
 ## 4. Plan
 
 1. This document; the commander's mirror with coalesced fetches; the GitHub client with conditional
-   requests and backoff.
+   requests and backoff. **Built:** `ftll_protocol::repos::RepoKey`, `ftll-commander/src/repos/`
+   (`mirror.rs`, `github.rs`), the `github.token` secret read through K2's store; tests
+   `repos::a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more` (six asks, one
+   upstream fetch counted by its `upload-pack`) and
+   `repos::the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking`.
 2. Satellite clone and fetch from the commander; pushes through the commander.
 3. The repository model, migration, protocol and UI.
 4. The e2e.
