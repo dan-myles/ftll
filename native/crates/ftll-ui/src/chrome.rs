@@ -10,6 +10,8 @@ use crate::theme::{Theme, icon, parts, size, space, text};
 
 /// The bar, `window` points big.
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    // Issues agents file (I1): their screen shows ahead of the screens after it.
+    let issues = s.feedback.open && !s.machines.open && !s.sidebar.settings;
     let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back"))
         .key("history-back")
         .disabled(s.sidebar.back.is_empty())
@@ -58,15 +60,18 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 (s.machines.open && !s.sidebar.settings)
                     .then(|| crate::machines::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
+            // Issues agents file (I1): their screen's own title row.
+            .children(issues.then(|| crate::feedback::view::bar_title(s, th).grow(1.0).shrink().w(0.0)))
             // Pull requests (N3): their screen's own title row.
             .children(
-                (s.pulls.open.is_some() && !s.machines.open && !s.sidebar.settings)
+                (s.pulls.open.is_some() && !s.machines.open && !s.sidebar.settings && !issues)
                     .then(|| crate::pulls::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
             // Hub core: a swarm's page has its own title row, its state matching the page's.
             .children(
                 (!s.machines.open
                     && !s.sidebar.settings
+                    && !issues
                     && !s.hub.automations.open
                     && s.pulls.open.is_none()
                     && s.hub.open.is_some())
@@ -74,7 +79,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             // Automations: so does their screen.
             .children(
-                (!s.machines.open && !s.sidebar.settings && s.hub.automations.open).then(|| {
+                (!s.machines.open && !s.sidebar.settings && !issues && s.hub.automations.open).then(|| {
                     crate::hub::automation::view::bar_title(s, th)
                         .grow(1.0)
                         .shrink()
@@ -89,12 +94,13 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             // Outbox and the decision queue: the Inbox's title over a decision.
             .children(
-                crate::queue::view::showing(s)
+                (crate::queue::view::showing(s) && !issues)
                     .then(|| crate::queue::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
             .children(
                 (!s.machines.open
                     && !s.sidebar.settings
+                    && !issues
                     && s.pulls.open.is_none()
                     && s.hub.open.is_none()
                     && !s.hub.automations.open

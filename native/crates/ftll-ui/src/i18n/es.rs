@@ -419,6 +419,11 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Back" => "Atrás",
         "Backing up" => "Creando copia",
         "Backups" => "Copias de seguridad",
+        // Issues agents file (I1)
+        "Issues agents filed" => "Incidencias de los agentes",
+        "filed by agents" => "de los agentes",
+        "Workarounds" => "Soluciones",
+        "included a workaround" => "incluyeron una solución",
         // Portable secrets (K2)
         "Secrets" => "Secretos",
         "Balanced" => "Equilibrado",

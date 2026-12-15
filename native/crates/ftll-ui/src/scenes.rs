@@ -526,6 +526,10 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::backups_running,
     ),
     ("settings-backups-first", crate::settings::scenes::backups_first),
+    // Issues agents file (I1)
+    ("fleet-issues", crate::feedback::scenes::issues),
+    ("fleet-issues-page", crate::feedback::scenes::issue_page),
+    ("fleet-issues-empty", crate::feedback::scenes::issues_empty),
     // Portable secrets (K2)
     ("settings-secrets", crate::settings::scenes::secrets),
     ("settings-secrets-moved", crate::settings::scenes::secrets_moved),

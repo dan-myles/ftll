@@ -1,8 +1,8 @@
 # Issues agents file
 
-Status: PR 1 of 3 built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue` with
-scrubbing and dedup, and the per-turn nudge. The Issues page (PR 2) and the swarm, hub, automation
-and Board links (PR 3) come next.
+Status: PRs 1 and 2 of 3 built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue`
+with scrubbing and dedup, the per-turn nudge, and the Issues screen. The swarm, hub, automation and
+Board links (PR 3) come next.
 
 The user, 2026-12-15: "we want this in our swarm implementation! a way to file issues!"
 
@@ -81,13 +81,31 @@ Internal names, hosts and paths stay: they make a failure traceable.
 Statuses are triage, todo, in progress, blocked and closed. Priorities go from 0 (urgent) to 3
 (low).
 
-## 5. Not built (on purpose)
+## 5. The Issues screen
+
+It has its own rail entry, after Machines. That's a reversible call: a screen of its own, because
+issues span every project and machine.
+- **The list.** Search; Open, Closed and All with their counts; a chip per status, with its count,
+  that narrows the list (press again to widen it); Workarounds only; and sort by Newest or
+  Priority. Each row shows `#seq`, the status mark, the priority, the title and how long ago. A
+  second line shows the reporter ("model on machine"), the number of reports when there's more
+  than one, the Workaround mark, comments and tags. Triage is the one amber mark, because it waits
+  on a person, and a status chip with nothing in it shows no mark.
+- **The side panel.** Reports of open issues by model and by machine, as meters; the share that
+  came with a workaround; open issues per priority; tags. It hides while there are no issues.
+- **An issue's page.** Status and priority as segmented controls, tags as a field, then what the
+  agent was doing, what happened (in mono, as quoted), the workaround, and each report with its
+  machine's health, branch and revision, folder, and Open thread. Comments come last.
+- Answers are bound to their request: an older list answer never replaces a newer one, and an
+  issue's answer shows only while that issue is open. A change reads the list again.
+
+## 6. Not built (on purpose)
 
 - **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
   presses it, only to the project's own repository, and never automatically.
 - **Sharing issues across commanders.** One commander's issues stay on that commander.
 
-## 6. Tests
+## 7. Tests
 
 - `cargo test -p ftll-commander --test it tools::issues::`, with two satellites on the scripted
   backend calling `ftll_issue` over their satellites' MCP endpoints:
@@ -101,3 +119,6 @@ Statuses are triage, todo, in progress, blocked and closed. Priorities go from 0
   - a canary secret and a bearer token appear in no reply and no issue row, while hosts and paths
     stay.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
+- `cargo test -p ftll-ui --lib feedback::`: the rail opens the screen; a stale list answer is
+  dropped; scope, status and sort filters; an issue's page; triage; a comment sent and cleared;
+  Open thread. Scenes: `fleet-issues`, `fleet-issues-page`, `fleet-issues-empty`.
