@@ -240,6 +240,10 @@ pub fn swap(key: &str, form: impl std::fmt::Display, child: El) -> El {
 
 /// New words are readable on the first frame. Only the baseline moves, and the
 /// previous line clears before it does. A live update can replace another mid-rise.
+///
+/// Landing whole is a deliberate cut and step (`CUT | STEP`): words that land as their sheet
+/// re-centres around content arriving with them (a join's six words, an SSH step) ride the sheet
+/// from the frame they land, and that ride is the sheet's move, not theirs.
 pub fn words(th: &Theme, label: El) -> El {
     if th.reduced_motion {
         replace(label)
@@ -247,7 +251,7 @@ pub fn words(th: &Theme, label: El) -> El {
         label
             .transition(Transition::offset(0.0, WORDS_RISE))
             .transition_motion(ENTER, Anim::INSTANT)
-            .motion_intent(rune::MotionIntent::CUT)
+            .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP)
     }
 }
 

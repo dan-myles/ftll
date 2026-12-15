@@ -466,7 +466,8 @@ Five patterns cover most of the app.
   fades out where it was on `EXIT` while the new one fades in on `ENTER`. Use this for controls
   such as Send becoming Queue or Steer.
 - **Words** (`motion::words`) clears the old label before its replacement settles 2 pt (`WORDS_RISE`) at full
-  contrast. Under Reduce Motion the new words appear in place.
+  contrast. Under Reduce Motion the new words appear in place. Landing whole is a deliberate cut and step: words that land as their sheet re-centres around
+  content arriving with them (a join's six words) ride the sheet, and that ride is the sheet's.
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
   Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
   new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
@@ -629,6 +630,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Issues (N3) | as Pull requests: the Pull requests and Issues pill slides; the close card unfolds; an act or a thread start holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a closed issue never offers Close again for a moment; the card goes as the issue shows closed; the answers are beats | `pulls::issues_view`, `motion::ui_beat` |
 | Working section (N1) | a thread that starts working is one row travelling up out of its project into Working, and back down when it finishes, fails or needs you. A moving row paints above its neighbors (`paint_order`). An opaque panel expands beneath it as it starts moving and fades after one `SNAP` (`motion::Motion::crossing`). | `sidebar::list::row`, `sidebar::threads::row_for`, `motion-working` |
 | Thread groups (N1) | A thread joining or leaving a group travels above the rows it passes, just as it does in Working. The backing extends past both edges and fades out over neighbouring lines. When the project name displaces the time, the old line clears before the new one fades in. Reduce Motion skips the lift. | `sidebar::list::row`, `sidebar::threads::row_for`, `motion-groups` |
+| Joining a commander (O2) | picking a commander and asking one are two forms of the connect sheet, each a screen (the new fades in, the old goes at once); while asking, the title and lead change as words (reaching, the six words arrived, refused). A commander found or gone on this network, the six words arriving and the join answered are beats though they come from the device, not the commander | `machines::dialogs::connect_body`, `lib.rs` connector |
 | Self-update (U6) | a machine's Update gives way to Updating in place as it is pressed; the card loses it when the fleet reports the machine on the commander's build (a beat on `Fleet`) | `machines::update` |
 | Regions (N2, F6) | focus moves region to region and Rune's focus ring goes with it; the transcript draws its ring inside its edges | `a11y::step_region` |
 | New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
