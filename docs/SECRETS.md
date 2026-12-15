@@ -426,3 +426,23 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
   - A Secure Enclave–wrapped master key on Macs, through a small signed helper, so a copied key file
     is useless elsewhere.
   - Agents run as their own OS user on the commander's machine, so their shells can't read the key.
+
+### 8.7 Security review (2026-12-15)
+
+An independent reviewer (Claude Opus 5.5, high effort) attacked the core before it merged. It found
+nothing critical, two high findings and several medium ones. What was done with each:
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | A whole older row put back opens, undoing a rotation, a scope change or a delete | **Fixed in part.** A row older than a reference handed out is refused, and a scope change makes a new version. Someone who can write the vault file can still restore a row nobody holds a newer reference to. Rejected beyond that: that writer is a same-user process, which can read the key anyway (§8.3). Documented in §8.1. |
+| 2 | Someone holding a bundle, without its passphrase, could splice in an older export's vault database | **Fixed.** The database's SHA-256 is sealed with the key, and import refuses a mismatch. Tested by doing the splice. |
+| 3 | Unauthenticated alias rows; a migration conflict handed an old reference the vault's other value | **Fixed.** Aliases carry an HMAC. A conflicting value is refused and listed. |
+| 4 | Rotated and deleted ciphertext stayed in free pages, and in exports | **Fixed:** `secure_delete`. |
+| 5 | A missing key file was silently replaced while secrets were sealed | **Fixed.** Refused, and the folder is synced after the key is linked. |
+| 6 | Migration could ask for the keychain at every start | **Fixed in part.** Each secret is tried once, ever, so at most one prompt per item written by an older build, at the upgrade. A read with no UI at all needs keychain calls this workspace doesn't make. |
+| 7 | Revoke left a migrated secret's original copy | **Fixed for the file store.** Keychain entries stay, because deleting them can prompt. Documented, with "rotate at the provider". |
+| 8 | An imported vault wasn't excluded from Time Machine | **Fixed.** The exclusion is set at every open. |
+| 9 | The permission check read mode bits only | **Fixed in part.** It now also refuses another owner and a symbolic link. ACLs aren't read. Documented. |
+| 10 | Docs claimed more than the code | **Fixed:** doctor's FileVault check is listed as later, the loadout migration is in PR 2, the key is "linked" rather than "renamed", and §8.1 says what's stored in the clear. |
+| 11 | `list` and `scope` trusted the scope column | **Fixed.** Both read the scope only from a row that opens. |
+| 12 | `Store::Vault` changed the protocol | **Fixed:** `PROTOCOL_VERSION` goes up at merge. |
