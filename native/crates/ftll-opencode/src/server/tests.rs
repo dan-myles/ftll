@@ -206,61 +206,70 @@ async fn a_server_that_never_answers_fails_within_its_deadline_and_is_stopped() 
     );
 }
 
-#[test]
-fn a_survivor_from_the_pidfile_is_reaped_with_its_group_but_nothing_else_is() {
-    use std::os::unix::process::CommandExt;
+#[tokio::test]
+async fn a_survivor_from_the_pidfile_is_reaped_with_its_group_but_nothing_else_is() {
     let dir = tempfile::tempdir().unwrap();
     let pidfile = dir.path().join("opencode.pid");
-    let (program, _) = launcher(dir.path(), "/bin/sh", None);
-    let spawn = |name: &str| {
-        let named = dir.path().join(name);
-        std::fs::copy(&program, &named).unwrap();
-        std::process::Command::new(named)
+    let spawn = async |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let (program, child_pid) = launcher(&path, "/bin/sh", None);
+        let child = tokio::process::Command::new(program)
             .args(["serve", "--hostname", "127.0.0.1", "--port", "47998"])
             .process_group(0)
+            .kill_on_drop(true)
             .spawn()
-            .unwrap()
+            .unwrap();
+        read_pid_file(&child_pid).await;
+        child
     };
-    let mut unrelated = spawn("unrelated-web-server");
-    let record = |pid: u32, started: String| {
-        let record = Record {
-            pid,
-            port: 47998,
-            started,
+    let mut unrelated = spawn("unrelated-web-server").await;
+    let other = unrelated.id().unwrap();
+    let mut survivor = spawn("opencode-survivor").await;
+    let pid = survivor.id().unwrap();
+
+    // The test is both launchers' parent. On Linux even a zombie keeps its group alive, so
+    // collect both exit statuses while stop_group waits for the groups to disappear.
+    let (send, done) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let record = |record: Record| {
+            std::fs::write(&pidfile, serde_json::to_string(&record).unwrap()).unwrap();
         };
-        std::fs::write(&pidfile, serde_json::to_string(&record).unwrap()).unwrap();
-    };
 
-    // A reused pid: same command line and port, but not the process that was recorded.
-    record(unrelated.id(), "Mon Jan  1 00:00:00 2024".into());
-    reap(&pidfile);
-    assert!(
-        alive(unrelated.id()),
-        "a different start time means it isn't ours"
-    );
+        // A reused pid: same command line and port, but not the process that was recorded.
+        record(Record {
+            pid: other,
+            port: 47998,
+            started: "Mon Jan  1 00:00:00 2024".into(),
+        });
+        reap(&pidfile);
+        let kept_reused = alive(other);
 
-    std::fs::write(&pidfile, format!("{} 47998\n", unrelated.id())).unwrap();
-    reap(&pidfile);
-    assert!(
-        alive(unrelated.id()),
-        "an old-style record is too ambiguous to act on"
-    );
+        std::fs::write(&pidfile, format!("{other} 47998\n")).unwrap();
+        reap(&pidfile);
+        let kept_old = alive(other);
 
-    let mut survivor = spawn("opencode-survivor");
-    std::thread::sleep(Duration::from_millis(200));
-    let identity = Record::of(survivor.id(), 47998).unwrap();
-    record(survivor.id(), identity.started);
-    reap(&pidfile);
-    assert!(
-        !survivor.wait().unwrap().success(),
-        "the recorded survivor was stopped"
-    );
-    assert!(
-        !watchdog::group_alive(survivor.id()),
-        "with everything in its group"
-    );
-    assert!(!pidfile.exists());
-
-    watchdog::stop_group(unrelated.id(), Duration::ZERO);
-    let _ = unrelated.wait();
+        record(Record::of(pid, 47998).unwrap());
+        reap(&pidfile);
+        let stopped = !watchdog::group_alive(pid);
+        if !stopped {
+            watchdog::signal_group(pid, "-KILL");
+        }
+        if alive(other) {
+            watchdog::stop_group(other, Duration::ZERO);
+        }
+        assert!(!pidfile.exists());
+        let _ = send.send((kept_reused, kept_old, stopped));
+    });
+    let (result, status, cleanup) = tokio::time::timeout(WAIT, async {
+        tokio::join!(done, survivor.wait(), unrelated.wait())
+    })
+    .await
+    .expect("both process groups exited");
+    cleanup.unwrap();
+    let (kept_reused, kept_old, stopped) = result.unwrap();
+    assert!(kept_reused, "a different start time means it isn't ours");
+    assert!(kept_old, "an old-style record is too ambiguous to act on");
+    assert!(stopped, "reap stopped the survivor's whole group");
+    assert!(!status.unwrap().success(), "the recorded survivor was stopped");
 }
