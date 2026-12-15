@@ -111,7 +111,7 @@ impl HelperStore {
         })?);
         let mut argv = self.config.argv.clone();
         argv.push(verb.to_owned());
-        let output = process::run(&argv, &stdin, self.deadline)?;
+        let output = process::run(&argv, &[], &[], &stdin, self.deadline)?;
         let hint = |fallback: &str| {
             if output.hint.is_empty() {
                 fallback.to_owned()

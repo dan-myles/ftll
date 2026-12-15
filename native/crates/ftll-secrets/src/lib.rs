@@ -18,6 +18,7 @@
 //! chose), and [`memory::MemoryStore`] for tests (it can be locked, made
 //! unavailable or revoked on demand).
 
+pub mod deadbolt;
 pub mod helper;
 pub mod keychain;
 pub mod memory;

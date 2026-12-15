@@ -14,6 +14,8 @@ pub const MAX_OUTPUT: usize = 256 * 1024;
 
 /// What a program said.
 pub struct Output {
+    /// The whole of stderr, for programs whose messages say more than an exit code.
+    pub stderr: String,
     pub code: Option<i32>,
     /// Zeroed on drop: it may hold a value.
     pub stdout: Zeroizing<Vec<u8>>,
@@ -22,13 +24,24 @@ pub struct Output {
     pub hint: String,
 }
 
-/// Runs `argv` with `stdin` written to it, waiting at most `deadline`.
-pub fn run(argv: &[String], stdin: &[u8], deadline: Duration) -> Result<Output, SecretError> {
+/// Runs `argv` with `stdin` written to it, waiting at most `deadline`. `env` is added to this
+/// process's environment and `scrub` removed from it.
+pub fn run(
+    argv: &[String],
+    env: &[(String, String)],
+    scrub: &[&str],
+    stdin: &[u8],
+    deadline: Duration,
+) -> Result<Output, SecretError> {
     let (program, args) = argv.split_first().ok_or_else(|| SecretError::Unavailable {
         reason: "no vault program is configured".into(),
     })?;
-    let mut child = Command::new(program)
-        .args(args)
+    let mut command = Command::new(program);
+    command.args(args).envs(env.iter().map(|(key, value)| (key, value)));
+    for name in scrub {
+        command.env_remove(name);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -85,6 +98,7 @@ pub fn run(argv: &[String], stdin: &[u8], deadline: Duration) -> Result<Output, 
         .take(300)
         .collect();
     Ok(Output {
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
         code: status.code(),
         stdout,
         hint,
