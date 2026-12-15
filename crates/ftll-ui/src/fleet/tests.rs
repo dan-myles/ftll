@@ -605,3 +605,98 @@ fn a_mirror_picture_repaints_without_building_the_view_again() {
     }
     assert!(quiet > 0, "every one of {pictures} pictures built the view again");
 }
+
+/// An outbox whose screen breaks: five good pictures, then a keyframe with a bad NAL length,
+/// then nothing until `resume`, then the rest from the next keyframe.
+struct Glitch {
+    resume: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Outbox for Glitch {
+    fn send(&self, _: Command) -> RequestId {
+        RequestId("r".into())
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+
+    fn screen(&self, _: String) -> Option<(ftll_client::ScreenHandle, ftll_client::ScreenEvents)> {
+        let resume = self.resume.lock().unwrap().take()?;
+        let (handle, mut input) = ftll_client::ScreenHandle::channel();
+        let (events, rx) = tokio::sync::mpsc::channel(ftll_client::screen::EVENTS);
+        let stream = ftll_video::simlock_frames_from_annexb(
+            include_bytes!("../../../ftll-video/tests/fixtures/screen.h264"),
+            360,
+            780,
+            10,
+        );
+        let frames = ftll_video::FrameSplitter::new().push(&stream).unwrap();
+        let keys: Vec<usize> = (0..frames.len())
+            .filter(|&i| frames[i].tag == ftll_video::Tag::KEYFRAME)
+            .collect();
+        let encode = |frames: &[ftll_video::Frame]| -> Vec<u8> {
+            frames
+                .iter()
+                .flat_map(|f| ftll_video::encode_frame(f.tag, &f.payload))
+                .collect()
+        };
+        let mut broken = frames[keys[1]].payload.clone();
+        broken[..4].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut before = encode(&frames[..keys[0] + 5]);
+        before.extend(ftll_video::encode_frame(ftll_video::Tag::KEYFRAME, &broken));
+        let after = encode(&frames[keys[2]..]);
+        std::thread::spawn(move || {
+            let _ = events.blocking_send(ftll_client::ScreenEvent::Watching);
+            let _ = events.blocking_send(ftll_client::ScreenEvent::Bytes(before));
+            if resume.recv().is_ok() {
+                let _ = events.blocking_send(ftll_client::ScreenEvent::Bytes(after));
+            }
+            while input.blocking_recv().is_some() {}
+        });
+        Some((handle, rx))
+    }
+}
+
+/// A bad picture doesn't end the mirror: the last good picture stays, marked "Stream
+/// interrupted", and the next keyframe brings the screen back unmarked.
+#[test]
+fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
+    let (resume, gate) = std::sync::mpsc::channel();
+    let mut state = State::default();
+    scenes::thread_device(&mut state);
+    state.fleet.pictures.clear();
+    state.outbox = Some(Arc::new(Glitch {
+        resume: Mutex::new(Some(gate)),
+    }));
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1440.0, 904.0), env);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    let until = |rt: &mut Runtime<State>, want: bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            rt.frame(1.0 / 60.0);
+            match super::mirror::picture(&rt.state, "ftll-t-stream-1") {
+                super::mirror::Picture::Live { interrupted, .. } if interrupted == want => return,
+                super::mirror::Picture::Failed(why) => panic!("the mirror ended: {why}"),
+                _ => {}
+            }
+            assert!(std::time::Instant::now() < deadline, "never interrupted={want}");
+            std::thread::yield_now();
+        }
+    };
+    until(&mut rt, true);
+    assert!(
+        rt.find("device-screen-interrupted").is_some(),
+        "no mark on the mirror"
+    );
+    resume.send(()).unwrap();
+    until(&mut rt, false);
+    assert!(rt.find("device-screen-interrupted").is_none());
+}

@@ -70,6 +70,7 @@ fn decode(
     let mut splitter = ftll_video::FrameSplitter::new();
     let mut decoder = ftll_video::Decoder::new();
     let fail = |why: String| publish(&latest, &fed, wake.as_ref(), |l| l.failed = Some(why));
+    let mut interrupted = false;
     while let Some(event) = events.blocking_recv() {
         match event {
             ScreenEvent::Watching => {
@@ -81,21 +82,32 @@ fn decode(
                     Ok(frames) => frames,
                     Err(error) => return fail(format!("The device's screen couldn't be read: {error}")),
                 };
-                let mut newest = None;
+                let (mut newest, was) = (None, interrupted);
                 for frame in &frames {
                     match decoder.push(frame) {
-                        Ok(Some(picture)) => newest = Some(picture),
+                        Ok(Some(picture)) => {
+                            newest = Some(picture);
+                            interrupted = false;
+                        }
                         Ok(None) => {}
                         Err(ftll_video::Error::Ended(reason)) => {
                             return fail(format!("The device's lease ended ({reason})."));
                         }
+                        // A bad picture: the last good one stays, marked, until the decoder picks
+                        // up again at the next keyframe.
+                        Err(error) if error.recoverable() => interrupted = true,
                         Err(error) => {
-                            return fail(format!("The device's screen couldn't be decoded: {error:?}"));
+                            return fail(format!("The device's screen couldn't be decoded: {error}"));
                         }
                     }
                 }
-                if let Some(picture) = newest {
-                    publish(&latest, &fed, wake.as_ref(), |l| l.picture = Some(picture));
+                if newest.is_some() || interrupted != was {
+                    publish(&latest, &fed, wake.as_ref(), |l| {
+                        if let Some(picture) = newest {
+                            l.picture = Some(picture);
+                        }
+                        l.interrupted = interrupted;
+                    });
                 }
             }
             ScreenEvent::Interrupted => {}
