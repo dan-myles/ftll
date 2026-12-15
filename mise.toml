@@ -1,0 +1,16 @@
+################################################################################
+# Tool versions for the Bun workspaces, for laptops and CI alike.
+#
+# Two pins live where their ecosystems already read them: Bun's in
+# package.json's packageManager, which Turborepo also requires, and Rust's,
+# with its components and targets, in rust-toolchain.toml. mise reads both.
+# Task stays the entry point, so this file declares no tasks and no env.
+################################################################################
+
+min_version = "2026.11.15"
+
+[settings]
+idiomatic_version_file_enable_tools = ["bun", "rust"]
+
+[tools]
+task = "3.55.0"

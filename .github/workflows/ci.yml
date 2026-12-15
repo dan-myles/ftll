@@ -42,3 +42,30 @@ jobs:
         run: cargo lint
       - name: Test
         run: cargo test --workspace
+
+  # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change
+  # never waits on it and it never waits on Rust.
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/package.json
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Format
+        run: bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --check package.json turbo.json knip.jsonc && bun turbo run format
+      - name: Lint
+        run: bun turbo run lint
+      - name: Typecheck
+        run: bun turbo run typecheck
+      - name: Build
+        run: bun turbo run build
+      - name: Unused code and copies
+        run: |
+          bun knip --treat-config-hints-as-errors
+          bun jscpd apps/*/src --min-tokens 50 --min-lines 1 --format typescript,tsx --cross-formats typescript,tsx --ignore "**/*.gen.ts" --exit-code 1 --reporters console

@@ -6,3 +6,12 @@
 .env
 .env.*
 !.env.example
+
+# The Bun workspace (web/): dependencies, build output and tool caches
+web/**/node_modules/
+web/**/dist/
+web/**/.tanstack/
+web/**/.turbo/
+web/**/.cache/
+web/**/*.tsbuildinfo
+!web/apps/*/public/**/*.png

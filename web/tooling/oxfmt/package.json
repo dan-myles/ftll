@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/oxfmt-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./oxfmt.config.ts",
+    "./base": "./presets/base.ts"
+  },
+  "scripts": {
+    "typecheck": "tsrs --noEmit --emitDeclarationOnly false",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "clean": "git clean -xdf dist node_modules .cache .turbo"
+  },
+  "dependencies": {
+    "oxfmt": "catalog:",
+    "ultracite": "catalog:"
+  },
+  "devDependencies": {
+    "@ftll/tsconfig": "workspace:*",
+    "tsrs": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/site",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#site/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3400",
+    "build": "vite build",
+    "start": "bun ./serve.ts",
+    "typecheck": "tsrs --noEmit --emitDeclarationOnly false",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
+    "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
+    "clean": "git clean -xdf dist node_modules .cache .tanstack .turbo"
+  },
+  "dependencies": {
+    "@tanstack/react-router": "catalog:tanstack",
+    "@tanstack/react-start": "catalog:tanstack",
+    "react": "catalog:react",
+    "react-dom": "catalog:react"
+  },
+  "devDependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "@ftll/oxlint-config": "workspace:*",
+    "@ftll/tsconfig": "workspace:*",
+    "@tailwindcss/vite": "catalog:tailwind",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "@vitejs/plugin-react": "catalog:vite",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "tailwindcss": "catalog:tailwind",
+    "tsrs": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:vite"
+  }
+}

@@ -1,0 +1,92 @@
+version: "3"
+
+################################################################################
+# One front door for both stacks.
+#
+# native/ is the Rust product, built by Cargo from the root Cargo.toml. web/
+# is the Bun workspace for the websites, run by Turborepo from web/. Each
+# stays usable on its own: `cargo test --workspace` at the root, or
+# `bun turbo run <task>` in web/, needs no Task.
+################################################################################
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  install:
+    desc: Install the web workspace's dependencies (FROZEN=true keeps web/bun.lock)
+    dir: web
+    cmds:
+      - bun install {{if eq .FROZEN "true"}}--frozen-lockfile{{end}}
+
+  check:
+    desc: Run every check on both stacks, native then web
+    cmds:
+      - task: check:native
+      - task: check:web
+
+  ##############################################################################
+  # native/: FTLL, in Rust
+  ##############################################################################
+
+  check:native:
+    desc: Format, lint and test the Rust workspace
+    cmds:
+      - cargo fmt --all --check
+      - cargo lint
+      - cargo test --workspace
+
+  dev:desktop:
+    desc: Open the desktop app; it starts `ftll up` if nothing is running
+    cmds:
+      - cargo desktop
+
+  ##############################################################################
+  # web/: the websites, in TypeScript on Bun
+  ##############################################################################
+
+  check:web:
+    desc: Format, lint, typecheck and build every web workspace, then look for dead code and copies
+    dir: web
+    cmds:
+      - bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --check package.json turbo.json knip.jsonc
+      - bun turbo run format lint typecheck build {{.CLI_ARGS}}
+      - task: lint:web
+
+  lint:web:
+    desc: Fail on unused files, exports or dependencies, and on code copied within web/apps and web/packages
+    dir: web
+    cmds:
+      - bun knip --treat-config-hints-as-errors
+      - bun jscpd apps/*/src --min-tokens 50 --min-lines 1 --format typescript,tsx --cross-formats typescript,tsx --ignore "**/*.gen.ts" --exit-code 1 --reporters console
+
+  fix:web:
+    desc: Format and apply lint fixes in every web workspace
+    dir: web
+    cmds:
+      - bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --write package.json turbo.json knip.jsonc
+      - bun turbo run lint:fix
+
+  dev:site:
+    desc: Start the landing page (web/apps/site) on http://localhost:3400
+    dir: web
+    cmds:
+      - bun turbo run dev --filter=@ftll/site
+
+  build:site:
+    desc: Build the landing page; `task start:site` serves the build
+    dir: web
+    cmds:
+      - bun turbo run build --filter=@ftll/site
+
+  start:site:
+    desc: Serve the landing page's production build with Bun on http://localhost:3400
+    dir: web/apps/site
+    cmds:
+      - bun ./serve.ts

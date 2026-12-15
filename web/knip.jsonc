@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "ignoreDependencies": [
+        // The root Taskfile.yml runs them, and knip doesn't read Taskfile.yml.
+        "jscpd",
+        "turbo",
+        // oxlint resolves it from the workspace root to run its type-aware
+        // rules in every workspace; nothing imports it.
+        "oxlint-tsgolint",
+      ],
+    },
+    "apps/site": {
+      "entry": ["src/routes/**/*.tsx", "scripts/*.tsx"],
+    },
+  },
+}

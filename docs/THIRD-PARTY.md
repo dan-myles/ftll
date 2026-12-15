@@ -5,9 +5,10 @@ on keeps its own licence, listed here.
 
 ## Fonts
 
-Both fonts ship unmodified under the [SIL Open Font License 1.1](https://openfontlicense.org).
-Their licence files sit beside them, in the design crate's `assets/fonts/`, and ship with every
-build.
+Both fonts ship under the [SIL Open Font License 1.1](https://openfontlicense.org): unmodified
+in the app, with their licence files beside them in the design crate's `assets/fonts/`; and on the
+website as Latin subsets in WOFF2 (a modified version the licence allows, as neither font reserves
+a name), with the same licence files in `web/apps/site/public/fonts/`.
 
 | Font | Copyright | Licence file |
 | --- | --- | --- |

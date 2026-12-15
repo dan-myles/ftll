@@ -1,0 +1,207 @@
+@import "tailwindcss";
+
+@source "../**/*.{ts,tsx}";
+
+/*
+ * FTLL's Industrial instrument (docs/DESIGN.md), for the web: warm white and
+ * graphite trade places between appearances; the inks and the ground are
+ * `ftll_design::theme`'s own values.
+ */
+
+@font-face {
+  font-display: swap;
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  src: url("/fonts/space-grotesk.woff2") format("woff2");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  src: url("/fonts/jetbrains-mono.woff2") format("woff2");
+}
+
+/* Fallbacks sized to the real faces, so the swap moves nothing. */
+@font-face {
+  ascent-override: 98%;
+  descent-override: 29%;
+  font-family: "Space Grotesk Fallback";
+  size-adjust: 104%;
+  src: local("Arial"), local("Helvetica Neue"), local("Roboto");
+}
+
+@font-face {
+  ascent-override: 102%;
+  descent-override: 30%;
+  font-family: "JetBrains Mono Fallback";
+  size-adjust: 100%;
+  src: local("Menlo"), local("Consolas"), local("DejaVu Sans Mono");
+}
+
+:root {
+  color-scheme: light dark;
+  --ground: #f7f6f1;
+  --ink: #171816;
+  --ink-2: #40413c;
+  --ink-3: #575953;
+  --line: rgb(23 24 22 / 0.13);
+  --line-strong: rgb(23 24 22 / 0.27);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #171816;
+    --ink: #f4f3ed;
+    --ink-2: #c9cac4;
+    --ink-3: #a6a7a0;
+    --line: rgb(255 255 255 / 0.115);
+    --line-strong: rgb(255 255 255 / 0.25);
+  }
+}
+
+@theme inline {
+  --color-ground: var(--ground);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --font-sans:
+    "Space Grotesk", "Space Grotesk Fallback", ui-sans-serif, system-ui,
+    sans-serif;
+  --font-mono:
+    "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--ink);
+    outline-offset: 4px;
+  }
+}
+
+@layer components {
+  /* An instrument caption: mono 11/16, tracked 0.35 pt, as the app sets
+     them. Phones read it at 12 px, which is legible at arm's length. */
+  .caption {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.035em;
+    line-height: 16px;
+  }
+
+  @media (min-width: 40rem) {
+    .caption {
+      font-size: 11px;
+    }
+  }
+
+  /* The cover's frame: a square hairline with a registration mark at each
+     corner, as on a printed manual's cover. */
+  .frame {
+    border: 1px solid var(--line);
+    position: relative;
+  }
+
+  .frame > .ticks {
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+  }
+
+  .frame::before,
+  .frame::after,
+  .frame > .ticks::before,
+  .frame > .ticks::after {
+    --arm: 9px;
+    background:
+      linear-gradient(var(--ink-3), var(--ink-3)) center / 1px 100% no-repeat,
+      linear-gradient(var(--ink-3), var(--ink-3)) center / 100% 1px no-repeat;
+    content: "";
+    height: calc(var(--arm) * 2 + 1px);
+    pointer-events: none;
+    position: absolute;
+    width: calc(var(--arm) * 2 + 1px);
+  }
+
+  .frame::before {
+    left: calc(-1 * var(--arm) - 1px);
+    top: calc(-1 * var(--arm) - 1px);
+  }
+
+  .frame::after {
+    right: calc(-1 * var(--arm) - 1px);
+    top: calc(-1 * var(--arm) - 1px);
+  }
+
+  .frame > .ticks::before {
+    bottom: calc(-1 * var(--arm) - 1px);
+    left: calc(-1 * var(--arm) - 1px);
+  }
+
+  .frame > .ticks::after {
+    bottom: calc(-1 * var(--arm) - 1px);
+    right: calc(-1 * var(--arm) - 1px);
+  }
+
+  /* Figure 1: the still frame and the live canvas share one box; the canvas
+     fades in over the still once its first frame is drawn. */
+  .mobius {
+    color: var(--ink);
+    display: grid;
+    inset: 0;
+    margin: 0;
+    position: absolute;
+  }
+
+  .mobius-still,
+  .mobius-live {
+    grid-area: 1 / 1;
+    height: 100%;
+    min-height: 0;
+    transition: opacity 900ms cubic-bezier(0.2, 0, 0, 1);
+    width: 100%;
+  }
+
+  .mobius-live {
+    opacity: 0;
+  }
+
+  .mobius[data-live] .mobius-live {
+    opacity: 1;
+  }
+
+  .mobius[data-live] .mobius-still {
+    opacity: 0;
+  }
+
+  .mobius-caption {
+    bottom: 0;
+    color: var(--ink-3);
+    position: absolute;
+    right: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobius-still,
+    .mobius-live {
+      transition: none;
+    }
+  }
+}
