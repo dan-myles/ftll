@@ -366,7 +366,7 @@ fn check_triage(triage: &Triage) -> Result<(), String> {
 #[serde(tag = "reply")]
 pub enum Reply {
     #[serde(rename = "feedback.page")]
-    Page(Page),
+    Page(Box<Page>),
     #[serde(rename = "feedback.issue")]
     Issue(Box<Issue>),
 }
@@ -405,7 +405,7 @@ mod tests {
             filed: Vec::new(),
             discussion: Vec::new(),
         };
-        for reply in [Reply::Page(page), Reply::Issue(Box::new(issue))] {
+        for reply in [Reply::Page(Box::new(page)), Reply::Issue(Box::new(issue))] {
             let reply = crate::Reply::Feedback(reply);
             let text = serde_json::to_string(&reply).unwrap();
             let back: crate::Reply = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));

@@ -139,7 +139,17 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 .read(move |core| super::context(core, fleet.fleet(), &thread, &machine, checkout))
                 .await;
             report.workaround = workaround.is_some();
-            answered(apply(&ctx.commander, ctx.request.clone(), Op::Report { filed, report }).await)
+            answered(
+                apply(
+                    &ctx.commander,
+                    ctx.request.clone(),
+                    Op::Report {
+                        filed: Box::new(filed),
+                        report: Box::new(report),
+                    },
+                )
+                .await,
+            )
         }
         Args::Comment { issue, body } | Args::Workaround { issue, body } if body.trim().is_empty() => {
             let _ = issue;

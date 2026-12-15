@@ -134,8 +134,8 @@ impl Who {
 #[derive(Debug, Clone)]
 pub enum Op {
     Report {
-        filed: Filed,
-        report: Report,
+        filed: Box<Filed>,
+        report: Box<Report>,
     },
     Comment {
         seq: u64,
@@ -729,7 +729,7 @@ pub fn page(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
         matching = keep;
     }
     match query.sort {
-        Sort::Newest => matching.sort_by(|a, b| b.created_order.cmp(&a.created_order)),
+        Sort::Newest => matching.sort_by_key(|row| std::cmp::Reverse(row.created_order)),
         Sort::Priority => matching.sort_by(|a, b| {
             a.priority
                 .cmp(&b.priority)

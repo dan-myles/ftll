@@ -37,7 +37,7 @@ pub async fn command(
                 .read(move |core| super::page(core.conn(), &query))
                 .await
                 .map_err(internal)?;
-            return Ok(ftll_protocol::Reply::Feedback(Reply::Page(page)));
+            return Ok(ftll_protocol::Reply::Feedback(Reply::Page(Box::new(page))));
         }
         Command::Get { seq } => return detail(commander, seq).await,
         Command::Triage { seq, triage } => Op::Triage { seq, triage },

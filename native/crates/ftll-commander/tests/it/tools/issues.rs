@@ -154,7 +154,7 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
         }))
         .await
     {
-        Ok(Reply::Feedback(wire::Reply::Page(page))) => page,
+        Ok(Reply::Feedback(wire::Reply::Page(page))) => *page,
         other => panic!("expected a page, got {other:?}"),
     };
     wire_text.push(serde_json::to_string(&page).unwrap());
@@ -239,7 +239,7 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
         }))
         .await
     {
-        Ok(Reply::Feedback(wire::Reply::Page(page))) => page,
+        Ok(Reply::Feedback(wire::Reply::Page(page))) => *page,
         other => panic!("{other:?}"),
     };
     // A merged duplicate leaves the lists; its number still opens it.
