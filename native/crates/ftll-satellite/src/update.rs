@@ -22,6 +22,9 @@ use crate::server::blobs::Blobs;
 pub const READY: &str = "update-ready";
 /// Under the data folder: what the watchdog and the builds it starts print.
 pub const LOG: &str = "update.log";
+/// Under the data folder: left when an update couldn't put the old build back, saying what to
+/// check. No update runs while it is there; a person deletes it once the binary works.
+pub const BROKEN: &str = "update-broken";
 /// How long the commander's binary may take to arrive.
 const FETCH: Duration = Duration::from_secs(600);
 
@@ -54,8 +57,12 @@ impl Drop for Busy {
 }
 
 impl Updater {
-    /// Starts an update, or refuses while another is under way.
+    /// Starts an update, or refuses while another is under way or a failed one left
+    /// [`BROKEN`].
     pub fn begin(self: &Arc<Self>) -> Result<Busy, RpcError> {
+        if let Some(said) = broken(&self.data_dir) {
+            return Err(RpcError::new(ErrorCode::Conflict, said));
+        }
         self.busy
             .compare_exchange(
                 false,
@@ -161,7 +168,10 @@ impl Updater {
             match &self.exe {
                 Some(exe) => match put_back(exe) {
                     Ok(()) => said.push_str("; the old build is back in place"),
-                    Err(undo) => said.push_str(&format!("; and couldn't put the old build back: {undo}")),
+                    Err(undo) => {
+                        said.push_str(&format!("; and couldn't put the old build back: {undo}"));
+                        mark_broken(&self.data_dir, exe, &undo);
+                    }
                 },
                 None => said.push_str("; and can't tell which binary to put back"),
             }
@@ -242,6 +252,30 @@ pub fn install_at(exe: &Path, from: &Path, expected: &str) -> std::io::Result<()
     }
     std::fs::copy(&exe, prev_of(&exe)).map_err(fail)?;
     std::fs::rename(&staged, &exe).map_err(fail)
+}
+
+/// What [`BROKEN`] says, when a failed update left it in `data_dir`.
+pub fn broken(data_dir: &Path) -> Option<String> {
+    let said = std::fs::read_to_string(data_dir.join(BROKEN)).ok()?;
+    Some(said.trim().to_owned())
+}
+
+/// Leaves [`BROKEN`]: the binary at `exe` is a build that never ran, and the old one couldn't be put
+/// back. Until a person checks it, a later update must not keep it as `.prev`.
+fn mark_broken(data_dir: &Path, exe: &Path, undo: &std::io::Error) {
+    let marker = data_dir.join(BROKEN);
+    let said = format!(
+        "An update couldn't put the old build back ({undo}), so {} may be a build that never ran. \
+         Check that it runs (`{} --version`); the build before it is {} or, for an app, its .prev beside it. \
+         Then delete {} to allow updates again.",
+        exe.display(),
+        exe.display(),
+        prev_of(exe).display(),
+        marker.display(),
+    );
+    if let Err(error) = std::fs::write(&marker, &said) {
+        tracing::error!(%error, "couldn't leave the update-broken mark");
+    }
 }
 
 /// Puts the build before an update back in place of `exe`: `<binary>.prev`, or `<app>.prev` when
@@ -392,6 +426,31 @@ mod tests {
         assert_eq!(second.code, ErrorCode::Conflict, "{}", second.message);
         drop(first);
         updater.begin().expect("free again once the first ended");
+    }
+
+    #[test]
+    fn an_old_build_that_cant_go_back_stops_updates_until_a_person_clears_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (updater, exe, _) = installed(root.path());
+        // No old build to start a watchdog from or to put back.
+        std::fs::remove_file(prev_of(&exe)).unwrap();
+        let busy = updater.begin().unwrap();
+        assert!(updater.restart(&busy).is_err());
+        drop(busy);
+        let refused = updater.begin().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert!(
+            refused.message.contains("couldn't put the old build back"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains(BROKEN),
+            "it says what to delete: {}",
+            refused.message
+        );
+        std::fs::remove_file(updater.data_dir.join(BROKEN)).unwrap();
+        updater.begin().expect("updates again once a person cleared it");
     }
 
     #[test]
