@@ -9,6 +9,14 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      macos_runs_on:
+        description: >-
+          Where the macOS check runs, as JSON: a label or a list of labels. CI's own runs (push,
+          pull_request) always use GitHub's hosted macos-latest; only release.yml passes its
+          self-hosted Mac here.
+        type: string
+        default: '"macos-latest"'
 
 permissions:
   contents: read
@@ -28,11 +36,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macos
-            os: macos-latest
-          - name: linux
-            os: ubuntu-24.04
+        # On push and pull_request there are no inputs, so the macOS check is always hosted: a fork's
+        # pull request never reaches a self-hosted runner.
+        include: ${{ fromJSON(format('[{{"name":"macos","os":{0}}},{{"name":"linux","os":"ubuntu-24.04"}}]', inputs.macos_runs_on || '"macos-latest"')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -58,6 +64,9 @@ jobs:
       # The e2e tests need OpenCode and a hosted model, so they're #[ignore]d and don't run here.
       # --no-fail-fast: one run shows every failing test binary, not just the first.
       - name: Test
+        env:
+          # A self-hosted Mac is someone's machine: its tests never touch the login keychain.
+          FTLL_KEYCHAIN: ${{ runner.environment == 'self-hosted' && 'file' || '' }}
         run: cargo test --workspace --no-fail-fast
 
   # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change

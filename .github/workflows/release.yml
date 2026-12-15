@@ -24,8 +24,14 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # macOS jobs here run on the maintainers' self-hosted Mac (labels self-hosted, macOS, ARM64,
+  # ftll-release): GitHub's hosted macOS arm64 runners are scarce, and on 2026-12-15 v0.1.0's macOS
+  # check was cancelled after 35 minutes unassigned. Only this workflow uses that runner, and it
+  # runs only for tags, nightly.yml and maintainers, never for a pull request.
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
 
   build:
     name: build (${{ matrix.target }})
@@ -34,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64, ftll-release]
             target: aarch64-apple-darwin
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
@@ -68,11 +74,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: release-${{ matrix.target }}
-      - run: mkdir -p dist
+      # A self-hosted runner keeps its workspace between runs.
+      - run: rm -rf dist stage && mkdir -p dist
 
       # macOS: FTLL.app, checked to start its own `ftll up` (which needs OpenCode), and its `ftll`.
+      # A hosted runner needs OpenCode installed; the self-hosted Mac already has it, and this step
+      # must never install packages or sudo on a maintainer's machine.
       - name: OpenCode, for the bundle's start check
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         run: |
           npm install --global @opencode/cli@2.4.6
           # The check starts the app as Finder would, with launchd's bare PATH; the satellite then
@@ -82,7 +91,10 @@ jobs:
           opencode --version
       - name: FTLL.app
         if: runner.os == 'macOS'
+        env:
+          FTLL_KEYCHAIN: file
         run: |
+          opencode --version
           scripts/bundle-macos.sh --check --out stage
           # The format the app's self-update unpacks.
           ditto -c -k --sequesterRsrc --keepParent stage/FTLL.app dist/FTLL-macos-arm64.zip
