@@ -950,12 +950,16 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
             .children(apps.into_iter().enumerate().map(|(i, device)| {
                 let id = device.id.clone();
                 let scopes: Vec<&str> = device.scopes.iter().map(|s| s.name()).collect();
-                let seen = match (device.links, device.last_seen) {
-                    (0, Some(at)) => {
-                        localized!(th, "Seen {} ago", "Visto hace {}", ago(th.language, now, at))
+                let status = if f.you.as_ref() == Some(&device.id) {
+                    localized!(th, "this app (you)", "esta app (tú)")
+                } else {
+                    match (device.links, device.last_seen) {
+                        (0, Some(at)) => {
+                            localized!(th, "Seen {} ago", "Visto hace {}", ago(th.language, now, at))
+                        }
+                        (0, None) => th.tr("Never linked").to_owned(),
+                        _ => th.tr("Linked now").to_owned(),
                     }
-                    (0, None) => th.tr("Never linked").to_owned(),
-                    _ => th.tr("Linked now").to_owned(),
                 };
                 parts::list_row(
                     th,
@@ -969,24 +973,14 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                                 Status::Offline
                             },
                         ),
-                        row()
+                        text::clipped(th, device.name.clone(), text::UI_STRONG)
+                            .color(th.ink)
                             .grow(1.0)
-                            .shrink()
-                            .min_w(0.0)
-                            .center_y()
-                            .gap(space::X2)
-                            .child(
-                                text::clipped(th, device.name.clone(), text::UI_STRONG)
-                                    .color(th.ink)
-                                    .shrink(),
-                            )
-                            .children((f.you.as_ref() == Some(&device.id)).then(|| {
-                                text::figure(th, localized!(th, "this app (you)", "esta app (tú)"))
-                                    .key(format!("app-you-{}", device.id))
-                                    .color(th.ink2)
-                            })),
-                        text::caption(th, scopes.join(", ")),
-                        text::figure(th, seen).color(th.ink2),
+                            .shrink(),
+                        text::caption(th, scopes.join(", ")).shrink(),
+                        text::figure(th, status)
+                            .key(format!("app-status-{}", device.id))
+                            .color(th.ink2),
                         theme::button(
                             th,
                             &format!("revoke-app-{}", device.id),
