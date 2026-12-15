@@ -1,0 +1,48 @@
+# Proposals
+
+Changes the sentinel found but did not make: they change behaviour, touch an area another unit is
+working in, or are too big for a cleanup pull request. Each has a status; the coordinator decides.
+
+## P1. Say the invariant, not which review found it (open, 2026-12-15)
+
+**What.** 35 doc comments open with "Regression (review of #5)", "Third review of #5" and the like,
+and about 200 comments carry a unit code (`// S4:`, `/// F3:`). Since the cutover, `#5` points at a
+pull request in the private archive, so a public reader can't follow it, and the unit codes mean
+nothing outside the wave.
+
+**Proposal.** Rewrite the 35 "review of #N" comments to state what they protect ("A file is read
+no further than the total limit allows"), and drop the `#N`. Keep unit codes only where common.md
+asks for them (the marker on a unit's block in a shared enum), and remove the rest as each file
+next comes up in the rotation. Then add a CI grep that fails on `#[0-9]` inside a Rust comment.
+
+**Why not done.** The unit-code convention comes from the coordinator's own rules, and the files
+(`ftll-client` store, `ftll-satellite` composer and attachments) are busy.
+
+## P2. Two runtime strings still say `ftlld` (open, 2026-12-15)
+
+- `ftll-opencode/src/watchdog.rs`: when `current_exe()` fails, the watchdog falls back to running
+  `ftlld`, a binary that no longer exists. `ftll` is right. A one-word behaviour change.
+- The satellite and the client write the reason `"ftlld restarted"` into the log, and the
+  simulation compares against it. Renaming it changes stored data, so it needs either a reader that
+  accepts both or a decision to leave old rows as they are.
+
+## P3. Split `impl Session` in `ftll-opencode/src/session.rs` by subject (open, 2026-12-15)
+
+**What.** `session.rs` is 5,166 lines, and one `impl Session` block runs from line 1,292 to 4,940.
+It holds prompts, steering, recovery and quarantine, child sessions and budgets.
+
+**Proposal.** Keep `Session` and its fields where they are, and move each subject's methods to a
+child module with its own `impl Session` block: `session/prompt.rs`, `session/recovery.rs`,
+`session/children.rs`, `session/steer.rs`. Child modules can see the parent's private fields, so
+nothing becomes `pub`, and the move doesn't change behaviour. One pull request per subject, at a time
+no other unit has `ftll-opencode` open.
+
+Other outliers for later rounds: `ftll-opencode/src/mapper.rs` (2,855 lines),
+`ftll-commander/src/hub/board/mod.rs` (2,340), `ftll-satellite/src/orchestrator/composer.rs` (1,942),
+`ftll-ui/src/onboarding/view.rs` (1,959).
+
+## P4. Em dashes in prose docs and one CLI line (open, 2026-12-15)
+
+STYLE.md bans em dashes. `docs/COMMANDER.md` has 31 lines of prose with one and `docs/PARITY.md` 1.
+Table cells that hold only `—` to mean "none" are fine. `ftll loadout` prints `# <name> — changed at …`. That is CLI output
+a script might parse, so it waits for a decision. The docs/ rotation pass will fix the prose ones.

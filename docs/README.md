@@ -32,3 +32,4 @@
 - [DECISIONS.md](DECISIONS.md): decisions taken along the way
 - [PARITY.md](PARITY.md): feature parity with T3 Code, row by row
 - [E2E-AUDIT.md](E2E-AUDIT.md): end-to-end evidence for each feature
+- [slop/](slop/README.md): the slop sentinel's routine, cursor, patterns, proposals and log
