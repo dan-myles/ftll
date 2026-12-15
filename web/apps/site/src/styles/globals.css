@@ -97,12 +97,19 @@
 }
 
 @layer components {
-  /* An instrument caption: mono 11/16, tracked 0.35 pt. */
+  /* An instrument caption: mono 11/16, tracked 0.35 pt, as the app sets
+     them. Phones read it at 12 px, which is legible at arm's length. */
   .caption {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     letter-spacing: 0.035em;
     line-height: 16px;
+  }
+
+  @media (min-width: 40rem) {
+    .caption {
+      font-size: 11px;
+    }
   }
 
   /* The cover's frame: a square hairline with a registration mark at each

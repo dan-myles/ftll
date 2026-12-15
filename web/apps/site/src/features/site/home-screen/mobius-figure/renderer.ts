@@ -96,29 +96,29 @@ const dotVertices = () =>
 
 const compile = (gl: WebGL2RenderingContext, type: number, source: string) => {
   const shader = gl.createShader(type)
-  if (!shader) {
-    return null
+  if (shader) {
+    gl.shaderSource(shader, source)
+    gl.compileShader(shader)
   }
-  gl.shaderSource(shader, source)
-  gl.compileShader(shader)
-  return gl.getShaderParameter(shader, gl.COMPILE_STATUS) === true
-    ? shader
-    : null
+  return shader
 }
 
+/**
+ * Compiles and links the program without asking whether it worked: the
+ * first status query waits for the driver, so `mount` asks only once
+ * `KHR_parallel_shader_compile` says the work is done.
+ */
 const link = (gl: WebGL2RenderingContext) => {
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX)
   const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT)
-  const program = gl.createProgram()
   if (!(vertex && fragment)) {
     return null
   }
+  const program = gl.createProgram()
   gl.attachShader(program, vertex)
   gl.attachShader(program, fragment)
   gl.linkProgram(program)
-  return gl.getProgramParameter(program, gl.LINK_STATUS) === true
-    ? program
-    : null
+  return program
 }
 
 /** A vertex array over `data`, as (u, v) pairs. */
@@ -152,21 +152,13 @@ interface Options {
   onLost: () => void
 }
 
-/**
- * Starts the band on `canvas`, or returns `null` when the browser has no
- * WebGL2, so the still frame stays. The returned function stops it.
- */
-export const mount = (canvas: HTMLCanvasElement, options: Options) => {
-  const gl = canvas.getContext("webgl2", {
-    alpha: true,
-    antialias: true,
-    powerPreference: "low-power",
-    premultipliedAlpha: true,
-  })
-  const program = gl && link(gl)
-  if (!(gl && program)) {
-    return null
-  }
+/** Draws the band with a linked program until the returned function stops it. */
+const run = (
+  canvas: HTMLCanvasElement,
+  gl: WebGL2RenderingContext,
+  program: WebGLProgram,
+  options: Options,
+) => {
   const edge = upload(gl, program, edgeVertices())
   const rulings = upload(gl, program, rulingVertices())
   const dots = upload(gl, program, dotVertices())
@@ -314,5 +306,45 @@ export const mount = (canvas: HTMLCanvasElement, options: Options) => {
     scheme.removeEventListener("change", onScheme)
     removeEventListener("pointermove", onPointer)
     canvas.removeEventListener("webglcontextlost", onLost)
+  }
+}
+
+/**
+ * Starts the band on `canvas`, or returns `null` when the browser has no
+ * WebGL2, so the still frame stays. The shaders compile in the background
+ * where the driver can (`KHR_parallel_shader_compile`), checked once a
+ * frame, so setting up never holds the main thread for long. The returned
+ * function stops it.
+ */
+export const mount = (canvas: HTMLCanvasElement, options: Options) => {
+  const gl = canvas.getContext("webgl2", {
+    alpha: true,
+    antialias: true,
+    powerPreference: "low-power",
+    premultipliedAlpha: true,
+  })
+  const program = gl && link(gl)
+  if (!(gl && program)) {
+    return null
+  }
+  const parallel = gl.getExtension("KHR_parallel_shader_compile")
+  let stop: (() => void) | null = null
+  let wait = 0
+  const ready = () => {
+    if (
+      parallel &&
+      gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR) !== true
+    ) {
+      wait = requestAnimationFrame(ready)
+      return
+    }
+    if (gl.getProgramParameter(program, gl.LINK_STATUS) === true) {
+      stop = run(canvas, gl, program, options)
+    }
+  }
+  wait = requestAnimationFrame(ready)
+  return () => {
+    cancelAnimationFrame(wait)
+    stop?.()
   }
 }

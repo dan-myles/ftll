@@ -1,17 +1,31 @@
 import { MobiusStill } from "./still.tsx"
 
 /*
- * Figure 1: the band. The server renders the still frame; once the page
- * has loaded and the browser is idle, the WebGL renderer loads as its own
- * chunk and fades in over it. Visitors who ask for reduced motion keep the
- * still frame, and so does a browser without WebGL2.
+ * Figure 1: the band. The server renders the still frame. A moment after the
+ * page has loaded, once the browser is idle, the WebGL renderer loads as its
+ * own chunk and fades in over it, so its setup never competes with the first
+ * paint or with hydration. Visitors who ask for reduced motion keep the still
+ * frame, and so does a browser without WebGL2.
  */
 
-const idle = (run: () => void) => {
-  if ("requestIdleCallback" in globalThis) {
-    requestIdleCallback(run, { timeout: 1200 })
+/** How long after load the band waits before it starts, at least. */
+const SETTLE = 1500
+
+/** Runs `run` once the page has loaded, settled and the browser is idle. */
+const afterLoad = (run: () => void) => {
+  const later = () => {
+    setTimeout(() => {
+      if ("requestIdleCallback" in globalThis) {
+        requestIdleCallback(run, { timeout: 3000 })
+      } else {
+        run()
+      }
+    }, SETTLE)
+  }
+  if (document.readyState === "complete") {
+    later()
   } else {
-    setTimeout(run, 200)
+    addEventListener("load", later, { once: true })
   }
 }
 
@@ -35,7 +49,7 @@ function animate(canvas: HTMLCanvasElement) {
     })
   }
   if (figure && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    idle(() => {
+    afterLoad(() => {
       void start()
     })
   }

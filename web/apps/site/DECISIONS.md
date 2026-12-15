@@ -12,8 +12,11 @@ Why this code works as it does, one bullet per decision, each starting with the 
   finished drawing rather than a paused animation.
 - `mobius-figure/renderer.ts`: raw WebGL2 instead of three.js. The scene is two draw calls of
   static vertices projected in the vertex shader; the chunk is about 2.4 KB gzipped against three.js's
-  roughly 150 KB. It loads with `import()` from an idle callback after hydration, so it never
-  competes with the first paint.
+  roughly 150 KB. It loads with `import()` 1.5 s after the page's `load` event, at the next idle
+  moment (`mobius-figure/index.tsx`, `afterLoad`), and compiles its shaders through
+  `KHR_parallel_shader_compile`, checked once a frame, so its setup never forms a long task:
+  starting it during hydration cost a 641 ms task and a mobile Performance of 87 (D1's Lighthouse
+  run); deferred, Lighthouse mobile scores 100 with no blocking time.
 - `mobius-figure/renderer.ts` (`running`): the loop runs only while the canvas intersects the
   viewport and the tab is visible, and never under `prefers-reduced-motion`; the pointer lean is
   for mouse pointers only, so a phone never redraws for a scroll.
@@ -37,3 +40,6 @@ Why this code works as it does, one bullet per decision, each starting with the 
   results are committed to `public/`. No image service runs at request time.
 - No notify-me field: collecting addresses needs a backend and somewhere to keep them, which the
   site doesn't have until billing brings one.
+- `src/styles/globals.css` (`.caption`): instrument captions are 12 px on phones and the app's 11 px
+  from 40rem up. The page has so little copy that at 11 px the captions were 43% of its text, under
+  Lighthouse's legible-size bar.
