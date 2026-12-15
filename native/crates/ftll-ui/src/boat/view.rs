@@ -33,7 +33,7 @@ fn shape(size: &str) -> Option<(u32, u32)> {
 
 fn hours_words(th: &Theme, secs: u64) -> String {
     let h = secs / 3600;
-    if secs % 3600 == 0 {
+    if secs.is_multiple_of(3600) {
         localized!(th, "{h} h", "{h} h")
     } else {
         localized!(th, "{} min", "{} min", secs / 60)
