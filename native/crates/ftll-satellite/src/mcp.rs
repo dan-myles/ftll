@@ -275,11 +275,18 @@ impl<B: Backend> Host<B> {
         };
         match crate::baku::scene::call(home, caller, &root, action).await {
             Ok(mut value) => {
-                // A closed scene's .blend goes to the thread as an artifact, as a settled one's does.
+                // A closed scene's .blend and its render go to the thread as artifacts, as a
+                // settled one's do.
+                let render = value["render"].as_str().map(str::to_owned);
                 if let Some(blend) = closing
-                    && let Err(why) =
-                        crate::baku::settle::publish(&self.orchestrator, &self.uplink, caller, &blend, None)
-                            .await
+                    && let Err(why) = crate::baku::settle::publish(
+                        &self.orchestrator,
+                        &self.uplink,
+                        caller,
+                        &blend,
+                        render.as_deref(),
+                    )
+                    .await
                 {
                     value["artifact"] = format!(
                         "The .blend is saved, but couldn't be added to the thread's artifacts: {why}"

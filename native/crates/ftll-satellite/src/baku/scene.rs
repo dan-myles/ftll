@@ -512,10 +512,29 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
             let path = path.unwrap_or_else(|| "scene.blend".into());
             let file = out_path(&root, &path)?;
             let saved = ba(home, &session, "session.save", &json!({ "path": file }), wait).await?;
+            // The finished model, rendered once beside the .blend: through its own camera, else
+            // FTLL's viewport camera.
+            let png = Path::new(&path)
+                .with_extension("png")
+                .to_string_lossy()
+                .into_owned();
+            let image = out_path(&root, &png)?;
+            let rendered = match ba(
+                home,
+                &session,
+                "render.frame",
+                &json!({ "path": image, "preset": "eevee_fast", "width": 1280, "height": 720, "attach": "none" }),
+                wait,
+            )
+            .await
+            {
+                Ok(_) => true,
+                Err(_) => render_view(home, &session, &image, (1024, 1024), -0.9, 0.42, false).await.is_ok(),
+            };
             let _ = ba(home, &session, "session.shutdown", &json!({}), wait).await;
             drop(_one);
             all.remove(thread);
-            Ok(json!({ "saved": path, "baku": saved }))
+            Ok(json!({ "saved": path, "render": rendered.then_some(png), "baku": saved }))
         }
     }
 }
@@ -637,6 +656,19 @@ pub async fn view(
     draft: bool,
 ) -> Result<u32, String> {
     let _one = scene.lock.lock().await;
+    render_view(home, &scene.session, path, size, yaw, pitch, draft).await
+}
+
+/// [`view`], for a caller that already holds the scene's lock.
+async fn render_view(
+    home: &Home,
+    session: &str,
+    path: &Path,
+    size: (u32, u32),
+    yaw: f32,
+    pitch: f32,
+    draft: bool,
+) -> Result<u32, String> {
     let preset = if draft { "workbench" } else { "eevee_fast" };
     let attempts = [
         // Transparent film: draft and final frames sit on the panel's own colour, so a drag
@@ -650,7 +682,7 @@ pub async fn view(
         let params = json!({ "yaw": yaw, "pitch": pitch, "aspect": aspect, "render": render });
         let ran = ba(
             home,
-            &scene.session,
+            session,
             "script.run",
             &json!({ "code": VIEWPORT, "params": params, "timeout_ms": 120_000 }),
             Duration::from_secs(180),
@@ -815,6 +847,12 @@ mod tests {
         .await
         .unwrap();
         assert!(checkout.path().join("out/model.blend").is_file(), "{closed}");
+        assert_eq!(
+            closed["render"],
+            json!("out/model.png"),
+            "close renders the model once: {closed}"
+        );
+        assert!(checkout.path().join("out/model.png").is_file());
         assert!(scenes().get(&thread).is_none());
         assert!(
             call(&home, &thread, checkout.path(), act(json!({"action": "inspect"})))

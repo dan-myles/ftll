@@ -9,7 +9,9 @@ mod commander;
 // Artifacts (H5)
 mod e2e_approvals;
 mod e2e_artifact;
+// Baku (B1)
 mod e2e_automation;
+mod e2e_baku;
 mod e2e_board;
 // Hub finish (H11)
 mod e2e_bootstrap;
