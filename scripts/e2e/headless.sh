@@ -147,11 +147,12 @@ print([t for t in json.load(sys.stdin)['threads'] if t['thread'] == '$thread'][0
 echo "PASS 4b: the client's thread ran on forge on gateway/$MODEL and answered pong"
 
 [[ -e $mac/home/Library/LaunchAgents ]] && fail "a launch agent folder in the client home"
-files=$(cd "$mac" && find home config -type f 2>/dev/null | sort)
+files=$(cd "$mac" && find home config -type f 2>/dev/null | sort || true)
 echo "client files:"; echo "$files" | sed 's/^/  /'
-allowed='^home/\.ftll/client/(role\.json|commander\.json|window\.json|keybindings\.json|settings\.json|keychain[^/]*)$'
+allowed='^home/\.ftll/client/(role\.json|commander\.json|window\.json|keybindings\.json|settings\.json|keychain/[0-9a-f]+\.client\.[^/]+\.secret)$'
 extra=$(echo "$files" | grep -vE "$allowed" || true)
 [[ -z $extra ]] || fail "the client keeps more than its pairing and config: $extra"
 echo "$files" | grep -q 'client/role.json' && echo "$files" | grep -q 'client/commander.json' ||
   fail "the client didn't keep its role and pairing"
-echo "PASS 5b: the client keeps only its role, its pairing, its window files and the file keychain"
+echo "$files" | grep -q 'client/keychain/.*\.client\.ftll-desktop\.secret' || fail "the client's token isn't in its keychain"
+echo "PASS 5b: the client keeps only its role, its pairing (commander.json) and its token and key in the keychain"
