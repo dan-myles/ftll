@@ -524,6 +524,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     found.extend(crate::hub::board::queue::entries(core, queue::MAX_ENTRIES)?);
     // Dreaming (H8): a dream's proposals, for a person to accept.
     found.extend(crate::hub::dream::queue::entries(core)?);
+    // The Chief of Staff (C1): the decisions Commander asked for.
+    found.extend(crate::chief::decide::entries(conn)?);
     Ok((found, next))
 }
 
@@ -690,6 +692,8 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
     let (kind, rest) = key.split_once(':').ok_or_else(|| bad("no such entry"))?;
     match kind {
         "notice" => crate::hub::outbox::answer(core, key, &NoticeId(rest.to_owned()), answer, now),
+        // The Chief of Staff (C1)
+        "chief" => crate::chief::decide::answer(core, key, rest, &answer, now),
         "ask" => {
             let dismissed = "The user dismissed the question without an answer.".to_owned();
             let text = match &answer {
@@ -1345,6 +1349,8 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
                 }
                 Answered::Routed => {}
             }
+            // The Chief of Staff (C1): an approved decision of Commander's runs from its driver,
+            // which this wakes.
             commander.queue_signal().bump();
         }
         queue::Command::Pause { until } => {

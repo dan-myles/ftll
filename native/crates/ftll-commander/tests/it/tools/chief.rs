@@ -339,3 +339,112 @@ async fn commander_acts_within_its_budgets_is_audited_and_pauses() {
 fn world_db(root: &tempfile::TempDir) -> std::path::PathBuf {
     root.path().join("commander").join("commander.sqlite")
 }
+
+/// C1 1c, decisions: what Commander may not do alone (deleting a thread, here) becomes a decision
+/// in the user's queue that shows the exact command; approving runs exactly that, once; a command
+/// changed after it was asked is refused; approving while Commander is paused is refused; declining
+/// doesn't run it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commander_asks_the_user_before_outward_acts() {
+    use ftll_protocol::queue::{self, Answer};
+
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let (commander, project, other) = (
+        world.commander.clone(),
+        world.project.clone(),
+        world.other.clone(),
+    );
+    let app = &mut world.app;
+    let db = || rusqlite::Connection::open(world_db(&world.root)).unwrap();
+    let ask = async |app: &mut Client, thread: &Thread| {
+        let (text, error) = agent(
+            app,
+            &commander,
+            &chief,
+            "thread",
+            json!({ "action": "delete", "thread": thread.id.as_str(), "reason": "it is a stale experiment" }),
+        )
+        .await;
+        assert!(error && text.contains("Asked the user"), "{text}");
+        text.split("decision chief:")
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .unwrap()
+            .to_owned()
+    };
+    let answer = async |app: &mut Client, id: &str, text: &str| {
+        app.command(Command::Queue(queue::Command::Answer {
+            entry: format!("chief:{id}"),
+            answer: Answer::Text { text: text.into() },
+        }))
+        .await
+    };
+
+    // Asked: the queue shows the exact command, and nothing ran.
+    let first = ask(app, &other).await;
+    let (command, state): (String, String) = db()
+        .query_row(
+            "SELECT command, state FROM chief_decisions WHERE id = ?1",
+            [&first],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        command.contains("thread.delete") && command.contains(other.id.as_str()),
+        "{command}"
+    );
+    assert_eq!(state, "waiting");
+
+    // Paused, approving is refused and it keeps waiting.
+    chief_reply(
+        app.command(Command::Chief(wire::Command::Pause { stop_work: false }))
+            .await,
+    );
+    let refused = answer(app, &first, "Approve").await.unwrap_err();
+    assert!(refused.message.contains("paused"), "{refused:?}");
+    chief_reply(app.command(Command::Chief(wire::Command::Resume)).await);
+
+    // A command changed after it was asked never runs.
+    let tampered = create(app, &project, "sat-1").await;
+    let second = ask(app, &tampered).await;
+    db().execute(
+        "UPDATE chief_decisions SET command = replace(command, ?2, ?3) WHERE id = ?1",
+        rusqlite::params![second, tampered.id.as_str(), other.id.as_str()],
+    )
+    .unwrap();
+    let refused = answer(app, &second, "Approve").await.unwrap_err();
+    assert!(refused.message.contains("changed"), "{refused:?}");
+    assert!(answer(app, &second, "Decline").await.is_ok());
+
+    // Approved, it runs exactly once.
+    assert!(answer(app, &first, "Approve").await.is_ok());
+    until("the approved delete to run", async || {
+        let state: String = db()
+            .query_row("SELECT state FROM chief_decisions WHERE id = ?1", [&first], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        (state == "ran").then_some(())
+    })
+    .await;
+    let shell = commander.read(|core| core.shell_snapshot().unwrap()).await;
+    assert!(
+        !shell.threads.iter().any(|t| t.id == other.id),
+        "the thread is gone"
+    );
+    assert!(
+        shell.threads.iter().any(|t| t.id == tampered.id),
+        "the declined one is not"
+    );
+    // Answering again runs nothing more: one run in the audit.
+    let _ = answer(app, &first, "Approve").await;
+    let ran: i64 = db()
+        .query_row(
+            "SELECT count(*) FROM chief_audit WHERE outcome = 'it ran'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ran, 1);
+}

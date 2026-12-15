@@ -1,6 +1,6 @@
 # The Chief of Staff: talk to your commander
 
-Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads) and 1b (a chief that acts, safely). In the app it is
+Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads) 1b (a chief that acts, safely) and 1c (decisions). In the app it is
 **Commander**; in the code and the protocol it is the **chief**.
 
 **Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
@@ -429,7 +429,10 @@ What is reuse (the captain machinery, §4) and what is new:
   Pause and the cost guard land here, before or with the first launch. Test: launches across two
   projects; the thread cap and the token reservation refuse; Pause stops wakes and launches.
 - **1c. Decisions.** The outward list, decisions with the exact command bound to its digest, run
-  once under derived ids, re-asked while paused; the chief's notice owner. Test: a merge becomes a
+  once under derived ids, re-asked while paused; the chief's notice owner.
+  *As built:* decisions are their own queue source (`chief:<id>`, `chief_decisions`) run by a
+  driver woken by the queue, so a decision approved before a restart runs after it, once. The
+  chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is. Test: a merge becomes a
   decision showing its command; approving runs it once across a crash; a tampered command is
   refused.
 - **2. Errands** in their own scratch projects, results copied into the drive. Test: an errand

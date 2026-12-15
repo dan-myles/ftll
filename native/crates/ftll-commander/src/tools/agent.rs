@@ -178,6 +178,54 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         Agent::Thread(caller) => caller.clone(),
     };
     let name = name_of(command);
+    // The Chief of Staff (C1): what Commander may not do alone becomes a decision for the user,
+    // showing the exact command; what only the user may answer stays refused.
+    if need != Scope::Read
+        && !USER_ONLY.contains(&name.as_str())
+        && crate::chief::decide::needs_asking(&name, need == Scope::Admin)
+    {
+        let thread = caller.id().clone();
+        let (request, command) = (act.request.clone(), command.clone());
+        let asked = act
+            .commander
+            .with(move |inner| {
+                if !crate::chief::is_chief(inner.core.conn(), &thread)? {
+                    return Ok::<_, crate::Error>(None);
+                }
+                if let Some(why) = crate::chief::guard::paused(inner.core.conn())? {
+                    return Ok(Some(Err(format!(
+                        "Commander is paused ({why}); it asks for nothing until a person resumes it."
+                    ))));
+                }
+                let now = inner.core.now();
+                let mut id = 0;
+                inner.core.write(Vec::new(), |tx| {
+                    id = crate::chief::decide::ask(tx, &request, &command, now)?;
+                    crate::chief::guard::audit(
+                        tx,
+                        &request,
+                        &name_of(&command),
+                        None,
+                        &format!("asked the user (decision {id})"),
+                        now,
+                    )
+                })?;
+                inner.core.queue_signal().bump();
+                Ok(Some(Ok(id)))
+            })
+            .await;
+        match asked {
+            Ok(Some(Ok(id))) => {
+                return Err(ToolResult::error(format!(
+                    "Asked the user: `{name}` is theirs to approve (decision chief:{id}). It shows them the exact \
+command and your reason. You'll hear their answer as an inbox event; don't ask again."
+                )));
+            }
+            Ok(Some(Err(why))) => return Err(ToolResult::error(why)),
+            Ok(None) => {}
+            Err(error) => return Err(ToolResult::error(format!("FTLL's commander failed: {error}"))),
+        }
+    }
     if need == Scope::Admin {
         return Err(ToolResult::error(format!(
             "`{name}` changes FTLL for the whole fleet, which only the user (or an agent on a device they gave the \
