@@ -229,7 +229,18 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
     schema_ok(launch.output_schema.as_ref()).map_err(Done::from)?;
     let project = match &act.agent {
         Agent::Thread(caller) => {
-            access::launch_project(caller, launch.project.as_ref()).map_err(Done::from)?
+            // The Chief of Staff (C1) names any project; it is checked below.
+            let chief = {
+                let thread = caller.id().clone();
+                act.commander
+                    .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+                    .await
+                    .unwrap_or(false)
+            };
+            match (&launch.project, chief) {
+                (Some(asked), true) => asked.clone(),
+                _ => access::launch_project(caller, launch.project.as_ref()).map_err(Done::from)?,
+            }
         }
         Agent::Outside(outside) => {
             if !outside.has(Scope::Operate) {
@@ -254,6 +265,42 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
              stricter one.",
         )
         .into());
+    }
+    // The Chief of Staff (C1): it launches in any project it names, inside its budgets, each
+    // launch holding tokens until its first run reports.
+    let chief = match act.agent.thread() {
+        Some(caller) => {
+            let thread = caller.id().clone();
+            act.commander
+                .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+                .await
+                .unwrap_or(false)
+        }
+        None => false,
+    };
+    let project = match (chief, &launch.project) {
+        (true, Some(asked)) => asked.clone(),
+        _ => project,
+    };
+    if chief {
+        let request = act.derived("create");
+        let checked = act
+            .commander
+            .with(move |inner| {
+                let now = inner.core.now();
+                let launch = crate::chief::guard::Launch::Threads(1);
+                crate::chief::guard::check(&inner.core, launch, now)?;
+                inner
+                    .core
+                    .write(Vec::new(), |tx| {
+                        crate::chief::guard::reserve(tx, &request, launch, now)
+                    })
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        if let Err(why) = checked {
+            return Err(Done::fresh(ToolResult::error(why)));
+        }
     }
     let hop = talk::next_hop(act).await.map_err(Done::from)?;
     // Named swarms (H7): a captain's threads go where its crew runs, unless it names a machine.
@@ -321,6 +368,26 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         }
         Err(error) => return Err(refused(error)),
     };
+    if chief {
+        let (request, launched) = (act.derived("create"), thread.id.clone());
+        let _ = act
+            .commander
+            .with(move |inner| {
+                let now = inner.core.now();
+                inner.core.write(Vec::new(), |tx| {
+                    crate::chief::guard::reserved_for(tx, &request, &launched)?;
+                    crate::chief::guard::audit(
+                        tx,
+                        &request,
+                        "thread.launch",
+                        Some(launched.as_str()),
+                        "launched",
+                        now,
+                    )
+                })
+            })
+            .await;
+    }
     let child = (
         thread.id.clone(),
         act.agent.key(),
@@ -1299,7 +1366,7 @@ async fn stopped(commander: &Arc<Commander>, thread: &ThreadId) {
 }
 
 /// The thread's running run, as the mirror has it.
-fn running_run(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
+pub(crate) fn running_run(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
     let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };

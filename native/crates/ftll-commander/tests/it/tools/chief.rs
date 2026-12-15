@@ -18,8 +18,19 @@ fn chief_reply(reply: Result<Reply, ftll_protocol::RpcError>) -> Chief {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
+struct World {
+    root: tempfile::TempDir,
+    commander: Arc<Commander>,
+    app: Client,
+    project: Project,
+    other: Thread,
+    _sat: Daemon,
+    _serve: JoinHandle<()>,
+}
+
+/// A commander whose home satellite is the captain host (with a scratch folder, as `ftll up`'s
+/// is), a repository project on it with one thread, and an app.
+async fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let commander = Commander::open_with(
         &root.path().join("commander"),
@@ -30,7 +41,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let _serve = tokio::spawn({
+    let serve = tokio::spawn({
         let commander = commander.clone();
         async move {
             let _ = commander.serve(listener).await;
@@ -52,6 +63,40 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
     let project = add(&mut app, &folder(root.path(), "repo"), "sat-1", None).await;
     let other = create(&mut app, &project, "sat-1").await;
 
+    World {
+        root,
+        commander,
+        app,
+        project,
+        other,
+        _sat: sat,
+        _serve: serve,
+    }
+}
+
+/// Opens Commander and waits for its thread.
+async fn open(world: &mut World) -> Thread {
+    let opened = chief_reply(world.app.command(Command::Chief(wire::Command::Open)).await);
+    assert!(opened.project.is_some());
+    let thread_id = until("Commander's thread", async || {
+        chief_reply(world.app.command(Command::Chief(wire::Command::Snapshot)).await).thread
+    })
+    .await;
+    let commander = world.commander.clone();
+    until("Commander's thread mirrored", async || {
+        let thread = thread_id.clone();
+        commander
+            .read(move |core| ftll_commander::hub::mirrored(core, &thread))
+            .await
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
+    let mut world = world().await;
+    let (commander, other) = (world.commander.clone(), world.other.clone());
+    let app = &mut world.app;
     // Off until opened; opened once.
     let off = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await);
     assert_eq!(off.state, State::Off);
@@ -93,18 +138,11 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
         .unwrap();
 
     // It reads across projects, and sees Today.
-    let (text, error) = agent(
-        &mut app,
-        &commander,
-        &chief,
-        "chief",
-        json!({ "action": "today" }),
-    )
-    .await;
+    let (text, error) = agent(app, &commander, &chief, "chief", json!({ "action": "today" })).await;
     assert!(!error, "{text}");
     assert_eq!(json_of(&text)["online"], 1, "{text}");
     let (text, error) = agent(
-        &mut app,
+        app,
         &commander,
         &chief,
         "thread",
@@ -115,7 +153,7 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
 
     // Its crew has an ordinary thread's reach.
     let (launched, error) = agent(
-        &mut app,
+        app,
         &commander,
         &chief,
         "thread",
@@ -136,17 +174,10 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
             .await
     })
     .await;
-    let (text, error) = agent(
-        &mut app,
-        &commander,
-        &worker,
-        "chief",
-        json!({ "action": "today" }),
-    )
-    .await;
+    let (text, error) = agent(app, &commander, &worker, "chief", json!({ "action": "today" })).await;
     assert!(error && text.contains("Commander's own tool"), "{text}");
     let (text, error) = agent(
-        &mut app,
+        app,
         &commander,
         &worker,
         "thread",
@@ -174,4 +205,137 @@ async fn commander_opens_once_reads_everything_and_its_crew_does_not() {
             .contains("Commander is changed from its own screen"),
         "{refused:?}"
     );
+}
+
+/// C1 1b, a chief that acts, safely: it launches in a repository's project with a reason, and
+/// each act is an audit row; a launch past today's token budget is refused (work in flight counts
+/// through its reservation); a batch over its item cap is refused; paused, it starts nothing and
+/// isn't woken, and resumes when a person says; its follow-ups are a ledger it reads back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commander_acts_within_its_budgets_is_audited_and_pauses() {
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let (commander, project) = (world.commander.clone(), world.project.clone());
+    let app = &mut world.app;
+    let db = || rusqlite::Connection::open(world_db(&world.root)).unwrap();
+
+    // It launches in the repository's project, saying why.
+    let (launched, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "thread",
+        json!({ "action": "launch", "brief": "say done", "project": project.id.as_str(), "reason": "the user asked for a check" }),
+    )
+    .await;
+    assert!(!error, "{launched}");
+    let (text, _) = agent(app, &commander, &chief, "chief", json!({ "action": "activity" })).await;
+    let activity = json_of(&text);
+    assert!(
+        activity["activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["action"] == "thread.launch" && row["reason"] == "the user asked for a check"),
+        "{text}"
+    );
+
+    // Past today's budget, nothing more starts.
+    db().execute(
+        "INSERT INTO chief_usage (run, thread, tokens, at) VALUES ('earlier', 't', 1950000, ?1)",
+        [ftll_store::now()],
+    )
+    .unwrap();
+    let (text, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "thread",
+        json!({ "action": "launch", "brief": "say done", "project": project.id.as_str(), "reason": "more" }),
+    )
+    .await;
+    assert!(error && text.contains("today's budget"), "{text}");
+    db().execute("DELETE FROM chief_usage WHERE run = 'earlier'", [])
+        .unwrap();
+
+    // A batch over its item cap is refused.
+    let items: Vec<_> = (0..21).map(|n| json!({ "key": format!("item-{n}") })).collect();
+    let (text, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "swarm",
+        json!({ "action": "launch", "project": project.id.as_str(), "brief": "say done", "items": items, "reason": "too big" }),
+    )
+    .await;
+    assert!(error && text.contains("at most 20"), "{text}");
+
+    // Paused, it starts nothing; resumed, it can again.
+    let paused = chief_reply(
+        app.command(Command::Chief(wire::Command::Pause { stop_work: true }))
+            .await,
+    );
+    assert_eq!(paused.state, State::Paused);
+    assert!(paused.today.paused.is_some());
+    let (text, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "thread",
+        json!({ "action": "launch", "brief": "say done", "project": project.id.as_str(), "reason": "while paused" }),
+    )
+    .await;
+    assert!(error && text.contains("paused"), "{text}");
+    let resumed = chief_reply(app.command(Command::Chief(wire::Command::Resume)).await);
+    assert_ne!(resumed.state, State::Paused);
+
+    // Its follow-ups: added, listed, closed.
+    let (text, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "chief",
+        json!({ "action": "follow_up", "what": "check the nightly", "owner": "the repo's swarm", "check_in_minutes": 60, "reason": "the user asked" }),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let id = json_of(&text)["follow_up"].as_i64().unwrap();
+    let (text, _) = agent(
+        app,
+        &commander,
+        &chief,
+        "chief",
+        json!({ "action": "follow_ups" }),
+    )
+    .await;
+    assert_eq!(
+        json_of(&text)["follow_ups"][0]["what"],
+        "check the nightly",
+        "{text}"
+    );
+    let (text, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "chief",
+        json!({ "action": "close_follow_up", "id": id, "reason": "done" }),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let (text, _) = agent(
+        app,
+        &commander,
+        &chief,
+        "chief",
+        json!({ "action": "follow_ups" }),
+    )
+    .await;
+    assert!(
+        json_of(&text)["follow_ups"].as_array().unwrap().is_empty(),
+        "{text}"
+    );
+}
+
+fn world_db(root: &tempfile::TempDir) -> std::path::PathBuf {
+    root.path().join("commander").join("commander.sqlite")
 }

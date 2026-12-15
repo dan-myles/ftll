@@ -124,6 +124,10 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for log in logs {
         plan.changed |= inbox::feed(core, &log, now)?;
     }
+    // The Chief of Staff (C1): its follow-ups that are due become its inbox events first.
+    if let Some(next) = crate::chief::follow_ups_due(core, now)? {
+        plan.at(next);
+    }
     for row in rows(core.conn())?.into_iter().filter(|row| !row.archived) {
         plan_one(core, row, now, &mut plan)?;
     }
@@ -149,6 +153,10 @@ fn title(row: &Row) -> String {
 
 fn plan_one(core: &mut Core, mut row: Row, now: Millis, plan: &mut Plan) -> crate::Result<()> {
     let id = row.id.clone();
+    // The Chief of Staff (C1): paused, it is not woken; its events wait.
+    if id.as_str() == crate::chief::ID && crate::chief::guard::paused(core.conn())?.is_some() {
+        return Ok(());
+    }
     // An orchestrator thread deleted from its machine is replaced.
     if let Some(thread) = &row.thread
         && row.placing.is_none()

@@ -12,7 +12,12 @@ pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Commander's own tool, for the Chief of Staff's thread only. `today`: what is going on across \
 every repository and machine now (threads running per project, batches, what waits on the user, the newest open \
-issues, machines online). `activity` (limit): what you have done, newest first, with your reasons.",
+issues, machines online, tokens spent of today's budget). `activity` (limit): what you have done, newest first, \
+with your reasons. Follow-ups, your ledger of what you promised or are waiting for: `follow_up` (what, owner, \
+check_in_minutes) adds one and wakes you when it is due; `follow_ups` lists the open ones; `close_follow_up` (id) \
+closes one. A follow-up checked 3 times without being closed goes to the user. Every call that changes \
+something, with any tool, takes a `reason`: why you are doing it, for the user's activity log.",
+
     schema,
 };
 
@@ -20,8 +25,13 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["today", "activity"] },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+            "action": { "type": "string", "enum": ["today", "activity", "follow_up", "follow_ups", "close_follow_up"] },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "what": { "type": "string", "maxLength": 1000 },
+            "owner": { "type": "string", "maxLength": 200, "description": "Who you are waiting on: a thread, a swarm, the user." },
+            "check_in_minutes": { "type": "integer", "minimum": 5, "maximum": 10080 },
+            "id": { "type": "integer" },
+            "reason": { "type": "string", "maxLength": 500 }
         },
         "required": ["action"],
         "additionalProperties": false
@@ -37,5 +47,16 @@ pub enum Args {
     Activity {
         #[serde(default)]
         limit: Option<u32>,
+    },
+    FollowUp {
+        what: String,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        check_in_minutes: Option<u32>,
+    },
+    FollowUps,
+    CloseFollowUp {
+        id: i64,
     },
 }

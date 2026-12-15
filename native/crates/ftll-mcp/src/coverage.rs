@@ -246,6 +246,14 @@ Settings › Updates",
         "chief.open",
         Excluded("turning Commander on is the person's, the first time they open it in the app"),
     ),
+    (
+        "chief.pause",
+        Excluded("pausing Commander is the person's control over it; an agent never pauses or resumes it"),
+    ),
+    (
+        "chief.resume",
+        Excluded("pausing Commander is the person's control over it; an agent never pauses or resumes it"),
+    ),
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
     ("feedback.list", Action("issue", "search")),
     ("feedback.get", Action("issue", "search")),

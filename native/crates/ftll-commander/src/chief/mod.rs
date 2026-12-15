@@ -15,6 +15,7 @@
 //!
 //! It starts off: nothing is made and no model runs until a person opens Commander.
 
+pub mod guard;
 pub mod tool;
 
 use std::sync::Arc;
@@ -84,6 +85,8 @@ pub const CHIEF: Subject = Subject {
         at INTEGER NOT NULL
     );
     ",
+        // 2 (C1 1b): what its tree spent, what its launches hold, why it is paused.
+        guard::STEP_2,
     ],
     legacy: &[],
 };
@@ -182,6 +185,10 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
             .collect(),
         online,
         offline: machines.len() as u32 - online,
+        tokens: guard::tokens(core.conn(), now)?.0,
+        reserved: guard::tokens(core.conn(), now)?.1,
+        budget: guard::TOKENS,
+        paused: guard::paused(core.conn())?,
     })
 }
 
@@ -354,6 +361,57 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// Follow-ups that are due wake the chief, once per check (each check is an inbox event with an
+/// origin of its own); a follow-up checked 3 times without being closed is stalled and goes to the
+/// user. Returns when the next one is due.
+pub fn follow_ups_due(core: &mut Core, now: Millis) -> crate::Result<Option<Millis>> {
+    if crate::captain::load(core.conn(), &id())?.is_none() || guard::paused(core.conn())?.is_some() {
+        return Ok(None);
+    }
+    let due: Vec<(i64, String, Option<String>, i64)> = {
+        let mut statement = core.conn().prepare(
+            "SELECT id, what, owner, checks FROM chief_followups WHERE state = 'open' AND check_at <= ?1 ORDER BY check_at LIMIT 20",
+        )?;
+        let rows = statement.query_map([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    if !due.is_empty() {
+        core.write(Vec::new(), |tx| {
+            for (followup, what, owner, checks) in &due {
+                let checks = checks + 1;
+                let stalled = checks >= 3;
+                let owner = owner.as_deref().map(|o| format!(" (waiting on {o})")).unwrap_or_default();
+                let summary = if stalled {
+                    format!("Follow-up {followup} has stalled after {checks} checks{owner}: {what}. Tell the user.")
+                } else {
+                    format!("Follow-up {followup} is due (check {checks}){owner}: {what}")
+                };
+                crate::captain::inbox::insert(
+                    tx,
+                    &id(),
+                    ftll_protocol::hub::InboxKind::AutomationFired,
+                    None,
+                    None,
+                    &summary,
+                    "close it with ftll_chief close_follow_up when it is done",
+                    &format!("followup:{followup}:{checks}"),
+                    now,
+                )?;
+                tx.execute(
+                    "UPDATE chief_followups SET checks = ?2, check_at = check_at + every, state = ?3 WHERE id = ?1",
+                    params![followup, checks, if stalled { "stalled" } else { "open" }],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(core.conn().query_row(
+        "SELECT MIN(check_at) FROM chief_followups WHERE state = 'open'",
+        [],
+        |r| r.get::<_, Option<i64>>(0),
+    )?)
+}
+
 /// The chief's block for its own thread each turn: who it is, Today, and its laws.
 pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
     let today = today(core, core.now())?;
@@ -417,13 +475,78 @@ pub fn outside_refusal(command: &Command) -> Option<RpcError> {
     }
 }
 
+/// Pauses the chief (and, with `stop_work`, stops every crew thread in a turn, each under an id
+/// made from the pause, so a resend stops it once), or resumes it.
+async fn pause(
+    commander: &Arc<Commander>,
+    id: &RequestId,
+    paused: bool,
+    stop_work: bool,
+) -> Result<(), RpcError> {
+    let request = id.clone();
+    let running = commander
+        .with(move |inner| {
+            let now = inner.core.now();
+            let why = paused.then_some("a person paused it");
+            inner.core.write(Vec::new(), |tx| {
+                guard::set_paused(tx, why, now)?;
+                guard::audit(
+                    tx,
+                    &request,
+                    if paused { "chief.pause" } else { "chief.resume" },
+                    None,
+                    if stop_work {
+                        "paused, its running work stopped"
+                    } else {
+                        "done"
+                    },
+                    now,
+                )
+            })?;
+            inner.core.hub_signal().bump();
+            if !stop_work {
+                return Ok::<_, crate::Error>(Vec::new());
+            }
+            let crew = crate::captain::crew(&inner.core, &self::id(), 500)?;
+            let mut running = Vec::new();
+            for worker in crew.into_iter().filter(|w| w.status == ThreadStatus::Running) {
+                if let Some(run) = crate::tools::thread::running_run(&inner.core, &worker.thread)? {
+                    running.push((worker.thread, run));
+                }
+            }
+            Ok(running)
+        })
+        .await
+        .map_err(internal)?;
+    for (thread, run) in running {
+        let stop = Command::RunInterrupt {
+            thread: thread.clone(),
+            run,
+        };
+        let _ = router::command(
+            commander,
+            RequestId(format!("{id}/stop/{thread}")),
+            stop,
+            Delivery::WhenOnline {
+                ttl: crate::tools::thread::AGENT_TTL,
+            },
+        )
+        .await;
+    }
+    Ok(())
+}
+
 /// Answers a client's `chief.*`.
 pub async fn command(
     commander: &Arc<Commander>,
+    id: RequestId,
     command: wire::Command,
 ) -> Result<ftll_protocol::Reply, RpcError> {
-    if let wire::Command::Open = command {
-        open(commander).await?;
+    match command {
+        wire::Command::Snapshot => {}
+        wire::Command::Open => open(commander).await?,
+        wire::Command::Pause { stop_work } => pause(commander, &id, true, stop_work).await?,
+        wire::Command::Resume => pause(commander, &id, false, false).await?,
     }
     let chief = commander
         .read(|core| snapshot(core, core.now()))

@@ -42,6 +42,16 @@ pub struct Today {
     /// Machines online, and offline.
     pub online: u32,
     pub offline: u32,
+    /// Tokens its tree spent today, held for running work, and its daily budget (C1 1b).
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub reserved: u64,
+    #[serde(default)]
+    pub budget: u64,
+    /// Why it is paused, when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 
 /// The chief as clients see it.
@@ -70,11 +80,21 @@ pub enum Command {
     /// the captain host. Again later, it changes nothing. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.open")]
     Open,
+    /// Stops its wakes and new delegation until [`Command::Resume`]; with `stop_work`, also stops
+    /// every thread of its crew that is in a turn. Needs `operate`. Replies [`Reply::Chief`].
+    #[serde(rename = "chief.pause")]
+    Pause {
+        #[serde(default)]
+        stop_work: bool,
+    },
+    /// Needs `operate`. Replies [`Reply::Chief`].
+    #[serde(rename = "chief.resume")]
+    Resume,
 }
 
 impl Command {
     pub fn changes(&self) -> bool {
-        matches!(self, Command::Open)
+        !matches!(self, Command::Snapshot)
     }
 }
 

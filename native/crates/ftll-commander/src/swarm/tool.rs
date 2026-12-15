@@ -135,6 +135,11 @@ async fn caller_owner(act: &Act) -> Result<(ProjectId, Owner), ToolResult> {
         .await
         .map_err(|error| ToolResult::error(format!("FTLL's commander failed: {error}")))?;
     match found {
+        // The Chief of Staff (C1): its batches run in the project it names, owned by that
+        // project's swarm.
+        (Some(crate::captain::Part::Captain(captain)), _) if captain.as_str() == crate::chief::ID => Err(
+            ToolResult::error("Commander names the `project` its batch runs in."),
+        ),
         (Some(crate::captain::Part::Captain(captain) | crate::captain::Part::Crew(captain)), _) => {
             Ok((project, Owner::Named { captain }))
         }
@@ -146,7 +151,22 @@ async fn caller_owner(act: &Act) -> Result<(ProjectId, Owner), ToolResult> {
 }
 
 pub async fn launch(act: &Act, arguments: &Value) -> Done {
+    let chief = match act.agent.thread() {
+        Some(caller) => {
+            let thread = caller.id().clone();
+            act.commander
+                .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+                .await
+                .unwrap_or(false)
+        }
+        None => false,
+    };
     let (project, owner) = match &act.agent {
+        // The Chief of Staff (C1)
+        Agent::Thread(_) if chief => match text(arguments, "project") {
+            Some(project) => (ProjectId(project), Owner::Project),
+            None => return ToolResult::error("Commander names the `project` its batch runs in.").into(),
+        },
         Agent::Thread(_) => match caller_owner(act).await {
             Ok(found) => found,
             Err(result) => return result.into(),
@@ -171,6 +191,26 @@ pub async fn launch(act: &Act, arguments: &Value) -> Done {
     let command = Command::Swarm(wire::Command::Launch(Box::new(launch.clone())));
     if let Err(result) = agent::allow(act, &command).await {
         return Done::fresh(result);
+    }
+    if chief {
+        let (request, items) = (act.derived("batch"), launch.items.len() as u32);
+        let checked = act
+            .commander
+            .with(move |inner| {
+                let now = inner.core.now();
+                let launch = crate::chief::guard::Launch::Batch { items };
+                crate::chief::guard::check(&inner.core, launch, now)?;
+                inner
+                    .core
+                    .write(Vec::new(), |tx| {
+                        crate::chief::guard::reserve(tx, &request, launch, now)
+                    })
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+        if let Err(why) = checked {
+            return ToolResult::error(why).into();
+        }
     }
     let by = act.agent.key();
     let id = launch.batch.clone();
