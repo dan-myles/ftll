@@ -26,13 +26,21 @@ it. A commander runs no agent of its own; threads run on satellites.
 
 ## A satellite
 
-On the commander:
+A satellite runs threads, builds and simulators for the commander, in any mix. Say which when you
+make its pairing link on the commander:
 
 ```sh
-ftll pair --role satellite
+ftll pair --role satellite --as thread-satellite   # runs threads
+ftll pair --role satellite --as build-machine      # builds, simulators and devices, no threads
+ftll pair --role satellite --roles threads,builds  # any mix: threads, builds, devices, 3d
 ```
 
-It prints a one-time link (15 minutes) and its QR code. On the satellite, with OpenCode on `PATH`:
+The commander keeps the roles with the link and gives them to the machine when it joins, so a
+build machine is never offered a thread. `ftll join` can narrow them with its own `--as` or
+`--roles`, never widen them. Without either, a satellite runs threads.
+
+The link works once, for 15 minutes, and comes with its QR code. On the satellite, with OpenCode
+on `PATH` when it runs threads:
 
 ```sh
 ftll join 'ftll://…' --name forge
