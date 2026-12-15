@@ -47,6 +47,8 @@ pub enum Page {
     Threads,
     // BYOK (K1): the commander's accounts, for every machine.
     Accounts,
+    // Portable secrets (K2): the commander's own secrets, by reference.
+    Secrets,
     Usage,
     Providers,
     Tools,
@@ -67,12 +69,14 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 18] = [
         Page::General,
         Page::Chat,
         Page::Threads,
         // BYOK (K1)
         Page::Accounts,
+        // Portable secrets (K2)
+        Page::Secrets,
         Page::Usage,
         Page::Providers,
         Page::Tools,
@@ -99,6 +103,8 @@ impl Page {
             Page::Threads => "Threads",
             // BYOK (K1)
             Page::Accounts => "Accounts",
+            // Portable secrets (K2)
+            Page::Secrets => "Secrets",
             Page::Usage => "Usage",
             Page::Providers => "Providers and models",
             Page::Tools => "Tools",
@@ -127,6 +133,8 @@ impl Page {
             Page::Threads => "threads",
             // BYOK (K1)
             Page::Accounts => "accounts",
+            // Portable secrets (K2)
+            Page::Secrets => "secrets",
             Page::Usage => "usage",
             Page::Providers => "providers",
             Page::Tools => "tools",
@@ -161,6 +169,10 @@ impl Page {
             Page::Usage => "Token counts and estimated API costs for finished runs across your machines.",
             Page::Accounts => {
                 "Keys, subscription logins and endpoints. The commander keeps them and gives them to every machine."
+            }
+            // Portable secrets (K2)
+            Page::Secrets => {
+                "Where the commander keeps its own secrets, such as a Boat API key. Only names and states show here."
             }
             Page::Providers => "The model providers each machine's OpenCode can use, and their models.",
             Page::Tools => {

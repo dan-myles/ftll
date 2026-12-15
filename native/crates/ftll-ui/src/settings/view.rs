@@ -151,6 +151,8 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
         Page::Chat => &icon::MESSAGES_SQUARE,
         Page::Threads => &icon::LIST_TREE,
         Page::Accounts => &icon::GLOBE,
+        // Portable secrets (K2)
+        Page::Secrets => &icon::PIN,
         Page::Providers => &icon::BOT,
         Page::Tools => &icon::WRENCH,
         Page::SourceControl => &icon::GIT_PULL_REQUEST,
@@ -289,6 +291,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
         Page::Diagnostics => out.extend(super::diagnostics::page(s, th, schema_cards(s, th, page))),
         Page::Usage => out.extend(super::usage::page(s, th)),
+        // Portable secrets (K2)
+        Page::Secrets => out.extend(super::secrets::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
         // Outbox and the decision queue: keep Pause above the policy and integrations.
