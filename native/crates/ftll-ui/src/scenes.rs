@@ -594,6 +594,7 @@ pub const SCENES: &[Scene] = &[
     ("settings-notifications", crate::queue::scenes::settings),
     // Approvals
     ("approval-command", crate::approvals::scenes::approval_command),
+    ("approval-offline", crate::approvals::scenes::approval_offline),
     ("approval-edit", crate::approvals::scenes::approval_edit),
     (
         "approval-edit-expanded",

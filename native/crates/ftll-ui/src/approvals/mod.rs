@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use ftll_client::Update;
 
-pub(crate) use card::waiting_request;
+pub(crate) use card::{offline_button, waiting_request};
 pub use keys::on_key;
 pub use mode::{picker, picker_menu};
 pub use trust::card as trust_card;
@@ -194,7 +194,8 @@ pub fn row_revision(s: &State, item: &TurnItem) -> (u64, u64) {
     let oldest = s.pending().next().map_or(u64::MAX, |oldest| oldest.ordinal);
     // Spellcheck (U6): the answer field draws it.
     let spellcheck = u64::from(crate::settings::spellcheck(s));
-    (s.approvals.revision * 2 + spellcheck, oldest)
+    let offline = u64::from(matches!(item.body, TurnItemBody::ApprovalRequest { .. }) && !s.can_approve());
+    (s.approvals.revision * 4 + spellcheck * 2 + offline, oldest)
 }
 
 /// Where the arrow keys start: the first question with options and no answer.
@@ -245,7 +246,15 @@ impl State {
         )
     }
 
+    /// An approval needs a live link, even during a short reconnect.
+    pub(crate) fn can_approve(&self) -> bool {
+        matches!(self.store.connection, ftll_client::Connection::Connected { .. })
+    }
+
     pub fn respond_approval(&mut self, approval: ApprovalId, decision: ApprovalDecision) {
+        if !self.can_approve() {
+            return;
+        }
         // Outbox and the decision queue: answered on the Inbox's page, the queue routes it.
         if let Some(key) = self.queue_request(&approval) {
             self.answer_entry(&key, ftll_protocol::queue::Answer::Approval { decision });

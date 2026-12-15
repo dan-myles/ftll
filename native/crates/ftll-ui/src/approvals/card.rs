@@ -156,6 +156,22 @@ fn button(
     }
 }
 
+/// Keep the reason on the control itself for both hover and assistive technology.
+pub(crate) fn offline_button(th: &Theme, key: String, label: &str, tone: Tone) -> El {
+    let reason = localized!(
+        th,
+        "Approvals can't be answered while offline.",
+        "No puedes responder a las solicitudes de aprobación sin conexión."
+    );
+    parts::Button::new(label)
+        .tone(tone)
+        .look(parts::Look::Disabled)
+        .build(th)
+        .key(key)
+        .label(format!("{label}. {reason}"))
+        .help(reason)
+}
+
 /// The lines of a unified diff worth reading: without OpenCode's `Index:` banners.
 fn diff_lines(diff: &str) -> Vec<&str> {
     diff.lines()
@@ -363,10 +379,25 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         diff.as_deref()
             .map(|diff| diff_view(th, approval, diff, expanded)),
     );
-    let id = approval.clone();
-    let on = move |decision: ApprovalDecision| {
-        let id: ApprovalId = id.clone();
-        move |s: &mut State| s.respond_approval(id.clone(), decision)
+    let choice = |name: &str, label: &str, shortcut, tone, decision| {
+        let key = format!("{name}-{approval}");
+        if !s.can_approve() {
+            return offline_button(th, key, label, tone);
+        }
+        let id = approval.clone();
+        let button = button(th, key, label, answers_keys.then_some(shortcut), tone, move |s| {
+            s.respond_approval(id.clone(), decision)
+        });
+        if decision == ApprovalDecision::Always {
+            button.help(localized!(
+                th,
+                "{}. * and ? match any text, quotes included.",
+                "{}. * y ? coinciden con cualquier texto, incluidas las comillas.",
+                always_label(th.language, action, *kind, always)
+            ))
+        } else {
+            button
+        }
     };
     // What "Always" lets through, when it is narrower than everything of its kind.
     let scope = (!always.is_empty() && !always.iter().all(|p| p == "*")).then(|| {
@@ -386,39 +417,28 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         .center_y()
         .children(scope)
         .child(row().grow(1.0))
-        .child(button(
-            th,
-            format!("decline-{approval}"),
+        .child(choice(
+            "decline",
             th.tr("Deny"),
-            answers_keys.then_some(keys::DENY),
+            keys::DENY,
             Tone::Quiet,
-            on(ApprovalDecision::Reject),
+            ApprovalDecision::Reject,
         ));
     if !always.is_empty() {
-        actions = actions.child(
-            button(
-                th,
-                format!("always-{approval}"),
-                th.tr("Always in this thread"),
-                answers_keys.then_some(keys::ALWAYS),
-                Tone::Secondary,
-                on(ApprovalDecision::Always),
-            )
-            .help(localized!(
-                th,
-                "{}. * and ? match any text, quotes included.",
-                "{}. * y ? coinciden con cualquier texto, incluidas las comillas.",
-                always_label(th.language, action, *kind, always)
-            )),
-        );
+        actions = actions.child(choice(
+            "always",
+            th.tr("Always in this thread"),
+            keys::ALWAYS,
+            Tone::Secondary,
+            ApprovalDecision::Always,
+        ));
     }
-    let actions = actions.child(button(
-        th,
-        format!("approve-{approval}"),
+    let actions = actions.child(choice(
+        "approve",
         th.tr("Allow once"),
-        answers_keys.then_some(keys::ONCE),
+        keys::ONCE,
         Tone::Primary,
-        on(ApprovalDecision::Once),
+        ApprovalDecision::Once,
     ));
     frame(format!("approval-{approval}"), s, th, answers_keys, card, actions)
 }
