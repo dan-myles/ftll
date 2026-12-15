@@ -58,7 +58,11 @@ pub const OUTWARD: &[&str] = &[
     "git.action",
     // Deletes.
     "thread.delete",
-    "project.remove",
+    "thread.clear",
+    "thread.rewind",
+    "git.worktree_remove",
+    "git.restore",
+    "project.archive",
     "captain.delete",
     "automation.delete",
     // Messages that leave FTLL, and links others open.
@@ -248,18 +252,22 @@ pub async fn drive(commander: std::sync::Weak<Commander>) {
 
 /// Runs every approved decision once, as the user, and tells Commander how each went.
 pub async fn run(commander: Arc<Commander>) {
-    let approved: Vec<(i64, String, String)> = commander
+    let approved: Vec<(i64, String, String, String)> = commander
         .read(|core| {
             let mut statement = core.conn().prepare(
-                "SELECT id, name, command FROM chief_decisions WHERE state = 'approved' ORDER BY id",
+                "SELECT id, name, command, digest FROM chief_decisions WHERE state = 'approved' ORDER BY id",
             )?;
-            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })
         .await
         .unwrap_or_default();
-    for (id, name, json) in approved {
+    for (id, name, json, stored) in approved {
         let outcome = match serde_json::from_str::<Command>(&json) {
+            Ok(_) if digest(&json) != stored => Err(RpcError::new(
+                ErrorCode::Conflict,
+                "The command changed after approval. It did not run.",
+            )),
             Ok(command) => {
                 router::command(
                     &commander,
@@ -279,10 +287,12 @@ pub async fn run(commander: Arc<Commander>) {
             .with(move |inner| {
                 let now = inner.core.now();
                 inner.core.write(Vec::new(), |tx| {
-                    tx.execute(
+                    if tx.execute(
                         "UPDATE chief_decisions SET state = ?2, result = ?3 WHERE id = ?1 AND state = 'approved'",
                         params![id, state, result],
-                    )?;
+                    )? == 0 {
+                        return Ok(());
+                    }
                     super::guard::audit(tx, &RequestId(format!("decision/{id}")), &name, None, &result, now)?;
                     crate::captain::inbox::insert(
                         tx,

@@ -1,6 +1,6 @@
 # The Chief of Staff: talk to your commander
 
-Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads) 1b (a chief that acts, safely) and 1c (decisions). In the app it is
+Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads), 1b (a chief that acts, safely) and 1c (decisions). In the app it is
 **Commander**; in the code and the protocol it is the **chief**.
 
 **Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
@@ -432,9 +432,9 @@ What is reuse (the captain machinery, §4) and what is new:
   once under derived ids, re-asked while paused; the chief's notice owner.
   *As built:* decisions are their own queue source (`chief:<id>`, `chief_decisions`) run by a
   driver woken by the queue, so a decision approved before a restart runs after it, once. The
-  chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is. Test: a merge becomes a
-  decision showing its command; approving runs it once across a crash; a tampered command is
-  refused.
+  chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is.
+  The test asks to delete a thread, checks the queue, and verifies that approval runs it once.
+  It also checks that the driver refuses a changed command even after approval.
 - **2. Errands** in their own scratch projects, results copied into the drive. Test: an errand
   runs, its folder is outside the drive, it reports back, its cap stops it.
 - **3. The UI**: Commander at the top of the sidebar, the conversation, Today/Memory/Activity,

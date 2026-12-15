@@ -383,18 +383,29 @@ async fn commander_asks_the_user_before_outward_acts() {
 
     // Asked: the queue shows the exact command, and nothing ran.
     let first = ask(app, &other).await;
-    let (command, state): (String, String) = db()
-        .query_row(
-            "SELECT command, state FROM chief_decisions WHERE id = ?1",
-            [&first],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+    let queue = commander
+        .read(|core| {
+            ftll_commander::queue::snapshot(core, ftll_store::now())
+                .unwrap()
+                .0
+        })
+        .await;
+    let entry = queue
+        .entries
+        .iter()
+        .find(|e| e.key == format!("chief:{first}"))
         .unwrap();
     assert!(
-        command.contains("thread.delete") && command.contains(other.id.as_str()),
-        "{command}"
+        entry.detail.contains("thread.delete") && entry.detail.contains(other.id.as_str()),
+        "{}",
+        entry.detail
     );
-    assert_eq!(state, "waiting");
+    assert!(
+        entry.detail.contains("it is a stale experiment"),
+        "{}",
+        entry.detail
+    );
+    assert_eq!(entry.options, ["Approve", "Decline"]);
 
     // Paused, approving is refused and it keeps waiting.
     chief_reply(
@@ -416,6 +427,22 @@ async fn commander_asks_the_user_before_outward_acts() {
     let refused = answer(app, &second, "Approve").await.unwrap_err();
     assert!(refused.message.contains("changed"), "{refused:?}");
     assert!(answer(app, &second, "Decline").await.is_ok());
+
+    // Recover an approved row after a restart. A change between approval and dispatch also
+    // invalidates it, even though the original approval would have passed.
+    let third = ask(app, &tampered).await;
+    db().execute(
+        "UPDATE chief_decisions SET state = 'approved', command = replace(command, ?2, ?3) WHERE id = ?1",
+        rusqlite::params![third, tampered.id.as_str(), other.id.as_str()],
+    )
+    .unwrap();
+    ftll_commander::chief::decide::run(commander.clone()).await;
+    let state: String = db()
+        .query_row("SELECT state FROM chief_decisions WHERE id = ?1", [&third], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "failed");
 
     // Approved, it runs exactly once.
     assert!(answer(app, &first, "Approve").await.is_ok());
