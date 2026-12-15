@@ -30,11 +30,21 @@ fn is_loopback(addr: &str) -> bool {
 /// Where and how to dial the commander, or `None` when this satellite runs on its own. Blocking:
 /// it may ask the OS keychain.
 pub fn target(config: &Config) -> io::Result<Option<Target>> {
-    target_in(config, &ftll_keychain::Keychain::open(&config.data_dir))
+    let root = crate::config::default_data_dir().ok();
+    target_in(
+        config,
+        &ftll_keychain::Keychain::open(&config.data_dir),
+        root.as_deref(),
+    )
 }
 
-/// As [`target`], reading tokens from `keychain`.
-pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Result<Option<Target>> {
+/// As [`target`], reading tokens from `keychain`, with `root` as this machine's FTLL folder
+/// (`FTLL_DATA_DIR`, else `~/.ftll`) for a loopback commander's local token.
+pub fn target_in(
+    config: &Config,
+    keychain: &ftll_keychain::Keychain,
+    root: Option<&std::path::Path>,
+) -> io::Result<Option<Target>> {
     let joined = Joined::load(&config.data_dir)?;
     match (config.commander.clone(), joined) {
         (None, None) => Ok(None),
@@ -104,8 +114,7 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
             }))
         }
         (Some(addr), None) if is_loopback(&addr) => {
-            let root = crate::config::default_data_dir().ok();
-            let candidates = local_candidates(&config.data_dir, root.as_deref());
+            let candidates = local_candidates(&config.data_dir, root);
             for path in &candidates {
                 if let Some(token) = pairing::read_local_token(path)? {
                     return Ok(Some(Target {
@@ -150,9 +159,9 @@ fn local_candidates(data_dir: &std::path::Path, root: Option<&std::path::Path>) 
 mod tests {
     use super::*;
 
-    /// Tests never touch a real keychain.
+    /// Tests never touch a real keychain, or this machine's own FTLL folder.
     fn target(config: &Config) -> io::Result<Option<Target>> {
-        target_in(config, &ftll_keychain::Keychain::file(&config.data_dir))
+        target_in(config, &ftll_keychain::Keychain::file(&config.data_dir), None)
     }
 
     fn config(dir: &std::path::Path, commander: Option<&str>) -> Config {

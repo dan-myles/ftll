@@ -13,6 +13,20 @@ use serde_json::json;
 
 use crate::sign::{Keys, sums};
 
+/// Versions newer than this build, for tests that publish a release it should take: the next patch
+/// and a nightly of the next minor. Derived from the workspace version, so a version bump never
+/// leaves a test offering a release that isn't newer.
+pub fn newer_versions() -> (String, String) {
+    let current = crate::Version::parse(env!("CARGO_PKG_VERSION")).expect("the workspace version is semver");
+    let next = format!("{}.{}.{}", current.major, current.minor, current.patch + 1);
+    let nightly = format!(
+        "{}.{}.0-nightly.202612150300.gabcdef0",
+        current.major,
+        current.minor + 1
+    );
+    (next, nightly)
+}
+
 struct Published {
     tag: String,
     prerelease: bool,

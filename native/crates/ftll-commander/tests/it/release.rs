@@ -68,7 +68,8 @@ async fn a_verified_release_waits_for_the_running_turn_and_a_tampered_one_is_nev
     let root = tempfile::tempdir().unwrap();
     let github = FakeGithub::start().await;
     let keys = Keys::generate();
-    let next = "0.1.1";
+    let (next, _) = ftll_release::fake::newer_versions();
+    let next = next.as_str();
     let asset = ftll_release::binary_asset().expect("a released platform");
     github.publish(
         &keys,
@@ -145,7 +146,7 @@ async fn a_verified_release_waits_for_the_running_turn_and_a_tampered_one_is_nev
         "never under a running turn"
     );
 
-    // The turn ends: the update goes in, as the verified 0.1.1.
+    // The turn ends: the update goes in, as the verified next patch.
     let applied = until("the update applied after the turn", async || {
         recorder.applied.lock().unwrap().first().cloned()
     })
