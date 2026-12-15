@@ -2476,6 +2476,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftll-provision"
+version = "0.1.0"
+dependencies = [
+ "ftll-store",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "ftll-release"
 version = "0.1.0"
 dependencies = [
