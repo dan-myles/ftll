@@ -19,7 +19,7 @@ export function HomeScreen() {
           <Wordmark className="h-4.5 w-auto sm:h-5" />
           <p className="caption text-ink-3">Very experimental</p>
         </header>
-        <div className="relative aspect-[4/3] min-h-0 lg:col-start-2 lg:row-start-2 lg:aspect-auto">
+        <div className="relative aspect-square max-h-[56svh] min-h-0 w-full justify-self-center lg:col-start-2 lg:row-start-2 lg:aspect-auto lg:max-h-none">
           <MobiusFigure />
         </div>
         <section
