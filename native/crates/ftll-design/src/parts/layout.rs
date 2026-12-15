@@ -721,7 +721,9 @@ pub fn panel_tabs(
             named,
             lit.as_deref(),
         );
-        strip = strip.child(wire(t, n));
+        // Motion (A1): a tab that joins the strip (3D the first time an agent builds a scene)
+        // shows once the tabs after it have moved over.
+        strip = strip.child(motion::between(wire(t, n)));
     }
     strip
 }

@@ -76,11 +76,14 @@ fn status(th: &Theme, watch: &Watch) -> El {
         .gap(space::X2)
         .center_y()
         .child(parts::mark(th, mark))
+        // Motion (A1): the count changes as words.
         .child(
-            text::clipped(th, what, text::UI_STRONG)
-                .key("scene-caption")
-                .color(th.ink)
-                .shrink(),
+            row().key("scene-caption").shrink().child(motion::words(
+                th,
+                text::clipped(th, what.clone(), text::UI_STRONG)
+                    .key(format!("scene-caption.{what}"))
+                    .color(th.ink),
+            )),
         )
         .child(el().grow(1.0))
         .child(
@@ -92,8 +95,11 @@ fn status(th: &Theme, watch: &Watch) -> El {
         )
 }
 
-/// The newest frame, or the picked take's, fitted into a 16:9 well. A new frame fades in over the
-/// last (A1's `swap`: no travel). A drag turns the viewport camera.
+/// The newest frame, or the picked take's, fitted into the well. A drag turns the viewport camera.
+///
+/// Motion (A1): a new take fades in over the last, which stays drawn under it, so the well never
+/// shows between takes; a new picture of the same take (a turn of the camera, a draft made final)
+/// changes in place. A take still decoding waits, and the one drawn stays.
 fn frame(th: &Theme, watch: &Watch) -> El {
     let mut well = el()
         .key("scene-frame")
@@ -118,8 +124,23 @@ fn frame(th: &Theme, watch: &Watch) -> El {
             };
             s.scene_orbit(phase, d.dx, d.dy);
         });
-    match watch.shown() {
-        Some(shown) if shown.image.is_ready() && shown.image.error().is_none() => {
+    match watch.display() {
+        Some(shown) => {
+            // The take drawn before, solid under the new one while it fades in; one element a
+            // take, so changing which take is under is a cut nobody sees.
+            if let Some(under) = watch
+                .behind
+                .filter(|t| *t != shown.take)
+                .and_then(|t| watch.frame_of(t))
+            {
+                well = well.child(motion::replace(
+                    el().key(format!("scene-under.{}", under.take))
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h_full()
+                        .pixels_fit(under.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
+                ));
+            }
             well = well.child(picture(shown));
             // A quiet hint, once: it fades the first time the camera turns.
             if !watch.orbited {
@@ -153,8 +174,9 @@ fn frame(th: &Theme, watch: &Watch) -> El {
 fn picture(shown: &Frame) -> El {
     motion::swap(
         "scene-picture",
-        shown.serial,
-        el().w_full()
+        shown.take,
+        el().absolute(0.0, 0.0)
+            .w_full()
             .h_full()
             .pixels_fit(shown.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
     )
@@ -162,7 +184,7 @@ fn picture(shown: &Frame) -> El {
 
 /// What the shown take changed: "Take 7: added Tower, Lamp".
 fn take_line(th: &Theme, watch: &Watch) -> Option<El> {
-    let shown = watch.shown()?;
+    let shown = watch.display()?;
     let take = watch.stage.takes.iter().find(|t| t.n == shown.take)?;
     let n = take.n;
     let summary = take.summary.clone();
@@ -170,18 +192,34 @@ fn take_line(th: &Theme, watch: &Watch) -> Option<El> {
     if watch.picked.is_some() {
         words.push_str(th.tr(" (an earlier take)"));
     }
-    Some(text::para(th, words, text::UI).key("scene-take").color(th.ink2))
+    // Motion (A1): it changes as words with the take.
+    Some(
+        col().key("scene-take").w_full().child(motion::words(
+            th,
+            text::para(th, words, text::UI)
+                .key(format!("scene-take.{n}.{}", watch.picked.is_some()))
+                .color(th.ink2),
+        )),
+    )
 }
 
 /// The takes seen while watching, newest last, with step back and forward.
 fn strip(th: &Theme, watch: &Watch) -> Option<El> {
-    if watch.frames.len() < 2 {
+    // Motion (A1): a take joins the strip once its picture has decoded, so it never shows as an
+    // empty box first.
+    let decoded: Vec<&Frame> = watch
+        .frames
+        .iter()
+        .filter(|f| f.image.is_ready() && f.image.error().is_none())
+        .collect();
+    if decoded.len() < 2 {
         return None;
     }
-    let shown = watch.shown().map(|f| f.take);
-    let start = watch.frames.len().saturating_sub(STRIP);
+    let shown = watch.display().map(|f| f.take);
+    let stepped = watch.stepped;
+    let start = decoded.len().saturating_sub(STRIP);
     let mut thumbs = row().key("scene-strip").w(0.0).gap(space::X1).grow(1.0);
-    for frame in &watch.frames[start..] {
+    for frame in &decoded[start..] {
         let take = frame.take;
         let chosen = Some(take) == shown;
         let mut thumb = el()
@@ -193,23 +231,36 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
             .grow(1.0)
             .max_w(THUMB * ASPECT)
             .radius(radius::CONTROL)
-            .fill(th.well)
-            .border(
-                if chosen { 2.0 } else { 1.0 },
-                if chosen { th.ink } else { th.line },
-            )
+            .border(1.0, th.line)
             .clip_rounded(radius::CONTROL)
             .hit()
             .cursor(rune::Cursor::Pointer)
             .on_press(move |s: &mut State| s.scene_pick(take));
-        if frame.image.is_ready() && frame.image.error().is_none() {
-            thumb = thumb.child(
-                el().w_full()
-                    .h_full()
-                    .pixels_fit(frame.image.pixels(), SurfaceFit::Fit), // design: a take's own render, not texture
-            );
+        thumb = thumb.child(
+            el().key(format!("scene-thumb-picture-{take}"))
+                .w_full()
+                .h_full()
+                .pixels_fit(frame.image.pixels(), SurfaceFit::Fit), // design: a take's own render, not texture
+        );
+        // Motion (A1): one outline. When you step or pick, it moves to the take shown; when a new
+        // take arrives while you follow the newest, it lands with that take's thumb.
+        if chosen {
+            let outline = el()
+                .key("scene-thumb-outline")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radius(radius::CONTROL)
+                .border(2.0, th.ink);
+            thumb = thumb.child(if stepped {
+                outline.matched("scene-thumb-outline").matched_in_place()
+            } else {
+                motion::replace(outline)
+            });
         }
-        thumbs = thumbs.child(thumb);
+        // A new take shows at the strip's end once the take before has moved out of its place;
+        // the oldest shown leaves at once as the rest move along.
+        thumbs = thumbs.child(motion::after_room(thumb));
     }
     Some(
         row()
