@@ -49,7 +49,6 @@ export default Stack(
         ),
       )
     }
-    const zoneId = yield* Config.String("CLOUDFLARE_ZONE_ID")
 
     const foreign = foreignAddresses(yield* listRecords().pipe(Effect.orDie))
     if (foreign.length > 0) {
@@ -66,6 +65,8 @@ export default Stack(
       )
     }
 
+    const zoneId = yield* Config.String("CLOUDFLARE_ZONE_ID")
+
     const apex = yield* Vercel.ProjectDomain("Apex", {
       projectId: PROJECT,
       name: APEX,
@@ -73,7 +74,9 @@ export default Stack(
     const www = yield* Vercel.ProjectDomain("Www", {
       projectId: PROJECT,
       name: WWW,
-      redirect: APEX,
+      // The apex's output, not the constant: Vercel needs the apex on the
+      // project before a domain may redirect to it.
+      redirect: apex.name,
     })
 
     yield* Cloudflare.DNS.Record("ApexA", {

@@ -90,3 +90,52 @@ tasks:
     dir: web/apps/site
     cmds:
       - bun ./serve.ts
+
+  ##############################################################################
+  # web/infra: the site on Vercel and ftll.io's DNS, with Alchemy
+  # (docs/web/DEPLOY.md). STAGE defaults to Alchemy's personal `live_$USER`.
+  ##############################################################################
+
+  plan:site:
+    desc: Show what deploying the site to STAGE would change (STAGE=prod for ftll-site)
+    dir: web/infra
+    cmds:
+      - bun x alchemy plan --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  deploy:site:
+    desc: Build the site and deploy it to STAGE's Vercel project (preview or personal; prod has deploy:prod)
+    dir: web/infra
+    cmds:
+      - '[ "{{.STAGE}}" != "prod" ] || { echo "Use task deploy:prod" >&2; exit 1; }'
+      - bun x alchemy deploy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  deploy:prod:
+    desc: Build the site and deploy it to production (ftll-site); never touches DNS
+    dir: web/infra
+    cmds:
+      - bun x alchemy deploy --config site/index.ts --stage prod {{.CLI_ARGS}}
+
+  destroy:site:
+    desc: Remove STAGE's Vercel project and deployments (never prod, whose project is protected)
+    dir: web/infra
+    cmds:
+      - '[ "{{.STAGE}}" != "prod" ] || { echo "Production is never destroyed from here" >&2; exit 1; }'
+      - bun x alchemy destroy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  dns:export:
+    desc: Save every record in the ftll.io zone to ~/.ftll-coord/dns/ (read-only)
+    dir: web/infra
+    cmds:
+      - bun run dns:export
+
+  domain:plan:
+    desc: Show the cutover - ftll.io and www on Vercel, and their two Cloudflare records
+    dir: web/infra
+    cmds:
+      - bun x alchemy plan --config domain/index.ts --stage prod {{.CLI_ARGS}}
+
+  domain:deploy:
+    desc: Apply the approved cutover (docs/web/DEPLOY.md, "Cutover")
+    dir: web/infra
+    cmds:
+      - bun x alchemy deploy --config domain/index.ts --stage prod {{.CLI_ARGS}}

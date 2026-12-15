@@ -1,0 +1,47 @@
+# infra decisions
+
+Why this code works as it does, one bullet per decision, each naming the code it covers. The
+layout follows Crabstock's `infra/`: one folder per stack with `index.ts` and `stack.ts`, shared
+code in `lib/`, hand-written providers in `providers/`, deploy steps in `actions/`.
+
+- `providers/vercel.ts`: Alchemy v2 (the 2.0 betas Crabstock pins) has no Vercel provider; only
+  Alchemy 0.x had `alchemy/vercel`. Moving to 0.x would split the house onto two Alchemys, so this
+  is a provider of our own in Crabstock's style (its Sentry and PostHog providers), over Vercel's
+  REST API, with exactly the two resources the site needs.
+- `providers/vercel.ts` (`read`): a project or domain that exists but isn't in this stage's state
+  reads as `Unowned`, so Alchemy refuses it (`OwnedBySomeoneElse`) unless `--adopt` is passed.
+  Nothing here can take over another Vercel project by sharing its name. `site/site.test.ts`
+  proves it against a stand-in API.
+- `providers/vercel.ts` (no team id): every call acts on the account that owns `VERCEL_TOKEN`.
+  The site belongs on the personal (Hobby) account, and a token for it can't reach a team's.
+- `actions/deploy.ts` (`Deploy`): the deploy builds locally with Nitro's `vercel` preset and
+  uploads `.vercel/output` with `vercel deploy --prebuilt`, the path Vercel documents for external
+  pipelines. Vercel never builds this repository, so it needs no Git connection, and the build
+  is the one `task check:web` already runs. The CLI is pinned in the `infra` catalog and gets the
+  token through its environment, never its arguments.
+- `actions/deploy.ts` (`digest`): the deploy runs again exactly when a file the site's build reads
+  changes, tracked or not; a change between plan and apply fails the deploy rather than shipping
+  what wasn't planned.
+- `lib/stage.ts`: every stage owns its own Vercel project (`ftll-site` for prod,
+  `ftll-site-<stage>` otherwise), so destroying a stage deletes only what it made. Prod deploys
+  to production; other stages make preview deployments, which Vercel's default Standard
+  Protection keeps behind the account's login, so no second public copy of the site exists.
+- `site/index.ts` (`RemovalPolicy.protect`): no plan may delete or replace the production
+  project.
+- `lib/state.ts`: state is local (`web/infra/.alchemy/`, gitignored). FTLL has no AWS account
+  for Crabstock's S3 store, and Cloudflare's state store would need Workers and Secrets Store
+  rights the zone-only token doesn't have. Every resource is found again by name, so lost state
+  costs one `--adopt`.
+- `domain/index.ts`: the custom domain is its own stack, deployed by its own command, because
+  changing ftll.io is a cutover someone approves, not part of every deploy.
+- `domain/index.ts` (guard, `lib/zone.ts` `foreignAddresses`): Cloudflare's DNS record resource
+  creates a second A record beside a foreign one rather than replacing it, which would split the
+  apex between two hosts. So the stack lists the zone first and stops while ftll.io or
+  www.ftll.io has an A, AAAA or CNAME it didn't create. Records of other types and other names
+  are never read into a plan.
+- `domain/index.ts` (records): the apex gets an A record and www a CNAME, with the values Vercel
+  recommends for this project (`/v6/domains/{domain}/config`, rank 1), not proxied, so Vercel
+  issues and renews the certificate itself. ftll.io is canonical and www redirects to it with a 308.
+- `dns/zone.ts`: the cutover's manual steps act on one record at a time, only an address record
+  at the apex or www, and only one present in a saved export, so a typo can't remove anything
+  else and every removal can be restored from its file.

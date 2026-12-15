@@ -18,6 +18,7 @@
 - [MCP.md](MCP.md): FTLL's own tools for agents
 - [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat
 - [opencode-tools.md](opencode-tools.md): OpenCode's tools and FTLL's permission policy
+- [web/DEPLOY.md](web/DEPLOY.md): the website on Vercel and ftll.io's DNS, with Alchemy
 
 ## Design
 
