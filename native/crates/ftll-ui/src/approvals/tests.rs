@@ -189,7 +189,12 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     bare(&mut rt, Key::Enter, true);
     bare(&mut rt, Key::Escape, false);
     assert_eq!(approvals_sent(&recorder), 0);
-    rt.update(|s, _| crate::scenes::connected(s));
+    rt.update(|s, _| {
+        s.apply(Update::Connected {
+            machine: "this-mac".into(),
+            log: "log_demo".into(),
+        })
+    });
     rt.frame(1.0 / 60.0);
     assert_eq!(
         crate::connection::phase(&rt.state),
