@@ -83,12 +83,15 @@ jobs:
           ref: refs/heads/main
           persist-credentials: false
       # Records what deploys, in the job summary and (below) in the Vercel
-      # deployment's metadata. It never skips: every run deploys main's tip
-      # as of its start, so whichever run executes last ships the newest
-      # web/ (docs/web/DEPLOY.md, "Ordering and liveness"). If the tip
-      # changed a deploy workflow since this run's commit, the build and
-      # release still come from the tip's web/infra; only this file's steps
-      # are older, and the run says so.
+      # deployment's metadata. Every run deploys main's tip as of its start,
+      # so whichever run executes last ships the newest web/
+      # (docs/web/DEPLOY.md, "Ordering and liveness"). One refusal: if the
+      # tip changed a deploy workflow since this run's commit, this run's
+      # steps are older than the source they'd build, so it fails instead.
+      # A newer run may follow, but GitHub doesn't promise one; Run workflow
+      # on main deploys the tip with the current workflow. The fetch of this
+      # run's commit is unauthenticated, which works while the repository is
+      # public.
       - name: Commit
         id: tip
         working-directory: .
@@ -97,15 +100,16 @@ jobs:
         run: |
           set -euo pipefail
           tip="$(git rev-parse HEAD)"
-          echo "commit=$tip" >> "$GITHUB_OUTPUT"
-          printf '### Deploying main at `%s`\n\nThis run started for `%s`.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
           if [ "$tip" != "$RUN_SHA" ]; then
             git fetch --quiet --no-tags --depth=1 origin "$RUN_SHA"
             if ! git diff --quiet "$RUN_SHA" "$tip" -- .github/workflows/web-deploy.yml .github/workflows/web-deploy-main.yml; then
-              echo "::warning title=Older deploy workflow::main's tip $tip changed the deploy workflow since this run's commit; this run deploys the tip with the older workflow steps."
-              printf '\nThe tip changed the deploy workflow since `%s`; this run used the older workflow steps.\n' "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
+              printf '### Not deployed: the deploy workflow changed\n\nmain is at `%s`, which changed the deploy workflow since this run'"'"'s commit `%s`. Run workflow on main deploys the tip with the current workflow.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Deploy workflow changed::main's tip $tip changed the deploy workflow since $RUN_SHA. Not deploying it with older steps; Run workflow on main deploys the tip with the current workflow."
+              exit 1
             fi
           fi
+          echo "commit=$tip" >> "$GITHUB_OUTPUT"
+          printf '### Deploying main at `%s`\n\nThis run started for `%s`.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: web/package.json
@@ -147,7 +151,7 @@ jobs:
             echo "::add-mask::$VERCEL_TOKEN"
           fi
           if [ -z "$VERCEL_TOKEN" ]; then
-            reason="$(jq -r '[.error, .error_description] | map(select(. != null) | tostring) | join(": ")' <<<"$response" 2>/dev/null || true)"
+            reason="$(jq -r '[.error, .error_description] | map(select(. != null) | tostring) | join(": ") | gsub("[\\r\\n]"; " ")' <<<"$response" 2>/dev/null || true)"
             unset response
             echo "::error title=Vercel issued no token::${reason:-no reason given}. Check the ftll-production-ci policy's claims (docs/web/DEPLOY.md)."
             exit 1

@@ -253,7 +253,8 @@ test("a refused exchange names Vercel's reason and nothing else, and deploys not
     Response.json(
       {
         error: "invalid_grant",
-        error_description: "No OIDC policy matched",
+        // A newline can't start a workflow command of its own.
+        error_description: "No OIDC policy matched\n::warning::injected",
         // Whatever else the body holds stays out of the log.
         debug: { subject: OIDC },
       },
@@ -262,8 +263,13 @@ test("a refused exchange names Vercel's reason and nothing else, and deploys not
   const refused = await bash(await deployScript(dump), deployEnv)
   expect(refused.code).toBe(1)
   expect(refused.output).toContain(
-    "Vercel issued no token::invalid_grant: No OIDC policy matched.",
+    "Vercel issued no token::invalid_grant: No OIDC policy matched ::warning::injected.",
   )
+  expect(
+    refused.output
+      .split("\n")
+      .some((line) => line.startsWith("::warning::injected")),
+  ).toBe(false)
   expect(leaks(refused.output, OIDC)).toEqual([])
 
   vercelAnswer = () => new Response("<html>bad gateway</html>", { status: 502 })
@@ -274,7 +280,7 @@ test("a refused exchange names Vercel's reason and nothing else, and deploys not
   expect(await Bun.file(dump).exists()).toBe(false)
 })
 
-test("the commit step records main's tip, and says when the tip's deploy workflow is newer", async () => {
+test("the commit step records main's tip, and refuses when the tip's deploy workflow is newer", async () => {
   // "origin": a, then b (web/ only), c (a deploy workflow change), d (web/ only).
   const origin = path.join(dir, "origin.git")
   const work = path.join(dir, "work")
@@ -323,19 +329,24 @@ test("the commit step records main's tip, and says when the tip's deploy workflo
   expect(current.code).toBe(0)
   expect(current.out).toBe(`commit=${d}\n`)
   expect(current.summary).toContain(`Deploying main at \`${d}\``)
-  expect(current.output).not.toContain("Older deploy workflow")
+  expect(current.output).not.toContain("Deploy workflow changed")
 
   // Started for c; d changed only web/: deploys d with the same workflow, quietly.
   const sameWorkflow = await run(c, "same-workflow")
   expect(sameWorkflow.code).toBe(0)
   expect(sameWorkflow.out).toBe(`commit=${d}\n`)
   expect(sameWorkflow.summary).toContain(`This run started for \`${c}\``)
-  expect(sameWorkflow.output).not.toContain("Older deploy workflow")
+  expect(sameWorkflow.output).not.toContain("Deploy workflow changed")
 
-  // Started for b, before c changed the workflow: still deploys d, and says so.
+  // Started for b, before c changed the workflow: its steps are older than
+  // the source, so it refuses, records nothing to deploy, and says what to do.
   const older = await run(b, "older")
-  expect(older.code).toBe(0)
-  expect(older.out).toBe(`commit=${d}\n`)
-  expect(older.output).toContain("Older deploy workflow")
-  expect(older.summary).toContain("older workflow steps")
+  expect(older.code).toBe(1)
+  expect(older.out).toBe("")
+  expect(older.output).toContain(
+    `::error title=Deploy workflow changed::main's tip ${d} changed the deploy workflow since ${b}.`,
+  )
+  expect(older.output).toContain("Run workflow on main")
+  expect(older.summary).toContain("Not deployed: the deploy workflow changed")
+  expect(older.summary).not.toContain("Deploying main")
 })

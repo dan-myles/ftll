@@ -259,8 +259,11 @@ test(
       existsSync(path.join(infra, "../apps/site/.vercel/deploy.lock")),
     ).toBe(true)
 
-    const rerun = await release().done
+    // Its job summary can't be written (a directory): the deploy still
+    // counts, since it has happened.
+    const rerun = await release({ GITHUB_STEP_SUMMARY: dir }).done
     expect(rerun.code).toBe(0)
+    expect(rerun.output).toContain("Could not write the job summary.")
     // The hung call, then the re-run's; the refused run never reached the CLI.
     expect(await invocations()).toHaveLength(2)
     expect(api).toEqual([])

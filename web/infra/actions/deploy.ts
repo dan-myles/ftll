@@ -248,7 +248,8 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
         new Error("vercel deploy printed no deployment URL."),
       )
     }
-    // In CI, the job summary names the deployment next to its commit.
+    // In CI, the job summary names the deployment next to its commit. The
+    // deploy has already happened, so a failed write only warns.
     const summary = process.env.GITHUB_STEP_SUMMARY
     if (summary !== undefined && summary !== "") {
       yield* Effect.tryPromise({
@@ -256,7 +257,11 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
           await appendFile(summary, `\nDeployment: ${url}\n`)
         },
         catch: failure("Could not write the job summary."),
-      })
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`${error.message} The deployment is ${url}.`),
+        ),
+      )
     }
     return { url }
   }).pipe(Effect.scoped),

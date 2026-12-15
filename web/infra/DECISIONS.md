@@ -37,12 +37,17 @@ code in `lib/`, hand-written providers in `providers/`, deploy steps in `actions
   (11 days old when this was written), so the Vercel token is only ever in that step's
   environment; the OIDC request variables are removed for the install and unset right after the
   exchange, and the build gets neither them nor the Vercel token.
-- `web-deploy.yml` (checkout of `refs/heads/main`): every run deploys main's tip as of its start
-  and never skips, because GitHub orders a concurrency group by when runs start waiting, not by
-  commit; the last run to execute then always ships the newest `web/` (docs/web/DEPLOY.md,
-  "Ordering and liveness"). A check that the run's commit is still the tip was rejected: a later
-  commit outside the path filter would leave a web change undeployed. The tip and the run's
-  commit are both recorded, in the job summary and the deployment's `--meta`.
+- `web-deploy.yml` (checkout of `refs/heads/main`): every run deploys main's tip as of its start,
+  because GitHub orders a concurrency group by when runs start waiting, not by commit; the last
+  run to execute then ships the newest `web/` (docs/web/DEPLOY.md, "Ordering and liveness"). A
+  check that the run's commit is still the tip was rejected: a later commit outside the path
+  filter would leave a web change undeployed. The tip and the run's commit are both recorded, in
+  the job summary and the deployment's `--meta`.
+- `web-deploy.yml` (Commit step, workflow drift): when the tip changed a deploy workflow since the
+  run's commit, the run fails instead of building newer source with older steps. A run with the
+  newer steps isn't guaranteed to follow (an older run can replace it while it waits, and some
+  pushes start no run), so a warning could become a green deploy no one reviewed as a whole;
+  Run workflow on main uses the current workflow and is the recovery.
 - `web-deploy.yml` (`run_attempt`): Re-run jobs replays an old run, so a re-run fails at once,
   and both concurrency groups give it a name of its own so it can't first replace a pending
   deploy. Run workflow deploys main's tip.

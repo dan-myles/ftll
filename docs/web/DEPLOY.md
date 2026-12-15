@@ -177,10 +177,13 @@ other repositories can't: `repository` and `repository_id` name the caller's rep
 commit its run started for, and records both: in the job summary, and on the Vercel deployment
 as `--meta commit=<tip> runCommit=<run's commit> runId=<run id>`. The build and the release
 logic come from the tip's `web/`; only the deploy workflow's own steps come from the run's
-commit. If the tip changed a deploy workflow since then, the run warns ("Older deploy
-workflow") and deploys anyway; the commit that changed it started its own run, which deploys
-again with the newer steps unless a later run replaced it (and that later run deploys an even
-newer tip).
+commit. If the tip changed a deploy workflow since then, those steps are older than the
+source they would build, so the run fails ("Deploy workflow changed") and deploys nothing. A
+run with the newer steps may follow, but GitHub doesn't promise one: an older run can replace
+it while it waits, and some pushes start no run at all. Run workflow on main always uses main's
+current workflow, so it is the recovery. To compare the two commits the job fetches the run's
+commit without credentials, which works only while the repository is public; if it goes
+private, a run whose tip has moved fails at that fetch, before deploying.
 
 **Ordering and liveness.**
 
@@ -190,12 +193,17 @@ newer tip).
   running deploy is never cancelled. GitHub orders a group by when each run started waiting, not
   by commit, so an older run can replace a newer pending one.
 - Why that's safe: every run deploys main's tip as of its start, never the commit it was
-  started for, and never skips. Take the last commit C that touched `web/` or a deploy
-  workflow: either its run executes, or a run that queued later replaced it, and that run started
-  after C was on main, so its tip includes C. The last run to execute therefore ships C or newer.
-  A later commit outside the path filter starts no run and doesn't need to.
-- The exception: if that last run fails, production stays on its previous deployment and the
-  run is red. Run workflow on main deploys the tip again.
+  started for, and never skips a tip it can deploy. Take the last commit C that touched `web/`
+  or a deploy workflow: either its run executes, or a run that queued later replaced it, and that
+  run started after C was on main, so its tip includes C. The last run to execute therefore ships
+  C or newer. A later commit outside the path filter starts no run and doesn't need to.
+- The exceptions, each a red run (or no run) with production left on its previous deployment,
+  and each fixed by Run workflow on main:
+  - that last run fails;
+  - it refuses because the tip changed a deploy workflow since its own commit (above);
+  - C's push started no run at all (a `[skip ci]` commit, a push made with a workflow's
+    `GITHUB_TOKEN`) and no later push touches `web/`, so nothing deploys until the next web
+    push or a Run workflow.
 - Re-runs: Re-run jobs replays an old run, so it's refused. The deploy job's first step fails on
   attempt 2 or later ("Re-runs don't deploy"), and both groups give a re-run a name of its own
   (`…-attempt-<run>-<n>`, `web-deploy-rerun-<run>-<n>`), so it can't replace a pending deploy
@@ -207,6 +215,10 @@ newer tip).
 - Validation limits: this is GitHub's documented scheduling, checked by reading the workflows
   and by tests of the scripts (`release/workflow.test.ts`); GitHub's runtime itself is only
   exercised by real runs. On one machine, the deploy lock in `actions/deploy.ts` is tested.
+- Main isn't protected: as of 2026-12-15 GitHub reports main as "Branch not protected", so a
+  force-push can move main backwards, and the next deploy would ship that older tip. Branch
+  protection (no force-pushes on main) closes it; this setup doesn't change repository
+  settings.
 
 **Tokens.**
 
