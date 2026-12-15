@@ -10,7 +10,7 @@
 use crate::i18n::Translate;
 use ftll_design::theme::terminal::{self as tokens, Palette};
 use ftll_protocol::terminal::Size;
-use rune::{Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
+use rune::{Chord, ChordKey, ChordMod, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
 
 use super::emulator::{Ink, Mouse, Row, Shape, Status};
 use super::keys::{self, Action, Button};
@@ -129,6 +129,27 @@ fn strip(th: &Theme, group: &Group, width: f32) -> Option<El> {
     )
 }
 
+// Keep the button labels and the shortcuts on the same chords. Plain Ctrl belongs to the shell.
+const fn primary(letter: char) -> Chord {
+    Chord::new(ChordKey::Char(letter)).with(ChordMod::Primary)
+}
+
+const fn shortcut(letter: char) -> Chord {
+    if cfg!(target_os = "macos") {
+        primary(letter)
+    } else {
+        primary(letter).with(ChordMod::Shift)
+    }
+}
+
+const BESIDE: Chord = shortcut('d');
+const BELOW: Chord = if cfg!(target_os = "macos") {
+    BESIDE.with(ChordMod::Shift)
+} else {
+    shortcut('e')
+};
+const NEW: Chord = shortcut('t');
+
 /// The panel head's actions while the Terminal tab is open: the selection to the chat (while
 /// there is one), split beside, split below, a new terminal.
 pub fn actions(s: &State, th: &Theme) -> Vec<El> {
@@ -152,19 +173,31 @@ pub fn actions(s: &State, th: &Theme) -> Vec<El> {
         );
     }
     out.push(
-        parts::icon_button(th, &icon::COLUMNS_2, th.tr("Split beside, ⌘D"))
-            .key("terminal-split")
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Across, tx)),
+        parts::icon_button(
+            th,
+            &icon::COLUMNS_2,
+            &format!("{}, {}", th.tr("Split beside"), BESIDE.label()),
+        )
+        .key("terminal-split")
+        .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Across, tx)),
     );
     out.push(
-        parts::icon_button(th, &icon::ROWS_2, th.tr("Split below, ⌘⇧D"))
-            .key("terminal-split-down")
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Down, tx)),
+        parts::icon_button(
+            th,
+            &icon::ROWS_2,
+            &format!("{}, {}", th.tr("Split below"), BELOW.label()),
+        )
+        .key("terminal-split-down")
+        .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Down, tx)),
     );
     out.push(
-        parts::icon_button(th, &icon::PLUS, th.tr("New terminal, ⌘T"))
-            .key("terminal-new")
-            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
+        parts::icon_button(
+            th,
+            &icon::PLUS,
+            &format!("{}, {}", th.tr("New terminal"), NEW.label()),
+        )
+        .key("terminal-new")
+        .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
     );
     out
 }
@@ -482,11 +515,8 @@ fn on_layout(s: &mut State, id: PaneId, [_, _, w, h]: [f32; 4], (cw, ch): (f32, 
 fn on_key(s: &mut State, id: PaneId, key: &KeyEvent, tx: &mut Tx) -> bool {
     let m = key.mods;
     let mac = cfg!(target_os = "macos");
-    let chord = |c: char| matches!(&key.key, Key::Command(k) if k.eq_ignore_ascii_case(&c));
-    // The terminal's own chords: ⌘ on macOS; elsewhere Ctrl+Shift (Ctrl alone is the shell's).
-    let ours = if mac { m.cmd && !m.ctrl } else { m.ctrl && m.shift };
-    if ours {
-        if chord('c') {
+    if m.cmd {
+        if shortcut('c').matches_tx(key, tx) {
             let text = s
                 .terminal
                 .pane_mut(id)
@@ -496,7 +526,7 @@ fn on_key(s: &mut State, id: PaneId, key: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        if chord('v') {
+        if shortcut('v').matches_tx(key, tx) {
             tx.read_clipboard(
                 move |s: &mut State, content: &rune::ClipboardContent, _: &mut Tx| {
                     if let Some(pane) = s.terminal.pane_mut(id) {
@@ -508,45 +538,46 @@ fn on_key(s: &mut State, id: PaneId, key: &KeyEvent, tx: &mut Tx) -> bool {
             );
             return true;
         }
-        let split_key = if mac { chord('d') } else { chord('d') || chord('e') };
-        if split_key {
-            let down = if mac { m.shift } else { chord('e') };
-            s.terminal_split(if down { Dir::Down } else { Dir::Across }, tx);
+        if BESIDE.matches_tx(key, tx) {
+            s.terminal_split(Dir::Across, tx);
             return true;
         }
-        if chord('t') || chord('n') {
+        if BELOW.matches_tx(key, tx) {
+            s.terminal_split(Dir::Down, tx);
+            return true;
+        }
+        if NEW.matches_tx(key, tx) || shortcut('n').matches_tx(key, tx) {
             s.terminal_new(tx);
             return true;
         }
-        if chord('w') {
+        if shortcut('w').matches_tx(key, tx) {
             s.terminal_close(tx);
             return true;
         }
-        if mac && m.shift && (chord('[') || chord('{')) {
-            s.terminal_cycle(-1, tx);
-            return true;
-        }
-        if mac && m.shift && (chord(']') || chord('}')) {
-            s.terminal_cycle(1, tx);
-            return true;
-        }
-        if mac && chord('k') {
+        if mac && shortcut('k').matches_tx(key, tx) {
             // Clear: the shell redraws its prompt on Ctrl+L.
             if let Some(pane) = s.terminal.pane_mut(id) {
                 pane.session.write(vec![0x0c]);
             }
             return true;
         }
-        // Other ⌘ chords are the app's.
-        return false;
-    }
-    if !mac && m.ctrl && m.alt && (chord('[') || chord(']')) {
-        s.terminal_cycle(if chord('[') { -1 } else { 1 }, tx);
-        return true;
-    }
-    if !mac && chord('j') {
-        s.terminal_toggle(tx);
-        return true;
+        let cycle = |letter| {
+            primary(letter)
+                .with(if mac { ChordMod::Shift } else { ChordMod::Alt })
+                .matches_tx(key, tx)
+        };
+        if cycle('[') {
+            s.terminal_cycle(-1, tx);
+            return true;
+        }
+        if cycle(']') {
+            s.terminal_cycle(1, tx);
+            return true;
+        }
+        // Let the app handle the panel toggle and other unclaimed shortcuts.
+        if mac || m.shift || primary('j').matches_tx(key, tx) {
+            return false;
+        }
     }
     let Some(pane) = s.terminal.pane_mut(id) else {
         return false;

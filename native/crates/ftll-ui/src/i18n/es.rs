@@ -1148,7 +1148,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "New swarm" => "Nuevo enjambre",
         "New swarm…" => "Nuevo enjambre…",
         "New terminal" => "Nuevo terminal",
-        "New terminal, ⌘T" => "Nuevo terminal, ⌘T",
         "New thread" => "Nuevo hilo",
         "New threads" => "Hilos nuevos",
         "New worktree" => "Nuevo árbol de trabajo",
@@ -1836,8 +1835,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Source" => "Código fuente",
         "Space" => "Espacio",
         "Spend" => "Gasto",
-        "Split below, ⌘⇧D" => "Dividir debajo, ⌘⇧D",
-        "Split beside, ⌘D" => "Dividir a la derecha, ⌘D",
+        "Split below" => "Dividir debajo",
+        "Split beside" => "Dividir a la derecha",
         "Split" => "En paralelo",
         "Springs and the dither reveals. System follows the reduce motion setting." => {
             "Animaciones y transiciones del tramado. Sistema respeta la preferencia de reducir movimiento."

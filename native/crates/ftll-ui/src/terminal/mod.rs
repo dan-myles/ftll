@@ -9,10 +9,10 @@
 //! - [`view`]: the tab strip, the split panes and the cell grid.
 //! - [`scenes`]: snapshots for `--snap`.
 //!
-//! Keys, as T3 Code binds them: ⌘J (Ctrl+J elsewhere) shows or hides the terminal; with a
-//! terminal focused, ⌘T or ⌘N opens a new one, ⌘D splits beside, ⌘⇧D splits below, ⌘W closes,
-//! ⌘⇧[ and ⌘⇧] (Ctrl+Alt+[ and ] elsewhere) move between tabs; ⌘C copies a selection, ⌘V
-//! pastes (Ctrl+Shift+C and V elsewhere), Shift+PageUp and PageDown scroll back.
+//! ⌘J (Ctrl+J elsewhere) toggles the panel. In a terminal, use ⌘ on macOS and Ctrl+Shift
+//! elsewhere with T or N for a tab, W to close, C to copy, V to paste and D to split beside.
+//! Split below with ⇧⌘D or Ctrl+Shift+E. Cycle tabs with ⇧⌘[ and ⇧⌘] or Ctrl+Alt+[ and
+//! Ctrl+Alt+]. Shift+PageUp and Shift+PageDown scroll through history.
 
 use crate::i18n::Translate;
 pub mod emulator;
