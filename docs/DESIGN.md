@@ -90,7 +90,7 @@ are built only near the view and memoised; the panel's memo key leaves out the o
 Release, headless, the whole window, median of 21 frames
 (`sidebar::tests::frames_over_a_huge_sidebar_stay_under_2_ms`):
 
-| Threads | Frame | Before (main 43ec054) | After |
+| Threads | Frame | Before (2026-12-10) | After |
 | --- | --- | --- | --- |
 | 10,000 | Settings opening or closing | 390 ms | 0.82 ms |
 | 10,000 | Scroll step | 62 ms | 0.24 ms |
@@ -151,7 +151,7 @@ The history of each fix, measured under load when it landed:
 
 Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load average 16 to 21):
 
-| Metric | Size | Before (main 9d70ed0) | After |
+| Metric | Size | Before (2026-12-10) | After |
 | --- | --- | --- | --- |
 | A tool call arriving, then finishing, to painted | 5,000 turns (35,000 items) | p50 344 ms, p99 536 ms | p50 0.67 to 1.6 ms, p99 1.5 to 3.6 ms |
 | Thread opened: snapshot arriving to painted | 5,000 turns | 262 ms | 15 to 16 ms |
@@ -159,16 +159,16 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | Keystroke in the composer | 5,000 turns | p99 1.3 ms | same |
 | Scroll frame | 5,000 turns | p99 1.5 ms | same |
 | Palette open / keystroke | 50,000 threads | 12.5 / 4.3 ms | same |
-| Palette open after a shell change, key to painted | 50,000 threads | 10.5 to 17 ms (main b96795b) | 5.2 to 7.4 ms |
+| Palette open after a shell change, key to painted | 50,000 threads | 10.5 to 17 ms (2026-12-10) | 5.2 to 7.4 ms |
 | Palette open over a 5,000-turn thread after a shell change, key to painted | 50,000 threads | not measured | 6.3 to 9.3 ms (about 3 ms ours; the rest Rune mounting the overlay and stepping its motion) |
 | Scroll frame, every turn open, a picture and a visual every fifth turn | 5,000 turns | not measured | p50 0.8 to 1.0 ms, p99 1.2 to 2.0 ms quiet (budget p99 under one frame; mostly Rune's layout and paint) |
-| A swarm's Artifacts page rebuilt (a hover, a key in a comment) | 1,000 artifacts (the most a swarm keeps) | p99 0.7 to 1.2 ms, every row built (main 696e181) | p99 0.22 to 0.28 ms, the index virtual (budget under 1 ms) |
-| The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.3 to 2.3 / 2.5 to 3.9 ms |
-| An idle thread starts a run and moves to the top of its project | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 19 ms at 50k (main 40e69e8) | 2.0 to 3.6 / 6.9 to 10 ms (half of it Rune re-keying every virtual row; budget at 50k: one 60 Hz frame) |
+| A swarm's Artifacts page rebuilt (a hover, a key in a comment) | 1,000 artifacts (the most a swarm keeps) | p99 0.7 to 1.2 ms, every row built (2026-12-11) | p99 0.22 to 0.28 ms, the index virtual (budget under 1 ms) |
+| The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (2026-12-10) | 1.3 to 2.3 / 2.5 to 3.9 ms |
+| An idle thread starts a run and moves to the top of its project | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 19 ms at 50k (2026-12-11) | 2.0 to 3.6 / 6.9 to 10 ms (half of it Rune re-keying every virtual row; budget at 50k: one 60 Hz frame) |
 | A waiting thread starts a run and leaves the Inbox | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 15.5 to 21 ms at 50k, the list built again (main 5008761) | 3.3 to 5.4 / 8.3 to 13.4 ms, its row moved in the list (budget at 50k: one 60 Hz frame) |
 | The top thread asks for an approval, then works again | 10,000 / 50,000 threads | 14 to 19 ms at 50k, the list built again (main 5008761) | 2.9 to 4.1 / 5.2 to 7.3 ms |
-| A thread in the closed Settled fold changes, under a swarm's page | 50,000 threads, 4,500 of the swarm's settled | 9.2 to 9.5 ms, the list built again (main 3ce64cf) | 0.9 to 1.5 ms, the list kept |
-| A long-lived swarm's Threads tab with Settled open, a frame | 4,500 settled threads | 4.0 to 5.7 ms, every row built (main c591b44) | 0.14 to 0.21 ms, the rows virtual (budget p99 under 2 ms) |
+| A thread in the closed Settled fold changes, under a swarm's page | 50,000 threads, 4,500 of the swarm's settled | 9.2 to 9.5 ms, the list built again (2026-12-11) | 0.9 to 1.5 ms, the list kept |
+| A long-lived swarm's Threads tab with Settled open, a frame | 4,500 settled threads | 4.0 to 5.7 ms, every row built (2026-12-11) | 0.14 to 0.21 ms, the rows virtual (budget p99 under 2 ms) |
 | A1's motion after those events (rows rising, words cross-fading, counts rolling), each frame | 10,000 / 50,000 threads | (A1, 7a941a0) | p50 0.13 to 0.15 ms, p99 about 0.6 ms |
 
 The daemons (`native/apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
@@ -194,7 +194,7 @@ page under 5 ms. A page picks its 50 tasks from index columns and reads only tho
 labels from the labels' index (or from the few tasks a filter keeps, or, when a status holds most
 tasks, by taking the other statuses' labels away), and finds waiting reviews by a partial index.
 
-| Page, 10,000 tasks | Before (main ca582b7) | After |
+| Page, 10,000 tasks | Before (2026-12-11) | After |
 | --- | --- | --- |
 | Tasks by priority (the default) | 7.5 ms | 2.0 ms |
 | Newest / updated | 6.5 / 6.3 ms | 1.3 to 1.6 ms |
