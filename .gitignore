@@ -15,3 +15,8 @@ web/**/.turbo/
 web/**/.cache/
 web/**/*.tsbuildinfo
 !web/apps/*/public/**/*.png
+# web/: hosting builds (Nitro's presets) and Alchemy's local state
+web/**/.vercel/
+web/**/.output/
+web/**/.nitro/
+web/infra/.alchemy/

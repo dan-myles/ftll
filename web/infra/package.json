@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/infra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#infra/*": "./*"
+  },
+  "scripts": {
+    "clean": "git clean -xdf node_modules .cache .turbo",
+    "deploy": "alchemy deploy --config site/index.ts",
+    "deploy:preview": "alchemy deploy --config site/index.ts --stage preview",
+    "deploy:prod": "alchemy deploy --config site/index.ts --stage prod",
+    "destroy": "alchemy destroy --config site/index.ts",
+    "destroy:preview": "alchemy destroy --config site/index.ts --stage preview",
+    "plan": "alchemy plan --config site/index.ts",
+    "plan:prod": "alchemy plan --config site/index.ts --stage prod",
+    "domain:plan": "alchemy plan --config domain/index.ts --stage prod",
+    "domain:deploy": "alchemy deploy --config domain/index.ts --stage prod",
+    "domain:destroy": "alchemy destroy --config domain/index.ts --stage prod",
+    "dns:export": "bun dns/export.ts",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
+    "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
+    "typecheck": "tsrs --noEmit --emitDeclarationOnly false"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:infra",
+    "@alchemy.run/frontend-frameworks": "catalog:infra",
+    "@effect/platform-bun": "catalog:",
+    "@ftll/site": "workspace:*",
+    "alchemy": "catalog:infra",
+    "effect": "catalog:",
+    "vercel": "catalog:infra"
+  },
+  "devDependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "@ftll/oxlint-config": "workspace:*",
+    "@ftll/tsconfig": "workspace:*",
+    "@types/bun": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "tsrs": "catalog:",
+    "typescript": "catalog:"
+  }
+}
