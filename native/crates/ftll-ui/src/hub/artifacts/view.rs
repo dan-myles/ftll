@@ -521,7 +521,7 @@ fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
     };
     if let Some(why) = &studio.failed {
         out.push(
-            row()
+            motion::words(th, row())
                 .key("artifact-studio-failed")
                 .w_full()
                 .gap(space::X2)
@@ -570,7 +570,7 @@ fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
         words.push_str(th.tr("keeps its own store"));
     }
     out.push(
-        text::caption(th, words)
+        motion::words(th, text::caption(th, words))
             .key("artifact-studio-live")
             .color(th.ink3),
     );
@@ -582,7 +582,7 @@ fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
     if !blocked.is_empty() {
         let hosts = blocked.join(", ");
         out.push(
-            row()
+            motion::unfold(row())
                 .key("artifact-studio-cdns")
                 .w_full()
                 .gap(space::X2)
@@ -1312,7 +1312,8 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
             .w_full()
             .h(0.0)
             .child(
-                col()
+                motion::page(th, col())
+                    .instant_entrances()
                     .key("artifact-studio-full")
                     .grow(1.0)
                     .shrink()
@@ -1323,6 +1324,13 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                     .children(reader(s, th, open, wide, picker)),
             );
     }
+    // Switch the whole reader at once. Fading its scroll container leaves a second
+    // header over the expanded page and dims the preview on the way back.
+    let reader = if artifacts.open.as_ref().is_some_and(|open| studio_live(s, open)) {
+        motion::page(th, col()).instant_entrances()
+    } else {
+        col()
+    };
     let mut page = row()
         .key("artifacts")
         .role("region")
@@ -1331,7 +1339,7 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
         .w_full()
         .h(0.0)
         .child(
-            col()
+            reader
                 .key("artifact-reader")
                 .grow(1.0)
                 .shrink()

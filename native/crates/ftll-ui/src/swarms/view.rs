@@ -64,10 +64,13 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .center_y()
         .child(text::line(th, th.tr("Swarms"), text::UI_STRONG).color(th.ink))
         .children((!said.is_empty()).then(|| {
-            text::clipped(th, said.join(", "), text::UI)
-                .key("swarms-working")
-                .color(th.ink3)
-                .shrink()
+            motion::words(
+                th,
+                text::clipped(th, said.join(", "), text::UI)
+                    .key(format!("swarms-working.{working}.{batches}"))
+                    .color(th.ink3)
+                    .shrink(),
+            )
         }))
 }
 
@@ -188,7 +191,7 @@ fn empty(s: &State, th: &Theme) -> El {
 fn list(s: &State, th: &Theme) -> El {
     let mut list = col().key("swarms-list").w_full().gap(space::X4);
     for swarm in &s.orchestrators {
-        list = list.child(entry(s, th, swarm));
+        list = list.child(motion::unfold_late(entry(s, th, swarm)));
     }
     // What a swarm and a batch are stays a line away, quieter, under the list.
     list.child(
@@ -264,8 +267,12 @@ fn entry(s: &State, th: &Theme, swarm: &Orchestrator) -> El {
         .gap(space::X2)
         .child(row)
         .children(running(s, swarm).into_iter().map(|batch| {
-            el().w_full()
-                .pl(space::X5)
-                .child(crate::captains::swarm::card(th, batch, now))
+            // A newer batch can arrive above this one. Keep the progress cells with their batch.
+            motion::unfold_late(
+                el().key(format!("swarms-batch-{}", batch.id))
+                    .w_full()
+                    .pl(space::X5)
+                    .child(crate::captains::swarm::card(th, batch, now)),
+            )
         }))
 }

@@ -513,7 +513,7 @@ Five patterns cover most of the app.
   contrast. Under Reduce Motion the new words appear in place. Landing whole is a deliberate cut and step: words that land as their sheet re-centres around
   content arriving with them (a join's six words) ride the sheet, and that ride is the sheet's.
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
-  Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
+  Inbox, a thread; a project swarm's tabs; each Settings page). The
   new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
   through each other.
 - **Unfold** (`motion::unfold`): a card that opens in the flow and pushes the page down (the Pull
@@ -552,8 +552,8 @@ motion for them (`Tx::animated`):
   transcript; a thread's queue changing or failing, and its messages' delivery while their
   machine is away; a PR linked, unlinked or changing state, an issue linked, Resumes at set, a
   worktree parked; what a thread is set to (its agent, model and mode) and its permissions;
-- a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page of
-  the same view, the swarms, the fleet, the automations, a thread's git status (an agent writing
+- a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page or its
+  selected task, the swarms, the fleet, the automations, a thread's git status (an agent writing
   a file, a commit: the bar's ↑ and the git action's label);
 - the answer to an act the user waits on (`motion::ui_beat`): git actions (a commit message
   written, a commit or push done, a link, a pull request found, a thread made), scripts (a run,
@@ -650,7 +650,10 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Terminal tabs | When a tab closes, the others slide together on `SNAP`. A background tab closing leaves the focused pane and keyboard input in place. | `motion-terminal-tabs`, `terminal::view::strip` |
 | Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too. The thread's bar names another thread at once, and clears before a new title rises on the open one | `app::view`, `settings::view`, `thread::bar` |
 | Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
-| Board | tasks and posts rise in, move when they change place, fade when they leave the view; a new task status rises at full contrast after the old line clears; the list and a task's detail replace each other as screens | `hub::board::view`, `motion-board` |
+| Board | Tasks and posts rise into the list. The list stays visible until the requested task arrives. The detail and list replace each other at full contrast. Renewing a lease changes its caption. Granting another review round folds the request away. | `hub::board::view`, `motion-board`, `motion-board-review` |
+| Artifact Studio | Retry replaces the error with the live status. Expanding or restoring the reader clears the old header and keeps the preview visible. | `hub::artifacts::view`, `motion-studio` |
+| Swarms | A new swarm or batch unfolds as the rows below make room. Each batch keeps its progress cells and count when another batch starts. The last item closes the running card. New swarm uses the shared solid sheet. | `swarms::view`, `motion-swarms` |
+| Connection | The lamp changes its line when the link drops or returns. The details unfold below the lamp. The strip folds away two seconds after reconnection. Retry counts and round-trip times update in place. | `connection`, `app::banner`, `motion-connection` |
 | Add a machine over SSH (P2) | Each step enters once. When a copy ends, its figures clear before the next step enters. The result and its check follow the same baseline as the sheet resizes. The form, progress and outcome each replace the previous screen. | `machines::ssh` (screen, enter, replace, appear) |
 | Named swarm page | The selection glides between Chat, Issues and Drive. Keys keep each icon and label in place. The incoming page rises at full contrast (`motion::page`). See `motion-swarm`. | `captains::view`, `parts::panel_tabs` |
 | Batch view (H10) | an open batch is a place: a "Batch" crumb at the end of the swarm's tabs the lit pill moves to, and any other tab leaves it; while it runs the landed count rolls and items' words cross-fade; settled, the summary takes the standing line's place at once and the report rises in | `captains::swarm::view`, `hub::memory::tabs`, `captains::view::tabs` |

@@ -13,7 +13,7 @@ use rune::{El, col, row};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, glass, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, space, text};
 
 /// A link lost this long reads as offline rather than reconnecting.
 pub const OFFLINE_AFTER: i64 = 30_000;
@@ -143,7 +143,14 @@ pub fn lamp(s: &State, th: &Theme) -> El {
             .px(space::X4)
             .border_sides(glass::BOTTOM, th.line)
             .child(parts::mark(th, status))
-            .child(text::caption(th, line).color(th.ink2).shrink()),
+            // Round-trip samples change in place. Only a new state moves the line.
+            .child(motion::words(
+                th,
+                text::caption(th, line)
+                    .key(format!("lamp-line.{status:?}"))
+                    .color(th.ink2)
+                    .shrink(),
+            )),
         th.hover,
     )
     .on_press(|s: &mut State| s.offline.card = !s.offline.card)
@@ -228,7 +235,7 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
             )
     });
     Some(
-        col()
+        motion::unfold_late(col())
             .key("connection-card")
             .w_full()
             .px(space::X4)
@@ -425,6 +432,36 @@ pub fn scene_back(s: &mut State) {
         machine: ftll_protocol::MachineId("stapler".into()),
         log,
     });
+}
+
+/// Inspect the link, lose it long enough to go offline, and reconnect to the same commander.
+pub fn scene_motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    use ftll_client::Update;
+    scene_client(s);
+    let connected = Update::Connected {
+        machine: "stapler".into(),
+        log: s.store.log.clone().unwrap(),
+    };
+    s.motion.play(Feed::new(vec![
+        (0.35, Step::Act(|s| s.offline.card = true)),
+        (1.0, Step::Act(|s| s.offline.card = false)),
+        (
+            1.65,
+            Step::update(Update::Disconnected {
+                reason: "connection refused".into(),
+            }),
+        ),
+        (
+            2.3,
+            Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER)),
+        ),
+        (3.0, Step::update(connected)),
+        (
+            5.05,
+            Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER + BACK_FOR)),
+        ),
+    ]));
 }
 
 pub fn scene_here(s: &mut State) {

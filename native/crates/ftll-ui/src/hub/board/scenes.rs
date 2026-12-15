@@ -403,6 +403,40 @@ pub fn task_detail(s: &mut State) {
     show(s, p);
 }
 
+/// Open a task, receive a lease renewal and a grant, then return to the updated list.
+pub fn review(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    let update = |page| {
+        Step::update(Update::Stream {
+            topic: Topic::Board,
+            item: StreamItem::Board(Box::new(page)),
+        })
+    };
+    task_detail(s);
+    let mut detail = s.board_page().unwrap().clone();
+    s.board_open(None);
+    show(s, page(view(s)));
+    let mut steps = vec![
+        (0.3, Step::Act(|s| s.board_open(Some(10_402)))),
+        (0.45, update(detail.clone())),
+    ];
+    let task = &mut detail.detail.as_mut().unwrap().task;
+    task.lease.as_mut().unwrap().until += 10 * MIN;
+    steps.push((1.0, update(detail.clone())));
+    let task = &mut detail.detail.as_mut().unwrap().task;
+    let review = task.review.as_mut().unwrap();
+    review.waiting = false;
+    review.cap += 1;
+    *detail.tasks.iter_mut().find(|row| row.seq == task.seq).unwrap() = task.clone();
+    detail.waiting -= 1;
+    steps.push((1.6, update(detail.clone())));
+    steps.push((2.4, Step::Act(|s| s.board_open(None))));
+    detail.view.open = None;
+    detail.detail = None;
+    steps.push((2.55, update(detail)));
+    s.motion.play(Feed::new(steps));
+}
+
 /// A Board with nothing on it yet.
 pub fn empty(s: &mut State) {
     crate::hub::scenes::page(s);

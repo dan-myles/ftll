@@ -341,6 +341,16 @@ pub fn studio_failed(s: &mut State) {
     s.hub.artifacts.studio.failed = Some("WebKit is unavailable".into());
 }
 
+/// Retry a failed page, expand it, then restore the reader and its comment rail.
+pub fn studio_motion(s: &mut State) {
+    studio_failed(s);
+    s.motion.play(Feed::new(vec![
+        (0.35, Step::Act(State::studio_retry)),
+        (1.0, Step::Act(|s| s.artifact_expand(true))),
+        (1.7, Step::Act(|s| s.artifact_expand(false))),
+    ]));
+}
+
 /// A reference to code in the publisher's checkout.
 pub fn code(s: &mut State) {
     open(s, "session-ref", Kind::CodeRef, None, "", Vec::new());

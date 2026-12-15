@@ -33,7 +33,10 @@ pub fn beat(store: &Store, update: &Update) -> bool {
     match item {
         StreamItem::Event(record) => event_beat(&record.event),
         StreamItem::Queue(_) => store.queue.is_some(),
-        StreamItem::Board(page) => store.board.as_ref().is_some_and(|old| old.view == page.view),
+        StreamItem::Board(page) => store.board.as_ref().is_some_and(|old| {
+            old.view == page.view
+                || (old.view.project == page.view.project && old.view.open != page.view.open)
+        }),
         StreamItem::Hub(_) => !store.hubs.hubs.is_empty(),
         StreamItem::Fleet(_) => store.fleet.is_some(),
         // The fleet map (V2): a sample lands at once; its particles carry the motion.
@@ -122,13 +125,21 @@ pub(crate) fn device(s: &mut State, event: ftll_client::DeviceEvent, tx: &mut Tx
 /// Applies `update` from the commander, asking for motion when it is a [`beat`] (or an approval
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
-    // Connection lamp (O2): "Back" folds away on its own, with one wake rather than a pacer.
-    if matches!(update, Update::Connected { .. }) && s.offline.lost_at.is_some() {
-        tx.wake_after(std::time::Duration::from_millis(
-            crate::connection::BACK_FOR as u64 + 50,
-        ));
-    }
-    let beat = beat(&s.store, &update) || ui_beat(s, &update);
+    // Animate the first drop and the return. A retry only updates the counter.
+    let link = match &update {
+        Update::Disconnected { .. } => s.offline.connected_at.is_some(),
+        Update::Connected { machine, .. } if s.offline.lost_at.is_some() => {
+            // Only the same commander shows "Back". One wake folds it away.
+            if s.offline.commander.as_deref() == Some(machine.as_str()) {
+                tx.wake_after(std::time::Duration::from_millis(
+                    crate::connection::BACK_FOR as u64 + 50,
+                ));
+            }
+            true
+        }
+        _ => false,
+    };
+    let beat = link || beat(&s.store, &update) || ui_beat(s, &update);
     // At the top, hold the list while Rune grows a new row into place.
     // Farther down, let the virtual list anchor the reader's row instead.
     if beat
@@ -491,6 +502,15 @@ impl Motion {
 /// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    // The one wake scheduled on reconnect must also invalidate an otherwise idle window.
+    if s.offline
+        .back_at
+        .is_some_and(|back| s.sidebar.now() - back >= crate::connection::BACK_FOR)
+    {
+        s.offline.back_at = None;
+        tx.animated();
+        changed = true;
+    }
     // Fade the backing once the moving rows have landed.
     if s.motion.reduced() {
         s.motion.crossing.clear();

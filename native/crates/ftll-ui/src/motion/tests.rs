@@ -659,7 +659,22 @@ fn the_beats_spring_without_snapping() {
                 "motion-mentions" => &["reference-list/"],
                 "motion-prompt-link" => &["home-recent-"],
                 "motion-import" => &["session-preview-"],
-                "motion-board" => &["board-task-"],
+                "motion-board" | "motion-board-review" => {
+                    &["board-task-", "board-detail", "board-grant", "board-sections"]
+                }
+                "motion-studio" => &[
+                    "artifact-studio-",
+                    "artifact-reader/",
+                    "artifact-head/",
+                    "artifact-versions/",
+                ],
+                "motion-swarms" => &["swarms-list/", "swarms-working.", "named-swarm-glass/"],
+                "motion-connection" => &[
+                    "connection-lamp/",
+                    "connection-card/",
+                    "connection-strip",
+                    "connection-back",
+                ],
                 "motion-artifact-comments" => &[
                     "artifact-rail/",
                     "artifact-comment-",
