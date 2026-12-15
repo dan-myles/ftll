@@ -2265,6 +2265,7 @@ dependencies = [
 name = "ftll-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ftll-backend",
  "ftll-chart",
  "ftll-client",
@@ -2275,8 +2276,10 @@ dependencies = [
  "ftll-opencode",
  "ftll-otlp",
  "ftll-protocol",
+ "ftll-provision",
  "ftll-release",
  "ftll-satellite",
+ "ftll-secrets",
  "ftll-store",
  "ftll-testkit",
  "jiff",
@@ -2325,6 +2328,7 @@ dependencies = [
  "ftll-mcp",
  "ftll-otlp",
  "ftll-protocol",
+ "ftll-provision",
  "ftll-satellite",
  "ftll-secrets",
  "ftll-store",
@@ -2480,6 +2484,7 @@ name = "ftll-provision"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "ftll-release",
  "ftll-secrets",
  "ftll-store",
  "http-body-util",

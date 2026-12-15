@@ -284,6 +284,8 @@ impl MachineCommand {
             C::Build(_) => Target::Commander,
             // Self-update (U6): the commander runs it, and hands a machine its binary itself.
             C::Update(_) => Target::Commander,
+            // Boat machines (V1): the commander rents them.
+            C::Provision(_) => Target::Commander,
         }
     }
 }

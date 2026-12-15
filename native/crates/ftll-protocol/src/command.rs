@@ -446,6 +446,9 @@ pub enum Command {
     Fleet(crate::fleet::Command),
     #[serde(untagged)]
     Device(crate::fleet::Device),
+    // Boat machines (V1): the commander rents and runs them.
+    #[serde(untagged)]
+    Provision(crate::provision::Command),
 }
 
 impl Command {
@@ -498,6 +501,8 @@ impl Command {
                 // `device.*` itself, on a device host's own link.
                 | Command::Fleet(_)
                 | Command::Device(_)
+                // Boat machines (V1): the commander rents machines itself.
+                | Command::Provision(_)
         )
     }
 }
@@ -757,4 +762,7 @@ pub enum Reply {
     // Build hosts and device mirrors (F1)
     #[serde(untagged)]
     Fleet(crate::fleet::Reply),
+    // Boat machines (V1)
+    #[serde(untagged)]
+    Provision(crate::provision::Reply),
 }

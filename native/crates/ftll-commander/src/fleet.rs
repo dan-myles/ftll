@@ -174,6 +174,12 @@ impl Live {
             .collect()
     }
 
+    // Boat machines (V1)
+    /// `machine`'s backend health, as it last reported it.
+    pub(crate) fn backend_of(&self, machine: &MachineId) -> Option<BackendHealth> {
+        self.health(machine)
+    }
+
     fn health(&self, machine: &MachineId) -> Option<BackendHealth> {
         self.lock().get(machine).and_then(|seen| seen.backend.clone())
     }

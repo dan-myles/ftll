@@ -172,6 +172,8 @@ impl Core {
                 &crate::build::BUILD,
                 // Build hosts and device mirrors (F1)
                 &crate::devices::DEVICES,
+                // Boat machines (V1)
+                &crate::provision::SUBJECT,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

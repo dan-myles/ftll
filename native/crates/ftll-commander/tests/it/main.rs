@@ -18,6 +18,8 @@ mod mirror;
 mod mirror_simulation;
 mod outbox_simulation;
 mod perf;
+// Boat machines (V1)
+mod provision;
 mod recovery;
 mod routing;
 mod scheduler_simulation;

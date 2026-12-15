@@ -3,6 +3,8 @@
 
 // MCP for everything
 mod agent;
+// Boat machines (V1)
+mod boat;
 mod commander;
 // Artifacts (H5)
 mod e2e_approvals;

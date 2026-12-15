@@ -64,6 +64,8 @@ pub mod mirror;
 pub mod network;
 pub mod outbox;
 pub mod placement;
+// Boat machines (V1)
+pub mod provision;
 // Outbox and the decision queue
 pub mod queue;
 // Dogfood follow-ups (F3)

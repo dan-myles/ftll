@@ -124,6 +124,8 @@ pub struct Commander {
     builds: crate::build::Live,
     // Portable secrets (K2)
     secrets: crate::secrets::Secrets,
+    // Boat machines (V1)
+    provision: crate::provision::Provision,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -140,6 +142,12 @@ impl Commander {
     /// Makes `store` the commander's secret store (tests; an operator's vault).
     pub fn set_secrets(&self, store: Arc<dyn ftll_secrets::SecretStore>) {
         self.secrets.set(store);
+    }
+
+    // Boat machines (V1)
+    /// Machines rented from Boat.
+    pub fn provision(&self) -> &crate::provision::Provision {
+        &self.provision
     }
 
     // Export, import, backup (P3)
@@ -168,14 +176,16 @@ impl Commander {
         let dir = dir.to_owned();
         let data = dir.clone();
         let at_home = home.clone();
-        let (core, trust) = tokio::task::spawn_blocking(move || {
+        let (core, trust, provision) = tokio::task::spawn_blocking(move || {
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
             core.set_home(at_home);
             let trust = Trust::open(&dir, &dir.join(crate::core::DATABASE))?;
+            // Boat machines (V1): its ledger, on the database the core just brought up to date.
+            let provision = crate::provision::Provision::open(&dir)?;
             // A crash mid-upload leaves a staged file behind; one commander per folder, so none is
             // in use now.
             crate::blobs::Blobs::new(dir.join(crate::blobs::FOLDER)).sweep_staged()?;
-            Ok::<_, std::io::Error>((core, trust))
+            Ok::<_, std::io::Error>((core, trust, provision))
         })
         .await
         .map_err(std::io::Error::other)??;
@@ -219,6 +229,8 @@ impl Commander {
             transfers: crate::transfer::Runs::new(&data),
             // Builds (F2)
             builds: crate::build::Live::new(&data),
+            // Boat machines (V1)
+            provision,
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -254,6 +266,8 @@ impl Commander {
         tokio::spawn(crate::build::run(Arc::downgrade(&commander)));
         // Build hosts and device mirrors (F1): leases settle and renew, and a crash's are finished.
         tokio::spawn(crate::devices::run(Arc::downgrade(&commander)));
+        // Boat machines (V1): the driver, then reconcile and refresh.
+        crate::provision::start(&commander);
         Ok(commander)
     }
 

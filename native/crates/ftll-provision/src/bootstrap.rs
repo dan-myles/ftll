@@ -242,7 +242,7 @@ mkdir "$WORK/oc"
 tar -xzf "$WORK/opencode.tgz" -C "$WORK/oc" --no-same-owner package/bin/opencode || exit 42
 install -m 0755 "$WORK/oc/package/bin/opencode" "$BIN/opencode"
 export PATH="$BIN:$PATH"
-"$BIN/opencode" --version 2>/dev/null | grep -qx "$OC_VERSION" || { echo "ftll: OpenCode reports another version" >&2; exit 43; }
+"$BIN/opencode" --version 2>/dev/null | grep -Eq "(^|[^0-9.])v?$(printf '%s' "$OC_VERSION" | sed 's/[.]/[.]/g')([^0-9.]|$)" || { echo "ftll: OpenCode reports another version" >&2; exit 43; }
 "#,
     );
     let _ = writeln!(w, "export FTLL_DATA_DIR=\"$DATA\"");
