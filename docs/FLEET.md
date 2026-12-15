@@ -598,7 +598,7 @@ machine; B1 adds `3d`, `baku` and `simlock`, F1 the others.
 
 | PR | What |
 | --- | --- |
-| B1.1 | This section; `fleet.3d` and slots; `baku` and `gpu` labels; capabilities; Baku installed by itself (protocol 97); the tile; doctor; `ftll machines role --3d`. |
+| B1.1 | This section; `fleet.3d` and slots; `baku` and `gpu` labels; capabilities; Baku installed by itself (protocol 98); the tile; doctor; `ftll machines role --3d`. |
 | B1.2 | `ftll_3d` on the satellite, the skill, settling with artifacts. |
 | B1.3 | Takes, the `Stage` lane, `scene.watch`, the 3D tab with filmstrip and orbit. |
 | B1.4 | Settings › Worker tools. |
