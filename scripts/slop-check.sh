@@ -25,9 +25,7 @@ fi
 
 # 2. Comments say what they protect, not which review or pull request found it. Since the move to
 #    the public repository, `#N` and old main SHAs point at the private archive (docs/slop P1).
-#    S1 removes the exclusion (here and in 3) once F1's branch, which edits that file, has landed.
-hits=$(git grep -nE '//.*(reviews? of #[0-9]|PR #[0-9]|\(#[0-9]+\))' -- '*.rs' \
-    ':!native/crates/ftll-commander/tests/it/perf.rs')
+hits=$(git grep -nE '//.*(reviews? of #[0-9]|PR #[0-9]|\(#[0-9]+\))' -- '*.rs')
 if [ -n "$hits" ]; then
     fail "A comment cites a review or pull request number; say what the code protects instead:"
     echo "$hits" >&2
@@ -35,8 +33,7 @@ fi
 
 # 3. Comments don't cite commits from main's history before the move to the public repository
 #    ("main 9d70ed0", "the review of 067b541"): those SHAs aren't in this history. Give a date.
-hits=$(git grep -nE '//.*(main|review of) [0-9a-f]{7}' -- '*.rs' \
-    ':!native/crates/ftll-commander/tests/it/perf.rs')
+hits=$(git grep -nE '//.*(main|review of) [0-9a-f]{7}' -- '*.rs')
 if [ -n "$hits" ]; then
     fail "A comment cites a commit SHA; give the date or say what changed instead:"
     echo "$hits" >&2

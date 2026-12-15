@@ -439,7 +439,7 @@ fn swarms() -> (tempfile::TempDir, Core, i64) {
 
 /// Every hub as a client's `subscribe_hub` reads it again after a change, under the commander's
 /// lock, over 20 swarms with a long history each: best of five under 50 ms. It was 2.2 to 3.5 s
-/// (main 23846ab): the summaries of each shown wake read the whole inbox, every project's (#88);
+/// (2026-12-11): the summaries of each shown wake read the whole inbox, every project's;
 /// then 53 ms, the overview's usage, day and dream counts reading history (hub step 3: 16 ms).
 #[test]
 #[cfg_attr(
