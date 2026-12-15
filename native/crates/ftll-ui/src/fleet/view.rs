@@ -487,7 +487,9 @@ fn lead(th: &Theme, status: Status, key: &str) -> El {
 /// busy to 2 of 2, Installing to ready) they change as words: the old clear, the new land
 /// readable. `key` names the caption; its words are the key of what it says.
 fn caption_under(th: &Theme, key: &str, words: String, color: rune::Color) -> El {
-    theme::motion::unfold(
+    // Late: its words show once the lines it pushes (or the lines folding away under it) have
+    // given their room back.
+    theme::motion::unfold_late(
         col().key(key.to_owned()).w_full().child(theme::motion::words(
             th,
             text::caption(th, words.clone())
