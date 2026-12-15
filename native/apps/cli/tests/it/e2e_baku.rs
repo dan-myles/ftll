@@ -50,6 +50,19 @@ with simple coloured materials (a Principled BSDF's Base Color). Then `render` i
 eevee_fast, and `close` the scene with path `lighthouse.blend`. Reply with one line saying what \
 you built.";
 
+/// Removes a folder when dropped, panics included.
+struct RemoveDir(std::path::PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scopeguard_dir(dir: std::path::PathBuf) -> RemoveDir {
+    RemoveDir(dir)
+}
+
 /// Follows `thread` until a run ends, approving each request once as a person would.
 async fn follow(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> String {
     let mut watcher = Client::connect_as(addr, Some(auth.to_owned())).await;
@@ -225,6 +238,9 @@ async fn an_agent_models_a_lighthouse_and_the_3d_tab_watches_it_built() {
         .stderr(log_file(&root, "studio"));
     let (satellite, _) = spawn(satellite, LISTENING, "studio").expect("the satellite starts");
     let _satellite = Stopping(satellite);
+    // Baku's runtime, which a deep temporary data folder puts in /tmp: gone with the test.
+    let runtime = ftll_satellite::baku::Home::new(&root.join("studio")).runtime();
+    let _runtime = scopeguard_dir(runtime);
     let auth = local_auth(&root.join("commander"));
     let mut client = Client::connect_as(addr, Some(auth.clone())).await;
 

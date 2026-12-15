@@ -370,10 +370,10 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                 );
             }
             let opened = match path {
-                Some(path) => {
-                    let file = in_path(&root, &path)?;
-                    ba(home, &session, "session.open", &json!({ "path": file }), wait).await?
-                }
+                Some(path) => match in_path(&root, &path) {
+                    Ok(file) => ba(home, &session, "session.open", &json!({ "path": file }), wait).await,
+                    Err(why) => Err(why),
+                },
                 None => {
                     let mut params = Map::new();
                     for (key, value) in [("width", width), ("height", height), ("fps", fps)] {
@@ -381,7 +381,18 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
                             params.insert(key.into(), value.into());
                         }
                     }
-                    ba(home, &session, "session.reset", &Value::Object(params), wait).await?
+                    ba(home, &session, "session.reset", &Value::Object(params), wait).await
+                }
+            };
+            let opened = match opened {
+                Ok(opened) => opened,
+                // A scene that never opened is no scene: nothing watches it, nothing settles it.
+                Err(why) => {
+                    if !scene.stage.borrow().open {
+                        drop(_one);
+                        all.remove(thread);
+                    }
+                    return Err(why);
                 }
             };
             scene.take("open", "opened the scene".into(), None);
@@ -860,6 +871,7 @@ mod tests {
                 .is_err(),
             "closed means closed"
         );
+        let _ = std::fs::remove_dir_all(home.runtime());
     }
 
     /// The viewport camera renders a scene that has no camera or light of its own, from two
@@ -925,6 +937,7 @@ mod tests {
             "nothing left behind: {text}"
         );
         end(&home, &thread).await;
+        let _ = std::fs::remove_dir_all(home.runtime());
     }
 
     /// A low-poly lighthouse on a rock, one edit a take, with a viewport frame of each: the 3D
@@ -983,6 +996,7 @@ mod tests {
             "open and each step"
         );
         end(&home, &thread).await;
+        let _ = std::fs::remove_dir_all(home.runtime());
     }
 
     #[test]
