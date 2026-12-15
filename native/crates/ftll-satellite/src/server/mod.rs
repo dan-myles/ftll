@@ -754,8 +754,11 @@ impl<B: Backend> Server<B> {
         };
         tokio::spawn(async move {
             // As `update.apply`: accepted only once the watchdog runs.
-            let outcome = match updater.take_release(Some(&source), &tag).await {
-                Ok(()) => updater.restart(),
+            let outcome = match updater.begin() {
+                Ok(busy) => match updater.take_release(&busy, Some(&source), &tag).await {
+                    Ok(()) => updater.restart(&busy),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             };
             let restarting = outcome.is_ok();
@@ -796,8 +799,11 @@ impl<B: Backend> Server<B> {
             // Accepted only once the watchdog runs: it waits for this process to let go of the
             // data folder before it starts the new build. If it doesn't start, the old build is
             // back in place and the commander hears why (`restart` has logged it).
-            let outcome = match updater.apply(&blobs, &link, &blob, size).await {
-                Ok(()) => updater.restart(),
+            let outcome = match updater.begin() {
+                Ok(busy) => match updater.apply(&busy, &blobs, &link, &blob, size).await {
+                    Ok(()) => updater.restart(&busy),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             };
             let restarting = outcome.is_ok();

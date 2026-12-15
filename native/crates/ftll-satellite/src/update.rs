@@ -37,9 +37,41 @@ pub struct Updater {
     /// `/proc/self/exe`, which names `<path> (deleted)` once an update has renamed the new build
     /// over it, so it can't be asked again after the swap.
     exe: Option<PathBuf>,
+    /// An update is under way: fetched, installed or restarting. One at a time.
+    busy: std::sync::atomic::AtomicBool,
+}
+
+/// This machine's one update under way, from [`Updater::begin`]. Fetching, installing and
+/// restarting take it, so two updates at once can't share the staging file or keep each other's
+/// new build as `.prev`. Dropping it ends the update.
+#[derive(Debug)]
+pub struct Busy(Arc<Updater>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.busy.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 impl Updater {
+    /// Starts an update, or refuses while another is under way.
+    pub fn begin(self: &Arc<Self>) -> Result<Busy, RpcError> {
+        self.busy
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::Acquire,
+                std::sync::atomic::Ordering::Relaxed,
+            )
+            .map_err(|_| {
+                RpcError::new(
+                    ErrorCode::Conflict,
+                    "an update is already under way on this machine",
+                )
+            })?;
+        Ok(Busy(self.clone()))
+    }
+
     pub fn new(data_dir: PathBuf) -> Arc<Self> {
         let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
         if let Err(error) = &exe {
@@ -48,6 +80,7 @@ impl Updater {
         Arc::new(Self {
             data_dir,
             exe: exe.ok(),
+            busy: Default::default(),
         })
     }
 
@@ -57,6 +90,7 @@ impl Updater {
         Arc::new(Self {
             data_dir,
             exe: Some(exe),
+            busy: Default::default(),
         })
     }
 
@@ -77,7 +111,14 @@ impl Updater {
 
     /// Fetches and installs blob `blob` as this machine's binary. On success the caller
     /// [`Updater::restart`]s, then answers.
-    pub async fn apply(&self, blobs: &Blobs, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+    pub async fn apply(
+        &self,
+        _busy: &Busy,
+        blobs: &Blobs,
+        link: &Link,
+        blob: &BlobId,
+        size: u64,
+    ) -> Result<(), RpcError> {
         // Refused before anything is downloaded.
         let exe = self.exe()?;
         let ticket = match link
@@ -113,7 +154,7 @@ impl Updater {
     /// place: this process keeps running it, and a later update must not keep the new build as
     /// `.prev` over it. Failures are also written to [`LOG`], beside what a watchdog writes, so
     /// they can be read where this process's own log can't.
-    pub fn restart(&self) -> Result<(), RpcError> {
+    pub fn restart(&self, _busy: &Busy) -> Result<(), RpcError> {
         let started = self.start_watchdog();
         if let Err(error) = &started {
             let mut said = format!("update: couldn't start the watchdog: {}", error.message);
@@ -237,7 +278,7 @@ impl Updater {
     /// Installs release `tag` of FTLL, this machine's own asset, from the releases at `api` (GitHub
     /// when `None`), checked against the key compiled into this build. Only a newer version than
     /// this one. On success the caller answers, then [`Updater::restart`]s.
-    pub async fn take_release(&self, api: Option<&str>, tag: &str) -> Result<(), RpcError> {
+    pub async fn take_release(&self, _busy: &Busy, api: Option<&str>, tag: &str) -> Result<(), RpcError> {
         let refused = |error: ftll_release::Error| {
             let code = if error.refused() {
                 ErrorCode::BadRequest
@@ -343,12 +384,24 @@ mod tests {
     }
 
     #[test]
+    fn one_update_at_a_time() {
+        let root = tempfile::tempdir().unwrap();
+        let updater = Updater::with_exe(root.path().to_owned(), root.path().join("ftll"));
+        let first = updater.begin().unwrap();
+        let second = updater.begin().unwrap_err();
+        assert_eq!(second.code, ErrorCode::Conflict, "{}", second.message);
+        drop(first);
+        updater.begin().expect("free again once the first ended");
+    }
+
+    #[test]
     fn a_watchdog_that_doesnt_start_puts_the_old_build_back() {
         let root = tempfile::tempdir().unwrap();
         let (updater, exe, _) = installed(root.path());
         // The old build can't run: no watchdog starts from it.
         std::fs::set_permissions(prev_of(&exe), std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(updater.restart().is_err());
+        let busy = updater.begin().unwrap();
+        assert!(updater.restart(&busy).is_err());
         assert!(
             std::fs::read_to_string(&exe).unwrap().contains("# old"),
             "the old build is back"
