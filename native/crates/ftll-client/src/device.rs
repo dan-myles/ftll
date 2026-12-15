@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(mime_for("blob", &[0xff, 0xfe]), "application/octet-stream");
     }
 
-    /// Regression (re-review of #5): the size was checked, then the file read whole.
+    /// Regression: the size was checked, then the file read whole.
     #[test]
     fn a_file_over_the_limit_is_refused_without_reading_it_all() {
         let dir = tempfile::tempdir().unwrap();
@@ -384,7 +384,7 @@ mod tests {
         assert!(error.contains("over 20 MB"), "{error}");
     }
 
-    /// Regression (third review of #5): each read was bounded by the per-file limit only, so
+    /// Regression: each read was bounded by the per-file limit only, so
     /// several files could each be read whole into a draft with room for none of them.
     #[test]
     fn a_file_over_the_drafts_room_is_refused_without_reading_it_all() {
