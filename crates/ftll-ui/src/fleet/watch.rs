@@ -130,6 +130,40 @@ impl State {
         watch.input(Input::Touch { phase, x, y });
     }
 
+    /// A key pressed while `lease`'s mirror has the keyboard. True when the device took it.
+    pub fn mirror_type(&mut self, lease: &str, key: &rune::KeyEvent) -> bool {
+        let Some(watch) = self.fleet.watches.get(lease) else {
+            return false;
+        };
+        let inputs = super::keyboard::inputs(key);
+        let took = !inputs.is_empty();
+        for input in inputs {
+            watch.input(input);
+        }
+        took
+    }
+
+    /// A wheel or trackpad scroll over `lease`'s mirror, as a scroll at the device's middle, in
+    /// device pixels. True when the device took it, so the page under it doesn't scroll.
+    pub fn mirror_scroll(&mut self, lease: &str, wheel: &rune::WheelEvent) -> bool {
+        let Some(watch) = self.fleet.watches.get(lease) else {
+            return false;
+        };
+        let (width, height) = (watch.size.0 as f32, watch.size.1 as f32);
+        if width <= 0.0 {
+            return false;
+        }
+        // A phone is about 400 points wide: a point of wheel moves a point of screen.
+        let pixels = width / 400.0;
+        watch.input(Input::Scroll {
+            dx: wheel.dx * pixels,
+            dy: wheel.dy * pixels,
+            x: width / 2.0,
+            y: height / 2.0,
+        });
+        true
+    }
+
     /// A hardware key under `lease`'s mirror.
     pub fn mirror_key(&mut self, lease: &str, key: super::mirror::Key) {
         let Some(watch) = self.fleet.watches.get_mut(lease) else {

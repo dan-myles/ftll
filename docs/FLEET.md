@@ -362,8 +362,8 @@ The view maps a pointer to device pixels from the meta frame's size and the inpu
 | --- | --- |
 | Click | `touch` begin then end |
 | Drag | `touch` begin, moves at most 60 a second, end |
-| Wheel or trackpad scroll | `scroll` with `dx`, `dy` at the pointer |
-| Typing while the mirror has focus | `key` down and up with the USB HID usage |
+| Wheel or trackpad scroll | `scroll` with `dx`, `dy` in device pixels, at the device's middle |
+| Typing while the mirror has focus (a press gives it focus) | `key` down and up with the USB HID usage, by the US layout, Shift around what needs it; Command shortcuts stay the app's |
 | Home, lock, app switcher, back, rotate | `button` and `orientation` from the toolbar |
 
 Input needs the `operate` scope; `read` devices can watch. The view shows when Simlock reports

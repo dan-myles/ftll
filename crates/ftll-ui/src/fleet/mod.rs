@@ -9,6 +9,7 @@
 //! Each machine's roles and labels come with the fleet (`FleetMachine::host`); a switch on a
 //! tile is a `settings.set` for that machine, shown once the commander's fleet says so.
 
+pub mod keyboard;
 pub mod mirror;
 pub mod scenes;
 pub mod view;

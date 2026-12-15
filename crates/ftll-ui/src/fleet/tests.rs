@@ -383,6 +383,55 @@ fn the_device_tab_mirrors_the_screen_takes_a_touch_and_stops_watching_when_close
     let (_, x, y) = touches[0];
     assert!((x - 180.0).abs() < 2.0 && (y - 390.0).abs() < 2.0, "{x}, {y}");
 
+    // The press gave the mirror the keyboard: typing goes to the device as HID key presses,
+    // Shift around the capital, and a scroll over the picture scrolls the device.
+    use ftll_protocol::fleet::Input;
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("Hi".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    let screen = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("device-screen"))
+        .unwrap()
+        .rect;
+    let mut wheel = rune::WheelEvent::default();
+    wheel.dy = -40.0;
+    wheel.x = screen[0] + screen[2] / 2.0;
+    wheel.y = screen[1] + screen[3] / 2.0;
+    wheel.precise = true;
+    rt.wheel_event(wheel);
+    rt.frame(1.0 / 60.0);
+    let next = || input.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    let typed: Vec<Input> = (0..8).map(|_| next()).collect();
+    let key = |down, usage| Input::Key { down, usage };
+    assert_eq!(
+        typed,
+        [
+            key(true, 0xE1),
+            key(true, 0x0B),
+            key(false, 0x0B),
+            key(false, 0xE1),
+            key(true, 0x0C),
+            key(false, 0x0C),
+            key(true, 0x28),
+            key(false, 0x28),
+        ],
+        "H, i, Enter"
+    );
+    match next() {
+        Input::Scroll { dy, x, y, .. } => {
+            assert!(dy != 0.0, "the wheel moved");
+            assert_eq!((x, y), (180.0, 390.0), "at the device's middle");
+        }
+        other => panic!("{other:?}"),
+    }
+
     // Closing the panel drops the watch: the stream ends and its decoder session goes.
     rt.update(|s, _| s.git.open = false);
     rt.frame(1.0 / 60.0);

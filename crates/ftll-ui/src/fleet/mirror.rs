@@ -109,9 +109,16 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
         ), // design: a device's own screen, not texture
         Picture::Live { pixels, interrupted } => {
             let id = lease.id.clone();
+            let (typing, scrolling) = (id.clone(), id.clone());
             frame
                 .hit()
+                // Pressed, it takes the keyboard: what's typed goes to the device.
+                .focusable(true)
                 .on_drag(move |s: &mut State, drag: &mut rune::Drag, _| s.mirror_touch(&id, drag))
+                .on_key(move |s: &mut State, key: &rune::KeyEvent, _| s.mirror_type(&typing, key))
+                .on_wheel(move |s: &mut State, wheel: rune::WheelEvent, _| {
+                    s.mirror_scroll(&scrolling, &wheel)
+                })
                 .pixels_fit(&pixels, rune::SurfaceFit::Fit) // design: a device's own screen, not texture
                 .children(interrupted.then(|| {
                     row()
