@@ -1,0 +1,32 @@
+[package]
+name = "ftll-provision"
+description = "Machines the commander rents from a provider (Boat): the provider adapter, the durable intent ledger, guardrails, reconcile, bootstrap and the create flow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-secrets.workspace = true
+ftll-store.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time", "sync", "rt"] }
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "net"] }
+
+[lints]
+workspace = true
