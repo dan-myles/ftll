@@ -272,6 +272,19 @@ test("a refused exchange names Vercel's reason and nothing else, and deploys not
   ).toBe(false)
   expect(leaks(refused.output, OIDC)).toEqual([])
 
+  // A bare carriage return is flattened the same way.
+  vercelAnswer = () =>
+    Response.json(
+      { error: "invalid_grant", error_description: "Mismatch\r::warning::cr" },
+      { status: 400 },
+    )
+  const carriage = await bash(await deployScript(dump), deployEnv)
+  expect(carriage.code).toBe(1)
+  expect(carriage.output).toContain(
+    "Vercel issued no token::invalid_grant: Mismatch ::warning::cr.",
+  )
+  expect(carriage.output).not.toContain("\r")
+
   vercelAnswer = () => new Response("<html>bad gateway</html>", { status: 502 })
   const garbled = await bash(await deployScript(dump), deployEnv)
   expect(garbled.code).toBe(1)
@@ -349,4 +362,25 @@ test("the commit step records main's tip, and refuses when the tip's deploy work
   expect(older.output).toContain("Run workflow on main")
   expect(older.summary).toContain("Not deployed: the deploy workflow changed")
   expect(older.summary).not.toContain("Deploying main")
+
+  // A change to the caller alone counts as drift too: e changes
+  // web-deploy-main.yml, so a run started for d refuses at tip e.
+  const e = await commit(CALLER, "v2\n")
+  git(job, "fetch", "--quiet", "--depth=1", "origin", "main")
+  git(job, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+  const callerOnly = await run(d, "caller-only")
+  expect(callerOnly.code).toBe(1)
+  expect(callerOnly.output).toContain(
+    `::error title=Deploy workflow changed::main's tip ${e} changed the deploy workflow since ${d}.`,
+  )
+  expect(callerOnly.out).toBe("")
+
+  // If the run's commit can't be fetched (say the repository went private),
+  // the run fails with the recovery, not git's error alone.
+  const unreachable = await run("f".repeat(40), "unreachable")
+  expect(unreachable.code).toBe(1)
+  expect(unreachable.output).toContain(
+    `::error title=Can't check the deploy workflow::Couldn't fetch ${"f".repeat(40)} (is the repository still public?). Run workflow on main deploys the tip.`,
+  )
+  expect(unreachable.out).toBe("")
 })

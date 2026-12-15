@@ -101,7 +101,10 @@ jobs:
           set -euo pipefail
           tip="$(git rev-parse HEAD)"
           if [ "$tip" != "$RUN_SHA" ]; then
-            git fetch --quiet --no-tags --depth=1 origin "$RUN_SHA"
+            git fetch --quiet --no-tags --depth=1 origin "$RUN_SHA" || {
+              echo "::error title=Can't check the deploy workflow::Couldn't fetch $RUN_SHA (is the repository still public?). Run workflow on main deploys the tip."
+              exit 1
+            }
             if ! git diff --quiet "$RUN_SHA" "$tip" -- .github/workflows/web-deploy.yml .github/workflows/web-deploy-main.yml; then
               printf '### Not deployed: the deploy workflow changed\n\nmain is at `%s`, which changed the deploy workflow since this run'"'"'s commit `%s`. Run workflow on main deploys the tip with the current workflow.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
               echo "::error title=Deploy workflow changed::main's tip $tip changed the deploy workflow since $RUN_SHA. Not deploying it with older steps; Run workflow on main deploys the tip with the current workflow."
