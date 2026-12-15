@@ -1303,6 +1303,9 @@ fn page_frames(page: &str) -> (Vec<Duration>, usize) {
         rt.frame(FRAME);
     }
     rt.settle_all();
+    if matches!(page, "machines-pair" | "ob-machines-pairing") {
+        assert!(rt.find("pairing-qr").is_some(), "{page} shows a QR code");
+    }
     let rebuilds = rt.stats.rebuilds;
     let frames = (0..60)
         .map(|_| {
@@ -1369,5 +1372,27 @@ fn the_issues_screen_builds_within_2_ms_and_rests() {
             best = best.min(emit_spread(&format!("issues.{page}"), 1, &mut frames).1);
         }
         assert!(best < Duration::from_millis(2), "{page}: best p99 {best:?}");
+    }
+}
+
+/// Rebuilding a pairing dialog must reuse the QR drawing as its countdown changes.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn the_pairing_dialogs_build_within_budget_and_rest() {
+    let _alone = budget_alone();
+    for (page, budget) in [("machines-pair", 2.0), ("ob-machines-pairing", 0.5)] {
+        let mut best = Duration::MAX;
+        for _ in 0..3 {
+            let (mut frames, drawn) = page_frames(page);
+            assert_eq!(drawn, 0, "{page} draws while nothing changes");
+            best = best.min(emit_spread(&format!("pairing.{page}"), 1, &mut frames).1);
+        }
+        assert!(
+            best < Duration::from_secs_f64(budget / 1e3),
+            "{page}: best p99 {best:?}"
+        );
     }
 }
