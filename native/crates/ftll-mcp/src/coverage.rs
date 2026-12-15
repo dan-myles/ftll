@@ -368,7 +368,10 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ),
     ("thread.new", Action("thread", "launch")),
     // Repos, not folders (G1): scratch projects are the Commander's alone.
-    ("thread.newScratch", Excluded("only the Commander makes scratch projects")),
+    (
+        "thread.newScratch",
+        Excluded("only the Commander makes scratch projects"),
+    ),
     ("project.add", Action("project", "add")),
     // Projects and scripts (U5)
     ("project.clone", Action("project", "clone")),
