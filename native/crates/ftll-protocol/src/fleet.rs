@@ -168,6 +168,9 @@ impl Default for Roles {
             build: false,
             build_slots: 1,
             devices: false,
+            // Baku (B1): as its derived default was.
+            three_d: false,
+            three_d_slots: 0,
         }
     }
 }

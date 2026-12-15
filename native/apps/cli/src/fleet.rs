@@ -74,7 +74,14 @@ fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
 
 fn command(args: Vec<String>) -> Result<(), Failure> {
     let args = Args::parse(args)?;
-    args.only(&["--threads", "--build", "--build-slots", "--devices", "--3d", "--labels"])?;
+    args.only(&[
+        "--threads",
+        "--build",
+        "--build-slots",
+        "--devices",
+        "--3d",
+        "--labels",
+    ])?;
     let [role, machine] = args.words.as_slice() else {
         return Err(Failure::Usage("name one machine".into()));
     };
