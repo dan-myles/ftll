@@ -212,3 +212,111 @@ fn two_openers_racing_on_a_fresh_folder_share_one_key() {
         0
     );
 }
+
+/// The security review's findings (K3): a whole row put back after a rotation or a scope change, a
+/// forged alias, a migration that would hand an old reference another secret, a missing key with
+/// secrets sealed, freed pages left on disk, and a symlinked key.
+#[test]
+fn replays_forged_aliases_and_a_missing_key_fail_closed() {
+    let data = tempfile::tempdir().unwrap();
+    let vault = VaultStore::open(data.path()).unwrap();
+    let name = SecretName::new("deploy").unwrap();
+    let v1 = vault
+        .put(&name, &SecretValue::new("OLD-LEAKED"), Metadata::default())
+        .unwrap();
+    let saved: (Vec<u8>, Vec<u8>, i64, String) = {
+        let conn = rusqlite::Connection::open(data.path().join("vault/vault.sqlite")).unwrap();
+        conn.query_row(
+            "SELECT nonce, sealed, version, scope FROM secrets WHERE name = 'deploy'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    let v2 = vault.rotate(&v1, &SecretValue::new("NEW-VALUE")).unwrap();
+
+    // Freed pages are overwritten: the old ciphertext is gone from the file once checkpointed.
+    {
+        let conn = rusqlite::Connection::open(data.path().join("vault/vault.sqlite")).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    }
+    let file = fs::read(data.path().join("vault/vault.sqlite")).unwrap();
+    assert!(
+        !file.windows(saved.1.len()).any(|w| w == saved.1.as_slice()),
+        "the rotated-away ciphertext lingers"
+    );
+
+    // The whole v1 row put back: anyone holding v2 is refused, not handed the old value.
+    let put_back = |version: i64| {
+        let conn = rusqlite::Connection::open(data.path().join("vault/vault.sqlite")).unwrap();
+        conn.execute(
+            "UPDATE secrets SET nonce = ?1, sealed = ?2, version = ?3, scope = ?4 WHERE name = 'deploy'",
+            rusqlite::params![saved.0, saved.1, version, saved.3],
+        )
+        .unwrap();
+    };
+    put_back(saved.2);
+    let error = vault.resolve(&v2).unwrap_err();
+    assert!(error.to_string().contains("rolled back"), "{error}");
+    assert!(vault.rotate(&v2, &SecretValue::new("x")).is_err());
+
+    // A scope change is a new version too, so the row from before it can't stand in.
+    let fresh = tempfile::tempdir().unwrap();
+    let scoped = VaultStore::open(fresh.path()).unwrap();
+    let a = scoped
+        .put(&name, &SecretValue::new("v"), Metadata::default())
+        .unwrap();
+    scoped
+        .set_scope(
+            &a.name,
+            &Scope {
+                projects: vec!["p1".into()],
+                ..Scope::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(scoped.list().unwrap()[0].0.version, 2);
+
+    // An alias row written outside FTLL doesn't count.
+    let keychain = ftll_secrets::SecretRef {
+        scheme: Scheme::Keychain,
+        ..v1.clone()
+    };
+    {
+        let conn = rusqlite::Connection::open(fresh.path().join("vault/vault.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO aliases (scheme, name, tag) VALUES ('keychain', 'deploy', x'00')",
+            [],
+        )
+        .unwrap();
+    }
+    assert!(!scoped.accepts(&keychain));
+
+    // A migration whose old value differs from the vault's under the same name is refused, and
+    // the old reference stays unmigrated; the same value is aliased.
+    assert!(matches!(
+        scoped.import(&keychain, &SecretValue::new("different")),
+        Err(SecretError::Exists { .. })
+    ));
+    assert!(!scoped.accepts(&keychain));
+    scoped.import(&keychain, &SecretValue::new("v")).unwrap();
+    assert!(scoped.accepts(&keychain));
+    drop(scoped);
+
+    // A missing key with secrets sealed: refused, never replaced by a new one.
+    fs::remove_file(fresh.path().join("vault/key")).unwrap();
+    let error = VaultStore::open(fresh.path()).unwrap_err();
+    assert!(
+        error.is_access() && error.to_string().contains("missing"),
+        "{error}"
+    );
+    assert!(!fresh.path().join("vault/key").exists());
+
+    // A symlinked key file is refused.
+    let elsewhere = data.path().join("elsewhere-key");
+    fs::rename(data.path().join("vault/key"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, data.path().join("vault/key")).unwrap();
+    drop(vault);
+    let error = VaultStore::open(data.path()).unwrap_err();
+    assert!(error.to_string().contains("symbolic link"), "{error}");
+}

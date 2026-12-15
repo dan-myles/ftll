@@ -285,11 +285,25 @@ Everything the Vault keeps is in one folder, `<commander data>/vault/` (mode 070
   HKDF-SHA256(master key, salt = vault id, info = `ftll vault v1 seal`), from `aws-lc-rs`, which
   FTLL already uses.
 - **Binding.** The additional data of every seal is `ftll-vault/1`, the vault id, the secret's name,
-  its version and its scope. A row moved to another name, rolled back to an older version, or given
-  a wider scope on disk doesn't open. The vault fails closed and says the row was tampered with.
-- **The key file is written once,** to a temporary file opened exclusively, then synced and renamed
-  into place. The vault refuses to open a key file or folder that other users can read. It says so,
-  with the `chmod` that fixes it, and doesn't fall back.
+  its version and its scope. A row edited on disk doesn't open: its value moved to another name, its
+  version or scope rewritten. The vault fails closed and says the row was tampered with. Setting a
+  scope makes a new version. A **whole** older row put back opens, because it is a genuine earlier
+  seal, so the vault also refuses a row older than a reference it has handed out ("rolled back").
+  Someone who can write the vault's file could still put back the old row of a secret whose newer
+  reference nobody holds. That someone is a process running as the commander's user, which can read
+  the key anyway (§8.3).
+- **Aliases** (§8.6) carry an HMAC-SHA256 tag under a key derived from the master key. An alias
+  written outside FTLL doesn't count.
+- **Deleted is gone.** SQLite's `secure_delete` overwrites freed pages, so a rotated or removed
+  value's ciphertext doesn't linger in the file or in an export's copy of it.
+- **What isn't secret.** A secret's name, label, owner, scope and times are stored in the clear,
+  and so is the length of its ciphertext, which reveals its value's length.
+- **The key file is written once,** to a temporary file opened exclusively, synced, hard-linked into
+  place (a link never replaces a key that's already there), and the folder synced. A missing key
+  is made again only when no secret is sealed yet. With secrets sealed, the vault refuses, so keys
+  are never mixed. The vault also refuses a key file or folder that other users can read (with the
+  `chmod` that fixes it), that another user owns, or that is a symbolic link. It never falls back.
+  It reads mode bits, not access-control lists, so an ACL granting others read access isn't caught.
 - **Backups and exports.** The nightly backup copies the databases only, so it holds references and
   no vault. `ftll export` carries the vault so a move keeps its secrets. `vault.sqlite`, already
   sealed, goes as an entry. The key file goes only inside the bundle's `secrets.sealed` entry:
@@ -319,7 +333,7 @@ single `unsafe` exception for video. It's listed as later hardening (§8.6). The
 only option that meets all three of the user's conditions on macOS and Linux alike.
 
 What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or similar on Linux.
-`ftll doctor` warns when FileVault is off on the commander.
+(A `ftll doctor` check that warns when it's off is later work, §8.6.)
 
 ### 8.3 Threat model
 
@@ -381,7 +395,10 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 
 - `ftll secret set NAME` (the value from stdin, or typed unseen) and Settings › Secrets add or
   replace a secret. A replacement is a rotation: the version goes up and the reference stays.
-- **Revoke** removes a secret. The next use fails, saying it was removed.
+- **Revoke** removes a secret from the Vault. The next use fails, saying it was removed. A secret
+  the migration copied from the file store has that copy removed too. One copied from the macOS
+  keychain keeps its keychain entry, because deleting it can ask the user: rotate it at its
+  provider.
 - **Move:** `ftll export` carries the vault, with its key sealed under the export's passphrase.
   `ftll import` on the new commander puts both back, private, and every reference resolves there.
 - **Audit:** every use is recorded on the commander: which secret, which machine, which thread or
@@ -391,8 +408,11 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 ### 8.6 Migration, and what goes
 
 - On the first start with the Vault, the commander copies every secret its keychain store holds into
-  the Vault, along with the loadout secrets the old sealer holds. It leaves the keychain entries in
-  place. Existing references keep working. Boat's key, for example, is `keychain:provider/boat/api-key`.
+  the Vault, and leaves the keychain entries in place. (The loadout secrets the old sealer holds
+  follow with just-in-time delivery, PR 2.) Each old secret is tried **once**. A keychain item an
+  earlier FTLL build wrote may ask once, because of the code-hash rule in §8.2. If the read is
+  denied, it isn't asked again: Settings › Secrets lists it to set again. When the Vault already
+  holds that name with another value, the old reference isn't pointed at it. It's listed too. Existing references keep working. Boat's key, for example, is `keychain:provider/boat/api-key`.
   The Vault answers a `keychain` or `file` reference by name once it has copied that name
   (`SecretStore::accepts`). New references are made as `vault`.
 - Secrets in Deadbolt or an operator vault aren't copied: FTLL can't read them without that vault.
@@ -402,6 +422,7 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
   vault helper stays as an advanced choice, for those who want 1Password or similar to hold the
   values.
 - **Later hardening, not built:**
+  - `ftll doctor` warning when FileVault or disk encryption is off on the commander.
   - A Secure Enclave–wrapped master key on Macs, through a small signed helper, so a copied key file
     is useless elsewhere.
   - Agents run as their own OS user on the commander's machine, so their shells can't read the key.

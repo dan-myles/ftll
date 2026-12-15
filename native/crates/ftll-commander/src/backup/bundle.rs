@@ -114,6 +114,11 @@ struct Secrets {
     /// the vault's database (already sealed under it) as the entry `vault/vault.sqlite`.
     #[serde(default)]
     vault: Option<String>,
+    /// The SHA-256 of `vault/vault.sqlite`, sealed with the key, so a bundle's vault database
+    /// can't be swapped for another (an older one, with rotated values back) without the
+    /// passphrase.
+    #[serde(default)]
+    vault_sha256: Option<String>,
 }
 
 impl Drop for Secrets {
@@ -399,17 +404,23 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     let key = keychain.get(&key_account(&log))?.map(|key| key.trim().to_owned());
     // The FTLL Vault (K3): its database copied online beside the others, its key only sealed.
     let vault_db = dir.join(VAULT).join(VAULT_DB);
-    let vault = if vault_db.is_file() {
+    let (vault, vault_sha256) = if vault_db.is_file() {
         private_folder(&staging.path().join(VAULT))?;
-        snapshot::online_copy(&vault_db, &staging.path().join(VAULT).join(VAULT_DB))?;
-        Some(std::fs::read_to_string(dir.join(VAULT).join(VAULT_KEY))?)
+        let copy = staging.path().join(VAULT).join(VAULT_DB);
+        snapshot::online_copy(&vault_db, &copy)?;
+        let (_, sha256) = file_hash(&copy)?;
+        (
+            Some(std::fs::read_to_string(dir.join(VAULT).join(VAULT_KEY))?),
+            Some(sha256),
+        )
     } else {
-        None
+        (None, None)
     };
     let mut secrets = Secrets {
         key,
         files: Vec::new(),
         vault,
+        vault_sha256,
     };
     for (path, file) in identity(dir)? {
         let bytes = Zeroizing::new(std::fs::read(file)?);
@@ -768,6 +779,16 @@ pub fn import(
     let vault_folder = staging.path().join(VAULT);
     match (&secrets.vault, vault_folder.join(VAULT_DB).is_file()) {
         (Some(key), true) => {
+            let entry = manifest
+                .entries
+                .iter()
+                .find(|entry| entry.path == format!("{VAULT}/{VAULT_DB}"))
+                .map(|entry| entry.sha256.as_str());
+            if secrets.vault_sha256.is_none() || entry != secrets.vault_sha256.as_deref() {
+                return Err(invalid(
+                    "the bundle's vault database isn't the one its passphrase-sealed secrets name: it was replaced. Nothing was imported",
+                ));
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;

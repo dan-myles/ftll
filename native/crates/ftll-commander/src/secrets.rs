@@ -306,9 +306,15 @@ impl Secrets {
         let mut copied = 0;
         let mut left = Vec::new();
         for reference in known {
-            if !matches!(reference.scheme, Scheme::Keychain | Scheme::File) || vault.accepts(&reference) {
+            // Each old secret is tried once, ever: a keychain read can ask the user, and a "Deny"
+            // must not come back at every start. What wasn't copied shows in Settings › Secrets.
+            if !matches!(reference.scheme, Scheme::Keychain | Scheme::File)
+                || vault.accepts(&reference)
+                || vault.tried(&reference)
+            {
                 continue;
             }
+            let _ = vault.mark_tried(&reference);
             let from = if reference.scheme == Scheme::File {
                 KeychainStore::file(&self.dir)
             } else {
@@ -386,6 +392,12 @@ impl Secrets {
             }
             if store.accepts(&reference) {
                 store.delete(&reference)?;
+                // The FTLL Vault (K3): a migrated file secret's original copy goes too, so a
+                // removed value doesn't linger in the clear. (A keychain one stays: deleting it
+                // can ask the user. Rotate it at its provider.)
+                if reference.scheme == ftll_secrets::Scheme::File {
+                    let _ = KeychainStore::file(&self.dir).delete(&reference);
+                }
             } else {
                 // Its store isn't this one: drop only the reference.
                 self.run(|conn| forget(conn, &reference))?;

@@ -38,11 +38,15 @@ const DATABASE: &str = "vault.sqlite";
 const KEY_HEADER: &str = "ftll-vault-key/1";
 const AAD_TAG: &[u8] = b"ftll-vault/1";
 const HKDF_INFO: &[u8] = b"ftll vault v1 seal";
+const HKDF_ALIAS: &[u8] = b"ftll vault v1 alias";
 const ID_LEN: usize = 16;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 
+// `secure_delete` overwrites freed pages, so a rotated or removed value's ciphertext doesn't
+// linger in the file or in an export's online copy of it.
 const SCHEMA: &str = "PRAGMA journal_mode = WAL;
+     PRAGMA secure_delete = ON;
      CREATE TABLE IF NOT EXISTS secrets (
         name TEXT PRIMARY KEY,
         version INTEGER NOT NULL,
@@ -55,6 +59,12 @@ const SCHEMA: &str = "PRAGMA journal_mode = WAL;
         sealed BLOB NOT NULL
      );
      CREATE TABLE IF NOT EXISTS aliases (
+        scheme TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tag BLOB NOT NULL,
+        PRIMARY KEY (scheme, name)
+     );
+     CREATE TABLE IF NOT EXISTS migration_tried (
         scheme TEXT NOT NULL,
         name TEXT NOT NULL,
         PRIMARY KEY (scheme, name)
@@ -93,6 +103,8 @@ impl Scope {
 struct Keys {
     id: [u8; ID_LEN],
     seal: Zeroizing<[u8; KEY_LEN]>,
+    /// Authenticates alias rows: an alias written outside FTLL doesn't count.
+    alias: Zeroizing<[u8; KEY_LEN]>,
 }
 
 /// The vault, open.
@@ -136,10 +148,25 @@ fn random<const N: usize>() -> Result<[u8; N], SecretError> {
 
 /// Refuses a path other users can read or write: the vault never falls back to a looser one.
 fn private(path: &Path, dir: bool) -> Result<(), SecretError> {
-    let mode = fs::metadata(path)
-        .map_err(|error| failed("folder", error))?
-        .permissions()
-        .mode();
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = fs::symlink_metadata(path).map_err(|error| failed("folder", error))?;
+    if metadata.file_type().is_symlink() {
+        return Err(SecretError::Unavailable {
+            reason: format!(
+                "{} is a symbolic link; the vault uses only its own files",
+                path.display()
+            ),
+        });
+    }
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        return Err(SecretError::Unavailable {
+            reason: format!(
+                "{} belongs to another user of this machine; the vault uses only files its own user owns",
+                path.display()
+            ),
+        });
+    }
+    let mode = metadata.permissions().mode();
     if mode & 0o077 != 0 {
         return Err(SecretError::Unavailable {
             reason: format!(
@@ -154,10 +181,19 @@ fn private(path: &Path, dir: bool) -> Result<(), SecretError> {
     Ok(())
 }
 
-/// Reads the key file, making it first if there is none. A race between two openers ends with
-/// both reading the one that was linked into place first.
-fn load_keys(dir: &Path) -> Result<Keys, SecretError> {
+/// Reads the key file, making it first if there is none and no secret is sealed yet. A race
+/// between two openers ends with both reading the one that was linked into place first.
+fn load_keys(dir: &Path, sealed: bool) -> Result<Keys, SecretError> {
     let path = dir.join(KEY_FILE);
+    if !path.exists() && sealed {
+        // Never a new key over secrets sealed under the old one: that would mix keys for good.
+        return Err(SecretError::Unavailable {
+            reason: format!(
+                "the vault's key file {} is missing, so FTLL can't open its secrets; put it back from where you keep a copy, or import an export",
+                path.display()
+            ),
+        });
+    }
     if !path.exists() {
         let id: [u8; ID_LEN] = random()?;
         let master = Zeroizing::new(random::<KEY_LEN>()?);
@@ -182,6 +218,10 @@ fn load_keys(dir: &Path) -> Result<Keys, SecretError> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(failed("key file", error)),
         }
+        // The link survives a crash only once the folder is synced.
+        fs::File::open(dir)
+            .and_then(|folder| folder.sync_all())
+            .map_err(|error| failed("folder", error))?;
     }
     private(&path, false)?;
     let text = Zeroizing::new(fs::read_to_string(&path).map_err(|error| failed("key file", error))?);
@@ -218,7 +258,39 @@ fn load_keys(dir: &Path) -> Result<Keys, SecretError> {
     let mut seal = Zeroizing::new([0u8; KEY_LEN]);
     okm.fill(seal.as_mut())
         .map_err(|_| failed("key", "HKDF failed"))?;
-    Ok(Keys { id: id_bytes, seal })
+    let okm = prk
+        .expand(&[HKDF_ALIAS], aws_lc_rs::hkdf::HKDF_SHA256)
+        .map_err(|_| failed("key", "HKDF failed"))?;
+    let mut alias = Zeroizing::new([0u8; KEY_LEN]);
+    okm.fill(alias.as_mut())
+        .map_err(|_| failed("key", "HKDF failed"))?;
+    Ok(Keys {
+        id: id_bytes,
+        seal,
+        alias,
+    })
+}
+
+/// Whether `db` already holds a sealed secret. Read-only, so it never makes the file.
+fn holds_secrets(db: &Path) -> bool {
+    let Ok(conn) = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return false;
+    };
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM secrets)", [], |row| {
+        row.get::<_, bool>(0)
+    })
+    .unwrap_or(false)
+}
+
+/// The message an alias tag covers: the vault, the old store and the name.
+fn alias_message(id: &[u8; ID_LEN], scheme: Scheme, name: &str) -> Vec<u8> {
+    let mut message = Vec::with_capacity(ID_LEN + name.len() + 16);
+    message.extend_from_slice(id);
+    message.push(0);
+    message.extend_from_slice(scheme.as_str().as_bytes());
+    message.push(0);
+    message.extend_from_slice(name.as_bytes());
+    message
 }
 
 fn aad(id: &[u8; ID_LEN], name: &str, version: u64, scope: &str) -> Vec<u8> {
@@ -242,14 +314,16 @@ impl VaultStore {
         if !dir.exists() {
             fs::create_dir_all(data).map_err(|error| failed("folder", error))?;
             match fs::DirBuilder::new().mode(0o700).create(&dir) {
-                Ok(()) => exclude_from_backups(&dir),
+                Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(failed("folder", error)),
             }
         }
         private(&dir, true)?;
-        let keys = load_keys(&dir)?;
+        // At every open, not only the first: a vault that came in an import is excluded too.
+        exclude_from_backups(&dir);
         let db = dir.join(DATABASE);
+        let keys = load_keys(&dir, db.exists() && holds_secrets(&db))?;
         if !db.exists() {
             let _ = OpenOptions::new()
                 .write(true)
@@ -297,6 +371,10 @@ impl VaultStore {
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn alias_key(&self) -> aws_lc_rs::hmac::Key {
+        aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, self.keys.alias.as_ref())
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -392,8 +470,9 @@ impl VaultStore {
     }
 
     /// Copies a secret in from another store, and answers that store's reference to it by name
-    /// from now on. Copying a name the vault already has only adds the alias: the vault's value
-    /// wins, so running the migration twice changes nothing.
+    /// from now on. A name the vault already has is aliased only when the values are the same:
+    /// otherwise the old reference would quietly get another secret, so it's refused
+    /// ([`SecretError::Exists`]) and left to the user. Running it twice changes nothing.
     pub fn import(&self, from: &SecretRef, value: &SecretValue) -> Result<SecretRef, SecretError> {
         let reference = match self.put(&from.name, value, from.metadata.clone()) {
             Ok(reference) => reference,
@@ -403,19 +482,60 @@ impl VaultStore {
                     .ok_or_else(|| SecretError::NotFound {
                         name: from.name.clone(),
                     })?;
+                let held = self.open_row(
+                    from.name.as_str(),
+                    row.version,
+                    &row.scope,
+                    &row.nonce,
+                    &row.sealed,
+                )?;
+                if held.expose() != value.expose() {
+                    return Err(SecretError::Exists {
+                        name: from.name.clone(),
+                    });
+                }
                 self.reference(&from.name, &row)
             }
             Err(error) => return Err(error),
         };
         if from.scheme != Scheme::Vault {
+            let tag = aws_lc_rs::hmac::sign(
+                &self.alias_key(),
+                &alias_message(&self.keys.id, from.scheme, from.name.as_str()),
+            );
             self.conn()
                 .execute(
-                    "INSERT OR IGNORE INTO aliases (scheme, name) VALUES (?1, ?2)",
-                    params![from.scheme.as_str(), from.name.as_str()],
+                    "INSERT OR REPLACE INTO aliases (scheme, name, tag) VALUES (?1, ?2, ?3)",
+                    params![from.scheme.as_str(), from.name.as_str(), tag.as_ref()],
                 )
                 .map_err(|error| failed("database", error))?;
         }
         Ok(reference)
+    }
+
+    /// Whether the migration already tried `reference`, so it never asks the keychain twice.
+    pub fn tried(&self, reference: &SecretRef) -> bool {
+        self.conn()
+            .query_row(
+                "SELECT 1 FROM migration_tried WHERE scheme = ?1 AND name = ?2",
+                params![reference.scheme.as_str(), reference.name.as_str()],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// Records that the migration tried `reference`.
+    pub fn mark_tried(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        self.conn()
+            .execute(
+                "INSERT OR IGNORE INTO migration_tried (scheme, name) VALUES (?1, ?2)",
+                params![reference.scheme.as_str(), reference.name.as_str()],
+            )
+            .map(drop)
+            .map_err(|error| failed("database", error))
     }
 
     /// Who may use `name`.
@@ -423,6 +543,8 @@ impl VaultStore {
         let row = self
             .row(name.as_str())?
             .ok_or_else(|| SecretError::NotFound { name: name.clone() })?;
+        // Only from a row that opens: a scope changed on disk is never believed.
+        self.open_row(name.as_str(), row.version, &row.scope, &row.nonce, &row.sealed)?;
         serde_json::from_str(&row.scope).map_err(|error| failed("scope", error))
     }
 
@@ -433,12 +555,14 @@ impl VaultStore {
             .ok_or_else(|| SecretError::NotFound { name: name.clone() })?;
         let value = self.open_row(name.as_str(), row.version, &row.scope, &row.nonce, &row.sealed)?;
         let canonical = scope.canonical();
-        let (nonce, sealed) = self.seal(name.as_str(), row.version, &canonical, &value)?;
+        // A new version, so the row from before the change can't be put back and still be current.
+        let version = row.version + 1;
+        let (nonce, sealed) = self.seal(name.as_str(), version, &canonical, &value)?;
         let changed = self
             .conn()
             .execute(
-                "UPDATE secrets SET scope = ?2, nonce = ?3, sealed = ?4, updated_ms = ?5 WHERE name = ?1 AND version = ?6",
-                params![name.as_str(), canonical, nonce, sealed, now_ms() as i64, row.version as i64],
+                "UPDATE secrets SET version = ?7, scope = ?2, nonce = ?3, sealed = ?4, updated_ms = ?5 WHERE name = ?1 AND version = ?6",
+                params![name.as_str(), canonical, nonce, sealed, now_ms() as i64, row.version as i64, version as i64],
             )
             .map_err(|error| failed("database", error))?;
         if changed == 0 {
@@ -466,7 +590,8 @@ impl VaultStore {
         for name in names {
             let Ok(name) = SecretName::new(name) else { continue };
             if let Some(row) = self.row(name.as_str())? {
-                let scope = serde_json::from_str(&row.scope).unwrap_or_default();
+                self.open_row(name.as_str(), row.version, &row.scope, &row.nonce, &row.sealed)?;
+                let scope = serde_json::from_str(&row.scope).map_err(|error| failed("scope", error))?;
                 out.push((self.reference(&name, &row), scope));
             }
         }
@@ -474,16 +599,20 @@ impl VaultStore {
     }
 
     fn aliased(&self, reference: &SecretRef) -> bool {
-        self.conn()
+        let tag: Option<Vec<u8>> = self
+            .conn()
             .query_row(
-                "SELECT 1 FROM aliases WHERE scheme = ?1 AND name = ?2",
+                "SELECT tag FROM aliases WHERE scheme = ?1 AND name = ?2",
                 params![reference.scheme.as_str(), reference.name.as_str()],
-                |_| Ok(()),
+                |row| row.get(0),
             )
             .optional()
             .ok()
-            .flatten()
-            .is_some()
+            .flatten();
+        tag.is_some_and(|tag| {
+            let message = alias_message(&self.keys.id, reference.scheme, reference.name.as_str());
+            aws_lc_rs::hmac::verify(&self.alias_key(), &message, &tag).is_ok()
+        })
     }
 
     fn check(&self, reference: &SecretRef) -> Result<(), SecretError> {
@@ -497,6 +626,19 @@ impl VaultStore {
             })
         }
     }
+}
+
+/// Refuses a row older than a reference already handed out: the vault was rolled back.
+fn rolled_back(reference: &SecretRef, row: &Row) -> Result<(), SecretError> {
+    if reference.version > row.version {
+        return Err(SecretError::Unavailable {
+            reason: format!(
+                "the vault holds version {} of {} but version {} was handed out: the vault was rolled back. Set it again.",
+                row.version, reference.name, reference.version
+            ),
+        });
+    }
+    Ok(())
 }
 
 struct Row {
@@ -557,6 +699,7 @@ impl SecretStore for VaultStore {
             .ok_or_else(|| SecretError::NotFound {
                 name: reference.name.clone(),
             })?;
+        rolled_back(reference, &row)?;
         self.open_row(
             reference.name.as_str(),
             row.version,
@@ -606,6 +749,7 @@ impl SecretStore for VaultStore {
         let row = self.row(name)?.ok_or_else(|| SecretError::NotFound {
             name: reference.name.clone(),
         })?;
+        rolled_back(reference, &row)?;
         let version = row.version + 1;
         let now = now_ms();
         let (nonce, sealed) = self.seal(name, version, &row.scope, value)?;
