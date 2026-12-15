@@ -32,6 +32,10 @@ const ACCOUNTS: Cover = Excluded(
     "changes the accounts agents run on; agents see accounts by name and state only, and the person manages \
 them in the app",
 );
+// Portable secrets (K2)
+const VAULT: Cover = Excluded(
+    "changes where the commander keeps its own secrets, or forgets one; the person does that in the app",
+);
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
 // Builds (F2)
 const BUILD_STEP: Cover = Excluded(
@@ -73,6 +77,10 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("account.add_key", SECRET),
     ("tool.secret_answer", SECRET),
     ("account.add_endpoint", SECRET),
+    // Portable secrets (K2)
+    ("secret.set", SECRET),
+    ("secret.use_store", VAULT),
+    ("secret.remove", VAULT),
     ("account.sign_in", SIGN_IN),
     (
         "thread.restore",

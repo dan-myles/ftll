@@ -172,6 +172,8 @@ impl Core {
                 &crate::build::BUILD,
                 // Build hosts and device mirrors (F1)
                 &crate::devices::DEVICES,
+                // Portable secrets (K2)
+                &crate::secrets::SECRETS,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

@@ -410,6 +410,9 @@ pub enum Command {
     Account(crate::credential::Command),
     #[serde(untagged)]
     Credentials(crate::credential::Push),
+    // Portable secrets (K2)
+    #[serde(untagged)]
+    Secret(crate::secret::Command),
     // Self-update (U6)
     #[serde(untagged)]
     Update(crate::update::Command),
@@ -482,6 +485,8 @@ impl Command {
                 // a satellite's own link, never through routing.
                 | Command::Account(_)
                 | Command::Credentials(_)
+                // Portable secrets (K2): the commander answers; its secrets never leave it.
+                | Command::Secret(_)
                 // Agents' visuals (V1): the commander renders them.
                 | Command::Visual(_)
                 // Artifacts (H5)
@@ -721,6 +726,9 @@ pub enum Reply {
     // BYOK (K1)
     #[serde(untagged)]
     Account(crate::credential::Reply),
+    // Portable secrets (K2)
+    #[serde(untagged)]
+    Secret(crate::secret::Reply),
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Reply),

@@ -49,8 +49,10 @@ pub mod composer;
 pub mod config;
 // BYOK (K1)
 pub mod credential;
+// Portable secrets (K2)
 pub mod event;
 pub mod executor;
+pub mod secret;
 // Files panel
 pub mod files;
 // Build hosts and device mirrors (F1)
@@ -261,7 +263,9 @@ use serde::{Deserialize, Serialize};
 /// `fleet.setup` from apps, and leases in the fleet's `activity`.
 /// 96: F1, device mirrors: `Request::DeviceWatch`, the `Screen` lane, `fleet::Input` and
 /// `fleet::Reply::Watching`.
-pub const PROTOCOL_VERSION: u32 = 96;
+/// 97: K2, Settings › Secrets: `secret.overview`, `secret.use_store`, `secret.set` and
+/// `secret.remove`, with `secret::Reply::Overview`.
+pub const PROTOCOL_VERSION: u32 = 97;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

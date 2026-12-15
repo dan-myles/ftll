@@ -137,9 +137,15 @@ impl Commander {
         self.secrets.store()
     }
 
-    /// Makes `store` the commander's secret store (tests; an operator's vault).
+    /// Makes `store` the commander's secret store, for tests. Not saved: the operator's choice
+    /// goes through `secret.use_store`.
     pub fn set_secrets(&self, store: Arc<dyn ftll_secrets::SecretStore>) {
-        self.secrets.set(store);
+        self.secrets.set(ftll_protocol::secret::Store::Keychain, store);
+    }
+
+    /// The store's state: the overview, switching stores, setting and removing.
+    pub fn secrets_state(&self) -> &crate::secrets::Secrets {
+        &self.secrets
     }
 
     // Export, import, backup (P3)
@@ -168,24 +174,30 @@ impl Commander {
         let dir = dir.to_owned();
         let data = dir.clone();
         let at_home = home.clone();
-        let (core, trust) = tokio::task::spawn_blocking(move || {
+        let (core, trust, secrets) = tokio::task::spawn_blocking(move || {
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
             core.set_home(at_home);
             let trust = Trust::open(&dir, &dir.join(crate::core::DATABASE))?;
             // A crash mid-upload leaves a staged file behind; one commander per folder, so none is
             // in use now.
             crate::blobs::Blobs::new(dir.join(crate::blobs::FOLDER)).sweep_staged()?;
-            Ok::<_, std::io::Error>((core, trust))
+            // Portable secrets (K2): the store the operator chose.
+            let secrets = crate::secrets::chosen(core.conn()).map_err(std::io::Error::other)?;
+            Ok::<_, std::io::Error>((core, trust, secrets))
         })
         .await
         .map_err(std::io::Error::other)??;
         let core_log = &core.log().clone();
         let hub = core.hub_signal().clone();
         let queue = core.queue_signal().clone();
+        let log = core.log().clone();
+        let inner = Arc::new(Mutex::new(Inner { core }));
         let commander = Arc::new(Self {
             trust,
-            log: core.log().clone(),
-            inner: Arc::new(Mutex::new(Inner { core })),
+            log,
+            // Portable secrets (K2)
+            secrets: crate::secrets::Secrets::new(&data, secrets, inner.clone()),
+            inner,
             links: Mutex::new(HashMap::new()),
             links_changed: watch::channel(0).0,
             ingested: watch::channel(0).0,
@@ -197,8 +209,6 @@ impl Commander {
             reach: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
-            // Portable secrets (K2)
-            secrets: crate::secrets::Secrets::new(&data),
             executor: Arc::new(crate::executor::Executor::new(&data)),
             catalog: crate::catalog::Catalog::default(),
             // Thread extras (U4)
