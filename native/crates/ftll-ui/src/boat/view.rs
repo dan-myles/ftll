@@ -152,16 +152,23 @@ fn readout(th: &Theme, key: String, name: String, status: Status, words: String,
         .center_y()
         .child(text::caption(th, name).color(th.ink3).w(size::CONTROL * 2.0))
         .child(parts::mark(th, status))
+        // Motion (A1): the provider's state and FTLL's change as words.
         .child(
-            text::clipped(th, words, text::UI_STRONG)
-                .key(key)
-                .color(th.ink)
-                .shrink(),
+            col().key(key.clone()).shrink().child(theme::motion::words(
+                th,
+                text::clipped(th, words.clone(), text::UI_STRONG)
+                    .key(format!("{key}.{words}"))
+                    .color(th.ink),
+            )),
         )
-        .children(
-            raw.filter(|raw| !raw.is_empty())
-                .map(|raw| text::caption(th, raw.to_owned()).color(th.ink3)),
-        )
+        .children(raw.filter(|raw| !raw.is_empty()).map(|raw| {
+            theme::motion::words(
+                th,
+                text::caption(th, raw.to_owned())
+                    .key(format!("{key}-raw.{raw}"))
+                    .color(th.ink3),
+            )
+        }))
 }
 
 /// What FTLL is doing, cost so far, auto-stop and any failure; then the actions, or the confirm
@@ -170,11 +177,18 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
     let id = m.id.clone();
     let mut facts = col().w_full().gap(space::X1);
     if let Some(op) = &m.op {
-        facts = facts.child(
-            text::caption(th, op_words(th, op))
+        let words = op_words(th, op);
+        facts = facts.child(theme::motion::unfold(
+            col()
                 .key(format!("boat-op-{id}"))
-                .color(th.ink2),
-        );
+                .w_full()
+                .child(theme::motion::words(
+                    th,
+                    text::caption(th, words.clone())
+                        .key(format!("boat-op-{id}.{words}"))
+                        .color(th.ink2),
+                )),
+        ));
     }
     let stops = match m.stops_at {
         Some(at) if m.provider_state == "running" && at > now => {
@@ -197,15 +211,16 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
         .color(th.ink2),
     );
     if !stops.is_empty() {
-        facts = facts.child(
+        facts = facts.child(theme::motion::unfold(
             text::caption(th, stops)
                 .key(format!("boat-stops-{id}"))
                 .color(th.ink2),
-        );
+        ));
     }
     if let Some(error) = &m.error {
-        facts = facts.child(
+        facts = facts.child(theme::motion::unfold(
             row()
+                .key(format!("boat-error-row-{id}"))
                 .w_full()
                 .gap(space::X2)
                 .child(parts::mark(th, Status::Failed))
@@ -216,7 +231,7 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
                         .grow(1.0)
                         .shrink(),
                 ),
-        );
+        ));
     }
 
     let confirm = s
@@ -549,22 +564,29 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
         .w_full()
         .gap(space::X3)
         .center_y()
+        // Motion (A1): the spend changes as words; the chip fades in once past 80% and out under.
         .child(
-            text::caption(th, spend)
-                .key("boat-spend")
-                .color(if rent.provider.warn { th.ink } else { th.ink2 }),
+            col().key("boat-spend").child(theme::motion::words(
+                th,
+                text::caption(th, spend.clone())
+                    .key(format!("boat-spend.{spend}"))
+                    .color(if rent.provider.warn { th.ink } else { th.ink2 }),
+            )),
         )
         .children(rent.provider.warn.then(|| {
-            parts::chip(
-                th,
-                &localized!(th, "Past 80% of the cap", "Más del 80% del tope"),
-                false,
-                Look::Rest,
+            theme::motion::appear(
+                parts::chip(
+                    th,
+                    &localized!(th, "Past 80% of the cap", "Más del 80% del tope"),
+                    false,
+                    Look::Rest,
+                )
+                .key("boat-spend-warn"),
             )
         }))
         .child(el().grow(1.0));
     if rent.provider.connected && s.boat.add.is_none() {
-        line = line.child(
+        line = line.child(theme::motion::appear(
             theme::button(
                 th,
                 "boat-add-open",
@@ -572,7 +594,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
                 Tone::Secondary,
             )
             .on_press(State::open_boat_add),
-        );
+        ));
     }
     body = body.child(line);
     if !rent.provider.connected {
@@ -583,7 +605,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
         );
     }
     if let Some(error) = &s.boat.error {
-        body = body.child(
+        body = body.child(theme::motion::unfold(
             row()
                 .key("boat-error")
                 .w_full()
@@ -595,10 +617,10 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
                         .grow(1.0)
                         .shrink(),
                 ),
-        );
+        ));
     }
     if let Some(form) = &s.boat.add {
-        body = body.child(add_form(th, &rent.provider, form));
+        body = body.child(theme::motion::unfold(add_form(th, &rent.provider, form)));
     }
     // Machines whose satellite joined live in Machines above; only those still on their way here.
     let unjoined: Vec<&Rented> = rent.machines.iter().filter(|m| !super::in_fleet(s, m)).collect();
@@ -616,7 +638,9 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
             .flex_wrap()
             .items_start()
             .children(unjoined.into_iter().enumerate().map(|(i, m)| {
-                let cell = tile(s, th, m, now).w(tile_width);
+                // Motion (A1): a rented machine unfolds into its place in the grid as the room
+                // opens under it, and folds out of it.
+                let cell = theme::motion::unfold(tile(s, th, m, now).w(tile_width));
                 if i % columns as usize == 0 {
                     cell
                 } else {

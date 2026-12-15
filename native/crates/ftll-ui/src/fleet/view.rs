@@ -182,7 +182,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         let unavailable = ruled_out.is_some() && !on;
         let mut head = row().w_full().gap(space::X2).center_y();
         if unavailable {
-            head = head.child(parts::mark(th, Status::Offline));
+            head = head.child(lead(th, Status::Offline, &format!("roles-{kind}-mark-{machine}")));
         }
         head = head.child(
             text::caption(th, name)
@@ -199,25 +199,17 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         );
         if admin && !unavailable {
             let id = machine.clone();
-            head = head.child(
+            head = head.child(theme::motion::appear(
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
                     .label(name)
                     .on_press(move |s: &mut State| s.set_role(id.clone(), key, !on)),
-            );
+            ));
         }
         let under = if unavailable { ruled_out } else { context };
-        block = block.child(
-            col()
-                .w_full()
-                .gap(space::X1)
-                .child(head)
-                .children(under.map(|words| {
-                    text::caption(th, words)
-                        .wrap()
-                        .key(format!("roles-{kind}-why-{machine}"))
-                        .color(if busy && !unavailable { th.ink2 } else { th.ink3 })
-                })),
-        );
+        let color = if busy && !unavailable { th.ink2 } else { th.ink3 };
+        block = block.child(col().w_full().gap(space::X1).child(head).children(
+            under.map(|words| caption_under(th, &format!("roles-{kind}-why-{machine}"), words, color)),
+        ));
     }
     // What this kind of machine can't do, and why: one greyed line, so an agent's iOS build is
     // never a surprise on a Linux box.
@@ -240,20 +232,26 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
                 .key(format!("roles-cannot-{machine}"))
                 .w_full()
                 .gap(space::X1)
-                .children(cannot.iter().enumerate().map(|(n, why)| {
-                    unavailable_line(th, &format!("roles-cannot-{machine}-{n}"), why.clone())
+                .children(cannot.iter().map(|why| {
+                    // Keyed by its words, so a line that goes folds away rather than the next
+                    // taking its words.
+                    theme::motion::unfold(
+                        unavailable_line(th, &format!("roles-cannot-{machine}-{why}"), why.clone())
+                            .key(format!("roles-cannot-line-{machine}-{why}")),
+                    )
                 })),
         );
     }
     for problem in &host.problems {
-        block = block.child(
+        block = block.child(theme::motion::unfold(
             row()
+                .key(format!("roles-problem-{machine}-{problem}"))
                 .w_full()
                 .gap(space::X2)
                 .center_y()
                 .child(parts::mark(th, Status::Failed))
                 .child(text::caption(th, problem.clone()).color(th.ink).shrink()),
-        );
+        ));
     }
     if admin && host.roles.devices {
         block = block.children(setup(s, th, machine, host, Tool::Simlock));
@@ -437,7 +435,8 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
     };
     let mut head = row().w_full().gap(space::X2).center_y();
     if let Some(mark) = mark {
-        head = head.child(parts::mark(th, mark));
+        // One key whatever the status, so Installing turning Failed changes the mark in place.
+        head = head.child(lead(th, mark, &format!("roles-3d-mark-{machine}")));
     }
     head = head.child(
         text::caption(th, th.tr("3D"))
@@ -455,7 +454,7 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
     if admin && possible {
         if failed {
             let id = machine.clone();
-            head = head.child(
+            head = head.child(theme::motion::appear(
                 theme::button(
                     th,
                     &format!("baku-retry-{machine}"),
@@ -463,7 +462,7 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
                     Tone::Secondary,
                 )
                 .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
-            );
+            ));
         }
         let (id, on) = (machine.clone(), host.roles.three_d);
         head = head.child(
@@ -472,17 +471,30 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
                 .on_press(move |s: &mut State| s.set_role(id.clone(), fleet::THREE_D, !on)),
         );
     }
-    Some(
-        col()
-            .w_full()
-            .gap(space::X1)
-            .child(head)
-            .children(under.map(|words| {
-                text::caption(th, words)
-                    .wrap()
-                    .key(format!("roles-3d-why-{machine}"))
-                    .color(under_color)
-            })),
+    Some(col().w_full().gap(space::X1).child(head).children(
+        under.map(|words| caption_under(th, &format!("roles-3d-why-{machine}"), words, under_color)),
+    ))
+}
+
+/// The mark leading a role's name when it is unavailable, installing or failed: it shows once
+/// the name has moved over for it.
+fn lead(th: &Theme, status: Status, key: &str) -> El {
+    theme::motion::lead_mark(row().key(key.to_owned()).child(parts::mark(th, status)))
+}
+
+/// What a role means now, under its name. It unfolds into its room as it comes and folds as it
+/// goes, so it never draws over the rows still moving; when only its words change (1 of 2 slots
+/// busy to 2 of 2, Installing to ready) they change as words: the old clear, the new land
+/// readable. `key` names the caption; its words are the key of what it says.
+fn caption_under(th: &Theme, key: &str, words: String, color: rune::Color) -> El {
+    theme::motion::unfold(
+        col().key(key.to_owned()).w_full().child(theme::motion::words(
+            th,
+            text::caption(th, words.clone())
+                .wrap()
+                .key(format!("{key}.{words}"))
+                .color(color),
+        )),
     )
 }
 

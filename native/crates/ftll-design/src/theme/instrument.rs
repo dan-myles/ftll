@@ -81,6 +81,27 @@ pub fn heading(th: &Theme, index: usize, name: &str, waiting: bool) -> El {
         .child(text::line(th, name, text::READ_STRONG).color(if waiting { th.signal } else { th.ink }))
 }
 
+/// A [`heading`] whose number changes as words when sections come and go above it (a join
+/// request arriving on the Machines screen makes Machines the second section). `key` is unique in
+/// the window and stable between builds.
+pub fn heading_numbered(th: &Theme, key: &str, index: usize, name: &str, waiting: bool) -> El {
+    use super::{glass, size, space, text};
+    let number = format!("{index:02}");
+    rune::row()
+        .role("heading")
+        .label(name.to_owned())
+        .w_full()
+        .h(size::THREAD)
+        .gap(space::X3)
+        .center_y()
+        .border_sides(glass::BOTTOM, th.line_strong)
+        .child(rune::row().key(key.to_owned()).child(super::motion::words(
+            th,
+            text::caption(th, number.clone()).key(format!("{key}.{number}")),
+        )))
+        .child(text::line(th, name, text::READ_STRONG).color(if waiting { th.signal } else { th.ink }))
+}
+
 /// A recessed readout with square ends, shared by counters and meter histories.
 pub fn strip(th: &Theme, e: El) -> El {
     e.fill(th.well).border(1., th.line_strong)

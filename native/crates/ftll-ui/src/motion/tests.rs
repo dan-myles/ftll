@@ -10,6 +10,7 @@ use rune::{Env, Runtime};
 
 use crate::app::{self, State};
 use crate::scenes::SCENES;
+use crate::scenes::motion::machines;
 
 const WINDOW: (f32, f32) = (1180.0, 760.0);
 
@@ -1417,7 +1418,36 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 ask.delete_branch = !ask.delete_branch;
             }
         }),
+        // The Machines page (scripted in `scenes::motion`): a tile's switches flipping with the
+        // caption under each changing, a capability moving between on, off and unavailable,
+        // Baku installing and retrying, Boat's machines, readouts, spend and a joining machine, and a
+        // machine asking to join.
+        ("fleet-machines", "drain", |s, _| machines::drain(fleet(s))),
+        ("fleet-machines", "builds", |s, _| machines::builds(fleet(s))),
+        ("fleet-machines", "threads", |s, _| machines::threads(fleet(s))),
+        ("fleet-machines", "three-d", |s, _| machines::three_d(fleet(s))),
+        ("fleet-machines", "capability", |s, _| {
+            machines::capability(fleet(s))
+        }),
+        ("fleet-machines", "join-request", |s, _| {
+            machines::join_request(fleet(s))
+        }),
+        ("fleet-baku-installing", "ready", |s, _| {
+            machines::baku_ready(fleet(s))
+        }),
+        ("fleet-baku-failed", "retry", |s, _| {
+            machines::baku_retry(fleet(s))
+        }),
+        ("boat", "arrive", |s, _| machines::boat_arrive(fleet(s))),
+        ("boat", "readouts", |s, _| machines::boat_readouts(fleet(s))),
+        ("boat", "spend", |s, _| machines::boat_spend(fleet(s))),
+        ("boat-setting-up", "join", |s, _| machines::boat_join(fleet(s))),
     ]
+}
+
+/// The scene's fleet, to change as the commander would.
+fn fleet(s: &mut State) -> &mut ftll_protocol::machine::Fleet {
+    s.store.fleet.as_mut().expect("a fleet")
 }
 
 /// Plays `act` from `scene` and back again, as input, with the window at rest before and after.
