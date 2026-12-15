@@ -64,6 +64,8 @@ pub enum Page {
     Swarms,
     // Export, import, backup (P3)
     Backups,
+    // Auto-updates (U7)
+    Updates,
     // Diagnostics (N3/S5)
     Diagnostics,
     // Outbox and the decision queue
@@ -73,7 +75,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 20] = [
+    pub const ALL: [Page; 21] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -96,6 +98,8 @@ impl Page {
         Page::Swarms,
         // Export, import, backup (P3)
         Page::Backups,
+        // Auto-updates (U7)
+        Page::Updates,
         // Diagnostics (N3/S5)
         Page::Diagnostics,
         // Outbox and the decision queue
@@ -127,6 +131,8 @@ impl Page {
             Page::Swarms => "Swarms",
             // Export, import, backup (P3)
             Page::Backups => "Backups",
+            // Auto-updates (U7)
+            Page::Updates => "Updates",
             // Diagnostics (N3/S5)
             Page::Diagnostics => "Diagnostics",
             // Outbox and the decision queue
@@ -160,6 +166,8 @@ impl Page {
             Page::Swarms => "swarms",
             // Export, import, backup (P3)
             Page::Backups => "backups",
+            // Auto-updates (U7)
+            Page::Updates => "updates",
             // Diagnostics (N3/S5)
             Page::Diagnostics => "diagnostics",
             // Outbox and the decision queue
@@ -209,6 +217,8 @@ impl Page {
             Page::Backups => {
                 "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine."
             }
+            // Auto-updates (U7)
+            Page::Updates => "New FTLL releases from GitHub, for the commander and every machine with it.",
             // Diagnostics (N3/S5)
             Page::Diagnostics => "What ftll doctor finds on each machine, and what FTLL sends anywhere.",
             // Outbox and the decision queue
@@ -891,6 +901,46 @@ pub static DEFS: &[Def] = &[
         levels: Levels::NONE,
         reach: Reach::App,
         words: "backup rotation retention keep",
+    },
+    // Auto-updates (U7): read by the commander's update loop.
+    Def {
+        key: "updates.channel",
+        page: Page::Updates,
+        section: "Releases",
+        title: "Channel",
+        about: "Stable: tested releases. Nightly: a build of main each night it changed, and stable releases once they pass it.",
+        control: Control::Choice(&[choice("stable", "Stable"), choice("nightly", "Nightly")]),
+        default: Default::Str("stable"),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "update upgrade release channel stable nightly version",
+    },
+    Def {
+        key: "updates.auto",
+        page: Page::Updates,
+        section: "Releases",
+        title: "Update automatically",
+        about: "The commander looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow.",
+        control: Control::Toggle,
+        default: Default::Bool(true),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "update upgrade automatic auto install",
+    },
+    Def {
+        key: "updates.window",
+        page: Page::Updates,
+        section: "Releases",
+        title: "Apply",
+        about: "Updates never interrupt a running turn. They wait for every turn to end, and with At night, for 3:00 too.",
+        control: Control::Choice(&[choice("idle", "Once nothing runs"), choice("night", "At night")]),
+        default: Default::Str("idle"),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "update window quiet hour night restart",
     },
     // Outbox and the decision queue: the attention policy (`hub::outbox::Policy`).
     Def {

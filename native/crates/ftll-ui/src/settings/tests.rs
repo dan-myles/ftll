@@ -967,6 +967,81 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
     assert_eq!(recorder.last().1, Command::Backup(Backup::List));
 }
 
+// Auto-updates (U7)
+#[test]
+fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_wins() {
+    use ftll_protocol::update::{self as wire, Available, Phase, Status};
+    let reply = |status: Status| Ok(Reply::Release(wire::Reply::Status { status }));
+    let status = |available: bool, phase: Phase| Status {
+        channel: "stable".into(),
+        auto: true,
+        window: "idle".into(),
+        current: "0.1.0".into(),
+        available: available.then(|| Available {
+            version: "0.1.1".into(),
+            tag: "v0.1.1".into(),
+            notes: "Fixes.".into(),
+            published: None,
+        }),
+        phase,
+        ..Status::default()
+    };
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1180.0, 1400.0));
+    rt.update(|s: &mut State, _| s.open_settings_page(Page::Updates));
+    step(&mut rt);
+    let (read, _) = recorder.find(|c| matches!(c, Command::Update(wire::Command::Status)));
+
+    // Nothing out yet: "Check now" asks once, and gives way while the look runs.
+    press(&mut rt, "update-check");
+    let (checked, command) = recorder.last();
+    assert_eq!(command, Command::Update(wire::Command::Check));
+    assert!(rt.find("update-check").is_none());
+    let sent = recorder.count();
+    rt.update(|s: &mut State, _| s.check_updates());
+    step(&mut rt);
+    assert_eq!(
+        recorder.count(),
+        sent,
+        "a second press while one runs sends nothing"
+    );
+
+    // The look found 0.1.1: its notes show and "Update now" is offered. The first status,
+    // answered late, doesn't take that away.
+    answer(
+        &mut rt,
+        checked,
+        reply(status(
+            true,
+            Phase::Ready {
+                version: "0.1.1".into(),
+            },
+        )),
+    );
+    assert!(rt.find("update-notes-v0.1.1").is_some());
+    assert!(rt.find("update-now").is_some());
+    answer(&mut rt, read, reply(status(false, Phase::Idle)));
+    assert!(
+        rt.find("update-now").is_some(),
+        "a late, older answer never replaces a newer one"
+    );
+
+    // "Update now" goes to the commander once; refused, the page says why.
+    press(&mut rt, "update-now");
+    let (now, command) = recorder.last();
+    assert_eq!(command, Command::Update(wire::Command::Now));
+    assert!(rt.find("update-now").is_none());
+    answer(
+        &mut rt,
+        now,
+        Err(RpcError::new(
+            ErrorCode::Unsupported,
+            "this commander runs a build from a checkout",
+        )),
+    );
+    assert!(rt.find("updates-error").is_some());
+    assert!(rt.find("update-now").is_some(), "the button is back");
+}
+
 // Diagnostics (N3/S5)
 #[test]
 fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {

@@ -120,7 +120,13 @@ release. Machines that haven't updated yet must then be updated by hand once
 - **Satellites follow in lockstep.** Once the commander runs version V, it tells each satellite to
   take V. The satellite fetches its own platform's asset of release `vV` from GitHub, runs the
   same checks, installs it and restarts under U6's watchdog. A satellite only installs the version
-  its commander names, so it never gets ahead of the commander.
+  its commander names, so it never gets ahead of the commander. If the commander moved to a
+  newer protocol, the satellite's link is refused; the refusal names the commander's build, and
+  the satellite takes that release from GitHub itself, then links again.
+- **Settings.** `updates.channel` (stable, nightly), `updates.auto` (on by default) and
+  `updates.window` (`idle`: once no turn runs; `night`: at 3:00, once no turn runs). Only a
+  running turn holds an update back; one waiting on an approval doesn't. Auto-update governs only
+  when the commander applies; machines always follow the commander they run with.
 - **Apps** keep U6's path: the app takes its bundle from its commander ("Restart to update").
 
 ### Assets

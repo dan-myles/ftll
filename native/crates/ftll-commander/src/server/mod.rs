@@ -126,6 +126,8 @@ pub struct Commander {
     secrets: crate::secrets::Secrets,
     // Boat machines (V1)
     provision: crate::provision::Provision,
+    // Auto-updates (U7)
+    releases: crate::release::Live,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,6 +161,11 @@ impl Commander {
     // Export, import, backup (P3)
     pub fn backups(&self) -> &crate::backup::Live {
         &self.backups
+    }
+
+    // Auto-updates (U7)
+    pub fn releases(&self) -> &crate::release::Live {
+        &self.releases
     }
 
     // Thread extras (U4)
@@ -241,6 +248,8 @@ impl Commander {
             builds: crate::build::Live::new(&data),
             // Boat machines (V1)
             provision,
+            // Auto-updates (U7)
+            releases: crate::release::Live::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -278,6 +287,8 @@ impl Commander {
         tokio::spawn(crate::devices::run(Arc::downgrade(&commander)));
         // Boat machines (V1): the driver, then reconcile and refresh.
         crate::provision::start(&commander);
+        // Auto-updates (U7): the channel's releases, and the fleet following the commander.
+        tokio::spawn(crate::release::run(Arc::downgrade(&commander)));
         Ok(commander)
     }
 

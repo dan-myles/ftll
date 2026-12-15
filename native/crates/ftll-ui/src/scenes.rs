@@ -529,6 +529,13 @@ pub const SCENES: &[Scene] = &[
         "settings-secrets-replace",
         crate::settings::scenes::secrets_replace,
     ),
+    // Auto-updates (U7)
+    ("settings-updates", crate::settings::scenes::updates),
+    ("settings-updates-ready", crate::settings::scenes::updates_ready),
+    (
+        "settings-updates-following",
+        crate::settings::scenes::updates_following,
+    ),
     // Diagnostics (N3/S5)
     ("settings-slack", crate::settings::scenes::slack),
     ("settings-slack-picker", crate::settings::scenes::slack_picker),

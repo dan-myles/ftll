@@ -2,6 +2,36 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        // Auto-updates (U7)
+        "Updates" => "Actualizaciones",
+        "New FTLL releases from GitHub, for the commander and every machine with it." => {
+            "Nuevas versiones de FTLL desde GitHub, para el coordinador y todos sus equipos."
+        }
+        "Releases" => "Versiones",
+        "Channel" => "Canal",
+        "Stable: tested releases. Nightly: a build of main each night it changed, and stable releases once they pass it." => {
+            "Estable: versiones probadas. Nightly: una compilación de main cada noche que cambió, y las estables cuando la superan."
+        }
+        "Stable" => "Estable",
+        "Update automatically" => "Actualizar automáticamente",
+        "The commander looks every 6 hours, downloads and checks a new release, and puts it in place. Machines follow." => {
+            "El coordinador busca cada 6 horas, descarga y verifica una versión nueva y la instala. Los equipos la siguen."
+        }
+        "Apply" => "Instalar",
+        "Updates never interrupt a running turn. They wait for every turn to end, and with At night, for 3:00 too." => {
+            "Las actualizaciones nunca interrumpen un turno. Esperan a que terminen todos y, con De noche, también a las 3:00."
+        }
+        "Once nothing runs" => "Cuando nada se ejecute",
+        "At night" => "De noche",
+        "This commander" => "Este coordinador",
+        "Check now" => "Comprobar ahora",
+        "Update now" => "Actualizar ahora",
+        "Downloading" => "Descargando",
+        "Waiting for turns" => "Esperando turnos",
+        "Didn't update" => "No se actualizó",
+        "Up to date" => "Al día",
+        "Follows the commander" => "Sigue al coordinador",
+        "This release has no notes." => "Esta versión no tiene notas.",
         // Build hosts and device mirrors (F1)
         "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
@@ -36,7 +66,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Reconnecting…" => "Reconectando…",
         "The agent is editing" => "El agente está editando",
         "The agent is rendering" => "El agente está renderizando",
-        "Up to date" => "Al día",
         "The 3D scene. Drag to turn it." => "La escena 3D. Arrastra para girarla.",
         "No frame" => "Sin imagen",
         "Rendering the first frame…" => "Renderizando la primera imagen…",

@@ -10,10 +10,10 @@
 //! [`ftll_protocol::update::ROLLBACK_SECS`] the old one goes back.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::Duration;
 
-use ftll_release::{Channel, Release, Source, Version};
+use ftll_release::{Channel, Release, Source, Version, install};
 
 pub const USAGE: &str = "ftll update [--channel stable|nightly] [--check] [--label LABEL | --self]
   Updates this machine's FTLL to the newest release on its channel (default stable) from GitHub
@@ -162,36 +162,15 @@ impl Target {
         };
         Ok(Self { binary, label })
     }
-
-    /// The app bundle the binary is in, if it is in one.
-    pub fn bundle(&self) -> Option<PathBuf> {
-        self.binary
-            .ancestors()
-            .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
-            .map(Path::to_owned)
-    }
 }
 
 /// A folder beside `path`, so what's staged there renames into place on the same volume.
-fn stage_beside(path: &Path) -> Result<PathBuf, String> {
+pub fn stage_beside(path: &Path) -> Result<PathBuf, String> {
     let parent = path.parent().ok_or("the binary has no folder")?;
     let stage = parent.join(format!(".ftll-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage).map_err(|error| format!("{}: {error}", stage.display()))?;
     Ok(stage)
-}
-
-/// Checks that `binary` runs here and is FTLL `version`.
-fn says_version(binary: &Path, version: &Version) -> Result<(), String> {
-    let output = Command::new(binary)
-        .arg("--version")
-        .output()
-        .map_err(|error| format!("the new build doesn't run here: {error}"))?;
-    let said = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if !output.status.success() || said != format!("ftll {version}") {
-        return Err(format!("the new build says {said:?}, not ftll {version}"));
-    }
-    Ok(())
 }
 
 /// Downloads, verifies and puts `release` in place of `target`, then restarts its service.
@@ -201,100 +180,235 @@ pub fn install(
     release: &Release,
     target: &Target,
 ) -> Result<(), String> {
-    let bundle = target.bundle();
-    let replaced = bundle.clone().unwrap_or_else(|| target.binary.clone());
-    let stage = stage_beside(&replaced)?;
+    let replaced = install::Target::of(&target.binary);
+    let stage = stage_beside(replaced.path())?;
     let result = (|| {
-        let swap = match &bundle {
-            Some(bundle) => {
-                let zip = runtime
-                    .block_on(source.fetch(release, ftll_release::APP_ASSET, &stage))
-                    .map_err(|error| error.to_string())?;
-                let app =
-                    ftll_release::unpack_app(&zip, &stage.join("app")).map_err(|error| error.to_string())?;
-                says_version(&app.join("Contents/MacOS/ftll"), &release.version)?;
-                Swap::bundle(bundle, &app)?
-            }
-            None => {
-                let asset =
-                    ftll_release::binary_asset().ok_or("there's no release build for this machine")?;
-                let archive = runtime
-                    .block_on(source.fetch(release, &asset, &stage))
-                    .map_err(|error| error.to_string())?;
-                let binary = stage.join("ftll");
-                ftll_release::unpack_binary(&archive, &binary).map_err(|error| error.to_string())?;
-                says_version(&binary, &release.version)?;
-                Swap::binary(&target.binary, &binary)?
-            }
-        };
-        println!("Installed ftll {} at {}.", release.version, swap.at.display());
+        let new = runtime
+            .block_on(install::stage(source, release, &replaced, &stage))
+            .map_err(|error| error.to_string())?;
+        let swap = install::Swap::put(&replaced, &new).map_err(|error| error.to_string())?;
+        println!("Installed ftll {} at {}.", release.version, swap.at().display());
         let Some(label) = &target.label else {
             return Ok(());
         };
-        println!("Restarting {label}…");
-        let patience = Duration::from_secs(ftll_protocol::update::ROLLBACK_SECS);
-        if crate::service::restart(label, patience)? {
-            println!("{label} runs ftll {}.", release.version);
-            return Ok(());
-        }
-        swap.undo()?;
-        let back = crate::service::restart(label, patience)?;
-        Err(format!(
-            "the new build didn't run, so the old one is back{}",
-            if back {
-                ""
-            } else {
-                ", but it isn't running either; see `ftll service logs`"
-            }
-        ))
+        restart_or_undo(label, &swap, &release.version)
     })();
     let _ = std::fs::remove_dir_all(&stage);
     result
 }
 
-/// A new build put in place of an old one, which is kept as `.prev` until the next update.
-pub struct Swap {
-    at: PathBuf,
-    prev: PathBuf,
+/// Restarts service `label` on the build `swap` put in place, and puts the old one back if it
+/// doesn't run again.
+pub fn restart_or_undo(label: &str, swap: &install::Swap, version: &Version) -> Result<(), String> {
+    println!("Restarting {label}…");
+    let patience = Duration::from_secs(ftll_protocol::update::ROLLBACK_SECS);
+    if crate::service::restart(label, patience)? {
+        println!("{label} runs ftll {version}.");
+        return Ok(());
+    }
+    swap.undo()
+        .map_err(|error| format!("putting the old build back: {error}"))?;
+    let back = crate::service::restart(label, patience)?;
+    Err(format!(
+        "the new build didn't run, so the old one is back{}",
+        if back {
+            ""
+        } else {
+            ", but it isn't running either; see `ftll service logs`"
+        }
+    ))
 }
 
-fn prev_of(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".prev");
-    path.with_file_name(name)
+// The commander's own updates
+
+/// Under the commander's data folder: written with the pid once the commander listens, so a
+/// watchdog knows a new build came back.
+pub const READY: &str = "update-ready";
+
+/// Marks the commander in `dir` as listening.
+pub fn ready(dir: &Path) {
+    if let Err(error) = std::fs::write(dir.join(READY), std::process::id().to_string()) {
+        tracing::warn!(%error, "writing the update-ready mark");
+    }
 }
 
-impl Swap {
-    fn binary(at: &Path, new: &Path) -> Result<Self, String> {
-        let digest = ftll_link::build::file_digest(new).map_err(|error| error.to_string())?;
-        ftll_satellite::update::install_at(at, new, &digest)
-            .map_err(|error| format!("putting it in place of {}: {error}", at.display()))?;
-        Ok(Self {
-            at: at.to_owned(),
-            prev: ftll_satellite::update::prev_of(at),
-        })
+/// How `ftll up` and `ftll commander` put a release in place of themselves.
+pub struct CommanderApply {
+    /// The commander's data folder: its lock and ready mark.
+    pub dir: PathBuf,
+}
+
+impl CommanderApply {
+    fn exe() -> Result<PathBuf, String> {
+        std::env::current_exe()
+            .and_then(|exe| exe.canonicalize())
+            .map_err(|error| error.to_string())
     }
 
-    /// Renames the running app aside and the new one into its place: the app is never missing.
-    fn bundle(at: &Path, new: &Path) -> Result<Self, String> {
-        let prev = prev_of(at);
-        let _ = std::fs::remove_dir_all(&prev);
-        std::fs::rename(at, &prev).map_err(|error| format!("keeping the old app: {error}"))?;
-        if let Err(error) = std::fs::rename(new, at) {
-            let _ = std::fs::rename(&prev, at);
-            return Err(format!("putting the new app in place: {error}"));
+    /// The FTLL service that runs this binary, if one does.
+    fn service(exe: &Path) -> Option<String> {
+        crate::service::installed_labels()
+            .ok()?
+            .into_iter()
+            .find(|label| {
+                crate::service::status(label).is_ok_and(|status| {
+                    status.installed
+                        && status
+                            .spec
+                            .as_ref()
+                            .and_then(|spec| spec.binary())
+                            .and_then(|binary| binary.canonicalize().ok())
+                            .is_some_and(|binary| binary == exe)
+                })
+            })
+    }
+}
+
+impl ftll_commander::release::Apply for CommanderApply {
+    fn target(&self) -> Result<install::Target, String> {
+        let exe = Self::exe()?;
+        if exe.components().any(|part| part.as_os_str() == "target") {
+            return Err(format!(
+                "this commander runs a build from a checkout ({}); update it with `ftll update --from`",
+                exe.display()
+            ));
         }
-        Ok(Self {
-            at: at.to_owned(),
-            prev,
-        })
+        let target = install::Target::of(&exe);
+        target.asset()?;
+        Ok(target)
     }
 
-    /// Puts the old build back.
-    fn undo(&self) -> Result<(), String> {
-        if self.at.is_dir() {
-            let _ = std::fs::remove_dir_all(&self.at);
+    fn apply(&self, new: &Path, version: &Version) -> Result<(), String> {
+        let exe = Self::exe()?;
+        let target = self.target()?;
+        if let Some(label) = Self::service(&exe) {
+            // The service manager stops this process on restart, so the restart and any rollback
+            // run from a helper outside it.
+            return spawn_helper(&self.dir, &label, new, version);
         }
-        std::fs::rename(&self.prev, &self.at).map_err(|error| format!("putting the old build back: {error}"))
+        let swap = install::Swap::put(&target, new).map_err(|error| error.to_string())?;
+        let started = (|| {
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dir.join(ftll_satellite::update::LOG))?;
+            let mut watch = std::process::Command::new(ftll_satellite::update::watchdog_of(&exe));
+            watch
+                .arg("update-watch")
+                .arg("--exe")
+                .arg(&exe)
+                .arg("--pid")
+                .arg(std::process::id().to_string())
+                .arg("--ready")
+                .arg(self.dir.join(READY))
+                .arg("--lock")
+                .arg(self.dir.join(ftll_commander::config::LOCK))
+                .arg("--")
+                .args(std::env::args_os().skip(1))
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                watch.process_group(0);
+            }
+            watch.spawn().map(|_| ())
+        })();
+        if let Err(error) = started {
+            let _ = swap.undo();
+            return Err(format!("starting the update's watchdog: {error}"));
+        }
+        let _ = std::fs::remove_file(self.dir.join(READY));
+        tracing::info!(%version, "updated; the watchdog starts the new build");
+        std::process::exit(0);
+    }
+}
+
+/// Starts `ftll update apply-staged` from a copy of this build, outside this process's service, to
+/// put `new` in place, restart service `label` and roll back if it doesn't run.
+fn spawn_helper(dir: &Path, label: &str, new: &Path, version: &Version) -> Result<(), String> {
+    let helper = dir.join(ftll_commander::release::FOLDER).join("ftll-updater");
+    std::fs::copy(CommanderApply::exe()?, &helper)
+        .map_err(|error| format!("{}: {error}", helper.display()))?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(ftll_satellite::update::LOG))
+        .map_err(|error| error.to_string())?;
+    let args = |command: &mut std::process::Command| {
+        command
+            .arg("update")
+            .arg("apply-staged")
+            .arg("--label")
+            .arg(label)
+            .arg("--new")
+            .arg(new)
+            .arg("--version")
+            .arg(version.to_string());
+    };
+    // systemd stops every process in a unit's cgroup with it: the helper gets a unit of its own.
+    let systemd = cfg!(target_os = "linux") && which("systemd-run");
+    let mut command = if systemd {
+        let mut command = std::process::Command::new("systemd-run");
+        command
+            .args(["--user", "--collect", "--quiet", "--unit"])
+            .arg(format!("ftll-update-{}", std::process::id()))
+            .arg(&helper);
+        command
+    } else {
+        std::process::Command::new(&helper)
+    };
+    args(&mut command);
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone().map_err(|error| error.to_string())?)
+        .stderr(log);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // launchd stops the job's process group with it: the helper leads its own.
+        command.process_group(0);
+    }
+    command
+        .spawn()
+        .map_err(|error| format!("starting the updater: {error}"))?;
+    tracing::info!(%version, %label, "the updater puts the release in place and restarts the service");
+    Ok(())
+}
+
+fn which(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// `ftll update apply-staged --label L --new PATH --version V`: the commander's helper.
+pub fn apply_staged(args: Vec<String>) -> ExitCode {
+    let (mut label, mut new, mut version) = (None, None, None);
+    let mut rest = args.into_iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--label" => label = rest.next(),
+            "--new" => new = rest.next().map(PathBuf::from),
+            "--version" => version = rest.next().and_then(|v| Version::parse(&v).ok()),
+            _ => {}
+        }
+    }
+    let (Some(label), Some(new), Some(version)) = (label, new, version) else {
+        eprintln!("usage: ftll update apply-staged --label LABEL --new PATH --version VERSION");
+        return ExitCode::from(2);
+    };
+    let result = (|| {
+        let target = Target::find(Some(&label))?;
+        let replaced = install::Target::of(&target.binary);
+        let swap = install::Swap::put(&replaced, &new).map_err(|error| error.to_string())?;
+        restart_or_undo(&label, &swap, &version)
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ftll update apply-staged: {error}");
+            ExitCode::FAILURE
+        }
     }
 }

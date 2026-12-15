@@ -164,6 +164,8 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
         Page::ThisMac => &icon::LAPTOP,
         Page::Swarms => &icon::COLUMNS_2,
         Page::Backups => &icon::ARCHIVE,
+        // Auto-updates (U7)
+        Page::Updates => &icon::DOWNLOAD,
         Page::Notifications => &icon::INBOX,
         Page::Keybindings => &icon::TERMINAL,
         Page::Appearance => &icon::PANEL_LEFT,
@@ -293,6 +295,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
         Page::Backups => out.extend(super::backups::page(s, th, schema_cards(s, th, page))),
+        // Auto-updates (U7): the commander's version and update, the channel, the machines.
+        Page::Updates => out.extend(super::updates::page(s, th, schema_cards(s, th, page))),
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
         Page::Diagnostics => out.extend(super::diagnostics::page(s, th, schema_cards(s, th, page))),
         Page::Usage => out.extend(super::usage::page(s, th)),

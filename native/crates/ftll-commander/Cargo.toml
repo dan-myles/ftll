@@ -18,6 +18,7 @@ ftll-otlp.workspace = true
 ftll-protocol.workspace = true
 # Boat machines (V1)
 ftll-provision.workspace = true
+ftll-release.workspace = true
 ftll-store.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 tokio-websockets.workspace = true
@@ -54,6 +55,8 @@ jiff.workspace = true
 # Artifacts (H5): a real image to upload.
 png.workspace = true
 tempfile.workspace = true
+# Auto-updates (U7): signed releases on a stand-in GitHub.
+ftll-release = { workspace = true, features = ["sign"] }
 # Build hosts and device mirrors (F1): pictures from a watched device.
 ftll-video.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

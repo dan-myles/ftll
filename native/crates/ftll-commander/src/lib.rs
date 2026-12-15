@@ -71,7 +71,9 @@ pub mod queue;
 // Dogfood follow-ups (F3)
 pub mod reach;
 pub mod registry;
+// Auto-updates (U7)
 pub mod relay;
+pub mod release;
 // Automations
 pub mod scheduler;
 pub mod schema;
@@ -189,10 +191,22 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// Runs the commander `config` describes until a listener fails. `listening` is told the loopback
 /// address once everything is bound, after the commander's data is open and recovered.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    run_with(config, listening, None).await
+}
+
+/// As [`run`], with the host's way to put a release in place (auto-updates, U7).
+pub async fn run_with(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    updater: Option<std::sync::Arc<dyn release::Apply>>,
+) -> std::io::Result<()> {
     let lock = lock(&config.data_dir)?;
     // Export, import, backup (P3): a commander moved away stays stopped.
     backup::check_start(&config.data_dir, config.override_moved)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
+    if let Some(updater) = updater {
+        commander.set_updater(updater);
+    }
     let served = listen_and_serve(
         commander,
         config.listen.as_ref(),

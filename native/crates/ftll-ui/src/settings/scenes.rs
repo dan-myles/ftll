@@ -608,6 +608,77 @@ pub fn backups_first(s: &mut State) {
     s.settings.backups.status = Some(status);
 }
 
+// Auto-updates (U7)
+
+fn updates_status(phase: ftll_protocol::update::Phase, available: bool) -> ftll_protocol::update::Status {
+    use ftll_protocol::update::{Available, Checked, MachineVersion, Status};
+    let machine = |id: &str, name: &str, version: &str, online: bool| MachineVersion {
+        machine: ftll_protocol::MachineId(id.into()),
+        name: name.into(),
+        version: Some(version.into()),
+        online,
+        updating: false,
+        error: None,
+    };
+    let clock = SCENE_EPOCH + 4 * 3_600_000;
+    Status {
+        channel: "stable".into(),
+        auto: true,
+        window: "idle".into(),
+        current: "0.1.0".into(),
+        available: available.then(|| Available {
+            version: "0.1.1".into(),
+            tag: "v0.1.1".into(),
+            notes:
+                "## Fixes\n\n- Threads resume after the commander restarts.\n- `ftll doctor` names the port \
+                    another process holds.\n\n## Known limits\n\n- The macOS app is not notarized."
+                    .into(),
+            published: Some("2025-12-06T03:00:00Z".into()),
+        }),
+        checked: Some(Checked {
+            at: clock - 2 * 3600 * 1000,
+            error: None,
+        }),
+        phase,
+        machines: vec![
+            machine("this-mac", "This Mac", "0.1.0", true),
+            machine("studio", "studio", "0.1.0", true),
+            machine("pi", "pi", "0.0.9", false),
+        ],
+        unsupported: None,
+    }
+}
+
+/// Updates: up to date on Stable, the fleet on the commander's version.
+pub fn updates(s: &mut State) {
+    on(s, Page::Updates);
+    s.settings.updates.status = Some(updates_status(ftll_protocol::update::Phase::Idle, false));
+}
+
+/// A release downloaded and checked, with its notes, waiting for a running turn.
+pub fn updates_ready(s: &mut State) {
+    on(s, Page::Updates);
+    s.settings.updates.status = Some(updates_status(
+        ftll_protocol::update::Phase::Waiting {
+            version: "0.1.1".into(),
+            running: 2,
+        },
+        true,
+    ));
+}
+
+/// The commander on the new release, its machines following, one failing.
+pub fn updates_following(s: &mut State) {
+    on(s, Page::Updates);
+    let mut status = updates_status(ftll_protocol::update::Phase::Idle, false);
+    status.current = "0.1.1".into();
+    status.machines[0].version = Some("0.1.1".into());
+    status.machines[1].updating = true;
+    status.machines[2].online = true;
+    status.machines[2].error = Some("release v0.1.1: couldn't reach github.com".into());
+    s.settings.updates.status = Some(status);
+}
+
 pub fn keybindings(s: &mut State) {
     on(s, Page::Keybindings);
 }

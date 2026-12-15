@@ -282,6 +282,14 @@ impl<B: Backend> Server<B> {
                 self.update_apply(incoming, link, blob, size);
                 return;
             }
+            // Auto-updates (U7): the commander's release, from GitHub, this machine's own asset.
+            Request::Command(ftll_protocol::Command::Update(ftll_protocol::update::Command::Release {
+                tag,
+                source,
+            })) => {
+                self.update_release(incoming, link, tag, source);
+                return;
+            }
             // Self-update (U6): a supported OpenCode, installed on this machine.
             Request::Command(ftll_protocol::Command::Update(ftll_protocol::update::Command::Opencode {
                 version,
@@ -723,6 +731,40 @@ impl<B: Backend> Server<B> {
                 tracing::warn!(%error, "could not take the commander's accounts");
             }
             let _ = answer(incoming, outcome);
+        });
+    }
+
+    // Auto-updates (U7)
+    /// Installs the commander's release from its releases, answers, then hands over to the
+    /// watchdog and stops.
+    fn update_release(&self, incoming: IncomingRequest, link: &Link, tag: String, source: String) {
+        if link.remote().role != Role::Commander {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::BadRequest,
+                "only this machine's commander updates it",
+            ));
+            return;
+        }
+        let Some(updater) = self.update.clone() else {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::Unsupported,
+                "this satellite doesn't update itself",
+            ));
+            return;
+        };
+        tokio::spawn(async move {
+            // As `update.apply`: accepted only once the watchdog runs.
+            let outcome = match updater.take_release(Some(&source), &tag).await {
+                Ok(()) => updater.restart(),
+                Err(error) => Err(error),
+            };
+            let restarting = outcome.is_ok();
+            let _ = answer(incoming, outcome.map(|()| Reply::Accepted));
+            if restarting {
+                // The answer goes out before this process does.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                std::process::exit(0);
+            }
         });
     }
 

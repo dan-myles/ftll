@@ -186,13 +186,15 @@ where
         _ => return Err(violation("expected a hello")),
     };
     if hello.protocol != PROTOCOL_VERSION {
-        let refusal = Refusal::new(
+        let mut refusal = Refusal::new(
             RefusalCode::Version,
             format!(
                 "this side speaks protocol {PROTOCOL_VERSION}, the dialer {}",
                 hello.protocol
             ),
         );
+        // Auto-updates (U7): which build to take to speak this side's protocol.
+        refusal.software = config.software.clone();
         return refuse(writer, refusal).await;
     }
     if hello.max_frame < MIN_FRAME {
