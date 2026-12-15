@@ -79,7 +79,24 @@ impl Updater {
 
     /// Starts the watchdog on the new build, then ends this process. The watchdog runs from the
     /// old binary, kept as `.prev`: the new one is what it may have to undo.
+    /// A failure is also written to [`LOG`], beside what a watchdog writes, so it can be read
+    /// where this process's own log can't.
     pub fn restart(&self) -> Result<(), RpcError> {
+        let started = self.start_watchdog();
+        if let Err(error) = &started {
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.data_dir.join(LOG))
+            {
+                let _ = writeln!(log, "update: couldn't start the watchdog: {}", error.message);
+            }
+        }
+        started
+    }
+
+    fn start_watchdog(&self) -> Result<(), RpcError> {
         let exe = std::env::current_exe()
             .and_then(|e| e.canonicalize())
             .map_err(internal)?;
