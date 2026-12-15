@@ -30,8 +30,11 @@ pub fn rail_button(s: &State, th: &Theme) -> El {
         .center()
         .border(1., th.line_strong);
     let base = if on { base } else { motion::hover(base, th.hover) };
-    base.child(icon::icon(&icon::LIST_FILTER, if on { th.on_action } else { th.ink2 }))
-        .on_press(State::toggle_feedback)
+    base.child(icon::icon(
+        &icon::LIST_FILTER,
+        if on { th.on_action } else { th.ink2 },
+    ))
+    .on_press(State::toggle_feedback)
 }
 
 /// The screen's title row in the L frame's top bar.
@@ -45,12 +48,16 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .center_y()
         .child(text::line(th, th.tr("Issues"), text::UI_STRONG).color(th.ink))
         .child(text::line(th, th.tr("filed by agents"), text::UI).color(th.ink3))
-        .child(parts::count(th, open as usize).key("issues-open-count"))
+        .child(
+            text::line(th, open.to_string(), text::FIGURE)
+                .key("issues-open-count")
+                .color(th.ink2),
+        )
         .child(el().grow(1.0))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Close issues"))
                 .key("issues-close")
-                .on_press(State::close_feedback_issues),
+                .on_press(State::close_feedback),
         )
 }
 
@@ -60,7 +67,8 @@ pub fn view(s: &State, th: &Theme) -> El {
         (Some(_), Some(issue)) => issue_page(s, th, issue),
         (Some(seq), None) => col()
             .key("issue-loading")
-            .p(space::X5)
+            .px(space::X5)
+            .py(space::X5)
             .child(text::line(th, format!("#{seq}"), text::CODE).color(th.ink3)),
         _ => list(s, th),
     };
@@ -89,7 +97,14 @@ pub fn view(s: &State, th: &Theme) -> El {
                         .child(motion::screen(main)),
                 ),
         )
-        .children(s.feedback.page.as_ref().map(|page| side(th, &page.stats)))
+        // The side panel describes what's there: nothing yet, no panel.
+        .children(
+            s.feedback
+                .page
+                .as_ref()
+                .filter(|page| page.stats.open + page.stats.closed > 0)
+                .map(|page| side(th, &page.stats)),
+        )
 }
 
 fn search_seat(s: &mut State) -> &mut rune::TextEdit {
@@ -116,7 +131,11 @@ fn field(
 ) -> El {
     glass::well(
         th,
-        row().key(format!("{key}-well")).w_full().h(size::FIELD).center_y(),
+        row()
+            .key(format!("{key}-well"))
+            .w_full()
+            .h(size::FIELD)
+            .center_y(),
         radius::CONTROL,
     )
     .child(
@@ -150,37 +169,54 @@ fn filters(s: &State, th: &Theme) -> El {
         Scope::All => 2,
     };
     let names: Vec<&str> = scopes.iter().map(String::as_str).collect();
-    let statuses = row().key("issues-statuses").gap(space::X1).flex_wrap().children(
-        Status::ALL.into_iter().map(|status| {
-            let n = stats.and_then(|stats| stats.statuses.get(status.name())).copied().unwrap_or(0);
-            let on = query.statuses == [status];
-            let chip = row()
-                .key(format!("issues-status-{}", status.name()))
-                .role("button")
-                .label(format!("{} {n}", th.tr(status_name(status))))
-                .focusable(true)
-                .hit()
-                .min_h(size::CHIP)
-                .px(space::X2)
-                .gap(space::X1 + 2.0)
-                .center_y()
-                .radius(radius::CHIP)
-                .border(1.0, if on { th.ink2 } else { th.line });
-            let chip = if on { chip.fill(th.hover) } else { motion::hover(chip, th.hover) };
-            chip.child(parts::mark(th, status_mark(status)))
-                .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
-                .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
-                .on_press(move |s: &mut State| s.feedback_status(status))
-        }),
-    );
+    let statuses =
+        row()
+            .key("issues-statuses")
+            .gap(space::X1)
+            .flex_wrap()
+            .children(Status::ALL.into_iter().map(|status| {
+                let n = stats
+                    .and_then(|stats| stats.statuses.get(status.name()))
+                    .copied()
+                    .unwrap_or(0);
+                let on = query.statuses == [status];
+                let chip = row()
+                    .key(format!("issues-status-{}", status.name()))
+                    .role("button")
+                    .label(format!("{} {n}", th.tr(status_name(status))))
+                    .focusable(true)
+                    .hit()
+                    .min_h(size::CHIP)
+                    .px(space::X2)
+                    .gap(space::X1 + 2.0)
+                    .center_y()
+                    .radius(radius::CHIP)
+                    .border(1.0, if on { th.ink2 } else { th.line });
+                let chip = if on {
+                    chip.fill(th.hover)
+                } else {
+                    motion::hover(chip, th.hover)
+                };
+                // A mark only where there is something: an amber Triage over nothing would say a
+                // person is waited on.
+                chip.children((n > 0).then(|| parts::mark(th, status_mark(status))))
+                    .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
+                    .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
+                    .on_press(move |s: &mut State| s.feedback_status(status))
+            }));
     let workarounds = {
         let on = query.workarounds;
-        let chip = parts::chip(th, th.tr("Workarounds"), false, if on { Look::Hover } else { Look::Rest })
-            .key("issues-workarounds")
-            .role("switch")
-            .checked(on)
-            .focusable(true)
-            .hit();
+        let chip = parts::chip(
+            th,
+            th.tr("Workarounds"),
+            false,
+            if on { Look::Hover } else { Look::Rest },
+        )
+        .key("issues-workarounds")
+        .role("switch")
+        .checked(on)
+        .focusable(true)
+        .hit();
         chip.on_press(State::feedback_workarounds)
     };
     col()
@@ -205,9 +241,13 @@ fn filters(s: &State, th: &Theme) -> El {
                 .gap(space::X3)
                 .center_y()
                 .flex_wrap()
-                .child(parts::segmented_on(th, "issues-scope", &names, scope_on, |s: &mut State, i| {
-                    s.feedback_scope([Scope::Open, Scope::Closed, Scope::All][i])
-                }))
+                .child(parts::segmented_on(
+                    th,
+                    "issues-scope",
+                    &names,
+                    scope_on,
+                    |s: &mut State, i| s.feedback_scope([Scope::Open, Scope::Closed, Scope::All][i]),
+                ))
                 .child(el().grow(1.0))
                 .child(text::line(th, th.tr("Sort"), text::UI).color(th.ink3))
                 .child(parts::segmented_on(
@@ -218,7 +258,15 @@ fn filters(s: &State, th: &Theme) -> El {
                     |s: &mut State, i| s.feedback_sort(if i == 1 { Sort::Priority } else { Sort::Newest }),
                 )),
         )
-        .child(row().w_full().gap(space::X2).center_y().flex_wrap().child(statuses).child(workarounds))
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .flex_wrap()
+                .child(statuses)
+                .child(workarounds),
+        )
 }
 
 /// `#12` in mono, a priority, the reporter and what else there is: a row's second line.
@@ -231,9 +279,13 @@ fn meta(th: &Theme, issue: &Summary) -> El {
         .child(text::line(th, &issue.reporter, text::UI).color(th.ink3));
     if issue.reports > 1 {
         line = line.child(
-            text::line(th, localized!(th, "{} reports", "{} reportes", issue.reports), text::UI)
-                .key("reports")
-                .color(th.ink2),
+            text::line(
+                th,
+                localized!(th, "{} reports", "{} reportes", issue.reports),
+                text::UI,
+            )
+            .key("reports")
+            .color(th.ink2),
         );
     }
     if issue.has_workaround {
@@ -260,7 +312,12 @@ fn meta(th: &Theme, issue: &Summary) -> El {
             .color(th.ink3),
         );
     }
-    line.children(issue.tags.iter().map(|tag| parts::chip(th, tag, true, Look::Rest)))
+    line.children(
+        issue
+            .tags
+            .iter()
+            .map(|tag| parts::chip(th, tag, true, Look::Rest)),
+    )
 }
 
 fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
@@ -270,7 +327,11 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
         .w_full()
         .gap(space::X2)
         .center_y()
-        .child(text::line(th, format!("#{seq}"), text::CODE).color(th.ink3).min_w(36.0))
+        .child(
+            text::line(th, format!("#{seq}"), text::CODE)
+                .color(th.ink3)
+                .min_w(36.0),
+        )
         .child(parts::mark(th, status_mark(issue.status)))
         .child(text::line(th, format!("P{}", issue.priority), text::CODE).color(th.ink2))
         .child(
@@ -298,7 +359,13 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
 }
 
 fn list(s: &State, th: &Theme) -> El {
-    let mut out = col().key("issues-list").w_full().p(space::X5).gap(space::X3).child(filters(s, th));
+    let mut out = col()
+        .key("issues-list")
+        .w_full()
+        .px(space::X5)
+        .py(space::X5)
+        .gap(space::X3)
+        .child(filters(s, th));
     if let Some(error) = &s.feedback.error {
         out = out.child(failure(th, "issues-error", error));
     }
@@ -313,7 +380,12 @@ fn list(s: &State, th: &Theme) -> El {
         };
         return out.child(text::para(th, line, text::UI).key("issues-empty").color(th.ink3));
     }
-    out.child(col().key("issues-rows").w_full().children(page.issues.iter().map(|issue| issue_row(s, th, issue))))
+    out.child(
+        col()
+            .key("issues-rows")
+            .w_full()
+            .children(page.issues.iter().map(|issue| issue_row(s, th, issue))),
+    )
 }
 
 fn failure(th: &Theme, key: &str, message: &str) -> El {
@@ -347,51 +419,65 @@ fn meter_row(th: &Theme, key: String, name: &str, n: u32, total: u32) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(text::clipped(th, name, text::UI).color(th.ink2).grow(1.0).shrink().min_w(0.0))
+                .child(
+                    text::clipped(th, name, text::UI)
+                        .color(th.ink2)
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0),
+                )
                 .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink)),
         )
-        .child(parts::level_meter(th, u64::from(n), u64::from(total.max(1)), th.ink2))
+        .child(parts::level_meter(
+            th,
+            u64::from(n),
+            u64::from(total.max(1)),
+            th.ink2,
+        ))
 }
 
 fn side(th: &Theme, stats: &Stats) -> El {
     let machines = stats.by_machine.len();
-    let share = if stats.open == 0 { 0 } else { stats.with_workaround * 100 / stats.open };
-    let reports = section(
-        th,
-        "issues-race",
-        th.tr("Reports"),
-        std::iter::once(
-            text::para(
-                th,
-                localized!(
+    let share = if stats.open == 0 {
+        0
+    } else {
+        stats.with_workaround * 100 / stats.open
+    };
+    let reports =
+        section(
+            th,
+            "issues-race",
+            th.tr("Reports"),
+            std::iter::once(
+                text::para(
                     th,
-                    "{} reports from {} machines",
-                    "{} reportes de {} equipos",
-                    stats.reports,
-                    machines
-                ),
-                text::UI,
+                    localized!(
+                        th,
+                        "{} reports from {} machines",
+                        "{} reportes de {} equipos",
+                        stats.reports,
+                        machines
+                    ),
+                    text::UI,
+                )
+                .color(th.ink3),
             )
-            .color(th.ink3),
-        )
-        .chain(
-            stats
-                .by_model
-                .iter()
-                .take(6)
-                .map(|(model, n)| meter_row(th, format!("issues-model-{model}"), model, *n, stats.reports)),
-        )
-        .chain(std::iter::once(
-            row()
-                .key("issues-workaround-share")
-                .gap(space::X2)
-                .center_y()
-                .child(icon::small(&icon::CORNER_DOWN_RIGHT, th.ink2))
-                .child(text::line(th, format!("{share}%"), text::FIGURE).color(th.ink))
-                .child(text::line(th, th.tr("included a workaround"), text::UI).color(th.ink3)),
-        ))
-        .collect(),
-    );
+            .chain(
+                stats.by_model.iter().take(6).map(|(model, n)| {
+                    meter_row(th, format!("issues-model-{model}"), model, *n, stats.reports)
+                }),
+            )
+            .chain(std::iter::once(
+                row()
+                    .key("issues-workaround-share")
+                    .gap(space::X2)
+                    .center_y()
+                    .child(icon::small(&icon::CORNER_DOWN_RIGHT, th.ink2))
+                    .child(text::line(th, format!("{share}%"), text::FIGURE).color(th.ink))
+                    .child(text::line(th, th.tr("included a workaround"), text::UI).color(th.ink3)),
+            ))
+            .collect(),
+        );
     let machines_section = section(
         th,
         "issues-machines",
@@ -400,7 +486,15 @@ fn side(th: &Theme, stats: &Stats) -> El {
             .by_machine
             .iter()
             .take(6)
-            .map(|(machine, n)| meter_row(th, format!("issues-machine-{machine}"), machine, *n, stats.reports))
+            .map(|(machine, n)| {
+                meter_row(
+                    th,
+                    format!("issues-machine-{machine}"),
+                    machine,
+                    *n,
+                    stats.reports,
+                )
+            })
             .collect(),
     );
     let priorities = section(
@@ -418,8 +512,16 @@ fn side(th: &Theme, stats: &Stats) -> El {
                     .gap(space::X2)
                     .center_y()
                     .child(text::line(th, format!("P{p}"), text::CODE).color(th.ink2))
-                    .child(text::line(th, th.tr(priority_name(p as u8)), text::UI).color(th.ink3).grow(1.0))
-                    .child(text::line(th, n.to_string(), text::FIGURE).color(if *n > 0 { th.ink } else { th.ink3 }))
+                    .child(
+                        text::line(th, th.tr(priority_name(p as u8)), text::UI)
+                            .color(th.ink3)
+                            .grow(1.0),
+                    )
+                    .child(text::line(th, n.to_string(), text::FIGURE).color(if *n > 0 {
+                        th.ink
+                    } else {
+                        th.ink3
+                    }))
             })
             .collect(),
     );
@@ -427,13 +529,15 @@ fn side(th: &Theme, stats: &Stats) -> El {
         th,
         "issues-tags",
         th.tr("Tags"),
-        vec![row().w_full().gap(space::X1).flex_wrap().children(
-            stats
-                .tags
-                .iter()
-                .take(16)
-                .map(|(tag, n)| parts::chip(th, &format!("{tag} {n}"), true, Look::Rest)),
-        )],
+        vec![
+            row().w_full().gap(space::X1).flex_wrap().children(
+                stats
+                    .tags
+                    .iter()
+                    .take(16)
+                    .map(|(tag, n)| parts::chip(th, &format!("{tag} {n}"), true, Look::Rest)),
+            ),
+        ],
     );
     col()
         .key("issues-side")
@@ -450,7 +554,8 @@ fn side(th: &Theme, stats: &Stats) -> El {
                 .child(
                     col()
                         .w_full()
-                        .p(space::X5)
+                        .px(space::X5)
+                        .py(space::X5)
                         .child(reports)
                         .child(machines_section)
                         .child(priorities)
@@ -476,21 +581,23 @@ fn block(th: &Theme, key: &str, heading: &str, body: &str, mono: bool) -> El {
 
 fn report_row(s: &State, th: &Theme, n: usize, report: &Report) -> El {
     let thread = report.thread.clone();
-    let checkout = report.checkout.as_ref().map(|c| {
-        let mut line = c.workspace.clone();
-        if let Some(branch) = &c.branch {
-            line.push_str(&format!(" on {branch}"));
-        }
-        if let Some(revision) = &c.revision {
-            line.push_str(&format!(" at {revision}"));
-        }
-        line
-    });
+    // Where it was: the branch and revision first, then the folder, each on its own line.
+    let at = report
+        .checkout
+        .as_ref()
+        .and_then(|c| match (&c.branch, &c.revision) {
+            (Some(branch), Some(revision)) => Some(format!("{branch} at {revision}")),
+            (Some(branch), None) => Some(branch.clone()),
+            (None, Some(revision)) => Some(revision.clone()),
+            (None, None) => None,
+        });
+    let folder = report.checkout.as_ref().map(|c| c.workspace.clone());
     row()
         .key(format!("issue-report-{n}"))
         .w_full()
         .py(space::X2)
         .gap(space::X3)
+        .center_y()
         .border_sides(glass::BOTTOM, th.line)
         .child(
             col()
@@ -512,28 +619,45 @@ fn report_row(s: &State, th: &Theme, n: usize, report: &Report) -> El {
                         })),
                 )
                 .child(text::clipped(th, &report.health, text::UI).color(th.ink3))
-                .children(checkout.map(|line| text::clipped(th, line, text::CODE).color(th.ink3))),
+                .children(at.map(|line| text::clipped(th, line, text::CODE).color(th.ink2)))
+                .children(folder.map(|line| text::clipped(th, line, text::CODE).color(th.ink3))),
         )
         .child(
-            text::line(th, crate::machines::ago(s.language(), s.sidebar.now(), report.at), text::FIGURE)
-                .color(th.ink3),
+            text::line(
+                th,
+                crate::machines::ago(s.language(), s.sidebar.now(), report.at),
+                text::FIGURE,
+            )
+            .color(th.ink3),
         )
         .child(
-            theme::button(th, &format!("issue-report-{n}-thread"), th.tr("Open thread"), Tone::Secondary)
-                .on_press(move |s: &mut State| s.open_reporting_thread(thread.clone())),
+            theme::button(
+                th,
+                &format!("issue-report-{n}-thread"),
+                th.tr("Open thread"),
+                Tone::Secondary,
+            )
+            .on_press(move |s: &mut State| s.open_reporting_thread(thread.clone())),
         )
 }
 
 fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
     let summary = &issue.summary;
-    let status_on = Status::ALL.iter().position(|status| *status == summary.status).unwrap_or(0);
-    let status_names: Vec<&str> = Status::ALL.iter().map(|status| th.tr(status_name(*status))).collect();
+    let status_on = Status::ALL
+        .iter()
+        .position(|status| *status == summary.status)
+        .unwrap_or(0);
+    let status_names: Vec<&str> = Status::ALL
+        .iter()
+        .map(|status| th.tr(status_name(*status)))
+        .collect();
     let priorities = ["P0", "P1", "P2", "P3"];
     let mut page = col()
         .key(format!("issue-page-{}", summary.seq))
         .w_full()
         .max_w(PAGE)
-        .p(space::X5)
+        .px(space::X5)
+        .py(space::X5)
         .gap(space::X4)
         .child(
             row()
@@ -546,29 +670,47 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                         .on_press(State::close_feedback_issue),
                 )
                 .child(text::line(th, format!("#{}", summary.seq), text::CODE).color(th.ink3))
-                .child(parts::state(th, status_mark(summary.status), th.tr(status_name(summary.status)))),
+                .child(parts::state(
+                    th,
+                    status_mark(summary.status),
+                    th.tr(status_name(summary.status)),
+                )),
         )
-        .child(text::para(th, &summary.title, text::READ_STRONG).key("issue-title").color(th.ink));
+        .child(
+            text::para(th, &summary.title, text::READ_STRONG)
+                .key("issue-title")
+                .color(th.ink),
+        );
     if let Some(error) = &s.feedback.error {
         page = page.child(failure(th, "issue-error", error));
     }
     if let Some(into) = summary.merged_into {
         page = page.child(
-            text::line(th, localized!(th, "Merged into #{into}.", "Fusionada en #{into}."), text::UI)
-                .key("issue-merged")
-                .color(th.ink2),
+            text::line(
+                th,
+                localized!(th, "Merged into #{into}.", "Fusionada en #{into}."),
+                text::UI,
+            )
+            .key("issue-merged")
+            .color(th.ink2),
         );
     }
     let triage = col()
         .key("issue-triage")
         .w_full()
         .gap(space::X2)
-        .child(parts::segmented_on(th, "issue-status", &status_names, status_on, |s: &mut State, i| {
-            s.triage_feedback(Triage {
-                status: Some(Status::ALL[i]),
-                ..Triage::default()
-            })
-        }))
+        .child(parts::segmented_on(
+            th,
+            "issue-status",
+            &status_names,
+            status_on,
+            |s: &mut State, i| {
+                s.triage_feedback(Triage {
+                    status: Some(Status::ALL[i]),
+                    ..Triage::default()
+                })
+            },
+        ))
         .child(
             row()
                 .w_full()
@@ -602,10 +744,28 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
         );
     page = page
         .child(triage)
-        .child(block(th, "issue-intent", th.tr("What it was doing"), &issue.intent, false))
-        .child(block(th, "issue-details", th.tr("What happened"), &issue.details, true));
+        .child(block(
+            th,
+            "issue-intent",
+            th.tr("What it was doing"),
+            &issue.intent,
+            false,
+        ))
+        .child(block(
+            th,
+            "issue-details",
+            th.tr("What happened"),
+            &issue.details,
+            true,
+        ));
     if let Some(workaround) = &issue.workaround {
-        page = page.child(block(th, "issue-workaround", th.tr("Workaround"), workaround, false));
+        page = page.child(block(
+            th,
+            "issue-workaround",
+            th.tr("Workaround"),
+            workaround,
+            false,
+        ));
     }
     page = page.child(
         col()
@@ -618,7 +778,13 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                 )
                 .color(th.ink3),
             )
-            .children(issue.filed.iter().enumerate().map(|(n, report)| report_row(s, th, n, report))),
+            .children(
+                issue
+                    .filed
+                    .iter()
+                    .enumerate()
+                    .map(|(n, report)| report_row(s, th, n, report)),
+            ),
     );
     page.child(
         col()
@@ -638,13 +804,19 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                             .gap(space::X2)
                             .center_y()
                             .child(text::line(th, &comment.author, text::UI_STRONG).color(th.ink))
-                            .children(comment.workaround.then(|| {
-                                text::line(th, th.tr("Workaround"), text::UI).color(th.ink2)
-                            }))
+                            .children(
+                                comment
+                                    .workaround
+                                    .then(|| text::line(th, th.tr("Workaround"), text::UI).color(th.ink2)),
+                            )
                             .child(el().grow(1.0))
                             .child(
-                                text::line(th, crate::machines::ago(s.language(), s.sidebar.now(), comment.at), text::FIGURE)
-                                    .color(th.ink3),
+                                text::line(
+                                    th,
+                                    crate::machines::ago(s.language(), s.sidebar.now(), comment.at),
+                                    text::FIGURE,
+                                )
+                                .color(th.ink3),
                             ),
                     )
                     .child(text::para(th, &comment.body, text::READ).color(th.ink))

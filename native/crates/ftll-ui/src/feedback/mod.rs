@@ -10,6 +10,8 @@
 //! dropped, and an issue's answer is shown only while that issue is the one open.
 
 pub mod scenes;
+#[cfg(test)]
+mod tests;
 pub mod view;
 
 use std::collections::HashMap;
@@ -109,7 +111,11 @@ impl State {
             query.statuses.clear();
         } else {
             query.statuses = vec![status];
-            query.scope = if status.is_open() { Scope::Open } else { Scope::Closed };
+            query.scope = if status.is_open() {
+                Scope::Open
+            } else {
+                Scope::Closed
+            };
         }
         query.offset = 0;
         self.read_feedback();
@@ -152,12 +158,20 @@ impl State {
     pub fn triage_feedback(&mut self, triage: Triage) {
         let Some(seq) = self.feedback.viewing else { return };
         self.feedback.error = None;
-        self.ask_feedback(wire::Command::Triage { seq, triage }, |n| Asked::Issue(n, seq, true));
+        self.ask_feedback(wire::Command::Triage { seq, triage }, |n| {
+            Asked::Issue(n, seq, true)
+        });
     }
 
     /// Replaces the open issue's tags with what the tags field holds.
     pub fn save_feedback_tags(&mut self) {
-        let tags: Vec<String> = self.feedback.tags.text.split([',', ' ']).map(str::to_owned).collect();
+        let tags: Vec<String> = self
+            .feedback
+            .tags
+            .text
+            .split([',', ' '])
+            .map(str::to_owned)
+            .collect();
         match wire::tags(&tags) {
             Ok(tags) => self.triage_feedback(Triage {
                 tags: Some(tags),

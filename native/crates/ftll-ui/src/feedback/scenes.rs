@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ftll_protocol::feedback::{
-    Checkout, Comment, Issue, Page, Query, Report, Stats, Status, Summary,
-};
+use ftll_protocol::feedback::{Checkout, Comment, Issue, Page, Query, Report, Stats, Status, Summary};
 use ftll_protocol::{MachineId, ProjectId, ThreadId};
 
 use crate::app::State;
@@ -12,7 +10,17 @@ use crate::app::State;
 const NOW: i64 = 1_765_800_000_000;
 const MINUTE: i64 = 60_000;
 
-fn summary(seq: u64, title: &str, status: Status, priority: u8, who: &str, reports: u32, workaround: bool, tags: &[&str], ago: i64) -> Summary {
+fn summary(
+    seq: u64,
+    title: &str,
+    status: Status,
+    priority: u8,
+    who: &str,
+    reports: u32,
+    workaround: bool,
+    tags: &[&str],
+    ago: i64,
+) -> Summary {
     Summary {
         seq,
         title: title.into(),
@@ -32,16 +40,92 @@ fn summary(seq: u64, title: &str, status: Status, priority: u8, who: &str, repor
 
 pub(crate) fn page() -> Page {
     let issues = vec![
-        summary(14, "Stale mise shim makes `cargo nextest` fail in fresh worktrees", Status::Triage, 1, "big-pickle on studio", 3, true, &["mise", "ci"], 4),
-        summary(13, "OpenCode 2.4.6 drops the MCP session after a 30 s idle on build-07", Status::Todo, 2, "claude-sonnet-5-5 on build-07", 1, true, &["opencode", "mcp"], 18),
-        summary(12, "Executor's Cloudflare source returns 403: missing workers-observability.write", Status::Blocked, 2, "gpt-6 on pi", 2, false, &["executor", "cloudflare"], 41),
-        summary(11, "git fetch over iroh relay stalls on packs over 200 MB", Status::InProgress, 1, "big-pickle on studio", 1, true, &["git", "relay"], 95),
-        summary(10, "`ftll_build` can't find the Xcode 27 simulator runtime on mini-2", Status::Todo, 3, "claude-sonnet-5-5 on mini-2", 1, false, &["builds", "xcode"], 160),
-        summary(9, "Bun lockfile drift between web/ and the template breaks install", Status::Triage, 2, "gpt-6 on studio", 1, true, &["bun", "web"], 220),
-        summary(8, "Snapshot test flakes when another build holds the GPU", Status::Todo, 3, "big-pickle on build-07", 2, true, &["tests", "gpu"], 300),
+        summary(
+            14,
+            "Stale mise shim makes `cargo nextest` fail in fresh worktrees",
+            Status::Triage,
+            1,
+            "big-pickle on studio",
+            3,
+            true,
+            &["mise", "ci"],
+            4,
+        ),
+        summary(
+            13,
+            "OpenCode 2.4.6 drops the MCP session after a 30 s idle on build-07",
+            Status::Todo,
+            2,
+            "claude-sonnet-5-5 on build-07",
+            1,
+            true,
+            &["opencode", "mcp"],
+            18,
+        ),
+        summary(
+            12,
+            "Executor's Cloudflare source returns 403: missing workers-observability.write",
+            Status::Blocked,
+            2,
+            "gpt-6 on pi",
+            2,
+            false,
+            &["executor", "cloudflare"],
+            41,
+        ),
+        summary(
+            11,
+            "git fetch over iroh relay stalls on packs over 200 MB",
+            Status::InProgress,
+            1,
+            "big-pickle on studio",
+            1,
+            true,
+            &["git", "relay"],
+            95,
+        ),
+        summary(
+            10,
+            "`ftll_build` can't find the Xcode 27 simulator runtime on mini-2",
+            Status::Todo,
+            3,
+            "claude-sonnet-5-5 on mini-2",
+            1,
+            false,
+            &["builds", "xcode"],
+            160,
+        ),
+        summary(
+            9,
+            "Bun lockfile drift between web/ and the template breaks install",
+            Status::Triage,
+            2,
+            "gpt-6 on studio",
+            1,
+            true,
+            &["bun", "web"],
+            220,
+        ),
+        summary(
+            8,
+            "Snapshot test flakes when another build holds the GPU",
+            Status::Todo,
+            3,
+            "big-pickle on build-07",
+            2,
+            true,
+            &["tests", "gpu"],
+            300,
+        ),
     ];
     let mut statuses = BTreeMap::new();
-    for (status, n) in [("triage", 2), ("todo", 3), ("in_progress", 1), ("blocked", 1), ("closed", 6)] {
+    for (status, n) in [
+        ("triage", 2),
+        ("todo", 3),
+        ("in_progress", 1),
+        ("blocked", 1),
+        ("closed", 6),
+    ] {
         statuses.insert(status.to_owned(), n);
     }
     Page {
