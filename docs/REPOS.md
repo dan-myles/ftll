@@ -1,0 +1,197 @@
+# Repos, not folders (G1)
+
+A project is a git repository, named by its remote, that any machine can run a thread on. The
+commander keeps one mirror of each repository and is the only machine that talks to the host
+(GitHub) for it. Satellites get their copy from the commander over the link, and their pushes go
+back the same way. Credentials never leave the commander.
+
+## 0. The ask
+
+> "i guess we dont really want project folders we really want some way to just do git repos so that
+> we cn clone them to every machine even if the machine doesnt have them, sort of like that! where
+> we can use the commanders git authentication to check this etc, but github ratelimits are a bit
+> rough so keep that in mind" (the user, 2026-12-15)
+
+## 1. What others do
+
+**One mirror per repository per host, checkouts borrow from it.** Buildkite's agent keeps one bare
+mirror per repository on each host (`git clone --mirror`), shared by every job there, and clones
+each job's checkout with `--reference` so objects are not downloaded twice. A file lock serializes
+mirror updates, and an update fetches only what the job needs (`git fetch origin <branch>`), which
+replaced `git remote update` because refreshing every ref also ran maintenance that broke
+checkouts. [Buildkite: git mirrors](https://buildkite.com/docs/agent/v3/git-mirrors)
+
+**Bundles seed a clone from somewhere other than the origin.** Since git 2.38, `bundle-uri` lets a
+client download static bundles (a pack plus refs) before fetching the rest from the origin, which
+then serves only the small remainder; the bundle refs are sent as `have`s in the follow-up
+negotiation, and any bundle failure falls back to a normal fetch. Bundles need no git protocol at
+the serving end, so a CDN or a local cache can serve them. [git: bundle-uri](https://git-scm.com/docs/bundle-uri)
+
+**Partial clone needs its remote reachable afterwards.** `--filter=blob:none` fetches commits and
+trees but no file contents; checkout fetches the blobs it needs in one batch, and anything else
+missing later (`log -p`, `blame`, another commit) is fetched from the promisor remote on demand,
+one object at a time. "Use of partial clone requires that the user be online and the origin remote
+or other promisor remotes be available for on-demand fetching of missing objects."
+[git: partial clone](https://git-scm.com/docs/partial-clone)
+
+**GitHub's limits.**
+- REST: 5,000 requests an hour for a user token (15,000 for an Enterprise Cloud org's apps), 60
+  unauthenticated per IP. Secondary limits: at most 100 concurrent requests, 900 points a minute
+  for REST and 2,000 for GraphQL (a GET costs 1, a write 5), 90 s of CPU per 60 s, and 80
+  content-creating requests a minute. On a 403 or 429: wait `retry-after` seconds if present,
+  else until `x-ratelimit-reset` when `x-ratelimit-remaining` is 0, else at least a minute, then
+  back off exponentially and give up; retrying while limited "may result in the banning of your
+  integration". [GitHub: REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+- A conditional request (`if-none-match` with a saved `etag`, or `if-modified-since`) that comes
+  back `304` "does not count against your primary rate limit", when made with an `Authorization`
+  header. Make requests serially rather than concurrently, poll on a fixed schedule only as often
+  as needed, and honour `x-poll-interval`. [GitHub: REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+- Git over HTTPS or SSH does not draw on the API limits. GitHub throttles it dynamically under
+  load and documents one number: at most 15 operations a second per repository. Unauthenticated
+  HTTPS clones fall under the tighter unauthenticated limits introduced in 2025.
+  [GitHub: repository limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits),
+  [GitHub changelog: unauthenticated limits](https://github.blog/changelog/2025-05-08-updated-rate-limits-for-unauthenticated-requests/),
+  [GitHub community #44515](https://github.com/orgs/community/discussions/44515)
+
+**How other clients name a project.** T3 Code keys a project by its folder (`workspaceRoot`) and
+resolves a `repositoryIdentity` from its git remote, a `canonicalKey` of `host/owner/repo`, to
+group the same repository across environments and to match pull requests
+(`apps/web/src/environmentGrouping.ts`, `apps/server/src/pullRequest/pullRequestSyncKey.ts`). Capy's
+projects are GitHub repositories chosen through its GitHub App; each task gets a cloud machine with
+them checked out, and the machines hold no GitHub token.
+[Capy quickstart](https://docs.capy.ai/quickstart), [Capy GitHub](https://capy.ai/integrations/github)
+
+## 2. Decisions
+
+### 2.1 A repository's name
+
+A repository is named by its remote: `RepoKey` is `host/owner/repo`, lowercased, from any of
+`https://host/owner/repo(.git)`, `ssh://git@host/owner/repo.git`, `git@host:owner/repo.git`,
+with credentials, ports for the default scheme, a trailing slash and `.git` removed. This is T3
+Code's `canonicalKey`, so a project matches across machines, PRs and T3's own grouping. The
+remote URL the user gave is kept beside it, since it says whether to use SSH or HTTPS.
+
+A project with a `repo` can run on any machine. A project made from a folder with no remote is a
+**local folder** project: it stays on its machine, as every project is today. New projects are
+added as repositories.
+
+### 2.2 The commander's mirror
+
+- One bare mirror per repository under `<commander data>/repos/<host>/<owner>/<repo>.git`, cloned
+  with explicit refspecs `+refs/heads/*:refs/heads/*` and `+refs/tags/*:refs/tags/*`. Not
+  `--mirror`: on GitHub that also fetches every `refs/pull/*`, which a mirror for our own threads
+  doesn't need.
+- **Only the commander fetches from the host**, with its own git auth: the user's git config on
+  that machine (a credential helper such as `gh auth git-credential` or the OS keychain, or an SSH
+  agent). `GIT_TERMINAL_PROMPT=0`, so a missing credential is an error that says what to set up,
+  never a prompt.
+- **On demand, coalesced.** A fetch runs when a thread starts on the repository, when a satellite
+  asks for a newer base, when someone presses Refresh, and on a slow schedule for repositories with
+  a thread in the last day (every 30 minutes). Per repository, one fetch at a time (single flight):
+  a request that arrives while one runs waits for it, and a request within the freshness window
+  (30 s) after one finished takes its result. Across repositories, at most two fetches at once,
+  per GitHub's advice to be serial.
+- A failed fetch backs off (1 minute, doubling to 30) and the mirror keeps serving what it has,
+  saying how old it is.
+
+### 2.3 Satellites get their copy from the commander, as bundles
+
+A satellite never talks to the host for a repository FTLL manages. Its copy comes from the
+commander's mirror as **git bundles over the blob lane**, the way builds (F2) and thread transfer
+(H9) already carry code:
+
+1. The satellite says which commits it has (its heads for that repository, none on the first
+   clone).
+2. The commander makes a bundle of what the satellite lacks (`git bundle create` of the wanted
+   refs, `^` each head the satellite has), stores it as a blob, and carries it over.
+3. The satellite clones from the bundle the first time, fetches from it after that, and keeps
+   per-thread worktrees as today.
+
+Why bundles, not a partial clone or git's protocol over the link: a blobless clone needs its
+promisor remote reachable for every missing blob afterwards, so the satellite would need a git
+remote helper speaking over the link, fetching blob by blob. Bundles are proven in FTLL already,
+leave the satellite a complete repository that works offline, and cost the host nothing: the
+bytes go commander to satellite, over the LAN or iroh. A first bundle is the size of the repository;
+the blob lane already streams in chunks, and the bundle is capped at the blob store's limit with an
+error that says so.
+
+The checkout lives in the satellite's data folder (`repos/<host>/<owner>/<repo>`). Its `origin` is
+the upstream URL, so `git remote -v` and tools read true, but fetches and pushes for FTLL go
+through the commander; an agent's own `git push` in a shell fails for want of a credential, and the
+agent is told to use FTLL's git tools.
+
+### 2.4 Pushes and pull requests go through the commander
+
+- A satellite pushes a thread's branch by bundling the commits the commander's mirror lacks and
+  sending them up the link. The commander fetches the bundle into
+  `refs/ftll/machines/<machine>/heads/<branch>`, a namespace per machine so two machines never
+  overwrite each other, then pushes it upstream with its own credentials, with
+  `--force-with-lease` against the branch's last pushed commit.
+- Pull requests are opened and updated by the commander's GitHub client (2.5).
+- Credentials, tokens and SSH keys stay on the commander. A satellite holds none.
+
+### 2.5 One GitHub client, on the commander
+
+Every REST and GraphQL call (the repo picker, PR status and checks, opening a PR) goes through one
+commander-side client:
+- **Conditional requests.** It keeps each GET's `etag` (and `last-modified`) in a cache shared by
+  every machine and app, keyed by URL and token, and sends `if-none-match`; a 304 costs nothing
+  and returns the cached body.
+- **Serial.** One request at a time per token, queued; writes at least a second apart.
+- **Batches.** The status of many PRs is one GraphQL query, not one REST call each.
+- **Backoff** as GitHub says (1): `retry-after`, else `x-ratelimit-reset` when remaining is 0, else
+  a minute, doubling, then it stops and says so. Never a tight loop.
+- **No tight polling.** PR status refreshes on a schedule no faster than a minute, honours
+  `x-poll-interval`, and pauses while nothing shows it.
+- **Budget on show.** Settings, Source control shows the remaining budget, its reset time, and
+  "Waiting for GitHub until 14:05" while limited.
+- **Token.** FTLL's own secret `github.token` (Settings, Secrets) if set, else `gh auth token` on
+  the commander, else unauthenticated (60 an hour, and Settings says so).
+
+### 2.6 The model and migration
+
+- `Project` gains `repo: Option<RepoKey>` and `remote: Option<String>`. Its `checkouts` stay: a
+  checkout is now a machine's copy of the repository, made by FTLL or found on migration.
+- A thread names its repository (through its project), a base ref and its branch, as today.
+- **Migration**, done by the commander on first start of the new version, and kept as a step of
+  its subject: a folder project whose checkout has an `origin` remote becomes that repository, its
+  folder kept as that machine's checkout; folder projects on several machines with the same key
+  merge into one. A folder with no remote stays a local folder project.
+
+### 2.7 Placement
+
+A thread on a repository project can go to any machine that runs threads (F1's roles). A machine
+that already has a checkout goes first (it is warm), then the least busy; one without a checkout
+gets a clone from the commander before the thread starts, and the thread says "Cloning on forge".
+
+### 2.8 UI
+
+- **Add a repo:** paste a URL, or pick from the commander's GitHub repositories (cached, conditional
+  requests).
+- The sidebar groups threads by repository.
+- Each machine's tile lists the repositories it has, with clone progress the first time.
+- Built from `ftll-design` parts, snaps in dark and light; A1 adds motion after it lands.
+
+### 2.9 Protocol
+
+One protocol change for the model and the satellite steps, at main's number plus one when it lands.
+
+## 3. Verification
+
+- No test talks to GitHub. A local bare repository stands in for the upstream (counting fetches
+  with a `reference-transaction` or `pre-receive` hook and the server's log), and a fake GitHub API
+  server serves REST and GraphQL with `etag`, 304 and a 429 with `retry-after`.
+- **The e2e:** a throwaway commander and two satellites. Add a repository; a thread on a satellite
+  that lacks it clones from the commander, and the upstream sees one fetch; a second thread on the
+  other satellite within the freshness window adds none; the agent commits and pushes, the branch
+  lands upstream through the commander, and no satellite holds a credential.
+- **Rate limit:** the fake API answers 429 with `retry-after`; FTLL waits that long, Settings says
+  so, and no request is retried in a loop.
+
+## 4. Plan
+
+1. This document; the commander's mirror with coalesced fetches; the GitHub client with conditional
+   requests and backoff.
+2. Satellite clone and fetch from the commander; pushes through the commander.
+3. The repository model, migration, protocol and UI.
+4. The e2e.

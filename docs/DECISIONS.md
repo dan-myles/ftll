@@ -388,3 +388,20 @@ The user said: "yeah go with auto as default". This replaces the brief's default
 - **Triage by a swarm is opt-in.** The swarm setting `triage_issues` (off when left out) lets a PM or captain triage and merge through `ftll_issue`; workers never can, and people always can.
 - **One Board task per issue,** on the project that hit it first, made under a request id derived from the issue so a resend can't make two.
 - **The Issues screen's rail glyph is a flag** (`icon::FLAG`, added to ftll-design), not a filter.
+
+## Repos, not folders (G1, 2026-12-15)
+
+The user: "we dont really want project folders we really want some way to just do git repos so that
+we cn clone them to every machine ... use the commanders git authentication ... github ratelimits are
+a bit rough". Adopted as [REPOS.md](REPOS.md) sets out. Choices the brief left open, all reversible:
+- **Bundles over the blob lane, not a partial clone.** A blobless clone needs its promisor remote
+  reachable for every later missing blob; a satellite's only remote would be the commander over the
+  link. Bundles are already proven by builds and thread transfer, and leave a complete, offline-ready
+  copy. The host is never asked for them.
+- **Explicit refspecs for the mirror, not `--mirror`**, which on GitHub also fetches every
+  `refs/pull/*`.
+- **Freshness window of 30 s and at most two fetches at once** across repositories: one fetch per
+  burst of threads, serial requests per GitHub's guidance.
+- **Token order for the API client:** FTLL's secret `github.token`, then `gh auth token` on the
+  commander, then unauthenticated with a warning.
+
