@@ -1,7 +1,7 @@
 # Boat machines
 
 Status: unit V1, 2026-12-15. The commander can rent Boat machines (`provision.*`, protocol 97),
-from the CLI for now. The Machines tile and Settings page come next (see [Plan](#plan)). Nothing
+from the CLI, the Machines screen and Settings › Machines. Nothing
 has run against the real Boat yet: that is the [live pilot](#live-pilot-checklist), a later step
 the user approves. Until then, tests cover it with a mock provider, a fake Boat on loopback, U7's
 stand-in GitHub, and an end-to-end run where a real `ftll satellite` stands in for the VM.
@@ -102,9 +102,9 @@ running machine is counted as running.
    (U7's `ftll-release`) and takes the SHA-256 of `ftll-x86_64-unknown-linux-gnu.tar.gz` from it.
    OpenCode's `@opencode/cli-linux-x64` tarball is pinned by its npm sha512 integrity. An unsigned
    or tampered release stops here, before anything reaches the VM.
-6. **Pairing.** A one-use satellite pairing that expires in 30 minutes. It will carry the chosen
-   roles once F1's `DevicePair { fleet }` is on main. Until then, set them with `ftll machines
-   role` after the machine joins.
+6. **Pairing.** A one-use satellite pairing that expires in 30 minutes, carrying the chosen roles
+   (F1's pairing duties). The commander writes them as the machine's own settings when it first
+   registers, before placement ever sees it.
 7. **Setup.** One `exec` of `bash -s`, with the script on stdin (Boat keeps stdin out of its command
    history). The script downloads both pinned files and refuses either if its hash differs. It
    installs `ftll` and `opencode` in `~/.local/bin`, then runs `ftll join` with the link (never
@@ -134,7 +134,7 @@ moment after Boat stopped its VM.
   healthy. It doesn't pair again: the satellite's identity is on the disk.
 - **Drain** stops placing new threads, builds and device leases on the machine (F1's
   `fleet.cordon`), waits up to an hour for running work, then stops or deletes it. Resume lifts
-  the cordon. Until `fleet.cordon` is on main, a drain fails saying so, and changes nothing.
+  the cordon.
 - **Delete** removes the VM and its disk at Boat, then revokes the satellite. It can't be undone.
 
 Each confirm says what happens to work in progress. Every operation on one machine holds that
@@ -218,7 +218,7 @@ money (about $0.04 an hour for a `default` machine).
 | PR | What |
 | --- | --- |
 | 1 (#11) | `ftll-provision`: the provider trait, Boat over REST, the mock with faults, the ledger, guardrails, bootstrap, the driver, reconcile, and this doc. Tests on the mock and a fake Boat. |
-| 2 | The commander: the ledger in its database, the key in K2's vault, `Fleet` over its pairing, revoke and fleet health, and the `Pinner` over U7's `ftll-release`. `provision.*` (protocol 97), `ftll providers boat` and `ftll machines boat`, MCP exclusions (renting spends money; the key is a secret), reconcile at start and every 5 minutes, and a refresh of both states every minute. An end-to-end test with a real commander, and a real satellite standing in for the VM. |
-| 2b | When F1's `DevicePair { fleet }` and `fleet.cordon` land: roles in the pairing, and drain. |
-| 3 | Settings › Machines › Providers › Boat, and the Machines tile: provider state and FTLL health as two readouts, auto-stop, cost so far, and Stop, Resume, Drain and Delete with confirms. |
+| 2 (#17) | The commander: the ledger in its database, the key in K2's vault, `Fleet` over its pairing, revoke and fleet health, and the `Pinner` over U7's `ftll-release`. `provision.*` (protocol 97), `ftll providers boat` and `ftll machines boat`, MCP exclusions (renting spends money; the key is a secret), reconcile at start and every 5 minutes, and a refresh of both states every minute. An end-to-end test with a real commander, and a real satellite standing in for the VM. |
+| 2b | Roles ride the pairing (F1's duties), and Drain cordons the machine (F1's `fleet.cordon`). |
+| 3 (#43) | Settings › Machines › Boat, and the Machines screen's Boat section: provider state and FTLL health as two readouts, auto-stop, cost so far, and Stop, Resume, Drain and Delete with confirms. Limits change from the CLI for now. |
 | Later | Bounded automation behind a flag that's off by default: scale-up for a deep build queue, scale-down when idle. |
