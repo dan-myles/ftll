@@ -645,3 +645,99 @@ async fn a_build_machine_pairing_starts_with_no_threads_and_a_join_narrows_it() 
     );
     trial.fleet.stop().unwrap();
 }
+
+/// O2: an app on another Mac, paired as a client with `ftll up --listen lan` (a commander that is
+/// its own satellite, as an install runs it), sees that machine in its fleet: the commander's own
+/// machine runs threads too, and a client never reads "no machines".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remote_client_sees_the_commanders_own_machine() {
+    use ftll_testkit::fleet::{UP_LISTENING, spawn};
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("up");
+    let mut command = Process::new(FTLL);
+    command
+        .args([
+            "up",
+            "--port",
+            "0",
+            "--listen",
+            "lan",
+            "--no-opencode",
+            "--name",
+            "stapler",
+            "--data-dir",
+        ])
+        .arg(&data)
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (child, addr) = spawn(command, UP_LISTENING, "ftll up").expect("ftll up starts");
+    struct Up(Child);
+    impl Drop for Up {
+        fn drop(&mut self) {
+            let _ = Process::new("kill")
+                .args(["-TERM", &self.0.id().to_string()])
+                .status();
+            let _ = self.0.wait();
+        }
+    }
+    let _up = Up(child);
+    let output = ftll(&[
+        "pair",
+        "--role",
+        "client",
+        "--port",
+        &addr.port().to_string(),
+        "--data-dir",
+        &data.join("commander").display().to_string(),
+    ]);
+    assert!(output.status.success(), "ftll pair: {}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let link = stdout
+        .split_whitespace()
+        .find(|word| word.starts_with("ftll://"))
+        .unwrap_or_else(|| panic!("no link in {stdout}"))
+        .to_owned();
+    let dir = root.path().join("laptop");
+    let keychain = Keychain::file(&dir);
+    ftll_client::remote::join_in(&link, "ftll-desktop", &dir, &keychain)
+        .await
+        .expect("paired");
+    let remote = ftll_client::remote::load_in(&dir, &keychain)
+        .unwrap()
+        .expect("kept");
+    let mut config = ftll_client::local_config("ftll-desktop");
+    config.handshake_timeout = WAIT;
+    config.remote(remote);
+    let (tx, rx) = mpsc::channel();
+    let _app = ftll_client::Client::start(config, move |update| {
+        let _ = tx.send(update);
+    })
+    .unwrap();
+    let deadline = Instant::now() + WAIT;
+    let mut last = None;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(ftll_client::Update::Stream {
+                item: ftll_protocol::StreamItem::Fleet(fleet),
+                ..
+            }) => {
+                if let Some(home) = fleet
+                    .machines
+                    .iter()
+                    .find(|m| m.machine.display_name() == "stapler")
+                {
+                    assert_eq!(fleet.home.as_ref().map(|h| h.as_str()), Some("stapler"));
+                    let host = home.host.as_ref().expect("its roles");
+                    assert!(
+                        host.roles.threads,
+                        "the commander's own machine runs threads: {host:?}"
+                    );
+                    return;
+                }
+                last = Some(fleet);
+            }
+            Ok(_) => {}
+            Err(_) => panic!("the client's fleet never listed stapler: {last:?}"),
+        }
+    }
+}
