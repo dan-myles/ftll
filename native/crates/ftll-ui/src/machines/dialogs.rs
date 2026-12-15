@@ -449,20 +449,10 @@ fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
                 .color(th.ink3),
             )
     });
-    let failed = asking.failed.as_ref().map(|error| {
-        row()
-            .key("connect-error")
-            .w_full()
-            .gap(space::X2)
-            .center_y()
-            .child(parts::mark(th, Status::Failed))
-            .child(
-                text::para(th, error.clone(), text::UI)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            )
-    });
+    let failed = asking
+        .failed
+        .as_ref()
+        .map(|error| parts::failure(th, error.clone()).key("connect-error"));
     let mut actions = vec![
         theme::button_keys(
             th,
@@ -668,20 +658,12 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
                 .color(th.ink3),
             ),
     ];
-    out.extend(connect.error.as_ref().map(|error| {
-        row()
-            .key("connect-error")
-            .w_full()
-            .gap(space::X2)
-            .center_y()
-            .child(parts::mark(th, Status::Failed))
-            .child(
-                text::para(th, error.clone(), text::UI)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            )
-    }));
+    out.extend(
+        connect
+            .error
+            .as_ref()
+            .map(|error| parts::failure(th, error.clone()).key("connect-error")),
+    );
     out.extend(remote.map(|name| {
         row()
             .key("connect-remote")

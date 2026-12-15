@@ -249,6 +249,16 @@ pub fn marked(th: &Theme, s: Status, label: &str) -> El {
         .child(text::line(th, label, text::UI).color(th.ink))
 }
 
+/// What went wrong, in a full-width row: the Failed mark, then the message in ink, wrapping.
+pub fn failure(th: &Theme, message: impl Into<String>) -> El {
+    rune::row()
+        .w_full()
+        .gap(crate::theme::space::X2)
+        .center_y()
+        .child(mark(th, Status::Failed))
+        .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
