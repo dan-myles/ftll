@@ -527,7 +527,10 @@ on the agent's own machine**: no network hop, files are local, nothing to route.
   `<data>/tools/baku` (`BAKU_PREFIX`), `ba` linked from `<data>/tools/bin` (`BAKU_INSTALL`), and
   every `ba` FTLL runs gets `BAKU_RUNTIME_DIR`, `BAKU_CACHE_DIR`, `XDG_CONFIG_HOME` and
   `XDG_STATE_HOME` under `<data>/tools`. A throwaway data folder is a throwaway Baku; removing FTLL's
-  data removes it.
+  data removes it. The runtime holds session sockets, and a socket path has at most 100 bytes: a
+  data folder too deep for `<run>/sockets/ftll-thr_…sock` (a macOS temporary folder, found by the
+  e2e) puts the runtime in `/tmp/ftll-baku-<hash of the data folder>` (0700) instead, as Baku's own
+  README advises.
 - **Only real installs install by themselves**: the default data folder (`~/.ftll`) or
   `FTLL_INSTALL_TOOLS=1`; `FTLL_INSTALL_TOOLS=0` stops it. Tests and e2e runs use throwaway data
   folders, so none downloads Baku unless it asks. Retry on a tile always runs.
