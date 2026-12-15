@@ -88,6 +88,8 @@ async fn a_verified_release_waits_for_the_running_turn_and_a_tampered_one_is_nev
         Source::with_key(&github.api(), &keys.public()),
         Duration::from_millis(50),
     );
+    // The recorder hands over like a service's updater that never restarts this commander.
+    commander.set_update_handover(Duration::from_millis(300));
     let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
     let _uplink = sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
     online(&commander, "sat").await;
@@ -159,4 +161,16 @@ async fn a_verified_release_waits_for_the_running_turn_and_a_tampered_one_is_nev
     );
     let shell = commander.read(|core| core.shell_snapshot()).await.unwrap();
     assert!(shell.threads.iter().all(|t| t.status != ThreadStatus::Running));
+
+    // Handed over, and this commander is still here: the update failed, and says so once, instead
+    // of "Updating" for good. It isn't applied a second time.
+    let error = until("the hand-over to fail", async || {
+        match status(&mut app).await.phase {
+            Phase::Failed { error } => Some(error),
+            _ => None,
+        }
+    })
+    .await;
+    assert!(error.contains("didn't restart FTLL"), "{error}");
+    assert_eq!(recorder.applied.lock().unwrap().len(), 1, "applied once");
 }
