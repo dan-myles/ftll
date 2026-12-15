@@ -156,8 +156,7 @@ fn picture(shown: &Frame) -> El {
         shown.serial,
         el().w_full()
             .h_full()
-            // design: the scene's own rendered picture, not texture
-            .pixels_fit(shown.image.pixels(), SurfaceFit::Fit),
+            .pixels_fit(shown.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
     )
 }
 
@@ -207,8 +206,7 @@ fn strip(th: &Theme, watch: &Watch) -> Option<El> {
             thumb = thumb.child(
                 el().w_full()
                     .h_full()
-                    // design: a take's own rendered picture, not texture
-                    .pixels_fit(frame.image.pixels(), SurfaceFit::Fit),
+                    .pixels_fit(frame.image.pixels(), SurfaceFit::Fit), // design: a take's own render, not texture
             );
         }
         thumbs = thumbs.child(thumb);

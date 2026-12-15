@@ -271,6 +271,11 @@ pub const REQUESTS: &[(&str, Cover)] = &[
         "device_watch",
         Excluded("a live picture for a person's eyes; agents read the device with `device run`"),
     ),
+    // Baku (B1)
+    (
+        "scene_watch",
+        Excluded("a live picture for a person's eyes; agents render and read the scene with `3d render`"),
+    ),
     ("terminal_list", Action("terminal", "list")),
     ("terminal_close", Action("terminal", "close")),
     (
