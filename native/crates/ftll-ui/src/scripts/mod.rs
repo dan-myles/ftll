@@ -6,10 +6,9 @@
 //!   running one listens on as links, and pulls. A script runs in a terminal of the thread's
 //!   (`script-<id>`), so the Terminal tab shows it. The list is asked when a thread opens, and
 //!   again every second only while its menu is open or one of its scripts runs.
-//! - **Clone.** A dialog takes a URL, `owner/name`, or a repository from the machine's GitHub
-//!   sign-in, a machine and a folder; the clone runs on that machine as a job whose progress is
-//!   read twice a second while one runs. Jobs outlive the app: once connected, the app asks for
-//!   them again and shows any still running.
+//! - **Add a repo.** Pick a repository from the commander's GitHub list or enter its address.
+//!   The commander clones it onto the chosen machine. The app also follows any background clone
+//!   jobs the machines report when it connects.
 //! - **Restore.** A finished turn's Restore asks the machine what restoring its files would
 //!   change and shows it in a confirmation that says plainly which files hold work no turn made;
 //!   the restore names the plan, so files that changed since are refused rather than lost.
@@ -79,16 +78,14 @@ pub struct ScriptsUi {
 pub struct CloneDialog {
     /// A URL or `owner/name`; typing filters the picker too.
     pub url: TextEdit,
-    /// The folder the clone goes in, on that machine; empty is `~/Developer`.
-    pub folder: TextEdit,
     /// The machine it runs on; `None` is the home machine.
     pub machine: Option<MachineId>,
     pub repos: Vec<HostRepo>,
-    /// Why the picker is empty, when the machine said.
+    /// Why the commander could not list repositories.
     pub repos_why: Option<String>,
     asking_repos: Option<RequestId>,
     starting: Option<RequestId>,
-    /// The job this dialog follows once started.
+    /// An existing background clone job, if this is its progress sheet.
     pub job: Option<String>,
     pub error: Option<String>,
 }
@@ -264,32 +261,37 @@ impl State {
     }
 
     // Clone
-    /// Opens the clone dialog and asks the home machine what its GitHub sign-in can see.
+    /// Ask once when the sheet opens. Typing and changing machines reuse this list.
     pub fn open_clone(&mut self) {
-        self.scripts.clone = Some(CloneDialog::default());
-        self.ask_repos(None);
+        let asking_repos = self.send(Command::Placement(ftll_protocol::placement::Command::GitHubRepos));
+        // If home is offline or unset, use the same first online machine the picker shows.
+        let machine = self.store.fleet.as_ref().and_then(|fleet| {
+            let mut online = fleet
+                .machines
+                .iter()
+                .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online);
+            if online.clone().any(|m| Some(&m.machine.id) == fleet.home.as_ref()) {
+                None
+            } else {
+                online.next().map(|m| m.machine.id.clone())
+            }
+        });
+        self.scripts.clone = Some(CloneDialog {
+            machine,
+            asking_repos,
+            ..Default::default()
+        });
     }
 
     pub fn close_clone(&mut self) {
         self.scripts.clone = None;
     }
 
-    fn ask_repos(&mut self, query: Option<String>) {
-        let machine = self.scripts.clone.as_ref().and_then(|c| c.machine.clone());
-        let request = self.send_repo(repo::Command::CloneRepos { machine, query });
-        if let Some(dialog) = &mut self.scripts.clone {
-            dialog.asking_repos = request;
-        }
-    }
-
-    /// Picks the machine the clone runs on, and asks it for its repositories.
+    /// Picks the machine the first clone lands on. The list is the commander's, so it stays.
     pub fn clone_on(&mut self, machine: Option<MachineId>) {
         if let Some(dialog) = &mut self.scripts.clone {
             dialog.machine = machine;
-            dialog.repos.clear();
-            dialog.repos_why = None;
         }
-        self.ask_repos(None);
     }
 
     /// Puts a picked repository in the field.
@@ -307,17 +309,20 @@ impl State {
             return;
         }
         let Some(url) = repo::github_url(&dialog.url.text) else {
+            let error = self
+                .tr("Paste a repository's address, such as https://github.com/owner/name, or type owner/name")
+                .to_owned();
             if let Some(dialog) = &mut self.scripts.clone {
-                dialog.error = Some(
-                    "Paste a repository's address, such as https://github.com/owner/name, or type owner/name"
-                        .into(),
-                );
+                dialog.error = Some(error);
             }
             return;
         };
-        let parent = Some(dialog.folder.text.trim().to_owned()).filter(|f| !f.is_empty());
+        // Repos, not folders (G1): the commander clones it onto the machine from its mirror.
         let machine = dialog.machine.clone();
-        let request = self.send_repo(repo::Command::CloneStart { url, parent, machine });
+        let request = self.send(Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+            url,
+            machine,
+        }));
         if let Some(dialog) = &mut self.scripts.clone {
             dialog.starting = request;
             dialog.error = None;
@@ -547,19 +552,22 @@ impl State {
         if let Some(dialog) = &mut ui.clone {
             if dialog.asking_repos.as_ref() == Some(request) {
                 dialog.asking_repos = None;
-                if let Some(repo::Reply::HostRepos { repos, why }) = repo_reply(reply) {
-                    dialog.repos = repos.clone();
+                if let Reply::Repos(ftll_protocol::repos::Reply::GitHub { repos, why, .. }) = reply {
+                    dialog.repos.clone_from(repos);
                     dialog.repos_why = why.clone();
                 }
                 return;
             }
             if dialog.starting.as_ref() == Some(request) {
                 dialog.starting = None;
-                if let Some(repo::Reply::Clone { job }) = repo_reply(reply) {
-                    dialog.job = Some(job.id.clone());
-                    ui.clones.retain(|j| j.id != job.id);
-                    ui.clones.insert(0, job.clone());
-                    ui.clones_at = None;
+                // Repos, not folders (G1): added; it shows in the sidebar like any project.
+                if let Reply::Project { project } = reply {
+                    let name = project
+                        .repo
+                        .as_ref()
+                        .map_or(project.name.clone(), |k| k.short().to_owned());
+                    ui.clone = None;
+                    self.transcript.toast = Some(localized!(language, "Added {name}", "{name} añadido"));
                 }
                 return;
             }

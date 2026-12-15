@@ -295,7 +295,8 @@ use serde::{Deserialize, Serialize};
 /// and `git.init`'s `remote`.
 /// 109: C1, Commander acts: `chief.pause`, `chief.resume`, and spend, budget and pause in `Today`.
 /// 110: K3, the FTLL Vault: `secret::Store::Vault`, the default store.
-pub const PROTOCOL_VERSION: u32 = 110;
+/// 111: G1, Add a repo: `placement.github_repos`, with `repos::Reply::GitHub`.
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

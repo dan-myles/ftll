@@ -28,7 +28,7 @@ pub(crate) mod tests;
 use std::collections::HashSet;
 
 use ftll_protocol::{ProjectId, RequestId, ThreadId};
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row, text_input};
+use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 pub use actions::UNDO_LIMIT;
 pub use layout::{Fold, Layout};
@@ -429,11 +429,17 @@ pub(super) fn heading_height(style: SectionStyle, first: bool) -> f32 {
 /// A section header's height: a step taller than a project group's.
 const HEADING: f32 = 32.0;
 
-/// The Threads section's actions: group the other way, and a + that adds a project folder
-/// through the folder chooser (by project) or starts a thread (by time).
+/// The Threads section's actions: group the other way, and a + that opens Add a repo (by
+/// project) or starts a thread (by time).
 pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     let by_time = s.sidebar.grouping == layout::Grouping::Time;
-    let plus = if by_time {
+    let plus = if by_time
+        && s.store
+            .shell
+            .projects
+            .iter()
+            .any(|p| !p.sidebar.archived && !p.sidebar.scratch)
+    {
         projects::icon_button(
             th,
             "new-thread-here".into(),
@@ -445,10 +451,10 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
         projects::icon_button(
             th,
             "add-project".into(),
-            th.tr("Add project"),
+            th.tr("Add a repo"),
             icon::small(&icon::PLUS, th.ink3),
         )
-        .on_press_tx(choose_project)
+        .on_press(|s: &mut State| s.open_clone())
     };
     vec![
         projects::icon_button(
@@ -462,30 +468,8 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
             icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
         )
         .on_press(|s: &mut State| s.toggle_grouping()),
-        // Projects and scripts: a repository cloned on a machine becomes a project.
-        projects::icon_button(
-            th,
-            "clone-open".into(),
-            th.tr("Clone a repository"),
-            icon::small(&icon::GIT_BRANCH, th.ink3),
-        )
-        .on_press(|s: &mut State| s.open_clone()),
         plus,
     ]
-}
-
-/// Opens the folder chooser; the folder picked becomes a project. The chooser only names a
-/// folder: the daemon checks it and owns it from there.
-pub fn choose_project(s: &mut State, tx: &mut Tx) {
-    let options = FileDialogOptions {
-        title: s.tr("Add a project folder").into(),
-        ..FileDialogOptions::default()
-    };
-    tx.open_folder(options, |s: &mut State, picked, _| {
-        if let Ok(Some(path)) = picked {
-            s.add_project(path.to_string_lossy().into_owned());
-        }
-    });
 }
 
 /// What the sidebar draws from, hashed. Transcript and composer changes don't touch it, so a

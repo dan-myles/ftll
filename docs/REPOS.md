@@ -223,4 +223,12 @@ One protocol change for the model and the satellite steps, at main's number plus
    cloning a repository onto the machine a thread goes to (`ftll_commander::repos::copy_for_thread`);
    `ftll_project add` takes a `url`, and its `scratch` and `promote` are gone (the Commander's alone).
    Test `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go`.
+   **3b, Add a repo.** Open the sheet with the sidebar's +, Home, Swarms or ⌘K. Paste a URL,
+   type `owner/name` or pick a GitHub repository. The commander lists the 100 most recently pushed
+   repositories through its shared client (`placement.github_repos`, protocol 111). Typing filters
+   the list locally. An address still works while GitHub limits API requests. Setup takes an address
+   for the first project. Both paths send `placement.repo_add`. The app no longer offers the folder
+   chooser, New scratch thread or Turn into project.
+   Still to come in 3b are the "Not a git repo" state, machine tiles listing their repositories
+   and the GitHub budget in Settings.
 4. The e2e.

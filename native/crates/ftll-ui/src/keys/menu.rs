@@ -19,7 +19,6 @@ pub const MENUS: &[(&str, &[Option<&str>])] = &[
         "File",
         &[
             Some("thread.new"),
-            Some("thread.newScratch"),
             Some("project.add"),
             None,
             Some("thread.rename"),

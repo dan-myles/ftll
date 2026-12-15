@@ -18,13 +18,6 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     let Some(thread) = s.store.shell.thread(id) else {
         return Vec::new();
     };
-    let scratch = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == thread.project)
-        .filter(|p| p.sidebar.scratch);
     let id = id.clone();
     let with = |f: fn(&mut State, ftll_protocol::ThreadId)| {
         let id = id.clone();
@@ -144,14 +137,6 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         entries.push(keys(
             "thread.move",
             Entry::item("menu-move", s.tr("Move to machine…"), with(State::ask_move)),
-        ));
-    }
-    if let Some(project) = scratch {
-        let project = project.id.clone();
-        entries.push(Entry::item(
-            "menu-promote",
-            s.tr("Turn into project"),
-            move |s: &mut State, _: &mut Tx| s.promote_scratch(project.clone()),
         ));
     }
     // Thread groups (N1): join one (or move to another), or leave it.

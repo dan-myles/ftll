@@ -2,6 +2,36 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        // Repos, not folders (G1)
+        "Add a repo…" => "Añadir un repositorio…",
+        "Add repo" => "Añadir repositorio",
+        "Add another" => "Añadir otro",
+        "Adding a repo" => "Añadiendo un repositorio",
+        "Cloning the repo" => "Clonando el repositorio",
+        "In the checkout" => "En la copia de trabajo",
+        "Checkout" => "Copia de trabajo",
+        "Paste a repository's address, such as https://github.com/owner/name, or type owner/name" => {
+            "Pega la dirección de un repositorio, como https://github.com/owner/name, o escribe owner/name"
+        }
+        "A project is a git repository. Add one by its address, and threads on any machine you connect can work in it." => {
+            "Un proyecto es un repositorio git. Añádelo por su dirección y los hilos de cualquier equipo que conectes podrán trabajar en él."
+        }
+        "Each thread works in its own worktree beside the checkout, so the checkout is never touched." => {
+            "Cada hilo trabaja en su propio worktree junto a la copia de trabajo, que nunca se toca."
+        }
+        "Threads work in the checkout itself, on whatever is checked out." => {
+            "Los hilos trabajan en la propia copia de trabajo, sobre lo que esté activo."
+        }
+        "Loading GitHub repositories…" => "Cargando repositorios de GitHub…",
+        "No GitHub repositories found. Paste a repository address." => {
+            "No se encontraron repositorios de GitHub. Pega la dirección de un repositorio."
+        }
+        "The commander keeps a copy, and any machine can run it." => {
+            "El coordinador guarda una copia y cualquier equipo puede usarlo."
+        }
+        "Add a repo, then start a swarm for it here or from its menu." => {
+            "Añade un repositorio e inicia un enjambre aquí o desde su menú."
+        }
         // Auto-updates (U7)
         "Updates" => "Actualizaciones",
         "New FTLL releases from GitHub, for the commander and every machine with it." => {
@@ -1461,7 +1491,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Post reply" => "Publicar respuesta",
         "Posting" => "Publicando",
         "Posts" => "Publicaciones",
-        "Press + to add a project folder." => "Pulsa + para añadir una carpeta de proyecto.",
+        "Press + to add a repo." => "Pulsa + para añadir un repositorio.",
+        "https://github.com/owner/name or owner/name" => "https://github.com/owner/name o owner/name",
         "Press an action, then its new keys. Backspace leaves it unbound, esc keeps what it had. The same list is in keybindings.json in FTLL's data folder." => {
             "Pulsa una acción y luego las nuevas teclas. Retroceso elimina el atajo y Esc conserva el anterior. Encontrarás la misma lista en keybindings.json, en la carpeta de datos de FTLL."
         }

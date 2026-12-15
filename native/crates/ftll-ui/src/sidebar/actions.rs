@@ -371,14 +371,6 @@ impl State {
         });
     }
 
-    pub fn new_scratch_thread(&mut self) {
-        self.sidebar.open_on_reply = self.sidebar_send(Command::ScratchCreate { model: None });
-    }
-
-    pub fn promote_scratch(&mut self, project: ProjectId) {
-        self.sidebar_send(Command::ProjectPromote { project });
-    }
-
     pub fn pin_project(&mut self, project: ProjectId, pinned: bool) {
         self.sidebar_send(Command::ProjectPin { project, pinned });
     }

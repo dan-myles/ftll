@@ -399,9 +399,9 @@ fn ftll_project() -> Project {
         sidebar: Default::default(),
         checkouts: Vec::new(),
         trust: Default::default(),
-        git: None,
-        remote: None,
-        repo: None,
+        git: Some(true),
+        remote: Some("https://github.com/dan-myles/ftll.git".into()),
+        repo: ftll_protocol::repos::RepoKey::parse("github.com/dan-myles/ftll"),
     }
 }
 

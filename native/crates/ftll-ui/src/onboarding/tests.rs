@@ -364,8 +364,17 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     assert_eq!(rt.state.onboarding.fact(Step::Project), Some("No project yet"));
     key(&mut rt, Key::Escape, Mods::default());
     assert_eq!(rt.state.onboarding.step, Step::Project);
-    rt.update(|s: &mut State, _| s.onboarding_project("/src/app".into()));
-    let add = rec.id_of(|c| matches!(c, Command::ProjectAdd { .. }));
+    // Repos, not folders (G1): the first project is a repository, added through the commander.
+    rt.click("project-repo");
+    rt.paste("octocat/app");
+    rt.frame(1.0 / 60.0);
+    enter(&mut rt);
+    let add = rec.id_of(|c| {
+        c == &Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+            url: "https://github.com/octocat/app.git".into(),
+            machine: None,
+        })
+    });
     let project = ftll_protocol::Project {
         id: "p-app".into(),
         name: "app".into(),

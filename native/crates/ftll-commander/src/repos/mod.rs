@@ -191,3 +191,76 @@ pub async fn copy_for_thread(
     crate::server::router::settle(commander, &target, reply).await?;
     Ok(())
 }
+
+/// Expired waits no longer block requests, even if the client has made no calls since.
+fn budget(commander: &Commander) -> ftll_protocol::repos::GitHubBudget {
+    let budget = commander.repos().github.budget();
+    ftll_protocol::repos::GitHubBudget {
+        remaining: budget.remaining,
+        limit: budget.limit,
+        reset: budget.reset,
+        waiting_until: budget.waiting_until.filter(|until| *until > ftll_store::now()),
+        authenticated: budget.authenticated,
+    }
+}
+
+/// `placement.github_repos`: the repositories the commander's token can see, most recently
+/// pushed first. Filtering in the app keeps typing off the network.
+pub(crate) async fn github_repos(commander: &Commander) -> Reply {
+    use ftll_protocol::repo::HostRepo;
+    use ftll_protocol::repos::{MAX_GITHUB_REPOS, Reply as R};
+    let path = format!("/user/repos?per_page={MAX_GITHUB_REPOS}&sort=pushed");
+    let found = commander.repos().github.get(&path).await;
+    let (repos, why) = match found {
+        Ok(listed) => {
+            let repos = listed
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|repo| {
+                    let url = repo.get("clone_url")?.as_str()?;
+                    let name = repo.get("full_name")?.as_str()?;
+                    if name.len() > 256 || url.len() > 512 {
+                        return None;
+                    }
+                    let description = repo.get("description").and_then(|d| d.as_str()).unwrap_or_default();
+                    Some(HostRepo {
+                        name: name.to_owned(),
+                        description: description.chars().take(256).collect(),
+                        url: url.to_owned(),
+                        private: repo.get("private").and_then(|p| p.as_bool()).unwrap_or(false),
+                    })
+                })
+                .take(MAX_GITHUB_REPOS)
+                .collect();
+            (repos, None)
+        }
+        Err(github::Error::Limited { until }) => (
+            Vec::new(),
+            Some(format!(
+                "GitHub asked FTLL to wait until {}. Paste the address meanwhile.",
+                clock(until)
+            )),
+        ),
+        Err(github::Error::Http { status: 401, .. }) => (
+            Vec::new(),
+            Some(
+                "The commander isn't signed in to GitHub. Run gh auth login there, or add a github.token secret."
+                    .to_owned(),
+            ),
+        ),
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    Reply::Repos(R::GitHub {
+        repos,
+        budget: budget(commander),
+        why,
+    })
+}
+
+/// `HH:MM` UTC for a Unix-ms time, for a sentence.
+fn clock(at: ftll_protocol::Millis) -> String {
+    let secs = at.div_euclid(1000).rem_euclid(86_400);
+    format!("{:02}:{:02} UTC", secs / 3600, secs % 3600 / 60)
+}

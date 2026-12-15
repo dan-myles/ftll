@@ -318,47 +318,35 @@ fn failed_line(th: &Theme, key: &str, message: String) -> El {
         .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
 }
 
-/// The clone dialog: where from, on which machine, into which folder; then its progress.
+/// The same address field in setup and Add a repo.
+pub(crate) fn repo_field(th: &Theme, edit: &rune::TextEdit) -> El {
+    text_input(edit, th.text(text::CODE))
+        .label(th.tr("Repository"))
+        .placeholder(th.tr("https://github.com/owner/name or owner/name"), th.ink3)
+        .color(th.ink)
+        .w_full()
+        .px(space::X3)
+        .py(space::X2)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line_strong)
+        .single_line()
+}
+
+/// Add a repo, or follow a background clone that was already running.
 fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.scripts.clone.as_ref()?;
     if let Some(job_id) = &dialog.job {
         return Some(clone_progress(s, th, job_id));
     }
-    let field = text_input(&dialog.url, th.text(text::CODE))
+    let field = repo_field(th, &dialog.url)
         .key("clone-url")
-        .label(th.tr("Repository"))
-        .placeholder("https://github.com/owner/name or owner/name", th.ink3)
-        .color(th.ink)
-        .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
-        .single_line()
         .on_edit(|s: &mut State| match &mut s.scripts.clone {
             Some(dialog) => &mut dialog.url,
             None => &mut s.git.scratch,
         })
         .on_submit(|s: &mut State, _| s.start_clone());
-    let folder = text_input(&dialog.folder, th.text(text::CODE))
-        .key("clone-folder")
-        .label(th.tr("Folder"))
-        .placeholder("~/Developer", th.ink3)
-        .color(th.ink)
-        .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
-        .single_line()
-        .on_edit(|s: &mut State| match &mut s.scripts.clone {
-            Some(dialog) => &mut dialog.folder,
-            None => &mut s.git.scratch,
-        })
-        .on_submit(|s: &mut State, _| s.start_clone());
-    // The picker: the machine's repositories that match what is typed.
+    // The picker: the commander's repositories that match what is typed.
     let typed = dialog.url.text.trim().to_lowercase();
     let mut picker = col().key("clone-repos").w_full().gap(1.0);
     let mut shown = 0;
@@ -406,8 +394,9 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
     }
     let picker_note = match (&dialog.repos_why, shown) {
         (Some(why), _) => Some(why.clone()),
+        (None, 0) if dialog.asking_repos.is_some() => Some(th.tr("Loading GitHub repositories…").to_owned()),
         (None, 0) if dialog.repos.is_empty() => Some(
-            th.tr("Looking for your GitHub repositories on this machine.")
+            th.tr("No GitHub repositories found. Paste a repository address.")
                 .to_owned(),
         ),
         _ => None,
@@ -450,7 +439,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             ))
     });
     let busy = dialog.starting.is_some();
-    let go = parts::Button::new(th.tr("Clone"))
+    let go = parts::Button::new(th.tr("Add repo"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if busy {
@@ -467,34 +456,60 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("clone-dialog")
             .role("dialog")
-            .label(th.tr("Clone a repository"))
+            .label(th.tr("Add a repo"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(title(th, th.tr("Clone a repository")))
+            .child(title(th, th.tr("Add a repo")))
             .child(
-                text::para(
-                    th,
-                    th.tr("It clones on the machine you choose, then opens as a project there. Closing this keeps it going."),
-                    text::READ,
-                )
-                .color(th.ink2),
+                text::para(th, where_it_goes(s, th, dialog.machine.as_ref()), text::READ)
+                    .key("clone-where")
+                    .color(th.ink2),
             )
             .child(field)
             .child(picker)
-            .children(picker_note.map(|note| text::para(th, note, text::UI).key("clone-repos-note").color(th.ink3)))
+            .children(picker_note.map(|note| {
+                text::para(th, note, text::UI)
+                    .key("clone-repos-note")
+                    .color(th.ink3)
+            }))
             .children(chooser)
-            .child(text::line(th, th.tr("Into"), text::UI).color(th.ink2))
-            .child(folder)
             .children(dialog.error.clone().map(|e| failed_line(th, "clone-error", e)))
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "clone-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                            .on_press(State::close_clone),
+                        theme::button_keys(
+                            th,
+                            "clone-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_clone),
                     )
                     .child(go),
             ),
     )
+}
+
+/// Name the first checkout, even when the commander chose the home machine.
+fn where_it_goes(s: &State, th: &Theme, machine: Option<&ftll_protocol::MachineId>) -> String {
+    let fleet = s.store.fleet.as_ref();
+    let id = machine.cloned().or_else(|| fleet.and_then(|f| f.home.clone()));
+    let name = id
+        .as_ref()
+        .and_then(|id| fleet.and_then(|f| f.machine(id)))
+        .map(|m| m.machine.name.clone())
+        .or_else(|| id.map(|id| id.to_string()));
+    match name {
+        Some(name) => localized!(
+            th,
+            "{name} clones it from the commander's copy. You can start threads on any machine.",
+            "{name} lo clona desde la copia del coordinador. Puedes iniciar hilos en cualquier equipo."
+        ),
+        None => th
+            .tr("The commander keeps a copy, and any machine can run it.")
+            .to_owned(),
+    }
 }
 
 fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
@@ -831,16 +846,4 @@ pub fn undo_restore(th: &Theme, thread: &ftll_protocol::ThreadId, notice: &str) 
         theme::button(th, &format!("undo-{kept}"), th.tr("Undo restore"), Tone::Quiet)
             .on_press(move |s: &mut State| s.undo_restore(thread.clone(), kept.clone())),
     )
-}
-
-/// The sidebar's Clone a repository.
-pub fn clone_button(th: &Theme) -> El {
-    parts::icon_button_at(
-        th,
-        &icon::GIT_BRANCH,
-        th.tr("Clone a repository"),
-        size::ICON_BUTTON,
-    )
-    .key("clone-open")
-    .on_press(|s: &mut State| s.open_clone())
 }

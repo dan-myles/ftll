@@ -161,6 +161,15 @@ pub enum Reply {
     /// Where this machine's copy is.
     #[serde(rename = "repos.checkout")]
     Checkout { path: String },
+    /// Recent GitHub repositories, the commander's API budget and any error that kept it
+    /// from listing repositories ([`crate::placement::Command::GitHubRepos`]).
+    #[serde(rename = "repos.github")]
+    GitHub {
+        repos: Vec<crate::repo::HostRepo>,
+        budget: GitHubBudget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// The branch's commit and a bundle of what the mirror lacks of it (none when it lacks
     /// nothing).
     #[serde(rename = "repos.bundle")]
@@ -170,6 +179,26 @@ pub enum Reply {
         bundle: Option<crate::build::BlobRef>,
     },
 }
+
+/// GitHub's rate budget as the commander's client last saw it (docs/REPOS.md §2.5).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubBudget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    /// When it refills (Unix ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<crate::Millis>,
+    /// Nothing goes to GitHub before this (Unix ms), after it asked FTLL to wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_until: Option<crate::Millis>,
+    #[serde(default)]
+    pub authenticated: bool,
+}
+
+/// The most repositories the picker lists.
+pub const MAX_GITHUB_REPOS: usize = 100;
 
 /// The most commits a machine reports at its tips, and the most a step leaves out.
 pub const MAX_HEADS: usize = 4096;

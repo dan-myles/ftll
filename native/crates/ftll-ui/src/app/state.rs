@@ -321,14 +321,6 @@ impl State {
         }
     }
 
-    pub fn add_project(&mut self, path: String) {
-        let path = path.trim().to_owned();
-        if path.is_empty() {
-            return;
-        }
-        self.send(Command::ProjectAdd { path });
-    }
-
     pub fn new_thread(&mut self, project: ProjectId) {
         // Fleet UI: a project on several machines asks where the thread runs.
         if self.pick_machine(&project) {

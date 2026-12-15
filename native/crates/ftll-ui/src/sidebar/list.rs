@@ -36,7 +36,7 @@ pub enum Item {
     },
     /// A swarm, by its place in `State::orchestrators`.
     Swarm(usize),
-    /// "Press + to add a project folder."
+    /// "Press + to add a repo."
     NoProjects,
     /// A group's header, by its place in [`Index::heads`].
     Header { head: usize, first: bool },
@@ -1107,7 +1107,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             super::section_heading(s, th, *section, *count, *first, actions)
         }
         Item::Swarm(o) => orchestrators::row(s, th, &s.orchestrators[*o]),
-        Item::NoProjects => text::para(th, th.tr("Press + to add a project folder."), text::UI)
+        Item::NoProjects => text::para(th, th.tr("Press + to add a repo."), text::UI)
             .key("no-projects")
             .color(th.ink3)
             .px(space::X2)

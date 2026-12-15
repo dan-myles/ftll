@@ -36,7 +36,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             vec![action_row(
                 th,
                 th.tr("No projects yet"),
-                th.tr("Add a project folder, then start a swarm for it here or from its menu."),
+                th.tr("Add a repo, then start a swarm for it here or from its menu."),
                 rune::el(),
             )],
         )];

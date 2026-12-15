@@ -112,6 +112,8 @@ pub struct Onboarding {
     pub installing: Ask,
     // Project
     pub project: Option<Project>,
+    /// Repos, not folders (G1): the address typed for the first project.
+    pub repo: rune::TextEdit,
     pub adding: Ask,
     // Machines
     pub pairing: Option<Pairing>,
@@ -761,12 +763,31 @@ impl State {
 
     // Project
 
-    pub fn onboarding_project(&mut self, path: String) {
-        let path = path.trim().to_owned();
-        if path.is_empty() || self.onboarding.adding.busy() {
+    /// Repos, not folders (G1): the first project is a repository, added by its address. The
+    /// commander clones it on the home machine from its own copy.
+    pub fn onboarding_repo(&mut self) {
+        if self.onboarding.adding.busy() {
             return;
         }
-        self.onboarding.adding = self.ob_ask(Command::ProjectAdd { path });
+        let text = self.onboarding.repo.text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let Some(url) = ftll_protocol::repo::github_url(&text) else {
+            self.onboarding.error = Some(
+                self.tr(
+                    "Paste a repository's address, such as https://github.com/owner/name, or type owner/name",
+                )
+                .into(),
+            );
+            return;
+        };
+        self.onboarding.error = None;
+        self.onboarding.adding =
+            self.ob_ask(Command::Placement(ftll_protocol::placement::Command::RepoAdd {
+                url,
+                machine: None,
+            }));
     }
 
     // Machines
@@ -937,7 +958,8 @@ impl State {
             ob.adding = Ask::default();
             if let Reply::Project { project } = reply {
                 ob.project = Some(project.clone());
-                // Threads work in a worktree beside the folder unless the user says otherwise.
+                // Threads work in a worktree beside the checkout unless the user says otherwise.
+                ob.repo = rune::TextEdit::default();
                 let choice = self
                     .git
                     .defaults
@@ -1077,7 +1099,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    // Repos, not folders (G1): ↵ on the project step adds a typed address before it continues.
+    let typed = s.onboarding.step == Step::Project && !s.onboarding.repo.text.trim().is_empty();
     match &key.key {
+        Key::Enter if !key.mods.shift && !key.mods.cmd && typed => s.onboarding_repo(),
         Key::Enter if !key.mods.shift && !key.mods.cmd => s.onboarding_continue(),
         Key::Escape => s.onboarding_back(),
         Key::Command('.') if key.mods.cmd => s.onboarding_skip(),
