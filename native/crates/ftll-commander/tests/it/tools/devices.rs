@@ -421,13 +421,7 @@ async fn a_build_machine_takes_no_threads_and_takes_the_thread_satellites_builds
 
     // Its build runs on forge, in forge's slot, though the laptop builds too.
     let thread = create(&mut app, &project, "laptop").await;
-    let full = app
-        .command(Command::ThreadRuntimeModeSet {
-            thread: thread.id.clone(),
-            mode: ftll_protocol::RuntimeMode::FullAccess,
-        })
-        .await;
-    assert!(full.is_ok(), "{full:?}");
+    crate::routing::full_access(&mut app, &thread.id).await;
     let (built, error) = agent(
         &mut app,
         &commander,

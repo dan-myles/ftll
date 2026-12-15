@@ -354,13 +354,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
         Ok(Reply::Thread { thread }) => thread,
         other => panic!("{other:?}"),
     };
-    let full = app
-        .command(Command::ThreadRuntimeModeSet {
-            thread: other.id.clone(),
-            mode: ftll_protocol::RuntimeMode::FullAccess,
-        })
-        .await;
-    assert!(full.is_ok(), "{full:?}");
+    crate::routing::full_access(&mut app, &other.id).await;
     let (orphan, error) = build(
         one,
         &other,

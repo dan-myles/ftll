@@ -12,8 +12,8 @@ use ftll_commander::Commander;
 use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Delivery, Place};
 use ftll_protocol::{
-    Command, ErrorCode, Event, EventRecord, MachineId, Project, Reply, Request, RequestId, StreamItem,
-    Thread, ThreadId,
+    Command, ErrorCode, Event, EventRecord, MachineId, Project, Reply, Request, RequestId, RuntimeMode,
+    StreamItem, Thread, ThreadId,
 };
 use ftll_satellite::uplink::Target;
 use ftll_testkit::{Client, Daemon};
@@ -136,6 +136,30 @@ pub(crate) async fn create(client: &mut Client, project: &Project, on: Place) ->
         Ok(Reply::Thread { thread }) => thread,
         other => panic!("expected a thread, got {other:?}"),
     }
+}
+
+/// The satellite answers the mode change before the commander necessarily sees it.
+/// Build approvals use the commander's mirror, so wait for its event before calling the tool.
+pub(crate) async fn full_access(client: &mut Client, thread: &ThreadId) {
+    let (subscription, mut seen) = follow(client, thread).await;
+    if matches!(seen.last(), Some(StreamItem::Thread(s)) if s.thread.runtime_mode == RuntimeMode::FullAccess)
+    {
+        return;
+    }
+    client
+        .command(Command::ThreadRuntimeModeSet {
+            thread: thread.clone(),
+            mode: RuntimeMode::FullAccess,
+        })
+        .await
+        .unwrap();
+    read_until(client, &subscription, &mut seen, |item| {
+        matches!(item, StreamItem::Event(EventRecord {
+            event: Event::ThreadRuntimeModeSet { thread: id, mode: RuntimeMode::FullAccess },
+            ..
+        }) if id == thread)
+    })
+    .await;
 }
 
 /// Follows `thread` on `client` and returns the subscription and its snapshot's items.
