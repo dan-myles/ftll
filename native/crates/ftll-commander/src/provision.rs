@@ -63,6 +63,8 @@ pub struct Provision {
     make: Arc<Mutex<MakeProvider>>,
     pinner: Arc<Mutex<Arc<dyn Pinner>>>,
     layout: Mutex<Layout>,
+    /// This commander's VMs at Boat with no record, from the last reconcile.
+    orphans: Mutex<Vec<String>>,
 }
 
 /// The commander's vault, looked up on every call, so `Commander::set_secrets` (an operator's
@@ -137,6 +139,10 @@ fn default_make() -> MakeProvider {
 }
 
 impl Provision {
+    fn orphans(&self) -> Vec<String> {
+        self.orphans.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Opens the ledger in the commander's database. Blocks: call from a blocking thread.
     pub fn open(dir: &Path) -> std::io::Result<Self> {
         let ledger = Ledger::open(&dir.join(crate::core::DATABASE)).map_err(std::io::Error::other)?;
@@ -146,6 +152,7 @@ impl Provision {
             make: Arc::new(Mutex::new(default_make())),
             pinner: Arc::new(Mutex::new(default_pinner())),
             layout: Mutex::new(Layout::boat()),
+            orphans: Mutex::new(Vec::new()),
         })
     }
 
@@ -240,7 +247,7 @@ async fn run(commander: Weak<Commander>) {
         if connected && let Some(driver) = provision.driver().cloned() {
             if since_reconcile >= RECONCILE {
                 since_reconcile = Duration::ZERO;
-                reconcile(&driver).await;
+                reconcile(provision, &driver).await;
             }
             refresh(&commander, &driver).await;
         }
@@ -250,9 +257,11 @@ async fn run(commander: Weak<Commander>) {
     }
 }
 
-async fn reconcile(driver: &Arc<Driver>) {
+async fn reconcile(provision: &Provision, driver: &Arc<Driver>) {
     match driver.reconcile().await {
         Ok(report) => {
+            *provision.orphans.lock().unwrap_or_else(|e| e.into_inner()) =
+                report.orphans.iter().map(|vm| vm.id.clone()).collect();
             if !report.orphans.is_empty() {
                 tracing::info!(
                     count = report.orphans.len(),
@@ -579,18 +588,18 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
     let parts = provision.parts()?;
     let reply = match command {
         Command::Status => {
-            let orphans = match parts.driver.reconcile().await {
-                Ok(report) => report.orphans.into_iter().map(|vm| vm.id).collect(),
-                Err(_) => Vec::new(),
-            };
+            let orphans = provision.orphans();
             status(commander, orphans).await?
         }
         Command::Connect { key, .. } => {
             let value = ftll_secrets::SecretValue::new(key.expose());
             drop(key);
             parts.connector.connect(value).await.map_err(refused)?;
-            reconcile(&parts.driver).await;
-            status(commander, Vec::new()).await?
+            reconcile(provision, &parts.driver).await;
+            {
+                let orphans = provision.orphans();
+                status(commander, orphans).await?
+            }
         }
         Command::Disconnect { .. } => {
             let gone = parts.connector.disconnect().await.map_err(refused)?;
@@ -607,7 +616,10 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
                 .unwrap_or_else(|e| e.into_inner())
                 .set_guard(BOAT, &guard)
                 .map_err(internal)?;
-            status(commander, Vec::new()).await?
+            {
+                let orphans = provision.orphans();
+                status(commander, orphans).await?
+            }
         }
         Command::Add {
             size,
