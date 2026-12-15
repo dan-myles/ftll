@@ -35,6 +35,19 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         // Build hosts and device mirrors (F1)
         "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
+        // Swarms on the rail (B1)
+        "Add a repo" => "Añadir un repositorio",
+        "Repo" => "Repositorio",
+        "1 batch running" => "1 lote en marcha",
+        "A swarm works in a repo. Add one to start." => {
+            "Un enjambre trabaja en un repositorio. Añade uno para empezar."
+        }
+        "A swarm is a long-running orchestrator that plans work and hands it to threads across your machines." => {
+            "Un enjambre es un orquestador de larga duración que planifica el trabajo y lo reparte en hilos por tus equipos."
+        }
+        "A batch runs one brief over many items at once, a thread for each." => {
+            "Un lote aplica un mismo encargo a muchos elementos a la vez, con un hilo para cada uno."
+        }
         // Worker tools (B1.6)
         "Worker tools" => "Herramientas de los equipos",
         "What agents get on each machine. A tool’s switch at the top is the default for every machine; a cell sets one machine its own way." => {

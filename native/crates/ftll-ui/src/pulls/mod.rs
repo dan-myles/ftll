@@ -205,6 +205,8 @@ pub fn files_of(patches: &[Patch]) -> (Vec<FileDiff>, usize) {
 impl State {
     /// Opens `project`'s pull requests in the main column and reads its list.
     pub fn open_pulls(&mut self, project: ProjectId) {
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         // One screen in the main column at a time.
         self.machines.open = false;
         self.sidebar.settings = false;

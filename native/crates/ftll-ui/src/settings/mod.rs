@@ -237,6 +237,8 @@ impl State {
         self.close_pulls();
         // Issues agents file (I1)
         self.feedback.open = false;
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         self.settings.error = None;
         let page = if keybindings {
             Page::Keybindings

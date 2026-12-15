@@ -44,6 +44,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else if s.feedback.open {
             // Issues agents file (I1): their screen, from the rail.
             crate::feedback::view::view(s, &th)
+        } else if s.swarms.open {
+            // Swarms on the rail (B1): every swarm, and how to start one.
+            crate::swarms::view::view(s, &th)
         } else if s.pulls.open.is_some() {
             // Pull requests (N3): a project's pull requests.
             crate::pulls::view::view(s, &th)

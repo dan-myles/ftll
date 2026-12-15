@@ -196,6 +196,8 @@ impl State {
 
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         self.machines.open = false;
         // Pull requests (N3)
         self.close_pulls();

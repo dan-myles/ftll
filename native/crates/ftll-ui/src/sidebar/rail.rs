@@ -1,4 +1,4 @@
-//! Keep the five destinations on one rail, with or without the list.
+//! Keep the destinations on one rail, with or without the list.
 
 use crate::i18n::Translate;
 use rune::{Current, El, Tx, col, el};
@@ -27,6 +27,9 @@ fn selected(s: &State, th: &Theme, top: f32) -> El {
     } else if s.feedback.open {
         // Issues agents file (I1)
         4
+    } else if s.swarms.open {
+        // Swarms on the rail (B1)
+        5
     } else {
         match s.sidebar.view {
             View::Inbox => 0,
@@ -39,7 +42,11 @@ fn selected(s: &State, th: &Theme, top: f32) -> El {
 
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {
     // Fleet UI: the Machines screen is the place showing while it is open.
-    let on = s.sidebar.view == view && !s.machines.open && !s.feedback.open && !s.sidebar.settings;
+    let on = s.sidebar.view == view
+        && !s.machines.open
+        && !s.feedback.open
+        && !s.swarms.open
+        && !s.sidebar.settings;
     let key = match view {
         View::Inbox => "rail-inbox",
         View::Threads => "rail-threads",
@@ -153,6 +160,8 @@ fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
         .child(crate::machines::view::rail_button(s, th))
         // Issues agents file (I1): the Issues screen.
         .child(crate::feedback::view::rail_button(s, th))
+        // Swarms on the rail (B1): every swarm, and how to start one.
+        .child(crate::swarms::view::rail_button(s, th))
         .child(el().grow(1.0))
         .child(settings)
 }

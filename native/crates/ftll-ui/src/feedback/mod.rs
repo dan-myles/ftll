@@ -64,6 +64,8 @@ impl State {
     }
 
     pub fn open_feedback(&mut self) {
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         self.feedback.open = true;
         // One screen in the main column at a time.
         self.sidebar.settings = false;

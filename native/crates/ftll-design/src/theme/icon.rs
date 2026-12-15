@@ -312,9 +312,18 @@ lucide!(
     r#"<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>"#
 );
 
+// Swarms on the rail (B1): one orchestrator fanning work out.
+lucide!(
+    NETWORK,
+    "network",
+    r#"<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>"#
+);
+
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 55] {
+pub fn all() -> [&'static Icon; 56] {
     [
+        // Swarms on the rail (B1)
+        &NETWORK,
         // Issues agents file (I1)
         &FLAG,
         // Baku (B1)

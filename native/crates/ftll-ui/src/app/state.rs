@@ -56,6 +56,8 @@ pub struct State {
     pub fleet: crate::fleet::Fleet,
     // Baku (B1)
     pub three_d: crate::three_d::ThreeD,
+    // Swarms on the rail (B1)
+    pub swarms: crate::swarms::SwarmsUi,
     // Self-update (U6)
     /// The app taking its commander's build.
     pub app_update: crate::app_update::AppUpdate,
@@ -451,6 +453,8 @@ impl State {
         self.machines.open = false;
         // Issues agents file (I1): and the Issues screen.
         self.feedback.open = false;
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         // Palette, keys and notifications: its notification has been seen.
         self.notify_opened(&thread);
         // Hub core: and the swarm page, which opens its chat after this.
