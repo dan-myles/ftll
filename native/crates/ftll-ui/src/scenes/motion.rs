@@ -426,11 +426,11 @@ pub fn backup(s: &mut State) {
     ]));
 }
 
-fn backup_running(s: &mut State) {
+pub(crate) fn backup_running(s: &mut State) {
     s.settings.backups.status = Some(crate::settings::scenes::backups_status(true, None));
 }
 
-fn backup_taken(s: &mut State) {
+pub(crate) fn backup_taken(s: &mut State) {
     let mut status = crate::settings::scenes::backups_status(false, None);
     let mut new = status.backups[0].clone();
     new.name = "20251206-094640-manual".into();

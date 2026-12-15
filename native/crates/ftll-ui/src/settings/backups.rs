@@ -15,7 +15,7 @@ use ftll_protocol::backup::{self as wire, Backup, Reason, Status};
 use ftll_protocol::{Command, Reply, RequestId};
 use rune::{El, col, row};
 
-use super::view::{action_row, card};
+use super::view::card;
 use crate::app::State;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Status as Mark, Theme, motion, parts, space, text};
@@ -44,6 +44,12 @@ struct Asked {
 }
 
 impl Backups {
+    /// Motion (A1): whether `request` is one of the page's own, still unanswered: its answer (a
+    /// backup taken, the list read) is a beat the page moves to.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+
     /// A "Back up now" of ours waits on the commander.
     pub fn taking(&self) -> bool {
         self.asked.values().any(|asked| asked.now)
@@ -199,7 +205,9 @@ fn last_line(s: &State, status: Option<&Status>) -> (String, String) {
 }
 
 fn backup_row(s: &State, th: &Theme, backup: &Backup) -> El {
-    motion::enter(
+    // Motion (A1): a new backup unfolds at the top of the list as the others make room, never over
+    // them; the oldest kept folds away as it's pruned.
+    motion::unfold(
         row()
             .key(format!("backup-{}", backup.name))
             .w_full()
@@ -237,13 +245,14 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
     let backups = &s.settings.backups;
     let status = backups.status.as_ref();
     let mut out = Vec::new();
+    // Motion (A1): a failure unfolds into the page and folds away once it's gone.
     if let Some(error) = &backups.error {
-        out.push(super::view::failure(th, "backups-error", error));
+        out.push(motion::unfold(super::view::failure(th, "backups-error", error)));
     }
     if let Some(error) = status.and_then(|status| status.error.as_ref())
         && backups.error.is_none()
     {
-        out.push(super::view::failure(
+        out.push(motion::unfold(super::view::failure(
             th,
             "backups-failed",
             &localized!(
@@ -251,14 +260,15 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
                 "The last backup failed: {error}.",
                 "La última copia falló: {error}."
             ),
-        ));
+        )));
     }
     out.push(card(
         th,
         th.tr("Last backup"),
         vec![{
             let (title, line) = last_line(s, status);
-            action_row(th, &title, &line, control(s, th)).key("backup-last")
+            // Motion (A1): "Just now, 4.2 MB. Taken by hand." replaces the last as words.
+            super::view::action_row_words(th, "backup-last", &title, &line, control(s, th))
         }],
     ));
     out.extend(schedule);
