@@ -9,7 +9,7 @@ use rune::{El, col, el, row};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Button, Look, Tone};
-use crate::theme::{Status, Theme, glass, space, text};
+use crate::theme::{self, Status, Theme, glass, space, text};
 
 /// What the page holds.
 #[derive(Default)]
@@ -339,30 +339,43 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             "Tu coordinador conserva tus proyectos e hilos. Este Mac olvida cómo llegar a él."
         )
     };
+    // Motion (A1): closed, the sentence and Remove are one form; open, the confirm is a block
+    // that unfolds from its top as its room grows, so its buttons settle last, and folds shut
+    // the same way on Cancel or Esc.
     if !mac.confirming {
-        return body.child(text::para(th, what, text::UI).color(th.ink2)).child(
-            row().child(
-                Button::new(localized!(
-                    th,
-                    "Remove FTLL from this Mac…",
-                    "Quitar FTLL de este Mac…"
-                ))
-                .tone(Tone::Destructive)
-                .look(if footprint.is_empty() {
-                    Look::Disabled
-                } else {
-                    Look::Rest
-                })
-                .build(th)
-                .key("this-mac-remove-open")
-                .on_press(|s: &mut State| s.open_remove_confirm()),
-            ),
-        );
+        return body.child(theme::motion::screen(
+            col()
+                .key("this-mac-remove-closed")
+                .w_full()
+                .gap(space::X3)
+                .child(text::para(th, what, text::UI).color(th.ink2))
+                .child(
+                    row().child(
+                        Button::new(localized!(
+                            th,
+                            "Remove FTLL from this Mac…",
+                            "Quitar FTLL de este Mac…"
+                        ))
+                        .tone(Tone::Destructive)
+                        .look(if footprint.is_empty() {
+                            Look::Disabled
+                        } else {
+                            Look::Rest
+                        })
+                        .build(th)
+                        .key("this-mac-remove-open")
+                        .on_press(|s: &mut State| s.open_remove_confirm()),
+                    ),
+                ),
+        ));
     }
     // A commander's removal destroys data: its name, typed, is the last step before the key.
     let name = crate::onboarding::machine(s);
     let matches = !commander || mac.typed.text.trim() == name;
-    body = body
+    let confirm = col()
+        .key("this-mac-remove-confirming")
+        .w_full()
+        .gap(space::X3)
         .child(
             text::para(
                 th,
@@ -440,7 +453,7 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         .on_press(State::remove_from_mac),
                 ),
         );
-    body
+    body.child(theme::motion::unfold(confirm))
 }
 
 /// The last backup's age, and the way to Backups (a commander's removal deletes what it holds).
@@ -511,27 +524,34 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             ),
         )
     };
-    let mut body = col()
+    let body = col()
         .key("this-mac-change")
         .w_full()
         .px(space::X5)
         .py(space::X4)
         .gap(space::X3);
+    // Motion (A1): closed, Change role is one form; open, its confirm unfolds from its top as
+    // its room grows, buttons last, and folds shut the same way on Cancel or Esc.
     if !mac.changing {
-        return body.child(
-            row().child(
-                Button::new(offer)
-                    .tone(Tone::Secondary)
-                    .build(th)
-                    .key("this-mac-change-open")
-                    .on_press(|s: &mut State| {
-                        s.settings.this_mac.changing = true;
-                        s.settings.this_mac.switch_error = None;
-                    }),
+        return body.child(theme::motion::screen(
+            col().key("this-mac-change-closed").w_full().child(
+                row().child(
+                    Button::new(offer)
+                        .tone(Tone::Secondary)
+                        .build(th)
+                        .key("this-mac-change-open")
+                        .on_press(|s: &mut State| {
+                            s.settings.this_mac.changing = true;
+                            s.settings.this_mac.switch_error = None;
+                        }),
+                ),
             ),
-        );
+        ));
     }
-    body = body
+    let confirm = col()
+        .key("this-mac-change-confirming")
+        .w_full()
+        .gap(space::X3)
         .child(text::para(th, consequence, text::UI).color(th.ink))
         .children(commander.then(|| backup_line(s, th)))
         .children(mac.switch_error.clone().map(|error| {
@@ -568,7 +588,7 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         .on_press(State::change_role),
                 ),
         );
-    body
+    body.child(theme::motion::unfold(confirm))
 }
 
 /// The page's cards.

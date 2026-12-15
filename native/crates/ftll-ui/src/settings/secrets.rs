@@ -59,6 +59,13 @@ impl Default for Secrets {
     }
 }
 
+impl Secrets {
+    /// Motion (A1): whether `request` is one of the page's own, still unanswered.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+}
+
 impl State {
     fn ask_secrets(&mut self, command: wire::Command) {
         let changes = command.changes();
@@ -272,9 +279,12 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                 .pb(space::X2),
         );
     }
+    // Motion (A1): Replace's field unfolds under its row; Save sends the value, wipes the field
+    // and folds it shut, as Cancel does.
     if secrets.replacing.as_deref() == Some(info.name.as_str()) {
-        out = out.child(
+        out = out.child(theme::motion::unfold(
             row()
+                .key(format!("secret-replacing-{}", info.name))
                 .w_full()
                 .gap(space::X2)
                 .px(space::X1)
@@ -301,7 +311,7 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                     theme::button(th, "secret-cancel", th.tr("Cancel"), Tone::Secondary)
                         .on_press(|s: &mut State| s.replace_secret(None)),
                 ),
-        );
+        ));
     }
     out
 }
@@ -439,11 +449,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X1)
             .child(text::line(th, th.tr("Authorise this commander"), text::READ_STRONG).color(th.ink))
             .children(rows);
-        out.push(parts::ticks(
+        // Motion (A1): it unfolds from its top as its room grows, and folds shut when Check again
+        // finds the commander authorised, so it never draws over the Store card under it.
+        out.push(theme::motion::unfold(parts::ticks(
             glass::approval(th, panel),
             th.signal,
             "secrets-authorise-card",
-        ));
+        )));
     }
 
     out.push(card(
