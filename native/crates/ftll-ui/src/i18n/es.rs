@@ -500,6 +500,72 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "included a workaround" => "incluyeron una solución",
         // Portable secrets (K2)
         "Secrets" => "Secretos",
+        "Add secret" => "Añadir secreto",
+        "Save secret" => "Guardar secreto",
+        "Access" => "Acceso",
+        "Save access" => "Guardar acceso",
+        "Advanced" => "Avanzado",
+        "Enter a valid secret name." => "Introduce un nombre de secreto válido.",
+        "Enter a value." => "Introduce un valor.",
+        "This name is taken. Use Replace to change its value." => {
+            "El nombre ya existe. Usa Reemplazar para cambiar el valor."
+        }
+        "Use up to 64 letters, digits or underscores. Start with a letter or underscore." => {
+            "Usa hasta 64 letras, dígitos o guiones bajos. Empieza por una letra o un guion bajo."
+        }
+        "Choose up to 32 entries in each group." => "Elige hasta 32 elementos por grupo.",
+        "Project manager" => "Responsable del proyecto",
+        "Worker" => "Agente de trabajo",
+        "Shared service" => "Servicio compartido",
+        "No recorded uses." => "No hay usos registrados.",
+        "Recent use" => "Uso reciente",
+        "Waiting for commander" => "Esperando al coordinador",
+        "Secret name" => "Nombre del secreto",
+        "Name, e.g. DEPLOY_TOKEN" => "Nombre, p. ej. DEPLOY_TOKEN",
+        "New value" => "Valor nuevo",
+        "Paste the value" => "Pega el valor",
+        "Paste the new value" => "Pega el valor nuevo",
+        "Any agent on a paired machine can use this secret. Choose a project, machine or agent to limit access." => {
+            "Cualquier agente de un equipo vinculado puede usar este secreto. Elige un proyecto, equipo o agente para limitar el acceso."
+        }
+        "Only the selected machines can use this secret, including their shared services." => {
+            "Solo los equipos seleccionados y sus servicios compartidos pueden usar este secreto."
+        }
+        "Each use must match all three rows. Shared services cannot use this secret." => {
+            "Cada uso debe cumplir las tres condiciones. Los servicios compartidos no pueden usar este secreto."
+        }
+        "This name has no active agent secret." => "No hay ningún secreto de agente activo con este nombre.",
+        "Reopen this secret to check access." => "Abre el secreto de nuevo para comprobar el acceso.",
+        "The commander unlocks the Vault at startup. Exports protect it with a passphrase." => {
+            "El coordinador abre la bóveda al arrancar. Una contraseña protege las exportaciones."
+        }
+        "Replace this secret to keep it in the current store." => {
+            "Reemplaza este secreto para guardarlo en el almacén actual."
+        }
+        "Replace" => "Reemplazar",
+        "Remove for good" => "Eliminar definitivamente",
+        "Readable" => "Disponible",
+        "Missing from the vault" => "Falta en la bóveda",
+        "Kept elsewhere" => "En otro almacén",
+        "Can't read" => "No se puede leer",
+        "Give this commander access in your vault, then check again." => {
+            "Da acceso a tu bóveda a este coordinador y vuelve a comprobarlo."
+        }
+        "Import your sealed export or replace the missing secrets here." => {
+            "Importa tu copia cifrada o reemplaza aquí los secretos que faltan."
+        }
+        "Replace missing values here. Copies in other stores stay there." => {
+            "Reemplaza aquí los valores que faltan. Las copias de otros almacenes se conservan."
+        }
+        "Use FTLL Vault" => "Usar FTLL Vault",
+        "Store" => "Almacén",
+        "Name of a removed secret" => "Nombre de un secreto eliminado",
+        "View history" => "Ver historial",
+        "External vault helper" => "Programa para la bóveda externa",
+        "Use a helper for provider keys in 1Password or another store. Agent secrets stay in FTLL Vault. Keep tokens out of this command." => {
+            "Usa un programa para las claves de proveedores en 1Password u otro almacén. Los secretos de agentes siguen en FTLL Vault. No incluyas tokens en el comando."
+        }
+        "Helper command" => "Comando del programa",
         "Balanced" => "Equilibrado",
         "Base URL" => "URL base",
         "Batch" => "Lote",
@@ -640,8 +706,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Copied the output" => "Salida copiada",
         "Copied the reply" => "Respuesta copiada",
         // Portable secrets (K2)
-        "Where the commander keeps its own secrets, such as a Boat API key. Only names and states show here." => {
-            "Dónde guarda el coordinador sus propios secretos, como una clave de la API de Boat. Aquí solo se ven nombres y estados."
+        "Manage provider keys and agent secrets. Choose who can use each agent secret and see when they used it." => {
+            "Gestiona las claves de proveedores y los secretos de agentes. Elige quién puede usar cada secreto y consulta cuándo lo usó."
         }
         "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine." => {
             "Copias de proyectos, hilos, memoria, tablero y ajustes guardadas en el equipo del coordinador."

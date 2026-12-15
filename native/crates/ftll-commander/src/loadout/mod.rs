@@ -185,12 +185,14 @@ pub async fn command(
                 Change::SecretSet {
                     name,
                     value,
-                    initial: None,
+                    write: SecretWrite::Set,
                 },
             )
             .await?
         }
-        C::SecretRemove { name } => change(commander, id, Change::SecretRemove { name }).await?,
+        C::SecretRemove { name } => {
+            change(commander, id, Change::SecretRemove { name, expect: None }).await?
+        }
         C::LoadoutPut { loadout, expect } => change(commander, id, Change::Put { loadout, expect }).await?,
         C::LoadoutDelete { name } => change(commander, id, Change::Delete { name }).await?,
         C::Assign { assignment } => change(commander, id, Change::Assign(assignment)).await?,
@@ -200,6 +202,12 @@ pub async fn command(
 }
 
 // Changes
+
+pub(crate) enum SecretWrite {
+    Set,
+    Create(ftll_protocol::secret::Scope),
+    Replace(u64),
+}
 
 enum Change {
     Put {
@@ -214,14 +222,16 @@ enum Change {
     SecretSet {
         name: String,
         value: config::SecretValue,
-        initial: Option<ftll_protocol::secret::Scope>,
+        write: SecretWrite,
     },
     Scope {
         name: String,
         scope: ftll_protocol::secret::Scope,
+        expect: u64,
     },
     SecretRemove {
         name: String,
+        expect: Option<u64>,
     },
     // MCP catalog
     McpPut {
@@ -243,21 +253,31 @@ struct Planned {
     describe: String,
 }
 
-pub(crate) async fn create_secret(
+pub(crate) async fn write_secret(
     commander: &Arc<Commander>,
     id: RequestId,
     name: String,
     value: ftll_protocol::credential::Secret,
-    scope: ftll_protocol::secret::Scope,
+    write: SecretWrite,
 ) -> Result<(), RpcError> {
     let value = config::SecretValue(value.expose().to_owned());
+    change(commander, id, Change::SecretSet { name, value, write })
+        .await
+        .map(drop)
+}
+
+pub(crate) async fn remove_secret(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    name: String,
+    expect: u64,
+) -> Result<(), RpcError> {
     change(
         commander,
         id,
-        Change::SecretSet {
+        Change::SecretRemove {
             name,
-            value,
-            initial: Some(scope),
+            expect: Some(expect),
         },
     )
     .await
@@ -269,8 +289,9 @@ pub(crate) async fn set_scope(
     id: RequestId,
     name: String,
     scope: ftll_protocol::secret::Scope,
+    expect: u64,
 ) -> Result<(), RpcError> {
-    change(commander, id, Change::Scope { name, scope })
+    change(commander, id, Change::Scope { name, scope, expect })
         .await
         .map(drop)
 }
@@ -326,6 +347,16 @@ async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Re
         commander.loadouts().changed();
     }
     Ok(reply)
+}
+
+fn check_revision(core: &Core, name: &str, expect: u64) -> Result<(), RpcError> {
+    if crate::secrets::delivery::revision(core, name)? != Some(expect) {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "This secret changed. Reopen Secrets to review its current settings.",
+        ));
+    }
+    Ok(())
 }
 
 fn plan_change(
@@ -487,25 +518,30 @@ fn plan_change(
                 describe,
             }))
         }
-        Change::SecretSet { name, value, initial } => {
+        Change::SecretSet { name, value, write } => {
             let secrets = store::secrets(conn).map_err(internal)?;
             if !secrets.contains_key(&name) && secrets.len() >= MAX_SECRETS {
                 return Err(bad(format!("a commander keeps at most {MAX_SECRETS} secrets")));
             }
-            let reference = if let Some(scope) = initial {
-                if secrets.contains_key(&name) {
-                    return Err(RpcError::new(
-                        ErrorCode::Conflict,
-                        "This name is taken. Refresh and use Replace.",
-                    ));
+            use crate::secrets::delivery;
+            let reference = match write {
+                SecretWrite::Create(scope) => {
+                    if secrets.contains_key(&name) {
+                        return Err(RpcError::new(
+                            ErrorCode::Conflict,
+                            "This name is taken. Refresh and use Replace.",
+                        ));
+                    }
+                    Some(delivery::create(core, &name, value.expose(), scope)?)
                 }
-                crate::secrets::delivery::create(core, &name, value.expose(), scope)?
-            } else {
-                let Some(reference) = crate::secrets::delivery::save(core, &name, value.expose(), false)?
-                else {
-                    return Ok(None);
-                };
-                reference
+                SecretWrite::Replace(expect) => {
+                    check_revision(core, &name, expect)?;
+                    delivery::replace(core, &name, value.expose())?
+                }
+                SecretWrite::Set => delivery::save(core, &name, value.expose(), false)?,
+            };
+            let Some(reference) = reference else {
+                return Ok(None);
             };
             Ok(Some(Planned {
                 events: vec![config::Event::SecretSet {
@@ -516,7 +552,8 @@ fn plan_change(
                 rows: Box::new(move |tx| store::put_secret(tx, &reference, now)),
             }))
         }
-        Change::Scope { name, scope } => {
+        Change::Scope { name, scope, expect } => {
+            check_revision(core, &name, expect)?;
             let Some(reference) = crate::secrets::delivery::narrow(core, &name, scope)? else {
                 return Ok(None);
             };
@@ -529,7 +566,10 @@ fn plan_change(
                 rows: Box::new(move |tx| store::put_secret(tx, &reference, now)),
             }))
         }
-        Change::SecretRemove { name } => {
+        Change::SecretRemove { name, expect } => {
+            if let Some(expect) = expect {
+                check_revision(core, &name, expect)?;
+            }
             let owned = crate::secrets::delivery::remove(core, &name)?;
             Ok(Some(Planned {
                 events: vec![config::Event::SecretRemoved {

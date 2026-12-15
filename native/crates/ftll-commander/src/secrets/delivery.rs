@@ -109,6 +109,19 @@ pub(crate) fn create(
         .map_err(super::refused)
 }
 
+/// A rotation must never fall back to creating a row with default access if the
+/// authenticated row has gone missing.
+pub(crate) fn replace(core: &Core, name: &str, value: &str) -> Result<Option<SecretRef>, RpcError> {
+    let (reference, _, old) = current(core, name)?;
+    if old.expose() == value {
+        return Ok(None);
+    }
+    vault(core)?
+        .rotate(&reference, &SecretValue::new(value))
+        .map(Some)
+        .map_err(super::refused)
+}
+
 pub(crate) fn save(
     core: &Core,
     name: &str,
@@ -195,6 +208,17 @@ pub(crate) fn narrow(core: &Core, name: &str, scope: secret::Scope) -> Result<Op
     Ok(Some(vault.scoped(&reference.name).map_err(super::refused)?.0))
 }
 
+pub(crate) fn revision(core: &Core, name: &str) -> Result<Option<u64>, RpcError> {
+    core.conn()
+        .query_row(
+            "SELECT version FROM config_secrets WHERE name = ?1 AND length(sealed) = 0",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(internal)
+}
+
 pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply, RpcError> {
     commander
         .read(move |core| {
@@ -214,7 +238,13 @@ pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply,
             for row in rows {
                 recent.push(serde_json::from_str(&row.map_err(internal)?).map_err(internal)?);
             }
-            Ok(Reply::Secret(secret::Reply::Policy { name, scope, recent }))
+            let revision = revision(core, &name)?;
+            Ok(Reply::Secret(secret::Reply::Policy {
+                name,
+                revision,
+                scope,
+                recent,
+            }))
         })
         .await
 }

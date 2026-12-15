@@ -148,6 +148,7 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
     let set = |name: &str, value: &str| {
         Command::Secret(secret::Command::Set {
             name: name.into(),
+            expect: None,
             value: Secret::new(value),
         })
     };
@@ -285,6 +286,7 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
     let page = overview(
         moved_app
             .command(Command::Secret(secret::Command::Remove {
+                expect: None,
                 name: "provider/boat/api-key".into(),
             }))
             .await,
@@ -343,7 +345,27 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
     };
     assert_eq!(old.scheme, ftll_secrets::Scheme::File);
 
-    // After: no store was ever chosen, so the Vault is the default, and it takes the secret in.
+    // A saved choice from before the Vault must not keep using the keychain after the upgrade.
+    let db = dir.join(ftll_commander::core::DATABASE);
+    tokio::task::spawn_blocking(move || {
+        let conn = rusqlite::Connection::open(db).unwrap();
+        for store in [
+            Store::Deadbolt {
+                program: "unused".into(),
+                vault: "old".into(),
+            },
+            Store::Keychain,
+        ] {
+            conn.execute(
+                "INSERT OR REPLACE INTO secret_store(id, store) VALUES(1, ?1)",
+                [serde_json::to_string(&store).unwrap()],
+            )
+            .unwrap();
+            assert_eq!(ftll_commander::secrets::chosen(&conn).unwrap(), Store::Vault);
+        }
+    })
+    .await
+    .unwrap();
     let commander = Commander::open(&dir, "hq").await.unwrap();
     // The first read must already work, without a second migration or a polling loop.
     let store = commander.secrets();
@@ -641,9 +663,17 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
     assert!(matches!((a, b), (Ok(_), Err(_)) | (Err(_), Ok(_))));
     assert!(other.command(add("wrong-value")).await.is_err());
     let policy = Command::Secret(secret::Command::Policy { name: name.into() });
-    assert!(matches!(app.command(policy).await.unwrap(),
-        Reply::Secret(secret::Reply::Policy { scope: Some(scope), recent, .. })
-            if scope == initial && recent.is_empty()));
+    let Reply::Secret(secret::Reply::Policy {
+        scope: Some(scope),
+        revision: Some(first),
+        recent,
+        ..
+    }) = app.command(policy.clone()).await.unwrap()
+    else {
+        panic!("initial policy")
+    };
+    assert_eq!(scope, initial);
+    assert!(recent.is_empty());
     // Before full access, a user can decline. An agent cannot approve its own question.
     let pending = {
         let uplink = worker.uplink.clone();
@@ -754,21 +784,35 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
     app.command(Command::Secret(secret::Command::Set {
         name: name.into(),
         value: Secret::new(&next),
+        expect: Some(first),
     }))
     .await
     .unwrap();
     let rotated = run(job("second")).await;
     assert!(!rotated.text.contains(&STANDARD.encode(&next)));
     check(&rotated, "NEW");
-    let scope = |project: &str, machine: &str, kind: &str| {
-        Command::Secret(secret::Command::SetScope {
-            name: name.into(),
-            scope: secret::Scope {
-                projects: vec![project.into()],
-                machines: vec![machine.into()],
-                kinds: vec![kind.into()],
-            },
-        })
+    assert!(
+        other
+            .command(Command::Secret(secret::Command::Remove {
+                name: name.into(),
+                expect: Some(first)
+            }))
+            .await
+            .is_err()
+    );
+    let stale = Command::Secret(secret::Command::SetScope {
+        name: name.into(),
+        expect: first,
+        scope: secret::Scope::default(),
+    });
+    assert!(
+        other.command(stale).await.is_err(),
+        "rotation invalidates the old editor"
+    );
+    let scope = |project: &str, machine: &str, kind: &str| secret::Scope {
+        projects: vec![project.into()],
+        machines: vec![machine.into()],
+        kinds: vec![kind.into()],
     };
     for (n, denied) in [
         scope("elsewhere", "worker", "worker"),
@@ -778,7 +822,20 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
     .into_iter()
     .enumerate()
     {
-        app.command(denied).await.unwrap();
+        let Reply::Secret(secret::Reply::Policy {
+            revision: Some(expect),
+            ..
+        }) = app.command(policy.clone()).await.unwrap()
+        else {
+            panic!("current policy")
+        };
+        app.command(Command::Secret(secret::Command::SetScope {
+            name: name.into(),
+            scope: denied,
+            expect,
+        }))
+        .await
+        .unwrap();
         let denied = run(job(&format!("denied-{n}"))).await;
         assert!(denied.error && denied.text.contains("scope"), "{}", denied.text);
     }
@@ -805,6 +862,17 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
     }))
     .await
     .unwrap();
+    assert!(
+        other
+            .command(Command::Secret(secret::Command::Set {
+                name: name.into(),
+                value: Secret::new(CANARY),
+                expect: Some(first)
+            }))
+            .await
+            .is_err(),
+        "a late replacement must never recreate a revoked secret"
+    );
     let revoked = run(job("after-revoke")).await;
     assert!(revoked.error && revoked.text.contains("removed"));
     let offline = forward(&UplinkSlot::default(), job("offline"), WAIT, Duration::ZERO).await;

@@ -157,7 +157,7 @@ results }`. All of these ride the existing commander-satellite link only.
 - Exporting the vault's seal key or a passphrase backup (P3, export and import): built there; the key
   travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
 - Automatic account rotation on rate limits (opt-in, later).
-- A secrets backend other than the keychain (Deadbolt stays MCP-only for now).
+- The commander stores agent secrets and provider keys in [FTLL Vault](SECRETS.md).
 - Per-thread account choice (NICE; projects and machines cover the need now).
 
 ## 7. As built (unit K1)

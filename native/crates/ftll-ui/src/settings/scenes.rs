@@ -1169,6 +1169,7 @@ pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overv
     };
     let info = |name: &str, label: &str, owner: &str, scheme: &str, version: u64, readable: Readable| Info {
         scheme: scheme.into(),
+        revision: None,
         name: name.into(),
         version,
         label: label.into(),
@@ -1219,10 +1220,71 @@ pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overv
     }
 }
 
-/// Secrets in the operator's vault, one left behind in the old machine's keychain.
+/// The Vault holds agent secrets and a private provider key.
 pub fn secrets(s: &mut State) {
+    use ftll_protocol::secret::{Info, Readable, Store};
     on(s, Page::Secrets);
-    s.settings.secrets.overview = Some(secrets_overview(true));
+    let mut overview = secrets_overview(true);
+    overview.store = Store::Vault;
+    overview.describe = "the FTLL Vault".into();
+    let mut boat = overview.secrets.remove(1);
+    boat.scheme = "vault".into();
+    let deploy = Info {
+        name: "DEPLOY_TOKEN".into(),
+        owner: "loadout".into(),
+        revision: Some(7),
+        label: String::new(),
+        version: 2,
+        readable: Readable::Ok,
+        ..boat.clone()
+    };
+    overview.secrets = vec![deploy, boat];
+    s.settings.secrets.overview = Some(overview);
+}
+
+pub fn secrets_add(s: &mut State) {
+    secrets(s);
+    let mut editor = super::secrets::Editor::new();
+    editor.name = TextEdit::new("RELEASE_KEY");
+    s.settings.secrets.editor = Some(editor);
+    s.settings.secrets.value = TextEdit::new("example-release-key").secure();
+}
+
+pub fn secrets_access(s: &mut State) {
+    use ftll_protocol::secret::{Scope, Use};
+    secrets(s);
+    let entry = Use {
+        at: SCENE_EPOCH,
+        machine: "studio".into(),
+        thread: Some("t-copy".into()),
+        project: Some("p-site".into()),
+        kind: "worker".into(),
+        action: "build".into(),
+    };
+    s.settings.secrets.editor = Some(super::secrets::Editor {
+        name: TextEdit::new("DEPLOY_TOKEN"),
+        adding: false,
+        revision: Some(7),
+        scope: Some(Scope {
+            projects: vec!["p-site".into()],
+            machines: vec!["studio".into()],
+            kinds: vec!["worker".into()],
+        }),
+        recent: Some(vec![
+            entry.clone(),
+            Use {
+                at: SCENE_EPOCH - 630_000,
+                action: "run".into(),
+                ..entry
+            },
+        ]),
+        pending: None,
+    });
+}
+
+pub fn secrets_revoked(s: &mut State) {
+    secrets_access(s);
+    s.settings.secrets.editor.as_mut().unwrap().scope = None;
 }
 
 /// A moved commander the vault doesn't trust yet.

@@ -1,6 +1,6 @@
 //! Settings › Secrets (K2, `docs/SECRETS.md`): which store the commander keeps its own secrets in
 //! (the Boat key, for one), whether it answers, and each secret's reference. No reply ever carries
-//! a value; the one command that does (`secret.set`) goes on a live link only.
+//! a value. The two writes with values (`secret.set` and `secret.create`) require a live link.
 
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +79,8 @@ pub struct Info {
     pub scheme: String,
     pub name: String,
     pub version: u64,
+    /// Present only for an active agent secret. Changes even when the name is reused.
+    pub revision: Option<u64>,
     pub label: String,
     pub owner: String,
     pub created_ms: u64,
@@ -168,7 +170,7 @@ pub enum Command {
     #[serde(rename = "secret.policy")]
     Policy { name: String },
     #[serde(rename = "secret.set_scope")]
-    SetScope { name: String, scope: Scope },
+    SetScope { name: String, scope: Scope, expect: u64 },
     /// Replies [`Reply::Overview`].
     #[serde(rename = "secret.overview")]
     Overview,
@@ -176,13 +178,17 @@ pub enum Command {
     /// [`Readable::Elsewhere`] until set again. Replies [`Reply::Overview`].
     #[serde(rename = "secret.use_store")]
     UseStore { store: Store },
-    /// Set `name`'s value in the active store: replaces it if there, files it if not. Live link
-    /// only. Replies [`Reply::Overview`].
+    /// Replace an agent secret at its observed revision, or set a private provider key
+    /// (`expect: None`) in the active store. Replies [`Reply::Overview`].
     #[serde(rename = "secret.set")]
-    Set { name: String, value: Secret },
+    Set {
+        name: String,
+        value: Secret,
+        expect: Option<u64>,
+    },
     /// Forget `name` in its store and drop its reference. Replies [`Reply::Overview`].
     #[serde(rename = "secret.remove")]
-    Remove { name: String },
+    Remove { name: String, expect: Option<u64> },
 }
 
 impl Command {
@@ -214,6 +220,8 @@ pub enum Reply {
     #[serde(rename = "secret.policy")]
     Policy {
         name: String,
+        /// A remove and re-add of the same name advances the loadout revision.
+        revision: Option<u64>,
         scope: Option<Scope>,
         recent: Vec<Use>,
     },

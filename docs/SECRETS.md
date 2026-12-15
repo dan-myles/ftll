@@ -1,21 +1,14 @@
-# Secrets: kept by reference
+# Secrets by reference
 
-Status: built (K2, 2026-12-14 and 15): the interface (#9), the operator vault and the opt-in
-Deadbolt adapter (#13), and the commander's wiring, protocol 99's `secret.*` and Settings › Secrets
-(#35). K3 (2026-12-15) replaces the keychain default with the **FTLL Vault** (§8): FTLL's own store,
-opened unattended, used by reference by any agent while the commander is up. Its threat model is
-§8.3.
-
-The user, 2026-12-14: "build a backend-neutral secret-reference interface with a supported
-user-owned vault path that survives a commander move", and later: "use a commander-owned vault as
-the source of secrets; keep the scoped Boat API key on the commander, and don't sync the whole
-vault to satellites".
+FTLL Vault is the commander's default store. [Add a secret](#5-settings--secrets) in Settings
+or run `ftll secret set NAME`. See [Use](#84-use) for agent commands and the
+[threat model](#83-threat-model) for what the Vault protects.
 
 ## 1. The rule
 
 A secret FTLL keeps for itself, like a provider's API key, lives in a **secret store** that the
 commander owns. Everything else holds only a **reference**: the commander's SQLite, backups, the
-wire and the relay. A reference names a secret but never contains it. No store is ever synced to
+loadout and event log. A reference names a secret but never contains it. No store is ever synced to
 satellites, VMs or clients.
 
 ```text
@@ -23,7 +16,7 @@ SecretRef { scheme, name, version, metadata { label, owner, created_ms, updated_
 ```
 
 - `scheme` is the kind of store: `vault` (the FTLL Vault, the default), `keychain`, `file`, `helper`
-  (the operator's vault), `deadbolt` or `memory` (tests). A reference resolves only in a store of its own scheme.
+  (the operator vault), or `memory` (tests). A migrated reference can also resolve in FTLL Vault (§8.6).
 - `name` is the secret's name in that store, for example `provider/boat/api-key` or a loadout's
   `GITHUB_TOKEN`. It uses ASCII letters, digits and `._-/`, and has no `..`.
 - `version` starts at 1 and goes up with each rotation. The scheme and name stay the same, so
@@ -54,17 +47,13 @@ quiet fallback to a file: if the keychain fails, the call fails.
 | **FTLL Vault** | `vault` | Through `ftll export`, sealed under its passphrase | **The default** (§8) |
 | OS keychain | `keychain` | No | The default before the Vault; its secrets are copied into the Vault |
 | 0600 file | `file` | No | Tests, and `FTLL_KEYCHAIN=file` on headless boxes |
-| Operator vault | `helper` | Yes, once the operator authorises the new commander | **The supported portable path** |
-| Deadbolt | `deadbolt` | Yes, once the new commander is approved into the vault | Opt-in, alpha (§5) |
+| Operator vault | `helper` | Yes, once you authorise the new commander | Advanced option for provider keys |
 | Memory | `memory` | No | Tests: lock it, make it unavailable or revoke it on demand |
 
 ## 4. The operator vault (`ftll-secret-helper/1`)
 
-The operator names a program, and FTLL asks it for one secret at a time. This is the shape of git's
-credential helpers and the AWS CLI's `credential_process`: well understood, already audited on
-the vault's side, and FTLL needs no crypto of its own. The operator plugs in the vault they
-already trust: 1Password's `op`, `pass`, Bitwarden's `bw`, Deadbolt's CLI, or a hardware-backed
-store.
+In Settings › Secrets › Advanced, enter a helper command to keep provider keys in 1Password,
+`pass`, Bitwarden or another store. The helper handles one secret at a time.
 
 The settings hold only the program and its arguments (`argv`, run without a shell). FTLL runs
 `<argv...> <verb>` with one JSON line on stdin:
@@ -82,27 +71,8 @@ revoked), 5 exists, anything else a failure. The first line of stderr goes into 
 operator sees, so a helper must never print a value there. Every call has a 30 s deadline and
 256 KiB of output at most. Values go over stdin and stdout, never argv or the environment.
 
-A helper for 1Password, as an example. It needs `op` signed in on the commander, through a
-service account or the desktop app's integration:
-
-```sh
-#!/bin/sh
-# ftll-op-helper: FTLL secrets as items in the 1Password vault "FTLL".
-verb=$1; req=$(cat); name=$(printf '%s' "$req" | jq -r .name)
-case $verb in
-  status) op vault get FTLL >/dev/null 2>&1 || { echo "run op signin" >&2; exit 3; } ;;
-  get)    v=$(op read "op://FTLL/$name/credential" 2>/dev/null) || exit 2
-          jq -nc --arg v "$v" '{value:$v}' ;;
-  put)    op item get "$name" --vault FTLL >/dev/null 2>&1 && exit 5
-          printf '%s' "$req" | jq -r .value | op item create --vault FTLL --category "API Credential" \
-            --title "$name" "credential[password]=-" >/dev/null ;;  # adapt to your op version
-  rotate) op item get "$name" --vault FTLL >/dev/null 2>&1 || exit 2
-          printf '%s' "$req" | jq -r .value | op item edit "$name" --vault FTLL "credential=-" >/dev/null ;;
-  erase)  op item delete "$name" --vault FTLL >/dev/null 2>&1; exit 0 ;;
-esac
-```
-
-(Check how your `op` version takes a field value from stdin. A value must never go in argv.)
+Use a helper that passes values through pipes. Keep values out of command arguments, even
+when formatting the JSON response. Keep credentials out of the helper command in Settings.
 
 **Unlock material.** FTLL never holds the vault's passphrase or identity. For unattended use
 (a commander that restarts at night), the operator chooses how the vault unlocks: a service-account
@@ -111,106 +81,27 @@ helper's business, set up where the operator can see it. FTLL never writes it an
 
 ### Moving the commander
 
-`ftll export` / `ftll import` and the transfer path already carry the commander's database, which
-holds the references and nothing else. The new commander then shows each reference's status:
+The export carries the references. Give the new commander access in the external vault, then
+revoke the old commander's access there. Check Settings › Secrets for unreadable references.
 
-> This commander can't read 3 secrets: authorise it on your vault.
-> `provider/boat/api-key` (Boat API key), `…`. Your vault says: "commander new isn't authorised:
-> run …".
+## 5. Settings › Secrets
 
-The operator authorises the new commander **on the vault's side**: a new 1Password service-account
-token on that machine, `deadbolt approve`, or whatever their vault uses. Then they revoke the old
-one there. FTLL never authorises a commander itself, and never authorises workers. Keychain and
-file references don't survive the move, and the page lists them as "set again on this machine".
+Choose **Add secret** and enter an environment variable name and a value. Use up to 64 ASCII
+letters, digits or underscores. Start with a letter or underscore. Use the name in a loadout as
+`secret:NAME`. Provider keys such as `provider/boat/api-key` stay private to the commander.
 
-## 5. Deadbolt: evaluation and adapter
+By default, every agent on a paired machine can use a new secret. Select projects, machines or
+agent kinds before saving to restrict the first use. Each row must match. Choose **All** to
+clear a restriction. Project or agent restrictions also keep the value out of shared MCP servers.
 
-Deadbolt ([anomalyco/deadbolt](https://github.com/anomalyco/deadbolt), MIT) is a local-first password
-manager. Each device holds a full copy of the vault, devices sync directly over iroh, and a new
-device joins by pairing from one that already has the vault. Its README calls it alpha, with no
-stable release.
-
-**Method.** Real runs of `deadbolt 0.0.0-dev-198` (build `e0a069ea0cfd`, npm `@deadbolt/cli`,
-macOS arm64) in throwaway homes (`DEADBOLT_HOME`, `XDG_*`, `HOME`). Fake passphrases, fake canary
-values, no accounts. Two devices paired through Deadbolt's default n0 relays. The docs were read at
-`dev` (2026-12-12). The build's commit isn't on the public `dev` branch, so where the docs and the
-build differ, both are recorded.
-
-| Question | The docs say | Observed (dev-198) |
-| --- | --- | --- |
-| Locked | Every resolve fails `locked`, exit 3 | Yes: `error: locked: run \`deadbolt unlock\``, exit 3, even with `DEADBOLT_PASSPHRASE` set |
-| Restart | Stopping the daemon locks the store | Yes: after `debug daemon stop`, the next call starts a locked daemon. Unlocking needs the passphrase (`DEADBOLT_PASSPHRASE` or `--passphrase-stdin`). Touch ID and "With this Mac" are macOS-only and reset on reboot |
-| Idle lock | `unlock_timeout` 10 min by default; resolves don't count as use | Yes: at `unlock_timeout = "5s"` with a read every second, reads succeeded for 6 s and then failed locked. `"never"` stayed open. `lock_on_sleep` and `lock_on_screen_lock` default to true |
-| Same-user access | While unlocked, any process running as the user can read | Yes: an unrelated same-user process read the value with no prompt. Every resolve was recorded in `deadbolt activity`, with its caller chain and no value |
-| `deadbolt run` taint | The command and its descendants are refused everything but `status` | **Not observed**: a `deadbolt read` started inside `deadbolt run` (with and without `--env`) got the value, exit 0 |
-| Pairing | `devices add` on a member shows a code; `join <code>` on the new device | The build reverses it: `join` on the new device shows a code, and `approve <code>` on a member admits it. One action each, and the code works once |
-| Rotation | Sync is direct between devices | `set` on one device; the other read the new value 1 s after `sync` |
-| Revocation | `Remove` rotates to a new epoch; it can't erase what the removed device already decrypted | Yes, and more: the removed device's **local read still returns its last copy, exit 0**, and its own device list still shows it as a member. Only its `sync` fails: "membership rejected by peer: not a member" |
-| Delete | — | `rm` is a soft delete (`restore` brings it back), and values stay in the vault's append-only history |
-| Recovery | A 24-word recovery kit per vault | No CLI command shows or uses it in dev-198, and `init` prints none |
-| Dedicated vault | — | A device can hold several vaults (`init ftll` on a member). A commander can be approved into `ftll` alone, never the operator's personal vault |
-
-The design doc also describes the parts not exercised here: signed `DBF2` frames, epoch keys
-wrapped per device, an Argon2id-sealed local root with optional Secure Enclave unlock, optional
-blind HTTP remotes, and a broker (`run --broker`, `ask`). The broker hides a token from the command
-but still grants its API authority. Its path scopes can't constrain GraphQL or RPC APIs, and its
-docs say there is no per-request activity record yet. `run`'s output masking catches accidents,
-not a command that means to disclose a value. None of it has been independently audited as far as
-the docs say, so FTLL doesn't assume it has.
-
-**What that means for a commander.**
-
-- **Unattended restart: not by itself.** After a restart the vault is locked until someone unlocks
-  it. A commander that must come back alone needs an unlock source the operator chooses: the
-  passphrase in that machine's OS keychain, used through `deadbolt unlock --passphrase-stdin`
-  (`DeadboltStore::unlock`). That is an explicit setting, never a default. FTLL never reads
-  `DEADBOLT_PASSPHRASE` and scrubs it from every call. The operator also needs
-  `unlock_timeout = "never"` and both lock-on settings off, or the vault locks under the commander.
-- **Isolation is weaker than the keychain where agents share the user.** On an `ftll up` machine,
-  agents run as the same OS user as the commander. While the vault is unlocked, an agent's shell
-  can run `deadbolt read`, and the taint that should stop that didn't in this build. The macOS
-  Keychain, by contrast, gives an item only to the program that filed it unless the user allows
-  another. So Deadbolt suits a commander whose agents run as another user or on other machines
-  (a dedicated commander host), or an attended one where the operator accepts that exposure.
-- **Revocation needs a rotation.** A removed commander keeps reading its last copy locally. The
-  adapter syncs before each resolve and refuses when a peer says "not a member". An offline or
-  partitioned commander can't learn that it was removed, though. After removing a commander,
-  rotate the real key at its provider. The UI says so.
-- **Authorising a new commander** is Deadbolt's pairing: `deadbolt join` on the commander, then
-  `deadbolt approve <code> --vault ftll` on the operator's device. That is the explicit,
-  per-commander step the brief asks for, and workers never join.
-- **Recovery** rests on the operator's other devices for now, because the CLI has no recovery kit.
-
-**Verdict.** Feasible as an **opt-in, alpha** backend for an attended commander, or one whose
-agents don't run as its user, in a vault set aside for FTLL. It isn't the supported default, and
-it isn't required: the operator vault (§4) stays the documented path, and Deadbolt's own CLI can
-also sit behind a helper. FTLL's trust and identity don't depend on Deadbolt. Its daemon and iroh
-stack run beside FTLL's, and FTLL never links its crypto.
-
-The adapter (`ftll_secrets::deadbolt::DeadboltStore`) maps Deadbolt's exits and messages to the
-typed errors: 3 → locked, 4 → refused, "not set up", "no vault named" or "not a member" → not
-authorised. Each secret is an `api` item `ftll/<name>` with its value in `credential`.
-
-### Adapting Deadbolt's architecture instead
-
-The user asked that, if Deadbolt itself isn't a good fit, FTLL copy or adapt its architecture to
-suit the commander and satellite model. These parts carry over without inventing crypto:
-
-- **Membership is explicit and per device.** A commander is admitted by a member, with a one-time
-  code, into a vault set aside for FTLL. FTLL's own pairing already works this way for machines
-  and apps, so a new commander would be paired like a device (`ftll pair`, F1). FTLL doesn't need
-  Deadbolt's identity for it.
-- **Removal rotates forward, not back.** Like Deadbolt, a removed commander can't be made to
-  forget what it held. FTLL's answer is the same: remove it, then rotate the real keys.
-- A Boat key stays on the commander. A worker that needs a secret gets only the values named
-  in its command, over its authenticated link (§8.4). Provider accounts use the separate
-  [BYOK path](BYOK.md).
-
-Copying Deadbolt's sync crypto (epoch frames, per-device key wrapping) into FTLL would be the
-biggest piece of new crypto in the project, from an unaudited alpha. If FTLL ever needs a vault
-that syncs between commanders, it should take Deadbolt's code with its MIT notice and have it
-reviewed, not rewrite it. For now, nothing calls for that: one commander owns the vault, and the
-operator's own vault or Deadbolt carries it through a move.
+- **Access** shows the current policy and the last 100 authorised uses, newest first. The times
+  are UTC. Choose **Save access** to change the policy. If the secret changed since you opened
+  it, reopen **Access** and review the current policy before saving again.
+- **Replace** rotates the value and keeps its scope. Press **Remove** twice to revoke future use.
+  Rotate the credential at its provider if anyone could have kept a copy.
+- Under **Advanced**, enter a removed secret's name and choose **View history** to see past uses.
+- To return from a helper, choose **Use FTLL Vault**. Replace any unreadable provider keys here.
+  The original copies stay in the other store.
 
 ## 6. Tests (all fake credentials)
 
@@ -223,9 +114,6 @@ operator's own vault or Deadbolt carries it through a move.
 - `helper::a_moved_commander_resolves_once_authorised_and_a_revoked_one_cannot`: the commander
   move and revocation, through a fake vault.
 - `helper::a_shut_vault_fails_closed`: locked, hung past the deadline, and a missing program.
-- `deadbolt::deadbolt_serves_an_authorised_commander_and_refuses_a_removed_one` (ignored; needs
-  `FTLL_DEADBOLT_BIN`): the same contract, then pairing, lock, unlock and removal, against a real
-  `deadbolt`.
 
 `cargo test -p ftll-commander --test it secrets::`: a real commander with a satellite linked, the
 app as a client and a fake vault. The app switches stores and sets a secret (a second set rotates
@@ -243,26 +131,17 @@ and wiped before any answer; a stale answer never replaces a newer one; Remove t
 - The operator's choice of store is a row in the `secrets` subject, so it moves with the database.
   Every reference made through `Commander::secrets()` is recorded there (never a value), which is
   how the page and a moved commander know what to list.
-- `secret.overview` needs `read`; `secret.use_store`, `secret.set` and `secret.remove` need
-  `admin`. `secret.set` carries a value, so it goes on a live link only and is excluded from MCP.
-  Agents can read the page's names and states through `ftll_account` (`secrets`).
-- Settings › Secrets shows the store and its status. When the store refuses this commander, the
-  bracketed waiting card shows how many secrets it can't read and how to authorise it there. Each
-  secret is listed with its state, and a secret kept elsewhere gets a caption saying where. Replace
-  uses a secure field; Remove takes two presses.
+- `secret.overview` and `secret.policy` need `read`. Changes need `admin`. The app sends
+  `secret.create` and `secret.set` on a live link only. Neither is an agent tool.
+- `secret.create` rejects a taken name, even when two clients add it at once. The first seal
+  includes the initial scope. The commander publishes the reference only after the seal succeeds.
+- The page discards the secure field on submit, cancel or navigation. A late policy response
+  cannot change the next editor, even when it opens the same name.
 
 ## 8. The FTLL Vault (K3)
 
-The user, 2026-12-15: "i dont like deadbolt, should be our own homegrown solution of securing
-secrets please that is very secure LIKE deadbolt but doesnt need reauthing etc, if commander is up
-we can store/use secrets on ANY agent!"
-
-The Vault is the commander's default store (`vault` scheme). It is FTLL's own, held by the
-commander, opened with no passphrase whenever the commander starts, and never prompts. Agents on any
-machine use its secrets by reference while the commander is up, and the model never sees a value.
-That is the user's decision, and it gives up two things the keychain and Deadbolt had: a passphrase
-or OS prompt before first use, and the keychain's per-app access list. Both are stated in the
-threat model below.
+The commander opens the Vault at startup without a passphrase. This gives up the keychain's
+per-app access list and first-use prompt. See §8.3 for how to isolate the commander.
 
 ### 8.1 At rest
 
@@ -355,7 +234,7 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 **What it does not protect against**
 
 - **Code running as the commander's user on the commander's machine.** It can read the key file and
-  the vault, as it could read a keychain item open to any app, or Deadbolt while unlocked. On
+  the vault. On
   `ftll up`, the commander's own agents run as that user. Their shell can read the key file
   directly. FTLL's permission policy keeps agents out of the data folder, but that guards against
   mistakes, not against an agent set on reading it. A commander whose agents mustn't reach the key
@@ -448,12 +327,9 @@ stderr for these entries and checks MCP replies for the values before returning 
 - The commander tries the old loadout key once before starting services. A successful migration
   replaces the old ciphertext with a reference. A missing key or conflicting value leaves the
   old row sealed and unusable. Set the affected name again to supply the intended value.
-- Secrets in Deadbolt or an operator vault aren't copied: FTLL can't read them without that vault.
-  Settings › Secrets asks to enter them again, or to import them through the helper while it's
-  unlocked.
-- **Deadbolt goes.** It's no longer offered in Settings or documented as an option. The operator
-  vault helper stays as an advanced choice, for those who want 1Password or similar to hold the
-  values.
+- The commander opens the Vault if an older build selected a retired store. FTLL keeps the
+  references and asks you to replace the values. It does not run the retired program. A configured
+  operator helper stays available. Switching to the Vault leaves its values in the external store.
 - **Later hardening, not built:**
   - `ftll doctor` warning when FileVault or disk encryption is off on the commander.
   - A Secure Enclave–wrapped master key on Macs, through a small signed helper, so a copied key file
