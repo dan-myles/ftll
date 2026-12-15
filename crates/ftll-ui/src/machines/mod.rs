@@ -59,6 +59,14 @@ pub trait Connector {
     // Roles (O2)
     /// Makes this Mac the commander: keeps the role and starts `ftll up`, then connects to it.
     fn commander(&self);
+    /// Starts (or with `false` stops) looking for commanders on this LAN; each change comes
+    /// back through [`State::nearby_seen`].
+    fn browse(&self, on: bool);
+    /// Asks `nearby` to let this app join with no code. The phrase comes back through
+    /// [`State::asked_phrase`], the outcome through [`State::joined`] with `attempt`.
+    fn ask(&self, nearby: ftll_client::Nearby, attempt: u64);
+    /// Stops waiting for an approval.
+    fn stop_ask(&self);
 }
 
 /// What the Machines screen and its dialogs hold.
@@ -129,6 +137,33 @@ pub struct Connect {
     pub busy: Option<u64>,
     pub error: Option<String>,
     attempts: u64,
+    // Roles (O2)
+    /// Commanders on this LAN, in the order they were found.
+    pub nearby: Vec<ftll_client::Nearby>,
+    /// Asking one of them to let this app in.
+    pub asking: Option<Asking>,
+}
+
+// Roles (O2)
+/// An ask under way, or the one that just failed.
+#[derive(Debug, Clone)]
+pub struct Asking {
+    pub nearby: ftll_client::Nearby,
+    /// The six words, once the commander said it holds this app as pending.
+    pub words: Option<String>,
+    /// The app clock when it asked.
+    pub since: f64,
+    /// Why it stopped: denied, timed out, unreachable.
+    pub failed: Option<String>,
+}
+
+/// Roles (O2): an ask waits for someone on the commander, so the waiting line moves.
+pub fn asking_live(s: &State) -> bool {
+    s.machines
+        .connect
+        .as_ref()
+        .and_then(|c| c.asking.as_ref())
+        .is_some_and(|a| a.failed.is_none())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -457,10 +492,109 @@ impl State {
 
     pub fn open_connect(&mut self) {
         self.machines.connect = Some(Connect::default());
+        // Roles (O2): commanders on this LAN, while the dialog is open.
+        if let Some(connector) = &self.machines.connector {
+            connector.browse(true);
+        }
     }
 
     pub fn close_connect(&mut self) {
-        self.machines.connect = None;
+        if let Some(connect) = self.machines.connect.take()
+            && let Some(connector) = &self.machines.connector
+        {
+            connector.browse(false);
+            if connect.asking.is_some() {
+                connector.stop_ask();
+            }
+        }
+    }
+
+    // Roles (O2)
+
+    /// A commander found on this LAN, or one gone.
+    pub fn nearby_seen(&mut self, seen: ftll_client::Seen) {
+        let Some(connect) = &mut self.machines.connect else {
+            return;
+        };
+        match seen {
+            ftll_client::Seen::Found(nearby) => {
+                let full = connect.nearby.len() >= ftll_client::nearby::MAX_FOUND;
+                match connect.nearby.iter_mut().find(|n| n.id == nearby.id) {
+                    Some(known) => *known = nearby,
+                    None if !full => connect.nearby.push(nearby),
+                    None => {}
+                }
+            }
+            ftll_client::Seen::Gone(id) => connect.nearby.retain(|n| n.id != id),
+        }
+    }
+
+    /// Asks the `index`th commander on the LAN to let this app in.
+    pub fn ask_nearby(&mut self, index: usize) {
+        let nearby = self
+            .machines
+            .connect
+            .as_ref()
+            .and_then(|c| c.nearby.get(index).cloned());
+        if let Some(nearby) = nearby {
+            self.ask_to_join(nearby);
+        }
+    }
+
+    /// Asks the commander that refused or timed out again.
+    pub fn ask_again(&mut self) {
+        let nearby = self
+            .machines
+            .connect
+            .as_ref()
+            .and_then(|c| c.asking.as_ref())
+            .map(|a| a.nearby.clone());
+        if let Some(nearby) = nearby {
+            self.ask_to_join(nearby);
+        }
+    }
+
+    fn ask_to_join(&mut self, nearby: ftll_client::Nearby) {
+        let since = self.onboarding.now;
+        let connector = self.machines.connector.clone();
+        let (Some(connect), Some(connector)) = (&mut self.machines.connect, connector) else {
+            return;
+        };
+        if connect.busy.is_some() {
+            return;
+        }
+        connect.attempts += 1;
+        connect.busy = Some(connect.attempts);
+        connect.error = None;
+        connect.asking = Some(Asking {
+            nearby: nearby.clone(),
+            words: None,
+            since,
+            failed: None,
+        });
+        connector.ask(nearby, connect.attempts);
+    }
+
+    /// The six words for ask `attempt`, to compare with the commander's.
+    pub fn asked_phrase(&mut self, attempt: u64, phrase: String) {
+        if let Some(connect) = self.machines.connect.as_mut().filter(|c| c.busy == Some(attempt))
+            && let Some(asking) = &mut connect.asking
+        {
+            asking.words = Some(phrase);
+        }
+    }
+
+    /// Stops waiting for the commander to approve this app.
+    pub fn stop_asking(&mut self) {
+        let Some(connect) = &mut self.machines.connect else {
+            return;
+        };
+        if connect.asking.take().is_some() {
+            connect.busy = None;
+            if let Some(connector) = &self.machines.connector {
+                connector.stop_ask();
+            }
+        }
     }
 
     /// Pairs with the commander the pasted link names. The link is checked here first, so a
@@ -500,8 +634,14 @@ impl State {
         };
         connect.busy = None;
         match outcome {
+            // Roles (O2): a failed ask stays on its page, saying why, with Ask again.
+            Err(error) if connect.asking.is_some() => {
+                if let Some(asking) = &mut connect.asking {
+                    asking.failed = Some(error);
+                }
+            }
             Ok(commander) => {
-                self.machines.connect = None;
+                self.close_connect();
                 self.notice = Some(localized!(
                     self,
                     "Connected to the commander {commander}.",
@@ -517,6 +657,6 @@ impl State {
         if let Some(connector) = self.machines.connector.clone() {
             connector.go_local();
         }
-        self.machines.connect = None;
+        self.close_connect();
     }
 }

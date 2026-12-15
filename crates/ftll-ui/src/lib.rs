@@ -359,6 +359,8 @@ fn connect(handle: &AppHandle<State>, name: &str, config: Option<ClientConfig>, 
                 .and_then(|c| c.remote.as_ref().map(|r| r.commander.clone())),
         ),
         chosen,
+        browsing: Mutex::new(None),
+        asking: Mutex::new(None),
     }));
     if let Some(config) = config {
         let fixed = config.launch.is_none() && config.remote.is_none();
@@ -384,9 +386,36 @@ struct Inner {
     remote: Mutex<Option<String>>,
     /// Roles (O2): this Mac has a role, so the app may keep its files.
     chosen: Arc<AtomicBool>,
+    /// The LAN watch running, by its stop flag.
+    browsing: Mutex<Option<Arc<AtomicBool>>>,
+    /// The ask waiting for approval, by its cancel flag.
+    asking: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Inner {
+    /// A pairing's outcome: on success this Mac is a client of that commander, and the window
+    /// connects to it.
+    fn linked(&self, outcome: Result<(ftll_client::remote::Remote, String), String>, attempt: u64) {
+        match outcome {
+            Ok((remote, commander)) => {
+                self.choose(ftll_client::role::Role::Client);
+                self.set_remote(Some(remote.commander.clone()));
+                let mut config = ftll_client::local_config(&self.name);
+                config.remote(remote);
+                self.start(config);
+                self.handle
+                    .update(move |s: &mut State, _| s.joined(attempt, Ok(commander)));
+            }
+            Err(error) => self
+                .handle
+                .update(move |s: &mut State, _| s.joined(attempt, Err(error))),
+        }
+    }
+
     /// Roles (O2): keeps `role` as this Mac's. Blocking: called on the connector's threads.
     fn choose(&self, role: ftll_client::role::Role) {
         if let Some(root) = ftll_client::role::root()
@@ -453,21 +482,7 @@ impl machines::Connector for Host {
                 Some(dir) => ftll_client::remote::join_blocking(&link, &inner.name, &dir),
                 None => Err("This app has no data folder to keep the pairing in.".into()),
             };
-            match outcome {
-                Ok((remote, commander)) => {
-                    inner.choose(ftll_client::role::Role::Client);
-                    inner.set_remote(Some(remote.commander.clone()));
-                    let mut config = ftll_client::local_config(&inner.name);
-                    config.remote(remote);
-                    inner.start(config);
-                    inner
-                        .handle
-                        .update(move |s: &mut State, _| s.joined(attempt, Ok(commander)));
-                }
-                Err(error) => inner
-                    .handle
-                    .update(move |s: &mut State, _| s.joined(attempt, Err(error))),
-            }
+            inner.linked(outcome, attempt);
         });
     }
 
@@ -489,6 +504,53 @@ impl machines::Connector for Host {
             inner.set_remote(None);
             inner.start(ftll_client::local_config(&inner.name));
         });
+    }
+
+    fn browse(&self, on: bool) {
+        let mut slot = locked(&self.0.browsing);
+        if let Some(stop) = slot.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+        if !on {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = self.0.handle.clone();
+        let seen = move |change| handle.update(move |s: &mut State, _| s.nearby_seen(change));
+        match ftll_client::remote::watch_nearby(seen, stop.clone()) {
+            Ok(()) => *slot = Some(stop),
+            Err(error) => {
+                let notice = format!("Could not look for commanders on this network: {error}");
+                self.0
+                    .handle
+                    .update(move |s: &mut State, _| s.notice = Some(notice));
+            }
+        }
+    }
+
+    fn ask(&self, nearby: ftll_client::Nearby, attempt: u64) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(old) = locked(&self.0.asking).replace(cancel.clone()) {
+            old.store(true, Ordering::SeqCst);
+        }
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            let phrase_to = inner.handle.clone();
+            let phrase = move |words: String| {
+                phrase_to.update(move |s: &mut State, _| s.asked_phrase(attempt, words));
+            };
+            let outcome = match ftll_client::remote::data_dir() {
+                Some(dir) => ftll_client::remote::ask_blocking(&nearby, &inner.name, &dir, phrase, &cancel),
+                None => Err("This app has no data folder to keep the pairing in.".into()),
+            };
+            inner.linked(outcome, attempt);
+        });
+    }
+
+    fn stop_ask(&self) {
+        if let Some(cancel) = locked(&self.0.asking).take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
     }
 
     fn commander(&self) {

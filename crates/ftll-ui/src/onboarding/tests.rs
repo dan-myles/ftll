@@ -824,6 +824,8 @@ fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
 #[derive(Default)]
 struct Starts {
     commander: Mutex<u32>,
+    remote: Option<String>,
+    asks: Mutex<u32>,
 }
 
 impl crate::machines::Connector for Starts {
@@ -832,12 +834,20 @@ impl crate::machines::Connector for Starts {
     fn go_local(&self) {}
 
     fn remote(&self) -> Option<String> {
-        None
+        self.remote.clone()
     }
 
     fn commander(&self) {
         *self.commander.lock().unwrap() += 1;
     }
+
+    fn browse(&self, _: bool) {}
+
+    fn ask(&self, _: ftll_client::Nearby, _: u64) {
+        *self.asks.lock().unwrap() += 1;
+    }
+
+    fn stop_ask(&self) {}
 }
 
 fn spec_says(rt: &Runtime<State>, text: &str) -> bool {
@@ -937,7 +947,7 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
 /// joined, and the app opens on it.
 #[test]
 fn a_fresh_client_opens_on_the_commander_it_joined() {
-    let (mut rt, _) = runtime(|s| {
+    let (mut rt, rec) = runtime(|s| {
         super::scenes::welcome(s);
         s.store.connection = Connection::default();
     });
@@ -951,4 +961,51 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
     });
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.onboarding.open, "the app opens on tower");
+    // Paired now: later links never bring the commander's own setup to this Mac.
+    let paired = Arc::new(Starts {
+        remote: Some("tower".into()),
+        ..Starts::default()
+    });
+    rt.update(move |s: &mut State, _| {
+        s.machines.connector = Some(paired);
+        s.apply(Update::Connected {
+            machine: MachineId("tower".into()),
+            log: "log-tower".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rec.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Setup(setup::Command::State))),
+        "a client asks no setup state"
+    );
+}
+
+/// "Connect to my commander" is setup's own page, not a dialog over an app this Mac doesn't run:
+/// a refused ask says so, ↵ asks again, and esc goes back to the welcome.
+#[test]
+fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
+    let starts = Arc::new(Starts::default());
+    let connector = starts.clone();
+    let (mut rt, _) = runtime(|s| {
+        super::scenes::welcome(s);
+    });
+    rt.update(move |s: &mut State, _| s.machines.connector = Some(connector));
+    enter(&mut rt);
+    assert!(rt.find("connect-step").is_some() && rt.find("connect-dialog").is_none());
+    rt.update(|s: &mut State, _| crate::machines::scenes::found(s));
+    rt.frame(1.0 / 60.0);
+    rt.click("nearby-ask-0");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("connect-waiting").is_some(), "the live line");
+    rt.update(|s: &mut State, _| s.joined(1, Err("The commander denied this device.".into())));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("connect-waiting").is_none() && rt.find("connect-ask-again").is_some());
+    enter(&mut rt);
+    assert_eq!(*starts.asks.lock().unwrap(), 2, "asked again");
+    key(&mut rt, Key::Escape, Mods::default());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.machines.connect.is_none());
+    assert!(rt.find("welcome").is_some(), "back on the welcome");
 }

@@ -383,6 +383,169 @@ pub async fn join_in(
     }
 }
 
+// Roles (O2)
+/// How often a device waiting for approval asks again.
+const ASK_EVERY: Duration = Duration::from_secs(1);
+/// How long a device waits for someone to approve it on the commander.
+pub const ASK_PATIENCE: Duration = Duration::from_secs(15 * 60);
+
+/// Asks the commander at `target` (found on the LAN) to let this app, as `name`, join, with no
+/// pairing code. The commander holds it as pending until someone there approves it, after
+/// comparing the six words `phrase` is given once. Waits for that while `cancelled` stays
+/// false, for at most [`ASK_PATIENCE`]. A fresh token and key every time: a refused or
+/// revoked device's key stays refused.
+pub async fn ask_in(
+    target: &IrohTarget,
+    name: &str,
+    dir: &Path,
+    keychain: &Keychain,
+    phrase: impl Fn(String),
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Remote, String), String> {
+    use std::sync::atomic::Ordering;
+    std::fs::create_dir_all(dir).map_err(|error| format!("Could not make {}: {error}.", dir.display()))?;
+    let record = Joined {
+        commander: target.id.to_string(),
+        fingerprint: String::new(),
+        name: name.to_owned(),
+        role: Role::Client,
+        joined: now(),
+        endpoint: Some(target.id.to_string()),
+        relay: Some(target.relay.to_string()),
+        addrs: target.addrs.iter().map(ToString::to_string).collect(),
+    };
+    let token = pairing::new_token();
+    let secret = SecretKey::generate();
+    let keep = |account: &str, secret: &str| {
+        keychain
+            .set(account, secret)
+            .map(|_| ())
+            .map_err(|error| format!("Could not keep the app's token: {error}."))
+    };
+    keep(&record.account(), &token)?;
+    keep(&record.key_account(), &ftll_link::iroh::secret_text(&secret))?;
+    let device = *secret.public().as_bytes();
+    let endpoint = ftll_link::iroh::bind(target.options(secret.clone()))
+        .await
+        .map_err(|error| sentence(&error.to_string()))?;
+    let dialer = IrohDialer::new(endpoint.clone(), target.addr());
+    let mut credential = Credential::Ask(token.clone());
+    let mut announced = false;
+    let deadline = tokio::time::Instant::now() + ASK_PATIENCE;
+    let outcome = loop {
+        if cancelled.load(Ordering::SeqCst) {
+            break Err("Stopped asking.".to_owned());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break Err(format!(
+                "No one approved this Mac on the commander within {} minutes.",
+                ASK_PATIENCE.as_secs() / 60
+            ));
+        }
+        let attempt = async {
+            let stream = tokio::time::timeout(3 * CONNECT, dialer.dial())
+                .await
+                .map_err(|_| {
+                    LinkError::closed(format!(
+                        "the commander {} didn't answer within {}s",
+                        target.id.fmt_short(),
+                        3 * CONNECT.as_secs()
+                    ))
+                })?
+                .map_err(|error| match ftll_link::iroh::refused(&error) {
+                    Some(refusal) => LinkError::Refused(refusal),
+                    None => LinkError::closed(error.to_string()),
+                })?;
+            handshake(stream, name, &credential).await
+        };
+        match attempt.await {
+            Ok(commander) => break Ok(commander),
+            Err(LinkError::Refused(refusal)) if refusal.code == ftll_protocol::link::RefusalCode::Pending => {
+                if !announced {
+                    phrase(pairing::phrase_keys(target.id.as_bytes(), &device));
+                    announced = true;
+                    credential = Credential::Token(token.clone());
+                }
+                tokio::time::sleep(ASK_EVERY).await;
+            }
+            Err(error) => break Err(reason(&error)),
+        }
+    };
+    endpoint.close().await;
+    let commander = match outcome {
+        Ok(commander) => commander,
+        Err(error) => {
+            let _ = keychain.delete(&record.account());
+            let _ = keychain.delete(&record.key_account());
+            return Err(error);
+        }
+    };
+    record
+        .save(dir)
+        .map_err(|error| format!("Joined, but could not save it: {error}."))?;
+    Ok((
+        Remote {
+            commander: target.id.fmt_short().to_string(),
+            via: Via::Iroh {
+                target: Box::new(target.clone()),
+                secret,
+            },
+            token,
+            bind: None,
+        },
+        commander,
+    ))
+}
+
+/// [`ask_in`] with the app's keychain, on a runtime of its own, for a host's background thread.
+pub fn ask_blocking(
+    nearby: &ftll_link::nearby::Nearby,
+    name: &str,
+    dir: &Path,
+    phrase: impl Fn(String),
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(Remote, String), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("Could not start: {error}."))?;
+    let keychain = Keychain::open(dir);
+    runtime.block_on(ask_in(&nearby.target(), name, dir, &keychain, phrase, cancelled))
+}
+
+/// Roles (O2): watches the LAN for commanders on a thread of its own, telling `seen` each
+/// change, until `stop` is set (checked twice a second). Nothing is announced.
+pub fn watch_nearby(
+    seen: impl Fn(ftll_link::nearby::Seen) + Send + 'static,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+) -> io::Result<()> {
+    use std::sync::atomic::Ordering;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    std::thread::Builder::new()
+        .name("ftll-nearby".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let mut browser = match ftll_link::nearby::Browser::start().await {
+                    Ok(browser) => browser,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not look for commanders on the LAN");
+                        return;
+                    }
+                };
+                while !stop.load(Ordering::SeqCst) {
+                    match tokio::time::timeout(Duration::from_millis(500), browser.next()).await {
+                        Ok(Some(change)) => seen(change),
+                        Ok(None) => return,
+                        Err(_) => {}
+                    }
+                }
+            });
+        })?;
+    Ok(())
+}
+
 /// [`join`] on a runtime of its own, for a host's background thread.
 pub fn join_blocking(link: &str, name: &str, dir: &Path) -> Result<(Remote, String), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()

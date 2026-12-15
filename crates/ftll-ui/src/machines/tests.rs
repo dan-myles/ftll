@@ -51,6 +51,12 @@ impl super::Connector for Joins {
     }
 
     fn commander(&self) {}
+
+    fn browse(&self, _: bool) {}
+
+    fn ask(&self, _: ftll_client::Nearby, _: u64) {}
+
+    fn stop_ask(&self) {}
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
@@ -715,4 +721,75 @@ fn a_diverged_machine_is_mirrored_again_only_once_confirmed() {
         })
     );
     assert!(rt.find("remirror-dialog").is_none());
+}
+
+// Roles (O2)
+
+#[derive(Default)]
+struct Lan(Mutex<Vec<String>>);
+
+impl super::Connector for Lan {
+    fn join(&self, _: String, _: u64) {}
+
+    fn go_local(&self) {}
+
+    fn remote(&self) -> Option<String> {
+        None
+    }
+
+    fn commander(&self) {}
+
+    fn browse(&self, on: bool) {
+        self.0.lock().unwrap().push(format!("browse {on}"));
+    }
+
+    fn ask(&self, nearby: ftll_client::Nearby, attempt: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("ask {} {attempt}", nearby.name));
+    }
+
+    fn stop_ask(&self) {
+        self.0.lock().unwrap().push("stop".into());
+    }
+}
+
+/// The connect dialog looks on the LAN while it is open: a commander found is one press from
+/// asking, the six words show once it answers, and esc stops both the ask and the looking.
+#[test]
+fn a_commander_on_the_lan_is_one_press_from_asking() {
+    let lan = Arc::new(Lan::default());
+    let connector = lan.clone();
+    let (mut rt, _) = runtime(|_| {});
+    rt.update(move |s: &mut State, _| {
+        s.machines.connector = Some(connector);
+        s.open_connect();
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("connect-nearby-none").is_some());
+    rt.update(|s: &mut State, _| {
+        s.nearby_seen(ftll_client::Seen::Found(ftll_client::Nearby::sample(
+            3,
+            "mini",
+            "macos",
+            "192.168.1.20:7421".parse().unwrap(),
+        )))
+    });
+    rt.frame(1.0 / 60.0);
+    rt.click("nearby-ask-0");
+    rt.frame(1.0 / 60.0);
+    rt.update(|s: &mut State, _| s.asked_phrase(1, "copper lantern orbit velvet harbor quiet".into()));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("connect-phrase").is_some(), "the words to compare");
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.machines.connect.is_none());
+    assert_eq!(
+        *lan.0.lock().unwrap(),
+        ["browse true", "ask mini 1", "browse false", "stop"]
+    );
 }

@@ -316,6 +316,11 @@ choose: a client pairs through the connect dialog and the app opens on that comm
 commander starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
 `setup.state` and opens the agent check (or the app, when that commander is already set up).
 
+The connect dialog lists commanders on this network (mDNS, COMMANDER.md §1.6): "Ask to join"
+shows six words to compare on the commander's Machines screen and waits up to 15 minutes for its
+approval; esc stops asking and looking. A pasted link works as before. Once paired, the app opens
+on that commander and never runs its setup.
+
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
 `ftll service install`), and a Mac with the app that should also run threads is a client that turns
 on "Also run threads on this Mac" later. Both are still owed: O2's later PRs build and test them.

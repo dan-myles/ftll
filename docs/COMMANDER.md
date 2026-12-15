@@ -123,6 +123,25 @@ tomorrow); one trust relationship per device instead of one per machine; and wit
 process the relay is a memory copy. A direct app-to-satellite lane is left possible, not built: the
 `lane.open` reply carries a `route` field that is always `relay` for now.
 
+
+### 1.6 A Mac that is only a client (O2, 2026-12-14)
+
+The usual commander and satellites are always-on machines (a Mac mini, a Linux box, a build
+host), often with no app. A MacBook that only drives them is a **client**: it runs the app and
+nothing else. On first launch the app asks what the Mac is for before anything starts
+(`ftll_client::role`). A client starts no `ftll up`, no OpenCode, no service and listens on no
+port. It keeps its pairing (the token and iroh key in the keychain, `commander.json` and
+`role.json` in `~/.ftll/client`), and its threads run on the commander's satellites.
+
+A client finds commanders on its LAN through the mDNS FTLL endpoints already use: a commander
+listening beyond loopback puts `ftll-commander:<name>` in its announcement's user data
+(`ftll_link::nearby`), and the app browses without announcing or binding an endpoint. Choosing one
+asks to join with no code (`Credential::Ask`, `ftll_client::remote::ask_in`). The commander holds
+the device as pending, both sides show the same six words, and someone approves it on the
+commander's Machines screen. Asking goes over the LAN, since the commander's relay carries only
+devices it knows. Away from the LAN, a pairing link (or its QR) works over the relay as before. A
+client never runs its commander's setup: that is the commander's own.
+
 ## 2. Wire and trust
 
 ### 2.1 One protocol, two links

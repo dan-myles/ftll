@@ -24,6 +24,8 @@ pub mod iroh;
 pub mod lane;
 mod link;
 pub mod machine;
+// Roles (O2): commanders on the LAN.
+pub mod nearby;
 pub mod pairing;
 pub mod reconnect;
 mod rng;

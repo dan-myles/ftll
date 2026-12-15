@@ -9,6 +9,8 @@ publish.workspace = true
 # Self-update (U6): the binary's SHA-256, in hardware (`build`).
 aws-lc-rs.workspace = true
 ftll-protocol.workspace = true
+# Roles (O2): reading mDNS announcements as a stream (`nearby`).
+futures-util.workspace = true
 getrandom.workspace = true
 iroh.workspace = true
 iroh-mdns-address-lookup.workspace = true

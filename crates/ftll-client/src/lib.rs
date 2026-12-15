@@ -33,6 +33,7 @@ pub mod userdata;
 
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
 pub use device::{Budget, Device, DeviceEvent, LocalDevice, LocalFile};
+pub use ftll_link::nearby::{self, Nearby, Seen};
 pub use local::LocalDaemon;
 pub use screen::{ScreenEvent, ScreenEvents, ScreenHandle};
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};

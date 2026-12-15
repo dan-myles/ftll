@@ -239,6 +239,53 @@ pub fn connect(s: &mut State) {
     s.connect();
 }
 
+// Roles (O2)
+pub(crate) fn found(s: &mut State) {
+    for (seed, name, system, addr) in [
+        (3, "mini", "macos", "192.168.1.20:7421"),
+        (9, "forge", "linux", "192.168.1.31:7421"),
+    ] {
+        let nearby = ftll_client::Nearby::sample(seed, name, system, addr.parse().unwrap());
+        s.nearby_seen(ftll_client::Seen::Found(nearby));
+    }
+}
+
+/// The connect dialog on a fresh Mac: two commanders on the LAN, and the link field.
+pub fn connect_nearby(s: &mut State) {
+    screen(s);
+    s.open_connect();
+    found(s);
+}
+
+/// Asked `mini` to join: the six words to compare on it.
+pub fn connect_asking(s: &mut State) {
+    connect_nearby(s);
+    s.machines.connector = Some(std::sync::Arc::new(Quiet));
+    s.ask_nearby(0);
+    let attempt = s
+        .machines
+        .connect
+        .as_ref()
+        .and_then(|c| c.busy)
+        .unwrap_or_default();
+    s.asked_phrase(attempt, "copper lantern orbit velvet harbor quiet".into());
+}
+
+/// A connector that does nothing, for a scene that shows an ask under way.
+pub(crate) struct Quiet;
+
+impl super::Connector for Quiet {
+    fn join(&self, _: String, _: u64) {}
+    fn go_local(&self) {}
+    fn remote(&self) -> Option<String> {
+        None
+    }
+    fn commander(&self) {}
+    fn browse(&self, _: bool) {}
+    fn ask(&self, _: ftll_client::Nearby, _: u64) {}
+    fn stop_ask(&self) {}
+}
+
 /// S5: a machine restored from an older backup: what it said, and Mirror again; then its
 /// confirmation.
 pub fn diverged(s: &mut State) {

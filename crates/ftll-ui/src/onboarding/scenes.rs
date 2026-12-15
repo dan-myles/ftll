@@ -18,6 +18,9 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     // Roles (O2)
     ("ob-welcome-commander", welcome_commander),
     ("ob-welcome-starting", welcome_starting),
+    ("ob-connect", connect),
+    ("ob-connect-asking", connect_asking),
+    ("ob-connect-refused", connect_refused),
     ("ob-commander", commander),
     ("ob-commander-join", commander_join),
     ("ob-agent-checking", agent_checking),
@@ -87,6 +90,31 @@ pub fn welcome_here(s: &mut State) {
 pub fn welcome_commander(s: &mut State) {
     welcome(s);
     s.onboarding.pick = Some(ftll_client::role::Role::Commander);
+}
+
+/// "Connect to my commander": two commanders on this network.
+pub fn connect(s: &mut State) {
+    welcome(s);
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
+    s.open_connect();
+    crate::machines::scenes::found(s);
+}
+
+/// Asked `mini`: the words to compare there, and the wait.
+pub fn connect_asking(s: &mut State) {
+    connect(s);
+    s.ask_nearby(0);
+    s.asked_phrase(1, "copper lantern orbit velvet harbor quiet".into());
+    // Asked 42 s before the snapshot's clock starts.
+    if let Some(asking) = s.machines.connect.as_mut().and_then(|c| c.asking.as_mut()) {
+        asking.since = -42.0;
+    }
+}
+
+/// `mini` refused this Mac: what happened, and Ask again.
+pub fn connect_refused(s: &mut State) {
+    connect_asking(s);
+    s.joined(1, Err("The commander denied this device.".into()));
 }
 
 pub fn welcome_starting(s: &mut State) {

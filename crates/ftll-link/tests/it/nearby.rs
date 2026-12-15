@@ -1,0 +1,38 @@
+//! Roles (O2): a commander announcing itself on the LAN is found by a Mac looking for one, and
+//! an endpoint that isn't a commander is not listed.
+
+use std::time::Duration;
+
+use ftll_link::iroh::{self, Relay, SecretKey};
+use ftll_link::nearby::{Browser, Seen, commander_data};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commander_on_the_lan_is_found_by_name() {
+    let bind = |secret| async move {
+        let mut options = iroh::Options::new(secret, Relay::Off);
+        options.accept = true;
+        iroh::bind(options).await.unwrap()
+    };
+    let commander = bind(SecretKey::generate()).await;
+    commander.set_user_data_for_address_lookup(commander_data("forge"));
+    let other = bind(SecretKey::generate()).await;
+
+    let mut browser = Browser::start().await.unwrap();
+    let found = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match browser.next().await {
+                Some(Seen::Found(nearby)) if nearby.id == commander.id() => break nearby,
+                Some(Seen::Found(nearby)) => assert_ne!(nearby.id, other.id(), "not a commander"),
+                Some(Seen::Gone(_)) => {}
+                None => panic!("the watch ended"),
+            }
+        }
+    })
+    .await
+    .expect("found within 60 s");
+    assert_eq!(found.name, "forge");
+    assert_eq!(found.system, std::env::consts::OS);
+    assert!(!found.addrs.is_empty(), "with its LAN addresses");
+    commander.close().await;
+    other.close().await;
+}

@@ -698,6 +698,76 @@ mod iroh_links {
         }
     }
 
+    /// Roles (O2): a Mac looking on the LAN finds the commander by name, asks to join with no
+    /// code, shows the same six words the commander does, and gets in only once approved.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_client_finds_the_commander_on_the_lan_and_joins_once_approved() {
+        use ftll_link::nearby::{Browser, Seen};
+        let hq = hq(Settings {
+            mdns: Some(true),
+            ..settings(RelayChoice::Off)
+        })
+        .await;
+        let id = hq.commander.trust().iroh_id();
+        let mut browser = Browser::start().await.unwrap();
+        let nearby = tokio::time::timeout(WAIT, async {
+            loop {
+                if let Some(Seen::Found(nearby)) = browser.next().await
+                    && nearby.id == id
+                {
+                    break nearby;
+                }
+            }
+        })
+        .await
+        .expect("the commander is listed");
+        assert_eq!(nearby.name, "hq");
+        drop(browser);
+
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = ftll_keychain::Keychain::file(dir.path());
+        let (said, heard) = std::sync::mpsc::channel();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let target = nearby.target();
+        let asking = ftll_client::remote::ask_in(
+            &target,
+            "laptop",
+            dir.path(),
+            &keychain,
+            move |phrase| said.send(phrase).unwrap(),
+            &stop,
+        );
+        let commander = hq.commander.clone();
+        let approve = async move {
+            let phrase = tokio::task::spawn_blocking(move || heard.recv_timeout(WAIT).expect("a phrase"))
+                .await
+                .unwrap();
+            assert_eq!(phrase.split(' ').count(), 6);
+            let pending = commander
+                .trust()
+                .list()
+                .unwrap()
+                .into_iter()
+                .find(|d| d.name == "laptop")
+                .expect("waiting for approval");
+            assert_eq!(
+                pending.phrase.as_deref(),
+                Some(phrase.as_str()),
+                "both show the same words"
+            );
+            commander.trust().approve(&pending.id, None).unwrap();
+        };
+        let (joined, ()) = tokio::time::timeout(WAIT, async { tokio::join!(asking, approve) })
+            .await
+            .expect("joined within the wait");
+        let (remote, name) = joined.expect("approved");
+        assert_eq!(name, "hq");
+        let kept = ftll_client::remote::load_in(dir.path(), &keychain)
+            .unwrap()
+            .expect("kept for next launch");
+        assert_eq!(kept.auth(), remote.auth());
+    }
+
     /// A one-time iroh pairing link for a client.
     fn pair(hq: &Hq) -> IrohLink {
         let pairing = hq

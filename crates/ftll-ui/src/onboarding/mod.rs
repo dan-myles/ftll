@@ -728,6 +728,15 @@ impl State {
             }
             // Where onboarding is, asked on every connection; a step open now stays open. Roles
             // (O2): or this Mac's FTLL answered after the welcome started it.
+            // Roles (O2): a client never runs its commander's setup; that is the commander's own.
+            Update::Connected { .. }
+                if !self.onboarding.open
+                    && self
+                        .machines
+                        .connector
+                        .as_ref()
+                        .and_then(|c| c.remote())
+                        .is_some() => {}
             Update::Connected { .. } if !self.onboarding.open || self.onboarding.starting.is_some() => {
                 if self.onboarding.starting.take().is_some() {
                     self.onboarding.started = true;
@@ -955,6 +964,24 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             }
             _ => {}
         }
+    }
+    // Roles (O2): the connect step, in setup's frame: esc backs out of an ask, then the step;
+    // ↵ asks again after a refusal, else connects with the link.
+    if let Some(connect) = &s.machines.connect {
+        let failed = connect.asking.as_ref().map(|a| a.failed.is_some());
+        match &key.key {
+            Key::Escape => match failed {
+                Some(_) => s.stop_asking(),
+                None => s.close_connect(),
+            },
+            Key::Enter if !key.mods.shift && !key.mods.cmd => match failed {
+                Some(true) => s.ask_again(),
+                Some(false) => {}
+                None => s.connect(),
+            },
+            _ => return false,
+        }
+        return true;
     }
     // Roles (O2): the welcome's keys pick what this Mac is for.
     if s.onboarding.step == Step::Welcome && !key.mods.cmd {

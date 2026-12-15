@@ -365,7 +365,14 @@ async fn bind_endpoint(
     options.bind = Some(SocketAddr::new(place.bind, port));
     options.commander = Some(trust.iroh_id());
     options.n0_standin = settings.n0_standin.clone();
-    quic::bind(options).await
+    let mdns = options.mdns;
+    let endpoint = quic::bind(options).await?;
+    // Roles (O2): say on the LAN that this is a commander, and whose, so a Mac looking for one
+    // can list it.
+    if mdns {
+        endpoint.set_user_data_for_address_lookup(ftll_link::nearby::commander_data(commander.name()));
+    }
+    Ok(endpoint)
 }
 
 /// What pairing links say now, and the warning to show with them.

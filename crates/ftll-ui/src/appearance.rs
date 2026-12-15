@@ -116,6 +116,10 @@ impl State {
         if crate::machines::ssh::live(self) {
             return true;
         }
+        // Roles (O2): waiting for a commander to approve this app.
+        if crate::machines::asking_live(self) {
+            return true;
+        }
         if self.onboarding.open {
             return self.onboarding.live();
         }

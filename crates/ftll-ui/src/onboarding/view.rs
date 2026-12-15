@@ -47,6 +47,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let opened = matches!(ob.step, Step::Welcome | Step::Done);
     let panel_w = if opened { wide(w) } else { PANEL };
     let body = match ob.step {
+        // Roles (O2): connecting to a commander is step 02, in the welcome's frame.
+        Step::Welcome if s.machines.connect.is_some() => connect_step(s, th, w - panel_w),
         Step::Welcome => welcome(s, th, w - panel_w),
         step => stepped(s, th, step, w - panel_w),
     };
@@ -615,6 +617,42 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         )
         .child(el().grow(1.0).min_h(space::X6))
         .child(motion::stage_in(copy, 0.0))
+        .child(el().grow(1.0))
+        .child(foot_hint(th).pt(space::X6))
+}
+
+/// Roles (O2): "Connect to my commander": the commanders on this network, the link, or an ask
+/// under way, beside the cover, as the welcome's next page.
+fn connect_step(s: &State, th: &Theme, room: f32) -> El {
+    let pad = ((room - size::GREETING) * 0.5).max(space::X8);
+    let body = crate::machines::dialogs::connect_body(s, th).unwrap_or_default();
+    col()
+        .w_full()
+        .grow(1.0)
+        .px(pad)
+        .child(
+            row()
+                .key("connect-index")
+                .w_full()
+                .h(size::BAR)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line_strong)
+                .gap(space::X3)
+                .child(text::caption(th, "02").color(th.ink))
+                .child(text::caption(th, localized!(th, "Connect", "Conectar")))
+                .child(el().grow(1.))
+                .child(text::caption(th, format!("FTLL  v{}", env!("CARGO_PKG_VERSION")))),
+        )
+        .child(el().grow(1.0).min_h(space::X6))
+        .child(motion::stage_in(
+            col()
+                .key("connect-step")
+                .w_full()
+                .max_w(size::GREETING)
+                .gap(space::X5)
+                .children(body),
+            0.0,
+        ))
         .child(el().grow(1.0))
         .child(foot_hint(th).pt(space::X6))
 }

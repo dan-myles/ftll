@@ -8,6 +8,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, row, text_input};
 
 use super::fleet;
 use crate::app::State;
+use crate::theme::dither;
 use crate::theme::parts::{Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
 use crate::widgets;
@@ -23,7 +24,8 @@ impl State {
             || m.approve.is_some()
             || m.revoke.is_some()
             || m.remirror.is_some()
-            || m.connect.is_some()
+            // Roles (O2): during setup, connecting is setup's own step, not a dialog.
+            || (m.connect.is_some() && !self.onboarding.open)
             || m.picker.is_some()
             // SSH bootstrap (P2)
             || m.ssh.is_some()
@@ -33,12 +35,13 @@ impl State {
 
     /// Closes whichever dialog is open, as Escape or a press outside does.
     pub fn close_machines_dialog(&mut self) {
+        // Roles (O2): stops looking on the LAN and any ask under way.
+        self.close_connect();
         let m = &mut self.machines;
         m.pair = None;
         m.approve = None;
         m.revoke = None;
         m.remirror = None;
-        m.connect = None;
         m.picker = None;
         // SSH bootstrap (P2)
         m.ssh = None;
@@ -314,8 +317,212 @@ fn remirror(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-fn connect(s: &State, th: &Theme) -> Option<El> {
+/// Roles (O2): esc's word. In setup the connect page is a step, so it goes back; over Machines
+/// it is a dialog, so it cancels.
+fn back_word(s: &State, th: &Theme) -> &'static str {
+    if s.onboarding.open {
+        th.tr("Back")
+    } else {
+        th.tr("Cancel")
+    }
+}
+
+/// Roles (O2): what a system is called on screen.
+fn system_name(system: &str) -> &str {
+    match system {
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        other => other,
+    }
+}
+
+/// Roles (O2): waiting for the commander found on the LAN to let this app in: the words to
+/// compare there, a live line with the time left, and on a refusal or timeout what happened and
+/// Ask again.
+fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
+    let name = asking.nearby.name.as_str();
+    let lead = match (&asking.failed, &asking.words) {
+        (Some(_), _) => localized!(
+            th,
+            "Check this Mac's request on {name}, then ask again.",
+            "Revisa la solicitud de este Mac en {name} y vuelve a pedirlo."
+        ),
+        (None, Some(_)) => localized!(
+            th,
+            "On {name}, open Machines. Approve this Mac only if it shows these six words.",
+            "En {name}, abre Equipos. Aprueba este Mac solo si muestra estas seis palabras."
+        ),
+        (None, None) => localized!(
+            th,
+            "Reaching {name} on this network.",
+            "Contactando con {name} en esta red."
+        ),
+    };
+    let patience = ftll_client::remote::ASK_PATIENCE.as_secs_f64();
+    let left = (patience - (s.onboarding.now - asking.since).max(0.0)).clamp(0.0, patience) as u64;
+    let waiting = (asking.failed.is_none()).then(|| {
+        row()
+            .key("connect-waiting")
+            .w_full()
+            .gap(space::X3)
+            .center_y()
+            .child(parts::thinking(
+                th,
+                dither::id::HOST,
+                s.appearance.pacer.tick(),
+                th.ink3,
+            ))
+            .child(
+                text::line(
+                    th,
+                    localized!(
+                        th,
+                        "Waiting for {name} to approve",
+                        "Esperando a que {name} apruebe"
+                    ),
+                    text::UI,
+                )
+                .color(th.ink2),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text::line(
+                    th,
+                    // Whole minutes: a seconds count would draw between the pacer's steps.
+                    localized!(th, "{} min left", "quedan {} min", left.div_ceil(60)),
+                    text::FIGURE,
+                )
+                .color(th.ink3),
+            )
+    });
+    let failed = asking.failed.as_ref().map(|error| {
+        row()
+            .key("connect-error")
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .child(parts::mark(th, Status::Failed))
+            .child(
+                text::para(th, error.clone(), text::UI)
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
+            )
+    });
+    let mut actions = vec![
+        theme::button_keys(
+            th,
+            "connect-stop",
+            back_word(s, th),
+            Tone::Quiet,
+            Keys::Text("esc"),
+        )
+        .on_press(State::stop_asking),
+    ];
+    if asking.failed.is_some() {
+        actions.push(
+            parts::Button::new(localized!(th, "Ask again", "Pedir de nuevo"))
+                .tone(Tone::Primary)
+                .build(th)
+                .key("connect-ask-again")
+                .on_press(State::ask_again),
+        );
+    }
+    vec![
+        title(
+            th,
+            match asking.failed {
+                Some(_) => localized!(
+                    th,
+                    "{name} didn't let this Mac in",
+                    "{name} no dejó entrar a este Mac"
+                ),
+                None => localized!(
+                    th,
+                    "Asking {name} to let this Mac in",
+                    "Pidiendo a {name} que deje entrar a este Mac"
+                ),
+            },
+        ),
+        text::para(th, lead, text::READ).color(th.ink2),
+    ]
+    .into_iter()
+    .chain(
+        asking
+            .words
+            .as_deref()
+            .filter(|_| asking.failed.is_none())
+            .map(|w| parts::phrase(th, w).key("connect-phrase")),
+    )
+    .chain(waiting)
+    .chain(failed)
+    .chain(Some(parts::sheet_actions(th).children(actions)))
+    .collect()
+}
+
+/// Roles (O2): commanders this Mac can see on the LAN, each one press from asking to join.
+fn nearby(s: &State, th: &Theme, found: &[ftll_client::Nearby]) -> El {
+    let busy = s.machines.connect.as_ref().is_some_and(|c| c.busy.is_some());
+    col()
+        .key("connect-nearby")
+        .w_full()
+        .gap(space::X2)
+        .child(text::caption(
+            th,
+            localized!(th, "On this network", "En esta red"),
+        ))
+        .child(if found.is_empty() {
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "No commander here yet. A commander shows up once it listens beyond its own machine.",
+                    "Aún no hay ningún coordinador. Aparece cuando escucha más allá de su propio equipo."
+                ),
+                text::UI,
+            )
+            .color(th.ink3)
+            .key("connect-nearby-none")
+        } else {
+            col()
+                .w_full()
+                .border_sides(glass::TOP, th.line)
+                .children(found.iter().enumerate().map(|(i, n)| {
+                    row()
+                        .key(format!("nearby-{}", n.id.fmt_short()))
+                        .w_full()
+                        .min_h(size::THREAD)
+                        .gap(space::X3)
+                        .center_y()
+                        .border_sides(glass::BOTTOM, th.line)
+                        .child(
+                            col()
+                                .gap(2.0)
+                                .child(text::line(th, n.name.clone(), text::READ_STRONG).color(th.ink))
+                                .child(text::caption(th, system_name(&n.system).to_owned())),
+                        )
+                        .child(el().grow(1.0))
+                        .child(text::line(th, n.id.fmt_short().to_string(), text::CODE).color(th.ink3))
+                        .child(
+                            parts::Button::new(localized!(th, "Ask to join", "Pedir unirse"))
+                                .tone(Tone::Secondary)
+                                .look(if busy { Look::Disabled } else { Look::Rest })
+                                .build(th)
+                                .key(format!("nearby-ask-{i}"))
+                                .on_press(move |s: &mut State| s.ask_nearby(i)),
+                        )
+                }))
+        })
+}
+
+/// What connecting to a commander shows, whether in the dialog (from Machines) or in setup's
+/// own frame (Roles, O2): the commanders on this network, the link field, or an ask under way.
+pub(crate) fn connect_body(s: &State, th: &Theme) -> Option<Vec<El>> {
     let connect = s.machines.connect.as_ref()?;
+    if let Some(ask) = &connect.asking {
+        return Some(asking(s, th, ask));
+    }
     let busy = connect.busy.is_some();
     let field = text_input(&connect.link, th.text(text::CODE))
         .key("connect-link")
@@ -344,6 +551,94 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
         .build(th)
         .key("connect-go")
         .on_press(State::connect);
+    let mut out = vec![
+        title(th, th.tr("Connect to a commander")),
+        text::para(
+            th,
+            localized!(
+                th,
+                "Pick your commander, or paste its pairing link.",
+                "Elige tu coordinador, o pega su enlace de emparejamiento."
+            ),
+            text::READ,
+        )
+        .color(th.ink2),
+        nearby(s, th, &connect.nearby),
+        col()
+            .w_full()
+            .gap(space::X2)
+            .child(text::caption(
+                th,
+                localized!(th, "Pairing link", "Enlace de emparejamiento"),
+            ))
+            .child(field)
+            .child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "The link names the commander's key, so nothing else can stand in for it.",
+                        "El enlace nombra la clave del coordinador, así que nada más puede suplantarlo."
+                    ),
+                    text::UI,
+                )
+                .color(th.ink3),
+            ),
+    ];
+    out.extend(connect.error.as_ref().map(|error| {
+        row()
+            .key("connect-error")
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .child(parts::mark(th, Status::Failed))
+            .child(
+                text::para(th, error.clone(), text::UI)
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
+            )
+    }));
+    out.extend(remote.map(|name| {
+        row()
+            .key("connect-remote")
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .child(
+                text::para(
+                    th,
+                    localized!(th, "Connected to {name} now.", "Conexión establecida con {name}."),
+                    text::UI,
+                )
+                .color(th.ink3)
+                .grow(1.0)
+                .shrink(),
+            )
+            .child(
+                theme::button(
+                    th,
+                    "connect-local",
+                    th.tr("Use this machine's commander"),
+                    Tone::Quiet,
+                )
+                .on_press(State::go_local),
+            )
+    }));
+    out.push(parts::sheet_actions(th).children(vec![
+        theme::button_keys(th, "connect-cancel", back_word(s, th), Tone::Quiet, Keys::Text("esc"))
+            .on_press(State::close_connect),
+        connect_button,
+    ]));
+    Some(out)
+}
+
+fn connect(s: &State, th: &Theme) -> Option<El> {
+    // Roles (O2): during setup the connect step lives in setup's own frame, not over it.
+    if s.onboarding.open {
+        return None;
+    }
+    let body = connect_body(s, th)?;
     Some(
         col()
             .key("connect-dialog")
@@ -351,42 +646,7 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
             .label(th.tr("Connect to a commander"))
             .w(size::DIALOG)
             .gap(space::X4)
-            .child(title(th, th.tr("Connect to a commander")))
-            .child(
-                text::para(
-                    th,
-                    th.tr("Paste a link from the other commander's Machines screen (Pair a machine, then App). This app then shows that commander's machines and threads. The link names the commander's key, so nothing else can stand in for it."),
-                    text::READ,
-                )
-                .color(th.ink2),
-            )
-            .child(field)
-            .children(connect.error.as_ref().map(|error| {
-                row()
-                    .key("connect-error")
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, Status::Failed))
-                    .child(text::para(th, error.clone(), text::UI).color(th.ink).grow(1.0).shrink())
-            }))
-            .children(remote.map(|name| {
-                row()
-                    .key("connect-remote")
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(text::para(th, localized!(th, "Connected to {name} now.", "Conexión establecida con {name}."), text::UI).color(th.ink3).grow(1.0).shrink())
-                    .child(
-                        theme::button(th, "connect-local", th.tr("Use this machine's commander"), Tone::Quiet)
-                            .on_press(State::go_local),
-                    )
-            }))
-            .child(parts::sheet_actions(th).children(vec![
-                theme::button_keys(th, "connect-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                    .on_press(State::close_connect),
-                connect_button,
-            ])),
+            .children(body),
     )
 }
 

@@ -5,6 +5,7 @@ mod behavior;
 mod failover;
 mod framing;
 mod lane_load;
+mod nearby;
 mod reconnect;
 #[path = "../support/mod.rs"]
 mod support;
