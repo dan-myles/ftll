@@ -773,4 +773,7 @@ pub enum Reply {
     // Boat machines (V1)
     #[serde(untagged)]
     Provision(crate::provision::Reply),
+    // Auto-updates (U7)
+    #[serde(untagged)]
+    Release(crate::update::Reply),
 }

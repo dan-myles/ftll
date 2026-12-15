@@ -144,7 +144,7 @@ impl Updater {
             .append(true)
             .open(self.data_dir.join(LOG))
             .map_err(internal)?;
-        let mut watch = std::process::Command::new(prev_of(&exe));
+        let mut watch = std::process::Command::new(watchdog_of(&exe));
         watch
             .arg("update-watch")
             .arg("--exe")
@@ -201,6 +201,73 @@ pub fn install_at(exe: &Path, from: &Path, expected: &str) -> std::io::Result<()
     }
     std::fs::copy(&exe, prev_of(&exe)).map_err(fail)?;
     std::fs::rename(&staged, &exe).map_err(fail)
+}
+
+/// The old build's binary, which the watchdog runs: `<binary>.prev`, or inside `<app>.prev` when
+/// an auto-update (U7) replaced the whole app.
+pub fn watchdog_of(exe: &Path) -> PathBuf {
+    let prev = prev_of(exe);
+    if prev.exists() {
+        return prev;
+    }
+    if let ftll_release::install::Target::Bundle(bundle) = ftll_release::install::Target::of(exe)
+        && let Ok(inside) = exe.strip_prefix(&bundle)
+    {
+        let old = ftll_release::install::prev_of(&bundle).join(inside);
+        if old.exists() {
+            return old;
+        }
+    }
+    prev
+}
+
+// Auto-updates (U7)
+impl Updater {
+    /// Installs release `tag` of FTLL, this machine's own asset, from the releases at `api` (GitHub
+    /// when `None`), checked against the key compiled into this build. Only a newer version than
+    /// this one. On success the caller answers, then [`Updater::restart`]s.
+    pub async fn take_release(&self, api: Option<&str>, tag: &str) -> Result<(), RpcError> {
+        let refused = |error: ftll_release::Error| {
+            let code = if error.refused() {
+                ErrorCode::BadRequest
+            } else {
+                ErrorCode::Unreachable
+            };
+            RpcError::new(code, format!("release {tag}: {error}"))
+        };
+        let source = match api {
+            Some(api) => ftll_release::Source::at(api),
+            None => ftll_release::Source::github(),
+        };
+        let release = source.release(tag).await.map_err(refused)?;
+        let current = ftll_release::Version::parse(ftll_link::build::version()).map_err(internal)?;
+        if release.version <= current {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "this machine runs ftll {current}, not older than {}",
+                    release.version
+                ),
+            ));
+        }
+        let exe = std::env::current_exe()
+            .and_then(|exe| exe.canonicalize())
+            .map_err(internal)?;
+        let target = ftll_release::install::Target::of(&exe);
+        let stage = self.data_dir.join("updates").join(tag);
+        let staged = ftll_release::install::stage(&source, &release, &target, &stage).await;
+        let put = match staged {
+            Ok(new) => tokio::task::spawn_blocking(move || ftll_release::install::Swap::put(&target, &new))
+                .await
+                .map_err(internal)?
+                .map(|_| ())
+                .map_err(refused),
+            Err(error) => Err(refused(error)),
+        };
+        let _ = tokio::fs::remove_dir_all(self.data_dir.join("updates")).await;
+        tracing::info!(version = %release.version, ok = put.is_ok(), "took the commander's release");
+        put
+    }
 }
 
 /// Where the binary before an update is kept.

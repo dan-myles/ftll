@@ -148,6 +148,11 @@ pub enum RefusalCode {
 pub struct Refusal {
     pub code: RefusalCode,
     pub reason: String,
+    // Auto-updates (U7)
+    /// The refusing side's build (`ftll 0.2.0 (build …)`), on a version refusal: a satellite
+    /// whose commander moved to a newer protocol takes that release itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
 }
 
 impl Refusal {
@@ -155,6 +160,7 @@ impl Refusal {
         Self {
             code,
             reason: reason.into(),
+            software: None,
         }
     }
 }

@@ -461,6 +461,23 @@ async fn run_session<B: Backend, D: Dialer>(
         .await;
     if let Stopped::Refused(refusal) = &stopped {
         tracing::error!(%commander, %refusal, "the commander refused this satellite");
+        // Auto-updates (U7): the commander moved to a newer protocol. Take its release, which
+        // speaks it, and start again on it.
+        if refusal.code == ftll_protocol::link::RefusalCode::Version
+            && let Some(updater) = session.server.update.clone()
+            && let Some(theirs) = refusal.software.as_deref().and_then(ftll_release::version_of)
+            && ftll_release::Version::parse(ftll_link::build::version()).is_ok_and(|ours| theirs > ours)
+        {
+            let tag = ftll_release::tag_of(&theirs);
+            tracing::info!(%tag, "taking the commander's release to speak its protocol");
+            match updater.take_release(None, &tag).await {
+                Ok(()) => match updater.restart() {
+                    Ok(()) => std::process::exit(0),
+                    Err(error) => tracing::error!(%error, "couldn't start the update's watchdog"),
+                },
+                Err(error) => tracing::error!(%error, %tag, "couldn't take the commander's release"),
+            }
+        }
         // BYOK (K1): a credential the commander no longer takes (a revoked device): this machine
         // is no longer its, so it keeps none of its accounts.
         if refusal.code == ftll_protocol::link::RefusalCode::Auth

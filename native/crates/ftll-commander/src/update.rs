@@ -25,6 +25,11 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
     match command {
         Command::Machine { machine } => update_machine(commander, id, machine).await,
         Command::Apply { .. } => Err(bad("only a commander sends update.apply, to its own satellites")),
+        // Auto-updates (U7)
+        Command::Release { .. } => Err(bad(
+            "only a commander sends update.release, to its own satellites",
+        )),
+        Command::Status | Command::Check | Command::Now => crate::release::command(commander, command).await,
         Command::App => app_bundle(commander).await,
         // The machine checks the version against what it supports, and installs it.
         Command::Opencode { machine, version } => {

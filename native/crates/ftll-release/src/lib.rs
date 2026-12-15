@@ -12,6 +12,7 @@
 //! - **Transport.** The GitHub REST API for the list, and each asset's download URL. Every request
 //!   has a deadline and every body a size limit.
 
+pub mod install;
 mod source;
 mod unpack;
 

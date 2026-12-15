@@ -77,6 +77,16 @@ pub fn assets(dir: &Path, version: &str) -> Vec<(String, Vec<u8>)> {
     assets
 }
 
+/// Kills a child when the test ends.
+struct Stopping(std::process::Child);
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn update(ftll: &Path, github: &FakeGithub, keys: &Keys, args: &[&str]) -> Output {
     Command::new(ftll)
         .arg("update")
@@ -183,5 +193,185 @@ async fn ftll_update_takes_only_signed_releases_from_its_channel() {
             .map(|entry| entry.file_name())
             .collect();
         assert_eq!(leftovers.len(), 2, "only the app and its .prev: {leftovers:?}");
+    }
+}
+
+/// Waits until `check` passes, polling the commander every 200 ms, for up to [`FLEET_WAIT`].
+async fn until<F, Fut>(what: &str, log: &Path, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = std::time::Instant::now() + FLEET_WAIT;
+    while !check().await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "never: {what}\n{}",
+            std::fs::read_to_string(log).unwrap_or_default()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+const FLEET_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+async fn status(addr: std::net::SocketAddr, token: &str) -> Option<ftll_protocol::update::Status> {
+    use ftll_protocol::{Command as Wire, Reply, machine, update};
+    let mut client = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        ftll_testkit::Client::try_connect_as(addr, Some(machine::Credential::Local(token.into()).to_auth())),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    match client.command(Wire::Update(update::Command::Status)).await {
+        Ok(Reply::Release(update::Reply::Status { status })) => Some(status),
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the_same_version() {
+    use ftll_protocol::{Command as Wire, settings};
+    use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let github = FakeGithub::start().await;
+    let keys = Keys::generate();
+    let current = ftll_link::build::VERSION;
+    let (next, nightly) = ("0.1.1", "0.2.0-nightly.202612150300.gabcdef0");
+
+    // 0.1.1 is out, but its tarball was swapped after signing: the commander refuses it.
+    let released = assets(&root, next);
+    let tarball = ftll_release::binary_asset().unwrap();
+    github.publish(&keys, &format!("v{next}"), "Fixes.", released.clone());
+    github.tamper(&format!("v{next}"), &tarball, b"not ftll".to_vec());
+
+    let env = |command: &mut Command| {
+        command
+            .env(ftll_release::SOURCE_ENV, github.api())
+            .env(ftll_release::KEY_ENV, keys.public())
+            .env("FTLL_UPDATE_FIRST_SECS", "0")
+            .env("FTLL_UPDATE_TICK_SECS", "0.3")
+            .env("FTLL_KEYCHAIN", "file")
+            // No service of the person's is ever found or touched.
+            .env("HOME", root.join("home"));
+    };
+    // A fixed port: the commander comes back on it after each restart.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let commander_bin = root.join("c-bin/ftll");
+    build(&commander_bin, None);
+    let mut commander = Command::new(&commander_bin);
+    commander
+        .args(["commander", "--name", "commander", "--port"])
+        .arg(port.to_string())
+        .arg("--data-dir")
+        .arg(root.join("commander"));
+    env(&mut commander);
+    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let _commander = Stopping(commander);
+    let satellite_bin = root.join("s-bin/ftll");
+    build(&satellite_bin, None);
+    let mut satellite = Command::new(&satellite_bin);
+    satellite
+        .args([
+            "satellite",
+            "--port",
+            "0",
+            "--name",
+            "sat",
+            "--no-opencode",
+            "--commander",
+        ])
+        .arg(addr.to_string())
+        .arg("--data-dir")
+        .arg(root.join("sat"));
+    env(&mut satellite);
+    let (satellite, _) = spawn(satellite, LISTENING, "ftll satellite").unwrap();
+    let _satellite = Stopping(satellite);
+    let token =
+        ftll_link::pairing::read_local_token(&root.join("commander").join(ftll_link::pairing::LOCAL_TOKEN))
+            .unwrap()
+            .unwrap();
+    let log = root.join("commander").join(ftll_satellite::update::LOG);
+
+    until("the tampered release refused", &log, || async {
+        status(addr, &token).await.is_some_and(|s| {
+            matches!(&s.phase, ftll_protocol::update::Phase::Failed { error } if error.contains("isn't the file that was signed"))
+        })
+    })
+    .await;
+    assert_eq!(says(&commander_bin), format!("ftll {current}"));
+
+    // Published again, whole: the commander downloads it, puts it in place and restarts on it,
+    // and the satellite follows to exactly that version.
+    github.publish(&keys, &format!("v{next}"), "Fixes.", released);
+    let mut client = ftll_testkit::Client::connect_as(
+        addr,
+        Some(ftll_protocol::machine::Credential::Local(token.clone()).to_auth()),
+    )
+    .await;
+    let _ = client
+        .command(Wire::Update(ftll_protocol::update::Command::Check))
+        .await;
+    drop(client);
+    let on = |version: &'static str| {
+        let token = token.clone();
+        move || {
+            let token = token.clone();
+            async move {
+                status(addr, &token).await.is_some_and(|s| {
+                    s.current == version
+                        && s.machines
+                            .iter()
+                            .any(|m| m.name == "sat" && m.online && m.version.as_deref() == Some(version))
+                })
+            }
+        }
+    };
+    until("the commander and its satellite on 0.1.1", &log, on(next)).await;
+    assert_eq!(says(&commander_bin), format!("ftll {next}"));
+    assert_eq!(says(&root.join("c-bin/ftll.prev")), format!("ftll {current}"));
+    assert_eq!(says(&satellite_bin), format!("ftll {next}"));
+
+    // Nightly: the channel switched, the nightly is taken, and the satellite follows again.
+    github.publish(&keys, &format!("v{nightly}"), "Nightly.", assets(&root, nightly));
+    let mut client = ftll_testkit::Client::connect_as(
+        addr,
+        Some(ftll_protocol::machine::Credential::Local(token.clone()).to_auth()),
+    )
+    .await;
+    client
+        .command(Wire::Settings(settings::Command::Set {
+            key: "updates.channel".into(),
+            level: settings::Level::Global,
+            value: Some("nightly".into()),
+            expect: None,
+        }))
+        .await
+        .unwrap();
+    let _ = client
+        .command(Wire::Update(ftll_protocol::update::Command::Check))
+        .await;
+    drop(client);
+    until(
+        "the commander and its satellite on the nightly",
+        &log,
+        on(nightly),
+    )
+    .await;
+    assert_eq!(says(&satellite_bin), format!("ftll {nightly}"));
+
+    // The builds the watchdogs started belong to no test handle: stop them.
+    for bin in [&commander_bin, &satellite_bin] {
+        let _ = Command::new("pkill")
+            .arg("-f")
+            .arg(bin.to_str().unwrap())
+            .status();
     }
 }

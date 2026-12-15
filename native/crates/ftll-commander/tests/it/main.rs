@@ -33,3 +33,6 @@ mod terminals;
 mod tools;
 // Thread transfer (H9)
 mod transfer;
+// Auto-updates (U7)
+#[cfg(unix)]
+mod release;

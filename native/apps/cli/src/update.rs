@@ -116,10 +116,17 @@ pub fn watch(args: Vec<String>) -> ExitCode {
     rollback(&exe, &program, &ready)
 }
 
-/// Puts the old binary back and starts it.
+/// Puts the old binary (or, after an auto-update, the old app) back and starts it.
 fn rollback(exe: &Path, program: &[String], ready: &Path) -> ExitCode {
     let prev = ftll_satellite::update::prev_of(exe);
-    if let Err(error) = std::fs::rename(&prev, exe) {
+    let back = if prev.exists() {
+        std::fs::rename(&prev, exe).map_err(|error| error.to_string())
+    } else {
+        // Auto-updates (U7): the whole app was replaced.
+        let target = ftll_release::install::Target::of(exe);
+        ftll_release::install::undo(target.path()).map_err(|error| error.to_string())
+    };
+    if let Err(error) = back {
         eprintln!(
             "update-watch: couldn't put the old build back from {}: {error}",
             prev.display()

@@ -23,6 +23,8 @@ pub mod accounts_view;
 pub mod backups;
 // Portable secrets (K2)
 pub mod secrets;
+// Auto-updates (U7)
+pub mod updates;
 // Diagnostics (N3/S5)
 pub mod diagnostics;
 // Roles (O2)
@@ -86,6 +88,8 @@ pub struct Settings {
     pub backups: backups::Backups,
     // Portable secrets (K2)
     pub secrets: secrets::Secrets,
+    // Auto-updates (U7)
+    pub updates: updates::Updates,
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
@@ -288,6 +292,8 @@ impl State {
             Page::Backups => self.read_backups(),
             // Portable secrets (K2)
             Page::Secrets => self.read_secrets(),
+            // Auto-updates (U7)
+            Page::Updates => self.read_updates(),
             // Diagnostics (N3/S5)
             Page::Diagnostics => self.diagnose_fleet(),
             // Roles (O2)
@@ -500,6 +506,8 @@ impl State {
         self.backups_update(update);
         // Portable secrets (K2)
         self.secrets_update(update);
+        // Auto-updates (U7)
+        self.updates_update(update);
         // Diagnostics (N3/S5)
         self.diagnostics_update(update);
         self.usage_update(update);

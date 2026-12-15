@@ -194,6 +194,18 @@ decides when, in the app's Machines screen",
 person decides when, in the app's Machines screen",
         ),
     ),
+    // Auto-updates (U7)
+    (
+        "update.now",
+        Excluded(
+            "restarts the commander and then every machine on a new release; the person decides when, in \
+Settings › Updates",
+        ),
+    ),
+    (
+        "update.release",
+        Excluded("the commander's own step to its satellites, never a client's"),
+    ),
     ("transfer.abandon", TRANSFER_STEP),
     // Builds (F2): the app's cancel and log reads, and the commander's own steps.
     ("build.cancel", Action("build", "cancel")),

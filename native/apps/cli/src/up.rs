@@ -104,6 +104,10 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     let commander =
         ftll_commander::Commander::open_with(&commander_dir, up.satellite.machine.clone(), Some(home))
             .await?;
+    // Auto-updates (U7)
+    commander.set_updater(std::sync::Arc::new(crate::release::CommanderApply {
+        dir: commander_dir.clone(),
+    }));
     // The home satellite's link: in memory, no port, no credential.
     let address = memory::Address::new();
     let mut accept = address.listen()?;
@@ -115,7 +119,9 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     });
     // Diagnostics (N3/S5): `ftll doctor` checks the port this commander took.
     let doctor_port = up.satellite.doctor.as_ref().map(|doctor| doctor.port.clone());
+    let ready_dir = commander_dir.clone();
     let listening = move |addr: SocketAddr| {
+        crate::release::ready(&ready_dir);
         if let Some(port) = doctor_port {
             let _ = port.set(addr.port());
         }

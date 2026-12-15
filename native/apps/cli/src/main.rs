@@ -203,6 +203,7 @@ fn main() -> ExitCode {
         "update" if rest.iter().any(|arg| arg == "--from") => update::from(rest),
         // Auto-updates (U7): from the channel's newest release on GitHub.
         "update" => match rest.first().map(String::as_str) {
+            Some("apply-staged") => release::apply_staged(rest[1..].to_vec()),
             Some("help" | "--help" | "-h") => {
                 println!("{}\n{}", release::USAGE, update::USAGE);
                 ExitCode::SUCCESS
@@ -355,13 +356,17 @@ fn commander(args: Vec<String>) -> ExitCode {
 
 #[tokio::main]
 async fn run_commander(config: ftll_commander::Config) -> std::io::Result<()> {
-    let listening = |addr| {
+    // Auto-updates (U7)
+    let dir = config.data_dir.clone();
+    let updater = std::sync::Arc::new(release::CommanderApply { dir: dir.clone() });
+    let listening = move |addr| {
+        release::ready(&dir);
         let mut stdout = std::io::stdout().lock();
         let _ = writeln!(stdout, "ftll commander listening on {addr}");
         let _ = stdout.flush();
     };
     tokio::select! {
-        result = ftll_commander::run(config, listening) => result,
+        result = ftll_commander::run_with(config, listening, Some(updater)) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
             Ok(())

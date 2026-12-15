@@ -243,6 +243,9 @@ pub const ROWS: &[Row] = &[
     // Export, import, backup (P3)
     row("settings", "backups", "backup.list"),
     row("settings", "backup_now", "backup.now"),
+    // Auto-updates (U7)
+    row("settings", "updates", "update.status"),
+    row("settings", "update_check", "update.check"),
     // account: names and states only (`list`, typed); the vault's names and states
     row("account", "vault", "account.list"),
     row("account", "local", "account.local"),
