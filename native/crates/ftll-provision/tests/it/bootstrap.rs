@@ -75,7 +75,7 @@ fn tarball(dir: &Path, name: &str, files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 const FAKE_FTLL: &str = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FTLL_DATA_DIR/joined\"\n";
-const FAKE_OPENCODE: &str = "#!/bin/sh\necho 2.4.6\n";
+const FAKE_OPENCODE: &str = "#!/bin/sh\necho opencode v2.4.6\n";
 
 fn run(script: &str, home: &Path) -> (i32, String) {
     let mut child = Command::new("bash")
@@ -118,7 +118,7 @@ async fn installs_only_what_was_pinned() {
             tarball(
                 dir.path(),
                 "oc-evil",
-                &[("package/bin/opencode", "#!/bin/sh\necho 9\n")],
+                &[("package/bin/opencode", "#!/bin/sh\necho opencode v2.4.60\n")],
             ),
         ),
     ])
@@ -171,6 +171,22 @@ async fn installs_only_what_was_pinned() {
         vec!["join", LINK, "--name", "boat-1"]
     );
     assert!(home.join("bin/opencode").exists());
+
+    // OpenCode reporting another version than pinned ("opencode v2.4.6" against "2.4"): refused
+    // before pairing.
+    let home = dir.path().join("version");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut other = pins("/ftll.tar.gz", "/oc.tgz");
+    other.opencode_version = "2.4".into();
+    let script = bootstrap::script(&other, &PairingLink::new(LINK), "boat-1", &layout(&home)).unwrap();
+    let (code, output) = tokio::task::spawn_blocking({
+        let (script, home) = (script.to_string(), home.clone());
+        move || run(&script, &home)
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, exit::OPENCODE_VERSION, "{output}");
+    assert!(!home.join("ftll-data/joined").exists());
 
     // A tampered release: refused before anything is installed or run.
     for (ftll_path, oc_path, want) in [
