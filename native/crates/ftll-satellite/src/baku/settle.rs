@@ -134,7 +134,7 @@ pub async fn publish<B: Backend>(
         request: RequestId(format!("baku:{slug}:{take}:blend")),
         caller: thread.clone(),
         run: None,
-        tool: "artifact".into(),
+        tool: ftll_mcp::tools::artifact::NAME.into(),
         arguments: json!({
             "action": "publish",
             "slug": slug,
@@ -152,7 +152,7 @@ pub async fn publish<B: Backend>(
             request: RequestId(format!("baku:{slug}:{take}:render")),
             caller: thread.clone(),
             run: None,
-            tool: "artifact".into(),
+            tool: ftll_mcp::tools::artifact::NAME.into(),
             arguments: json!({
                 "action": "publish",
                 "slug": format!("{slug}-render"),

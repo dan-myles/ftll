@@ -21,6 +21,9 @@ use std::sync::OnceLock;
 
 use tokio::process::Command;
 
+/// The longest socket path Baku takes, in bytes.
+const SOCKET_LIMIT: usize = 100;
+
 /// Where FTLL notes that it set Baku up here, in the satellite's data folder, so `ftll doctor`
 /// can say when it went missing.
 pub const SET_UP_FILE: &str = "baku.setup";
@@ -62,13 +65,43 @@ impl Home {
         self.prefix().join("current").join("skills")
     }
 
-    /// `ba` with Baku's runtime, cache, config and state kept under the data folder. The runtime
-    /// path stays short: session sockets live in it, and a socket path has at most 104 bytes.
+    /// Where Baku keeps its runtime: its session sockets and parked scenes. Under the data folder
+    /// when a session's socket path fits Baku's 100-byte limit there (`<run>/sockets/<session>.sock`,
+    /// sessions `ftll-thr_` and 32 hex digits); else a short private folder in `/tmp`, named
+    /// from the data folder, as Baku's own README advises for a deep home. Made 0700.
+    pub fn runtime(&self) -> PathBuf {
+        let long = self.tools().join("run");
+        let socket = long.as_os_str().len() + "/sockets/".len() + "ftll-thr_".len() + 32 + ".sock".len();
+        let dir = if socket < SOCKET_LIMIT {
+            long
+        } else {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for byte in self.data.as_os_str().as_encoded_bytes() {
+                hash ^= u64::from(*byte);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+            PathBuf::from(format!("/tmp/ftll-baku-{:012x}", hash & 0xffff_ffff_ffff))
+        };
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if let Err(error) = builder.create(&dir) {
+            tracing::debug!(%error, dir = %dir.display(), "Baku's runtime folder");
+        }
+        dir
+    }
+
+    /// `ba` with Baku's runtime, cache, config and state kept under the data folder (the runtime
+    /// in a short folder when the data folder is too deep for its sockets: [`Home::runtime`]).
     pub fn command(&self, ba: &Path) -> Command {
         let tools = self.tools();
         let mut command = Command::new(ba);
         command
-            .env("BAKU_RUNTIME_DIR", tools.join("run"))
+            .env("BAKU_RUNTIME_DIR", self.runtime())
             .env("BAKU_CACHE_DIR", tools.join("cache"))
             .env("XDG_CONFIG_HOME", tools.join("config"))
             .env("XDG_STATE_HOME", tools.join("state"))
@@ -148,6 +181,35 @@ pub fn has_gpu() -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A deep data folder (a macOS temp folder) moves the runtime somewhere short; a usual one
+    /// keeps it under the data folder.
+    #[test]
+    fn baku_sockets_always_fit_their_path_limit() {
+        let deep = super::Home::new(std::path::Path::new(
+            "/private/var/folders/xy/abcdefghijklmnopqrstuvw0000gn/T/.tmpAbCdEf/studio",
+        ));
+        let run = deep.runtime();
+        assert!(
+            run.to_string_lossy().starts_with("/tmp/ftll-baku-"),
+            "{}",
+            run.display()
+        );
+        let socket = run
+            .join("sockets")
+            .join(format!("ftll-thr_{}.sock", "0".repeat(32)));
+        assert!(
+            socket.as_os_str().len() < super::SOCKET_LIMIT,
+            "{}",
+            socket.display()
+        );
+        assert_eq!(run, deep.runtime(), "the same folder each time");
+        let _ = std::fs::remove_dir(&run);
+        // A short data folder keeps its runtime: a temporary one, never a real home.
+        let short = tempfile::Builder::new().prefix("b").tempdir_in("/tmp").unwrap();
+        let usual = super::Home::new(short.path());
+        assert_eq!(usual.runtime(), short.path().join("tools/run"));
+    }
+
     #[test]
     fn versions_read_the_way_ba_prints_them() {
         assert_eq!(

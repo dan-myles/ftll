@@ -90,6 +90,8 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
     // A frame wanted, and of what quality: one now for the scene as it is.
     let mut want: Option<Quality> = Some(Quality::Final);
     let mut flip = false;
+    // The take the last frame showed.
+    let mut framed: Option<u32> = None;
     let dir = home.data.join("baku").join(&scene.session);
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -112,6 +114,7 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
         }
         if let Some(quality) = want.take() {
             let take = scene.stage().borrow().takes.last().map_or(0, |t| t.n);
+            framed = Some(take);
             flip = !flip;
             let path: PathBuf = dir.join(if flip { "view-a.png" } else { "view-b.png" });
             let draft = quality == Quality::Draft;
@@ -146,11 +149,15 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
                 if changed.is_err() {
                     return;
                 }
-                stage.borrow_and_update();
+                let newest = Some(stage.borrow_and_update().takes.last().map_or(0, |t| t.n));
                 if down.send(&Down::Stage(stage_of(&scene)).framed()).await.is_err() {
                     return;
                 }
-                want = Some(Quality::Final);
+                // A frame for a new take only: the agent's call starting or ending changes
+                // nothing to see.
+                if newest != framed {
+                    want = Some(Quality::Final);
+                }
             }
             chunk = up.recv() => match chunk {
                 Ok(Some(bytes)) => buffer.extend(bytes),
