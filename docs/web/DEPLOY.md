@@ -180,8 +180,9 @@ called job's own guard (this repository, main), the `production` environment (ma
 two permissions, and review of what lands on main. Workflows in other repositories can't:
 `repository` and `repository_id` name the caller's repository.
 
-- Until `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are both set on the `production` environment,
-  the job skips every step with a "Deploy skipped" notice instead of failing.
+- If `VERCEL_ORG_ID` or `VERCEL_PROJECT_ID` is missing from the `production` environment, the
+  job fails at its first step ("Deploy not configured"), so a green run always means a
+  deployment.
 - Actions are pinned to commit SHAs, and checkout keeps no credentials.
 - The token exchange happens inside the deploy step, so the Vercel token lives only in that
   step's processes. Both tokens are masked and never printed.

@@ -52,35 +52,28 @@ jobs:
       run:
         working-directory: web
     steps:
-      # Until the one-time bootstrap (docs/web/DEPLOY.md) sets both ids on
-      # the production environment, every step after this one skips, with
-      # a notice rather than a failure.
+      # Both ids are set on the production environment by the one-time
+      # bootstrap (docs/web/DEPLOY.md). Missing either fails the run, so a
+      # green run always means a deployment.
       - name: Configuration
-        id: config
         working-directory: .
         env:
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         run: |
-          if [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice title=Deploy skipped::Set VERCEL_ORG_ID and VERCEL_PROJECT_ID on the production environment (docs/web/DEPLOY.md, Bootstrap)."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error title=Deploy not configured::Set VERCEL_ORG_ID and VERCEL_PROJECT_ID on the production environment (docs/web/DEPLOY.md, Bootstrap)."
+            exit 1
           fi
-      - if: steps.config.outputs.ready == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: steps.config.outputs.ready == 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: web/package.json
       - name: Install
-        if: steps.config.outputs.ready == 'true'
         run: bun install --frozen-lockfile
       - name: Deploy
-        if: steps.config.outputs.ready == 'true'
         env:
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
