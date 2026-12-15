@@ -1432,6 +1432,10 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("fleet-machines", "join-request", |s, _| {
             machines::join_request(fleet(s))
         }),
+        // A tile's Details unfolding and folding, its chevron cross-fading.
+        ("fleet-machines", "details", |s, _| {
+            s.toggle_machine_details(&"studio".into())
+        }),
         ("fleet-baku-installing", "ready", |s, _| {
             machines::baku_ready(fleet(s))
         }),

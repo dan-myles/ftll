@@ -661,15 +661,24 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                     .gap(space::X1)
                     .center_y()
                     .child(text::caption(th, th.tr("Details")))
-                    .child(parts::glyph_sized(
-                        if open {
-                            parts::Glyph::Down
-                        } else {
-                            parts::Glyph::Chevron
-                        },
-                        th.ink3,
-                        size::MARK,
-                    )),
+                    // Motion (A1): the chevron's two glyphs cross-fade in place as Details opens.
+                    .child(
+                        row()
+                            .key(format!("machine-details-glyph-{id}"))
+                            .child(theme::motion::swap(
+                                &format!("machine-details-glyph-{id}"),
+                                open,
+                                parts::glyph_sized(
+                                    if open {
+                                        parts::Glyph::Down
+                                    } else {
+                                        parts::Glyph::Chevron
+                                    },
+                                    th.ink3,
+                                    size::MARK,
+                                ),
+                            )),
+                    ),
                 th.hover,
             )
             .on_press(move |s: &mut State| s.toggle_machine_details(&id))

@@ -195,7 +195,7 @@ fn again(s: &State, change: fn(&mut Fleet)) -> Option<Update> {
 }
 
 /// A tile's switches flipping with their captions, a capability going off, unavailable and on,
-/// and a machine asking to join and its request clearing.
+/// a machine asking to join and its request clearing, and a tile's Details opening and closing.
 pub fn roles(s: &mut State) {
     crate::fleet::scenes::machines(s);
     s.motion.play(Feed::new(vec![
@@ -208,6 +208,8 @@ pub fn roles(s: &mut State) {
         (3.7, Step::Answer(|s| again(s, capability))),
         (4.3, Step::Answer(|s| again(s, join_request))),
         (5.0, Step::Answer(|s| again(s, join_request))),
+        (5.6, Step::Act(|s| s.toggle_machine_details(&"studio".into()))),
+        (6.3, Step::Act(|s| s.toggle_machine_details(&"studio".into()))),
     ]));
 }
 
