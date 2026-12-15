@@ -439,6 +439,12 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         ))
         .child(name)
         .children(home.then(|| parts::chip(th, "home", false, Look::Rest)))
+        // Boat machines (V1): a rented machine is a satellite like any other; the chip says its
+        // provider side is in the Boat section below.
+        .children(
+            crate::boat::rented_as(s, &machine.id)
+                .then(|| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
+        )
         .child(el().grow(1.0))
         .child(text::caption(th, kind).shrink());
     // The meter: the last hour, or its empty baseline while the machine is away.

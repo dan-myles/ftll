@@ -83,6 +83,11 @@ pub fn rent(s: &State) -> Option<&Rent> {
     s.store.fleet.as_ref()?.rent.as_ref()
 }
 
+/// Whether fleet machine `id` is the satellite of a machine rented from Boat.
+pub fn rented_as(s: &State, id: &ftll_protocol::MachineId) -> bool {
+    rent(s).is_some_and(|rent| rent.machines.iter().any(|m| m.machine.as_ref() == Some(id)))
+}
+
 impl State {
     fn ask_boat(&mut self, command: Command, asked: Asked) -> bool {
         match self.send(Any::Provision(command)) {
