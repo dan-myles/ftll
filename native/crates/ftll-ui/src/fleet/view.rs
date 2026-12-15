@@ -11,7 +11,7 @@ use super::Tab;
 use super::mirror;
 use crate::app::State;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, parts, size, space, text};
+use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
 
 /// A device card's screen width.
 const CARD_SCREEN: f32 = 168.0;
@@ -101,149 +101,206 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     }
 }
 
-/// The roles block on a machine's tile: whether it runs threads, builds and devices with how full
-/// each is, problems, labels, and for an admin a switch for each role.
-pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
+/// A machine's roles on its tile: the channel strip, what needs a person (problems, setting a
+/// tool up, a failed 3D install), and the lines Details keeps.
+pub struct Roles {
+    /// Threads, Builds, Devices, 3D and Draining, always all five, so tiles in a row match.
+    pub strip: El,
+    /// Only while it holds: host problems, a tool to set up, 3D installing or failed.
+    pub exceptions: Vec<El>,
+    /// What this machine can't do and why, then its labels.
+    pub details: Vec<El>,
+}
+
+/// One channel: what it shows and what pressing it does.
+struct Channel {
+    kind: &'static str,
+    setting: &'static str,
+    name: String,
+    on: bool,
+    busy: bool,
+    /// Its lamp when it isn't simply on or off: installing, failed or unavailable.
+    mark: Option<Status>,
+    /// The figure under the lamp: "1/4", "on", "off", "n/a".
+    figure: String,
+    /// Its whole state in words, the tooltip.
+    words: String,
+    /// Whether a person may switch it here.
+    switchable: bool,
+}
+
+/// The roles on a machine's tile as channels, like a mixer's: name, lamp, figure. Pressing one
+/// switches its role on that machine (an admin's). One that can't run here has a dotted lamp,
+/// muted words and no switch, and says why in its tooltip and in Details.
+pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
+    use fleet::CapState;
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    if !admin
-        && host.roles.threads
-        && !host.roles.build
-        && !host.roles.devices
-        && !host.roles.three_d
-        && !host.roles.cordon
-        && host.labels.is_empty()
-    {
-        return None;
-    }
-    let mut block = col().key(format!("roles-{machine}")).w_full().gap(space::X1);
-    // Each role: a fixed name with its switch, and what it means now in a caption under it. A
-    // role this machine can't have is muted, marked like an offline machine, says why, and has
-    // no switch: on, off and unavailable read apart at a glance.
-    let build_words = localized!(
-        th,
-        "{} of {} slots busy",
-        "{} de {} ranuras ocupadas",
-        host.builds_running,
-        host.roles.build_slots
-    );
-    let device_words = localized!(
-        th,
-        "{} of {} leased",
-        "{} de {} asignados",
-        host.devices_leased,
-        host.device_capacity
-    );
-    let rows = [
-        (
-            "threads",
-            fleet::THREADS,
-            th.tr("Runs threads"),
-            host.roles.threads,
-            false,
-            (!host.roles.threads && host.roles.dedicated()).then(|| th.tr("Off: a build machine").to_owned()),
-        ),
-        (
-            "cordon",
-            fleet::CORDON,
-            th.tr("Draining"),
-            host.roles.cordon,
-            false,
-            host.roles
-                .cordon
-                .then(|| th.tr("Takes nothing new while its work finishes").to_owned()),
-        ),
-        (
-            "build",
-            fleet::BUILD,
-            th.tr("Builds"),
-            host.roles.build,
-            host.builds_running > 0,
-            host.roles.build.then_some(build_words),
-        ),
-        (
-            "devices",
-            fleet::DEVICES,
-            th.tr("Devices"),
-            host.roles.devices,
-            host.devices_leased > 0,
-            host.roles.devices.then_some(device_words),
-        ),
+    let r = &host.roles;
+    let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
+    let why = |key: &str| {
+        cap(key)
+            .filter(|c| c.state == CapState::Unavailable)
+            .and_then(|c| c.reason.clone())
+    };
+    let on_off = |on: bool| if on { th.tr("on") } else { th.tr("off") }.to_owned();
+    // 3D (B1): from the `3d` and `baku` capabilities. Baku installs by itself where 3D is on.
+    let baku = cap("baku");
+    let retrying = s.fleet.setup.running(machine, Tool::Baku);
+    let installing = retrying || baku.is_some_and(|b| b.state == CapState::Installing);
+    let failed = !retrying && baku.is_some_and(|b| b.state == CapState::Failed);
+    let three_d_why = match cap("3d") {
+        None => Some(th.tr("This machine's FTLL doesn't offer 3D").to_owned()),
+        Some(c) if c.state == CapState::Unavailable && !installing && !failed => c.reason.clone(),
+        _ => None,
+    };
+    // Where Baku has no build, there is nothing to switch.
+    let baku_buildable = baku.is_none_or(|b| {
+        !(b.state == CapState::Unavailable
+            && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
+    });
+    let mut channels = vec![
+        Channel {
+            kind: "threads",
+            setting: fleet::THREADS,
+            name: th.tr("Threads").to_owned(),
+            on: r.threads,
+            busy: false,
+            mark: None,
+            figure: on_off(r.threads),
+            words: if !r.threads && r.dedicated() {
+                th.tr("Off: a build machine").to_owned()
+            } else if r.threads {
+                th.tr("Runs threads").to_owned()
+            } else {
+                th.tr("Runs no threads").to_owned()
+            },
+            switchable: admin,
+        },
+        Channel {
+            kind: "build",
+            setting: fleet::BUILD,
+            name: th.tr("Builds").to_owned(),
+            on: r.build,
+            busy: host.builds_running > 0,
+            mark: None,
+            figure: if r.build {
+                format!("{}/{}", host.builds_running, r.build_slots)
+            } else {
+                on_off(false)
+            },
+            words: localized!(
+                th,
+                "Builds, {} of {} slots busy",
+                "Compilaciones, {} de {} ranuras ocupadas",
+                host.builds_running,
+                r.build_slots
+            ),
+            switchable: admin,
+        },
+        Channel {
+            kind: "devices",
+            setting: fleet::DEVICES,
+            name: th.tr("Devices").to_owned(),
+            on: r.devices,
+            busy: host.devices_leased > 0,
+            mark: None,
+            figure: if r.devices {
+                format!("{}/{}", host.devices_leased, host.device_capacity)
+            } else {
+                on_off(false)
+            },
+            words: localized!(
+                th,
+                "Devices, {} of {} leased",
+                "Dispositivos, {} de {} asignados",
+                host.devices_leased,
+                host.device_capacity
+            ),
+            switchable: admin,
+        },
+        Channel {
+            kind: "3d",
+            setting: fleet::THREE_D,
+            name: th.tr("3D").to_owned(),
+            on: r.three_d,
+            busy: host.scenes_open > 0,
+            mark: if installing {
+                Some(Status::Running)
+            } else if failed {
+                Some(Status::Failed)
+            } else {
+                None
+            },
+            figure: if installing {
+                th.tr("wait").to_owned()
+            } else if r.three_d && !failed {
+                format!("{}/{}", host.scenes_open, r.three_d_slots)
+            } else {
+                on_off(r.three_d)
+            },
+            words: if installing {
+                th.tr("Installing Baku…").to_owned()
+            } else {
+                localized!(
+                    th,
+                    "3D with Baku {}, {} of {} open",
+                    "3D con Baku {}, {} de {} abiertas",
+                    baku.and_then(|b| b.version.clone()).unwrap_or_default(),
+                    host.scenes_open,
+                    r.three_d_slots
+                )
+            },
+            switchable: admin && baku_buildable,
+        },
+        Channel {
+            kind: "cordon",
+            setting: fleet::CORDON,
+            // A channel is narrow: Draining reads as its verb.
+            name: th.tr("Drain").to_owned(),
+            on: r.cordon,
+            busy: false,
+            mark: None,
+            figure: on_off(r.cordon),
+            words: if r.cordon {
+                th.tr("Draining: takes nothing new while its work finishes")
+                    .to_owned()
+            } else {
+                th.tr("Not draining").to_owned()
+            },
+            switchable: admin,
+        },
     ];
-    for (kind, key, name, on, busy, context) in rows {
-        let ruled_out = host
-            .capabilities
-            .iter()
-            .find(|c| c.key == kind && c.state == fleet::CapState::Unavailable)
-            .and_then(|c| c.reason.clone());
-        if !on && !admin && ruled_out.is_none() {
-            continue;
+    // A role this machine can't have: dotted lamp, muted, no switch, and why.
+    for c in &mut channels {
+        let ruled_out = match c.kind {
+            "build" | "devices" => why(c.kind).filter(|_| !c.on),
+            "3d" => three_d_why.clone().filter(|_| !c.on),
+            _ => None,
+        };
+        if let Some(reason) = ruled_out {
+            c.mark = Some(Status::Offline);
+            c.figure = th.tr("n/a").to_owned();
+            c.words = reason;
+            c.switchable = false;
         }
-        let unavailable = ruled_out.is_some() && !on;
-        let mut head = row().w_full().gap(space::X2).center_y();
-        if unavailable {
-            head = head.child(lead(th, Status::Offline, &format!("roles-{kind}-mark-{machine}")));
-        }
-        head = head.child(
-            text::caption(th, name)
-                .key(format!("roles-{kind}-{machine}"))
-                .color(if unavailable {
-                    th.ink3
-                } else if busy {
-                    th.live
-                } else {
-                    th.ink
-                })
-                .grow(1.0)
-                .shrink(),
-        );
-        if admin && !unavailable {
-            let id = machine.clone();
-            head = head.child(theme::motion::appear(
-                parts::switch(th, &format!("role-{kind}-{machine}"), on)
-                    .label(name)
-                    .on_press(move |s: &mut State| s.set_role(id.clone(), key, !on)),
-            ));
-        }
-        let under = if unavailable { ruled_out } else { context };
-        let color = if busy && !unavailable { th.ink2 } else { th.ink3 };
-        block = block.child(col().w_full().gap(space::X1).child(head).children(
-            under.map(|words| caption_under(th, &format!("roles-{kind}-why-{machine}"), words, color)),
-        ));
     }
-    // What this kind of machine can't do, and why: one greyed line, so an agent's iOS build is
-    // never a surprise on a Linux box.
-    // Where devices are ruled out altogether their row says why, so iOS and Android don't repeat it.
-    let no_devices = host
-        .capabilities
-        .iter()
-        .any(|c| c.key == "devices" && c.state == fleet::CapState::Unavailable);
-    let cannot: Vec<String> = host
-        .capabilities
-        .iter()
-        .filter(|c| c.key == "xcode" || (!no_devices && (c.key == "ios" || c.key == "android")))
-        .filter(|c| c.state == fleet::CapState::Unavailable)
-        .filter_map(|c| c.reason.clone())
-        .collect();
-    // One line each, so none is cut off in a narrow tile.
-    if !cannot.is_empty() {
-        block = block.child(
-            col()
-                .key(format!("roles-cannot-{machine}"))
-                .w_full()
-                .gap(space::X1)
-                .children(cannot.iter().map(|why| {
-                    // Keyed by its words, so a line that goes folds away rather than the next
-                    // taking its words.
-                    theme::motion::unfold(
-                        unavailable_line(th, &format!("roles-cannot-{machine}-{why}"), why.clone())
-                            .key(format!("roles-cannot-line-{machine}-{why}")),
-                    )
-                })),
+    let n = channels.len();
+    let strip = row()
+        .key(format!("roles-{machine}"))
+        .w_full()
+        .fill(th.well)
+        .border_sides(glass::BOTTOM, th.line)
+        .children(
+            channels
+                .iter()
+                .enumerate()
+                .map(|(i, c)| channel(th, machine, c, i + 1 < n)),
         );
-    }
+
+    let mut exceptions = Vec::new();
     for problem in &host.problems {
-        block = block.child(theme::motion::unfold(
+        exceptions.push(theme::motion::unfold(
             row()
                 .key(format!("roles-problem-{machine}-{problem}"))
                 .w_full()
@@ -253,11 +310,60 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
                 .child(text::caption(th, problem.clone()).color(th.ink).shrink()),
         ));
     }
-    if admin && host.roles.devices {
-        block = block.children(setup(s, th, machine, host, Tool::Simlock));
+    if admin && r.devices {
+        exceptions.extend(setup(s, th, machine, host, Tool::Simlock));
     }
-    // Baku (B1)
-    block = block.children(three_d(s, th, machine, host, admin));
+    if failed {
+        let cause = baku.and_then(|b| b.reason.clone()).unwrap_or_default();
+        let id = machine.clone();
+        exceptions.push(
+            row()
+                .key(format!("roles-3d-failed-{machine}"))
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, Status::Failed))
+                .child(
+                    text::caption(
+                        th,
+                        localized!(
+                            th,
+                            "Baku didn't install: {cause}.",
+                            "Baku no se instaló: {cause}."
+                        ),
+                    )
+                    .wrap()
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
+                )
+                .children((admin && baku_buildable).then(|| {
+                    theme::motion::appear(
+                        theme::button(
+                            th,
+                            &format!("baku-retry-{machine}"),
+                            th.tr("Retry"),
+                            Tone::Secondary,
+                        )
+                        .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
+                    )
+                })),
+        );
+    }
+
+    // Details: what a kind of machine can't do, one line each, then its labels.
+    let no_devices = host
+        .capabilities
+        .iter()
+        .any(|c| c.key == "devices" && c.state == CapState::Unavailable);
+    let mut details: Vec<El> = host
+        .capabilities
+        .iter()
+        .filter(|c| c.key == "xcode" || (!no_devices && (c.key == "ios" || c.key == "android")))
+        .filter(|c| c.state == CapState::Unavailable)
+        .filter_map(|c| c.reason.clone())
+        .map(|why| unavailable_line(th, &format!("roles-cannot-{machine}-{why}"), why))
+        .collect();
     if !host.labels.is_empty() {
         let labels = host
             .labels
@@ -265,14 +371,81 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             .map(fleet::Label::to_string)
             .collect::<Vec<_>>()
             .join("  ");
-        block = block.child(
+        details.push(
             text::caption(th, labels)
                 .wrap()
                 .key(format!("roles-labels-{machine}"))
                 .color(th.ink3),
         );
     }
-    Some(block)
+    Some(Roles {
+        strip,
+        exceptions,
+        details,
+    })
+}
+
+/// One channel: `role-<machine>-<kind>`, holding `…-name`, `…-lamp` and `…-figure`.
+fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
+    let key = format!("role-{machine}-{}", c.kind);
+    let unavailable = c.mark == Some(Status::Offline);
+    let ink = if unavailable {
+        th.ink3
+    } else if c.on {
+        th.ink
+    } else {
+        th.ink2
+    };
+    // The lamp, size::MARK square: filled on (live while busy), an open square off, the status
+    // mark when it is installing, failed or unavailable.
+    let lamp = match c.mark {
+        Some(status) => parts::mark(th, status),
+        None if c.on => el()
+            .size(size::MARK, size::MARK)
+            .fill(if c.busy { th.live } else { th.ink }),
+        None => el().size(size::MARK, size::MARK).border(1.0, th.ink3),
+    }
+    .key(format!("{key}-lamp"));
+    let mut e = col()
+        .key(key.clone())
+        // Its whole state, for a screen reader as for the pointer: "Threads: Off: a build machine".
+        .label(if c.words.starts_with(&c.name) {
+            c.words.clone()
+        } else {
+            format!("{}: {}", c.name, c.words)
+        })
+        .help(c.words.clone())
+        .grow(1.0)
+        .w(0.0)
+        .px(space::X1)
+        .py(space::X2)
+        .gap(space::X1 + 2.0)
+        .items_center()
+        .child(
+            text::caption(th, c.name.clone())
+                .key(format!("{key}-name"))
+                .color(ink),
+        )
+        .child(lamp)
+        .child(
+            text::figure(th, c.figure.clone())
+                .key(format!("{key}-figure"))
+                .color(if c.busy && !unavailable { th.live } else { th.ink3 }),
+        );
+    if rule {
+        e = e.border_sides(glass::RIGHT, th.line);
+    }
+    if c.switchable {
+        let (id, setting, on) = (machine.clone(), c.setting, c.on);
+        e = theme::motion::press(theme::motion::hover(
+            e.role("switch").checked(c.on).focusable(true).hit(),
+            th.hover,
+        ))
+        .on_press(move |s: &mut State| s.set_role(id.clone(), setting, !on));
+    } else {
+        e = e.role("group");
+    }
+    e
 }
 
 /// Setting Simlock up from a device host's tile: an offer while it is missing, a confirmation
@@ -376,128 +549,6 @@ pub(crate) fn unavailable_line(th: &Theme, key: &str, words: String) -> El {
                 .grow(1.0)
                 .shrink(),
         )
-}
-
-// Baku (B1)
-/// The 3D row on a tile, as the other roles read (F1): a fixed name with its switch, and what it
-/// means now in a caption under it, from the machine's `3d` and `baku` capabilities. Installing,
-/// a failed install (with Retry) and why 3D can't run here (muted, marked, never hidden). Baku
-/// installs by itself where 3D is on; the setting is the consent.
-fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool) -> Option<El> {
-    use fleet::CapState;
-    let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
-    let role = cap("3d")?;
-    let baku = cap("baku");
-    let retrying = s.fleet.setup.running(machine, Tool::Baku);
-    let installing = retrying || baku.is_some_and(|b| b.state == CapState::Installing);
-    let failed = !retrying && baku.is_some_and(|b| b.state == CapState::Failed);
-    let unavailable = role.state == CapState::Unavailable && !installing && !failed;
-    // Where Baku has no build, there is nothing to switch.
-    let possible = baku.is_none_or(|b| {
-        !(b.state == CapState::Unavailable
-            && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
-    });
-    let (mark, under, under_color) = if installing {
-        (
-            Some(Status::Running),
-            Some(th.tr("Installing Baku…").to_owned()),
-            th.live,
-        )
-    } else if failed {
-        let cause = baku.and_then(|b| b.reason.clone()).unwrap_or_default();
-        (
-            Some(Status::Failed),
-            Some(localized!(
-                th,
-                "Baku didn't install: {cause}.",
-                "Baku no se instaló: {cause}."
-            )),
-            th.ink,
-        )
-    } else if unavailable {
-        (Some(Status::Offline), role.reason.clone(), th.ink3)
-    } else if role.state == CapState::Available {
-        let words = localized!(
-            th,
-            "Baku {}, {} of {} open",
-            "Baku {}, {} de {} abiertas",
-            baku.and_then(|b| b.version.clone()).unwrap_or_default(),
-            host.scenes_open,
-            host.roles.three_d_slots
-        );
-        (
-            None,
-            Some(words),
-            if host.scenes_open > 0 { th.ink2 } else { th.ink3 },
-        )
-    } else {
-        (None, None, th.ink3)
-    };
-    let mut head = row().w_full().gap(space::X2).center_y();
-    if let Some(mark) = mark {
-        // One key whatever the status, so Installing turning Failed changes the mark in place.
-        head = head.child(lead(th, mark, &format!("roles-3d-mark-{machine}")));
-    }
-    head = head.child(
-        text::caption(th, th.tr("3D"))
-            .key(format!("roles-3d-{machine}"))
-            .color(if unavailable {
-                th.ink3
-            } else if host.scenes_open > 0 {
-                th.live
-            } else {
-                th.ink
-            })
-            .grow(1.0)
-            .shrink(),
-    );
-    if admin && possible {
-        if failed {
-            let id = machine.clone();
-            head = head.child(theme::motion::appear(
-                theme::button(
-                    th,
-                    &format!("baku-retry-{machine}"),
-                    th.tr("Retry"),
-                    Tone::Secondary,
-                )
-                .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
-            ));
-        }
-        let (id, on) = (machine.clone(), host.roles.three_d);
-        head = head.child(
-            parts::switch(th, &format!("role-3d-{machine}"), on)
-                .label(th.tr("3D"))
-                .on_press(move |s: &mut State| s.set_role(id.clone(), fleet::THREE_D, !on)),
-        );
-    }
-    Some(col().w_full().gap(space::X1).child(head).children(
-        under.map(|words| caption_under(th, &format!("roles-3d-why-{machine}"), words, under_color)),
-    ))
-}
-
-/// The mark leading a role's name when it is unavailable, installing or failed: it shows once
-/// the name has moved over for it.
-fn lead(th: &Theme, status: Status, key: &str) -> El {
-    theme::motion::lead_mark(row().key(key.to_owned()).child(parts::mark(th, status)))
-}
-
-/// What a role means now, under its name. It unfolds into its room as it comes and folds as it
-/// goes, so it never draws over the rows still moving; when only its words change (1 of 2 slots
-/// busy to 2 of 2, Installing to ready) they change as words: the old clear, the new land
-/// readable. `key` names the caption; its words are the key of what it says.
-fn caption_under(th: &Theme, key: &str, words: String, color: rune::Color) -> El {
-    // Late: its words show once the lines it pushes (or the lines folding away under it) have
-    // given their room back.
-    theme::motion::unfold_late(
-        col().key(key.to_owned()).w_full().child(theme::motion::words(
-            th,
-            text::caption(th, words.clone())
-                .wrap()
-                .key(format!("{key}.{words}"))
-                .color(color),
-        )),
-    )
 }
 
 /// A section: its number and name over its body.

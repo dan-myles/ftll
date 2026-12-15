@@ -165,6 +165,10 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         text(&rt, "machine-route-studio").as_deref(),
         Some("Relayed through the commander")
     );
+    // A healthy backend and a loadout in sync wait in Details; what's pending shows.
+    assert!(rt.find("machine-backend-studio").is_none());
+    press(&mut rt, "machine-details-studio");
+    press(&mut rt, "machine-details-this-mac");
     assert_eq!(
         text(&rt, "machine-backend-studio").as_deref(),
         Some("OpenCode 2.4.6")
