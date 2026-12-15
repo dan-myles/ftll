@@ -414,12 +414,7 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
             th.live,
             Some(Status::Running),
         ),
-        (_, Some(CapState::Failed)) => (
-            baku.and_then(|b| b.reason.clone())
-                .unwrap_or_else(|| th.tr("Baku didn't install").to_owned()),
-            th.ink,
-            Some(Status::Failed),
-        ),
+        (_, Some(CapState::Failed)) => (th.tr("3D with Baku").to_owned(), th.ink, Some(Status::Failed)),
         // Fleet roles (F1): unavailable reads like the other unavailable rows, marked and muted.
         _ => (
             role.reason.clone().unwrap_or_default(),
@@ -464,7 +459,28 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
                 .on_press(move |s: &mut State| s.set_role(id.clone(), fleet::THREE_D, !on)),
         );
     }
-    Some(line)
+    // Why an install failed, in full under the row: one sentence after "Baku didn't install".
+    let cause = baku
+        .filter(|b| b.state == CapState::Failed && !retrying)
+        .and_then(|b| b.reason.clone());
+    match cause {
+        Some(cause) => Some(
+            col().w_full().gap(space::X1).child(line).child(
+                text::caption(
+                    th,
+                    localized!(
+                        th,
+                        "Baku didn't install: {cause}.",
+                        "Baku no se instaló: {cause}."
+                    ),
+                )
+                .wrap()
+                .key(format!("roles-3d-why-{machine}"))
+                .color(th.ink2),
+            ),
+        ),
+        None => Some(line),
+    }
 }
 
 /// A section: its number and name over its body.

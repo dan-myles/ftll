@@ -46,8 +46,17 @@ impl Tools {
     }
 }
 
-fn failed(what: &str, detail: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Unreachable, format!("Couldn't {what}: {detail}"))
+/// A failed step, as one cause the tile and `ftll doctor` put after "Baku didn't install:".
+fn failed(cause: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Unreachable, cause.into())
+}
+
+/// A download that failed, by its HTTP status when it has one.
+fn download(error: &reqwest::Error) -> RpcError {
+    match error.status() {
+        Some(status) => failed(format!("the download failed (HTTP {})", status.as_u16())),
+        None => failed(format!("the download failed ({error})")),
+    }
 }
 
 /// The version FTLL's own `ba` in `home` says it is, or `None` when there is none or it doesn't
@@ -77,9 +86,11 @@ pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError
     } else {
         let script = fetch(tools).await?;
         done.push("Fetched Baku's installer and checked its SHA-256".to_owned());
-        let dir = tempfile::tempdir().map_err(|e| failed("make a folder for the installer", e))?;
+        let dir = tempfile::tempdir()
+            .map_err(|e| failed(format!("there was no folder for the installer ({e})")))?;
         let path = dir.path().join("install.sh");
-        std::fs::write(&path, &script).map_err(|e| failed("keep the installer", e))?;
+        std::fs::write(&path, &script)
+            .map_err(|e| failed(format!("the installer couldn't be saved ({e})")))?;
         let mut command = Command::new("sh");
         command
             .arg(&path)
@@ -90,8 +101,8 @@ pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError
             .kill_on_drop(true);
         let out = tokio::time::timeout(INSTALL_WAIT, command.output())
             .await
-            .map_err(|_| failed("install Baku", "it took longer than 30 minutes"))?
-            .map_err(|e| failed("run Baku's installer", e))?;
+            .map_err(|_| failed("the install took longer than 30 minutes"))?
+            .map_err(|e| failed(format!("the installer didn't start ({e})")))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let said = err
@@ -99,19 +110,19 @@ pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("it failed");
-            return Err(failed("install Baku", said.trim()));
+            return Err(failed(format!("the installer stopped: {}", said.trim())));
         }
         match installed(&tools.home).await {
             Some(v) if v == tools.version => {}
             Some(other) => {
-                return Err(failed("install Baku", format!("the installer left Baku {other}")));
+                return Err(failed(format!("the installer left Baku {other}")));
             }
-            None => return Err(failed("install Baku", "the installer left no `ba` that answers")),
+            None => return Err(failed("the installer left no `ba` that answers")),
         }
         done.push(format!("Installed Baku {}", tools.version));
     }
     std::fs::write(data_dir.join(super::SET_UP_FILE), &tools.version)
-        .map_err(|e| failed("note that FTLL set Baku up", e))?;
+        .map_err(|e| failed(format!("the install couldn't be noted ({e})")))?;
     Ok(done)
 }
 
@@ -120,22 +131,18 @@ async fn fetch(tools: &Tools) -> Result<Vec<u8>, RpcError> {
     let client = reqwest::Client::builder()
         .timeout(FETCH_WAIT)
         .build()
-        .map_err(|e| failed("fetch Baku's installer", e))?;
+        .map_err(|e| download(&e))?;
     let mut response = client
         .get(&tools.installer)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| failed("fetch Baku's installer", e))?;
+        .map_err(|e| download(&e))?;
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| failed("fetch Baku's installer", e))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|e| download(&e))? {
         bytes.extend_from_slice(&chunk);
         if bytes.len() > MAX_INSTALLER {
-            return Err(failed("fetch Baku's installer", "it is larger than 1 MB"));
+            return Err(failed("the installer is larger than 1 MB"));
         }
     }
     let digest: String = Sha256::digest(&bytes)
@@ -145,7 +152,7 @@ async fn fetch(tools: &Tools) -> Result<Vec<u8>, RpcError> {
     if digest != tools.sha256 {
         return Err(RpcError::new(
             ErrorCode::BadRequest,
-            format!("Baku's installer isn't the one FTLL pins (SHA-256 {digest}); nothing was installed"),
+            format!("the installer isn't the one FTLL pins (SHA-256 {digest}), so nothing was installed"),
         ));
     }
     Ok(bytes)
@@ -222,7 +229,10 @@ mod tests {
             ..tools
         };
         let error = run(&tampered, &data).await.unwrap_err();
-        assert!(error.message.contains("isn't the one FTLL pins"), "{error:?}");
+        assert!(
+            error.message.starts_with("the installer isn't the one FTLL pins"),
+            "{error:?}"
+        );
         assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);
     }
 }

@@ -8,7 +8,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         // Baku (B1)
         "Installing Baku…" => "Instalando Baku…",
         "3D is off" => "3D está desactivado",
-        "Baku didn't install" => "Baku no se instaló",
         "scenes" => "escenas",
         "3D with Baku" => "3D con Baku",
         "Agents on each Mac and Linux machine build and render 3D models with ftll_3d, through Baku, a headless Blender FTLL installs (about 780 MB)." => {

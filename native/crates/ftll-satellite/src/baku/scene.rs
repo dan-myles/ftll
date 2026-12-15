@@ -581,7 +581,7 @@ pub async fn end(home: &Home, thread: &ThreadId) {
 /// Whether Baku still holds this thread's session (after a satellite restart, say).
 async fn adopt(home: &Home, thread: &ThreadId) -> bool {
     let session = session_name(thread);
-    listed(home).await.iter().any(|s| *s == session)
+    listed(home).await.contains(&session)
 }
 
 /// The FTLL sessions Baku holds, live or parked.
