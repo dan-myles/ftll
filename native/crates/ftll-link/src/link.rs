@@ -206,6 +206,9 @@ pub(crate) struct Shared {
     epoch: Instant,
     /// The connection's other streams, when the transport has them: one per lane.
     pub(crate) mux: Option<Arc<dyn Mux>>,
+    // The fleet map (V2)
+    /// What this link has carried, by channel and lane kind.
+    pub(crate) traffic: crate::traffic::Traffic,
 }
 
 impl Shared {
@@ -225,6 +228,18 @@ impl Shared {
     /// overload check: they are small and the link needs them to make progress. Past twice the
     /// limit even those stop, and the link closes: the other side keeps sending without reading.
     pub(crate) fn push_frame(&self, frame: &Frame, essential: bool) -> Result<(), LinkError> {
+        self.queue_frame(frame, essential)?;
+        if matches!(
+            frame,
+            Frame::Request { .. } | Frame::Reply { .. } | Frame::Error { .. } | Frame::Notify(_)
+        ) {
+            self.traffic
+                .sent(crate::traffic::slot(None), 4 + frame.wire_len());
+        }
+        Ok(())
+    }
+
+    fn queue_frame(&self, frame: &Frame, essential: bool) -> Result<(), LinkError> {
         // Check capacity before allocating a wire buffer, including on every retry.
         let len = 4 + frame.wire_len();
         let queued = self.queued.load(Ordering::Relaxed) + len;
@@ -491,26 +506,44 @@ impl Link {
     }
 
     pub fn notify_raw(&self, payload: Payload) -> Result<(), LinkError> {
-        self.notify_frame(&Frame::Notify(payload.into_bytes()))
+        self.notify_frame(&Frame::Notify(payload.into_bytes()), true)
     }
 
     /// Sends a notification, retaining its payload while the write queue is full.
     pub async fn notify_retry(&self, payload: Payload, retry: Duration) -> Result<(), LinkError> {
+        self.retry_notification(payload, retry, true).await
+    }
+
+    /// Send a traffic sample without counting it as traffic on the next sample.
+    pub async fn notify_traffic(&self, payload: Payload, retry: Duration) -> Result<(), LinkError> {
+        self.retry_notification(payload, retry, false).await
+    }
+
+    async fn retry_notification(
+        &self,
+        payload: Payload,
+        retry: Duration,
+        count: bool,
+    ) -> Result<(), LinkError> {
         let frame = Frame::Notify(payload.into_bytes());
         loop {
-            match self.notify_frame(&frame) {
+            match self.notify_frame(&frame, count) {
                 Err(LinkError::Overloaded(_)) => tokio::time::sleep(retry).await,
                 result => return result,
             }
         }
     }
 
-    fn notify_frame(&self, frame: &Frame) -> Result<(), LinkError> {
+    fn notify_frame(&self, frame: &Frame, count: bool) -> Result<(), LinkError> {
         self.shared.check_size(frame.wire_len())?;
         if !self.shared.state().open {
             return Err(self.shared.close_reason());
         }
-        self.shared.push_frame(frame, false)
+        if count {
+            self.shared.push_frame(frame, false)
+        } else {
+            self.shared.queue_frame(frame, false)
+        }
     }
 
     /// Opens a lane and returns its ticket, to pass to the other side in any message, and the
@@ -544,6 +577,22 @@ impl Link {
 
     pub fn is_closed(&self) -> bool {
         self.error().is_some()
+    }
+
+    // The fleet map (V2)
+    /// Whether `other` is this same link.
+    pub fn same(&self, other: &Link) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
+    /// What this link has carried so far, and its last round trip: the transport's own where it
+    /// measures one (iroh), else the keepalive's.
+    pub fn traffic(&self) -> crate::traffic::TrafficSample {
+        let mut sample = self.shared.traffic.sample();
+        if let Some(rtt) = self.rtt() {
+            sample.rtt = Some(rtt);
+        }
+        sample
     }
 
     /// Resolves when the link closes, with the reason.
@@ -834,6 +883,7 @@ fn start(
         activity: activity.clone(),
         epoch: Instant::now(),
         mux: mux.clone(),
+        traffic: Default::default(),
         remote,
         config,
     });
@@ -1013,6 +1063,15 @@ fn dispatch(
     incoming: &mpsc::UnboundedSender<(usize, Inbound)>,
     frame: Frame,
 ) -> Result<(), String> {
+    // Count application messages. Lane chunks count on their own lanes, keepalives never do.
+    if matches!(
+        frame,
+        Frame::Request { .. } | Frame::Reply { .. } | Frame::Error { .. } | Frame::Notify(_)
+    ) {
+        shared
+            .traffic
+            .read(crate::traffic::slot(None), 4 + frame.wire_len());
+    }
     match frame {
         Frame::Handshake(_) => return Err("a second handshake".into()),
         Frame::Request {
@@ -1094,7 +1153,10 @@ fn dispatch(
         Frame::Ping(nonce) => {
             let _ = shared.push_frame(&Frame::Pong(nonce), true);
         }
-        Frame::Pong(_) => {}
+        Frame::Pong(nonce) => {
+            let now = shared.epoch.elapsed().as_micros() as u64;
+            shared.traffic.ponged(nonce, now);
+        }
         Frame::Goodbye(reason) => {
             shared.close(
                 LinkError::closed(format!("the other side said goodbye: {reason}")),
@@ -1168,6 +1230,9 @@ async fn keepalive(shared: std::sync::Weak<Shared>) {
             return;
         }
         nonce += 1;
+        shared
+            .traffic
+            .pinged(nonce, shared.epoch.elapsed().as_micros() as u64);
         let _ = shared.push_frame(&Frame::Ping(nonce), true);
     }
 }

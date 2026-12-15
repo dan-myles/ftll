@@ -72,6 +72,7 @@ fn every_request() -> Vec<Request> {
             thread: thread.clone(),
         },
         Request::SubscribeFleet,
+        Request::SubscribeFlows,
         Request::SubscribeHub,
         Request::SubscribeGrep {
             scope: ftll_protocol::files::Scope::Thread(thread),
@@ -107,6 +108,7 @@ fn every_request() -> Vec<Request> {
             | Request::DeviceWatch { .. }
             | Request::SceneWatch { .. }
             | Request::SubscribeFleet
+            | Request::SubscribeFlows
             | Request::SubscribeHub
             | Request::SubscribeGrep { .. }
             | Request::SubscribeAutomations

@@ -59,6 +59,8 @@ pub mod secret;
 pub mod files;
 // Build hosts and device mirrors (F1)
 pub mod fleet;
+// The fleet map (V2)
+pub mod flows;
 pub mod git;
 pub mod hub;
 pub mod ids;
@@ -299,7 +301,8 @@ use serde::{Deserialize, Serialize};
 /// 112: O2, `machine::Fleet::you` identifies the paired app receiving the snapshot.
 /// 113: C1, `chief.errand`, first-message deadlines, errand summaries, inbox events and Drive revisions.
 /// 114: K3, secret scopes and audit, live command and build environments.
-pub const PROTOCOL_VERSION: u32 = 114;
+/// 115: V2, the fleet map: `Request::SubscribeFlows`, `StreamItem::Flows` and `flows::*`.
+pub const PROTOCOL_VERSION: u32 = 115;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

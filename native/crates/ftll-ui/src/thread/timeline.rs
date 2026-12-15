@@ -240,6 +240,8 @@ impl Timeline {
                 | StreamItem::Automations(_)
                 | StreamItem::Queue(_)
                 | StreamItem::Board(_)
+                // The fleet map (V2): link samples have nothing to do with a transcript.
+                | StreamItem::Flows(_)
         ) {
             return;
         }
@@ -256,7 +258,8 @@ impl Timeline {
             | StreamItem::Grep(_)
             | StreamItem::Automations(_)
             | StreamItem::Queue(_)
-            | StreamItem::Board(_) => {}
+            | StreamItem::Board(_)
+            | StreamItem::Flows(_) => {}
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {

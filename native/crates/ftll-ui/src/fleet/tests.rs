@@ -219,7 +219,7 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
 }
 
 #[test]
-fn a_machine_without_roles_shows_no_switch() {
+fn a_machine_without_roles_shows_no_build_or_device_tab() {
     fn no_roles(s: &mut State) {
         crate::machines::scenes::screen(s);
         if let Some(fleet) = s.store.fleet.as_mut() {
@@ -229,7 +229,12 @@ fn a_machine_without_roles_shows_no_switch() {
         }
     }
     let rt = runtime(no_roles);
-    assert!(rt.find("fleet-tabs").is_none());
+    // The Map and the tiles only: no Builds or Devices without a machine that holds them.
+    assert!(rt.find("fleet-tabs").is_some());
+    assert_eq!(
+        super::view::tabs(&rt.state),
+        [super::Tab::Map, super::Tab::Machines]
+    );
 }
 
 #[test]

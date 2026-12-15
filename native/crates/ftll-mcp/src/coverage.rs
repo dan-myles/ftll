@@ -326,6 +326,11 @@ pub const REQUESTS: &[(&str, Cover)] = &[
     ("subscribe_thread", Action("thread", "read")),
     ("subscribe_live", Action("git", "status")),
     ("subscribe_fleet", Action("machine", "status")),
+    // The fleet map (V2)
+    (
+        "subscribe_flows",
+        Excluded("live samples drive the visible map. A single tool read has no interval to measure a rate"),
+    ),
     ("subscribe_hub", Action("swarm", "list")),
     ("subscribe_grep", Action("files", "grep")),
     ("subscribe_automations", Action("automation", "list")),

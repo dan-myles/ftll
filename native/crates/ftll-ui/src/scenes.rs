@@ -331,6 +331,13 @@ pub const SCENES: &[Scene] = &[
     ("machines", crate::machines::scenes::screen),
     // Boat machines (V1)
     ("boat", crate::boat::scenes::screen),
+    // The fleet map (V2)
+    ("machines-map", crate::fleet::map::scenes::map),
+    ("machines-map-node", crate::fleet::map::scenes::node),
+    ("machines-map-link", crate::fleet::map::scenes::link),
+    ("machines-map-quiet", crate::fleet::map::scenes::quiet),
+    ("machines-map-one", crate::fleet::map::scenes::one),
+    ("machines-map-local", crate::fleet::map::scenes::local),
     ("boat-add", crate::boat::scenes::add),
     ("boat-confirm", crate::boat::scenes::confirm),
     ("boat-setting-up", crate::boat::scenes::setting_up),

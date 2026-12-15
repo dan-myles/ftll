@@ -226,6 +226,8 @@ impl Lane {
 
 struct Core {
     id: u64,
+    // The fleet map (V2): where its bytes count.
+    slot: usize,
     link: Link,
     send: Arc<SendSide>,
     ends: Mutex<Ends>,
@@ -302,6 +304,7 @@ impl LaneSender {
                     })
                     .map_err(|_| shared.close_reason())?,
             }
+            shared.traffic.sent(self.core.slot, chunk.len());
             data = rest;
         }
         Ok(())
@@ -349,6 +352,7 @@ impl LaneReceiver {
         }
         match self.events.recv().await {
             Some(LaneEvent::Data(data)) => {
+                self.core.link.shared.traffic.read(self.core.slot, data.len());
                 self.ungranted += data.len() as u64;
                 if self.ungranted >= self.window / 2 {
                     self.grant();
@@ -388,6 +392,7 @@ impl LaneReceiver {
 
 fn halves(
     link: &Link,
+    kind: LaneKind,
     id: u64,
     send: Arc<SendSide>,
     events: mpsc::UnboundedReceiver<LaneEvent>,
@@ -395,6 +400,7 @@ fn halves(
 ) -> Lane {
     let core = Arc::new(Core {
         id,
+        slot: crate::traffic::slot(Some(kind)),
         link: link.clone(),
         send,
         ends: Mutex::new(Ends::default()),
@@ -452,7 +458,7 @@ pub(crate) fn open(
         route: LaneRoute::Link,
     };
     let pending = PendingLane {
-        lane: Some(halves(link, id, send, events, window)),
+        lane: Some(halves(link, kind, id, send, events, window)),
         accepted: Some(accepted),
         deadline,
     };
@@ -494,7 +500,7 @@ pub(crate) async fn accept(link: &Link, ticket: &LaneTicket) -> Result<Lane, Lin
         );
     }
     // The lane exists from here: dropping it on any failure below cleans up the slot.
-    let lane = halves(link, id, send.clone(), events, window);
+    let lane = halves(link, ticket.kind, id, send.clone(), events, window);
     match shared.mux.clone() {
         Some(mux) => {
             // The lane's own stream, announced by the accept written first on it.

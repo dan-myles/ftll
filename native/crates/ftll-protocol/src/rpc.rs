@@ -168,6 +168,10 @@ pub enum Request {
     SubscribeBoard {
         view: crate::hub::board::BoardView,
     },
+    // The fleet map (V2)
+    /// What moves on each of the commander's links: [`StreamItem::Flows`] about every
+    /// [`crate::flows::SAMPLE_MS`] while subscribed. A commander's only.
+    SubscribeFlows,
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -214,6 +218,9 @@ pub enum StreamItem {
     /// A Board page ([`Request::SubscribeBoard`]), first when the subscription starts and again on
     /// each change. Not in the log: it moves no cursor.
     Board(Box<crate::hub::board::BoardPage>),
+    // The fleet map (V2)
+    /// One sample of the commander's links ([`Request::SubscribeFlows`]). Not in the log.
+    Flows(Box<crate::flows::Flows>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

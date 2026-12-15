@@ -25,7 +25,7 @@ pub mod router;
 mod satellites;
 mod subscriptions;
 // Hub core: hub subscribers send on the same path.
-pub(crate) use subscriptions::send as send_stream;
+pub(crate) use subscriptions::{BACKED_UP, send as send_stream};
 // terminal
 mod terminals;
 // Build hosts and device mirrors (F1)
@@ -465,6 +465,16 @@ impl Commander {
     /// Reads the core, for tests and checks.
     pub async fn read<T: Send + 'static>(&self, f: impl FnOnce(&Core) -> T + Send + 'static) -> T {
         self.with(move |inner| f(&inner.core)).await
+    }
+
+    // The fleet map (V2)
+    /// Each online machine with its newest link.
+    pub(crate) fn linked_machines(&self) -> Vec<(MachineId, u64, Link)> {
+        lock(&self.links)
+            .iter()
+            .filter(|(_, linked)| !linked.link.is_closed())
+            .map(|(machine, linked)| (machine.clone(), linked.generation.0, linked.link.clone()))
+            .collect()
     }
 
     /// `machine`'s newest link, while it is online.

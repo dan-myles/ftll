@@ -287,11 +287,25 @@ async fn a_read_client_follows_but_is_refused_message_send() {
 /// A paired app sees its own ID on each snapshot. Only admins can see the other apps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_fleet_identifies_each_app_on_its_own_link() {
+    use ftll_protocol::flows::{Flows, Peer};
+
     async fn next(client: &mut Client) -> Box<machine::Fleet> {
         let ftll_protocol::StreamItem::Fleet(fleet) = client.next_item_within(WAIT).await else {
             panic!("expected the fleet");
         };
         fleet
+    }
+
+    async fn flows(client: &mut Client) -> Box<Flows> {
+        client.request(Request::SubscribeFlows).await.unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            assert!(!remaining.is_zero(), "no link sample arrived");
+            if let ftll_protocol::StreamItem::Flows(sample) = client.next_item_within(remaining).await {
+                return sample;
+            }
+        }
     }
 
     let trial = Trial::new();
@@ -321,6 +335,20 @@ async fn the_fleet_identifies_each_app_on_its_own_link() {
         }
         assert!(Instant::now() < deadline, "the tablet never appeared");
     }
+
+    // The map follows the same visibility rules as the fleet, with one link for this app.
+    let read_only = flows(&mut viewer).await;
+    assert!(read_only.link(&Peer::Viewer).is_some());
+    assert!(
+        !read_only
+            .links
+            .iter()
+            .any(|link| matches!(link.peer, Peer::App(_)))
+    );
+    let visible = flows(&mut admin).await;
+    assert!(visible.link(&Peer::Viewer).is_some());
+    assert!(visible.link(&Peer::App(tablet)).is_some());
+    assert!(visible.link(&Peer::App(laptop)).is_none());
 
     let mut owner = trial.fleet.commander().client().await;
     owner.request(Request::SubscribeFleet).await.unwrap();

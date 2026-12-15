@@ -376,6 +376,15 @@ Settings choose a place (everywhere, a machine, a project) with hairline keys; t
 stays down. A page's first rows sit under a rule without a heading when the title already
 names them. Steppers read their value as a figure, singular for one ("1 build").
 
+Machines opens on Map. The commander sits in the middle, with satellites and paired apps around it.
+One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
+Hover a link figure for its route and round trip, or press it for lane rates. Arrow keys move
+between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zoom, and double-click
+to fit. The filters follow the transport channels. Turns includes control messages and loadout
+pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and 3D each have their
+own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The map stops
+following traffic when you leave it.
+
 Show “Loading machines…” until the commander sends its list. When only the home
 machine has registered, show its card before “No other machines yet”. If no machine
 has registered, explain that the commander alone cannot run threads. Give administrators
