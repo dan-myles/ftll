@@ -64,6 +64,23 @@ pub enum Update {
         topic: Topic,
         error: RpcError,
     },
+    // Connection lamp (O2)
+    /// What the link to the commander is: on connecting, and again when its route or round trip
+    /// changes.
+    Link(LinkInfo),
+}
+
+/// The link to the commander, as the app shows it (O2): who answered, on what build, and how the
+/// bytes travel.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LinkInfo {
+    /// The commander's name from the handshake.
+    pub name: String,
+    /// Its build, e.g. `ftll 0.1.1 (build 4f2a9c1e7b03)`.
+    pub software: Option<String>,
+    pub route: Option<ftll_protocol::machine::Route>,
+    /// The round trip in milliseconds, when the transport measures it.
+    pub rtt_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -460,6 +477,9 @@ impl ThreadView {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Store {
     pub connection: Connection,
+    // Connection lamp (O2)
+    /// The live link's route and round trip, while connected.
+    pub link: Option<LinkInfo>,
     /// The daemon log everything below came from.
     pub log: Option<LogId>,
     pub shell: Shell,
@@ -512,7 +532,11 @@ impl Store {
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
             }
-            Update::Disconnected { reason } => self.connection = Connection::Disconnected { reason },
+            Update::Disconnected { reason } => {
+                self.connection = Connection::Disconnected { reason };
+                self.link = None;
+            }
+            Update::Link(info) => self.link = Some(info),
             Update::Stream { topic, item } => self.apply_stream(topic, item),
             Update::Replied { .. } => self.last_error = None,
             Update::Failed { error, .. } => self.last_error = Some(error.message),

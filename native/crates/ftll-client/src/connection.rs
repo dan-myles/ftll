@@ -370,6 +370,7 @@ async fn run(
         done,
         next_blob: 0,
         links: watch::Sender::new(None),
+        link_info: None,
     };
     let cursor = Cursor::<()>::new();
     loop {
@@ -575,6 +576,9 @@ struct Connection {
     // terminal
     /// The live link, for terminal drivers, which outlive links.
     links: watch::Sender<Option<Link>>,
+    // Connection lamp (O2)
+    /// What the app was last told about the link.
+    link_info: Option<crate::store::LinkInfo>,
 }
 
 fn request(id: RequestId, request: Request) -> Payload {
@@ -612,6 +616,9 @@ impl Session for Connection {
             ..Live::default()
         };
         emit(&self.sink, Update::Connected { machine, log });
+        // Connection lamp (O2): who answered, on what build, and how.
+        self.link_info = Some(link_info(link, welcome));
+        emit(&self.sink, Update::Link(self.link_info.clone().expect("just set")));
         // terminal: drivers attach again on the new link.
         self.links.send_replace(Some(link.clone()));
 
@@ -657,8 +664,13 @@ impl Session for Connection {
 
 impl Connection {
     async fn serve_link(&mut self, link: &Link, mut incoming: Incoming) {
+        // Connection lamp (O2): the route and round trip, looked at every few seconds and said
+        // when they change enough to show.
+        let mut look = tokio::time::interval(LINK_LOOK);
+        look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = look.tick() => self.look_at_link(link),
                 op = self.ops.recv() => match op {
                     // Every handle is gone; the reconnect loop sees the shutdown next.
                     None => return,
@@ -680,7 +692,52 @@ impl Connection {
     }
 }
 
+/// How often the link's route and round trip are looked at.
+const LINK_LOOK: Duration = Duration::from_secs(5);
+
+/// The route a link reports, as the protocol names it, when its transport knows one (iroh). A
+/// loopback or pinned TLS link knows none; the app knows from its pairing whether that is this
+/// Mac's own commander.
+fn route_of(link: &Link) -> Option<ftll_protocol::machine::Route> {
+    use ftll_protocol::machine::Route;
+    link.route().map(|route| match route {
+        ftll_link::Route::Lan => Route::Lan,
+        ftll_link::Route::Direct => Route::Direct,
+        ftll_link::Route::Relayed => Route::Relayed,
+    })
+}
+
+fn link_info(link: &Link, welcome: &Welcome) -> crate::store::LinkInfo {
+    crate::store::LinkInfo {
+        name: welcome.name.clone(),
+        software: welcome.software.clone(),
+        route: route_of(link),
+        rtt_ms: link.rtt().map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX)),
+    }
+}
+
 impl Connection {
+    /// Says the link's route and round trip again when the route changed, or the round trip moved
+    /// by a quarter and at least 2 ms: small jitter isn't news.
+    fn look_at_link(&mut self, link: &Link) {
+        let Some(last) = &self.link_info else { return };
+        let route = route_of(link);
+        let rtt_ms = link.rtt().map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX));
+        let moved = match (last.rtt_ms, rtt_ms) {
+            (Some(was), Some(now)) => was.abs_diff(now) >= 2 && was.abs_diff(now) * 4 >= was,
+            (was, now) => was != now,
+        };
+        if route != last.route || moved {
+            let next = crate::store::LinkInfo {
+                route,
+                rtt_ms,
+                ..last.clone()
+            };
+            self.link_info = Some(next.clone());
+            emit(&self.sink, Update::Link(next));
+        }
+    }
+
     // Files panel
     /// Starts content search `id` on the live link, or fails it at once with none.
     fn start_grep(&mut self, id: RequestId, scope: Scope, query: GrepQuery) -> Result<(), LinkError> {

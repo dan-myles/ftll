@@ -42,7 +42,7 @@ pub use ftll_link::nearby::{self, Nearby, Seen};
 pub use local::LocalDaemon;
 pub use screen::{ScreenEvent, ScreenEvents, ScreenHandle};
 pub use stage::{StageEvent, StageEvents, StageHandle};
-pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
+pub use store::{Connection, LinkInfo, Shell, Store, ThreadView, Topic, Update};
 pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};
 
 /// Where the local FTLL listens unless told otherwise.
