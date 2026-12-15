@@ -254,6 +254,8 @@ impl State {
 
     pub fn open_machines(&mut self) {
         self.machines.open = true;
+        // Issues agents file (I1): one screen in the main column at a time.
+        self.feedback.open = false;
         // Settings and providers: one screen in the main column at a time.
         self.sidebar.settings = false;
         self.machines.error = None;

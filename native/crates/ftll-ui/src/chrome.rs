@@ -58,6 +58,11 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 (s.machines.open && !s.sidebar.settings)
                     .then(|| crate::machines::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
+            // Issues agents file (I1): their screen's own title row.
+            .children(
+                (s.feedback.open && !s.machines.open && !s.sidebar.settings)
+                    .then(|| crate::feedback::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
+            )
             // Pull requests (N3): their screen's own title row.
             .children(
                 (s.pulls.open.is_some() && !s.machines.open && !s.sidebar.settings)

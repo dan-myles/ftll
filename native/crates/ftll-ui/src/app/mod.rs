@@ -41,6 +41,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             crate::settings::view(s, &th)
         } else if s.machines.open {
             crate::machines::view::view(s, &th, window)
+        } else if s.feedback.open {
+            // Issues agents file (I1): their screen, from the rail.
+            crate::feedback::view::view(s, &th)
         } else if s.pulls.open.is_some() {
             // Pull requests (N3): a project's pull requests.
             crate::pulls::view::view(s, &th)

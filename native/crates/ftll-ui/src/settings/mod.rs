@@ -235,6 +235,8 @@ impl State {
         self.machines.open = false;
         // Pull requests (N3)
         self.close_pulls();
+        // Issues agents file (I1)
+        self.feedback.open = false;
         self.settings.error = None;
         let page = if keybindings {
             Page::Keybindings

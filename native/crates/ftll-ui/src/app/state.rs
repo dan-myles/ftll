@@ -48,6 +48,8 @@ pub struct State {
     pub approvals: crate::approvals::Ui,
     // Fleet UI
     pub machines: crate::machines::Machines,
+    // Issues agents file (I1)
+    pub feedback: crate::feedback::Feedback,
     // Boat machines (V1)
     pub boat: crate::boat::Boat,
     // Build hosts and device mirrors (F1)
@@ -116,6 +118,8 @@ impl State {
             if self.offline.unsent.as_ref().is_some_and(|m| &m.request == request));
         // Fleet UI: answers to pairing, approval, revocation and renames.
         self.machines_update(&update);
+        // Issues agents file (I1)
+        self.feedback_update(&update);
         // Boat machines (V1)
         self.boat_update(&update);
         // Builds (F2): the open build log's pages.
@@ -445,6 +449,8 @@ impl State {
         }
         // Fleet UI: opening a thread leaves the Machines screen.
         self.machines.open = false;
+        // Issues agents file (I1): and the Issues screen.
+        self.feedback.open = false;
         // Palette, keys and notifications: its notification has been seen.
         self.notify_opened(&thread);
         // Hub core: and the swarm page, which opens its chat after this.

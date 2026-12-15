@@ -70,6 +70,8 @@ pub mod keys;
 pub mod links;
 // Fleet UI
 pub mod machines;
+// Issues agents file (I1)
+pub mod feedback;
 // Motion (A1): what moves when the machine changes something.
 pub mod motion;
 pub mod notify;
