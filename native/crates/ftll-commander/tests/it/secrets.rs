@@ -309,3 +309,104 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
         "the bundle or anything else"
     );
 }
+
+/// The FTLL Vault (K3, `docs/SECRETS.md` §8.6): a commander that kept a secret before the Vault
+/// existed restarts with the Vault as its default. It copies the secret in. The old reference (as
+/// Boat's ledger holds it) resolves, the page reads it here, and the issue scrubber still gets its
+/// value. Nothing under the commander's folder holds the value in the clear but the old file store
+/// it came from, which is left in place.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep_working() {
+    const CANARY: &str = "ftll-k3-migration-canary-41d9";
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("commander");
+    let name = SecretName::new("provider/boat/api-key").unwrap();
+
+    // Before: the file store (as `FTLL_KEYCHAIN=file` gives on a headless commander).
+    let old: SecretRef = {
+        let commander = Commander::open(&dir, "hq").await.unwrap();
+        commander.set_secrets(Arc::new(KeychainStore::file(&dir)));
+        let store = commander.secrets();
+        let name = name.clone();
+        tokio::task::spawn_blocking(move || {
+            store
+                .put(&name, &ftll_secrets::SecretValue::new(CANARY), ftll_secrets::Metadata::default())
+                .unwrap()
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(old.scheme, ftll_secrets::Scheme::File);
+
+    // After: no store was ever chosen, so the Vault is the default, and it takes the secret in.
+    let commander = Commander::open(&dir, "hq").await.unwrap();
+    let state = commander.clone();
+    let (copied, left) = tokio::task::spawn_blocking(move || state.secrets_state().migrate()).await.unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(copied <= 1, "the start may already have copied it");
+    let store = commander.secrets();
+    assert_eq!(store.scheme(), ftll_secrets::Scheme::Vault);
+    let (resolved, scrubbed, page) = {
+        let state = commander.clone();
+        let old = old.clone();
+        tokio::task::spawn_blocking(move || {
+            let resolved = state.secrets().resolve(&old).unwrap().expose().to_owned();
+            let scrubbed: Vec<String> = state
+                .secrets_state()
+                .values()
+                .unwrap()
+                .iter()
+                .map(|value| value.expose().to_owned())
+                .collect();
+            let page = state.secrets_state().overview().unwrap();
+            (resolved, scrubbed, page)
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(resolved, CANARY);
+    assert_eq!(scrubbed, vec![CANARY.to_owned()], "the scrubber still knows the migrated value");
+    let info = page.secrets.iter().find(|s| s.name == name.as_str()).unwrap();
+    assert_eq!(info.readable, Readable::Ok, "read here, not kept elsewhere");
+    assert_eq!(page.store, Store::Vault);
+
+    // A second start copies nothing more.
+    let state = commander.clone();
+    let (copied, _) = tokio::task::spawn_blocking(move || state.secrets_state().migrate()).await.unwrap();
+    assert_eq!(copied, 0);
+
+    // The vault folder holds no value in the clear.
+    assert!(holding(&dir.join("vault"), CANARY.as_bytes()).is_empty());
+
+    // An export carries the vault sealed under its passphrase, and the commander imported from it
+    // answers the same old reference. The bundle never holds the value in the clear.
+    let bundle_path = root.path().join("hq.ftll");
+    let (from, to) = (dir.clone(), bundle_path.clone());
+    tokio::task::spawn_blocking(move || bundle::export(&from, &to, PASSPHRASE, false, bundle::KeyStore::File))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(holding(root.path(), CANARY.as_bytes()).iter().all(|p| p != &bundle_path), "the bundle holds the value");
+    let into = root.path().join("moved");
+    let from = bundle_path.clone();
+    let target = into.clone();
+    tokio::task::spawn_blocking(move || {
+        bundle::import(&from, &target, bundle::KeyStore::File, |_| Ok(PASSPHRASE.to_owned().into()), |_| {})
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let mode = |p: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(mode(&into.join("vault")), 0o700);
+    assert_eq!(mode(&into.join("vault/key")), 0o600);
+    let moved = Commander::open(&into, "hq").await.unwrap();
+    let old2 = old.clone();
+    let value = tokio::task::spawn_blocking(move || moved.secrets().resolve(&old2).unwrap().expose().to_owned())
+        .await
+        .unwrap();
+    assert_eq!(value, CANARY);
+}

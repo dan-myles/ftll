@@ -47,6 +47,11 @@ use crate::loadout::seal::Sealer;
 pub const MAGIC: &[u8] = b"FTLL-BUNDLE 1\n";
 /// The bundle format this build writes and the newest it reads.
 pub const FORMAT: u32 = 1;
+// The FTLL Vault (K3): its folder, database and key file under the commander's folder.
+const VAULT: &str = "vault";
+const VAULT_DB: &str = "vault.sqlite";
+const VAULT_KEY: &str = "key";
+
 /// The entry holding the sealed secrets; first, so a wrong passphrase is found at once.
 pub const SECRETS: &str = "secrets.sealed";
 /// PBKDF2-HMAC-SHA256 rounds for the passphrase (OWASP's 2023 figure).
@@ -104,6 +109,11 @@ struct Secrets {
     key: Option<String>,
     /// The identity files, by path, as hex.
     files: Vec<(String, String)>,
+    // The FTLL Vault (K3)
+    /// The vault's key file, when the commander has a vault: it travels only sealed, here, and
+    /// the vault's database (already sealed under it) as the entry `vault/vault.sqlite`.
+    #[serde(default)]
+    vault: Option<String>,
 }
 
 impl Drop for Secrets {
@@ -114,6 +124,9 @@ impl Drop for Secrets {
         }
         for (_, bytes) in &mut self.files {
             bytes.zeroize();
+        }
+        if let Some(vault) = &mut self.vault {
+            vault.zeroize();
         }
     }
 }
@@ -245,6 +258,8 @@ fn allowed(path: &str) -> bool {
         None => [DATABASE, snapshot::REACH, SECRETS].contains(&path),
         Some((folder, name)) if folder == MIRRORS => mirror(name),
         Some((folder, name)) if folder == crate::blobs::FOLDER => blob(name),
+        // The FTLL Vault (K3): its database, sealed already.
+        Some((folder, name)) if folder == VAULT => name == VAULT_DB,
         Some(_) => false,
     }
 }
@@ -382,9 +397,19 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     // The secrets: the key from the keychain this commander uses, and its identity files.
     let keychain = keys.at(dir);
     let key = keychain.get(&key_account(&log))?.map(|key| key.trim().to_owned());
+    // The FTLL Vault (K3): its database copied online beside the others, its key only sealed.
+    let vault_db = dir.join(VAULT).join(VAULT_DB);
+    let vault = if vault_db.is_file() {
+        private_folder(&staging.path().join(VAULT))?;
+        snapshot::online_copy(&vault_db, &staging.path().join(VAULT).join(VAULT_DB))?;
+        Some(std::fs::read_to_string(dir.join(VAULT).join(VAULT_KEY))?)
+    } else {
+        None
+    };
     let mut secrets = Secrets {
         key,
         files: Vec::new(),
+        vault,
     };
     for (path, file) in identity(dir)? {
         let bytes = Zeroizing::new(std::fs::read(file)?);
@@ -405,7 +430,10 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     // Every entry and where its bytes come from: the secrets first, then the databases, then
     // the blobs, straight from the live folder (content-addressed, never changed in place).
     let mut sources: Vec<(Entry, PathBuf)> = Vec::new();
-    let staged = std::iter::once(PathBuf::from(SECRETS)).chain(snapshot.files.iter().cloned());
+    let vault_entry = staging.path().join(VAULT).join(VAULT_DB);
+    let staged = std::iter::once(PathBuf::from(SECRETS))
+        .chain(snapshot.files.iter().cloned())
+        .chain(vault_entry.is_file().then(|| PathBuf::from(VAULT).join(VAULT_DB)));
     for relative in staged {
         let path = staging.path().join(&relative);
         let (size, sha256) = file_hash(&path)?;
@@ -733,6 +761,23 @@ pub fn import(
             })?;
         }
         ftll_link::tls::write_private(&target, &bytes)?;
+    }
+
+    // The FTLL Vault (K3): its key, private, beside the database that came as an entry. A bundle
+    // with one but not the other is refused: half a vault opens nothing.
+    let vault_folder = staging.path().join(VAULT);
+    match (&secrets.vault, vault_folder.join(VAULT_DB).is_file()) {
+        (Some(key), true) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&vault_folder, std::fs::Permissions::from_mode(0o700))?;
+                std::fs::set_permissions(vault_folder.join(VAULT_DB), std::fs::Permissions::from_mode(0o600))?;
+            }
+            ftll_link::tls::write_private(&vault_folder.join(VAULT_KEY), key.as_bytes())?;
+        }
+        (None, false) => {}
+        _ => return Err(invalid("the bundle's vault is incomplete: its key and its database must come together")),
     }
 
     // The database is whole and is this commander's.

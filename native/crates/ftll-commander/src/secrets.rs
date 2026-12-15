@@ -52,7 +52,8 @@ pub fn chosen(conn: &Connection) -> rusqlite::Result<Store> {
         .optional()?;
     Ok(text
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Store::Keychain))
+        // The FTLL Vault (K3) is the default: a commander that never chose a store uses it.
+        .unwrap_or(Store::Vault))
 }
 
 fn choose(conn: &Connection, store: &Store) -> rusqlite::Result<()> {
@@ -101,6 +102,14 @@ fn forget(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
 /// The store `choice` names, with the keychain's file store under `dir`.
 pub fn open(choice: &Store, dir: &Path) -> Arc<dyn SecretStore> {
     match choice {
+        // The FTLL Vault (K3). A vault that won't open fails closed, saying why.
+        #[cfg(unix)]
+        Store::Vault => match ftll_secrets::vault::VaultStore::open(dir) {
+            Ok(vault) => Arc::new(vault),
+            Err(error) => Arc::new(Unopened(error.to_string())),
+        },
+        #[cfg(not(unix))]
+        Store::Vault => Arc::new(Unopened("the FTLL Vault needs macOS or Linux".into())),
         Store::Keychain => Arc::new(KeychainStore::open(dir)),
         Store::Helper { argv } => Arc::new(HelperStore::new(HelperConfig { argv: argv.clone() })),
         Store::Deadbolt { program, vault } => Arc::new(DeadboltStore::new(DeadboltConfig {
@@ -108,6 +117,39 @@ pub fn open(choice: &Store, dir: &Path) -> Arc<dyn SecretStore> {
             vault: vault.clone(),
             env: Vec::new(),
         })),
+    }
+}
+
+/// A store that couldn't open: every call fails closed with why.
+struct Unopened(String);
+
+impl Unopened {
+    fn error(&self) -> SecretError {
+        SecretError::Unavailable { reason: self.0.clone() }
+    }
+}
+
+impl SecretStore for Unopened {
+    fn scheme(&self) -> ftll_secrets::Scheme {
+        ftll_secrets::Scheme::Vault
+    }
+    fn describe(&self) -> String {
+        "the FTLL Vault".into()
+    }
+    fn status(&self) -> ftll_secrets::Status {
+        ftll_secrets::Status::Unavailable { reason: self.0.clone() }
+    }
+    fn resolve(&self, _: &SecretRef) -> Result<SecretValue, SecretError> {
+        Err(self.error())
+    }
+    fn put(&self, _: &SecretName, _: &SecretValue, _: Metadata) -> Result<SecretRef, SecretError> {
+        Err(self.error())
+    }
+    fn rotate(&self, _: &SecretRef, _: &SecretValue) -> Result<SecretRef, SecretError> {
+        Err(self.error())
+    }
+    fn delete(&self, _: &SecretRef) -> Result<(), SecretError> {
+        Err(self.error())
     }
 }
 
@@ -162,7 +204,7 @@ impl Secrets {
             .run(references)?
             .into_iter()
             .map(|reference| {
-                let readable = if reference.scheme != store.scheme() {
+                let readable = if !store.accepts(&reference) {
                     Readable::Elsewhere
                 } else if let Some(message) = &blocked {
                     Readable::Blocked {
@@ -212,7 +254,7 @@ impl Secrets {
             .run(references)
             .ok()?
             .into_iter()
-            .find(|reference| reference.name == name && reference.scheme == store.scheme())?;
+            .find(|reference| reference.name == name && store.accepts(reference))?;
         store
             .resolve(&reference)
             .ok()
@@ -227,7 +269,7 @@ impl Secrets {
         let held: Vec<SecretRef> = self
             .run(references)?
             .into_iter()
-            .filter(|reference| reference.scheme == store.scheme())
+            .filter(|reference| store.accepts(reference))
             .collect();
         let mut out = Vec::new();
         for reference in &held {
@@ -238,6 +280,45 @@ impl Secrets {
             }
         }
         Ok(out)
+    }
+
+    // The FTLL Vault (K3)
+    /// Copies every keychain or file secret this commander has a reference to into the Vault,
+    /// when the Vault is the active store (`docs/SECRETS.md` §8.6). The keychain entries stay. A
+    /// secret already copied is skipped, so this runs at every start and does work once.
+    /// Returns how many it copied and the names it couldn't read (never a value). Blocking.
+    #[cfg(unix)]
+    pub fn migrate(&self) -> (usize, Vec<String>) {
+        use ftll_secrets::Scheme;
+        if self.active().0 != Store::Vault {
+            return (0, Vec::new());
+        }
+        let Ok(vault) = ftll_secrets::vault::VaultStore::open(&self.dir) else {
+            return (0, Vec::new());
+        };
+        let Ok(known) = self.run(references) else {
+            return (0, Vec::new());
+        };
+        let mut copied = 0;
+        let mut left = Vec::new();
+        for reference in known {
+            if !matches!(reference.scheme, Scheme::Keychain | Scheme::File) || vault.accepts(&reference) {
+                continue;
+            }
+            let from = if reference.scheme == Scheme::File {
+                KeychainStore::file(&self.dir)
+            } else {
+                KeychainStore::open(&self.dir)
+            };
+            match from.resolve(&reference).and_then(|value| vault.import(&reference, &value)) {
+                Ok(_) => copied += 1,
+                Err(error) => {
+                    tracing::warn!(secret = %reference.name, "couldn't copy a secret into the vault: {error}");
+                    left.push(reference.name.to_string());
+                }
+            }
+        }
+        (copied, left)
     }
 
     /// Keeps secrets in `choice` from now on, durably.
@@ -255,7 +336,7 @@ impl Secrets {
         let known = self.run(references)?;
         let here = known
             .iter()
-            .find(|reference| reference.name == *name && reference.scheme == store.scheme());
+            .find(|reference| reference.name == *name && store.accepts(reference));
         if let Some(reference) = here {
             match store.rotate(reference, value) {
                 Err(SecretError::NotFound { .. }) => {}
@@ -296,7 +377,7 @@ impl Secrets {
             if reference.name != *name {
                 continue;
             }
-            if reference.scheme == store.scheme() {
+            if store.accepts(&reference) {
                 store.delete(&reference)?;
             } else {
                 // Its store isn't this one: drop only the reference.
@@ -337,6 +418,10 @@ impl SecretStore for Recorded {
 
     fn resolve(&self, reference: &SecretRef) -> Result<SecretValue, SecretError> {
         self.store.resolve(reference)
+    }
+
+    fn accepts(&self, reference: &SecretRef) -> bool {
+        self.store.accepts(reference)
     }
 
     fn put(

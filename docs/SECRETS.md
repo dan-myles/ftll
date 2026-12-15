@@ -22,10 +22,10 @@ satellites, VMs or clients.
 SecretRef { scheme, name, version, metadata { label, owner, created_ms, updated_ms } }
 ```
 
-- `scheme` is the kind of store: `keychain`, `file`, `helper` (the operator's vault), `deadbolt` or
-  `memory` (tests). A reference resolves only in a store of its own scheme.
-- `name` is the secret's name in that store, for example `provider/boat/api-key`. It uses lowercase
-  letters, digits and `._-/`, and has no `..`.
+- `scheme` is the kind of store: `vault` (the FTLL Vault, the default), `keychain`, `file`, `helper`
+  (the operator's vault), `deadbolt` or `memory` (tests). A reference resolves only in a store of its own scheme.
+- `name` is the secret's name in that store, for example `provider/boat/api-key` or a loadout's
+  `GITHUB_TOKEN`. It uses ASCII letters, digits and `._-/`, and has no `..`.
 - `version` starts at 1 and goes up with each rotation. The scheme and name stay the same, so
   whoever holds the reference keeps working, and an older version resolves to the newest value.
 - `metadata` is for lists and audits. It holds nothing derived from the value: no prefix, suffix,
@@ -51,7 +51,8 @@ quiet fallback to a file: if the keychain fails, the call fails.
 
 | Store | Scheme | Survives a commander move | Use |
 | --- | --- | --- | --- |
-| OS keychain | `keychain` | No | The default on one machine |
+| **FTLL Vault** | `vault` | Through `ftll export`, sealed under its passphrase | **The default** (§8) |
+| OS keychain | `keychain` | No | The default before the Vault; its secrets are copied into the Vault |
 | 0600 file | `file` | No | Tests, and `FTLL_KEYCHAIN=file` on headless boxes |
 | Operator vault | `helper` | Yes, once the operator authorises the new commander | **The supported portable path** |
 | Deadbolt | `deadbolt` | Yes, once the new commander is approved into the vault | Opt-in, alpha (§5) |
@@ -289,10 +290,13 @@ Everything the Vault keeps is in one folder, `<commander data>/vault/` (mode 070
 - **The key file is written once,** to a temporary file opened exclusively, then synced and renamed
   into place. The vault refuses to open a key file or folder that other users can read. It says so,
   with the `chmod` that fixes it, and doesn't fall back.
-- **Kept out of backups.** The `vault` folder is never copied into `ftll export` or the nightly
-  backup. An export carries each value sealed again under the export's own passphrase (as it
-  already does for loadout secrets). On macOS the folder is excluded from Time Machine
-  (`tmutil addexclusion`). The database of references, which holds no value, travels as before.
+- **Backups and exports.** The nightly backup copies the databases only, so it holds references and
+  no vault. `ftll export` carries the vault so a move keeps its secrets. `vault.sqlite`, already
+  sealed, goes as an entry. The key file goes only inside the bundle's `secrets.sealed` entry:
+  AES-256-GCM under a key derived from the export's passphrase, the same way the loadout key and
+  the commander's identity already travel. A bundle without the passphrase opens no secret. On
+  macOS the vault folder is excluded from Time Machine (`tmutil addexclusion`), so a Time Machine
+  disk never holds the key beside the vault.
 - **In memory.** Values are `SecretValue` (zeroed on drop, no `Debug`, `Display`, `Clone` or
   `Serialize`). The master and sealing keys are zeroed on drop too.
 
@@ -324,8 +328,8 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 - **A lost or stolen disk** with FileVault or LUKS on. The key and the rows are in the encrypted
   volume.
 - **Another user on the same machine.** Both files are 0600 in a 0700 folder.
-- **A leaked backup or export.** Exports and FTLL's backups never contain the vault folder. An
-  export's values are sealed under its passphrase. Time Machine is told to skip the folder.
+- **A leaked backup or export.** A nightly backup holds no vault. An export holds the vault's key
+  only sealed under its passphrase. Time Machine is told to skip the vault folder.
 - **Leaks into transcripts, prompts, logs and issues.** Values are never returned to the model, put
   in a prompt or logged. Every resolved value is scrubbed from command output before an agent or a
   transcript sees it (§8.4), along with its base64, hex and URL-encoded forms.
@@ -378,8 +382,8 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 - `ftll secret set NAME` (the value from stdin, or typed unseen) and Settings › Secrets add or
   replace a secret. A replacement is a rotation: the version goes up and the reference stays.
 - **Revoke** removes a secret. The next use fails, saying it was removed.
-- **Move:** `ftll export` seals every value under the export's passphrase. `ftll import` on the new
-  commander opens them into its own vault.
+- **Move:** `ftll export` carries the vault, with its key sealed under the export's passphrase.
+  `ftll import` on the new commander puts both back, private, and every reference resolves there.
 - **Audit:** every use is recorded on the commander: which secret, which machine, which thread or
   agent, which command, and when. Never the value. Settings › Secrets shows the record, and lists
   what each machine has received.
