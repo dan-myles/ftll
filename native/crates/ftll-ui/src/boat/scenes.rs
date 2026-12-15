@@ -56,7 +56,8 @@ fn rented(
         provider_status: status.into(),
         health: health.into(),
         op: op.map(Into::into),
-        machine: (health != "pending").then(|| name.into()),
+        // Its satellite registered only once past pairing.
+        machine: (!matches!(health, "pending" | "pairing")).then(|| name.into()),
         error: None,
         stops_at: (state == "running").then_some(NOW + 42 * 60_000),
         cost_micro_dollars: cost,

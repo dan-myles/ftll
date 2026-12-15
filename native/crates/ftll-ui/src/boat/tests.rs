@@ -37,7 +37,7 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     let mut rt = Runtime::new(
         state,
         view,
-        (1440.0, 1400.0),
+        (1440.0, 2400.0),
         Env {
             system_dark: true,
             scale: 2.0,
@@ -122,10 +122,22 @@ fn the_key_goes_once_from_a_secure_field_and_a_refusal_says_why() {
 #[test]
 fn each_act_is_confirmed_with_what_happens_to_running_work() {
     let (mut rt, recorder) = runtime(scenes::screen);
-    // The two states read apart: running at Boat, its satellite offline.
+    // Each rented machine shows once: in its fleet tile, the provider readout beside the
+    // satellite's own state, which can disagree (running at Boat, its satellite offline).
+    assert!(
+        shown(&rt, "machine-boat-boat-71be04"),
+        "the fleet tile carries the Boat chip"
+    );
     assert_eq!(text(&rt, "boat-provider-i2").as_deref(), Some("Running"));
-    assert_eq!(text(&rt, "boat-health-i2").as_deref(), Some("Offline"));
-    assert_eq!(text(&rt, "boat-health-i1").as_deref(), Some("Healthy"));
+    assert!(
+        text(&rt, "machine-load-boat-71be04")
+            .unwrap()
+            .starts_with("Offline")
+    );
+    assert!(
+        !shown(&rt, "boat-machine-i2"),
+        "no second tile in the Boat section"
+    );
 
     // Stop: a confirm first, nothing sent until it is pressed.
     press(&mut rt, "boat-stop-i1");
@@ -223,4 +235,17 @@ fn disconnect_asks_first_and_says_what_stays() {
     });
     rt.frame(1.0 / 60.0);
     assert!(text(&rt, "boat-note").unwrap().contains("3 FTLL machines remain"));
+}
+
+#[test]
+fn a_machine_still_joining_shows_in_the_boat_section_with_both_states() {
+    let (rt, _) = runtime(scenes::setting_up);
+    // No satellite yet, so no fleet tile: its full tile stays in the Boat section.
+    assert!(shown(&rt, "boat-machine-i4"));
+    assert_eq!(text(&rt, "boat-provider-i4").as_deref(), Some("Running"));
+    assert_eq!(
+        text(&rt, "boat-health-i4").as_deref(),
+        Some("Joining this commander")
+    );
+    assert!(text(&rt, "boat-op-i4").unwrap().contains("Installing FTLL"));
 }
