@@ -1,8 +1,8 @@
 # Issues agents file
 
-Status: PRs 1 and 2 of 3 built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue`
-with scrubbing and dedup, the per-turn nudge, and the Issues screen. The swarm, hub, automation and
-Board links (PR 3) come next.
+Status: built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue` with scrubbing and
+dedup, the per-turn nudge (#75), the Issues screen (#79), and the swarm, hub, automation and Board
+links with a real gateway e2e (PR 3).
 
 The user, 2026-12-15: "we want this in our swarm implementation! a way to file issues!"
 
@@ -99,13 +99,33 @@ issues span every project and machine.
 - Answers are bound to their request: an older list answer never replaces a newer one, and an
   issue's answer shows only while that issue is open. A change reads the list again.
 
-## 6. Not built (on purpose)
+## 6. Issues in swarms
+
+- **The hub hears of it.** A new issue (not another report of an open one) is an `issue_filed`
+  event in its project hub's inbox, only when that hub is on. The PM wakes as it does for other
+  events.
+- **Automations.** `issue_filed` is a trigger: a project's automation can start a thread or wake
+  its swarm when an agent files an issue. It shares the Board triggers' guard of
+  30 fires an hour, and a thread an automation started never fires that automation again.
+- **Swarm status.** `ftll_swarm status` lists each batch's `issues_filed`, and a batch's report
+  ends with the issues its threads filed.
+- **Triage by a swarm.** A project hub's PM or a named swarm's captain whose settings say
+  `triage_issues` gets `triage` and `merge` in `ftll_issue`. Other agents are refused. People can
+  always triage on the Issues screen.
+- **A Board task.** "Make a task" on an issue's page makes it a task on the Board of the project
+  that first hit it. The task is titled `Issue #N: …`, with the intent, the details quoted and the
+  workaround in its body, and labelled `issue` plus the issue's tags. It runs once per issue: the
+  Board change goes under a request id made from the issue, so a second press, or a resend after
+  a crash between the task and the link, lands on the same task. The issue shows `Board task #N`,
+  and once that task is done, the page offers to close the issue.
+
+## 7. Not built (on purpose)
 
 - **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
   presses it, only to the project's own repository, and never automatically.
 - **Sharing issues across commanders.** One commander's issues stay on that commander.
 
-## 7. Tests
+## 8. Tests
 
 - `cargo test -p ftll-commander --test it tools::issues::`, with two satellites on the scripted
   backend calling `ftll_issue` over their satellites' MCP endpoints:
@@ -118,7 +138,20 @@ issues span every project and machine.
   - a locked vault refuses a report;
   - a canary secret and a bearer token appear in no reply and no issue row, while hosts and paths
     stay.
+- `tools::issues::an_issue_reaches_the_swarm_and_becomes_a_board_task`: with the hub on, a filed
+  issue lands in its inbox and fires `issue_filed`. The PM, given triage, triages and merges,
+  while a worker is refused. Make a task runs once, and the task finishing shows on the issue.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
+- **Real** (`scripts/e2e/issues.sh`, `e2e_issues::`): `ftll commander` and a satellite with its
+  own `opencode serve`, on the user's gateway through BYOK.
+  - A worker runs a deliberately broken `check.sh` that prints a secret the commander keeps, and
+    files one issue with a workaround.
+  - A second worker joins it as a second report.
+  - The canary is in no reply and no issue row; the host and path stay.
+  - A person makes it a Board task.
+  - 2026-12-15, `claude-haiku-5-5`: one issue, two reports, the workaround, then task #1, in 29 s.
+    In that run the model wrote `[REDACTED]` over the key itself before calling the tool. FTLL's
+    own scrub of a known secret is proven by `tools::issues::agents_file_issues_that_dedupe_scrub_and_triage`.
 - `cargo test -p ftll-ui --lib feedback::`: the rail opens the screen; a stale list answer is
   dropped; scope, status and sort filters; an issue's page; triage; a comment sent and cleared;
   Open thread. Scenes: `fleet-issues`, `fleet-issues-page`, `fleet-issues-empty`.

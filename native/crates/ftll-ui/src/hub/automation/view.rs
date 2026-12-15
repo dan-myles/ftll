@@ -116,6 +116,8 @@ fn trigger_words(s: &State, a: &Automation) -> String {
                 format!("Cuando una tarea del tablero pase a «{status}»")
             }
         },
+        // Issues agents file (I1)
+        Trigger::IssueFiled => "Cuando un agente registre una incidencia".into(),
     }
 }
 

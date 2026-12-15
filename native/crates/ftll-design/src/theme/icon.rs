@@ -305,9 +305,18 @@ lucide!(
     r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
 );
 
+// Issues agents file (I1): the Issues screen's rail entry.
+lucide!(
+    FLAG,
+    "flag",
+    r#"<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>"#
+);
+
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 54] {
+pub fn all() -> [&'static Icon; 55] {
     [
+        // Issues agents file (I1)
+        &FLAG,
         // Baku (B1)
         &BOX,
         // Build hosts and device mirrors (F1)

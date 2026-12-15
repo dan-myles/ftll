@@ -239,3 +239,16 @@ pub fn issues_empty(s: &mut State) {
         stats: Stats::default(),
     });
 }
+
+/// An issue made into a Board task that is done: the page offers to close it.
+pub fn issue_task_done(s: &mut State) {
+    issue_page(s);
+    if let Some(issue) = &mut s.feedback.issue {
+        issue.summary.status = ftll_protocol::feedback::Status::InProgress;
+        issue.summary.task = Some(ftll_protocol::feedback::TaskLink {
+            project: ProjectId("prj_ftll".into()),
+            seq: 31,
+            done: true,
+        });
+    }
+}

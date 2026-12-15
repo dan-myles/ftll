@@ -385,3 +385,6 @@ The user said: "yeah go with auto as default". This replaces the brief's default
 - **Dedup by title words.** A report joins an open issue when their titles share at least 60% of their words. That's simple, deterministic and explainable; nothing semantic.
 - **Fail closed on a shut vault.** If K2's store holds references but won't answer, a report is refused rather than stored without its known-values scrub.
 - **Merged duplicates leave the lists.** They are closed and carry `merged_into`; their number still opens them.
+- **Triage by a swarm is opt-in.** The swarm setting `triage_issues` (off when left out) lets a PM or captain triage and merge through `ftll_issue`; workers never can, and people always can.
+- **One Board task per issue,** on the project that hit it first, made under a request id derived from the issue so a resend can't make two.
+- **The Issues screen's rail glyph is a flag** (`icon::FLAG`, added to ftll-design), not a filter.

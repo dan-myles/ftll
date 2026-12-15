@@ -139,6 +139,9 @@ pub struct Comment {
 pub struct TaskLink {
     pub project: ProjectId,
     pub seq: u64,
+    /// The task is done: the issue's page offers to close the issue.
+    #[serde(default)]
+    pub done: bool,
 }
 
 /// An issue as a list shows it.
@@ -299,6 +302,10 @@ pub enum Command {
     /// with `into`.
     #[serde(rename = "feedback.merge")]
     Merge { seq: u64, into: u64 },
+    /// Makes `seq` a task on `project`'s Board, linked both ways; once per issue. Replies
+    /// [`Reply::Issue`].
+    #[serde(rename = "feedback.task")]
+    Task { seq: u64, project: ProjectId },
 }
 
 impl Command {

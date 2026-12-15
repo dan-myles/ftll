@@ -310,3 +310,180 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
         assert!(!row.contains(CANARY), "{row}");
     }
 }
+
+/// The swarm side: a filed issue reaches the project hub's inbox and fires `issue_filed`; the
+/// PM, given triage, triages and merges while a worker can't; a person makes it a Board task, once,
+/// and finishing the task shows on the issue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_issue_reaches_the_swarm_and_becomes_a_board_task() {
+    use ftll_protocol::automation::{self as auto, Action, Draft, Template, Trigger};
+    use ftll_protocol::hub::board::{self, TaskStatus};
+
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        _root: root,
+        ..
+    } = fleet().await;
+    commander.set_secrets(Arc::new(MemoryStore::new()));
+    let enable = Command::Hub(ftll_protocol::hub::Command::Enable {
+        project: project.id.clone(),
+        goal: Some("Ship the login page".into()),
+        machine: Some("sat-1".into()),
+    });
+    assert_eq!(app.command(enable).await, Ok(Reply::Accepted));
+    let configure = Command::Hub(ftll_protocol::hub::Command::Configure {
+        project: project.id.clone(),
+        settings: ftll_protocol::hub::Settings {
+            coalesce_ms: Some(600_000),
+            triage_issues: Some(true),
+            ..Default::default()
+        },
+    });
+    assert_eq!(app.command(configure).await, Ok(Reply::Accepted));
+    let db = || rusqlite::Connection::open(root.path().join("commander").join("commander.sqlite")).unwrap();
+    let pm_id = until("the PM", async || {
+        db().query_row(
+            "SELECT pm FROM hubs WHERE project = ?1",
+            [project.id.as_str()],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .map(ThreadId)
+    })
+    .await;
+    let pm = commander
+        .read({
+            let pm = pm_id.clone();
+            move |core| ftll_commander::hub::mirrored(core, &pm)
+        })
+        .await
+        .unwrap();
+    let watch = Command::Automation(auto::Command::Create {
+        project: project.id.clone(),
+        draft: Draft {
+            name: "Look at new issues".into(),
+            trigger: Trigger::IssueFiled,
+            action: Action::StartThread {
+                template: Template {
+                    brief: "Look at the issue".into(),
+                    ..Template::default()
+                },
+            },
+        },
+    });
+    assert!(app.command(watch).await.is_ok());
+
+    let worker = create(&mut app, &project, "sat-2").await;
+    let report = |title: &str| {
+        json!({
+            "action": "report",
+            "title": title,
+            "intent": "Build the login page.",
+            "details": "`pnpm i` failed: ERR_PNPM_LOCKFILE_BREAKING_CHANGE in /srv/app/pnpm-lock.yaml",
+            "workaround": "Used npm ci.",
+        })
+    };
+    let (text, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "issue",
+        report("pnpm lockfile breaks install"),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let inbox: i64 = db()
+        .query_row(
+            "SELECT count(*) FROM hub_inbox WHERE kind = 'issue_filed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(inbox, 1, "the hub hears of it");
+    let fired: i64 = db()
+        .query_row(
+            "SELECT count(*) FROM automation_fires WHERE key LIKE '%/on/issue/%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(fired, 1, "issue_filed fired");
+
+    // The PM triages; the worker can't.
+    let triage = json!({ "action": "triage", "issue": "#1", "status": "todo", "priority": 0 });
+    let (text, error) = agent(&mut app, &commander, &worker, "issue", triage.clone()).await;
+    assert!(error && text.contains("Only a swarm's orchestrator"), "{text}");
+    let (text, error) = agent(&mut app, &commander, &pm, "issue", triage).await;
+    assert!(!error, "{text}");
+    let (text, _) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "issue",
+        report("Install breaks on a fresh clone"),
+    )
+    .await;
+    assert_eq!(json_of(&text)["filed"], "#2", "{text}");
+    let (text, error) = agent(
+        &mut app,
+        &commander,
+        &pm,
+        "issue",
+        json!({ "action": "merge", "issue": 2, "into": 1 }),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let issue = issue_reply(
+        app.command(Command::Feedback(wire::Command::Get { seq: 1 }))
+            .await,
+    );
+    assert_eq!(
+        (
+            issue.summary.status,
+            issue.summary.priority,
+            issue.summary.reports
+        ),
+        (Status::Todo, 0, 2)
+    );
+
+    // A person makes it a task, once; the task finishing shows on the issue.
+    let make = || {
+        Command::Feedback(wire::Command::Task {
+            seq: 1,
+            project: project.id.clone(),
+        })
+    };
+    let made = issue_reply(app.command(make()).await);
+    let task = made.summary.task.clone().expect("linked to a task");
+    let again = issue_reply(app.command(make()).await);
+    assert_eq!(
+        again.summary.task.as_ref().map(|t| t.seq),
+        Some(task.seq),
+        "one task per issue"
+    );
+    let title: String = db()
+        .query_row(
+            "SELECT title || ' ' || body FROM board_tasks WHERE project = ?1 AND seq = ?2",
+            rusqlite::params![project.id.as_str(), task.seq],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        title.contains("Issue #1") && title.contains("ERR_PNPM_LOCKFILE"),
+        "{title}"
+    );
+    let done = Command::Board(board::Command::TaskSetStatus {
+        project: project.id.clone(),
+        seq: task.seq,
+        status: TaskStatus::Done,
+    });
+    assert_eq!(app.command(done).await, Ok(Reply::Accepted));
+    let issue = issue_reply(
+        app.command(Command::Feedback(wire::Command::Get { seq: 1 }))
+            .await,
+    );
+    assert!(issue.summary.task.is_some_and(|t| t.done));
+}

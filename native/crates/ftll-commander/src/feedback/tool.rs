@@ -157,6 +157,60 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
         }
         Args::Comment { issue, body } => comment(ctx, issue.0, &body, false).await,
         Args::Workaround { issue, body } => comment(ctx, issue.0, &body, true).await,
+        Args::Triage {
+            issue,
+            status,
+            priority,
+            tags,
+        } => {
+            let status = match status.as_deref().map(|text| wire::Status::parse(text.trim())) {
+                Some(None) => return refused("`status` is triage, todo, in_progress, blocked or closed."),
+                Some(Some(status)) => Some(status),
+                None => None,
+            };
+            let triage = wire::Triage {
+                status,
+                priority,
+                tags,
+            };
+            if let Err(why) = (wire::Command::Triage {
+                seq: issue.0,
+                triage: triage.clone(),
+            })
+            .validate()
+            {
+                return refused(why);
+            }
+            triaged(ctx, Op::Triage { seq: issue.0, triage }).await
+        }
+        Args::Merge { issue, into } if issue == into => refused("An issue can't be merged into itself."),
+        Args::Merge { issue, into } => {
+            triaged(
+                ctx,
+                Op::Merge {
+                    seq: issue.0,
+                    into: into.0,
+                },
+            )
+            .await
+        }
+    }
+}
+
+/// A triage change, for a swarm orchestrator given triage only.
+async fn triaged(ctx: &Ctx, op: Op) -> Done {
+    let thread = ctx.caller.id().clone();
+    let allowed = ctx
+        .commander
+        .read(move |core| super::may_triage(core.conn(), &thread))
+        .await;
+    match allowed {
+        Ok(true) => answered(apply(&ctx.commander, ctx.request.clone(), op).await),
+        Ok(false) => refused(
+            "Only a swarm's orchestrator given triage (its triage_issues setting) can triage issues. Report or \
+comment instead; a person triages on the Issues screen.",
+        ),
+        Err(error) => refused(format!("FTLL's commander failed: {error}")),
     }
 }
 

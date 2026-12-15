@@ -236,7 +236,8 @@ impl Editor {
                 e.ending = *ending;
             }
             Trigger::PrChanged { .. } => e.when = When::PrChanged,
-            Trigger::Webhook | Trigger::TaskChanged { .. } => e.when = When::Webhook,
+            // Issues agents file (I1): made by agents; the editor keeps it as it is.
+            Trigger::Webhook | Trigger::TaskChanged { .. } | Trigger::IssueFiled => e.when = When::Webhook,
         }
         match &a.action {
             Action::StartThread { template } => {

@@ -551,8 +551,20 @@ pub fn report(conn: &rusqlite::Connection, batch: &BatchId) -> Result<String, Rp
     let Some((state, report, collect)) = found else {
         return Err(not_found(batch));
     };
+    // Issues agents file (I1): what its threads ran into, on the side of their work.
+    let issues = crate::feedback::filed_by_batch(conn, batch.as_str()).map_err(internal)?;
+    let filed = match issues.as_slice() {
+        [] => String::new(),
+        list => format!(
+            "\n\nIssues its threads filed: {}.",
+            list.iter()
+                .map(|seq| format!("#{seq}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
     match report {
-        Some(text) => Ok(text),
+        Some(text) => Ok(format!("{text}{filed}")),
         None if state == "running" => Err(RpcError::new(
             ErrorCode::Conflict,
             "this batch is still running: its report is collected when every item settles",

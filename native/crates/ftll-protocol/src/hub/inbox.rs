@@ -57,6 +57,9 @@ pub enum InboxKind {
     // Batches (H10)
     /// A batch settled: every item done, failed or canceled. Once per batch, with its rollup.
     BatchSettled,
+    // Issues agents file (I1)
+    /// An agent of the project filed an issue about friction outside its task.
+    IssueFiled,
 }
 
 impl InboxKind {
@@ -101,6 +104,8 @@ impl InboxKind {
             InboxKind::ProjectMessage => "project_message",
             // Batches (H10)
             InboxKind::BatchSettled => "batch_settled",
+            // Issues agents file (I1)
+            InboxKind::IssueFiled => "issue_filed",
         }
     }
 
@@ -128,6 +133,8 @@ impl InboxKind {
             InboxKind::ThreadWaiting,
             // Hub finish (H11)
             InboxKind::ProjectMessage,
+            // Issues agents file (I1)
+            InboxKind::IssueFiled,
             // Batches (H10)
             InboxKind::BatchSettled,
         ]
