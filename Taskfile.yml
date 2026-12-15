@@ -42,6 +42,11 @@ tasks:
       - cargo lint
       - cargo test --workspace
 
+  lint:native-deps:
+    desc: Fail on a dependency a crate lists but doesn't use (needs `cargo install cargo-machete`)
+    cmds:
+      - cargo machete
+
   dev:desktop:
     desc: Open the desktop app; it starts `ftll up` if nothing is running
     cmds:

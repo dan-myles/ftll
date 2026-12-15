@@ -2292,7 +2292,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
- "toml",
  "tracing",
  "tracing-subscriber",
  "zeroize",
@@ -2321,7 +2320,6 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "ftll-backend",
- "ftll-chart",
  "ftll-client",
  "ftll-keychain",
  "ftll-link",
@@ -2378,7 +2376,6 @@ name = "ftll-desktop"
 version = "0.1.0"
 dependencies = [
  "ftll-client",
- "ftll-protocol",
  "ftll-ui",
  "ftll-webview",
  "objc2 0.6.5",
@@ -2525,7 +2522,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2581,7 +2577,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "tracing",
  "zeroize",
 ]
 

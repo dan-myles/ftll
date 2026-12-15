@@ -72,3 +72,16 @@ jobs:
         run: |
           bun knip --treat-config-hints-as-errors
           bun jscpd apps/*/src --min-tokens 50 --min-lines 1 --format typescript,tsx --cross-formats typescript,tsx --ignore "**/*.gen.ts" --exit-code 1 --reporters console
+
+  # S1: no crate lists a dependency it doesn't use. Unused deps accrete as code moves between
+  # crates, and each one costs build time. A false positive goes in the crate's
+  # [package.metadata.cargo-machete] ignored list, with a comment saying why.
+  native-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete@0.10.1
+      - name: Unused dependencies
+        run: cargo machete
