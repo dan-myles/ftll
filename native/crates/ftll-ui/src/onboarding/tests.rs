@@ -826,6 +826,7 @@ struct Starts {
     commander: Mutex<u32>,
     remote: Option<String>,
     asks: Mutex<u32>,
+    kept: Mutex<u32>,
 }
 
 impl crate::machines::Connector for Starts {
@@ -848,6 +849,10 @@ impl crate::machines::Connector for Starts {
     }
 
     fn stop_ask(&self) {}
+
+    fn keep_running(&self) {
+        *self.kept.lock().unwrap() += 1;
+    }
 }
 
 fn spec_says(rt: &Runtime<State>, text: &str) -> bool {
@@ -1008,4 +1013,41 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.machines.connect.is_none());
     assert!(rt.find("welcome").is_some(), "back on the welcome");
+}
+
+/// Done on a commander offers "Start FTLL when you log in", on by default. ↵ installs the service
+/// once and waits for it; a failure says why and keeps setup open, and turning the option off
+/// opens the app without it. A success opens the app.
+#[test]
+fn done_makes_the_commander_a_login_service_unless_turned_off() {
+    for works in [false, true] {
+        let starts = Arc::new(Starts::default());
+        let connector = starts.clone();
+        let (mut rt, _) = runtime(super::scenes::done);
+        rt.update(move |s: &mut State, _| s.machines.connector = Some(connector));
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.find("done-login").is_some() && rt.state.login_chosen(),
+            "on by default"
+        );
+        enter(&mut rt);
+        enter(&mut rt);
+        assert_eq!(*starts.kept.lock().unwrap(), 1, "installed once");
+        assert!(rt.state.onboarding.open && rt.find("onboarding-progress").is_some());
+        if works {
+            rt.update(|s: &mut State, _| s.kept_running(Ok(())));
+            rt.frame(1.0 / 60.0);
+            assert!(!rt.state.onboarding.open, "the app opens on the service's FTLL");
+            continue;
+        }
+        rt.update(|s: &mut State, _| s.kept_running(Err("launchctl refused".into())));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.onboarding.open && rt.find("onboarding-error").is_some());
+        rt.click("done-login");
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.login_chosen());
+        enter(&mut rt);
+        assert_eq!(*starts.kept.lock().unwrap(), 1, "not again");
+        assert!(!rt.state.onboarding.open, "opened without the service");
+    }
 }

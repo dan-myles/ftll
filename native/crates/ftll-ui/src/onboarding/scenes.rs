@@ -42,6 +42,8 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-machines", machines),
     ("ob-machines-pairing", machines_pairing),
     ("ob-done", done),
+    ("ob-done-login", done_login),
+    ("ob-done-installing", done_installing),
 ];
 
 const MACHINE: &str = "stapler";
@@ -513,4 +515,15 @@ pub fn accounts_key(s: &mut State) {
     s.account_path(crate::settings::accounts::Path::Key);
     s.pick_account_provider(Some("openai"));
     s.settings.accounts.key = rune::TextEdit::new("sk-proj-scene-not-a-real-key".to_owned()).secure();
+}
+
+/// Roles (O2): Done on a commander, with "Start FTLL when you log in".
+pub fn done_login(s: &mut State) {
+    done(s);
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
+}
+
+pub fn done_installing(s: &mut State) {
+    done_login(s);
+    s.onboarding.installing_service = Some(-2.0);
 }

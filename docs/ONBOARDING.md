@@ -321,6 +321,12 @@ shows six words to compare on the commander's Machines screen and waits up to 15
 approval; esc stops asking and looking. A pasted link works as before. Once paired, the app opens
 on that commander and never runs its setup.
 
+On a commander, Done offers "Start FTLL when you log in", on by default, and says the file it
+adds. Open then runs `ftll service install --role up --replace`: the service takes over from
+the `ftll up` the app started (the install stops it), `role.json` notes the service, and from then
+on the app connects to the service's FTLL and never starts one itself. Turning it off opens the
+app without it. A failed install says why and keeps setup open.
+
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
 `ftll service install`), and a Mac with the app that should also run threads is a client that turns
 on "Also run threads on this Mac" later. Both are still owed: O2's later PRs build and test them.

@@ -91,11 +91,39 @@ pub fn read(root: &Path) -> io::Result<Option<Role>> {
     Ok(None)
 }
 
+/// The login service that runs this Mac's FTLL, when setup installed one (`dev.ftll.up`). The
+/// app then never starts `ftll up` itself: the service does, at login. Blocking.
+pub fn service(root: &Path) -> io::Result<Option<String>> {
+    match std::fs::read(root.join("client").join(FILE)) {
+        Ok(bytes) if bytes.len() as u64 <= MAX_BYTES => {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{FILE}: {error}")))?;
+            Ok(value.get("service").and_then(|s| s.as_str()).map(str::to_owned))
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Keeps `role` as this Mac's, making the app's folder if it isn't there. Blocking.
 pub fn choose(root: &Path, role: Role) -> io::Result<()> {
+    write(root, role, None)
+}
+
+/// Keeps that this Mac is the commander and that the login service `label` runs it. Blocking.
+pub fn keep_service(root: &Path, label: &str) -> io::Result<()> {
+    write(root, Role::Commander, Some(label))
+}
+
+fn write(root: &Path, role: Role, service: Option<&str>) -> io::Result<()> {
     let client = root.join("client");
     std::fs::create_dir_all(&client)?;
-    let text = serde_json::json!({ "role": role.name() }).to_string();
+    let mut value = serde_json::json!({ "role": role.name() });
+    if let Some(label) = service {
+        value["service"] = serde_json::Value::from(label);
+    }
+    let text = value.to_string();
     // Written whole, then moved into place, so a crash leaves the old choice or the new one.
     let staged = client.join(format!("{FILE}.tmp"));
     std::fs::write(&staged, text)?;
@@ -117,6 +145,10 @@ mod tests {
         assert_eq!(read(&root).unwrap(), Some(Role::Client));
         choose(&root, Role::Commander).unwrap();
         assert_eq!(read(&root).unwrap(), Some(Role::Commander));
+        assert_eq!(service(&root).unwrap(), None);
+        keep_service(&root, "dev.ftll.up").unwrap();
+        assert_eq!(read(&root).unwrap(), Some(Role::Commander));
+        assert_eq!(service(&root).unwrap().as_deref(), Some("dev.ftll.up"));
         let files: Vec<_> = std::fs::read_dir(root.join("client"))
             .unwrap()
             .map(|e| e.unwrap().file_name())

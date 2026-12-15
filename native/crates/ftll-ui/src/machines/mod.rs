@@ -67,6 +67,9 @@ pub trait Connector {
     fn ask(&self, nearby: ftll_client::Nearby, attempt: u64);
     /// Stops waiting for an approval.
     fn stop_ask(&self);
+    /// Makes this Mac's FTLL a login service and hands the running `ftll up` over to it; the
+    /// outcome comes back through [`State::kept_running`].
+    fn keep_running(&self);
 }
 
 /// What the Machines screen and its dialogs hold.

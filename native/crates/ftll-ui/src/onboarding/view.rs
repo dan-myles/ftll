@@ -1953,7 +1953,72 @@ fn done(s: &State, th: &Theme) -> Page {
                 .tr("Add a project from the sidebar whenever you're ready.")
                 .into(),
         },
-        facts(th, "done-facts", lines),
+        col()
+            .w_full()
+            .gap(space::X6)
+            .child(facts(th, "done-facts", lines))
+            .children(login_option(s, th)),
         Some((primary, true)),
+    )
+}
+
+/// O2: "Start FTLL when you log in", on by default for a commander, saying exactly what it adds.
+fn login_option(s: &State, th: &Theme) -> Option<El> {
+    if !s.offers_login() {
+        return None;
+    }
+    let on = s.login_chosen();
+    let adds = if cfg!(target_os = "macos") {
+        localized!(
+            th,
+            "Adds the launch agent `~/Library/LaunchAgents/dev.ftll.up.plist`, which runs `ftll up` when you log in and restarts it if it stops. `ftll service uninstall` removes it.",
+            "Añade el agente `~/Library/LaunchAgents/dev.ftll.up.plist`, que ejecuta `ftll up` al iniciar sesión y lo reinicia si se detiene. `ftll service uninstall` lo quita."
+        )
+    } else {
+        localized!(
+            th,
+            "Adds the systemd user unit `~/.config/systemd/user/dev.ftll.up.service`, which runs `ftll up` when you log in and restarts it if it stops. `ftll service uninstall` removes it.",
+            "Añade la unidad de usuario `~/.config/systemd/user/dev.ftll.up.service`, que ejecuta `ftll up` al iniciar sesión y lo reinicia si se detiene. `ftll service uninstall` la quita."
+        )
+    };
+    let detail = if on {
+        adds
+    } else {
+        localized!(
+            th,
+            "Off: FTLL starts when you open this app, and stops when you log out.",
+            "Desactivado: FTLL se inicia al abrir esta app y se detiene al cerrar sesión."
+        )
+    };
+    let row = option(
+        th,
+        "done-login",
+        on,
+        &localized!(th, "Start FTLL when you log in", "Iniciar FTLL al iniciar sesión"),
+        &detail,
+    )
+    .role("checkbox")
+    .on_press(|s: &mut State| {
+        if s.onboarding.installing_service.is_none() {
+            s.onboarding.login = Some(!s.login_chosen());
+        }
+    });
+    Some(
+        col()
+            .w_full()
+            .gap(space::X4)
+            .child(row)
+            .children(s.onboarding.installing_service.map(|since| {
+                running_track(
+                    s,
+                    th,
+                    &localized!(
+                        th,
+                        "Installing the login service",
+                        "Instalando el servicio de inicio"
+                    ),
+                    since,
+                )
+            })),
     )
 }

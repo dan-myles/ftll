@@ -62,6 +62,8 @@ pub const SCENES: &[Scene] = &[
     ("ob-machines-lan", crate::onboarding::scenes::machines_lan),
     ("ob-machines-pairing", crate::onboarding::scenes::machines_pairing),
     ("ob-done", crate::onboarding::scenes::done),
+    ("ob-done-login", crate::onboarding::scenes::done_login),
+    ("ob-done-installing", crate::onboarding::scenes::done_installing),
     // Build hosts and device mirrors (F1)
     ("fleet-machines", crate::fleet::scenes::machines),
     ("fleet-builds", crate::fleet::scenes::builds),
