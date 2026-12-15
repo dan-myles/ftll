@@ -757,7 +757,7 @@ fn read_done(request: u64, data: &[u8]) -> ftll_client::DeviceEvent {
     }
 }
 
-/// Regression (review of #5): a read finishing after a thread switch attached to the new thread.
+/// Regression: a read finishing after a thread switch attached to the new thread.
 #[test]
 fn a_file_read_for_one_thread_never_lands_in_another() {
     let (mut s, reads, _) = with_device(scenes::idle);
@@ -786,7 +786,7 @@ fn a_message_waits_for_its_files_to_be_read() {
     }
 }
 
-/// Regression (review of #5): limits were only checked by the daemon, after the copy and send.
+/// Regression: limits were only checked by the daemon, after the copy and send.
 #[test]
 fn oversized_pastes_and_too_many_files_are_refused_before_copying() {
     let (mut s, _, _) = with_device(scenes::idle);
@@ -809,7 +809,7 @@ fn oversized_pastes_and_too_many_files_are_refused_before_copying() {
     );
 }
 
-/// Regression (review of #5): a refused message was gone from the field.
+/// Regression: a refused message was gone from the field.
 #[test]
 fn a_refused_message_comes_back_to_the_field() {
     let (mut s, _, recorder) = with_device(scenes::idle);
@@ -884,7 +884,7 @@ fn messages_from_before_a_clear_offer_no_edit() {
     assert!(rt.find("edit-from-u1").is_none());
 }
 
-/// Re-review of #5: a message that may not have reached the agent says so, with Retry and Discard.
+/// A message that may not have reached the agent says so, with Retry and Discard.
 #[test]
 fn an_undelivered_message_offers_retry_and_discard() {
     let (mut rt, recorder) = runtime(scenes::idle);
@@ -921,7 +921,7 @@ fn an_undelivered_message_offers_retry_and_discard() {
     );
 }
 
-/// Regression (third review of #5): every failure said "Not delivered", even when the agent may
+/// Regression: every failure said "Not delivered", even when the agent may
 /// have it, and a discarded message went back to offering "Edit from here".
 #[test]
 fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
@@ -996,7 +996,7 @@ fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
     }
 }
 
-/// Regression (third review of #5): each read was bounded on its own, so files read together could
+/// Regression: each read was bounded on its own, so files read together could
 /// overfill the message. Every read for a draft shares one budget, net of what's attached.
 #[test]
 fn files_read_together_share_the_drafts_room() {
@@ -1099,7 +1099,7 @@ fn a_context_chip_goes_with_the_message_and_can_be_removed() {
     assert!(rt.state.composer.contexts.is_empty());
 }
 
-/// Images in messages (U6), after the third review of #5: a sent image shows as a thumbnail whose
+/// Images in messages: a sent image shows as a thumbnail whose
 /// bytes the app asks the machine for once, when its row is first drawn; they land as the
 /// thumbnail's source, and a press opens it full size. One that can't be read says so.
 #[test]
@@ -1190,7 +1190,7 @@ fn a_missing_sent_image_explains_why_in_place_without_a_banner() {
     assert!(!rt.state.ask_sent_images());
 }
 
-/// Fourth review of #5: a thread the daemon couldn't send offers Try again, which asks for it
+/// A thread the daemon couldn't send offers Try again, which asks for it
 /// once more; choosing the same thread again did nothing.
 #[test]
 fn an_unavailable_thread_can_be_asked_for_again() {
@@ -1222,7 +1222,7 @@ fn an_unavailable_thread_can_be_asked_for_again() {
     assert!(rt.state.live(), "Loading moves even for an idle thread");
 }
 
-/// Fifth review of #5: a message the agent was too busy for is back in the queue, saying why,
+/// A message the agent was too busy for is back in the queue, saying why,
 /// with Send now and Remove; Edit too, unless it may already have reached the agent.
 #[test]
 fn a_returned_message_shows_in_the_queue_with_why_it_waits() {
@@ -1258,7 +1258,7 @@ fn a_returned_message_shows_in_the_queue_with_why_it_waits() {
     );
 }
 
-/// Sixth review of #5: removed from the queue, a message that may have arrived shows again in the
+/// Removed from the queue, a message that may have arrived shows again in the
 /// transcript, discarded, with no rewind offered.
 #[test]
 fn a_removed_message_that_may_have_arrived_shows_discarded_in_place() {

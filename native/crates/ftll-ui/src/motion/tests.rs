@@ -1334,7 +1334,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // Read aloud (N2): Read aloud becoming Stop, and back.
         ("read-aloud", "read", |s, _| s.read_aloud("r1".into())),
-        // R2's composer (#363): the field grows as a draft runs to four lines, and shrinks back.
+        // The composer: the field grows as a draft runs to four lines, and shrinks back.
         ("composer-idle", "grow", |s, _| {
             s.composer.draft = if s.composer.draft.text.is_empty() {
                 rune::TextEdit::new(
@@ -1346,7 +1346,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // H1's Artifact Studio: its live page fades out under the palette and back after.
         ("hub-artifacts-studio", "palette", |s, tx| s.toggle_palette(tx)),
-        // R2's Machines (#374): the pairing sheet with its numbered phrase, open and closed.
+        // Machines: the pairing sheet with its numbered phrase, open and closed.
         ("machines", "pair-sheet", |s, _| {
             if s.machines.pair.is_some() {
                 s.close_machines_dialog();
@@ -1354,7 +1354,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::machines::scenes::pair(s);
             }
         }),
-        // Q2's #378: opening the palette dismisses an open popover, and a toast stays up under
+        // The palette: opening it dismisses an open popover, and a toast stays up under
         // it, drawn solid, since the palette holds the window's one blur.
         ("mode-picker", "palette-over-popover", |s, tx| {
             s.toggle_palette(tx)
@@ -1362,7 +1362,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("sidebar-toast", "palette-over-toast", |s, tx| {
             s.toggle_palette(tx)
         }),
-        // O2's join (#386): asking a commander on this network, its six words arriving, and
+        // Joining: asking a commander on this network, its six words arriving, and
         // stopping.
         ("machines-connect-asking", "words", |s, _| {
             if let Some(asking) = s.machines.connect.as_mut().and_then(|c| c.asking.as_mut()) {
