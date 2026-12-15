@@ -120,7 +120,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .w(0.0)
                 .h_full()
                 .child(tabs(s, th))
-                .child(motion::screen(body)),
+                // Keep the incoming tab readable throughout the switch.
+                .child(motion::page(th, body)),
         )
 }
 
