@@ -1379,6 +1379,39 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::machines::scenes::connect_asking(s);
             }
         }),
+        // Settings: This Mac's inline confirms, Change role and Remove.
+        ("settings-this-mac-change", "change-role", |s, _| {
+            s.settings.this_mac.changing = !s.settings.this_mac.changing;
+        }),
+        ("settings-this-mac", "remove-confirm", |s, _| {
+            if s.settings.this_mac.confirming {
+                s.close_remove_confirm();
+            } else {
+                s.open_remove_confirm();
+            }
+        }),
+        // Settings: Secrets. The commander authorised on the vault (its card leaves and every
+        // secret turns readable), and back; Replace's field; Remove's first press.
+        ("settings-secrets-moved", "authorised", |s, _| {
+            let authorised = s
+                .settings
+                .secrets
+                .overview
+                .as_ref()
+                .is_some_and(|o| matches!(o.status, ftll_protocol::secret::Status::Ok));
+            s.settings.secrets.overview = Some(crate::settings::scenes::secrets_overview(!authorised));
+        }),
+        ("settings-secrets", "replace", |s, _| {
+            let open = s.settings.secrets.replacing.is_some();
+            s.replace_secret((!open).then(|| "provider/boat/api-key".to_owned()));
+        }),
+        ("settings-secrets", "remove-press", |s, _| {
+            if s.settings.secrets.removing.is_some() {
+                s.settings.secrets.removing = None;
+            } else {
+                s.remove_secret("provider/boat/api-key".into());
+            }
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
