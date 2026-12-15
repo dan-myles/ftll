@@ -542,6 +542,7 @@ pub const SCENES: &[Scene] = &[
     // Auto-updates (U7)
     ("settings-updates", crate::settings::scenes::updates),
     ("settings-updates-ready", crate::settings::scenes::updates_ready),
+    ("motion-updates", crate::settings::scenes::updates_motion),
     (
         "settings-updates-following",
         crate::settings::scenes::updates_following,
