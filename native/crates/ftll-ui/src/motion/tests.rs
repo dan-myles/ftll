@@ -1455,6 +1455,23 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("settings-updates", "channel", |s, _| {
             crate::settings::scenes::updates_channel(s)
         }),
+        // Settings › Machines, the Boat card: Replace key, the key checked, the spend,
+        // Disconnect's confirm, a refusal.
+        ("boat-settings", "replace", |s, _| {
+            crate::boat::scenes::card_replace(s)
+        }),
+        ("boat-settings", "checking", |s, _| {
+            crate::boat::scenes::card_checking(s)
+        }),
+        ("boat-settings", "spend", |s, _| {
+            crate::boat::scenes::card_spend(s)
+        }),
+        ("boat-settings", "disconnect", |s, _| {
+            crate::boat::scenes::card_disconnect(s)
+        }),
+        ("boat-settings", "refused", |s, _| {
+            crate::boat::scenes::card_refused(s)
+        }),
         // The Issues screen: an issue arriving, another report of one, sorting and filtering,
         // an issue's page opened and back, triage, and Make a task.
         ("fleet-issues", "new-issue", |s, _| {

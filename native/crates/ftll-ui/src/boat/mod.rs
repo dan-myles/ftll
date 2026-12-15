@@ -98,6 +98,14 @@ pub fn in_fleet(s: &State, m: &ftll_protocol::provision::Rented) -> bool {
         .is_some_and(|id| s.store.fleet.as_ref().is_some_and(|f| f.machine(id).is_some()))
 }
 
+impl Boat {
+    /// Motion (A1): whether `request` is one of Boat's, still unanswered: its answer (a key
+    /// checked, a disconnect, a machine's act) is a beat the card and tiles move to.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+}
+
 impl State {
     fn ask_boat(&mut self, command: Command, asked: Asked) -> bool {
         match self.send(Any::Provision(command)) {
