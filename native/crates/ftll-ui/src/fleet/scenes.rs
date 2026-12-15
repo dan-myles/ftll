@@ -5,7 +5,9 @@
 //! [`frame`] draws a stand-in for a decoded screen frame: an app's screen as the device shows it,
 //! in the app's own colours, not FTLL's.
 
-use ftll_protocol::fleet::{Artifact, Build, BuildState, CapState, Capability, Host, Label, Lease, Platform, Roles};
+use ftll_protocol::fleet::{
+    Artifact, Build, BuildState, CapState, Capability, Host, Label, Lease, Platform, Roles,
+};
 use ftll_protocol::lane::BlobId;
 
 use super::Tab;
@@ -326,8 +328,18 @@ fn studio_baku(s: &mut State, baku: (CapState, Option<&str>)) {
         m.machine.status = ftll_protocol::machine::MachineStatus::Online;
         let mut host = m.host.clone().unwrap_or_default();
         host.capabilities = caps(&[
-            ("3d", CapState::Unavailable, Some("3D needs macOS (Apple silicon) or Linux x86_64"), None),
-            ("baku", CapState::Unavailable, Some("Baku needs macOS (Apple silicon) or Linux x86_64"), None),
+            (
+                "3d",
+                CapState::Unavailable,
+                Some("3D needs macOS (Apple silicon) or Linux x86_64"),
+                None,
+            ),
+            (
+                "baku",
+                CapState::Unavailable,
+                Some("Baku needs macOS (Apple silicon) or Linux x86_64"),
+                None,
+            ),
         ]);
         m.host = Some(host);
     }

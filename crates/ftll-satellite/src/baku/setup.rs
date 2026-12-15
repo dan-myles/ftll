@@ -59,7 +59,10 @@ pub async fn installed(home: &super::Home) -> Option<String> {
     }
     let mut command = home.command(&ba);
     command.arg("--version");
-    let out = tokio::time::timeout(VERSION_WAIT, command.output()).await.ok()?.ok()?;
+    let out = tokio::time::timeout(VERSION_WAIT, command.output())
+        .await
+        .ok()?
+        .ok()?;
     out.status
         .success()
         .then(|| super::version(&String::from_utf8_lossy(&out.stdout)))
@@ -204,7 +207,10 @@ mod tests {
         let ba = tools.home.ba();
         let done = run(&tools, &data).await.unwrap();
         assert_eq!(done.last().unwrap(), "Installed Baku 9.9.9", "{done:?}");
-        assert_eq!(std::fs::read_to_string(data.join(super::super::SET_UP_FILE)).unwrap(), "9.9.9");
+        assert_eq!(
+            std::fs::read_to_string(data.join(super::super::SET_UP_FILE)).unwrap(),
+            "9.9.9"
+        );
         let again = run(&tools, &data).await.unwrap();
         assert_eq!(again, vec!["Baku 9.9.9 is installed".to_owned()]);
         assert_eq!(std::fs::read_to_string(&ran).unwrap().lines().count(), 1);

@@ -145,8 +145,14 @@ pub fn has_gpu() -> bool {
 mod tests {
     #[test]
     fn versions_read_the_way_ba_prints_them() {
-        assert_eq!(super::version("ba 0.6.1 (6f66abc 2026-12-13)\n").as_deref(), Some("0.6.1"));
-        assert_eq!(super::version("Installed ba 0.7.0-dev.3").as_deref(), Some("0.7.0-dev.3"));
+        assert_eq!(
+            super::version("ba 0.6.1 (6f66abc 2026-12-13)\n").as_deref(),
+            Some("0.6.1")
+        );
+        assert_eq!(
+            super::version("Installed ba 0.7.0-dev.3").as_deref(),
+            Some("0.7.0-dev.3")
+        );
         assert_eq!(super::version("ba: command not found").as_deref(), None);
     }
 }

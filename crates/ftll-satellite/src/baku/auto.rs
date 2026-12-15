@@ -52,8 +52,7 @@ fn installs_by_itself(data: &Path) -> bool {
         Ok(_) => false,
         Err(_) => {
             std::env::var_os("FTLL_DATA_DIR").is_none()
-                && std::env::var_os("HOME")
-                    .is_some_and(|home| Path::new(&home).join(".ftll") == data)
+                && std::env::var_os("HOME").is_some_and(|home| Path::new(&home).join(".ftll") == data)
         }
     }
 }
@@ -153,6 +152,27 @@ mod tests {
         if std::env::var_os("FTLL_INSTALL_TOOLS").is_none() {
             assert!(!super::installs_by_itself(data));
         }
+    }
+
+    /// The real pinned release into a throwaway data folder: run explicitly, it downloads about
+    /// 200 MB. `cargo test -p ftll-satellite --lib baku::auto -- --ignored`
+    #[tokio::test]
+    #[ignore = "downloads Baku's release; run explicitly"]
+    async fn the_pinned_release_installs_into_the_data_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let steps = super::install_now(dir.path()).await.unwrap();
+        assert_eq!(
+            steps.last().unwrap(),
+            &format!("Installed Baku {}", super::BAKU_VERSION)
+        );
+        let home = super::super::Home::new(dir.path());
+        assert_eq!(
+            super::setup::installed(&home).await.as_deref(),
+            Some(super::BAKU_VERSION)
+        );
+        assert!(home.skills().join("baku/SKILL.md").is_file());
+        let again = super::install_now(dir.path()).await.unwrap();
+        assert_eq!(again, vec![format!("Baku {} is installed", super::BAKU_VERSION)]);
     }
 
     #[test]

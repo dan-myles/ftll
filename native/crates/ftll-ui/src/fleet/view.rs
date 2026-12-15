@@ -268,8 +268,13 @@ fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host, tool: Tool) ->
                     row()
                         .gap(space::X2)
                         .child(
-                            theme::button(th, &format!("{key}-cancel-{machine}"), th.tr("Cancel"), Tone::Quiet)
-                                .on_press(|s: &mut State| s.confirm_setup(None)),
+                            theme::button(
+                                th,
+                                &format!("{key}-cancel-{machine}"),
+                                th.tr("Cancel"),
+                                Tone::Quiet,
+                            )
+                            .on_press(|s: &mut State| s.confirm_setup(None)),
                         )
                         .child(
                             theme::button(th, &format!("{key}-go-{machine}"), go, Tone::Primary)
@@ -296,7 +301,11 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
     let baku = cap("baku");
     let retrying = s.fleet.setup.running(machine, Tool::Baku);
     let (words, color, mark) = match (role.state, baku.map(|b| b.state)) {
-        _ if retrying => (th.tr("Installing Baku…").to_owned(), th.live, Some(Status::Running)),
+        _ if retrying => (
+            th.tr("Installing Baku…").to_owned(),
+            th.live,
+            Some(Status::Running),
+        ),
         (CapState::Available, _) => (
             localized!(
                 th,
@@ -310,7 +319,11 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
             None,
         ),
         (CapState::Off, _) => (th.tr("3D is off").to_owned(), th.ink3, None),
-        (_, Some(CapState::Installing)) => (th.tr("Installing Baku…").to_owned(), th.live, Some(Status::Running)),
+        (_, Some(CapState::Installing)) => (
+            th.tr("Installing Baku…").to_owned(),
+            th.live,
+            Some(Status::Running),
+        ),
         (_, Some(CapState::Failed)) => (
             baku.and_then(|b| b.reason.clone())
                 .unwrap_or_else(|| th.tr("Baku didn't install").to_owned()),
@@ -332,13 +345,21 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
             .shrink(),
     );
     // Where Baku has no build, there is nothing to switch.
-    let possible = baku.is_none_or(|b| !(b.state == CapState::Unavailable && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs"))));
+    let possible = baku.is_none_or(|b| {
+        !(b.state == CapState::Unavailable
+            && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
+    });
     if admin && possible {
         if baku.is_some_and(|b| b.state == CapState::Failed) && !retrying {
             let id = machine.clone();
             line = line.child(
-                theme::button(th, &format!("baku-retry-{machine}"), th.tr("Retry"), Tone::Secondary)
-                    .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
+                theme::button(
+                    th,
+                    &format!("baku-retry-{machine}"),
+                    th.tr("Retry"),
+                    Tone::Secondary,
+                )
+                .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
             );
         }
         let (id, on) = (machine.clone(), host.roles.three_d);

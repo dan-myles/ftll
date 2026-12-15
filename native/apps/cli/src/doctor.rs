@@ -234,15 +234,17 @@ fn baku(data_dir: &Path) -> Vec<Finding> {
         }
         let mut command = Command::new(&ba);
         command.arg("--version");
-        found.push(match crate::service::output_within(command, Duration::from_secs(30)) {
-            Ok(out) if out.status.success() => {
-                match ftll_satellite::baku::version(&String::from_utf8_lossy(&out.stdout)) {
-                    Some(version) => ok(format!("Baku {version} is installed for 3D.")),
-                    None => fail("Baku's ba answered without a version.".into()),
+        found.push(
+            match crate::service::output_within(command, Duration::from_secs(30)) {
+                Ok(out) if out.status.success() => {
+                    match ftll_satellite::baku::version(&String::from_utf8_lossy(&out.stdout)) {
+                        Some(version) => ok(format!("Baku {version} is installed for 3D.")),
+                        None => fail("Baku's ba answered without a version.".into()),
+                    }
                 }
-            }
-            Ok(_) | Err(_) => fail(format!("Baku's ba ({}) doesn't answer.", ba.display())),
-        });
+                Ok(_) | Err(_) => fail(format!("Baku's ba ({}) doesn't answer.", ba.display())),
+            },
+        );
     }
     found
 }

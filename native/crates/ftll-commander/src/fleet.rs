@@ -315,7 +315,12 @@ fn capabilities(
     );
     let said = tools.iter().find(|t| t.tool == Tool::Baku);
     let baku = if !baku_platform {
-        cap("baku", CapState::Unavailable, Some("Baku needs macOS (Apple silicon) or Linux x86_64"), None)
+        cap(
+            "baku",
+            CapState::Unavailable,
+            Some("Baku needs macOS (Apple silicon) or Linux x86_64"),
+            None,
+        )
     } else if let Some(version) = value("baku") {
         cap("baku", CapState::Available, None, Some(version))
     } else if let Some(said) = said.filter(|t| t.state != CapState::Available) {
@@ -326,7 +331,12 @@ fn capabilities(
         cap("baku", CapState::Unavailable, Some("Baku isn't installed"), None)
     };
     let three_d = if !baku_platform {
-        cap("3d", CapState::Unavailable, Some("3D needs macOS (Apple silicon) or Linux x86_64"), None)
+        cap(
+            "3d",
+            CapState::Unavailable,
+            Some("3D needs macOS (Apple silicon) or Linux x86_64"),
+            None,
+        )
     } else if !roles.three_d {
         cap("3d", CapState::Off, None, None)
     } else {
@@ -344,7 +354,12 @@ fn capabilities(
     let simlock = match value("simlock") {
         Some(version) => cap("simlock", CapState::Available, None, Some(version)),
         None if !roles.devices => cap("simlock", CapState::Off, None, None),
-        None => cap("simlock", CapState::Unavailable, Some("Simlock isn't installed"), None),
+        None => cap(
+            "simlock",
+            CapState::Unavailable,
+            Some("Simlock isn't installed"),
+            None,
+        ),
     };
     vec![three_d, baku, simlock]
 }
@@ -360,7 +375,10 @@ mod capability_tests {
     /// One table of what a machine reads as, by platform, role, install and what it said.
     #[test]
     fn three_d_reads_from_the_platform_the_role_and_bakus_install() {
-        let on = Roles { three_d: true, ..Roles::default() };
+        let on = Roles {
+            three_d: true,
+            ..Roles::default()
+        };
         let mac = labels(&[("os", "macos"), ("arch", "arm64")]);
         let state = |roles: &Roles, labels: &[Label], tools: &[ToolState]| {
             let caps = super::capabilities(roles, labels, tools);
@@ -368,12 +386,24 @@ mod capability_tests {
         };
         let mut installed = mac.clone();
         installed.push(Label::detected("baku", Some("0.6.1")));
-        assert_eq!(state(&on, &installed, &[]), (CapState::Available, CapState::Available, None));
+        assert_eq!(
+            state(&on, &installed, &[]),
+            (CapState::Available, CapState::Available, None)
+        );
         assert_eq!(state(&Roles::default(), &mac, &[]).0, CapState::Off);
-        let installing = ToolState { tool: Tool::Baku, state: CapState::Installing, reason: None, version: None };
+        let installing = ToolState {
+            tool: Tool::Baku,
+            state: CapState::Installing,
+            reason: None,
+            version: None,
+        };
         assert_eq!(
             state(&on, &mac, &[installing]),
-            (CapState::Unavailable, CapState::Installing, Some("Baku is installing".into()))
+            (
+                CapState::Unavailable,
+                CapState::Installing,
+                Some("Baku is installing".into())
+            )
         );
         let low = ToolState {
             tool: Tool::Baku,
@@ -381,9 +411,15 @@ mod capability_tests {
             reason: Some("Not enough disk for Baku: 3.1 GB free, needs 5 GB".into()),
             version: None,
         };
-        assert_eq!(state(&on, &mac, &[low]).2.as_deref(), Some("Not enough disk for Baku: 3.1 GB free, needs 5 GB"));
+        assert_eq!(
+            state(&on, &mac, &[low]).2.as_deref(),
+            Some("Not enough disk for Baku: 3.1 GB free, needs 5 GB")
+        );
         let intel = labels(&[("os", "macos"), ("arch", "x86_64")]);
         assert_eq!(state(&on, &intel, &[]).0, CapState::Unavailable);
-        assert!(super::capabilities(&on, &[], &[]).is_empty(), "nothing before the machine says");
+        assert!(
+            super::capabilities(&on, &[], &[]).is_empty(),
+            "nothing before the machine says"
+        );
     }
 }

@@ -412,11 +412,16 @@ pub async fn setup(
                     .and_then(|l| l.value.clone())
             };
             if let (Some(os), Some(arch)) = (label("os"), label("arch"))
-                && !matches!((os.as_str(), arch.as_str()), ("macos", "arm64") | ("linux", "x86_64"))
+                && !matches!(
+                    (os.as_str(), arch.as_str()),
+                    ("macos", "arm64") | ("linux", "x86_64")
+                )
             {
                 return Err(RpcError::new(
                     ErrorCode::Unsupported,
-                    format!("Baku runs on Linux x86_64 and on Macs with Apple silicon, and {machine} is {os} {arch}"),
+                    format!(
+                        "Baku runs on Linux x86_64 and on Macs with Apple silicon, and {machine} is {os} {arch}"
+                    ),
                 ));
             }
         }
