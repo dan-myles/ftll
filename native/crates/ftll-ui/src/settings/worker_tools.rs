@@ -53,7 +53,8 @@ pub const TOOLS: [Tool; 4] = [
         key: "devices",
         channel: "devices",
         setting: fleet::DEVICES,
-        name: "Simulators",
+        // The tile's channel and F1's rows call it Devices.
+        name: "Devices",
         carried_by: Some("simlock"),
     },
     Tool {
@@ -200,7 +201,7 @@ fn capability<'a>(host: &'a Host, key: &str) -> Option<&'a Capability> {
 
 /// One machine's cell for one tool, read from the same channel the Machines tile draws
 /// (`fleet::view::channels`): why it can't run here (the channel's dotted lamp and reason, no
-/// switch), or its switch, whether it follows the default, its lamp and figure, and its tool's
+/// switch), or its switch, whether it follows the default, its figure, and its tool's
 /// install state.
 fn cell(
     th: &Theme,
@@ -223,12 +224,18 @@ fn cell(
                 .center_y()
                 .child(crate::fleet::view::channel_lamp(th, channel))
                 .child(
-                    text::caption(th, channel.words.clone())
-                        .key(format!("{key}-why"))
-                        .wrap()
-                        .color(th.ink3)
-                        .grow(1.0)
-                        .shrink(),
+                    // A short form in the cell, the whole reason in its tooltip, as the tile's
+                    // channels show it.
+                    text::caption(
+                        th,
+                        short(&channel.words).map_or_else(|| channel.words.clone(), |s| th.tr(s).to_owned()),
+                    )
+                    .key(format!("{key}-why"))
+                    .help(channel.words.clone())
+                    .wrap()
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
                 ),
         );
     }
@@ -253,8 +260,8 @@ fn cell(
                     ))
                     .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, Some(flip))),
             )
-            // The tile's lamp and figure, so the two read alike.
-            .child(crate::fleet::view::channel_lamp(th, channel))
+            // The switch says on or off; the figure says how busy (the tile's lamp is its control,
+            // not repeated here).
             .child(
                 text::caption(th, channel.figure.clone())
                     .key(format!("{key}-figure"))
@@ -319,6 +326,20 @@ fn cell(
         );
     }
     cell
+}
+
+/// A reason short enough for a grid cell: what the machine lacks, in a few words. The whole
+/// reason is the cell's tooltip.
+fn short(reason: &str) -> Option<&'static str> {
+    if reason.contains("Xcode") || reason.contains("Android SDK") {
+        Some("Needs Xcode or Android SDK")
+    } else if reason.contains("Apple silicon") || reason.contains("x86_64") {
+        Some("Needs Apple silicon or x86_64")
+    } else if reason.starts_with("Not enough disk") {
+        Some("Not enough disk")
+    } else {
+        None
+    }
 }
 
 /// The tools a cell names, for scenes and tests.

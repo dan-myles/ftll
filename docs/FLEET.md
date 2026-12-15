@@ -628,11 +628,11 @@ Turning a tool off takes it out of agents' MCP config fleet-wide at once (`ftll_
 offers "Uninstall from workers", which removes FTLL's own copy on each machine.
 
 As built (B1.6): Settings › Worker tools (`native/crates/ftll-ui/src/settings/worker_tools.rs`) is a
-grid of machines × Runs threads, Builds, Simulators and 3D. Its top row is each setting at
+grid of machines × Runs threads, Builds, Devices and 3D. Its top row is each setting at
 `Level::Global`; a cell sets `Level::Machine`, shows "Set here" and offers "Use default" when the
 machine has its own value. Each cell reads R2's `fleet::view::channels`, the same channel the
 Machines tile draws: its lamp and figure, and where the role can't run here, the dotted lamp and
-the channel's reason with no switch. Simulators and 3D also show their tool's version, install or
+the channel's reason (a short form, the whole one in its tooltip) with no switch. Devices and 3D also show their tool's version, install or
 failure. "Uninstall from workers" is not built yet.
 
 ### 9.6 The capability matrix (shared with F1)
