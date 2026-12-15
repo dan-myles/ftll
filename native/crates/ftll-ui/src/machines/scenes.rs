@@ -203,6 +203,8 @@ pub fn update(s: &mut State) {
 pub fn pair(s: &mut State) {
     screen(s);
     s.machines.pair = Some(super::Pair {
+        preset: 0,
+        duties: ftll_protocol::fleet::PRESETS[0].1.to_vec(),
         role: Role::Satellite,
         request: Some("r-pair".into()),
         pairing: None,

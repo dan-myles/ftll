@@ -134,6 +134,11 @@ pub struct Machines {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pair {
     pub role: Role,
+    // Fleet roles (F1)
+    /// For a machine: which preset (thread satellite, build and simulator machine, custom).
+    pub preset: usize,
+    /// The roles the machine starts with, carried by the link.
+    pub duties: Vec<ftll_protocol::fleet::Duty>,
     /// The request whose answer this dialog shows; any other is stale.
     pub request: Option<RequestId>,
     pub pairing: Option<Pairing>,
@@ -273,14 +278,61 @@ impl State {
         self.pair(Role::Satellite);
     }
 
-    /// Asks for a link for a device in `role`, replacing any the dialog showed.
+    /// Asks for a link for a device in `role`, replacing any the dialog showed. A machine starts
+    /// as a thread satellite.
     pub fn pair(&mut self, role: Role) {
         self.machines.pair = Some(Pair {
             role,
+            preset: 0,
+            duties: ftll_protocol::fleet::PRESETS[0].1.to_vec(),
             request: None,
             pairing: None,
             error: None,
         });
+        self.ask_pair();
+    }
+
+    // Fleet roles (F1)
+    /// The machine's preset: 0 a thread satellite, 1 a build and simulator machine, 2 custom
+    /// (the roles as they are, each with a switch). A new link carries it.
+    pub fn pair_preset(&mut self, preset: usize) {
+        let Some(pair) = &mut self.machines.pair else {
+            return;
+        };
+        pair.preset = preset.min(2);
+        if let Some((_, duties)) = ftll_protocol::fleet::PRESETS.get(preset) {
+            pair.duties = duties.to_vec();
+        }
+        self.ask_pair();
+    }
+
+    /// Custom: turns one role on or off for the machine being paired, with a new link.
+    pub fn pair_duty(&mut self, duty: ftll_protocol::fleet::Duty) {
+        let Some(pair) = &mut self.machines.pair else {
+            return;
+        };
+        pair.preset = 2;
+        match pair.duties.iter().position(|d| *d == duty) {
+            Some(at) => {
+                pair.duties.remove(at);
+            }
+            None => {
+                pair.duties.push(duty);
+                pair.duties.sort();
+            }
+        }
+        self.ask_pair();
+    }
+
+    /// Asks the commander for a link for the dialog as it stands.
+    fn ask_pair(&mut self) {
+        let Some(pair) = &mut self.machines.pair else {
+            return;
+        };
+        pair.pairing = None;
+        pair.error = None;
+        let role = pair.role;
+        let fleet = (role == Role::Satellite).then(|| pair.duties.clone());
         let request = self.ask(
             Command::Machine(machine::Command::DevicePair {
                 role,
@@ -288,7 +340,7 @@ impl State {
                 ttl_secs: None,
                 host: None,
                 transport: None,
-                fleet: None,
+                fleet,
             }),
             Asked::Pair,
         );

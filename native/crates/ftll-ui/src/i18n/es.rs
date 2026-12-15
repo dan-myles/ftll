@@ -52,6 +52,18 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Vaciando: no acepta trabajo nuevo mientras termina lo que ejecuta"
         }
         "Takes new work" => "Acepta trabajo nuevo",
+        "Build & simulator" => "Compilación y simuladores",
+        "Custom" => "Personalizado",
+        "3D previews" => "Vistas previas 3D",
+        "Runs agents' threads. Its builds and simulators go to a build and simulator machine when one is online." => {
+            "Ejecuta los hilos de los agentes. Sus compilaciones y simuladores van a una máquina de compilación y simuladores cuando hay una en línea."
+        }
+        "Runs no threads. Takes builds, and devices where Xcode or the Android SDK is found." => {
+            "No ejecuta hilos. Acepta compilaciones, y dispositivos donde haya Xcode o el SDK de Android."
+        }
+        "Starts with the roles switched on below. Devices turn on only where Xcode or the Android SDK is found." => {
+            "Empieza con los roles activados abajo. Los dispositivos solo se activan donde haya Xcode o el SDK de Android."
+        }
         "Runs no threads" => "No ejecuta hilos",
         "Runs no threads: a build and simulator machine" => {
             "No ejecuta hilos: es una máquina de compilación y simuladores"
