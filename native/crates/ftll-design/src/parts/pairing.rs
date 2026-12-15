@@ -2,7 +2,7 @@
 //! link itself in mono, and the six-word comparison phrase both screens show. Shared by the
 //! Machines screen and onboarding, so a phrase looks the same wherever it is compared.
 
-use rune::{El, col, el, row};
+use rune::{El, Shape, canvas, col, el, row};
 
 use crate::theme::{Theme, radius, space, text};
 
@@ -12,44 +12,75 @@ pub const QR_MODULE: f32 = 4.0;
 const QUIET: usize = 2;
 
 /// `link` as a QR code, dark modules on a light ground in either appearance (scanners read dark
-/// on light best), `module` points per module. Each row's dark runs are one rect, so a code is
-/// a few hundred instances. `None` when the text is too long for a code.
+/// on light best), `module` points per module. The dark modules are one canvas: each row's runs
+/// are a rect in one node, so the code costs layout one leaf, not a few hundred. `None` when the
+/// text is too long for a code.
 pub fn qr(th: &Theme, link: &str, module: f32) -> Option<El> {
-    let code = qrcode::QrCode::new(link.as_bytes()).ok()?;
-    let width = code.width();
-    let colors = code.to_colors();
+    let (width, dark) = encoded(link)?;
     let (ground, ink) = if th.dark {
         (th.ink, th.base)
     } else {
         (th.raised, th.ink)
     };
     let side = (width + 2 * QUIET) as f32 * module;
-    let mut square = el()
-        .key("pairing-qr")
-        .role("img")
-        .label(th.word("QR code of the pairing link"))
-        .size(side, side)
-        .fill(ground)
-        .radius(radius::PIXEL);
+    let mut shape = Shape::new();
     for y in 0..width {
         let mut x = 0;
         while x < width {
-            if colors[y * width + x] != qrcode::Color::Dark {
+            if !dark[y * width + x] {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < width && colors[y * width + x] == qrcode::Color::Dark {
+            while x < width && dark[y * width + x] {
                 x += 1;
             }
-            square = square.child(
-                el().absolute((start + QUIET) as f32 * module, (y + QUIET) as f32 * module)
-                    .size((x - start) as f32 * module, module)
-                    .fill(ink),
+            shape = shape.rect(
+                [
+                    (start + QUIET) as f32 * module,
+                    (y + QUIET) as f32 * module,
+                    (x - start) as f32 * module,
+                    module,
+                ],
+                ink,
             );
         }
     }
-    Some(square)
+    Some(
+        el().key("pairing-qr")
+            .role("img")
+            .label(th.word("QR code of the pairing link"))
+            .size(side, side)
+            .fill(ground)
+            .radius(radius::PIXEL)
+            .child(canvas(shape).size(side, side)),
+    )
+}
+
+/// `link`'s modules, dark or not, row by row, and the code's width. Encoding tries every mask
+/// (about 0.75 ms, measured 2026-12-15), and a dialog builds again on each change while its link
+/// stays the same, so the last link's modules are kept.
+fn encoded(link: &str) -> Option<(usize, std::rc::Rc<[bool]>)> {
+    type Last = Option<(String, usize, std::rc::Rc<[bool]>)>;
+    thread_local! {
+        static LAST: std::cell::RefCell<Last> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| {
+        if let Some((kept, width, dark)) = last.as_ref()
+            && kept == link
+        {
+            return Some((*width, dark.clone()));
+        }
+        let code = qrcode::QrCode::new(link.as_bytes()).ok()?;
+        let width = code.width();
+        let dark: std::rc::Rc<[bool]> = code
+            .to_colors()
+            .into_iter()
+            .map(|c| c == qrcode::Color::Dark)
+            .collect();
+        *last = Some((link.to_owned(), width, dark.clone()));
+        Some((width, dark))
+    })
 }
 
 /// The comparison phrase as a readout: six numbered cells in a recessed strip, two rows of three,
