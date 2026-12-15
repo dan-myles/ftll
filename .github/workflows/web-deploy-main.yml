@@ -16,12 +16,16 @@ on:
 
 permissions: {}
 
-# One run of this caller at a time, never cancelled midway; a newer push
-# waits, and replaces any older one still waiting. The called deploy job
-# has its own group (web-deploy-production-job), which serializes deploys
-# from any caller; the two names differ so a run never waits on itself.
+# One run of this caller per ref at a time, never cancelled midway; a newer
+# push waits and replaces any older run still waiting (GitHub keeps one
+# pending run per group). The ref is in the name, so a Run workflow from
+# another branch can't replace a pending main run. A re-run (attempt 2+)
+# gets a group of its own, so it can't replace a pending run either; the
+# deploy job then refuses it. The called job has its own group
+# (web-deploy-production-job): a different name, so a run never waits on
+# itself.
 concurrency:
-  group: web-deploy-production
+  group: web-deploy-production-${{ github.ref }}${{ github.run_attempt != '1' && format('-attempt-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: false
 
 jobs:

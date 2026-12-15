@@ -4,7 +4,7 @@ import { Action } from "alchemy"
 import { Config, Effect, Redacted } from "effect"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, open, readFile, rm } from "node:fs/promises"
+import { appendFile, mkdir, open, readFile, rm } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -18,7 +18,25 @@ const web = path.join(infra, "..")
 const site = path.join(infra, SITE_DIR)
 const LOCK = path.join(site, ".vercel", "deploy.lock")
 const OUTPUT_LIMIT = 16 * 1024 * 1024
-const BUILD_TIMEOUT = 10 * 60 * 1000
+// Together under the workflow's 30 minutes, so each fails with its own
+// message before the job is killed.
+const BUILD_TIMEOUT = 8 * 60 * 1000
+const DEPLOY_TIMEOUT = 10 * 60 * 1000
+
+/** A deployment URL alone on its line, as `vercel deploy` prints it. */
+const DEPLOYMENT_URL =
+  /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app\/?$/u
+
+/**
+ * The deployment's URL from `vercel deploy`'s stdout: the last line that is
+ * a `*.vercel.app` URL and nothing else, so output printed after it (a
+ * notice, an update hint) can't fail a deploy that already happened.
+ */
+export const deploymentUrl = (stdout: string) =>
+  stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .findLast((line) => DEPLOYMENT_URL.test(line))
 
 /** What the site's build reads: its own files, the shared tooling and the lockfile. */
 const INPUTS = [
@@ -38,6 +56,8 @@ interface Release {
   production: boolean
   /** {@link digest} when the stack was planned. */
   digest: string
+  /** Recorded on the deployment with `--meta`: which commit, from which run. */
+  meta: Record<string, string>
 }
 
 const failure = (message: string) => (cause: unknown) =>
@@ -163,7 +183,7 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
     const vercel = yield* Config.String("FTLL_VERCEL_CLI").pipe(
       Config.withDefault(path.join(infra, "node_modules", ".bin", "vercel")),
     )
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       NITRO_PRESET: PRESET,
       VERCEL_TOKEN: Redacted.value(token),
@@ -171,6 +191,14 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
       VERCEL_PROJECT_ID: input.projectId,
       VERCEL_TELEMETRY_DISABLED: "1",
     }
+    // The build runs third-party code (Vite, Nitro, plugins): it gets no
+    // Vercel token and no way to request a GitHub OIDC token.
+    const {
+      VERCEL_TOKEN: _token,
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: _request,
+      ACTIONS_ID_TOKEN_REQUEST_URL: _requestUrl,
+      ...buildEnv
+    } = env
 
     yield* Effect.tryPromise({
       try: async () => {
@@ -185,7 +213,7 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
       try: async (signal) =>
         await run("bun", ["run", "build"], {
           cwd: site,
-          env: { ...env, VERCEL_TOKEN: "" },
+          env: buildEnv,
           maxBuffer: OUTPUT_LIMIT,
           timeout: BUILD_TIMEOUT,
           signal,
@@ -198,6 +226,10 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
       "--prebuilt",
       "--yes",
       ...(input.production ? ["--prod"] : []),
+      ...Object.entries(input.meta).flatMap(([key, value]) => [
+        "--meta",
+        `${key}=${value}`,
+      ]),
     ]
     const { stdout } = yield* Effect.tryPromise({
       try: async (signal) =>
@@ -205,17 +237,26 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
           cwd: site,
           env,
           maxBuffer: OUTPUT_LIMIT,
-          timeout: BUILD_TIMEOUT,
+          timeout: DEPLOY_TIMEOUT,
           signal,
         }),
       catch: failure("vercel deploy failed."),
     })
-    // The CLI prints the deployment's URL as the last line of stdout.
-    const url = stdout.trim().split("\n").at(-1)?.trim() ?? ""
-    if (!url.startsWith("https://")) {
+    const url = deploymentUrl(stdout)
+    if (url === undefined) {
       return yield* Effect.fail(
         new Error("vercel deploy printed no deployment URL."),
       )
+    }
+    // In CI, the job summary names the deployment next to its commit.
+    const summary = process.env.GITHUB_STEP_SUMMARY
+    if (summary !== undefined && summary !== "") {
+      yield* Effect.tryPromise({
+        try: async () => {
+          await appendFile(summary, `\nDeployment: ${url}\n`)
+        },
+        catch: failure("Could not write the job summary."),
+      })
     }
     return { url }
   }).pipe(Effect.scoped),

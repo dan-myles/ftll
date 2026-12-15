@@ -36,6 +36,7 @@ export default Stack(
       orgId: project.accountId,
       production,
       digest: yield* digest().pipe(Effect.orDie),
+      meta: {},
     })
 
     return {

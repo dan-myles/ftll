@@ -44,8 +44,10 @@ Checked on 2026-12-15 against the packages and docs below, not from memory.
   deploy through the `nitro/vite` plugin. With the `vercel` preset it writes
   [Build Output API](https://vercel.com/docs/build-output-api) files to `.vercel/output`. Static
   files are served from `static/`, hashed assets get `max-age=31536000, immutable`, and every
-  other request goes to one Node.js function (`__server.func`, `nodejs26.x`, response streaming
-  on). Node.js 26 is Vercel's current default
+  other request goes to one Node.js function (`__server.func`, response streaming on). Left
+  alone, Nitro takes the function's runtime from whichever Node runs the build (on a laptop with
+  Node 26 it wrote `nodejs26.x`; a CI runner's image would give another), so `vite.config.ts`
+  pins `nodejs24.x`, one of Vercel's supported versions
   ([Node.js versions](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)).
 - **Deploying a prebuilt build**: `vercel deploy --prebuilt` with `VERCEL_TOKEN`,
   `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` set
@@ -130,41 +132,32 @@ No secret is stored anywhere for production deploys. The same policy can be made
 The merge that lands the two workflows changes `web/**` and both workflow files, so it starts
 the first run. Check, in order:
 
-1. Actions → Deploy the site: the run is on main, in the `production` environment.
-2. The Deploy step passes the exchange. A failure there prints only "Vercel issued no token" and
-   means a claim didn't match the policy; nothing was deployed.
-3. The log shows `[Vercel.Deploy]` succeeding and a `https://…vercel.app` deployment URL. No
-   token appears: both are masked, and the step never prints them.
-4. `https://project-2fo6b.vercel.app/` and the deployment URL serve the server-rendered page over
+1. Actions → Deploy the site: the run is on main, attempt 1, in the `production` environment.
+2. The job summary names the commit it deploys (main's tip) and the run's own commit.
+3. The Deploy step passes the exchange. On a refusal it prints "Vercel issued no token" with
+   Vercel's error code and description only (never the response body); usually a claim didn't
+   match the policy, and nothing was deployed.
+4. The log shows `[Vercel.Deploy]` succeeding, and the summary ends with the deployment's
+   `https://…vercel.app` URL. No token appears: both are masked, and the step never prints them.
+5. In Vercel, the deployment's metadata shows `commit`, `runCommit` and `runId`.
+6. `https://project-2fo6b.vercel.app/` and the deployment URL serve the server-rendered page over
    HTTPS (`<title>FTLL: something is coming</title>` in `curl -s` output), `/og.png` returns an
    image, and an unknown path returns 404.
-5. Lighthouse (mobile) on the production URL.
+7. Lighthouse (mobile) on the production URL.
 
-To roll back: the project's Deployments → the previous good deployment → Instant Rollback (or
-Promote). The first deployment has no predecessor; if it's bad, fix forward, or remove it from
-the Deployments list so the domain shows nothing again.
+If it fails, fix forward and use Run workflow on main; don't use Re-run jobs (see below).
 
 ## Production deploys
 
 Two workflows:
 
 - `.github/workflows/web-deploy-main.yml` holds the triggers: every push to main that changes
-  `web/` or either workflow file, and Run workflow (on main). Pull requests never run it. Its
-  only job calls `web-deploy.yml`, with `contents: read` and `id-token: write` and no secrets.
-  Its runs share the concurrency group `web-deploy-production`.
+  `web/` or either workflow file, and Run workflow. Pull requests never run it. Its only job
+  calls `web-deploy.yml`, with `contents: read` and `id-token: write` and no secrets.
 - `.github/workflows/web-deploy.yml` is the deploy job, a reusable workflow (`workflow_call`).
-  It runs in the `production` environment, checks the repository and `refs/heads/main` itself,
-  and has the same two permissions, which a called workflow can only keep or lower. The job has
-  its own concurrency group, `web-deploy-production-job`, so deploys are serialized even when
-  another workflow calls it.
-
-**Serialization.** Both groups use `cancel-in-progress: false`. GitHub keeps at most one
-running and one pending run per group: a newer pending run replaces an older pending one, and
-a running deploy is never cancelled. So during a deploy, of several pushes only the newest
-waits, and production ends on the newest commit. The names differ on purpose: a run that holds
-the caller's group and then waits for the same name on the job would wait on itself. Not
-validated before merge: the grouping is GitHub's runtime behaviour, checked here only by
-reading the files; on one machine, the deploy lock in `actions/deploy.ts` is tested.
+  It runs in the `production` environment, checks for itself that it's this repository, main,
+  and a push or Run workflow, and has the same two permissions, which a called workflow can only
+  keep or lower.
 
 Why two: GitHub sets the OIDC claim `job_workflow_ref` only for a job in a called workflow.
 For this job it names the called file at the caller's ref,
@@ -176,16 +169,55 @@ GitHub's default, `https://github.com/dan-myles`.
 
 **The boundary.** The policy pins the called file, not its caller: any workflow on main in
 this repository could call `web-deploy.yml` and get a deploy token. What bounds that is the
-called job's own guard (this repository, main), the `production` environment (main only), its
-two permissions, and review of what lands on main. Workflows in other repositories can't:
-`repository` and `repository_id` name the caller's repository.
+called job's own guard (this repository, main, push or Run workflow), the `production`
+environment (main only), its two permissions, and review of what lands on main. Workflows in
+other repositories can't: `repository` and `repository_id` name the caller's repository.
+
+**What it deploys.** The job checks out main's tip when it starts (`refs/heads/main`), not the
+commit its run started for, and records both: in the job summary, and on the Vercel deployment
+as `--meta commit=<tip> runCommit=<run's commit> runId=<run id>`. The build and the release
+logic come from the tip's `web/`; only the deploy workflow's own steps come from the run's
+commit. If the tip changed a deploy workflow since then, the run warns ("Older deploy
+workflow") and deploys anyway; the commit that changed it started its own run, which deploys
+again with the newer steps unless a later run replaced it (and that later run deploys an even
+newer tip).
+
+**Ordering and liveness.**
+
+- Groups: the caller's runs share `web-deploy-production-<ref>`, and the deploy job's
+  `web-deploy-production-job`, both with `cancel-in-progress: false`. GitHub keeps at most one
+  running and one pending run per group; a run that queues replaces the pending one, and a
+  running deploy is never cancelled. GitHub orders a group by when each run started waiting, not
+  by commit, so an older run can replace a newer pending one.
+- Why that's safe: every run deploys main's tip as of its start, never the commit it was
+  started for, and never skips. Take the last commit C that touched `web/` or a deploy
+  workflow: either its run executes, or a run that queued later replaced it, and that run started
+  after C was on main, so its tip includes C. The last run to execute therefore ships C or newer.
+  A later commit outside the path filter starts no run and doesn't need to.
+- The exception: if that last run fails, production stays on its previous deployment and the
+  run is red. Run workflow on main deploys the tip again.
+- Re-runs: Re-run jobs replays an old run, so it's refused. The deploy job's first step fails on
+  attempt 2 or later ("Re-runs don't deploy"), and both groups give a re-run a name of its own
+  (`…-attempt-<run>-<n>`, `web-deploy-rerun-<run>-<n>`), so it can't replace a pending deploy
+  before it fails. Use Run workflow, which deploys main's tip.
+- Other branches: the ref is in the caller's group name, so a Run workflow from another branch
+  can't replace a pending main run. The job's guard then skips it.
+- The names differ on purpose: a run that holds the caller's group and then waits for the same
+  name on the job would wait on itself.
+- Validation limits: this is GitHub's documented scheduling, checked by reading the workflows
+  and by tests of the scripts (`release/workflow.test.ts`); GitHub's runtime itself is only
+  exercised by real runs. On one machine, the deploy lock in `actions/deploy.ts` is tested.
+
+**Tokens.**
 
 - If `VERCEL_ORG_ID` or `VERCEL_PROJECT_ID` is missing from the `production` environment, the
   job fails at its first step ("Deploy not configured"), so a green run always means a
   deployment.
+- `id-token: write` is job-wide, so the install runs with the OIDC request variables removed,
+  and the deploy step unsets them right after its exchange; the build gets neither those nor
+  the Vercel token. The Vercel token is in the release step's environment (Alchemy and the
+  Vercel CLI).
 - Actions are pinned to commit SHAs, and checkout keeps no credentials.
-- The token exchange happens inside the deploy step, so the Vercel token lives only in that
-  step's processes. Both tokens are masked and never printed.
 - The release stack (`release/index.ts`) builds the site and runs `vercel deploy --prebuilt
   --prod` with `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. It makes no other Vercel call.
 
@@ -197,8 +229,10 @@ two permissions, and review of what lands on main. Workflows in other repositori
   that disagrees with Vercel, because there is none to disagree. A paid or extra state backend
   isn't needed.
 - **Each run is one new deployment.** Vercel points production at the last `--prod` deployment
-  that finishes. A run cancelled or killed midway leaves an unfinished deployment that never
-  becomes production; the next run makes a new one.
+  that finishes. Once `vercel deploy` has created the deployment, Vercel completes it and makes
+  it production even if the CLI is then killed, by a cancel or the job's timeout. The build
+  (8 minutes) and the deploy (10) time out on their own before the job's 30 minutes, each with
+  its own message.
 - **One deploy at a time.** In CI, the concurrency group. On one machine, the deploy also takes
   `web/apps/site/.vercel/deploy.lock`, naming its process: a second deploy stops with "Another
   deploy (process N) is running", and a lock left by a killed deploy is taken over.
@@ -290,8 +324,10 @@ expires. Closing it is outside this repository.
 
 ## Rollback
 
-- **A bad site deploy**: promote the previous production deployment in Vercel (the project's
-  Deployments → … → Promote). Then fix forward; the next push to main deploys.
+- **A bad site deploy**: the project's Deployments → the previous good deployment → Instant
+  Rollback (or Promote). After an Instant Rollback, Vercel stops making new `--prod` deployments
+  production until it's undone, so CI deploys land but don't go live. Fix forward, then undo the
+  rollback in the dashboard (or promote the fixed deployment).
 - **The cutover**: `bun run --cwd web/infra domain:destroy` removes the two records and the two
   Vercel domains it created, and nothing else. Then
   `bun run --cwd web/infra dns:restore ~/.ftll-coord/dns/<export>.json <record id>` puts back

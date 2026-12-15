@@ -8,6 +8,8 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import { deploymentUrl } from "#infra/actions/deploy.ts"
+
 /*
  * The production release as CI runs it, through Alchemy's real CLI and the
  * site's real build, with a stand-in for the Vercel CLI and API. It checks
@@ -20,6 +22,8 @@ const infra = path.join(import.meta.dir, "..")
 const LIMIT_MS = 60_000
 const PROJECT = "prj_ftllsite"
 const ORG = "team_dansprojects"
+const TIP = "a".repeat(40)
+const RUN = "b".repeat(40)
 
 interface Invocation {
   argv: string[]
@@ -57,6 +61,8 @@ if (process.env.FAKE_HANG) {
   await new Promise(() => {})
 }
 console.log("https://ftll-site-abc123.vercel.app")
+// Anything after the URL (a notice, an update hint) must not hide it.
+console.log("> A new version of Vercel CLI is available")
 `
 
 const invocations = async (): Promise<Invocation[]> => {
@@ -174,17 +180,50 @@ test(
   "each clean run deploys once to the pinned project, keeps no state and calls no project API",
   async () => {
     await rm(log, { force: true })
-    // In turn, each on a fresh runner's empty state.
+    // In turn, each on a fresh runner's empty state; the second as CI runs
+    // it, with the commits to record and a job summary to write.
+    const summary = path.join(dir, "summary.md")
     const first = await release().done
-    const second = await release().done
+    const second = await release({
+      FTLL_DEPLOY_COMMIT: TIP,
+      FTLL_RUN_COMMIT: RUN,
+      FTLL_RUN_ID: "4242",
+      GITHUB_STEP_SUMMARY: summary,
+    }).done
     for (const { code, output } of [first, second]) {
       expect(code).toBe(0)
       expect(output).not.toContain("short-lived-test-token")
     }
     const calls = await invocations()
     expect(calls).toHaveLength(2)
+    expect(calls[0]?.argv).toEqual(["deploy", "--prebuilt", "--yes", "--prod"])
+    expect(calls[1]?.argv).toEqual([
+      "deploy",
+      "--prebuilt",
+      "--yes",
+      "--prod",
+      "--meta",
+      `commit=${TIP}`,
+      "--meta",
+      `runCommit=${RUN}`,
+      "--meta",
+      "runId=4242",
+    ])
+    expect(await readFile(summary, "utf-8")).toContain(
+      "Deployment: https://ftll-site-abc123.vercel.app",
+    )
+    // The function runtime is pinned, whatever Node ran the build.
+    const vc: unknown = JSON.parse(
+      await readFile(
+        path.join(
+          infra,
+          "../apps/site/.vercel/output/functions/__server.func/.vc-config.json",
+        ),
+        "utf-8",
+      ),
+    )
+    expect(vc).toMatchObject({ runtime: "nodejs24.x" })
     for (const call of calls) {
-      expect(call.argv).toEqual(["deploy", "--prebuilt", "--yes", "--prod"])
       expect(call).toMatchObject({
         org: ORG,
         project: PROJECT,
@@ -230,14 +269,33 @@ test(
 )
 
 test(
-  "without a prj_ and team_ id it deploys nothing",
+  "without a prj_ and team_ id, or with a malformed commit, it deploys nothing",
   async () => {
     await rm(log, { force: true })
     const byName = await release({ VERCEL_PROJECT_ID: "ftll" }).done
     const noTeam = await release({ VERCEL_ORG_ID: "" }).done
+    const badCommit = await release({ FTLL_DEPLOY_COMMIT: "main; echo hi" })
+      .done
     expect(byName.code).not.toBe(0)
     expect(noTeam.code).not.toBe(0)
+    expect(badCommit.code).not.toBe(0)
     expect(await invocations()).toEqual([])
   },
   LIMIT_MS * 2,
 )
+
+test("the deployment URL is the last line that is one, whatever follows it", () => {
+  expect(
+    deploymentUrl(
+      "Vercel CLI 68.0.0\nhttps://ftll-abc.vercel.app\n> Update available\n",
+    ),
+  ).toBe("https://ftll-abc.vercel.app")
+  expect(deploymentUrl("https://a.vercel.app\nhttps://b-1.vercel.app/\n")).toBe(
+    "https://b-1.vercel.app/",
+  )
+  // Not alone on its line, another host, or no URL at all.
+  expect(deploymentUrl("Inspect: https://vercel.com/x/y\n")).toBeUndefined()
+  expect(deploymentUrl("see https://a.vercel.app now")).toBeUndefined()
+  expect(deploymentUrl("https://evil.example.com/.vercel.app")).toBeUndefined()
+  expect(deploymentUrl("")).toBeUndefined()
+})

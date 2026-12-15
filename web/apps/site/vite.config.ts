@@ -13,6 +13,13 @@ import { defineConfig } from "vite"
  */
 const preset = process.env.NITRO_PRESET
 
+/*
+ * Vercel's function runtime, pinned: left alone, Nitro picks it from the
+ * Node that runs the build, which differs between a laptop and a CI runner
+ * image and changes silently with either.
+ */
+const RUNTIME = "nodejs24.x"
+
 const config = defineConfig({
   envPrefix: [],
   environments: {
@@ -28,7 +35,9 @@ const config = defineConfig({
   plugins: [
     tailwindcss(),
     tanstackStart(),
-    ...(preset === undefined || preset === "" ? [] : [nitro({ preset })]),
+    ...(preset === undefined || preset === ""
+      ? []
+      : [nitro({ preset, vercel: { functions: { runtime: RUNTIME } } })]),
     viteReact(),
   ],
 })
