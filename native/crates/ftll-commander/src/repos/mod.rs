@@ -35,7 +35,7 @@ impl Repos {
 /// `gh auth token` on this machine (kept for a while), else none. Blocking: the client calls it
 /// off the async workers.
 pub fn token(commander: Weak<Commander>) -> github::Token {
-    let from_gh: Arc<Mutex<Option<(Instant, Option<String>)>>> = Arc::default();
+    let from_gh: Arc<Mutex<Option<Asked>>> = Arc::default();
     Arc::new(move || {
         let secret = commander
             .upgrade()
@@ -54,6 +54,9 @@ pub fn token(commander: Weak<Commander>) -> github::Token {
         token
     })
 }
+
+/// When `gh` was last asked for a token, and what it said.
+type Asked = (Instant, Option<String>);
 
 /// `gh auth token` on this machine, if `gh` is there and signed in. Blocking, briefly.
 fn gh_token() -> Option<String> {
