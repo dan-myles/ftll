@@ -594,6 +594,7 @@ async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refus
         tool: "machines".into(),
         arguments: json!({}),
         upload: None,
+        checkout: None,
     };
     let result = ftll_satellite::mcp::forward(&one.uplink, call, WAIT, WAIT).await;
     assert!(
@@ -834,6 +835,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
             tool: "count".into(),
             arguments: json!({}),
             upload: None,
+            checkout: None,
         };
         let slot = daemon.uplink.clone();
         let calling =
@@ -882,6 +884,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
                 tool: "count".into(),
                 arguments: json!({}),
                 upload: None,
+                checkout: None,
             };
             online(&commander, "sat-1").await;
             until("the uplink back", async || uplinked(&daemon).then_some(())).await;
@@ -915,6 +918,7 @@ async fn concurrent_resends_of_a_call_join_it() {
                 tool: "count".into(),
                 arguments: json!({}),
                 upload: None,
+                checkout: None,
             };
             let slot = one.uplink.clone();
             tokio::spawn(async move { ftll_satellite::mcp::forward(&slot, call, WAIT, WAIT).await })

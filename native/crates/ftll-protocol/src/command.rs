@@ -413,6 +413,9 @@ pub enum Command {
     // Portable secrets (K2)
     #[serde(untagged)]
     Secret(crate::secret::Command),
+    // Issues agents file (I1)
+    #[serde(untagged)]
+    Feedback(crate::feedback::Command),
     // Self-update (U6)
     #[serde(untagged)]
     Update(crate::update::Command),
@@ -490,6 +493,8 @@ impl Command {
                 | Command::Credentials(_)
                 // Portable secrets (K2): the commander answers; its secrets never leave it.
                 | Command::Secret(_)
+                // Issues agents file (I1): the commander keeps them.
+                | Command::Feedback(_)
                 // Agents' visuals (V1): the commander renders them.
                 | Command::Visual(_)
                 // Artifacts (H5)
@@ -734,6 +739,9 @@ pub enum Reply {
     // Portable secrets (K2)
     #[serde(untagged)]
     Secret(crate::secret::Reply),
+    // Issues agents file (I1)
+    #[serde(untagged)]
+    Feedback(crate::feedback::Reply),
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Reply),

@@ -90,6 +90,8 @@ pub mod ssh;
 pub mod swarm;
 // Portable secrets (K2)
 pub mod secrets;
+// Issues agents file (I1)
+pub mod feedback;
 pub mod tools;
 // Thread transfer (H9)
 pub mod transfer;

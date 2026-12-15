@@ -22,6 +22,8 @@ pub mod federation;
 pub mod board;
 // Automations: `project_hub` and its follow-up timers.
 pub mod hub;
+// Issues agents file (I1): `ftll_issue`.
+pub mod issue;
 pub mod machines;
 // Memory (H2)
 pub mod memory;
@@ -60,6 +62,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         build::SPEC,
         // Build hosts and device mirrors (F1)
         devices::SPEC,
+        // Issues agents file (I1)
+        issue::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -88,6 +92,8 @@ pub const THREADS_ONLY: &[&str] = &[
     build::NAME,
     // Build hosts and device mirrors (F1): a lease is a thread's.
     devices::NAME,
+    // Issues agents file (I1): a report carries the calling thread's context.
+    issue::NAME,
 ];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).

@@ -247,6 +247,7 @@ async fn an_agents_push_hooks_wait_for_the_user_and_a_resend_pushes_once() {
         tool: "git".into(),
         arguments: json!({"action": "act", "git_action": "push", "thread": thread.id}),
         upload: None,
+        checkout: None,
     };
     let run = |call: ToolCall| {
         let commander = f.commander.clone();
@@ -304,6 +305,7 @@ async fn secret_requests_commit_one_encrypted_value_and_only_the_outcome_reaches
         tool: "request_secret".into(),
         arguments: json!({"name": "REGISTRY_TOKEN", "reason": "Download private packages."}),
         upload: None,
+        checkout: None,
     };
     let commander = f.commander.clone();
     let task =

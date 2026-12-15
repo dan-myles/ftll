@@ -220,6 +220,9 @@ fn command_scope(command: &Command) -> Scope {
         // Portable secrets (K2): listing references needs `read`; every change needs `admin`.
         Command::Secret(command) if command.changes() => Scope::Admin,
         Command::Secret(_) => Scope::Read,
+        // Issues agents file (I1): reading is reading; triage and comments act for the user.
+        Command::Feedback(command) if command.changes() => Scope::Operate,
+        Command::Feedback(_) => Scope::Read,
         // Build hosts and device mirrors (F1): releasing a device acts for the user; only a
         // commander sends `device.*`.
         // Setting Simlock up installs software on a machine: the admin's.

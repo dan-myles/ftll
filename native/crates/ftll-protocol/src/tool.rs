@@ -48,6 +48,11 @@ pub struct ToolCall {
     /// never from arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload: Option<Upload>,
+    // Issues agents file (I1)
+    /// The caller's checkout, read by the satellite for an `ftll_issue` call. Set by the
+    /// satellite, never from arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<crate::feedback::Checkout>,
 }
 
 // Artifacts (H5)
@@ -194,6 +199,7 @@ mod tests {
             tool: "thread".into(),
             arguments: serde_json::json!({ "action": "list" }),
             upload: None,
+            checkout: None,
         });
         let json = serde_json::to_string(&call).unwrap();
         assert!(

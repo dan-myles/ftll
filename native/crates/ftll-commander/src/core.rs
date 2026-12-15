@@ -176,6 +176,8 @@ impl Core {
                 &crate::provision::SUBJECT,
                 // Portable secrets (K2)
                 &crate::secrets::SECRETS,
+                // Issues agents file (I1)
+                &crate::feedback::ISSUES,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

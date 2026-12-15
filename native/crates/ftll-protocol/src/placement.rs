@@ -268,6 +268,8 @@ impl MachineCommand {
             C::Account(_) | C::Credentials(_) => Target::Commander,
             // Portable secrets (K2)
             C::Secret(_) => Target::Commander,
+            // Issues agents file (I1)
+            C::Feedback(_) => Target::Commander,
             // Build hosts and device mirrors (F1)
             C::Fleet(_) | C::Device(_) => Target::Commander,
             // Agents' visuals (V1)
