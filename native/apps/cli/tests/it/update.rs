@@ -68,17 +68,33 @@ async fn machine(client: &mut Client, name: &str) -> Option<Machine> {
     }
 }
 
-/// Waits until `name` is online on a build whose digest is `want`.
-async fn online_on(client: &mut Client, name: &str, want: &str, what: &str) {
+/// Waits until `name` is online on a build whose digest is `want`. On a timeout it says what the
+/// machine last announced and what its watchdog wrote, if one started.
+async fn online_on(client: &mut Client, name: &str, want: &str, what: &str, data: &Path) {
     let deadline = Instant::now() + WAIT;
     loop {
-        if let Some(m) = machine(client, name).await
+        let found = machine(client, name).await;
+        if let Some(m) = &found
             && m.status == MachineStatus::Online
             && ftll_link::build::build_of(&m.software).is_some_and(|b| want.starts_with(b))
         {
             return;
         }
-        assert!(Instant::now() < deadline, "{name} never came back {what}");
+        if Instant::now() >= deadline {
+            let log =
+                std::fs::read_to_string(data.join(ftll_satellite::update::LOG)).unwrap_or_else(|error| {
+                    format!(
+                        "(no {}: {error}; no watchdog started)",
+                        ftll_satellite::update::LOG
+                    )
+                });
+            panic!(
+                "{name} never came back {what} (want build {}). Last seen: {:?}\n--- {}:\n{log}",
+                &want[..12],
+                found.map(|m| (m.status, m.software)),
+                ftll_satellite::update::LOG,
+            );
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
@@ -148,11 +164,11 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
             .unwrap()
             .unwrap();
     let mut client = Client::connect_as(addr, Some(machine::Credential::Local(token).to_auth())).await;
-    online_on(&mut client, "sat", &digest_a, "on A").await;
+    online_on(&mut client, "sat", &digest_a, "on A", &root.join("sat")).await;
 
     // A to B.
     assert_eq!(update(&mut client, &offer, &b, "sat").await, Reply::Accepted);
-    online_on(&mut client, "sat", &digest_b, "on B").await;
+    online_on(&mut client, "sat", &digest_b, "on B", &root.join("sat")).await;
     assert_eq!(digest(&installed), digest_b, "B is in place");
     assert_eq!(digest(&root.join("sat-bin/ftll.prev")), digest_a, "A is kept");
     let sat = machine(&mut client, "sat").await.unwrap().id;
@@ -169,7 +185,7 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
 
     // And back to A.
     assert_eq!(update(&mut client, &offer, &a, "sat").await, Reply::Accepted);
-    online_on(&mut client, "sat", &digest_a, "on A again").await;
+    online_on(&mut client, "sat", &digest_a, "on A again", &root.join("sat")).await;
     assert_eq!(digest(&installed), digest_a);
 
     // A build that never comes back is rolled back to A: A is in place again, and a new process
@@ -190,7 +206,14 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    online_on(&mut client, "sat", &digest_a, "after the rollback").await;
+    online_on(
+        &mut client,
+        "sat",
+        &digest_a,
+        "after the rollback",
+        &root.join("sat"),
+    )
+    .await;
     let log = std::fs::read_to_string(root.join("sat").join(ftll_satellite::update::LOG)).unwrap();
     assert!(log.contains("rolling back"), "{log}");
 

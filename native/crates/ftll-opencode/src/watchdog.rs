@@ -41,11 +41,24 @@ pub struct Spec {
 #[derive(Debug, Clone)]
 pub struct Launch(pub Vec<OsString>);
 
+/// The binary this process runs, found the first time it is asked (as the first server starts,
+/// before any update). On Linux `current_exe` reads `/proc/self/exe`, which names
+/// `<path> (deleted)` once an update renamed a new build over it, so it isn't asked again. `None`
+/// when it can't be found: there is no other binary to run in its place.
+fn this_binary() -> Option<&'static PathBuf> {
+    static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().and_then(|exe| exe.canonicalize()).ok())
+        .as_ref()
+}
+
 impl Default for Launch {
-    /// This executable with `--watchdog`, as the satellite handles it.
+    /// This executable with `--watchdog`, as `ftll` handles it. Empty when this process can't tell
+    /// which binary it runs: [`Launch::command`] then says so instead of starting another program.
     fn default() -> Self {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ftlld"));
-        Launch(vec![exe.into_os_string(), "--watchdog".into()])
+        match this_binary() {
+            Some(exe) => Launch(vec![exe.clone().into_os_string(), "--watchdog".into()]),
+            None => Launch(Vec::new()),
+        }
     }
 }
 
@@ -53,10 +66,11 @@ impl Launch {
     /// The watchdog command for `spec`. It reports the server's pid (also its process group) on a
     /// [`PID_LINE`]; closing its stdin stops the server.
     pub fn command(&self, spec: &Spec) -> std::io::Result<tokio::process::Command> {
-        let (program, prefix) = self
-            .0
-            .split_first()
-            .ok_or_else(|| std::io::Error::other("the watchdog launch command is empty"))?;
+        let (program, prefix) = self.0.split_first().ok_or_else(|| {
+            std::io::Error::other(
+                "can't tell which binary this process runs, so OpenCode's watchdog can't start",
+            )
+        })?;
         let mut command = tokio::process::Command::new(program);
         command
             .args(prefix)
@@ -174,4 +188,28 @@ pub fn run() -> i32 {
         },
     };
     code.unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_watchdog_is_this_binary_found_once_and_never_a_name_on_the_path() {
+        let exe = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let launch = Launch::default();
+        assert_eq!(launch.0, vec![exe.into_os_string(), OsString::from("--watchdog")]);
+        // The same path every time, however the file at it changes later.
+        assert!(std::ptr::eq(this_binary().unwrap(), this_binary().unwrap()));
+        let spec = Spec {
+            program: PathBuf::from("opencode"),
+            args: Vec::new(),
+            grace_ms: 0,
+        };
+        let refused = Launch(Vec::new()).command(&spec).unwrap_err();
+        assert!(
+            refused.to_string().contains("can't tell which binary"),
+            "{refused}"
+        );
+    }
 }

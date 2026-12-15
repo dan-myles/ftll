@@ -751,19 +751,19 @@ impl<B: Backend> Server<B> {
         };
         let link = link.clone();
         tokio::spawn(async move {
-            match updater.apply(&blobs, &link, &blob, size).await {
-                Ok(()) => {
-                    let _ = answer(incoming, Ok(Reply::Accepted));
-                    // The answer goes out before this process does.
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    match updater.restart() {
-                        Ok(()) => std::process::exit(0),
-                        Err(error) => tracing::error!(%error, "couldn't start the update's watchdog"),
-                    }
-                }
-                Err(error) => {
-                    let _ = answer(incoming, Err(error));
-                }
+            // Accepted only once the watchdog runs: it waits for this process to let go of the
+            // data folder before it starts the new build. If it doesn't start, the old build is
+            // back in place and the commander hears why (`restart` has logged it).
+            let outcome = match updater.apply(&blobs, &link, &blob, size).await {
+                Ok(()) => updater.restart(),
+                Err(error) => Err(error),
+            };
+            let restarting = outcome.is_ok();
+            let _ = answer(incoming, outcome.map(|()| Reply::Accepted));
+            if restarting {
+                // The answer goes out before this process does.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                std::process::exit(0);
             }
         });
     }
