@@ -26,6 +26,8 @@ pub mod machines;
 // Memory (H2)
 pub mod memory;
 pub mod thread;
+// Baku (B1): `ftll_3d`, which a satellite lists itself where Baku runs.
+pub mod three_d;
 pub mod timers;
 // Agents' visuals (V1)
 pub mod visual;
