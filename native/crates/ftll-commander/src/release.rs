@@ -35,6 +35,9 @@ use crate::server::router::forward;
 pub const FOLDER: &str = "updates";
 /// The last check, kept across restarts.
 const STATE: &str = "state.json";
+/// How long a service's updater gets to restart this commander after the hand-over. Still running
+/// after it, the update failed: the page says so instead of "Updating" for good.
+const HANDOVER: Duration = Duration::from_secs(180);
 /// How long after a failed `update.release` a machine is asked again.
 const RETRY_MACHINE: Duration = Duration::from_secs(10 * 60);
 
@@ -83,6 +86,8 @@ pub struct Live {
     published: Mutex<Option<bool>>,
     /// Another source than [`Source::github`] and another tick, for an embedder or a test.
     configured: OnceLock<(Source, Duration)>,
+    /// Another [`HANDOVER`], for a test.
+    handover: OnceLock<Duration>,
 }
 
 #[derive(Default)]
@@ -165,6 +170,12 @@ impl Commander {
     pub fn set_update_source(&self, source: Source, tick: Duration) {
         let _ = self.releases().configured.set((source, tick));
         self.releases().wake.notify_one();
+    }
+
+    /// Gives a service's updater `limit` to restart this commander instead of [`HANDOVER`]. For
+    /// tests.
+    pub fn set_update_handover(&self, limit: Duration) {
+        let _ = self.releases().handover.set(limit);
     }
 }
 
@@ -341,9 +352,32 @@ async fn maybe_apply(commander: &Arc<Commander>) {
         tokio::task::spawn_blocking(move || apply.apply(&new, &version)).await
     };
     let error = match applied {
-        // Handed over (a service's updater restarts this process): never apply twice.
+        // Handed over (a service's updater restarts this process): never apply twice. If this
+        // process is still here when the updater should long have restarted it, the update
+        // failed (the updater put the old build back, or never ran): say so.
         Ok(Ok(())) => {
             live.state().staged = None;
+            let limit = live.handover.get().copied().unwrap_or(HANDOVER);
+            let (weak, dir) = (Arc::downgrade(commander), folder(commander).await);
+            tokio::spawn(async move {
+                tokio::time::sleep(limit).await;
+                let Some(commander) = weak.upgrade() else { return };
+                let mut state = commander.releases().state();
+                if matches!(state.phase, Phase::Applying { .. }) {
+                    // Where the CLI's updater writes, in the commander's data folder.
+                    let log = dir.with_file_name("update.log");
+                    tracing::error!(%version, "the updater didn't restart this commander");
+                    state.forced = false;
+                    state.failed = Some(version);
+                    state.phase = Phase::Failed {
+                        error: format!(
+                            "the updater didn't restart FTLL within {} minutes, so this one still runs; see {}",
+                            limit.as_secs().div_ceil(60),
+                            log.display()
+                        ),
+                    };
+                }
+            });
             return;
         }
         Ok(Err(error)) => error,
