@@ -41,7 +41,7 @@ pub const CREW: &str = "CREW.md";
 pub const NOTES: &str = "NOTES.md";
 pub const ROOT_FILES: [&str; 3] = [AGENTS, CREW, NOTES];
 /// The Drive's folders.
-pub const FOLDERS: [&str; 3] = ["skills", "reports", "handoffs"];
+pub const FOLDERS: [&str; 4] = ["skills", "reports", "handoffs", "errands"];
 /// The most bytes of one Drive file.
 pub const MAX_FILE: usize = 64 * 1024;
 /// The most characters of a Drive path.
@@ -61,7 +61,7 @@ pub fn check_path(path: &str) -> Result<(), String> {
     }
     let bad = || {
         format!(
-            "{path:?} is not a Drive file: use AGENTS.md, CREW.md, NOTES.md, or skills/, reports/ or handoffs/ \
+            "{path:?} is not a Drive file: use AGENTS.md, CREW.md, NOTES.md, or skills/, reports/, errands/ or handoffs/ \
              with a name.md"
         )
     };

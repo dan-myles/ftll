@@ -177,6 +177,7 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
     let mut turns = Vec::new();
     let mut touched = false;
     // The Chief of Staff (C1): what each run of its tree spent, for its budget.
+    let mut deleted = Vec::new();
     let mut chief_spent: Vec<(String, ThreadId, u64)> = Vec::new();
     for record in records {
         let origin = format!("{log}:{}", record.seq.0);
@@ -193,6 +194,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     turns.push((captain, run.as_str().to_owned(), outcome.clone()));
                 } else if let Some(captain) = crew_of(conn, thread)?
                     .filter(|c| active(conn, c).unwrap_or(false))
+                    // An errand reports once, with the path of its saved result.
+                    .filter(|_| !crate::chief::errand::active(conn, thread).unwrap_or(false))
                     // Batches (H10): a batch's threads reach their swarm once, when it settles.
                     .filter(|_| !crate::swarm::is_item(conn, thread).unwrap_or(false))
                 {
@@ -258,8 +261,13 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             Event::RunStarted { run } => Some(&run.thread),
             Event::ThreadStatusChanged { thread, .. }
             | Event::ThreadRenamed { thread, .. }
-            | Event::ThreadTitled { thread, .. }
-            | Event::ThreadDeleted { thread } => Some(thread),
+            | Event::ThreadTitled { thread, .. } => Some(thread),
+            Event::ThreadDeleted { thread } => {
+                if crate::chief::errand::active(conn, thread)? {
+                    deleted.push(thread.clone());
+                }
+                Some(thread)
+            }
             _ => None,
         };
         if let Some(thread) = thread
@@ -287,6 +295,12 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
         .collect();
     let log = log.clone();
     core.write(events, move |tx| {
+        for thread in deleted {
+            tx.execute(
+                "UPDATE chief_errands SET state = 'deleted' WHERE thread = ?1 AND settled IS NULL",
+                [thread.as_str()],
+            )?;
+        }
         for (run, thread, tokens) in &chief_spent {
             crate::chief::guard::spent(tx, run, thread, *tokens, now)?;
         }

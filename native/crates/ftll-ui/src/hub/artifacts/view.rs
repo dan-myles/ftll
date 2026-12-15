@@ -50,6 +50,7 @@ fn by(actor: Actor) -> &'static str {
         Actor::Pm => "the orchestrator",
         Actor::Captain => "a captain",
         Actor::Worker => "an agent",
+        Actor::Errand => "an errand",
         Actor::Dream => "a dream",
         Actor::System => "FTLL",
     }

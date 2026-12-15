@@ -99,7 +99,8 @@ documents every field.
 | --- | --- |
 | `thread` | `launch`, `delegate`, `list`, `search`, `read`, `wait`, `send`, `steer`, `interrupt`, `organize`, `settle`, `move` (to `machine`, `interrupt` to stop its turn first; waits for the move), and `rename`, `retitle`, `fork`, `clear`, `compact`, `rewind`, `delete`, `resume`, `configure`, `runtime_mode`, `revoke_grant`, `slash`, `queued_*`, `retry_delivery`, `discard_delivery` |
 | `machine` | `list`, `status`, `network`, `doctor`, `fix`, `rename`, `remirror` |
-| `project` | `list`, `add`, `scratch`, `promote`, `pin`, `archive`, `trust`, `models`, `slash_commands`, `worktrees`, `resolve_pr`; `clone` and `scripts` are not in FTLL yet |
+| `chief` | Only Commander's own thread can call this tool. Use `errand` with a `brief` for work without a repository. Optional `minutes` and `turns` each default to 30. Name a text file in `output` or return the final reply. Follow the id in `today` and read `errands/<id>.md` with `captain_drive`. Other actions are `activity`, `follow_up`, `follow_ups` and `close_follow_up`. |
+| `project` | `list`, `add`, `pin`, `archive`, `trust`, `models`, `slash_commands`, `worktrees`, `resolve_pr`; `clone` and `scripts` are not in FTLL yet |
 | `swarm` | `list`, `enable`, `disable`, `configure`, `wake`, `reset`; named swarms by `captain` id: `create_named`, `promote`, `configure_named`, `archive`, `restore`, `demote`, `delete`, `add_thread`, `release_thread`, `wake_named`, `reset_named`, `drive_list`, `drive_read`, `drive_history`, `drive_write`; batches: `launch` (from a thread it belongs to the caller's swarm, resolved from the link), `status`, `cancel`, `report` |
 | `queue` | the Inbox: `list`, `answer`, `pause`, `questions`, `answer_question` |
 | `automation` | `list`, `create`, `update`, `pause`, `resume`, `delete`, `run`, `preview` |

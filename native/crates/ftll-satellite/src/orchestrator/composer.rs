@@ -983,6 +983,21 @@ impl<B: Backend> Orchestrator<B> {
                         let waits = match delivery {
                             Delivery::Queue => active.is_some() || draining(inner, &thread, &queued)?,
                             Delivery::Steer => false,
+                            Delivery::FirstBefore { deadline } => {
+                                if now() >= *deadline {
+                                    return Err(RpcError::new(
+                                        ErrorCode::Expired,
+                                        "The brief arrived after its deadline.",
+                                    ));
+                                }
+                                if active.is_some()
+                                    || !queued.is_empty()
+                                    || inner.store.last_run_status(&thread).map_err(internal)?.is_some()
+                                {
+                                    return Err(conflict("This thread has already started."));
+                                }
+                                false
+                            }
                         };
                         if waits {
                             let entry = QueuedMessage {

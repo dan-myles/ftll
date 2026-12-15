@@ -589,7 +589,7 @@ async fn placed(
 /// Notes that an agent started `thread`. The first time, with `thread.launched` in the same
 /// transaction, so every client learns it is an agent's thread however the thread's own creation
 /// and this interleave (S5).
-fn record_child(
+pub(crate) fn record_child(
     core: &mut Core,
     thread: &ThreadId,
     parent: &str,
@@ -826,7 +826,11 @@ fn summary(core: &Core, waiter: &str, thread: &Thread, machine: &MachineId) -> c
 }
 
 /// The text of the last assistant message `run` wrote.
-fn run_message(store: &ftll_store::Store, thread: &ThreadId, run: &RunId) -> crate::Result<Option<String>> {
+pub(crate) fn run_message(
+    store: &ftll_store::Store,
+    thread: &ThreadId,
+    run: &RunId,
+) -> crate::Result<Option<String>> {
     let id: Option<String> = store
         .conn()
         .query_row(

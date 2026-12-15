@@ -218,6 +218,7 @@ fn by(actor: Actor) -> &'static str {
         Actor::User => "you",
         Actor::Captain | Actor::Pm => "the orchestrator",
         Actor::Worker => "an agent",
+        Actor::Errand => "an errand",
         Actor::Dream | Actor::System => "FTLL",
     }
 }

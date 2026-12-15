@@ -127,10 +127,22 @@ pub fn tokens(conn: &Connection, now: Millis) -> crate::Result<(u64, u64)> {
 /// Its crew threads in a turn now.
 fn running(core: &Core) -> crate::Result<u32> {
     let id = ftll_protocol::captain::CaptainId(super::ID.into());
-    Ok(crate::captain::crew(core, &id, 500)?
-        .iter()
-        .filter(|w| w.status == ThreadStatus::Running)
-        .count() as u32)
+    let crew = crate::captain::crew(core, &id, 500)?;
+    // Count each accepted errand even before its scratch thread reaches the mirror.
+    let mut count = crew.iter().filter(|w| w.status == ThreadStatus::Running).count() as u32;
+    let mut query = core
+        .conn()
+        .prepare("SELECT thread FROM chief_errands WHERE settled IS NULL")?;
+    for row in query.query_map([], |r| r.get::<_, Option<String>>(0))? {
+        let thread = row?.map(ThreadId);
+        if !crew
+            .iter()
+            .any(|w| Some(&w.thread) == thread.as_ref() && w.status == ThreadStatus::Running)
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 /// Its batches still running.

@@ -246,6 +246,7 @@ Settings › Updates",
     // Board: a thread's own `project_board`, the caller from its link.
     // The Chief of Staff (C1)
     ("chief.snapshot", Action("chief", "today")),
+    ("chief.errand", Action("chief", "errand")),
     (
         "chief.open",
         Excluded("turning Commander on is the person's, the first time they open it in the app"),

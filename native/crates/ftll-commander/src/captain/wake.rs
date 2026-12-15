@@ -34,6 +34,11 @@ const BATCH_MAX: usize = 50;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    // Commander errands (C1)
+    Errand {
+        job: crate::chief::errand::Job,
+        step: crate::chief::errand::Step,
+    },
     /// Make the orchestrator thread `placing` describes.
     Create {
         captain: CaptainId,
@@ -56,6 +61,7 @@ pub enum Action {
 impl Action {
     pub fn key(&self) -> String {
         match self {
+            Action::Errand { job, .. } => format!("errand:{}", job.id),
             Action::Create { captain, .. } => format!("captain:{captain}"),
             Action::Send { wake, .. } => format!("captain-wake:{wake}"),
             Action::Delete { thread, .. } => format!("captain-delete:{thread}"),
@@ -71,7 +77,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn at(&mut self, at: Millis) {
+    pub(crate) fn at(&mut self, at: Millis) {
         self.next = Some(self.next.map_or(at, |next| next.min(at)));
     }
 }
@@ -124,6 +130,7 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for log in logs {
         plan.changed |= inbox::feed(core, &log, now)?;
     }
+    crate::chief::errand::plan(core, now, &mut plan)?;
     // The Chief of Staff (C1): its follow-ups that are due become its inbox events first.
     if let Some(next) = crate::chief::follow_ups_due(core, now)? {
         plan.at(next);
@@ -630,6 +637,7 @@ pub fn sent(
 /// Does one planned action and records how it went. Returns whether it went.
 pub async fn execute(commander: &Arc<Commander>, action: Action) -> bool {
     match action {
+        Action::Errand { job, step } => crate::chief::errand::execute(commander, job, step).await,
         Action::Create {
             captain,
             project,

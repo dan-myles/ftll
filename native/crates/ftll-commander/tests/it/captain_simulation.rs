@@ -379,6 +379,7 @@ impl World {
                 let now = self.now;
                 wake::sent(self.core(), wake_id, attempt, outcome, now).unwrap();
             }
+            Action::Errand { .. } => panic!("a named swarm cannot start a Commander errand"),
             Action::Delete { .. } => {}
         }
     }
@@ -651,4 +652,80 @@ fn swarm_pull_requests_include_the_lead_and_drop_released_workers_across_restart
     world.restart();
     assert_eq!(linked(&mut world), HashSet::from([4]));
     assert!(captain::linked_pulls(world.core(), &"another".into(), &id()).is_err());
+}
+
+/// The mirror saw a second turn before the driver had a chance to collect
+/// the first. Drop the stop action, then crash at the mirror commit. The
+/// next plan must still stop the run and record a single partial result.
+#[test]
+fn an_errand_keeps_its_turn_limit_and_result_across_restarts() {
+    use ftll_commander::chief::errand::Step;
+    let mut world = World::new(600_000);
+    let now = world.now;
+    let db = rusqlite::Connection::open(world.dir.path().join(ftll_commander::core::DATABASE)).unwrap();
+    let chief = CaptainId("chief".into());
+    captain::apply(
+        world.core(),
+        &"make-chief".into(),
+        wire::Command::Create {
+            captain: chief.clone(),
+            project: PROJECT.into(),
+            name: "Commander".into(),
+            settings: Default::default(),
+            runs_on: RunsOn::Any,
+        },
+        now,
+    )
+    .unwrap();
+    world.settle_loop(false);
+    let worker = ThreadId("errand-worker".into());
+    world.append(vec![Event::ThreadCreated {
+        thread: thread(&worker, "Errand"),
+    }]);
+    db.execute(
+        "INSERT INTO chief_errands (id, machine, parent, thread, brief, state, at, deadline, turns)
+                VALUES ('job', 'sat-1', 'lead', ?1, 'draft', 'running', ?2, ?3, 1)",
+        rusqlite::params![worker.as_str(), now, now + 60_000],
+    )
+    .unwrap();
+    let first = world.start_run(&worker);
+    world.append(vec![Event::RunFinished {
+        thread: worker.clone(),
+        run: first,
+        outcome: RunOutcome::Completed,
+    }]);
+    let second = world.start_run(&worker);
+    world.deliver_all();
+    for _ in 0..2 {
+        let plan = wake::plan(world.core(), now).unwrap();
+        assert!(plan.actions.iter().any(|action|
+            matches!(action, Action::Errand { step: Step::Stop(t, run), .. } if *t == worker && *run == second)
+        ));
+        world.restart();
+    }
+    world.append(vec![Event::RunFinished {
+        thread: worker,
+        run: second,
+        outcome: RunOutcome::Interrupted {
+            reason: "limit".into(),
+        },
+    }]);
+    world.crash_mid_mirror();
+    for _ in 0..2 {
+        wake::plan(world.core(), now).unwrap();
+        world.restart();
+    }
+    let state: String = db
+        .query_row("SELECT state FROM chief_errands WHERE id='job'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "partial");
+    let history = captain::drive::history(&db, &chief, "errands/job.md").unwrap();
+    assert_eq!(history.len(), 1);
+    let reports = captain::audit(world.core())
+        .unwrap()
+        .inbox
+        .into_iter()
+        .filter(|(origin, _)| origin.as_deref() == Some("errand:job"))
+        .count();
+    assert_eq!(reports, 1);
 }
