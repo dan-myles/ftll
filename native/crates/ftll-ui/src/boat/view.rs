@@ -229,8 +229,8 @@ fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
         Some(at) if m.provider_state == "running" && at > now => {
             localized!(
                 th,
-                "Stops by itself in {}",
-                "Se detiene sola en {}",
+                "Stops in {}",
+                "Se detiene en {}",
                 hours_words(th, ((at - now) / 1000) as u64)
             )
         }
@@ -238,24 +238,20 @@ fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
         _ => String::new(),
     };
     facts = facts.child(
-        row()
-            .w_full()
-            .gap(space::X3)
-            .child(
-                text::caption(
-                    th,
-                    localized!(th, "{} so far", "{} hasta ahora", dollars(m.cost_micro_dollars)),
-                )
-                .key(format!("boat-cost-{id}"))
-                .color(th.ink2),
-            )
-            .child(el().grow(1.0))
-            .child(
-                text::caption(th, stops)
-                    .key(format!("boat-stops-{id}"))
-                    .color(th.ink2),
-            ),
+        text::caption(
+            th,
+            localized!(th, "{} so far", "{} hasta ahora", dollars(m.cost_micro_dollars)),
+        )
+        .key(format!("boat-cost-{id}"))
+        .color(th.ink2),
     );
+    if !stops.is_empty() {
+        facts = facts.child(
+            text::caption(th, stops)
+                .key(format!("boat-stops-{id}"))
+                .color(th.ink2),
+        );
+    }
     if let Some(error) = &m.error {
         facts = facts.child(
             row()
@@ -415,7 +411,7 @@ fn add_form(th: &Theme, provider: &Provider, form: &AddForm) -> El {
                 .child(
                     text::caption(th, localized!(th, "Size", "Tamaño"))
                         .color(th.ink3)
-                        .w(size::CONTROL * 2.0),
+                        .w(size::CONTROL * 3.0),
                 )
                 .child(parts::segmented_with(
                     th,
@@ -437,7 +433,7 @@ fn add_form(th: &Theme, provider: &Provider, form: &AddForm) -> El {
                 .child(
                     text::caption(th, localized!(th, "Auto-stop", "Parada"))
                         .color(th.ink3)
-                        .w(size::CONTROL * 2.0),
+                        .w(size::CONTROL * 3.0),
                 )
                 .child(parts::segmented_with(
                     th,
@@ -512,7 +508,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
     // The same tracks as the machine tiles above: three across a wide column, fewer when narrow.
     let columns = (width / size::MACHINE).floor().clamp(1.0, 3.0);
     let tile_width = (width / columns).floor().min(size::MACHINE + size::BAND);
-    let mut body = col().key("boat-section").w_full().gap(space::X3);
+    let mut body = col().key("boat-section").w_full().pt(space::X2).gap(space::X3);
     let spend = localized!(
         th,
         "{} of {} this month",
