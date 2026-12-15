@@ -47,3 +47,24 @@ not which review found it. History lives in git (`git log -S`, `git blame`), whi
 
 **Left.** matklad's "revisit it a couple of times a year" cadence for architecture docs. The
 sentinel's rotation already reaches `docs/` every round, which is more often than that.
+
+## 3. Extract identical copies only; keep copies that differ on purpose (2026-12-15)
+
+**Found.** jscpd over the Rust outside tests: 0.74% of lines in exact copies. Seven of them were one
+inline error row in six views; two were the commander's `relay` for screens and terminals; about 190
+lines are `blobs.rs` in both the commander and the satellite.
+
+**Source.** Sandi Metz, [The Wrong Abstraction](https://sandimetz.com/blog/2016/1/20/the-wrong-abstraction):
+"duplication is far cheaper than the wrong abstraction", and "if you find yourself passing
+parameters and adding conditional paths through shared code, the abstraction is incorrect."
+
+**Took.** Extract only when the copies are the same, so the shared code needs no mode parameter.
+The error row became `parts::failure`. The two `relay`s stay apart: a screen stops when the app
+stops watching, a terminal half-closes and keeps its output flowing, and a shared one would need
+exactly the mode flag Metz warns about. A 1% ratchet (check 4) keeps copying from creeping up
+without forcing early abstractions.
+
+**Left.** Her remedy of inlining a bad abstraction back into its callers: we haven't found one yet.
+The "rule of three" as a hard count: two identical security-sensitive copies (`blobs.rs`) are
+worth one owner sooner (proposal P5), and seven loose look-alikes may still differ on purpose.
+

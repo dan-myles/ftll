@@ -7,10 +7,10 @@ in the same pull request as its log entry.
 
 | | |
 | --- | --- |
-| Last run | 2026-12-15 (run 1) |
-| Main reviewed up to | `a0be43f6d` (#27) |
-| This run's deep area | the whole workspace, once: dependencies and the retired `ftlld` name |
-| Next deep area | `native/crates/ftll-backend` |
+| Last run | 2026-12-15 (run 2) |
+| Main reviewed up to | `d4145e715` (#68) |
+| This run's deep area | `native/crates/ftll-backend` |
+| Next deep area | `native/crates/ftll-chart` |
 
 ## Rotation
 
@@ -48,5 +48,6 @@ A crate added since the list was written goes in at its alphabetical place.
 | `cargo machete` 0.10.1 | unused dependencies | CI job `native-deps`; `task lint:native-deps` |
 | clippy pedantic | report only, never a gate | `cargo clippy --workspace --all-targets -- -W clippy::pedantic` |
 | knip, jscpd | web/ dead code and copies | already in CI (`task lint:web`) |
+| jscpd 5.4.3 | copied Rust, 1% ratchet | check 4 of `scripts/slop-check.sh` |
 | `wc -l`, grep | size outliers, stale names, em dashes | by hand |
 | `deslop-ui`, `unslop` skills | UI snapshots and copy | over each run's changed screens and docs |

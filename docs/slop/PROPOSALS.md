@@ -61,3 +61,20 @@ output line is a known exception, written into the script.
 
 Identical match arms, redundant closures, and arguments passed by value but never consumed: fix them
 in small behaviour-preserving pull requests over future runs. Pedantic stays out of CI.
+
+## P5. One blob store for the commander and the satellite (open, 2026-12-15)
+
+**What.** `ftll-commander/src/blobs.rs` (287 lines) says it works "as on a satellite", and jscpd
+finds about 190 of its lines in `ftll-satellite/src/server/blobs.rs` (301): the lane protocol for
+`blob.get` and `blob.put`, hashing to a temporary file, and the size and SHA-256 check before the
+move. It is the code that keeps a path from a link off the filesystem, so a fix to one copy that
+misses the other is a security bug.
+
+**Proposal.** A crate of its own, `ftll-blobs` (one subject per crate), holding the content-addressed
+store and its lane handlers, used by both roles. Both already depend on `ftll-link` and `ftll-store`,
+and neither gains a dependency on the other. Move the satellite's copy first, then point the
+commander at it. Each step is behaviour-preserving.
+
+**Why not done.** A new crate, and code on the trust boundary: it wants the coordinator's yes and a
+window when neither role's blob code is being changed.
+

@@ -39,4 +39,13 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 4. Copied code stays rare: exact copies of 8 lines or more stay under 1% of the Rust outside tests,
+#    scenes, the gallery and translations (0.74% on 2026-12-15). Extract a copy only when the copies
+#    are the same; one that needs a mode parameter is the wrong abstraction (docs/slop PATTERNS 3).
+if command -v bunx >/dev/null 2>&1; then jscpd="bunx jscpd@5.4.3"; else jscpd="npx --yes jscpd@5.4.3"; fi
+if ! $jscpd --min-tokens 70 --min-lines 8 --format rust --threshold 1 --reporters threshold --silent \
+    --ignore '**/tests/**,**/tests.rs,**/scenes.rs,**/scenes/**,**/gallery/**,**/i18n/**' native >&2; then
+    fail "More than 1% of the Rust is copied; run jscpd with --reporters console to see where:"
+fi
+
 exit $failed

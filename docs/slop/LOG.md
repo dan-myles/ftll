@@ -2,6 +2,36 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-15, run 2
+
+**Scope.** Main from `a0be43f6d` to `d4145e715` (45 commits, about 14,900 lines: fleet roles, Baku and
+the 3D tab, Boat, Secrets, This Mac, motion). Deep area: `ftll-backend`.
+
+**Found.**
+- `scripts/slop-check.sh` and `cargo machete` pass on the delta: the guards held.
+- jscpd over the changed Rust: 0.29% copied; over all Rust outside tests, 0.74%. Seven copies of
+  one inline error row in six views; the commander's two `relay`s (screens, terminals), which differ
+  on purpose; `blobs.rs` in both roles, about 190 lines (P5).
+- No new size outliers (the biggest new file is 1,079 lines).
+- `ftll-backend`: clean. Every trait method has callers, every public item is used, and
+  `unsupported!` makes each backend name what it lacks. The trait is large (about 30 methods)
+  against its own "keep this trait small", but with one real backend that's a note, not a fix.
+- UI review (deslop-ui, from B1's and V1's latest snaps of Worker tools, the 3D tab and Machines
+  with Boat): no Tier 1 tells. Two questions for the design owner: the "01" and "02" numbers on
+  Machines' two sections carry no information, and Worker tools' bare fractions ("1/2", "1/4")
+  don't say what they count. The ellipses are all `…`, and "added Sea" is an object's name.
+- Pedantic leads: deferred while P1's release gates load the machine.
+
+**Fixed.** The last old SHA and PR number (`ftll-commander` perf test) now that F1 landed, and checks
+2 and 3 cover every file (#69). `parts::failure` replaces six hand-built error rows.
+
+**Guards added.** Check 4: copied Rust above 1% fails (jscpd, 0.74% today).
+
+**Research.** Sandi Metz, The Wrong Abstraction (PATTERNS 3).
+
+**Not done.** Fresh `--snap` renders: the machine was at load 43 with release gates, so the review
+used the owning units' renders from today instead.
+
 ## 2026-12-15, old commit SHAs (coordinator's go-ahead)
 
 **Fixed.** Comments and docs that cited a commit from main's history before the move to the public
