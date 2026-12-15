@@ -161,7 +161,15 @@ impl Config {
     /// Names the machine when `--name` and `FTLL_MACHINE` didn't: see [`settled_name`].
     pub fn settle_machine(&mut self) -> std::io::Result<()> {
         if self.machine.is_empty() {
-            self.machine = settled_name(&self.data_dir)?;
+            // O2: a satellite that joined a commander is the machine it joined as, so
+            // `ftll join <link> --name forge` then `ftll satellite` (as `ftll join` says to run
+            // it, and as `ftll service install --role satellite` runs it) just works.
+            let joined = ftll_link::pairing::Joined::load(&self.data_dir)?
+                .filter(|joined| joined.role == ftll_protocol::link::Role::Satellite);
+            self.machine = match joined {
+                Some(joined) => joined.name,
+                None => settled_name(&self.data_dir)?,
+            };
         }
         Ok(())
     }
@@ -199,6 +207,32 @@ pub fn settled_name(dir: &std::path::Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O2: `ftll join <link> --name forge`, then `ftll satellite` with no name, runs as forge.
+    #[test]
+    fn a_joined_satellite_runs_as_the_machine_it_joined_as() {
+        let dir = std::env::temp_dir().join(format!("ftll-joined-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ftll_link::pairing::Joined {
+            commander: "10.0.0.2:7420".into(),
+            fingerprint: String::new(),
+            name: "forge".into(),
+            role: ftll_protocol::link::Role::Satellite,
+            joined: 1,
+            endpoint: None,
+            relay: None,
+            addrs: Vec::new(),
+        }
+        .save(&dir)
+        .unwrap();
+        let mut config = Config::from_args(["--data-dir".to_owned(), dir.display().to_string()]).unwrap();
+        if config.machine.is_empty() {
+            config.settle_machine().unwrap();
+            assert_eq!(config.machine, "forge");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_new_folder_takes_the_hosts_name_an_old_one_keeps_its_own_and_both_remember() {
