@@ -15,6 +15,7 @@
 //!
 //! It starts off: nothing is made and no model runs until a person opens Commander.
 
+pub mod decide;
 pub mod guard;
 pub mod tool;
 
@@ -87,6 +88,8 @@ pub const CHIEF: Subject = Subject {
     ",
         // 2 (C1 1b): what its tree spent, what its launches hold, why it is paused.
         guard::STEP_2,
+        // 3 (C1 1c): its decisions, each with the exact command and its digest.
+        decide::STEP_3,
     ],
     legacy: &[],
 };
@@ -249,8 +252,16 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
     let project = match made {
         Some(project) => project,
         None => {
-            let reply = router::command(
+            // Straight to the captain host (not back through the router, which answers `chief.*`).
+            let home = commander.home().cloned().ok_or_else(|| {
+                RpcError::new(
+                    ErrorCode::Unreachable,
+                    "Commander needs a captain host to run on: run `ftll up`, or give the commander a satellite",
+                )
+            })?;
+            let reply = router::forward(
                 commander,
+                &home,
                 RequestId("chief/project".into()),
                 Command::ScratchCreate { model: None },
                 Delivery::Now,
@@ -282,8 +293,9 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
                 .map_err(internal)?;
             // The thread `scratch.create` makes with the project isn't the chief's; the named
             // swarm makes its own. Removed under its own id, so a retry removes it once.
-            let _ = router::command(
+            let _ = router::forward(
                 commander,
+                &home,
                 RequestId("chief/project-thread".into()),
                 Command::ThreadDelete { thread: thread.id },
                 Delivery::WhenOnline {
@@ -510,21 +522,25 @@ async fn pause(
             let crew = crate::captain::crew(&inner.core, &self::id(), 500)?;
             let mut running = Vec::new();
             for worker in crew.into_iter().filter(|w| w.status == ThreadStatus::Running) {
-                if let Some(run) = crate::tools::thread::running_run(&inner.core, &worker.thread)? {
-                    running.push((worker.thread, run));
+                if let (Some(run), Some(machine)) = (
+                    crate::tools::thread::running_run(&inner.core, &worker.thread)?,
+                    worker.machine.clone(),
+                ) {
+                    running.push((worker.thread, run, machine));
                 }
             }
             Ok(running)
         })
         .await
         .map_err(internal)?;
-    for (thread, run) in running {
+    for (thread, run, machine) in running {
         let stop = Command::RunInterrupt {
             thread: thread.clone(),
             run,
         };
-        let _ = router::command(
+        let _ = router::forward(
             commander,
+            &machine,
             RequestId(format!("{id}/stop/{thread}")),
             stop,
             Delivery::WhenOnline {
