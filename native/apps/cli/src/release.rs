@@ -202,13 +202,13 @@ pub fn install(
 pub fn restart_or_undo(label: &str, swap: &install::Swap, version: &Version) -> Result<(), String> {
     println!("Restarting {label}…");
     let patience = Duration::from_secs(ftll_protocol::update::ROLLBACK_SECS);
-    if crate::service::restart(label, patience)? {
+    if crate::service::restart_until_ready(label, patience)? {
         println!("{label} runs ftll {version}.");
         return Ok(());
     }
     swap.undo()
         .map_err(|error| format!("putting the old build back: {error}"))?;
-    let back = crate::service::restart(label, patience)?;
+    let back = crate::service::restart_until_ready(label, patience)?;
     Err(format!(
         "the new build didn't run, so the old one is back{}",
         if back {
