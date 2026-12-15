@@ -98,7 +98,14 @@ pub fn app_launch(name: &str) -> Launch {
     });
     let config = match role {
         None => None,
-        Some(role::Role::Commander) => Some(local_config(name)),
+        Some(role::Role::Commander) => {
+            let mut config = local_config(name);
+            // O2: a login service runs this Mac's FTLL; the app only connects to it.
+            if role::service(&root).ok().flatten().is_some() {
+                config.launch = None;
+            }
+            Some(config)
+        }
         Some(role::Role::Client) => match remote::load(&root.join("client")) {
             Ok(Some(paired)) => {
                 let mut config = local_config(name);

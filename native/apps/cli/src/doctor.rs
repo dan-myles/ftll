@@ -537,7 +537,7 @@ fn port_held(port: u16, data_dir: &Path, services: &[service::Status]) -> Findin
 }
 
 /// The process listening on TCP `port` on this machine, from `lsof`.
-fn listener_pid(port: u16) -> Option<u32> {
+pub(crate) fn listener_pid(port: u16) -> Option<u32> {
     let mut command = Command::new("lsof");
     command.args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]);
     let output = output_within(command, PATIENCE).ok()?;
@@ -546,7 +546,7 @@ fn listener_pid(port: u16) -> Option<u32> {
         .find_map(|line| line.trim().parse().ok())
 }
 
-fn process_name(pid: u32) -> Option<String> {
+pub(crate) fn process_name(pid: u32) -> Option<String> {
     let mut command = Command::new("ps");
     command.args(["-o", "comm=", "-p", &pid.to_string()]);
     let output = output_within(command, PATIENCE).ok()?;

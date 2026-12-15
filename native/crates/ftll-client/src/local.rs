@@ -63,6 +63,38 @@ pub fn ftll_binary() -> PathBuf {
     beside.unwrap_or_else(|| PathBuf::from(binary_name()))
 }
 
+// Roles (O2)
+/// The login service setup installs for this Mac's commander.
+pub const SERVICE: &str = "dev.ftll.up";
+
+/// Makes this Mac's FTLL a login service: runs `ftll service install --role up --replace`, which
+/// writes a launch agent (macOS) or a systemd user unit (Linux) for `ftll up` on `port` with the
+/// data folder `data_dir`, stops the `ftll up` the app started, and starts the service in its
+/// place. Returns what the install said. Blocking: it waits for the service to run.
+pub fn install_service(port: u16, data_dir: &std::path::Path) -> Result<String, String> {
+    let binary = ftll_binary();
+    let output = Command::new(&binary)
+        .args(["service", "install", "--role", "up", "--replace", "--data-dir"])
+        .arg(data_dir)
+        .args(["--", "--port", &port.to_string()])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("{}: {error}", binary.display()))?;
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    if output.status.success() {
+        Ok(said(&output.stdout))
+    } else {
+        let error = said(&output.stderr);
+        Err(error
+            .strip_prefix("ftll service: ")
+            .unwrap_or(&error)
+            .lines()
+            .next()
+            .unwrap_or("The service didn't install.")
+            .to_owned())
+    }
+}
+
 // Trust
 /// `Hello.auth` for this machine's commander: its local token, from `FTLL_DATA_DIR/commander`
 /// (`~/.ftll/commander` by default), when there is one. A satellite ignores it.

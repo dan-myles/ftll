@@ -132,6 +132,12 @@ pub struct Onboarding {
     started: bool,
     /// Why this Mac's FTLL hasn't answered yet, while it starts.
     pub trouble: Option<String>,
+    /// Done's "Start FTLL when you log in", once the user changed it (on by default).
+    pub login: Option<bool>,
+    /// When the login service install started, until it answers.
+    pub installing_service: Option<f64>,
+    /// The service is installed and runs this Mac's FTLL.
+    pub service_kept: bool,
 }
 
 impl Onboarding {
@@ -184,6 +190,7 @@ impl Onboarding {
     pub fn running(&self) -> bool {
         match self.step {
             Step::Welcome => self.starting.is_some(),
+            Step::Done => self.installing_service.is_some(),
             Step::Agent => self.doctor.busy() || self.fixing.busy(),
             Step::Import => self.scanning.busy() || self.applying.busy(),
             Step::Tools => self.installing.busy() || self.executor_ask.busy(),
@@ -505,8 +512,50 @@ impl State {
         self.onboarding.open = false;
     }
 
-    /// Done: into the app, with a first thread in the first project when there is one.
+    /// Whether Done offers "Start FTLL when you log in": this Mac is the commander, and its FTLL
+    /// isn't a service yet.
+    pub fn offers_login(&self) -> bool {
+        !self.onboarding.service_kept
+            && self
+                .machines
+                .connector
+                .as_ref()
+                .is_some_and(|c| c.remote().is_none())
+            && !self.machines.fixed_commander
+    }
+
+    /// Whether Done will install the login service.
+    pub fn login_chosen(&self) -> bool {
+        self.offers_login() && self.onboarding.login.unwrap_or(true)
+    }
+
+    /// What the login service install said: on success setup finishes into the app.
+    pub fn kept_running(&mut self, outcome: Result<(), String>) {
+        if self.onboarding.installing_service.take().is_none() {
+            return;
+        }
+        match outcome {
+            Ok(()) => {
+                self.onboarding.service_kept = true;
+                self.onboarding_finish();
+            }
+            Err(error) => self.onboarding.error = Some(sentence(&error)),
+        }
+    }
+
+    /// Done: into the app, with a first thread in the first project when there is one. A
+    /// commander that chose to start at login is made a service first.
     pub fn onboarding_finish(&mut self) {
+        if self.login_chosen() {
+            if self.onboarding.installing_service.is_none()
+                && let Some(connector) = self.machines.connector.clone()
+            {
+                self.onboarding.error = None;
+                self.onboarding.installing_service = Some(self.onboarding.now);
+                connector.keep_running();
+            }
+            return;
+        }
         if let Some(project) = chosen_project(self) {
             // The thread opens when its reply comes, as a new thread from the sidebar does.
             self.new_thread(project.id);

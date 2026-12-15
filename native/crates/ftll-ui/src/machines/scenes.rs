@@ -284,6 +284,8 @@ impl super::Connector for Quiet {
     fn browse(&self, _: bool) {}
     fn ask(&self, _: ftll_client::Nearby, _: u64) {}
     fn stop_ask(&self) {}
+
+    fn keep_running(&self) {}
 }
 
 /// S5: a machine restored from an older backup: what it said, and Mirror again; then its

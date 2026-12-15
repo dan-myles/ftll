@@ -567,6 +567,33 @@ impl machines::Connector for Host {
         }
     }
 
+    fn keep_running(&self) {
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            let port = std::env::var("FTLL_PORT")
+                .ok()
+                .and_then(|port| port.parse().ok())
+                .unwrap_or(ftll_client::DEFAULT_PORT);
+            let outcome = match ftll_client::role::root() {
+                Some(root) => ftll_client::local::install_service(port, &root).and_then(|said| {
+                    ftll_client::role::keep_service(&root, ftll_client::local::SERVICE)
+                        .map(|()| said)
+                        .map_err(|error| format!("Installed, but could not note it: {error}."))
+                }),
+                None => Err("This Mac has no home folder for FTLL.".into()),
+            };
+            if outcome.is_ok() {
+                // The service runs FTLL now: connect to it, and never start one alongside it.
+                let mut config = ftll_client::local_config(&inner.name);
+                config.launch = None;
+                inner.start(config);
+            }
+            inner
+                .handle
+                .update(move |s: &mut State, _| s.kept_running(outcome.map(drop)));
+        });
+    }
+
     fn commander(&self) {
         let inner = self.0.clone();
         std::thread::spawn(move || {

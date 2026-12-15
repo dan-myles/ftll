@@ -34,7 +34,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 pub const USAGE: &str = "\
-ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [--binary PATH] [-- ROLE FLAGS…]
+ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [--binary PATH] [--replace] [-- ROLE FLAGS…]
 ftll service uninstall [--role up|commander|satellite] [--label LABEL]
 ftll service status [--role up|commander|satellite] [--label LABEL]
 ftll service logs [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-n LINES] [-f]";
@@ -396,6 +396,9 @@ struct Options {
     lines: usize,
     follow: bool,
     role_args: Vec<String>,
+    /// O2: stop the FTLL already holding the role's port (the one the app started) and run as
+    /// the service in its place.
+    replace: bool,
 }
 
 impl Options {
@@ -413,6 +416,7 @@ fn options(args: impl IntoIterator<Item = String>, command: &str) -> Result<Opti
         lines: 50,
         follow: false,
         role_args: Vec::new(),
+        replace: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -424,6 +428,7 @@ fn options(args: impl IntoIterator<Item = String>, command: &str) -> Result<Opti
                 options.data_dir = Some(value("--data-dir")?.into())
             }
             "--binary" if command == "install" => options.binary = Some(value("--binary")?.into()),
+            "--replace" if command == "install" => options.replace = true,
             "-n" | "--lines" if command == "logs" => {
                 options.lines = value("-n")?
                     .parse()
@@ -557,6 +562,9 @@ fn install(options: Options) -> Result<(), String> {
     let file = manager.file(&spec.label).map_err(|error| error.to_string())?;
     files::write_atomically(&file, manager.render(&spec).as_bytes())
         .map_err(|error| format!("{}: {error}", file.display()))?;
+    if options.replace {
+        replace(&spec)?;
+    }
     manager.load(&spec.label, &file)?;
     println!("Installed {} as {}.", spec.label, file.display());
     println!("It runs: {}", spec.argv().join(" "));
@@ -623,6 +631,51 @@ fn uninstall(options: Options) -> Result<(), String> {
 }
 
 /// A short account of a status, such as `running, pid 812` or `waiting, last exit: 1`.
+/// O2: the port a role's service listens on, from its flags.
+fn role_port(spec: &Spec) -> Option<u16> {
+    if spec.role == Role::Satellite {
+        return None;
+    }
+    let flagged = spec
+        .args
+        .iter()
+        .position(|arg| arg == "--port")
+        .and_then(|at| spec.args.get(at + 1))
+        .and_then(|port| port.parse().ok());
+    Some(flagged.unwrap_or(ftll_commander::config::DEFAULT_PORT))
+}
+
+/// O2: stops the FTLL already listening on the service's port, so the service can take the port
+/// and the data folder: the `ftll up` the app started when this Mac became the commander. Only an
+/// `ftll` process is stopped; anything else on the port is an error.
+fn replace(spec: &Spec) -> Result<(), String> {
+    let Some(port) = role_port(spec) else {
+        return Ok(());
+    };
+    let Some(pid) = crate::doctor::listener_pid(port) else {
+        return Ok(());
+    };
+    let name = crate::doctor::process_name(pid).unwrap_or_default();
+    if name != "ftll" {
+        return Err(format!(
+            "port {port} is held by pid {pid} ({name}), not FTLL; --replace stops only FTLL"
+        ));
+    }
+    println!("Stopping the FTLL already on port {port} (pid {pid}) so the service runs in its place.");
+    checked("kill", &["-TERM", &pid.to_string()])?;
+    let deadline = Instant::now() + COMMAND_PATIENCE;
+    while crate::doctor::listener_pid(port) == Some(pid) {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "pid {pid} didn't stop within {}s",
+                COMMAND_PATIENCE.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 pub fn describe(status: &Status) -> String {
     let mut parts = Vec::new();
     if !status.loaded {
@@ -747,6 +800,20 @@ fn copy_from(file: &mut std::fs::File, start: u64, out: &mut impl Write) -> std:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O2: `--replace` stops only what holds the role's own port: `--port N` when given, else
+    /// 7420; a satellite has no fixed port, so nothing is stopped for it.
+    #[test]
+    fn replace_targets_the_roles_own_port() {
+        let mut spec = files::tests::spec();
+        spec.role = Role::Up;
+        spec.args = vec!["--listen".into(), "lan".into()];
+        assert_eq!(role_port(&spec), Some(7420));
+        spec.args = vec!["--port".into(), "7529".into()];
+        assert_eq!(role_port(&spec), Some(7529));
+        spec.role = Role::Satellite;
+        assert_eq!(role_port(&spec), None);
+    }
 
     /// F3: a service installed under its own `--label` is found by what its file runs; other
     /// programs' files in the same folder are not.
