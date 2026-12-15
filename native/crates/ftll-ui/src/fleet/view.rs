@@ -381,68 +381,81 @@ pub(crate) fn unavailable_line(th: &Theme, key: &str, words: String) -> El {
 }
 
 // Baku (B1)
-/// The 3D row on a tile, from the machine's `3d` and `baku` capabilities: what it is doing, why
-/// it can't (greyed, with the reason, never hidden), and for an admin the switch and a Retry
-/// after a failed install. Baku installs by itself where 3D is on; the setting is the consent.
+/// The 3D row on a tile, as the other roles read (F1): a fixed name with its switch, and what it
+/// means now in a caption under it, from the machine's `3d` and `baku` capabilities. Installing,
+/// a failed install (with Retry) and why 3D can't run here (muted, marked, never hidden). Baku
+/// installs by itself where 3D is on; the setting is the consent.
 fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool) -> Option<El> {
     use fleet::CapState;
     let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
     let role = cap("3d")?;
     let baku = cap("baku");
     let retrying = s.fleet.setup.running(machine, Tool::Baku);
-    let (words, color, mark) = match (role.state, baku.map(|b| b.state)) {
-        _ if retrying => (
-            th.tr("Installing Baku…").to_owned(),
-            th.live,
-            Some(Status::Running),
-        ),
-        (CapState::Available, _) => (
-            localized!(
-                th,
-                "3D, Baku {}, {} of {} open",
-                "3D, Baku {}, {} de {} abiertas",
-                baku.and_then(|b| b.version.clone()).unwrap_or_default(),
-                host.scenes_open,
-                host.roles.three_d_slots
-            ),
-            if host.scenes_open > 0 { th.live } else { th.ink2 },
-            None,
-        ),
-        (CapState::Off, _) => (th.tr("3D is off").to_owned(), th.ink3, None),
-        (_, Some(CapState::Installing)) => (
-            th.tr("Installing Baku…").to_owned(),
-            th.live,
-            Some(Status::Running),
-        ),
-        (_, Some(CapState::Failed)) => (th.tr("3D with Baku").to_owned(), th.ink, Some(Status::Failed)),
-        // Fleet roles (F1): unavailable reads like the other unavailable rows, marked and muted.
-        _ => (
-            role.reason.clone().unwrap_or_default(),
-            th.ink3,
-            Some(Status::Offline),
-        ),
-    };
-    let mut line = row().w_full().gap(space::X2).center_y();
-    if let Some(mark) = mark {
-        line = line.child(parts::mark(th, mark));
-    }
-    line = line.child(
-        text::caption(th, words)
-            .wrap()
-            .key(format!("roles-3d-{machine}"))
-            .color(color)
-            .grow(1.0)
-            .shrink(),
-    );
+    let installing = retrying || baku.is_some_and(|b| b.state == CapState::Installing);
+    let failed = !retrying && baku.is_some_and(|b| b.state == CapState::Failed);
+    let unavailable = role.state == CapState::Unavailable && !installing && !failed;
     // Where Baku has no build, there is nothing to switch.
     let possible = baku.is_none_or(|b| {
         !(b.state == CapState::Unavailable
             && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
     });
+    let (mark, under, under_color) = if installing {
+        (
+            Some(Status::Running),
+            Some(th.tr("Installing Baku…").to_owned()),
+            th.live,
+        )
+    } else if failed {
+        let cause = baku.and_then(|b| b.reason.clone()).unwrap_or_default();
+        (
+            Some(Status::Failed),
+            Some(localized!(
+                th,
+                "Baku didn't install: {cause}.",
+                "Baku no se instaló: {cause}."
+            )),
+            th.ink,
+        )
+    } else if unavailable {
+        (Some(Status::Offline), role.reason.clone(), th.ink3)
+    } else if role.state == CapState::Available {
+        let words = localized!(
+            th,
+            "Baku {}, {} of {} open",
+            "Baku {}, {} de {} abiertas",
+            baku.and_then(|b| b.version.clone()).unwrap_or_default(),
+            host.scenes_open,
+            host.roles.three_d_slots
+        );
+        (
+            None,
+            Some(words),
+            if host.scenes_open > 0 { th.ink2 } else { th.ink3 },
+        )
+    } else {
+        (None, None, th.ink3)
+    };
+    let mut head = row().w_full().gap(space::X2).center_y();
+    if let Some(mark) = mark {
+        head = head.child(parts::mark(th, mark));
+    }
+    head = head.child(
+        text::caption(th, th.tr("3D"))
+            .key(format!("roles-3d-{machine}"))
+            .color(if unavailable {
+                th.ink3
+            } else if host.scenes_open > 0 {
+                th.live
+            } else {
+                th.ink
+            })
+            .grow(1.0)
+            .shrink(),
+    );
     if admin && possible {
-        if baku.is_some_and(|b| b.state == CapState::Failed) && !retrying {
+        if failed {
             let id = machine.clone();
-            line = line.child(
+            head = head.child(
                 theme::button(
                     th,
                     &format!("baku-retry-{machine}"),
@@ -453,34 +466,24 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
             );
         }
         let (id, on) = (machine.clone(), host.roles.three_d);
-        line = line.child(
+        head = head.child(
             parts::switch(th, &format!("role-3d-{machine}"), on)
-                .label(th.tr("3D with Baku"))
+                .label(th.tr("3D"))
                 .on_press(move |s: &mut State| s.set_role(id.clone(), fleet::THREE_D, !on)),
         );
     }
-    // Why an install failed, in full under the row: one sentence after "Baku didn't install".
-    let cause = baku
-        .filter(|b| b.state == CapState::Failed && !retrying)
-        .and_then(|b| b.reason.clone());
-    match cause {
-        Some(cause) => Some(
-            col().w_full().gap(space::X1).child(line).child(
-                text::caption(
-                    th,
-                    localized!(
-                        th,
-                        "Baku didn't install: {cause}.",
-                        "Baku no se instaló: {cause}."
-                    ),
-                )
-                .wrap()
-                .key(format!("roles-3d-why-{machine}"))
-                .color(th.ink2),
-            ),
-        ),
-        None => Some(line),
-    }
+    Some(
+        col()
+            .w_full()
+            .gap(space::X1)
+            .child(head)
+            .children(under.map(|words| {
+                text::caption(th, words)
+                    .wrap()
+                    .key(format!("roles-3d-why-{machine}"))
+                    .color(under_color)
+            })),
+    )
 }
 
 /// A section: its number and name over its body.
