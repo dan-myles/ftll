@@ -10,6 +10,27 @@ use aws_lc_rs::digest::{Context, SHA256};
 /// The package version every FTLL binary carries.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// Auto-updates (U7): bytes a test patches to make a build of another version, as U6's build stamp
+// makes another build. Empty (all NUL after the prefix) in every real build.
+#[used]
+static VERSION_STAMP: [u8; 64] = *b"FTLL-VERSION-STAMP:\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+const STAMP_PREFIX: usize = "FTLL-VERSION-STAMP:".len();
+
+/// This build's version: [`VERSION`], unless a test stamped another into the binary.
+pub fn version() -> &'static str {
+    static STAMPED: OnceLock<String> = OnceLock::new();
+    STAMPED.get_or_init(|| {
+        // Read at run time: the compiler may not fold what a test patches after the build.
+        let stamp = std::hint::black_box(&VERSION_STAMP);
+        let value = &stamp[STAMP_PREFIX..];
+        let end = value.iter().position(|b| *b == 0).unwrap_or(value.len());
+        match std::str::from_utf8(&value[..end]) {
+            Ok(stamped) if !stamped.is_empty() => stamped.to_owned(),
+            _ => VERSION.to_owned(),
+        }
+    })
+}
+
 /// The running binary's SHA-256, hex, or `None` when it can't be read.
 pub fn digest() -> Option<&'static str> {
     static DIGEST: OnceLock<Option<String>> = OnceLock::new();
@@ -62,8 +83,8 @@ pub fn file_digest(path: &std::path::Path) -> std::io::Result<String> {
 pub fn software() -> &'static str {
     static SOFTWARE: OnceLock<String> = OnceLock::new();
     SOFTWARE.get_or_init(|| match digest() {
-        Some(digest) => format!("ftll {VERSION} (build {})", &digest[..12]),
-        None => format!("ftll {VERSION}"),
+        Some(digest) => format!("ftll {} (build {})", version(), &digest[..12]),
+        None => format!("ftll {}", version()),
     })
 }
 
