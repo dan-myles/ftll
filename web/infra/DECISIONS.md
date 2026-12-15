@@ -29,7 +29,8 @@ code in `lib/`, hand-written providers in `providers/`, deploy steps in `actions
   is needed (the owner, 2026-12-15: production from CI, state safe on clean runners, nothing
   paid). `release/release.test.ts` runs it through Alchemy's CLI on empty state, concurrently,
   and killed midway.
-- `.github/workflows/web-deploy.yml`: the job swaps its GitHub OIDC token for a short-lived
+- `.github/workflows/web-deploy.yml` (called by `web-deploy-main.yml`, so GitHub sets
+  `job_workflow_ref`, which the policy requires): the job swaps its GitHub OIDC token for a short-lived
   Vercel CLI token (Vercel's documented exchange), under a policy pinned to this repository,
   the `production` environment, main and this workflow, allowing only `deploy` on `ftll` (policy `ftll-production-ci`).
   No Vercel secret is stored. The exchange is inline rather than `vercel/authenticate-cli-action`

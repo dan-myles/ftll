@@ -1,42 +1,50 @@
-name: Deploy the site
+name: Deploy the site (job)
 
-# Production deploys of web/apps/site to Vercel, through Alchemy
+# The production deploy of web/apps/site to Vercel, through Alchemy
 # (web/infra/release/index.ts). docs/web/DEPLOY.md explains the setup.
 #
-# It runs on every push to main that changes web/ or this file, and by hand
-# (Actions → Deploy the site → Run workflow, on main).
+# A reusable workflow, meant to be called by web-deploy-main.yml, which
+# holds the triggers (push to main, Run workflow) and the concurrency
+# group. It is reusable on purpose: GitHub sets the OIDC claim
+# `job_workflow_ref` only for a job in a called workflow, and the
+# `ftll-production-ci` policy on the `ftll` project requires it to be this
+# file on main (dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main).
 #
-# No secret is stored for this workflow. The job swaps its GitHub OIDC token
-# for a short-lived Vercel CLI token, which Vercel issues only when the
-# token's claims match the `ftll-production-ci` OIDC policy on the `ftll`
-# project: this repository, the `production` environment, main and this
-# workflow file. Pull requests never run it, from forks or not. DNS isn't
-# touched here; the ftll.io cutover is a separate, approved step.
+# The policy pins this called file, not its caller. Any workflow on main in
+# this repository could call it and get a token; what bounds that is this
+# job's own guard (this repository, refs/heads/main), the `production`
+# environment (main only), the permissions below, and review of what lands
+# on main. Another repository can't: `repository` and `repository_id` name
+# the caller's repository.
+#
+# No secret is stored for this workflow, and the caller passes none. The
+# job swaps its GitHub OIDC token for a short-lived Vercel CLI token, which
+# Vercel issues only when every claim matches the policy. DNS isn't touched
+# here; the ftll.io cutover is a separate, approved step.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - ".github/workflows/web-deploy.yml"
-  workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
-# One production deploy at a time, never cancelled midway; a newer push
-# waits, and replaces any older one still waiting.
-concurrency:
-  group: web-deploy-production
-  cancel-in-progress: false
-
 jobs:
   deploy:
+    # Checked again here, so no other caller or ref gets this far.
     if: github.repository == 'dan-myles/ftll' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Limited to main in the repository's settings; its claims are what
-    # the Vercel policy matches.
+    # Limited to main in the repository's settings. The token's `sub` names
+    # this environment: repo:dan-myles/ftll:environment:production.
     environment: production
+    # Serializes the deploy itself, whichever workflow calls it. A different
+    # group from the caller's (web-deploy-production): a run holding the
+    # caller's group and then waiting on the same name here would wait on
+    # itself. GitHub keeps one running and one pending job per group; a
+    # newer pending job replaces an older pending one, and nothing running
+    # is cancelled.
+    concurrency:
+      group: web-deploy-production-job
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write

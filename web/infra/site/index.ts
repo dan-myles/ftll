@@ -24,7 +24,7 @@ export default Stack(
     if (production) {
       return yield* Effect.die(
         new Error(
-          `Production deploys from CI (.github/workflows/web-deploy.yml, release/index.ts), not from ${stage} here.`,
+          `Production deploys from CI (.github/workflows/web-deploy-main.yml, release/index.ts), not from ${stage} here.`,
         ),
       )
     }

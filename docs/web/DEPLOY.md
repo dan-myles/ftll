@@ -13,7 +13,8 @@ Three stacks:
 | `ftll-site` | `web/infra/site/index.ts` | an operator's machine | one Vercel project per preview or personal stage, and its deployment |
 | `ftll-domain` | `web/infra/domain/index.ts` | by hand, once approved | ftll.io and www.ftll.io on `ftll`, and their two Cloudflare records |
 
-Production deploys only from GitHub Actions (`.github/workflows/web-deploy.yml`), with a
+Production deploys only from GitHub Actions (`.github/workflows/web-deploy-main.yml`, which
+calls `web-deploy.yml`), with a
 short-lived token from Vercel's OIDC exchange and no stored secret. Deploying never touches DNS.
 Changing where ftll.io points is the cutover, a separate step someone approves.
 
@@ -126,8 +127,8 @@ No secret is stored anywhere for production deploys. The same policy can be made
 
 ## First deploy: validation
 
-The merge that lands `web-deploy.yml` changes `web/**` and the workflow, so it starts the first
-run. Check, in order:
+The merge that lands the two workflows changes `web/**` and both workflow files, so it starts
+the first run. Check, in order:
 
 1. Actions → Deploy the site: the run is on main, in the `production` environment.
 2. The Deploy step passes the exchange. A failure there prints only "Vercel issued no token" and
@@ -145,17 +146,45 @@ the Deployments list so the domain shows nothing again.
 
 ## Production deploys
 
-`.github/workflows/web-deploy.yml` runs on every push to main that changes `web/` or the
-workflow, and on Run workflow. Pull requests never run it.
+Two workflows:
+
+- `.github/workflows/web-deploy-main.yml` holds the triggers: every push to main that changes
+  `web/` or either workflow file, and Run workflow (on main). Pull requests never run it. Its
+  only job calls `web-deploy.yml`, with `contents: read` and `id-token: write` and no secrets.
+  Its runs share the concurrency group `web-deploy-production`.
+- `.github/workflows/web-deploy.yml` is the deploy job, a reusable workflow (`workflow_call`).
+  It runs in the `production` environment, checks the repository and `refs/heads/main` itself,
+  and has the same two permissions, which a called workflow can only keep or lower. The job has
+  its own concurrency group, `web-deploy-production-job`, so deploys are serialized even when
+  another workflow calls it.
+
+**Serialization.** Both groups use `cancel-in-progress: false`. GitHub keeps at most one
+running and one pending run per group: a newer pending run replaces an older pending one, and
+a running deploy is never cancelled. So during a deploy, of several pushes only the newest
+waits, and production ends on the newest commit. The names differ on purpose: a run that holds
+the caller's group and then waits for the same name on the job would wait on itself. Not
+validated before merge: the grouping is GitHub's runtime behaviour, checked here only by
+reading the files; on one machine, the deploy lock in `actions/deploy.ts` is tested.
+
+Why two: GitHub sets the OIDC claim `job_workflow_ref` only for a job in a called workflow.
+For this job it names the called file at the caller's ref,
+`dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main`, which the policy requires.
+The other claims describe the caller's run: `ref` is `refs/heads/main`, `repository` and
+`repository_id` this repository, and `sub` is `repo:dan-myles/ftll:environment:production`
+from the called job's environment. The job requests the token with no audience, so `aud` is
+GitHub's default, `https://github.com/dan-myles`.
+
+**The boundary.** The policy pins the called file, not its caller: any workflow on main in
+this repository could call `web-deploy.yml` and get a deploy token. What bounds that is the
+called job's own guard (this repository, main), the `production` environment (main only), its
+two permissions, and review of what lands on main. Workflows in other repositories can't:
+`repository` and `repository_id` name the caller's repository.
 
 - Until `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are both set on the `production` environment,
   the job skips every step with a "Deploy skipped" notice instead of failing.
-- Permissions: `{}` for the workflow; the job alone gets `contents: read` and `id-token: write`.
-- `concurrency: web-deploy-production`, never cancelled midway. A newer push waits and
-  replaces any older one still waiting, so production ends on the newest commit.
 - Actions are pinned to commit SHAs, and checkout keeps no credentials.
 - The token exchange happens inside the deploy step, so the Vercel token lives only in that
-  step's processes. Both tokens are masked.
+  step's processes. Both tokens are masked and never printed.
 - The release stack (`release/index.ts`) builds the site and runs `vercel deploy --prebuilt
   --prod` with `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID`. It makes no other Vercel call.
 

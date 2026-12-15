@@ -6,7 +6,7 @@ import { deployment } from "#infra/lib/stage.ts"
 import { name } from "#infra/release/stack.ts"
 
 /*
- * Production, as CI runs it (.github/workflows/web-deploy.yml). It owns no
+ * Production, as CI runs it (.github/workflows/web-deploy-main.yml). It owns no
  * cloud resource: the project `ftll` was made once by hand
  * (docs/web/DEPLOY.md, "Bootstrap") and is named here by its id, so the
  * stack never creates, adopts, changes or deletes a project. All it does is

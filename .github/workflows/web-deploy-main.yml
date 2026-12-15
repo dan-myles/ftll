@@ -1,0 +1,35 @@
+name: Deploy the site
+
+# Production deploys on every push to main that changes web/ or either
+# deploy workflow, and by hand (Actions → Deploy the site → Run workflow,
+# on main). Pull requests never run it, from forks or not. The deploy job
+# itself is the reusable web-deploy.yml; see its header for why.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/web-deploy.yml"
+      - ".github/workflows/web-deploy-main.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run of this caller at a time, never cancelled midway; a newer push
+# waits, and replaces any older one still waiting. The called deploy job
+# has its own group (web-deploy-production-job), which serializes deploys
+# from any caller; the two names differ so a run never waits on itself.
+concurrency:
+  group: web-deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'dan-myles/ftll' && github.ref == 'refs/heads/main'
+    # The called job can only keep or lower these; no secrets are passed.
+    permissions:
+      contents: read
+      id-token: write
+    # Same repository, so the called file comes from this run's commit.
+    uses: ./.github/workflows/web-deploy.yml
