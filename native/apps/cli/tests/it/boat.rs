@@ -302,6 +302,28 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
     };
     assert_eq!(satellites(), 1);
 
+    // The role chosen rode the pairing: the machine's own setting says Builds, nothing else.
+    let values = match client
+        .request(Request::Command(Any::Settings(
+            ftll_protocol::settings::Command::Get,
+        )))
+        .await
+    {
+        Ok(AnyReply::Settings(ftll_protocol::settings::Reply::Values { values })) => values,
+        other => panic!("{other:?}"),
+    };
+    let level = ftll_protocol::settings::Level::Machine {
+        machine: joined.clone(),
+    };
+    assert_eq!(
+        values.get(ftll_protocol::fleet::BUILD, &level),
+        Some(&serde_json::Value::Bool(true))
+    );
+    assert_ne!(
+        values.get(ftll_protocol::fleet::THREADS, &level),
+        Some(&serde_json::Value::Bool(true))
+    );
+
     // Stop: the VM goes, and with it the satellite. The two states say so.
     ask(
         &mut client,
@@ -341,6 +363,35 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
     let again = wait_for(&mut client, &machine.id, "ready again", |m| m.ready).await;
     assert_eq!(again.machine.as_ref(), Some(&joined));
     assert_eq!(satellites(), 1, "resumed without pairing again");
+
+    // Drain: cordoned (F1's `fleet.cordon`), nothing running, so it stops; its error stays empty.
+    ask(
+        &mut client,
+        Command::Drain {
+            id: machine.id.clone(),
+            then: ftll_protocol::provision::After::Stop,
+        },
+    )
+    .await;
+    let drained = wait_for(&mut client, &machine.id, "drained", |m| {
+        m.provider_state == "stopped" && m.op.is_none()
+    })
+    .await;
+    assert_eq!(drained.error, None, "{drained:?}");
+    vm.stop();
+    ask(
+        &mut client,
+        Command::Resume {
+            id: machine.id.clone(),
+        },
+    )
+    .await;
+    wait_for(&mut client, &machine.id, "resumed after drain", |m| {
+        m.provider_state == "running"
+    })
+    .await;
+    vm.start();
+    wait_for(&mut client, &machine.id, "ready after drain", |m| m.ready).await;
 
     // Delete: gone at the provider, and its satellite revoked.
     ask(

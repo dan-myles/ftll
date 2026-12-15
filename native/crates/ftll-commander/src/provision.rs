@@ -369,19 +369,31 @@ pub fn machine_of(intent: &Intent) -> MachineId {
 }
 
 impl Fleet for CommanderFleet {
-    fn pair<'a>(&'a self, _intent: &'a Intent) -> BoxFuture<'a, Result<PairingLink, String>> {
+    fn pair<'a>(&'a self, intent: &'a Intent) -> BoxFuture<'a, Result<PairingLink, String>> {
         Box::pin(async move {
             let commander = self.commander()?;
-            // The roles asked for (`intent.duties`) ride the pairing once F1's `DevicePair { fleet }`
-            // is on main; until then they are set with `ftll machines role` after it joins.
+            // The roles chosen ride the pairing (F1): the commander writes them as the machine's
+            // own settings when it first registers, before placement ever sees it.
+            let duties = intent
+                .duties
+                .iter()
+                .map(|duty| {
+                    serde_json::from_value::<ftll_protocol::fleet::Duty>(serde_json::Value::String(
+                        duty.clone(),
+                    ))
+                    .map_err(|_| format!("{duty:?} isn't a role a machine can take"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let pairing = commander
                 .trust()
-                .pair(
+                .pair_with(
                     &Identity::Owner { role: Role::Client },
                     Role::Satellite,
                     Vec::new(),
                     Some(PAIRING_TTL_SECS),
                     None,
+                    None,
+                    Some(duties),
                 )
                 .map_err(|error| format!("Couldn't make a pairing link: {}", error.message))?;
             Ok(PairingLink::new(pairing.link))
@@ -445,11 +457,23 @@ impl Fleet for CommanderFleet {
         })
     }
 
-    fn cordon<'a>(&'a self, _machine: &'a str, _on: bool) -> BoxFuture<'a, Result<(), String>> {
+    fn cordon<'a>(&'a self, machine: &'a str, on: bool) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            // F1 is adding `fleet.cordon`; until it is on main a drain can't stop new work, so it
-            // says so instead of pretending.
-            Err("Draining needs the fleet's cordon setting, which this commander doesn't have yet. Stop or delete the machine instead.".to_owned())
+            let commander = self.commander()?;
+            // F1's `fleet.cordon`: no new thread, build or lease goes there; running work finishes.
+            let set = ftll_protocol::settings::Command::Set {
+                key: ftll_protocol::fleet::CORDON.to_owned(),
+                level: ftll_protocol::settings::Level::Machine {
+                    machine: MachineId(machine.to_owned()),
+                },
+                value: Some(serde_json::Value::Bool(on)),
+                expect: None,
+            };
+            let id = ftll_protocol::RequestId(format!("provision-cordon-{machine}-{}", now()));
+            crate::settings::command(&commander, id, set)
+                .await
+                .map(drop)
+                .map_err(|error| format!("Couldn't change {machine}'s cordon: {}", error.message))
         })
     }
 

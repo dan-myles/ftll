@@ -17,7 +17,14 @@ use crate::scenes::SCENE_EPOCH;
 
 const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
 
-fn machine(id: &str, os: &str, arch: &str, online: bool, route: Option<Route>, runs: u32) -> Machine {
+pub(crate) fn machine(
+    id: &str,
+    os: &str,
+    arch: &str,
+    online: bool,
+    route: Option<Route>,
+    runs: u32,
+) -> Machine {
     Machine {
         id: id.into(),
         name: id.into(),
@@ -60,7 +67,7 @@ fn config(id: &str, online: bool, applied: u64) -> MachineState {
     }
 }
 
-fn opencode() -> Option<BackendHealth> {
+pub(crate) fn opencode() -> Option<BackendHealth> {
     Some(BackendHealth {
         id: "opencode".into(),
         version: Some("2.4.6".into()),
