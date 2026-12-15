@@ -82,6 +82,10 @@ pub const SCENES: &[Scene] = &[
     ("fleet-simlock-confirm", crate::fleet::scenes::simlock_confirm),
     // Baku (B1)
     ("settings-worker-tools", crate::settings::scenes::worker_tools),
+    (
+        "motion-worker-tools",
+        crate::settings::scenes::worker_tools_motion,
+    ),
     ("thread-3d", crate::three_d::scenes::built),
     ("thread-3d-building", crate::three_d::scenes::building),
     ("thread-3d-earlier", crate::three_d::scenes::earlier),

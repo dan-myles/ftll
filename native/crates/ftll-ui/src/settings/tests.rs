@@ -1712,4 +1712,35 @@ fn worker_tools_set_defaults_and_overrides_and_rule_out_what_cant_run() {
         rt.find("tools-3d-this-mac-reset").is_none(),
         "this Mac follows the default"
     );
+    // A count says what it counts, and its whole sentence is the tooltip and the label.
+    let figure = |rt: &Runtime<State>, key: &str| -> Option<String> {
+        let prefix = format!("{key}.");
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .find(|e| e.text.is_some() && e.key.as_deref().is_some_and(|k| k.starts_with(&prefix)))
+            .and_then(|e| e.text)
+    };
+    assert_eq!(
+        figure(&rt, "tools-builds-this-mac-figure").as_deref(),
+        Some("1/2 busy")
+    );
+    assert_eq!(
+        figure(&rt, "tools-devices-studio-figure").as_deref(),
+        Some("1/6 leased")
+    );
+    assert_eq!(
+        figure(&rt, "tools-3d-this-mac-figure").as_deref(),
+        Some("1/2 open")
+    );
+    assert_eq!(
+        figure(&rt, "tools-threads-this-mac-figure").as_deref(),
+        Some("on")
+    );
+    let label = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tools-builds-this-mac-figure"))
+        .and_then(|e| e.label);
+    assert_eq!(label.as_deref(), Some("Builds, 1 of 2 slots busy"));
 }

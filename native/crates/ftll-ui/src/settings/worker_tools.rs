@@ -68,6 +68,10 @@ pub const TOOLS: [Tool; 4] = [
 
 /// The machine names' column; the tools share what is left, equally.
 const NAMES: f32 = 104.0;
+/// Motion (A1): how far behind the row above a row's switches follow a default that flips, and
+/// the most any row waits, so a long fleet still settles in a beat.
+const ROW_TURN: f32 = 0.04;
+const MOST_WAIT: f32 = 0.24;
 
 impl State {
     /// Sets `key`'s default for every machine.
@@ -170,7 +174,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .color(th.ink3),
         );
     }
-    for m in machines {
+    for (row_n, m) in machines.into_iter().enumerate() {
         let id = m.machine.id.clone();
         let host = m.host.clone().unwrap_or_default();
         let mut line = row()
@@ -187,8 +191,9 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 ),
             );
         let channels = crate::fleet::view::channels(s, th, &id, &host, admin);
+        let turn = (row_n as f32 * ROW_TURN).min(MOST_WAIT);
         for tool in &TOOLS {
-            line = line.child(cell(th, values, &id, &host, &channels, tool));
+            line = line.child(cell(th, values, &id, &host, &channels, tool, turn));
         }
         grid = grid.child(line);
     }
@@ -210,35 +215,45 @@ fn cell(
     host: &Host,
     channels: &[crate::fleet::view::Channel],
     tool: &Tool,
+    turn: f32,
 ) -> El {
     let key = format!("tools-{}-{machine}", tool.key);
     let carried = tool.carried_by.and_then(|t| capability(host, t));
     let Some(channel) = channels.iter().find(|c| c.kind == tool.channel) else {
         return col().key(key).w(0.0).grow(1.0);
     };
+    // Motion (A1): a cell has two forms, a tool's switch or why it can't run here; when it moves
+    // from one to the other the new form fades in where the old stood.
     if channel.mark == Some(Status::Offline) && !channel.switchable {
-        return col().key(key.clone()).w(0.0).grow(1.0).child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(crate::fleet::view::channel_lamp(th, channel))
-                .child(
-                    // A short form in the cell, the whole reason in its tooltip, as the tile's
-                    // channels show it.
-                    text::caption(
-                        th,
-                        short(&channel.words).map_or_else(|| channel.words.clone(), |s| th.tr(s).to_owned()),
-                    )
-                    .key(format!("{key}-why"))
-                    .help(channel.words.clone())
-                    .wrap()
-                    .color(th.ink3)
-                    .grow(1.0)
-                    .shrink(),
-                ),
-        );
+        return col()
+            .key(key.clone())
+            .w(0.0)
+            .grow(1.0)
+            .child(theme::motion::screen(
+                row()
+                    .key(format!("{key}.form-unavailable"))
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(crate::fleet::view::channel_lamp(th, channel))
+                    .child(
+                        // A short form in the cell, the whole reason in its tooltip, as the tile's
+                        // channels show it.
+                        text::caption(
+                            th,
+                            short(&channel.words)
+                                .map_or_else(|| channel.words.clone(), |s| th.tr(s).to_owned()),
+                        )
+                        .key(format!("{key}-why"))
+                        .help(channel.words.clone())
+                        .wrap()
+                        .color(th.ink3)
+                        .grow(1.0)
+                        .shrink(),
+                    ),
+            ));
     }
+    let figure = counted(th, channel);
     let resolved = values.resolve(tool.setting, Some(machine), None);
     // On as the tile shows it (the machine's roles, which the commander resolves from these same
     // settings), so the two never read differently.
@@ -246,28 +261,45 @@ fn cell(
     let own = matches!(resolved.from, Some(Level::Machine { .. }));
     let setting = tool.setting;
     let (id, flip) = (machine.clone(), !on);
-    let mut cell = col().key(key.clone()).w(0.0).grow(1.0).gap(space::X1).child(
-        row()
-            .gap(space::X2)
-            .center_y()
-            .child(
-                parts::switch(th, &format!("{key}-switch"), on)
-                    .label(localized!(
-                        th,
-                        "{} on {machine}",
-                        "{} en {machine}",
-                        th.tr(tool.name)
-                    ))
-                    .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, Some(flip))),
-            )
-            // The switch says on or off; the figure says how busy (the tile's lamp is its control,
-            // not repeated here).
-            .child(
-                text::caption(th, channel.figure.clone())
-                    .key(format!("{key}-figure"))
-                    .color(if channel.busy { th.live } else { th.ink3 }),
-            ),
+    // A cell that follows the default takes its row's turn when the default flips; one set here
+    // changes at once, as it changed by your hand.
+    let after = if own { 0.0 } else { turn };
+    // The switch says on or off; the figure under it says how busy (the tile's lamp is its
+    // control, not repeated here). A count says what it counts ("1/4 busy"), on a line of its
+    // own so it fits any column; the whole sentence is its tooltip and what a screen reader says.
+    // Motion (A1): it changes as words. Where the row waits its turn, a holder per on or off makes
+    // a flip wait with the switch (the old figure clears, the new one shows as the switch moves),
+    // while a count still changes at once.
+    let words = theme::motion::words(
+        th,
+        text::caption(th, figure.clone())
+            .key(format!("{key}-figure.{on}.{figure}"))
+            .color(if channel.busy { th.live } else { th.ink3 }),
     );
+    let figure_line = row()
+        .key(format!("{key}-figure"))
+        .help(channel.words.clone())
+        .label(channel.words.clone())
+        .child(if after > 0.0 {
+            theme::motion::screen(row().key(format!("{key}-figure.{on}")).child(words)).enter_delay(after)
+        } else {
+            words
+        });
+    let mut form = col()
+        .key(format!("{key}.form-tool"))
+        .w_full()
+        .gap(space::X1)
+        .child(
+            parts::switch_after(th, &format!("{key}-switch"), on, after)
+                .label(localized!(
+                    th,
+                    "{} on {machine}",
+                    "{} en {machine}",
+                    th.tr(tool.name)
+                ))
+                .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, Some(flip))),
+        )
+        .child(figure_line);
     // What the tool itself is doing: its version, installing, or why it failed.
     let state = carried.map(|t| match t.state {
         CapState::Available => (
@@ -293,10 +325,11 @@ fn cell(
         if let Some(mark) = mark {
             line = line.child(parts::mark(th, mark));
         }
-        cell = cell.child(
+        // Motion (A1): the tool's state (installing, its version) changes as words.
+        form = form.child(
             line.child(
-                text::caption(th, words)
-                    .key(format!("{key}-state"))
+                text::caption(th, words.clone())
+                    .key(format!("{key}-state.{words}"))
                     .color(if mark == Some(Status::Failed) {
                         th.ink
                     } else {
@@ -308,10 +341,13 @@ fn cell(
         );
     }
     // Set for this machine alone: says so, and offers the default back.
+    // Motion (A1): it unfolds under the switch and folds away when the default is taken back.
     if own {
         let id = machine.clone();
-        cell = cell.child(
+        form = form.child(theme::motion::unfold(
             col()
+                .key(format!("{key}-own"))
+                .w_full()
                 .gap(0.0)
                 .child(text::caption(th, th.tr("Set here")).color(th.ink3))
                 .child(
@@ -323,9 +359,24 @@ fn cell(
                         .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, None))
                         .child(text::caption(th, th.tr("Use default")).color(th.action)),
                 ),
-        );
+        ));
     }
-    cell
+    col().key(key).w(0.0).grow(1.0).child(theme::motion::screen(form))
+}
+
+/// A channel's figure with what it counts, short enough for the column: "1/4 busy", "1/6
+/// leased", "1/2 open". "on", "off" and "wait" say what they are already.
+fn counted(th: &Theme, channel: &crate::fleet::view::Channel) -> String {
+    let figure = &channel.figure;
+    if !figure.contains('/') {
+        return figure.clone();
+    }
+    match channel.kind {
+        "build" => localized!(th, "{figure} busy", "{figure} ocupadas"),
+        "devices" => localized!(th, "{figure} leased", "{figure} asignados"),
+        "3d" => localized!(th, "{figure} open", "{figure} abiertas"),
+        _ => figure.clone(),
+    }
 }
 
 /// A reason short enough for a grid cell: what the machine lacks, in a few words. The whole

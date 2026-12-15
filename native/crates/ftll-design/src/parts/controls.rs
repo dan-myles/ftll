@@ -417,27 +417,52 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
 /// An on and off switch, drawn as a hardware slide: a square track with a square knob. On, the
 /// track takes the action colour; off, it is a recess with a firm edge.
 pub fn switch(th: &Theme, key: &str, on: bool) -> El {
+    switch_after(th, key, on, 0.0)
+}
+
+/// [`switch`] whose change waits `delay` seconds: then the track and knob take their colours at
+/// once, as a hardware slide's would, and the knob slides on `SNAP`. Where one setting flips many
+/// switches (a default every machine follows), each takes its turn in order, not all at once.
+pub fn switch_after(th: &Theme, key: &str, on: bool, delay: f32) -> El {
+    use rune::AnimExt;
     let (w, h, k) = (34.0, 20.0, 14.0);
     let inset = (h - k) / 2.0;
-    let track = el()
-        .key(key.to_string())
+    let lit = |e: El, shown: bool| {
+        e.opacity(if shown { 1.0 } else { 0.0 })
+            .opacity_motion(rune::Anim::INSTANT.delay(delay))
+    };
+    el().key(key.to_string())
         .role("switch")
         .focusable(true)
         .hit()
         .size(w, h)
-        .radius(radius::CHIP);
-    let track = if on {
-        track.fill(th.action)
-    } else {
-        track.fill(th.well).border(1.0, th.line_strong)
-    };
-    track.child(
-        el().absolute(if on { w - k - inset } else { inset }, inset)
-            .size(k, k)
-            .radius(radius::PIXEL)
-            .motion(motion::SNAP)
-            .fill(if on { th.on_action } else { th.ink3 }),
-    )
+        .radius(radius::CHIP)
+        .fill(th.well)
+        .border(1.0, th.line_strong)
+        // On: the action colour fills the recess.
+        .child(lit(
+            el().key(format!("{key}.track"))
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .radius(radius::CHIP)
+                .fill(th.action),
+            on,
+        ))
+        .child(
+            el().key(format!("{key}.knob"))
+                .absolute(if on { w - k - inset } else { inset }, inset)
+                .size(k, k)
+                .radius(radius::PIXEL)
+                .frame_motion(motion::SNAP.delay(delay))
+                .fill(th.ink3)
+                .child(lit(
+                    el().key(format!("{key}.knob-on"))
+                        .size(k, k)
+                        .radius(radius::PIXEL)
+                        .fill(th.on_action),
+                    on,
+                )),
+        )
 }
 
 /// Which of `names` fit in `width` points beside a More tab: `shown` in order, the selected one

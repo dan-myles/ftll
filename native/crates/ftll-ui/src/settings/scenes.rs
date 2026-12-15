@@ -1172,3 +1172,115 @@ pub fn worker_tools(s: &mut State) {
         pi.host = Some(host);
     }
 }
+
+// Motion (A1): what changes on Worker tools, each a step that undoes itself when taken again,
+// and a scene that plays them in turn. The motion tests take the same steps.
+
+/// A host in the scene's fleet.
+fn tool_host<'a>(s: &'a mut State, id: &str) -> Option<&'a mut ftll_protocol::fleet::Host> {
+    s.store
+        .fleet
+        .as_mut()?
+        .machines
+        .iter_mut()
+        .find(|m| m.machine.id.as_str() == id)?
+        .host
+        .as_mut()
+}
+
+/// The Builds default flipped for every machine; each machine that follows it changes with it.
+pub fn tools_default_flip(s: &mut State) {
+    use ftll_protocol::fleet::BUILD;
+    let Some(values) = s.settings.commander.as_mut() else {
+        return;
+    };
+    let on = !values.resolve(BUILD, None, None).value.as_bool().unwrap_or(false);
+    values.put(BUILD, Level::Global, Some(json!(on)));
+    let following: Vec<String> = s
+        .store
+        .fleet
+        .iter()
+        .flat_map(|f| f.machines.iter())
+        .map(|m| m.machine.id.to_string())
+        .filter(|id| {
+            !matches!(
+                values.resolve(BUILD, Some(&id.as_str().into()), None).from,
+                Some(Level::Machine { .. })
+            )
+        })
+        .collect();
+    for id in following {
+        if let Some(host) = tool_host(s, &id) {
+            host.roles.build = on;
+        }
+    }
+}
+
+/// studio's Devices set here, the other way from the default, and taken back.
+pub fn tools_set_here(s: &mut State) {
+    use ftll_protocol::fleet::DEVICES;
+    let Some(values) = s.settings.commander.as_mut() else {
+        return;
+    };
+    let level = Level::Machine {
+        machine: "studio".into(),
+    };
+    let default = values
+        .resolve(DEVICES, None, None)
+        .value
+        .as_bool()
+        .unwrap_or(false);
+    let own = matches!(
+        values.resolve(DEVICES, Some(&"studio".into()), None).from,
+        Some(Level::Machine { .. })
+    );
+    let on = if own { default } else { !default };
+    values.put(DEVICES, level, (!own).then(|| json!(on)));
+    if let Some(host) = tool_host(s, "studio") {
+        host.roles.devices = on;
+    }
+}
+
+/// this-mac's Devices becoming something it can't run (its Simlock gone), and back.
+pub fn tools_unavailable(s: &mut State) {
+    use ftll_protocol::fleet::CapState;
+    let Some(host) = tool_host(s, "this-mac") else {
+        return;
+    };
+    let gone = host.roles.devices;
+    host.roles.devices = !gone;
+    if let Some(cap) = host.capabilities.iter_mut().find(|c| c.key == "devices") {
+        (cap.state, cap.reason) = if gone {
+            (
+                CapState::Unavailable,
+                Some("Simulators need macOS with Xcode or the Android SDK".into()),
+            )
+        } else {
+            (CapState::Available, None)
+        };
+    }
+}
+
+/// studio taking another build, and finishing it.
+pub fn tools_figure(s: &mut State) {
+    if let Some(host) = tool_host(s, "studio") {
+        host.builds_running = if host.builds_running > 1 { 1 } else { 2 };
+    }
+}
+
+/// Worker tools while things change: the Builds default flipping (each machine's switch in turn)
+/// and back, studio set its own way and taken back, a figure changing, and this Mac's Devices
+/// becoming unavailable and back.
+pub fn worker_tools_motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    worker_tools(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(tools_default_flip)),
+        (1.0, Step::Act(tools_default_flip)),
+        (1.7, Step::Act(tools_set_here)),
+        (2.4, Step::Act(tools_set_here)),
+        (3.0, Step::Act(tools_figure)),
+        (3.6, Step::Act(tools_unavailable)),
+        (4.3, Step::Act(tools_unavailable)),
+    ]));
+}
