@@ -32,6 +32,7 @@
     "@types/react": "catalog:react",
     "@types/react-dom": "catalog:react",
     "@vitejs/plugin-react": "catalog:vite",
+    "nitro": "catalog:infra",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "tailwindcss": "catalog:tailwind",

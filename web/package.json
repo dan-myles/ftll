@@ -12,10 +12,13 @@
     "packages": [
       "apps/*",
       "packages/*",
-      "tooling/*"
+      "tooling/*",
+      "infra/"
     ],
     "catalog": {
+      "@effect/platform-bun": "4.2.1",
       "@types/bun": "1.4.5",
+      "effect": "4.2.1",
       "jscpd": "5.4.3",
       "knip": "6.56.0",
       "oxfmt": "0.81.0",
@@ -27,6 +30,13 @@
       "ultracite": "8.3.2"
     },
     "catalogs": {
+      "infra": {
+        "@alchemy.run/cloudflare": "2.0.0-beta.87",
+        "@alchemy.run/frontend-frameworks": "2.0.0-beta.87",
+        "alchemy": "2.0.0-beta.87",
+        "nitro": "3.0.261103-rc",
+        "vercel": "68.0.0"
+      },
       "react": {
         "@types/react": "19.3.4",
         "@types/react-dom": "19.3.0",

@@ -56,7 +56,7 @@ tasks:
     dir: web
     cmds:
       - bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --check package.json turbo.json knip.jsonc
-      - bun turbo run format lint typecheck build {{.CLI_ARGS}}
+      - bun turbo run format lint typecheck test build {{.CLI_ARGS}}
       - task: lint:web
 
   lint:web:
@@ -90,3 +90,44 @@ tasks:
     dir: web/apps/site
     cmds:
       - bun ./serve.ts
+
+  ##############################################################################
+  # web/infra: the site on Vercel and ftll.io's DNS, with Alchemy
+  # (docs/web/DEPLOY.md). STAGE defaults to Alchemy's personal `live_$USER`.
+  ##############################################################################
+
+  plan:site:
+    desc: Show what deploying the site to STAGE (preview or personal) would change
+    dir: web/infra
+    cmds:
+      - bun x alchemy plan --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  deploy:site:
+    desc: Build the site and deploy it to STAGE's Vercel project (preview or personal; production deploys from CI)
+    dir: web/infra
+    cmds:
+      - bun x alchemy deploy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  destroy:site:
+    desc: Remove STAGE's Vercel project and deployments (preview or personal; never production)
+    dir: web/infra
+    cmds:
+      - bun x alchemy destroy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
+
+  dns:export:
+    desc: Save every record in the ftll.io zone to ~/.ftll-coord/dns/ (read-only)
+    dir: web/infra
+    cmds:
+      - bun run dns:export
+
+  domain:plan:
+    desc: Show the cutover - ftll.io and www on Vercel, and their two Cloudflare records
+    dir: web/infra
+    cmds:
+      - bun x alchemy plan --config domain/index.ts --stage prod {{.CLI_ARGS}}
+
+  domain:deploy:
+    desc: Apply the approved cutover (docs/web/DEPLOY.md, "Cutover")
+    dir: web/infra
+    cmds:
+      - bun x alchemy deploy --config domain/index.ts --stage prod {{.CLI_ARGS}}

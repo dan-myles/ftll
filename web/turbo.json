@@ -29,6 +29,13 @@
     },
     "clean": {
       "cache": false
+    },
+    "test": {
+      "outputLogs": "new-only"
+    },
+    "@ftll/infra#test": {
+      "dependsOn": ["@ftll/site#build"],
+      "outputLogs": "new-only"
     }
   }
 }

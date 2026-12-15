@@ -43,3 +43,4 @@ Why this code works as it does, one bullet per decision, each starting with the 
 - `src/styles/globals.css` (`.caption`): instrument captions are 12 px on phones and the app's 11 px
   from 40rem up. The page has so little copy that at 11 px the captions were 43% of its text, under
   Lighthouse's legible-size bar.
+- `vite.config.ts` (`NITRO_PRESET`): Nitro wraps the server only for a hosting build that names its preset, so `bun run build` and `serve.ts` stay as they are. The Vercel deploy in `web/infra` builds with `NITRO_PRESET=vercel`, which writes `.vercel/output` (Vercel's Build Output API) and pins the function runtime to `nodejs24.x`, since Nitro would otherwise take it from whichever Node runs the build. TanStack's and Vercel's hosting guides both deploy Start through `nitro/vite`.

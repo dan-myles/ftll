@@ -65,6 +65,9 @@ jobs:
         run: bun turbo run typecheck
       - name: Build
         run: bun turbo run build
+      # D1: web/infra's tests drive Alchemy's CLI against stand-ins; no credentials.
+      - name: Test
+        run: bun turbo run test
       - name: Unused code and copies
         run: |
           bun knip --treat-config-hints-as-errors

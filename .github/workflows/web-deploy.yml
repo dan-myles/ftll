@@ -1,0 +1,164 @@
+name: Deploy the site (job)
+
+# The production deploy of web/apps/site to Vercel, through Alchemy
+# (web/infra/release/index.ts). docs/web/DEPLOY.md explains the setup.
+#
+# A reusable workflow, meant to be called by web-deploy-main.yml, which
+# holds the triggers (push to main, Run workflow) and the concurrency
+# group. It is reusable on purpose: GitHub sets the OIDC claim
+# `job_workflow_ref` only for a job in a called workflow, and the
+# `ftll-production-ci` policy on the `ftll` project requires it to be this
+# file on main (dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main).
+#
+# The policy pins this called file, not its caller. Any workflow on main in
+# this repository could call it and get a token; what bounds that is this
+# job's own guard (this repository, refs/heads/main), the `production`
+# environment (main only), the permissions below, and review of what lands
+# on main. Another repository can't: `repository` and `repository_id` name
+# the caller's repository.
+#
+# No secret is stored for this workflow, and the caller passes none. The
+# job swaps its GitHub OIDC token for a short-lived Vercel CLI token, which
+# Vercel issues only when every claim matches the policy. DNS isn't touched
+# here; the ftll.io cutover is a separate, approved step.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  deploy:
+    # Checked again here, whoever calls it: this repository, main, and only
+    # a push or a Run workflow.
+    if: >-
+      github.repository == 'dan-myles/ftll' && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    # Above the build's 8 and the deploy's 10 minutes (actions/deploy.ts),
+    # so those fail first, with their own message.
+    timeout-minutes: 30
+    # Limited to main in the repository's settings. The token's `sub` names
+    # this environment: repo:dan-myles/ftll:environment:production.
+    environment: production
+    # Serializes the deploy itself, whichever workflow calls it: one running,
+    # one pending, a newer pending job replacing an older one, nothing
+    # running cancelled. A re-run gets a group of its own so it can't
+    # replace a pending deploy before its first step refuses it.
+    concurrency:
+      group: ${{ github.run_attempt == '1' && 'web-deploy-production-job' || format('web-deploy-rerun-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      # A re-run would replay an older run, so it is refused; Run workflow
+      # deploys main's tip instead. Both ids come from the one-time
+      # bootstrap (docs/web/DEPLOY.md); missing either fails the run, so a
+      # green run always means a deployment.
+      - name: Configuration
+        working-directory: .
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          if [ "$RUN_ATTEMPT" != "1" ]; then
+            echo "::error title=Re-runs don't deploy::Use Run workflow on main, which deploys main's tip."
+            exit 1
+          fi
+          if [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error title=Deploy not configured::Set VERCEL_ORG_ID and VERCEL_PROJECT_ID on the production environment (docs/web/DEPLOY.md, Bootstrap)."
+            exit 1
+          fi
+      # Main's tip, not this run's commit: GitHub orders a concurrency group
+      # by when each run started waiting, not by commit, so whichever run
+      # deploys last ships main as it is then and production never goes
+      # back to older code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      # Records what deploys, in the job summary and (below) in the Vercel
+      # deployment's metadata. Every run deploys main's tip as of its start,
+      # so whichever run executes last ships the newest web/
+      # (docs/web/DEPLOY.md, "Ordering and liveness"). One refusal: if the
+      # tip changed a deploy workflow since this run's commit, this run's
+      # steps are older than the source they'd build, so it fails instead.
+      # A newer run may follow, but GitHub doesn't promise one; Run workflow
+      # on main deploys the tip with the current workflow. The fetch of this
+      # run's commit is unauthenticated, which works while the repository is
+      # public.
+      - name: Commit
+        id: tip
+        working-directory: .
+        env:
+          RUN_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tip="$(git rev-parse HEAD)"
+          if [ "$tip" != "$RUN_SHA" ]; then
+            git fetch --quiet --no-tags --depth=1 origin "$RUN_SHA" || {
+              echo "::error title=Can't check the deploy workflow::Couldn't fetch $RUN_SHA (is the repository still public?). Run workflow on main deploys the tip."
+              exit 1
+            }
+            if ! git diff --quiet "$RUN_SHA" "$tip" -- .github/workflows/web-deploy.yml .github/workflows/web-deploy-main.yml; then
+              printf '### Not deployed: the deploy workflow changed\n\nmain is at `%s`, which changed the deploy workflow since this run'"'"'s commit `%s`. Run workflow on main deploys the tip with the current workflow.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=Deploy workflow changed::main's tip $tip changed the deploy workflow since $RUN_SHA. Not deploying it with older steps; Run workflow on main deploys the tip with the current workflow."
+              exit 1
+            fi
+          fi
+          echo "commit=$tip" >> "$GITHUB_OUTPUT"
+          printf '### Deploying main at `%s`\n\nThis run started for `%s`.\n' "$tip" "$RUN_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      # The job may request OIDC tokens; dependency scripts don't need to.
+      - name: Install
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bun install --frozen-lockfile
+      - name: Deploy
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          FTLL_DEPLOY_COMMIT: ${{ steps.tip.outputs.commit }}
+          FTLL_RUN_COMMIT: ${{ github.sha }}
+          FTLL_RUN_ID: ${{ github.run_id }}
+        # The exchange is Vercel's documented one (docs/cli/oidc). Both tokens
+        # are masked as soon as they exist and never echoed, and shell tracing
+        # stays off. Right after it, the OIDC request variables are unset, so
+        # the release (and the build it runs, which also gets no Vercel token)
+        # can't mint another. On a refusal, only Vercel's error code and
+        # description print, never the response body.
+        run: |
+          set -euo pipefail
+          oidc="$(curl -sS -f -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value')"
+          echo "::add-mask::$oidc"
+          unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+          if ! response="$(curl -sS -X POST https://api.vercel.com/login/oauth/token \
+            --data "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+            --data "client_id=cl_HYyOPBNtFMfHhaUn9L4QPfTZz6TP47bp" \
+            --data "subject_token_type=urn:ietf:params:oauth:token-type:id_token" \
+            --data "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
+            --data-urlencode "team_id_or_slug=$VERCEL_ORG_ID" \
+            --data-urlencode "subject_token=$oidc")"; then
+            echo "::error title=Vercel unreachable::The token exchange request failed to complete."
+            exit 1
+          fi
+          unset oidc
+          VERCEL_TOKEN="$(jq -r '.access_token // empty' <<<"$response" 2>/dev/null || true)"
+          if [ -n "$VERCEL_TOKEN" ]; then
+            echo "::add-mask::$VERCEL_TOKEN"
+          fi
+          if [ -z "$VERCEL_TOKEN" ]; then
+            reason="$(jq -r '[.error, .error_description] | map(select(. != null) | tostring) | join(": ") | gsub("[\\r\\n]"; " ")' <<<"$response" 2>/dev/null || true)"
+            unset response
+            echo "::error title=Vercel issued no token::${reason:-no reason given}. Check the ftll-production-ci policy's claims (docs/web/DEPLOY.md)."
+            exit 1
+          fi
+          unset response
+          export VERCEL_TOKEN
+          bun run --cwd infra release
