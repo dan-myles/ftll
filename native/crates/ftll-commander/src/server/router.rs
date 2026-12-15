@@ -282,6 +282,8 @@ async fn answer(
         Command::Secret(command) => crate::secrets::command(commander, command, delivery).await,
         // Issues agents file (I1)
         Command::Feedback(command) => crate::feedback::command::command(commander, id, command).await,
+        // The Chief of Staff (C1)
+        Command::Chief(command) => Box::pin(crate::chief::command(commander, command)).await,
         Command::Credentials(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
             "only a commander sends credentials.*, to its own satellites",

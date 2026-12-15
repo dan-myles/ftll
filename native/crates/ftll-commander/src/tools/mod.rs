@@ -268,7 +268,9 @@ impl Registry {
             // Build hosts and device mirrors (F1)
             .add(Arc::new(devices::DeviceTool))
             // Issues agents file (I1): `ftll_issue`.
-            .add(Arc::new(crate::feedback::tool::IssueTool));
+            .add(Arc::new(crate::feedback::tool::IssueTool))
+            // The Chief of Staff (C1): `ftll_chief`.
+            .add(Arc::new(crate::chief::tool::ChiefTool));
         registry
     }
 

@@ -226,6 +226,12 @@ Settings › Updates",
     ("repos.receive", REPOS_STEP),
     ("repos.send", REPOS_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
+    // The Chief of Staff (C1)
+    ("chief.snapshot", Action("chief", "today")),
+    (
+        "chief.open",
+        Excluded("turning Commander on is the person's, the first time they open it in the app"),
+    ),
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
     ("feedback.list", Action("issue", "search")),
     ("feedback.get", Action("issue", "search")),

@@ -1,6 +1,6 @@
 # The Chief of Staff: talk to your commander
 
-Status: design (C1, 2026-12-15), revised after an independent review (§16). In the app it is
+Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads). In the app it is
 **Commander**; in the code and the protocol it is the **chief**.
 
 **Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named

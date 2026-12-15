@@ -154,6 +154,10 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     {
         return Err(ToolResult::error("Only the user can approve Git push hooks."));
     }
+    // The Chief of Staff (C1): what only the commander itself may send.
+    if let Some(refusal) = crate::chief::outside_refusal(command) {
+        return Err(ToolResult::error(refusal.message));
+    }
     let need = crate::auth::required(&Request::Command(command.clone()));
     let caller = match &act.agent {
         Agent::Outside(outside) => {
@@ -206,6 +210,19 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
              its own project."
         ))
     };
+    // The Chief of Staff (C1): the chief's own sessions read across every project (1a: read only;
+    // its crew has an ordinary thread's reach).
+    if need == Scope::Read {
+        let thread = caller.id().clone();
+        let chief = act
+            .commander
+            .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+            .await
+            .unwrap_or(false);
+        if chief {
+            return Ok(());
+        }
+    }
     match reach {
         Reach::Thread(thread) => {
             let wanted = match need {

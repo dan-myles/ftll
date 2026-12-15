@@ -178,6 +178,8 @@ impl Core {
                 &crate::secrets::SECRETS,
                 // Issues agents file (I1)
                 &crate::feedback::ISSUES,
+                // The Chief of Staff (C1)
+                &crate::chief::CHIEF,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
