@@ -31,20 +31,26 @@ pub fn version() -> &'static str {
     })
 }
 
+/// The binary this process started from, canonical, or `None` when it can't be found. Found once,
+/// as the process starts ([`warm`]): on Linux `current_exe` reads `/proc/self/exe`, which names
+/// `<path> (deleted)` once an update has renamed a new build over the running one.
+pub fn exe() -> Option<&'static std::path::Path> {
+    static EXE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().and_then(|exe| exe.canonicalize()).ok())
+        .as_deref()
+}
+
 /// The running binary's SHA-256, hex, or `None` when it can't be read.
 pub fn digest() -> Option<&'static str> {
     static DIGEST: OnceLock<Option<String>> = OnceLock::new();
-    DIGEST
-        .get_or_init(|| {
-            let path = std::env::current_exe().ok()?;
-            file_digest(&path).ok()
-        })
-        .as_deref()
+    DIGEST.get_or_init(|| file_digest(exe()?).ok()).as_deref()
 }
 
 /// Starts finding [`software`] on a thread of its own, so the first link that announces it
 /// doesn't wait on an async worker while the binary is read (Q2). Called as a process starts.
 pub fn warm() {
+    // The binary's path now, before anything could replace it; its digest on a thread.
+    exe();
     if DIGEST_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -93,6 +99,15 @@ pub use ftll_protocol::update::build_of;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_binary_is_found_once_and_its_digest_is_of_that_file() {
+        let exe = exe().expect("this test binary");
+        assert_eq!(exe, std::env::current_exe().unwrap().canonicalize().unwrap());
+        // The same path every time, whatever happens to the file at it later.
+        assert!(std::ptr::eq(exe, super::exe().unwrap()));
+        assert_eq!(digest(), Some(file_digest(exe).unwrap().as_str()));
+    }
 
     #[test]
     fn a_build_is_read_back_from_what_a_link_announces() {

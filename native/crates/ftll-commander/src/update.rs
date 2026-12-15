@@ -72,7 +72,9 @@ async fn offer(commander: &Arc<Commander>) -> Result<(BlobId, u64), RpcError> {
     tokio::task::spawn_blocking(move || -> std::io::Result<(BlobId, u64)> {
         let source = match std::env::var_os(OFFER) {
             Some(path) => std::path::PathBuf::from(path),
-            None => std::env::current_exe()?,
+            None => build::exe()
+                .ok_or_else(|| std::io::Error::other("this commander can't tell which binary it runs"))?
+                .to_owned(),
         };
         let digest = build::file_digest(&source)?;
         let blob = BlobId::parse(&digest).ok_or_else(|| std::io::Error::other("a digest that isn't one"))?;
@@ -109,8 +111,8 @@ async fn offer(commander: &Arc<Commander>) -> Result<(BlobId, u64), RpcError> {
 
 /// The app bundle this commander runs from, if it runs from one: `…/FTLL.app/Contents/MacOS/ftll`.
 fn own_bundle() -> Option<std::path::PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    exe.ancestors()
+    build::exe()?
+        .ancestors()
         .find(|dir| dir.extension().is_some_and(|ext| ext == "app"))
         .map(std::path::Path::to_owned)
 }
