@@ -32,6 +32,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
+      # fmt, lint, slop, web and native-deps; the tests are the local gate's (RELEASING.md).
+      release_gate: true
 
   build:
     name: build (${{ matrix.target }})
@@ -42,10 +44,9 @@ jobs:
         include:
           - os: [self-hosted, macOS, ARM64, ftll-release]
             target: aarch64-apple-darwin
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+          # Linux builds are paused (2026-12-15): releases are macOS only for now. To bring them
+          # back, restore the ubuntu-24.04 and ubuntu-24.04-arm entries and the Linux build steps
+          # from git history, and drop install.sh's Linux refusal.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -68,11 +69,6 @@ jobs:
           sed -i.bak '/^\[workspace.package\]/,/^\[/s/^version = ".*"/version = "'"${TAG#v}"'"/' Cargo.toml
           rm Cargo.toml.bak
           grep -A2 '^\[workspace.package\]' Cargo.toml
-      - name: Linux libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libvulkan1 libxkbcommon-dev libwayland-dev
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -103,24 +99,6 @@ jobs:
           # The format the app's self-update unpacks.
           ditto -c -k --sequesterRsrc --keepParent stage/FTLL.app dist/FTLL-macos-arm64.zip
           tar -czf dist/ftll-${{ matrix.target }}.tar.gz -C stage/FTLL.app/Contents/MacOS ftll
-
-      # Linux: the `ftll` CLI for headless commanders and satellites, then the desktop app if it builds.
-      - name: ftll
-        if: runner.os == 'Linux'
-        run: |
-          cargo build --release -p ftll-cli --bin ftll
-          target/release/ftll --version
-          tar -czf dist/ftll-${{ matrix.target }}.tar.gz -C target/release ftll
-      - name: ftll-desktop
-        id: desktop
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: |
-          cargo build --release -p ftll-desktop --bin ftll-desktop
-          tar -czf dist/ftll-desktop-${{ matrix.target }}.tar.gz -C target/release ftll-desktop ftll
-      - name: Say when the Linux desktop app didn't build
-        if: runner.os == 'Linux' && steps.desktop.outcome == 'failure'
-        run: echo "::warning::ftll-desktop didn't build for ${{ matrix.target }}; this release has the CLI only there"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -164,6 +142,8 @@ jobs:
             echo "\`SHA256SUMS\` is signed with minisign (\`SHA256SUMS.minisig\`, trusted comment \`ftll $TAG\`); FTLL's updater checks it against the key compiled into \`ftll\` (docs/UPDATES.md)."
             echo
             echo "The macOS app is ad-hoc signed and not notarized; \`install.sh\` installs it without Gatekeeper's quarantine."
+            echo
+            echo "This release is for Apple silicon Macs only: Linux builds aren't published yet. On Linux, build from source."
             echo
             echo "## Assets"
             echo
