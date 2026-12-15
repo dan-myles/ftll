@@ -1288,7 +1288,7 @@ fn model_catalog_keys() {
 
 /// Frames that build `page` again after a change each, and how many frames it draws in two seconds
 /// of nothing changing after them.
-fn settings_page(page: &str) -> (Vec<Duration>, usize) {
+fn page_frames(page: &str) -> (Vec<Duration>, usize) {
     let mut state = State::default();
     (ftll_ui::scenes::SCENES
         .iter()
@@ -1340,9 +1340,30 @@ fn the_new_settings_pages_build_within_2_ms_and_rest() {
     ] {
         let mut best = Duration::MAX;
         for _ in 0..3 {
-            let (mut frames, drawn) = settings_page(page);
+            let (mut frames, drawn) = page_frames(page);
             assert_eq!(drawn, 0, "{page} draws while nothing changes");
             best = best.min(emit_spread(&format!("settings.{page}"), 1, &mut frames).1);
+        }
+        assert!(best < Duration::from_millis(2), "{page}: best p99 {best:?}");
+    }
+}
+
+/// The Issues screen added on 2026-12-15: the list (a page holds at most `feedback::MAX_SHOWN`
+/// issues) and an open issue build again under 2 ms at p99, best of three runs, and rest. Quiet,
+/// they took 0.29 to 0.40 ms at p50 and at most 0.88 ms at p99.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn the_issues_screen_builds_within_2_ms_and_rests() {
+    let _alone = budget_alone();
+    for page in ["fleet-issues", "fleet-issues-page"] {
+        let mut best = Duration::MAX;
+        for _ in 0..3 {
+            let (mut frames, drawn) = page_frames(page);
+            assert_eq!(drawn, 0, "{page} draws while nothing changes");
+            best = best.min(emit_spread(&format!("issues.{page}"), 1, &mut frames).1);
         }
         assert!(best < Duration::from_millis(2), "{page}: best p99 {best:?}");
     }
