@@ -5,19 +5,23 @@ GitHub Actions builds and publishes every release. Nothing is built locally.
 1. Bump `[workspace.package] version` in `Cargo.toml` in a PR, and merge it.
 2. Write the notes at `docs/releases/vX.Y.Z.md` (the main changes, grouped and short, and the known
    limits) in a PR, and merge it.
-3. On an up-to-date, clean `main`, run the local gate on that commit, then tag:
+3. On a clean checkout of `origin/main` (the branch or a detached HEAD):
 
    ```sh
-   cargo fmt --all --check && cargo lint && cargo test --workspace --no-fail-fast && scripts/slop-check.sh
    scripts/release.sh vX.Y.Z
    ```
 
-   It refuses a dirty tree, a `main` that isn't `origin/main`, a tag that isn't the workspace
-   version, missing notes, and a tag that already exists. Then it tags `vX.Y.Z` and pushes the tag.
+   It refuses a dirty tree, a commit that isn't `origin/main`, a tag that isn't the workspace
+   version, missing notes, and a tag that already exists. Then it runs the local gate on that
+   commit (`cargo fmt --check`, `cargo lint`, `cargo test --workspace` with the file keychain,
+   `scripts/slop-check.sh`). If all pass, it tags `vX.Y.Z` with a message recording the pass at
+   that commit, with the test tally, and pushes the tag.
 4. The tag starts [`release.yml`](.github/workflows/release.yml):
+   - **gate**: the tag's message must record a local gate passed at exactly the tagged commit
+     (step 3 writes it). A tag without one never builds.
    - **checks**: the CI workflow's fmt, lint, slop, web and native-deps checks, with the macOS
-     check on the self-hosted release Mac (`ftll-release`). It skips the test step: the local gate
-     you ran on this exact commit (step 3) is the release's test gate. A failure stops the release.
+     check on the self-hosted release Mac (`ftll-release`). It skips the test step: the recorded
+     local gate is the release's test run. A failure stops the release.
    - **build**, on the self-hosted release Mac:
 
      | Runner | Assets |

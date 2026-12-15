@@ -28,7 +28,31 @@ jobs:
   # ftll-release): GitHub's hosted macOS arm64 runners are scarce, and on 2026-12-15 v0.1.0's macOS
   # check was cancelled after 35 minutes unassigned. Only this workflow uses that runner, and it
   # runs only for tags, nightly.yml and maintainers, never for a pull request.
+  # A release's tests are the local gate scripts/release.sh runs; its tag message records the pass.
+  # A tag without that record, naming exactly the tagged commit, never builds. Nightlies (tagged here
+  # by nightly.yml) have no record and skip this.
+  gate:
+    if: ${{ !inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The tag records a local gate passed at this commit
+        env:
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth=1 --no-tags "$REPO" "+refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git cat-file -t "refs/tags/$TAG")" = tag ] || { echo "$TAG is a lightweight tag; tag with scripts/release.sh"; exit 1; }
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          [ "$commit" = "$GITHUB_SHA" ] || { echo "$TAG points at $commit, the run at $GITHUB_SHA"; exit 1; }
+          record="$(git for-each-ref "refs/tags/$TAG" --format='%(contents)' | grep -F "local gate passed at $commit:" || true)"
+          [ -n "$record" ] || { echo "$TAG's message records no local gate at $commit; tag with scripts/release.sh"; exit 1; }
+          echo "$record"
+
   checks:
+    needs: gate
+    # After the gate record, or without one for a nightly.
+    if: ${{ !cancelled() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     uses: ./.github/workflows/ci.yml
     with:
       macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
