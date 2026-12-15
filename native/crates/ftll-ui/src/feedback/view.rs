@@ -45,11 +45,14 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .center_y()
         .child(text::line(th, th.tr("Issues"), text::UI_STRONG).color(th.ink))
         .child(text::line(th, th.tr("filed by agents"), text::UI).color(th.ink3))
-        .child(
-            text::line(th, open.to_string(), text::FIGURE)
-                .key("issues-open-count")
-                .color(th.ink2),
-        )
+        // Motion (A1): the open count rolls to its new number.
+        .child(row().key("issues-open-count").child(motion::count(
+            th,
+            "issues-open-count-n",
+            open,
+            text::FIGURE,
+            th.ink2,
+        )))
         .child(el().grow(1.0))
         .child(
             parts::icon_button(th, &icon::X, th.tr("Close issues"))
@@ -91,7 +94,8 @@ pub fn view(s: &State, th: &Theme) -> El {
                         .grow(1.0)
                         .h(0.0)
                         .scroll(ScrollSpec { stick_bottom: false })
-                        .child(motion::screen(main)),
+                        // Motion (A1): an issue's page and the list replace each other as pages.
+                        .child(motion::page(th, main)),
                 ),
         )
         // The side panel describes what's there: nothing yet, no panel.
@@ -200,10 +204,23 @@ fn filters(s: &State, th: &Theme) -> El {
                     };
                     // A mark only where there is something: an amber Triage over nothing would say a
                     // person is waited on.
-                    chip.children((n > 0).then(|| parts::mark(th, status_mark(status))))
-                        .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
-                        .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
-                        .on_press(move |s: &mut State| s.feedback_status(status))
+                    chip.children((n > 0).then(|| {
+                        motion::lead_mark(
+                            row()
+                                .key(format!("issues-status-{}-mark", status.name()))
+                                .child(parts::mark(th, status_mark(status))),
+                        )
+                    }))
+                    .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
+                    // Motion (A1): its count rolls to its new number.
+                    .child(motion::count(
+                        th,
+                        format!("issues-status-{}-n", status.name()),
+                        n,
+                        text::FIGURE,
+                        th.ink3,
+                    ))
+                    .on_press(move |s: &mut State| s.feedback_status(status))
                 }),
         );
     let workarounds = {
@@ -279,16 +296,22 @@ fn meta(th: &Theme, issue: &Summary) -> El {
         .center_y()
         .flex_wrap()
         .child(text::line(th, &issue.reporter, text::UI).color(th.ink3));
+    // Motion (A1): another report of the same issue (dedup) ticks its count up in place.
     if issue.reports > 1 {
-        line = line.child(
-            text::line(
-                th,
-                localized!(th, "{} reports", "{} reportes", issue.reports),
-                text::UI,
-            )
-            .key("reports")
-            .color(th.ink2),
-        );
+        line = line.child(motion::appear(
+            row()
+                .key("reports")
+                .gap(space::X1)
+                .center_y()
+                .child(motion::count(
+                    th,
+                    format!("issue-{}-reports", issue.seq),
+                    issue.reports,
+                    text::UI,
+                    th.ink2,
+                ))
+                .child(text::line(th, th.tr("reports"), text::UI).color(th.ink2)),
+        ));
     }
     if issue.has_workaround {
         line = line.child(
@@ -357,7 +380,9 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
         .border_sides(glass::BOTTOM, th.line)
         .child(head)
         .child(meta(th, issue).pl(36.0 + space::X2));
-    motion::enter(motion::hover(base, th.hover)).on_press(move |s: &mut State| s.open_feedback_issue(seq))
+    // Motion (A1): a row arriving (a new issue, a filter let go) unfolds into the room the rows
+    // below make for it, never over them; one leaving folds shut. Rows that stay move as one.
+    motion::unfold(motion::hover(base, th.hover)).on_press(move |s: &mut State| s.open_feedback_issue(seq))
 }
 
 fn list(s: &State, th: &Theme) -> El {
@@ -414,7 +439,7 @@ fn section(th: &Theme, key: &str, heading: &str, rows: Vec<El>) -> El {
 
 fn meter_row(th: &Theme, key: String, name: &str, n: u32, total: u32) -> El {
     col()
-        .key(key)
+        .key(key.clone())
         .w_full()
         .gap(space::X1)
         .child(
@@ -428,7 +453,7 @@ fn meter_row(th: &Theme, key: String, name: &str, n: u32, total: u32) -> El {
                         .shrink()
                         .min_w(0.0),
                 )
-                .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink)),
+                .child(motion::count(th, format!("{key}-n"), n, text::FIGURE, th.ink)),
         )
         .child(parts::level_meter(
             th,
@@ -673,6 +698,15 @@ fn task_control(th: &Theme, issue: &Issue) -> El {
     }
 }
 
+/// Which form the task control is in: an offer, a task, or a done task.
+fn summary_task_form(issue: &Issue) -> &'static str {
+    match &issue.summary.task {
+        None => "offer",
+        Some(task) if task.done => "done",
+        Some(_) => "task",
+    }
+}
+
 fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
     let summary = &issue.summary;
     let status_on = Status::ALL
@@ -702,10 +736,15 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                         .on_press(State::close_feedback_issue),
                 )
                 .child(text::line(th, format!("#{}", summary.seq), text::CODE).color(th.ink3))
-                .child(parts::state(
-                    th,
-                    status_mark(summary.status),
-                    th.tr(status_name(summary.status)),
+                // Motion (A1): a triaged status replaces the last in place.
+                .child(motion::swap(
+                    "issue-state",
+                    summary.status.name(),
+                    row().child(parts::state(
+                        th,
+                        status_mark(summary.status),
+                        th.tr(status_name(summary.status)),
+                    )),
                 )),
         )
         .child(
@@ -751,7 +790,13 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                     },
                 ))
                 .child(el().grow(1.0))
-                .child(task_control(th, issue)),
+                // Motion (A1): Make a task becoming "Board task #N" is the control changing form:
+                // the old clears and the new fades in where it stood, never through each other.
+                .child(motion::screen(
+                    row()
+                        .key(format!("issue-task-control.{}", summary_task_form(issue)))
+                        .child(task_control(th, issue)),
+                )),
         )
         .child(
             row()

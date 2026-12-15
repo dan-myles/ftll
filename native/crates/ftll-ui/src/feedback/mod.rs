@@ -218,6 +218,12 @@ impl State {
         self.select(thread);
     }
 
+    /// Motion (A1): whether `request` is one of the screen's own, still unanswered: its answer
+    /// (a list, an issue, a triage) is a beat the screen moves to.
+    pub(crate) fn feedback_waits_on(&self, request: &RequestId) -> bool {
+        self.feedback.open && self.feedback.asked.contains_key(request)
+    }
+
     pub(crate) fn feedback_update(&mut self, update: &Update) {
         let language = self.keys.remembered.language;
         let (request, outcome) = match update {

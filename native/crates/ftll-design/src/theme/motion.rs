@@ -318,6 +318,18 @@ pub fn words(th: &Theme, label: El) -> El {
     }
 }
 
+/// One page of a screen replacing another inside it (an issue's page over the list, and back):
+/// the new page lands readable and rises [`RISE`] on [`ENTER`] as the old goes at once, so the
+/// column never fades through empty ground. A cut and a step, for the motion checks.
+pub fn page(th: &Theme, e: El) -> El {
+    if th.reduced_motion {
+        return replace(e);
+    }
+    e.transition(Transition::offset(0.0, RISE))
+        .transition_motion(ENTER, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP)
+}
+
 /// A screen taking the main column (Settings, a swarm, the Inbox, a thread): it fades in on
 /// [`ENTER`] and the one it replaces goes at once, so two screens never show through each other.
 pub fn screen(e: El) -> El {

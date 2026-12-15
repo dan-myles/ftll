@@ -1432,6 +1432,27 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("fleet-machines", "join-request", |s, _| {
             machines::join_request(fleet(s))
         }),
+        // The Issues screen: an issue arriving, another report of one, sorting and filtering,
+        // an issue's page opened and back, triage, and Make a task.
+        ("fleet-issues", "new-issue", |s, _| {
+            crate::feedback::scenes::new_issue(s)
+        }),
+        ("fleet-issues", "another-report", |s, _| {
+            crate::feedback::scenes::another_report(s)
+        }),
+        ("fleet-issues", "sort", |s, _| crate::feedback::scenes::sort(s)),
+        ("fleet-issues", "filter", |s, _| {
+            crate::feedback::scenes::filter(s)
+        }),
+        ("fleet-issues", "open", |s, _| {
+            crate::feedback::scenes::open_close(s)
+        }),
+        ("fleet-issues-page", "triage", |s, _| {
+            crate::feedback::scenes::triage(s)
+        }),
+        ("fleet-issues-page", "make-task", |s, _| {
+            crate::feedback::scenes::make_task(s)
+        }),
         // Settings › Worker tools: the default flipping (each following machine in turn), a
         // machine set its own way and back, a figure, a cell becoming unavailable.
         ("settings-worker-tools", "default-flip", |s, _| {
