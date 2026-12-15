@@ -1840,7 +1840,7 @@ fn seed_3051_a_period_after_a_server_death_is_not_the_dead_ones_run() {
     clean(crate::simulation::random(3051));
 }
 
-// S4: composer's fault-history seeds, one per kind (PR #5's `DEFERRED`).
+// Composer's fault-history seeds, one per kind, once listed in `DEFERRED`.
 
 /// After a satellite restart, a period OpenCode ran while no daemon listened (a child's report woke
 /// the session) never showed: the new daemon took everything stored as history. Each session's

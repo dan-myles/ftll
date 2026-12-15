@@ -1,4 +1,4 @@
-//! Regressions from the review of #5: the composer's commands racing each other and a restart.
+//! Regressions: the composer's commands racing each other and a restart.
 //! Each case pauses one command at a backend call and sends another meanwhile. Before the fix,
 //! each of these lost or duplicated a message or left a thread stuck running.
 

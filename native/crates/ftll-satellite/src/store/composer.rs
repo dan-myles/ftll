@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(blobs(&store), 0, "the blobs went with their message");
     }
 
-    /// Sixth review of #5: a message back in the queue stays linked to its item and outbox row,
+    /// A message back in the queue stays linked to its item and outbox row,
     /// which recovery leaves to the queue. Removed, it is kept discarded with its bytes if it may
     /// have arrived, or goes entirely if it never did.
     #[test]
