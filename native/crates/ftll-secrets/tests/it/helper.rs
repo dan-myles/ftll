@@ -132,15 +132,13 @@ fn a_shut_vault_fails_closed() {
         Err(SecretError::Unavailable { .. })
     ));
 
-    // No message, whatever the failure, carries the value.
-    for error in [open
+    // No message carries the value.
+    let error = open
         .put(
             &SecretName::new("k").unwrap(),
             &SecretValue::new(CANARY),
             Metadata::default(),
         )
-        .unwrap_err()]
-    {
-        assert!(!format!("{error} {error:?}").contains(CANARY));
-    }
+        .unwrap_err();
+    assert!(!format!("{error} {error:?}").contains(CANARY));
 }
