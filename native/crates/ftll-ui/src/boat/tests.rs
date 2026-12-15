@@ -37,6 +37,7 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     let mut rt = Runtime::new(
         state,
         view,
+        // Tall enough for every tile's roles and capabilities (F1) above the Boat rows.
         (1440.0, 2400.0),
         Env {
             system_dark: true,

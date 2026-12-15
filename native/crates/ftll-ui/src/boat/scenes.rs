@@ -132,7 +132,10 @@ fn with_rent(s: &mut State, rent: Rent) {
                 None
             },
             config: None,
-            host: None,
+            // Fleet roles (F1): a Boat VM is a Linux build machine like any other.
+            host: Some(crate::machines::scenes::host(
+                crate::machines::scenes::HostKind::Boat,
+            )),
         });
     }
     fleet.rent = Some(rent);
