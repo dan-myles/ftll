@@ -169,6 +169,13 @@ impl Scenes {
         self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 
+    /// A scene Baku kept across a restart: open, its last use now.
+    pub fn adopt(&self, thread: &ThreadId) {
+        let scene = self.get_or_add(thread);
+        scene.stage.send_modify(|s| s.open = true);
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
     pub fn all(&self) -> Vec<Arc<Scene>> {
         self.by_thread
             .lock()
@@ -511,6 +518,64 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
             Ok(json!({ "saved": path, "baku": saved }))
         }
     }
+}
+
+/// Saves `thread`'s scene into its checkout `root` and renders it once with the scene's camera.
+/// Answers the two paths, relative to the checkout; no render when the scene can't (no camera).
+pub async fn finish(home: &Home, thread: &ThreadId, root: &Path) -> Result<(String, Option<String>), String> {
+    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let scene = scenes().get_or_add(thread);
+    let _one = scene.lock.lock().await;
+    let (blend, png) = super::settle::files();
+    let file = out_path(&root, &blend)?;
+    // A plain save (not `copy`) replaces the file, so settling twice is fine.
+    ba(
+        home,
+        &scene.session,
+        "session.save",
+        &json!({ "path": file }),
+        DEFAULT_WAIT,
+    )
+    .await?;
+    let image = out_path(&root, &png)?;
+    let rendered = ba(
+        home,
+        &scene.session,
+        "render.frame",
+        &json!({ "path": image, "preset": "eevee_fast", "width": 1280, "height": 720, "attach": "none" }),
+        DEFAULT_WAIT,
+    )
+    .await;
+    if let Err(why) = &rendered {
+        tracing::debug!(%why, "a settling scene didn't render");
+    }
+    Ok((blend, rendered.ok().map(|_| png)))
+}
+
+/// Shuts `thread`'s Baku session down and forgets the scene.
+pub async fn end(home: &Home, thread: &ThreadId) {
+    let session = session_name(thread);
+    if let Some(scene) = scenes().get(thread) {
+        let _one = scene.lock.lock().await;
+        let _ = ba(
+            home,
+            &session,
+            "session.shutdown",
+            &json!({}),
+            Duration::from_secs(60),
+        )
+        .await;
+    } else {
+        let _ = ba(
+            home,
+            &session,
+            "session.shutdown",
+            &json!({}),
+            Duration::from_secs(60),
+        )
+        .await;
+    }
+    scenes().remove(thread);
 }
 
 /// Whether Baku still holds this thread's session (after a satellite restart, say).

@@ -267,8 +267,27 @@ impl<B: Backend> Host<B> {
                 ));
             }
         };
+        let closing = match &action {
+            ftll_mcp::tools::three_d::Action::Close { path } => {
+                Some(path.clone().unwrap_or_else(|| "scene.blend".into()))
+            }
+            _ => None,
+        };
         match crate::baku::scene::call(home, caller, &root, action).await {
-            Ok(value) => ToolResult::json(&value),
+            Ok(mut value) => {
+                // A closed scene's .blend goes to the thread as an artifact, as a settled one's does.
+                if let Some(blend) = closing
+                    && let Err(why) =
+                        crate::baku::settle::publish(&self.orchestrator, &self.uplink, caller, &blend, None)
+                            .await
+                {
+                    value["artifact"] = format!(
+                        "The .blend is saved, but couldn't be added to the thread's artifacts: {why}"
+                    )
+                    .into();
+                }
+                ToolResult::json(&value)
+            }
             Err(why) => ToolResult::error(why),
         }
     }

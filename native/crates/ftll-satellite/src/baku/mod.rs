@@ -11,6 +11,7 @@
 
 pub mod auto;
 pub mod scene;
+pub mod settle;
 pub mod setup;
 
 use std::path::{Path, PathBuf};

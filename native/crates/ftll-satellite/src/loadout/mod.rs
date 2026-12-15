@@ -216,6 +216,17 @@ fn render_file(
     ftll_opencode::config::apply_settings(&mut config, settings);
     // BYOK (K1)
     ftll_opencode::config::apply_endpoints(&mut config, endpoints);
+    // Baku (B1): Baku's own skill, for its Psychoscript reference, where agents have `ftll_3d`.
+    if let Some(home) = crate::baku::home()
+        && crate::baku::auto::usable()
+        && home.skills().join("baku").join("SKILL.md").is_file()
+        && let Some(root) = config.as_object_mut()
+    {
+        let skills = root.entry("skills").or_insert_with(|| serde_json::json!([]));
+        if let Some(list) = skills.as_array_mut() {
+            list.push(home.skills().display().to_string().into());
+        }
+    }
     serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into())
 }
 
@@ -578,6 +589,38 @@ impl Applier {
         .map_err(|error| internal(format!("writing the endpoints: {error}")))?;
         drop(state);
         Ok(())
+    }
+
+    // Baku (B1)
+    /// Writes `opencode.json` again from what it last applied: a tool installed since (Baku)
+    /// adds its skill. OpenCode reloads it live.
+    pub async fn rewrite(&self) {
+        let state = self.state.lock().await;
+        let Some(stored) = state.stored.clone() else {
+            return;
+        };
+        let json = render_file(
+            &self.dir,
+            self.user_file.as_deref(),
+            &stored.items,
+            &stored.settings,
+            &state.wanted,
+            &state.running,
+            &self.deadbolt().program(),
+            &self.endpoints(),
+        );
+        let path = self.dir.join(FILE);
+        let written = tokio::task::spawn_blocking(move || {
+            if std::fs::read_to_string(&path).is_ok_and(|now| now == json) {
+                return Ok(());
+            }
+            files::write_atomic(&path, json.as_bytes(), false)
+        })
+        .await;
+        if !matches!(written, Ok(Ok(()))) {
+            tracing::warn!("could not rewrite opencode.json for a tool installed since");
+        }
+        drop(state);
     }
 
     /// Fetches the skill files this machine doesn't have from the commander on `link`.
