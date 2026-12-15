@@ -6,6 +6,7 @@
 //! - [`simlock`]: the HTTP client, its requests checked against the pinned OpenAPI document
 //!   (`simlock/openapi-0.11.0.json`).
 
+pub mod screen;
 pub mod setup;
 pub mod simlock;
 
@@ -34,7 +35,7 @@ pub enum Source {
 }
 
 impl Source {
-    fn get(&self) -> Option<Arc<Simlock>> {
+    pub fn get(&self) -> Option<Arc<Simlock>> {
         match self {
             Source::Fixed(simlock) => Some(simlock.clone()),
             Source::Data(dir) => configured(dir),

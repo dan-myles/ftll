@@ -313,6 +313,8 @@ fn window_app(size: (f32, f32)) -> App<State> {
                 .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
             // terminal: wakes the app when a terminal has something new to draw.
             s.terminal.set_waker(waker.clone());
+            // Build hosts and device mirrors (F1)
+            s.fleet.waker = Some(waker.clone());
             // Files panel: wakes the app when a highlight or an image decode finishes.
             s.files.set_waker(waker.clone());
             // git: wakes the app when a large diff arrives.

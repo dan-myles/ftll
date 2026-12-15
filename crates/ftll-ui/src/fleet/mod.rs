@@ -12,6 +12,7 @@
 pub mod mirror;
 pub mod scenes;
 pub mod view;
+pub mod watch;
 
 #[cfg(test)]
 mod tests;
@@ -51,7 +52,7 @@ impl Tab {
 }
 
 /// What the app knows about builds and leases, and how the Machines screen shows them.
-#[derive(Debug, Clone, Default)]
+#[derive(Default)]
 pub struct Fleet {
     pub activity: Activity,
     pub tab: Tab,
@@ -70,6 +71,10 @@ pub struct Fleet {
     pub reading: Option<(RequestId, String)>,
     /// A cancel or read that failed, in words.
     pub error: Option<String>,
+    /// Mirrors on screen, by lease ([`watch`]).
+    pub watches: HashMap<String, watch::Watch>,
+    /// Wakes the window when a mirror has a new picture.
+    pub waker: Option<rune::Waker>,
     /// Setting Simlock up: the machine whose tile asks to confirm, and what each one did or is
     /// doing.
     pub setup: Setup,

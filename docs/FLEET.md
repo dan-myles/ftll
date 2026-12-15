@@ -321,20 +321,37 @@ Enrolled phones are leased like simulators (`physical: true`) and stream where S
 
 ### 5.2 Decode
 
-A new crate, `ftll-video`, turns frames into pictures, below `ftll-ui` and beside `ftll-client`.
-It is not machine access: it is a codec, as a font rasterizer is. Its output is Rune's own
-`rune::NativeSurface`, a latest-wins video surface that the view draws like an image.
+`ftll-video` turns frames into pictures, below `ftll-ui` and beside `ftll-client`. It is not
+machine access: it is a codec, as a font rasterizer is.
 
-- **macOS and iOS:** VideoToolbox (`VTDecompressionSession`), in hardware, into IOSurface-backed
-  `CVPixelBuffer`s that `NativeSurface` imports without a copy (`rune-media`, `metal-backend`).
-- **Linux and Windows:** OpenH264 (Cisco, BSD-2, the decoder WebRTC stacks ship) in software, into
-  `NativeSurface`'s portable CPU frames (NV12). A phone at Simlock's default 720 px and 30 fps is a
-  few milliseconds a frame on one core. `NativeSurface` already takes D3D shared textures and Linux
-  dmabufs, so Media Foundation and VA-API can replace it later behind the same trait.
-- **MJPEG**, Simlock's fallback codec, decodes with `zune-jpeg` into BGRA CPU frames.
+- **macOS:** VideoToolbox (`VTDecompressionSession`), with a format description from the avcC
+  DESCRIPTION frame and each AVCC access unit as a sample buffer, into BGRA, then straight RGBA.
+  A 360 × 780 frame takes about 1 ms in release (budget 4 ms). A new DESCRIPTION starts a new
+  session, and deltas before the next keyframe are skipped, so a late joiner never decodes
+  against a missing reference. The crate's VideoToolbox calls are the workspace's one `unsafe`
+  module (`src/vt.rs`), each with a `// SAFETY:` note.
+- **The one `unsafe`.** VideoToolbox is a C API, so `crates/ftll-video/src/vt.rs` is the
+  workspace's only `unsafe` code (decided 2026-12-14). It is contained: the crate denies
+  `unsafe_code` everywhere else and `unsafe_op_in_unsafe_fn` throughout, every block carries a
+  `// SAFETY:` note, and the public API is safe (no raw pointers or CF types leave the crate).
+  The h264 comes from another machine, so the decoder takes anything: truncated, corrupted and
+  oversized units and thousands of random ones give errors, never a crash or a hang
+  (`tests/it/hostile.rs`); after a bad picture it waits for the next keyframe, and the mirror
+  says "Stream interrupted" over the last good picture until one comes. Sessions are counted
+  (`ftll_video::live_sessions`), and the tests check a watch gives its session back when it ends.
+- **Linux and Windows:** refused as unsupported for now, never silently. OpenH264 (Cisco, BSD-2)
+  goes behind the same `Decoder`.
+- **MJPEG**, Simlock's fallback codec: refused as unsupported for now.
 
-Decoding runs on its own thread and keeps only the newest picture. The view asks for a redraw only
-when a new picture lands; an `alive` frame redraws nothing, so a still screen draws zero frames.
+The mirror always shows the whole screen: the picture is scaled to fit the room it has (in the
+thread's panel, everything between the keys and the lease footer, at any panel size), never
+cropped, and a touch maps back onto the device through the same fit.
+
+In the app each watched mirror has its own decode thread ([`ftll_ui::fleet::watch`]). It keeps only
+the newest picture and wakes the window; the frame's poll moves it into the mirror's
+`rune::Pixels`, which is all a new picture costs the UI thread. An ALIVE frame redraws nothing,
+so a still screen draws zero frames. Next: decoding straight into `rune::NativeSurface`
+(IOSurface-backed `CVPixelBuffer`s, no copy).
 
 ### 5.3 Input
 
@@ -388,7 +405,7 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 | 1 + 2 | This doc, the mocks, and roles and labels: settings, detection in `Registration`, `machine.labels`, `FleetMachine::host`, tile switches, `ftll machines role`, `ftll_machine list`. | A real `ftll up` reports its labels; the CLI sets a role. |
 | 3 | `ftll_build`: queue, sync over lanes, logs, artifacts, cancel. Unit F2. | A real build of a sample crate with a dirty change on this Mac as the build host, artifact back. |
 | 4 | Simlock setup and management, `ftll_device` leases bound to threads. | Done against a real Simlock 0.11.0 in a throwaway home (setup, catalog, refusal) and a stand-in Simlock for leases. A real simulator lease needs Xcode or the Android SDK on the host. |
-| 5 | `ftll-video`, `device.watch`, the mirror view with input. | Real frames from a leased device into the view. |
+| 5 | `ftll-video`, `DeviceWatch` and the `Screen` lane, the mirror view with input. | Recorded h264 frames through a real commander and satellite from a stand-in Simlock into pictures, a tap to Simlock's input socket, capture stopping when the app stops watching. A real device's frames need Xcode or the Android SDK on the host. |
 | 6 | Builds and Devices tabs, polish, PARITY and E2E-AUDIT rows. | All of the above from the app. |
 
 **This Mac today** has Command Line Tools but no Xcode and no Android SDK, so the device checks

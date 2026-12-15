@@ -42,6 +42,10 @@ pub enum LaneKind {
     Tail,
     /// PTY bytes one way, keystrokes and resizes the other.
     Terminal,
+    // Build hosts and device mirrors (F1)
+    /// A leased device's screen, as Simlock frames it, one way; input messages
+    /// ([`crate::fleet::Input`]) the other.
+    Screen,
 }
 
 /// Where the ticket's lane runs.

@@ -274,6 +274,160 @@ fn a_build_is_cancelled_and_its_log_read_as_it_grows() {
     assert!(rt.find("build-log-b-gradle").is_none(), "closed");
 }
 
+/// An outbox that serves one device's recorded screen and passes on the input the app sends it,
+/// ending the stream when the app lets go, as the client's driver does.
+#[derive(Default)]
+struct Screens {
+    input: Mutex<Option<std::sync::mpsc::Receiver<ftll_protocol::fleet::Input>>>,
+    watched: Mutex<Vec<String>>,
+}
+
+impl Outbox for Screens {
+    fn send(&self, _: Command) -> RequestId {
+        RequestId("r".into())
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+
+    fn screen(&self, lease: String) -> Option<(ftll_client::ScreenHandle, ftll_client::ScreenEvents)> {
+        let (handle, mut input) = ftll_client::ScreenHandle::channel();
+        let (forward, taken) = std::sync::mpsc::channel();
+        *self.input.lock().unwrap() = Some(taken);
+        self.watched.lock().unwrap().push(lease);
+        let (events, rx) = tokio::sync::mpsc::channel(ftll_client::screen::EVENTS);
+        let stream = ftll_video::simlock_frames_from_annexb(
+            include_bytes!("../../../ftll-video/tests/fixtures/screen.h264"),
+            360,
+            780,
+            10,
+        );
+        std::thread::spawn(move || {
+            let _ = events.blocking_send(ftll_client::ScreenEvent::Watching);
+            for chunk in stream.chunks(16 * 1024) {
+                if events
+                    .blocking_send(ftll_client::ScreenEvent::Bytes(chunk.to_vec()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            // Held open, as a live device's screen is, until the app lets go of its handle.
+            while let Some(message) = input.blocking_recv() {
+                let _ = forward.send(message);
+            }
+        });
+        Some((handle, rx))
+    }
+}
+
+/// The thread's Device tab watches its device: the recorded screen decodes into the mirror, a
+/// press at its middle touches the device's middle, and closing the panel stops watching and
+/// gives the decoder session back.
+#[test]
+fn the_device_tab_mirrors_the_screen_takes_a_touch_and_stops_watching_when_closed() {
+    let screens = Arc::new(Screens::default());
+    let mut state = State::default();
+    scenes::thread_device(&mut state);
+    // The live stream, not the scene's stand-in picture.
+    state.fleet.pictures.clear();
+    state.outbox = Some(screens.clone());
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1440.0, 904.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    assert_eq!(
+        *screens.watched.lock().unwrap(),
+        vec!["ftll-t-stream-1".to_owned()]
+    );
+
+    let decodes = ftll_video::Decoder::supports(ftll_video::Codec::H264);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        rt.frame(1.0 / 60.0);
+        match super::mirror::picture(&rt.state, "ftll-t-stream-1") {
+            super::mirror::Picture::Live { .. } if decodes => break,
+            super::mirror::Picture::Failed(_) if !decodes => return,
+            super::mirror::Picture::Failed(why) => panic!("{why}"),
+            _ => {}
+        }
+        assert!(std::time::Instant::now() < deadline, "no picture arrived");
+        std::thread::yield_now();
+    }
+    assert_eq!(rt.state.fleet.watches["ftll-t-stream-1"].size, (360, 780));
+    assert!(ftll_video::live_sessions() >= 1, "the watch decodes");
+
+    rt.click("device-screen");
+    rt.frame(1.0 / 60.0);
+    let input = screens.input.lock().unwrap().take().unwrap();
+    let touches: Vec<_> = std::iter::from_fn(|| input.recv_timeout(std::time::Duration::from_secs(60)).ok())
+        .take(2)
+        .map(|i| match i {
+            ftll_protocol::fleet::Input::Touch { phase, x, y } => (phase, x, y),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(touches[0].0, ftll_protocol::fleet::Touch::Begin);
+    assert_eq!(touches[1].0, ftll_protocol::fleet::Touch::End);
+    // The middle of the box is the middle of the fitted picture is the middle of the device.
+    let (_, x, y) = touches[0];
+    assert!((x - 180.0).abs() < 2.0 && (y - 390.0).abs() < 2.0, "{x}, {y}");
+
+    // Closing the panel drops the watch: the stream ends and its decoder session goes.
+    rt.update(|s, _| s.git.open = false);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.fleet.watches.is_empty());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while ftll_video::live_sessions() != 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a decoder session outlived its watch"
+        );
+        std::thread::yield_now();
+    }
+}
+
+/// In a short window the whole device screen still shows: it fits between the keys and the
+/// lease footer, scaled down, never under either.
+#[test]
+fn a_short_window_scales_the_mirror_down_between_the_keys_and_the_footer() {
+    let mut state = State::default();
+    scenes::thread_device(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1440.0, 520.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.frame(0.0);
+    let rect = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("{key} is drawn"))
+            .rect
+    };
+    let (keys, screen, foot) = (rect("device-keys"), rect("device-screen"), rect("device-foot"));
+    assert!(keys[1] + keys[3] <= screen[1] + 0.5, "{keys:?} {screen:?}");
+    assert!(screen[1] + screen[3] <= foot[1] + 0.5, "{screen:?} {foot:?}");
+    // The picture fits inside: a 1206 × 2622 screen scaled to the box shows whole.
+    let (_, _, scale) = super::mirror::fit(screen[2], screen[3], 1206.0, 2622.0);
+    assert!(scale > 0.0 && 2622.0 * scale <= screen[3] + 0.5 && 1206.0 * scale <= screen[2] + 0.5);
+}
+
 /// A thread with builds gets a Builds tab in its panel, where its builds' logs open as in the
 /// Builds tab; a finished build's open log lists its artifacts; and a cancelled build loses its
 /// Cancel once the fleet says it is cancelling.

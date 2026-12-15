@@ -37,6 +37,7 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 - UI changes: check them with `--snap` and test behavior with `rune::Runtime` (see `crates/ftll-ui`).
 - Workspace dependencies only: add versions to the root `[workspace.dependencies]`, then
   `dep.workspace = true` in the crate.
+- No `unsafe`: the only unsafe is ftll-video's VideoToolbox FFI (`crates/ftll-video/src/vt.rs`).
 
 ## Tests and build time
 

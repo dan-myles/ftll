@@ -3,6 +3,7 @@
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
         // Build hosts and device mirrors (F1)
+        "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
         "Set up Simlock" => "Configurar Simlock",
         "Set up Simlock…" => "Configurar Simlock…",

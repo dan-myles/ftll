@@ -8,7 +8,7 @@ use ftll_protocol::machine::FleetMachine;
 use rune::{El, col, el, row};
 
 use super::Tab;
-use super::mirror::{self, Picture};
+use super::mirror;
 use crate::app::State;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Status, Theme, parts, size, space, text};
@@ -603,12 +603,7 @@ pub fn remaining(s: &State, th: &Theme, lease: &Lease) -> String {
 
 /// One leased device: its live screen, which opens it large, what it is, who holds it.
 fn device_card(s: &State, th: &Theme, lease: &Lease) -> El {
-    let picture = s
-        .fleet
-        .pictures
-        .get(&lease.id)
-        .copied()
-        .unwrap_or(Picture::Waiting);
+    let picture = mirror::picture(s, &lease.id);
     let id = lease.id.clone();
     col()
         .key(format!("device-{}", lease.id))
@@ -621,7 +616,7 @@ fn device_card(s: &State, th: &Theme, lease: &Lease) -> El {
                 &format!("device-screen-{}", lease.id),
                 lease,
                 picture,
-                CARD_SCREEN,
+                mirror::Size::Width(CARD_SCREEN),
             )
             .hit()
             .role("button")
@@ -661,12 +656,7 @@ fn device_card(s: &State, th: &Theme, lease: &Lease) -> El {
 
 /// One device filling the tab: its screen at size, the keys, the lease, and the way back.
 fn focused(s: &State, th: &Theme, lease: &Lease) -> El {
-    let picture = s
-        .fleet
-        .pictures
-        .get(&lease.id)
-        .copied()
-        .unwrap_or(Picture::Waiting);
+    let picture = mirror::picture(s, &lease.id);
     row()
         .key("device-focus")
         .w_full()
@@ -677,7 +667,7 @@ fn focused(s: &State, th: &Theme, lease: &Lease) -> El {
             "device-focus-screen",
             lease,
             picture,
-            FOCUS_SCREEN,
+            mirror::Size::Width(FOCUS_SCREEN),
         ))
         .child(
             col()
@@ -692,7 +682,7 @@ fn focused(s: &State, th: &Theme, lease: &Lease) -> El {
                         .child(text::para(th, thread_title(s, &lease.thread), text::UI).color(th.ink2))
                         .child(text::caption(th, remaining(s, th, lease)).color(th.ink3)),
                 )
-                .child(mirror::keys(th, "device-focus-keys", lease.platform))
+                .child(mirror::keys(th, "device-focus-keys", lease))
                 .child(
                     row()
                         .gap(space::X2)

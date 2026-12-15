@@ -125,6 +125,13 @@ pub enum Request {
     TerminalList {
         thread: ThreadId,
     },
+    // Build hosts and device mirrors (F1)
+    /// Watch leased device `lease`'s screen: the reply ([`crate::fleet::Reply::Watching`]) carries a
+    /// [`crate::lane::LaneKind::Screen`] ticket. Simlock's frames come down it; input goes up it.
+    /// The host captures only while a lane is open.
+    DeviceWatch {
+        lease: String,
+    },
     // Fleet UI
     /// The fleet: every machine with its status, route, load, backend and loadout, and (for an
     /// `admin` client) every device. [`StreamItem::Fleet`] now, then again whenever it changes.

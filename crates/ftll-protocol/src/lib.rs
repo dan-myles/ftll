@@ -259,7 +259,9 @@ use serde::{Deserialize, Serialize};
 /// and an artifact's `dir`.
 /// 95: F1, device leases: `device.*` from a commander to its device hosts, `fleet.release` and
 /// `fleet.setup` from apps, and leases in the fleet's `activity`.
-pub const PROTOCOL_VERSION: u32 = 95;
+/// 96: F1, device mirrors: `Request::DeviceWatch`, the `Screen` lane, `fleet::Input` and
+/// `fleet::Reply::Watching`.
+pub const PROTOCOL_VERSION: u32 = 96;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

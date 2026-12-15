@@ -83,6 +83,12 @@ pub trait Outbox: Send + Sync {
         let _ = spec;
         None
     }
+    // Build hosts and device mirrors (F1)
+    /// Watches leased device `lease`'s screen. `None` where this outbox can't.
+    fn screen(&self, lease: String) -> Option<(crate::screen::ScreenHandle, crate::screen::ScreenEvents)> {
+        let _ = lease;
+        None
+    }
     /// The thread's terminals on the machine. `None` where this outbox can't.
     fn terminals(&self, thread: ThreadId) -> Option<TerminalList> {
         let _ = thread;
@@ -164,6 +170,12 @@ enum Op {
     StopGrep(RequestId),
     // Board
     Board(Option<ftll_protocol::hub::board::BoardView>),
+    // Build hosts and device mirrors (F1)
+    Screen(
+        String,
+        mpsc::Sender<crate::screen::ScreenEvent>,
+        mpsc::UnboundedReceiver<ftll_protocol::fleet::Input>,
+    ),
 }
 
 /// A handle to a running connection. Dropping every handle closes it.
@@ -289,6 +301,14 @@ impl Outbox for Client {
 
     fn terminals(&self, thread: ThreadId) -> Option<TerminalList> {
         Some(Client::terminals(self, thread))
+    }
+
+    // Build hosts and device mirrors (F1)
+    fn screen(&self, lease: String) -> Option<(crate::screen::ScreenHandle, crate::screen::ScreenEvents)> {
+        let (handle, ops) = crate::screen::ScreenHandle::channel();
+        let (events, rx) = mpsc::channel(crate::screen::EVENTS);
+        let _ = self.ops.send(Op::Screen(lease, events, ops));
+        Some((handle, rx))
     }
 }
 
@@ -854,6 +874,11 @@ impl Connection {
             }
             Op::TerminalList(thread, done) => {
                 tokio::spawn(crate::terminal::list(self.links.subscribe(), thread, done));
+                Ok(())
+            }
+            // Build hosts and device mirrors (F1)
+            Op::Screen(lease, events, ops) => {
+                tokio::spawn(crate::screen::drive(lease, events, ops, self.links.subscribe()));
                 Ok(())
             }
             // Board: a new view replaces the one followed.

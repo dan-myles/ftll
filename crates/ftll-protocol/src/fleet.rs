@@ -475,6 +475,102 @@ pub enum Reply {
     Held { leases: Vec<String> },
     #[serde(rename = "device.set_up")]
     SetUp { steps: Vec<String> },
+    /// The answer to [`crate::Request::DeviceWatch`].
+    #[serde(rename = "device.watching")]
+    Watching { ticket: crate::lane::LaneTicket },
+}
+
+// The mirror (F1, docs/FLEET.md §5): what goes up a screen lane.
+
+/// The longest input message on a screen lane.
+pub const MAX_INPUT: usize = 64 * 1024;
+
+/// A touch's phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Touch {
+    Begin,
+    Move,
+    End,
+}
+
+/// A hardware button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Button {
+    Home,
+    AppSwitcher,
+    Lock,
+    Back,
+}
+
+/// One input message for a device, in device pixels. Simlock's input socket takes each as one tag
+/// byte and JSON ([`Input::simlock`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Input {
+    Touch {
+        phase: Touch,
+        x: f32,
+        y: f32,
+    },
+    Button {
+        button: Button,
+    },
+    Scroll {
+        dx: f32,
+        dy: f32,
+        x: f32,
+        y: f32,
+    },
+    /// A key by its USB HID usage.
+    Key {
+        down: bool,
+        usage: u32,
+    },
+    Orientation {
+        orientation: String,
+    },
+}
+
+impl Input {
+    /// Simlock's message: its tag byte, then its JSON.
+    pub fn simlock(&self) -> Vec<u8> {
+        let (tag, body) = match self {
+            Input::Touch { phase, x, y } => (
+                3,
+                serde_json::json!({ "kind": "touch", "type": match phase { Touch::Begin => "begin", Touch::Move => "move", Touch::End => "end" }, "x": x, "y": y }),
+            ),
+            Input::Button { button } => (
+                4,
+                serde_json::json!({ "kind": "button", "button": match button {
+                    Button::Home => "home", Button::AppSwitcher => "app_switcher", Button::Lock => "lock", Button::Back => "back" } }),
+            ),
+            Input::Key { down, usage } => (
+                6,
+                serde_json::json!({ "kind": "key", "type": if *down { "down" } else { "up" }, "usage": usage }),
+            ),
+            Input::Orientation { orientation } => (
+                7,
+                serde_json::json!({ "kind": "orientation", "orientation": orientation }),
+            ),
+            Input::Scroll { dx, dy, x, y } => (
+                11,
+                serde_json::json!({ "kind": "scroll", "dx": dx, "dy": dy, "x": x, "y": y }),
+            ),
+        };
+        let mut bytes = vec![tag];
+        bytes.extend(body.to_string().into_bytes());
+        bytes
+    }
+
+    /// This message as it goes up a screen lane: a 4-byte big-endian length, then its JSON.
+    pub fn framed(&self) -> Vec<u8> {
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        let mut bytes = (json.len() as u32).to_be_bytes().to_vec();
+        bytes.extend(json);
+        bytes
+    }
 }
 
 #[cfg(test)]

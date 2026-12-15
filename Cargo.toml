@@ -20,6 +20,7 @@ members = [
     "crates/ftll-chart",
     "crates/ftll-otlp",
     "crates/ftll-webview",
+    "crates/ftll-video",
 ]
 
 [workspace.package]
@@ -48,6 +49,7 @@ ftll-chart = { path = "crates/ftll-chart" }
 ftll-otlp = { path = "crates/ftll-otlp" }
 # H1: the Artifact Studio's system webview, linked by the desktop host only.
 ftll-webview = { path = "crates/ftll-webview" }
+ftll-video = { path = "crates/ftll-video" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit, rune-notify and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.
@@ -58,6 +60,11 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSMenu", "NSMenuItem", "NSResponder", "NSSpeechSynthesizer"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+# F1: the device mirror's h264 decode (ftll-video) through VideoToolbox, on macOS.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMSync"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-media", "objc2-core-video", "VTBase", "VTDecompressionSession", "VTDecompressionProperties", "VTErrors", "VTSession"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 # Files panel: the lexers rune-kit's syntax colours come from, run on a whole file off the UI thread.
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }

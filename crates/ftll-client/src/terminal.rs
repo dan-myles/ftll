@@ -111,12 +111,12 @@ fn payload(request: Request) -> Payload {
     Payload::json(&ClientRequest::new(new_request_id(), request)).expect("requests encode")
 }
 
-async fn ask(link: &Link, request: Request) -> Result<Reply, LinkError> {
+pub(crate) async fn ask(link: &Link, request: Request) -> Result<Reply, LinkError> {
     link.request_raw(payload(request), WAIT).await?.decode()
 }
 
 /// The next usable link, waiting for one; `None` once the connection is gone.
-async fn next_link(links: &mut Links) -> Option<Link> {
+pub(crate) async fn next_link(links: &mut Links) -> Option<Link> {
     loop {
         if let Some(link) = links.borrow_and_update().clone().filter(|link| !link.is_closed()) {
             return Some(link);

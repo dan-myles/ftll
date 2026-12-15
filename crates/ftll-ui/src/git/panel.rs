@@ -118,7 +118,7 @@ pub fn body(s: &State, th: &Theme) -> El {
         // Thread extras (U4)
         Tab::Details => crate::details::body(s, th),
         // Build hosts and device mirrors (F1)
-        Tab::Device => crate::fleet::mirror::tab(s, th, s.panel_wanted()),
+        Tab::Device => crate::fleet::mirror::tab(s, th),
         // Builds (F2)
         Tab::Builds => crate::fleet::view::thread_builds(s, th),
     }

@@ -451,6 +451,24 @@ impl<B: Backend> Server<B> {
             | Request::TerminalResize { .. }
             | Request::TerminalClose { .. }
             | Request::TerminalList { .. } => return,
+            // Build hosts and device mirrors (F1): a leased device's screen, on a lane.
+            Request::DeviceWatch { lease } => {
+                let simlock = self.simlock.as_ref().and_then(crate::devices::Source::get);
+                let link = link.clone();
+                tokio::spawn(async move {
+                    let outcome = match simlock {
+                        Some(simlock) => crate::devices::screen::watch(simlock, &link, &lease)
+                            .await
+                            .map(|ticket| Reply::Fleet(ftll_protocol::fleet::Reply::Watching { ticket })),
+                        None => Err(RpcError::new(
+                            ErrorCode::Unsupported,
+                            "this machine has no Simlock set up",
+                        )),
+                    };
+                    let _ = answer(incoming, outcome);
+                });
+                return;
+            }
         };
         if subscriptions.contains_key(&id) {
             let error = RpcError::new(

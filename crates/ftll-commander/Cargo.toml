@@ -52,6 +52,8 @@ jiff.workspace = true
 # Artifacts (H5): a real image to upload.
 png.workspace = true
 tempfile.workspace = true
+# Build hosts and device mirrors (F1): pictures from a watched device.
+ftll-video.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 # BYOK (K1): the accounts test reads every log line for values.
 tracing-subscriber.workspace = true

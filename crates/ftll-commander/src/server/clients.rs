@@ -156,6 +156,11 @@ async fn handle(
             super::terminals::handle(commander, identity, incoming, link, id, request);
             return;
         }
+        // Build hosts and device mirrors (F1): a leased device's screen, relayed from its host.
+        Request::DeviceWatch { lease } => {
+            super::screens::handle(commander, identity, incoming, link, id, lease);
+            return;
+        }
         _ if subscriptions.contains_key(&id) => {
             let error = RpcError::new(
                 ErrorCode::Conflict,

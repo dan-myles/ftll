@@ -79,6 +79,10 @@ fn every_request() -> Vec<Request> {
         },
         Request::SubscribeAutomations,
         Request::SubscribeQueue,
+        // Build hosts and device mirrors (F1)
+        Request::DeviceWatch {
+            lease: "ftll-t-1".into(),
+        },
         Request::SubscribeBoard {
             view: BoardView::tasks("p1".into(), 20),
         },
@@ -97,6 +101,8 @@ fn every_request() -> Vec<Request> {
             | Request::TerminalResize { .. }
             | Request::TerminalClose { .. }
             | Request::TerminalList { .. }
+            // Build hosts and device mirrors (F1)
+            | Request::DeviceWatch { .. }
             | Request::SubscribeFleet
             | Request::SubscribeHub
             | Request::SubscribeGrep { .. }

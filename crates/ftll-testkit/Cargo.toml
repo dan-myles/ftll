@@ -12,6 +12,8 @@ ftll-link.workspace = true
 ftll-mcp.workspace = true
 ftll-protocol.workspace = true
 ftll-satellite.workspace = true
+# Build hosts and device mirrors (F1): the stand-in Simlock's screen.
+ftll-video.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 http-body-util.workspace = true
 hyper.workspace = true

@@ -28,6 +28,8 @@ mod subscriptions;
 pub(crate) use subscriptions::send as send_stream;
 // terminal
 mod terminals;
+// Build hosts and device mirrors (F1)
+mod screens;
 
 use std::collections::HashMap;
 use std::path::Path;

@@ -1,9 +1,12 @@
-//! A leased device's screen. The picture is what the host's Simlock captures, decoded into a
-//! `rune::NativeSurface` (docs/FLEET.md §5); until one arrives the screen is dark with a word on
-//! it. The same drawing serves the thread's Device tab and the Devices tab's cards.
+//! A leased device's screen. The picture is what the host's Simlock captures, decoded by
+//! `ftll-video` ([`super::watch`], docs/FLEET.md §5); until one arrives the screen is dark with a
+//! word on it. The same drawing serves the thread's Device tab and the Devices tab's cards.
+//!
+//! The whole screen always shows: the picture is scaled to fit its space, never cropped, and a
+//! touch maps back onto the device through the same fit ([`fit`]).
 
 use crate::i18n::Translate;
-use ftll_protocol::fleet::{Lease, Platform};
+use ftll_protocol::fleet::{Button, Lease, Platform};
 use rune::{El, col, el, row};
 
 use crate::app::State;
@@ -11,16 +14,36 @@ use crate::theme::parts::Tone;
 use crate::theme::{self, Status, Theme, parts, space, text};
 
 /// What a mirror shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub enum Picture {
     /// Nothing yet: the stream is opening.
     Waiting,
     /// A scene's stand-in frame ([`super::scenes::frame`]).
     StandIn(u8),
+    /// The device's screen as it is now ([`super::watch`]); `interrupted` while a bad picture
+    /// keeps the next ones from decoding, until a keyframe comes.
+    Live { pixels: rune::Pixels, interrupted: bool },
+    /// The screen can't be shown, and why.
+    Failed(String),
 }
 
-/// The widest a mirror draws in the thread's side panel.
-const MAX_PANEL_SCREEN: f32 = 232.0;
+/// What `lease`'s mirror shows now.
+pub fn picture(s: &State, lease: &str) -> Picture {
+    if let Some(stand_in) = s.fleet.pictures.get(lease) {
+        return stand_in.clone();
+    }
+    match s.fleet.watches.get(lease) {
+        Some(watch) => match (&watch.failed, &watch.pixels) {
+            (Some(why), _) => Picture::Failed(why.clone()),
+            (None, Some(pixels)) => Picture::Live {
+                pixels: pixels.clone(),
+                interrupted: watch.interrupted,
+            },
+            (None, None) => Picture::Waiting,
+        },
+        None => Picture::Waiting,
+    }
+}
 
 /// A phone's screen: width over height.
 pub fn aspect(platform: Platform) -> f32 {
@@ -32,43 +55,119 @@ pub fn aspect(platform: Platform) -> f32 {
     }
 }
 
-/// The screen at `width`: the device's own picture, edge to edge, in a hairline frame.
-pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, width: f32) -> El {
-    let height = (width / aspect(lease.platform)).round();
+/// The rectangle, inside a `width` × `height` box, that a `picture_w` × `picture_h` picture fills
+/// when scaled to fit, centred: `(x, y, scale)`, so a point in the box is device pixel
+/// `((px - x) / scale, (py - y) / scale)`.
+pub fn fit(width: f32, height: f32, picture_w: f32, picture_h: f32) -> (f32, f32, f32) {
+    if picture_w <= 0.0 || picture_h <= 0.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let scale = (width / picture_w).min(height / picture_h);
+    (
+        (width - picture_w * scale) / 2.0,
+        (height - picture_h * scale) / 2.0,
+        scale,
+    )
+}
+
+/// How big a screen draws.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Size {
+    /// This wide, as tall as the device's shape makes it.
+    Width(f32),
+    /// All the room its parent gives it; the picture fits inside.
+    Fill,
+}
+
+/// The screen: the device's own picture, scaled to fit, in a hairline frame.
+pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size) -> El {
     let frame = el()
         .key(key.to_owned())
         .role("img")
         .label(format!("{} screen", lease.model))
-        .w(width)
-        .h(height)
         .fill(th.well)
         .border(1.0, th.line_strong);
-    match picture {
-        Picture::StandIn(n) => frame.pixels_fit(
-            &super::scenes::frame(n, lease.platform, width, height),
-            rune::SurfaceFit::Fill,
-        ), // design: a device's own screen, not texture
-        Picture::Waiting => frame.child(
+    let frame = match size {
+        Size::Width(width) => frame.w(width).h((width / aspect(lease.platform)).round()),
+        Size::Fill => frame.w_full().grow(1.0).h(0.0).min_h(0.0),
+    };
+    let words = |frame: El, child: El| {
+        frame.child(
             col()
                 .w_full()
                 .h_full()
                 .center()
-                .child(text::caption(th, th.tr("Opening the screen…")).color(th.ink3)),
+                .padding(space::X4)
+                .gap(space::X2)
+                .child(child),
+        )
+    };
+    match picture {
+        Picture::StandIn(n) => frame.pixels_fit(
+            &super::scenes::frame(n, lease.platform, 0.0, 0.0),
+            rune::SurfaceFit::Fit,
+        ), // design: a device's own screen, not texture
+        Picture::Live { pixels, interrupted } => {
+            let id = lease.id.clone();
+            frame
+                .hit()
+                .on_drag(move |s: &mut State, drag: &mut rune::Drag, _| s.mirror_touch(&id, drag))
+                .pixels_fit(&pixels, rune::SurfaceFit::Fit) // design: a device's own screen, not texture
+                .children(interrupted.then(|| {
+                    row()
+                        .key(format!("{key}-interrupted"))
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .padding(space::X2)
+                        .gap(space::X2)
+                        .center_y()
+                        .fill(th.well)
+                        // Neutral: amber is for what waits on the person.
+                        .child(parts::mark(th, Status::Offline))
+                        .child(text::caption(th, th.tr("Stream interrupted")).color(th.ink))
+                }))
+        }
+        Picture::Waiting => words(
+            frame,
+            text::caption(th, th.tr("Opening the screen…")).color(th.ink3),
+        ),
+        Picture::Failed(why) => words(
+            frame,
+            col()
+                .items_center()
+                .gap(space::X2)
+                .child(parts::mark(th, Status::Failed))
+                .child(text::para(th, why, text::UI).color(th.ink2)),
         ),
     }
 }
 
 /// The hardware keys under a mirror.
-pub fn keys(th: &Theme, key: &str, platform: Platform) -> El {
-    let mut names = vec![th.tr("Home"), th.tr("Lock"), th.tr("Rotate")];
-    if platform == Platform::Android {
-        names.insert(0, th.tr("Back"));
+pub fn keys(th: &Theme, key: &str, lease: &Lease) -> El {
+    let mut keys = vec![
+        ("home", th.tr("Home"), Key::Button(Button::Home)),
+        ("lock", th.tr("Lock"), Key::Button(Button::Lock)),
+        ("rotate", th.tr("Rotate"), Key::Rotate),
+    ];
+    if lease.platform == Platform::Android {
+        keys.insert(0, ("back", th.tr("Back"), Key::Button(Button::Back)));
     }
-    row().key(key.to_owned()).gap(space::X2).flex_wrap().children(
-        names
-            .into_iter()
-            .map(|name| theme::button(th, &format!("{key}-{name}"), name, Tone::Secondary)),
-    )
+    row()
+        .key(key.to_owned())
+        .gap(space::X2)
+        .flex_wrap()
+        .children(keys.into_iter().map(|(name, label, what)| {
+            let id = lease.id.clone();
+            theme::button(th, &format!("{key}-{name}"), label, Tone::Secondary)
+                .on_press(move |s: &mut State| s.mirror_key(&id, what))
+        }))
+}
+
+/// A hardware key under a mirror.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Button(Button),
+    Rotate,
 }
 
 /// Its system and host: "iOS 18.4 · mac-studio".
@@ -86,7 +185,7 @@ pub fn caption(lease: &Lease) -> String {
 }
 
 /// The thread's Device tab: its mirror, the keys, and the lease.
-pub fn tab(s: &State, th: &Theme, width: f32) -> El {
+pub fn tab(s: &State, th: &Theme) -> El {
     let Some(lease) = s.thread_lease() else {
         return col()
             .key("device-empty")
@@ -103,15 +202,7 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
                 .color(th.ink2),
             );
     };
-    let picture = s
-        .fleet
-        .pictures
-        .get(&lease.id)
-        .copied()
-        .unwrap_or(Picture::Waiting);
-    let room = (width - 2.0 * space::X5).max(160.0);
-    // A phone is tall: past this width it no longer fits under the panel's head in a 760 pt window.
-    let screen_w = room.min(MAX_PANEL_SCREEN);
+    let picture = picture(s, &lease.id);
     let now = s.sidebar.now();
     let held = crate::machines::ago(th.language, now, lease.since);
     let body = col()
@@ -119,7 +210,6 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
         .w_full()
         .grow(1.0)
         .h(0.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false })
         .padding(space::X5)
         .gap(space::X4)
         .child(
@@ -135,13 +225,9 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
                         .shrink(),
                 ),
         )
-        .child(keys(th, "device-keys", lease.platform))
-        .child(
-            col()
-                .w_full()
-                .items_center()
-                .child(screen(th, "device-screen", lease, picture, screen_w)),
-        );
+        .child(keys(th, "device-keys", lease))
+        // Whatever room is left between the keys and the lease: the whole screen, fitted.
+        .child(screen(th, "device-screen", lease, picture, Size::Fill));
     // The lease in its own row under a rule, always in view.
     let foot = row()
         .key("device-foot")

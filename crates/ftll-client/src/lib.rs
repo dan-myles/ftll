@@ -24,6 +24,8 @@ pub mod session_file;
 pub mod remote;
 // Roles (O2)
 pub mod role;
+// Build hosts and device mirrors (F1)
+pub mod screen;
 pub mod store;
 pub mod terminal;
 // Palette, keys and notifications
@@ -32,6 +34,7 @@ pub mod userdata;
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
 pub use device::{Budget, Device, DeviceEvent, LocalDevice, LocalFile};
 pub use local::LocalDaemon;
+pub use screen::{ScreenEvent, ScreenEvents, ScreenHandle};
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
 pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};
 

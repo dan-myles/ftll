@@ -272,6 +272,72 @@ pub fn simlock_confirm(s: &mut State) {
     s.fleet.setup.confirm = Some("studio".into());
 }
 
+/// A frame of the recorded h264 screen, decoded by `ftll-video` as a live mirror's are: the
+/// first picture, or the `n`th.
+fn decoded_h264(n: usize) -> Option<rune::Pixels> {
+    let stream = ftll_video::simlock_frames_from_annexb(
+        include_bytes!("../../../ftll-video/tests/fixtures/screen.h264"),
+        360,
+        780,
+        10,
+    );
+    let frames = ftll_video::FrameSplitter::new().push(&stream).ok()?;
+    let mut decoder = ftll_video::Decoder::new();
+    let picture = frames
+        .iter()
+        .filter_map(|f| decoder.push(f).ok().flatten())
+        .nth(n)?;
+    Some(rune::Pixels::from_rgba(
+        picture.width,
+        picture.height,
+        picture.rgba,
+    ))
+}
+
+/// The thread's Device tab drawing a decoded h264 frame, as a live mirror does.
+pub fn thread_device_live(s: &mut State) {
+    thread_device(s);
+    if let Some(pixels) = decoded_h264(12) {
+        s.fleet.pictures.insert(
+            "ftll-t-stream-1".into(),
+            Picture::Live {
+                pixels,
+                interrupted: false,
+            },
+        );
+    }
+}
+
+/// The same after a bad picture: the last good one, marked, until a keyframe comes.
+pub fn thread_device_interrupted(s: &mut State) {
+    thread_device(s);
+    if let Some(pixels) = decoded_h264(12) {
+        s.fleet.pictures.insert(
+            "ftll-t-stream-1".into(),
+            Picture::Live {
+                pixels,
+                interrupted: true,
+            },
+        );
+    }
+}
+
+/// The Devices tab with both leases' mirrors drawing decoded frames.
+pub fn devices_live(s: &mut State) {
+    devices(s);
+    for (lease, n) in [("ftll-t-stream-1", 3), ("ftll-t-copy-1", 20)] {
+        if let Some(pixels) = decoded_h264(n) {
+            s.fleet.pictures.insert(
+                lease.into(),
+                Picture::Live {
+                    pixels,
+                    interrupted: false,
+                },
+            );
+        }
+    }
+}
+
 /// One device filling the Devices tab.
 pub fn device_focus(s: &mut State) {
     devices(s);

@@ -50,6 +50,9 @@ pub fn required(request: &Request) -> Scope {
         Request::TerminalAttach { open: Some(_), .. }
         | Request::TerminalResize { .. }
         | Request::TerminalClose { .. } => Scope::Operate,
+        // Build hosts and device mirrors (F1): watching is reading; the relay drops input
+        // without `operate`.
+        Request::DeviceWatch { .. } => Scope::Read,
     }
 }
 
@@ -288,6 +291,8 @@ pub fn describe(request: &Request) -> String {
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {
             "use terminals".into()
         }
+        // Build hosts and device mirrors (F1)
+        Request::DeviceWatch { .. } => "watch a device".into(),
     }
 }
 

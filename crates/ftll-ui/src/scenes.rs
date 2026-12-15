@@ -64,6 +64,15 @@ pub const SCENES: &[Scene] = &[
     ("fleet-builds", crate::fleet::scenes::builds),
     ("fleet-devices", crate::fleet::scenes::devices),
     ("fleet-device-focus", crate::fleet::scenes::device_focus),
+    (
+        "fleet-thread-device-live",
+        crate::fleet::scenes::thread_device_live,
+    ),
+    (
+        "fleet-thread-device-interrupted",
+        crate::fleet::scenes::thread_device_interrupted,
+    ),
+    ("fleet-devices-live", crate::fleet::scenes::devices_live),
     ("fleet-simlock-missing", crate::fleet::scenes::simlock_missing),
     ("fleet-simlock-confirm", crate::fleet::scenes::simlock_confirm),
     ("fleet-thread-device", crate::fleet::scenes::thread_device),

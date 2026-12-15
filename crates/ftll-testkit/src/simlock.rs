@@ -30,6 +30,28 @@ struct State {
     created: usize,
     next: u64,
     renewed: usize,
+    /// Input messages its input socket took, each Simlock's tag byte and JSON.
+    inputs: Vec<Vec<u8>>,
+    /// Screen streams it served.
+    streams: usize,
+    /// Screen streams open now.
+    open: usize,
+}
+
+/// A leased device's screen: the recorded fixture as Simlock frames it (3 s, 10 fps, 360 × 780),
+/// then the ENDED frame a lease's end sends.
+pub fn screen() -> Vec<u8> {
+    let mut bytes = ftll_video::simlock_frames_from_annexb(
+        include_bytes!("../../ftll-video/tests/fixtures/screen.h264"),
+        360,
+        780,
+        10,
+    );
+    bytes.extend(ftll_video::encode_frame(
+        ftll_video::Tag::ENDED,
+        br#"{"reason":"explicit"}"#,
+    ));
+    bytes
 }
 
 pub struct Simlock {
@@ -127,11 +149,36 @@ impl Simlock {
                 };
                 let state = shared.clone();
                 tokio::spawn(async move {
+                    // An input socket: Simlock's `/v1/leases/{id}/input` upgrade.
+                    let mut head = [0u8; 2048];
+                    let seen = stream.peek(&mut head).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&head[..seen]).to_ascii_lowercase();
+                    // A screen stream: frames, then held open until the viewer goes, as a live
+                    // device's is.
+                    if head.starts_with("get /v1/leases/") && head.contains("/stream ") {
+                        stream_screen(&state, stream, &head).await;
+                        return;
+                    }
+                    if head.contains("/input") && head.contains("upgrade: websocket") {
+                        use futures_util::StreamExt;
+                        let Ok((_, mut socket)) = tokio_websockets::ServerBuilder::new().accept(stream).await
+                        else {
+                            return;
+                        };
+                        while let Some(Ok(message)) = socket.next().await {
+                            if message.is_binary() {
+                                let bytes: Vec<u8> = message.into_payload().to_vec();
+                                state.lock().unwrap().inputs.push(bytes);
+                            }
+                        }
+                        return;
+                    }
                     let service = service_fn(move |r: hyper::Request<Incoming>| {
                         let state = state.clone();
                         async move { Ok::<_, std::convert::Infallible>(serve(&state, r).await) }
                     });
                     let _ = http1::Builder::new()
+                        .keep_alive(false)
                         .serve_connection(TokioIo::new(stream), service)
                         .await;
                 });
@@ -157,6 +204,21 @@ impl Simlock {
         self.state.lock().unwrap().renewed
     }
 
+    /// The input messages its input socket took.
+    pub fn inputs(&self) -> Vec<Vec<u8>> {
+        self.state.lock().unwrap().inputs.clone()
+    }
+
+    /// How many screen streams are open now.
+    pub fn open_streams(&self) -> usize {
+        self.state.lock().unwrap().open
+    }
+
+    /// How many screen streams it served.
+    pub fn streams(&self) -> usize {
+        self.state.lock().unwrap().streams
+    }
+
     /// Ends `lease` on Simlock's side, as its TTL or a lost device would.
     pub fn expire(&self, lease: &str) {
         let mut state = self.state.lock().unwrap();
@@ -164,6 +226,43 @@ impl Simlock {
             state.ended.insert(lease.to_owned());
         }
     }
+}
+
+async fn stream_screen(state: &Mutex<State>, mut stream: tokio::net::TcpStream, head: &str) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let id = head
+        .trim_start_matches("get /v1/leases/")
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let mut request = [0u8; 4096];
+    let _ = stream.read(&mut request).await;
+    let known = {
+        let mut state = state.lock().unwrap();
+        // Lowercased: lease ids FTLL makes keep their case, so look each up the same way.
+        let found = state.leases.keys().any(|l| l.to_ascii_lowercase() == id);
+        if found {
+            state.streams += 1;
+            state.open += 1;
+        }
+        found
+    };
+    if !known || !head.contains(&format!("authorization: bearer {}", TOKEN.to_ascii_lowercase())) {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+            .await;
+        return;
+    }
+    let head = "HTTP/1.1 200 OK\r\ncontent-type: application/vnd.simlock.stream+h264\r\nsimlock-stream-codec: h264\r\nsimlock-stream-width: 360\r\nsimlock-stream-height: 780\r\nsimlock-stream-fps: 10\r\nconnection: close\r\n\r\n";
+    let screen = screen();
+    let frames = &screen[..screen.len() - 5 - br#"{"reason":"explicit"}"#.len()];
+    if stream.write_all(head.as_bytes()).await.is_ok() && stream.write_all(frames).await.is_ok() {
+        // Held open until the viewer closes it.
+        let mut rest = [0u8; 256];
+        while matches!(stream.read(&mut rest).await, Ok(n) if n > 0) {}
+    }
+    state.lock().unwrap().open -= 1;
 }
 
 async fn serve(state: &Mutex<State>, r: hyper::Request<Incoming>) -> Response<Full<Bytes>> {

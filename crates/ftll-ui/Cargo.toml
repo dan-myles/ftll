@@ -12,6 +12,8 @@ alacritty_terminal.workspace = true
 base64.workspace = true
 bytes.workspace = true
 ftll-client.workspace = true
+# Build hosts and device mirrors (F1): a leased device's screen, decoded.
+ftll-video.workspace = true
 ftll-design.workspace = true
 ftll-protocol.workspace = true
 # Organize (N1): a snooze's wake time, read on the device's wall clock.

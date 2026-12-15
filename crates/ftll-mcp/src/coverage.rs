@@ -242,6 +242,11 @@ pub const REQUESTS: &[(&str, Cover)] = &[
     // Board
     ("subscribe_board", Action("project_board", "list_tasks")),
     ("terminal_attach", Action("terminal", "open")),
+    // Build hosts and device mirrors (F1)
+    (
+        "device_watch",
+        Excluded("a live picture for a person's eyes; agents read the device with `device run`"),
+    ),
     ("terminal_list", Action("terminal", "list")),
     ("terminal_close", Action("terminal", "close")),
     (

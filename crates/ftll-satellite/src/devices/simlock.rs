@@ -294,6 +294,52 @@ impl Simlock {
             .collect())
     }
 
+    /// Starts `id`'s screen stream: the response's body is Simlock's frames.
+    pub async fn stream(&self, id: &str) -> Result<reqwest::Response, RpcError> {
+        let response = self
+            .request(reqwest::Method::GET, &format!("/v1/leases/{id}/stream"))
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = response.json::<Value>().await.unwrap_or(Value::Null);
+        Err(refused(status, &body))
+    }
+
+    /// Opens `id`'s input socket.
+    pub async fn input(
+        &self,
+        id: &str,
+    ) -> Result<
+        tokio_websockets::WebSocketStream<tokio_websockets::MaybeTlsStream<tokio::net::TcpStream>>,
+        RpcError,
+    > {
+        let uri = format!(
+            "{}/v1/leases/{id}/input",
+            self.base.replacen("http://", "ws://", 1)
+        );
+        let mut client = tokio_websockets::ClientBuilder::new()
+            .uri(&uri)
+            .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?;
+        if let Some(token) = &self.token {
+            client = client
+                .add_header(
+                    hyper::header::AUTHORIZATION,
+                    hyper::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                        .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?,
+                )
+                .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?;
+        }
+        let (socket, _) = tokio::time::timeout(CALL, client.connect())
+            .await
+            .map_err(|_| unreachable("its input socket didn't open in time"))?
+            .map_err(unreachable)?;
+        Ok(socket)
+    }
+
     /// Runs one device command, reading Simlock's event stream to the exit code.
     pub async fn run(&self, id: &str, tool: &str, args: &[String]) -> Result<Ran, RpcError> {
         if !fleet::RUN_TOOLS.contains(&tool) {
