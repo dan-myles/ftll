@@ -3,7 +3,7 @@
 Changes the sentinel found but did not make: they change behaviour, touch an area another unit is
 working in, or are too big for a cleanup pull request. Each has a status; the coordinator decides.
 
-## P1. Say the invariant, not which review found it (open, 2026-12-15)
+## P1. Say the invariant, not which review found it (accepted, 2026-12-15)
 
 **What.** 35 doc comments open with "Regression (review of #5)", "Third review of #5" and the like,
 and about 200 comments carry a unit code (`// S4:`, `/// F3:`). Since the cutover, `#5` points at a
@@ -15,10 +15,11 @@ no further than the total limit allows"), and drop the `#N`. Keep unit codes onl
 asks for them (the marker on a unit's block in a shared enum), and remove the rest as each file
 next comes up in the rotation. Then add a CI grep that fails on `#[0-9]` inside a Rust comment.
 
-**Why not done.** The unit-code convention comes from the coordinator's own rules, and the files
-(`ftll-client` store, `ftll-satellite` composer and attachments) are busy.
+**Decision.** Accepted. Rewrite the `#N` comments file by file in small pull requests, skipping any
+file an open pull request touches, then add the guard. Unit codes stay only on shared-enum block
+markers.
 
-## P2. Two runtime strings still say `ftlld` (open, 2026-12-15)
+## P2. Two runtime strings still say `ftlld` (decided, 2026-12-15)
 
 - `ftll-opencode/src/watchdog.rs`: when `current_exe()` fails, the watchdog falls back to running
   `ftlld`, a binary that no longer exists. `ftll` is right. A one-word behaviour change.
@@ -26,7 +27,10 @@ next comes up in the rotation. Then add a CI grep that fails on `#[0-9]` inside 
   simulation compares against it. Renaming it changes stored data, so it needs either a reader that
   accepts both or a decision to leave old rows as they are.
 
-## P3. Split `impl Session` in `ftll-opencode/src/session.rs` by subject (open, 2026-12-15)
+**Decision.** The watchdog fallback went to U7, which owns the satellite update path. The
+`"ftlld restarted"` reason is event-log data, not slop: it stays, and the sentinel doesn't flag it.
+
+## P3. Split `impl Session` in `ftll-opencode/src/session.rs` by subject (deferred, 2026-12-15)
 
 **What.** `session.rs` is 5,166 lines, and one `impl Session` block runs from line 1,292 to 4,940.
 It holds prompts, steering, recovery and quarantine, child sessions and budgets.
@@ -37,12 +41,23 @@ child module with its own `impl Session` block: `session/prompt.rs`, `session/re
 nothing becomes `pub`, and the move doesn't change behaviour. One pull request per subject, at a time
 no other unit has `ftll-opencode` open.
 
+**Decision.** Not now. Revisit when no unit has `ftll-opencode` open.
+
 Other outliers for later rounds: `ftll-opencode/src/mapper.rs` (2,855 lines),
 `ftll-commander/src/hub/board/mod.rs` (2,340), `ftll-satellite/src/orchestrator/composer.rs` (1,942),
 `ftll-ui/src/onboarding/view.rs` (1,959).
 
-## P4. Em dashes in prose docs and one CLI line (open, 2026-12-15)
+## P4. Em dashes in prose docs and one CLI line (done, 2026-12-15)
 
-STYLE.md bans em dashes. `docs/COMMANDER.md` has 31 lines of prose with one and `docs/PARITY.md` 1.
-Table cells that hold only `—` to mean "none" are fine. `ftll loadout` prints `# <name> — changed at …`. That is CLI output
-a script might parse, so it waits for a decision. The docs/ rotation pass will fix the prose ones.
+STYLE.md bans em dashes. `docs/COMMANDER.md` had 31 lines of prose with one, and DECISIONS.md 1.
+Table cells that hold only `—` to mean "none" are fine. `ftll loadout` prints its header line with an
+em dash (`native/apps/cli/src/loadout.rs`). That is CLI output a script might parse.
+
+**Decision.** Prose only. The prose dashes in COMMANDER.md and DECISIONS.md are gone, and
+`scripts/slop-check.sh` (CI job `slop`) keeps them out of Markdown and Rust strings. `ftll loadout`'s
+output line is a known exception, written into the script.
+
+## Clippy pedantic leads (accepted, 2026-12-15)
+
+Identical match arms, redundant closures, and arguments passed by value but never consumed: fix them
+in small behaviour-preserving pull requests over future runs. Pedantic stays out of CI.

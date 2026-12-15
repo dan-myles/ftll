@@ -47,6 +47,11 @@ tasks:
     cmds:
       - cargo machete
 
+  lint:slop:
+    desc: Fail on text slop that kept coming back, such as em dashes in prose (scripts/slop-check.sh)
+    cmds:
+      - scripts/slop-check.sh
+
   dev:desktop:
     desc: Open the desktop app; it starts `ftll up` if nothing is running
     cmds:

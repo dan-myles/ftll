@@ -814,7 +814,7 @@ In OpenCode, on a satellite. The commander never runs a model.
 - Crew and worker threads use the normal profile, in a worktree, on whichever satellite placement
   picked.
 
-### 3.3 Project hub (per project) — adopted from B3
+### 3.3 Project hub (per project), adopted from B3
 
 Turning the hub on for a project creates its PM thread and these stores, all on the commander:
 
@@ -872,7 +872,7 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   cap of 2, a dedupe key and a per-project opt-out. On one commander this is a local write, so B3's
   peer-link machinery is not needed.
 
-### 3.4 Captains — adopted from Capy, on B3's machinery
+### 3.4 Captains, adopted from Capy, on B3's machinery
 
 A captain is a second kind of orchestrator thread inside a project, for work that outgrows one
 thread but is narrower than the project: a feature, a triage queue, a janitor.
@@ -895,7 +895,7 @@ thread but is narrower than the project: a feature, a triage queue, a janitor.
   the catch-up brief. Captains own slices and report to the Board. A project can run with a PM and
   no captains, or captains and no PM.
 
-### 3.5 Swarms — FTLL original
+### 3.5 Swarms (FTLL original)
 
 A swarm is a declared batch, a commander primitive that needs no model to fan out:
 
@@ -1076,7 +1076,7 @@ terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/
   (`agent_mail`, `inbox read|wait`) takes threads' answers to `agent:<name>`, only from threads it
   messaged or launched; 1,000 messages and 7 days at most.
 
-### 3.8 The decision queue — FTLL original
+### 3.8 The decision queue (FTLL original)
 
 The commander folds four sources into one ordered queue, served on `subscribe_fleet`:
 
@@ -1429,10 +1429,10 @@ Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
 
 ### 7.2 Units
 
-**Wave 0 — land what is in flight** (coordinator, not a unit): merge composer, approvals,
+**Wave 0: land what is in flight** (coordinator, not a unit): merge composer, approvals,
 transcript, sidebar per §5.2.
 
-**C1 — Role split and the `ftll` CLI.** Depends: wave 0.
+**C1: Role split and the `ftll` CLI.** Depends: wave 0.
 Scope: `git mv` the daemon into `native/crates/ftll-satellite`; extract `native/crates/ftll-store` (log, receipts,
 per-subject migrations, thread projections); new `native/apps/cli` with `ftll satellite` and a temporary
 `ftll up` that runs only the satellite on 7420; rename the desktop binary and its launcher logic;
@@ -1441,7 +1441,7 @@ Owns: `native/apps/cli`, `native/crates/ftll-satellite` (move), `native/crates/f
 Evidence: every existing test passes at its new path; `scripts/e2e-first-session.sh` passes through
 `ftll up`; `ftll-desktop --snap` scenes are byte-identical to before.
 
-**C2 — Links.** Depends: C1.
+**C2: Links.** Depends: C1.
 Scope: `native/crates/ftll-link`: `Transport` (memory, TCP, stdio), symmetric request/reply framing,
 `Hello.role`, reconnect with backoff, lanes (ticket, binary frames, credits). Protocol v3 `link` and
 `lane` modules. `ftll-client` and the satellite server move onto it.
@@ -1450,7 +1450,7 @@ Evidence: property test of framing over all three transports; a 500 MB blob lane
 stream on the control link keeps p99 delta latency under 5 ms; existing reconnect tests pass on
 `ftll-link`.
 
-**C3 — Trust.** Depends: C2. Parallel with C4.
+**C3: Trust.** Depends: C2. Parallel with C4.
 Scope: TLS with a pinned self-signed certificate, pairing links and QR, device tokens (hashed),
 scopes, pending approval with the comparison phrase, revocation that drops live links;
 `ftll pair`, `ftll join`, `ftll devices`; keychain storage.
@@ -1460,12 +1460,12 @@ Evidence: child-process Fleet test: join with a code succeeds; reused, expired a
 codes fail; a `read` client is refused `message.send`; revoking a satellite closes its link within
 1 s and its next connect is refused; a packet capture of the LAN link shows no plaintext token.
 
-**C4 — Commander core.** Depends: C2. Two units, in order.
-*C4a — registry and mirror.* `native/crates/ftll-commander` with its own log; machine registry and status;
+**C4: Commander core.** Depends: C2. Two units, in order.
+*C4a: registry and mirror.* `native/crates/ftll-commander` with its own log; machine registry and status;
 `subscribe_log` on the satellite; the mirror and its projections; serving `subscribe_thread` from
 the mirror with `ThreadSnapshot.log`; re-emitting shell events. Adds the wrapping `Command`/`Event`
 variants per subject.
-*C4b — routing and placement.* Logical projects and checkouts; `thread.create` with a machine or
+*C4b: routing and placement.* Logical projects and checkouts; `thread.create` with a machine or
 placement; routing of every machine command; `delivery: now | when_online` and the per-machine
 outbox; `ErrorCode::Unreachable`; real `ftll up` (both roles over a memory link) and
 `ftll commander`.
@@ -1480,7 +1480,7 @@ send is delivered exactly once after restart. (c) The whole existing `ftll-ui` t
 big-pickle on both. (e) Added delta latency through the commander measured and under 2 ms on
 loopback.
 
-**C5 — Fleet UI.** Depends: C3, C4b.
+**C5: Fleet UI.** Depends: C3, C4b.
 Scope: Machines screen (status, load, drift, pair with QR, approve, revoke, rename), machine picker
 on a new thread, machine badge and offline state on threads, "send when it's back" and "move"
 prompts, "Connect to a commander…" on first run.
@@ -1512,7 +1512,7 @@ As built (C5):
 - **Evidence**: `scripts/e2e/machines-ui.sh` runs `ftll-desktop --realtime --script` against a
   child-process fleet on the scripted backend.
 
-**C6 — Config push.** Depends: C4b. Parallel with C5, C7, H1.
+**C6: Config push.** Depends: C4b. Parallel with C5, C7, H1.
 Scope: MCP servers, skills, agent profiles and secrets on the commander; bundles with `rev`;
 `config.apply`/`config.applied`; the satellite applies to OpenCode (runtime MCP, config patch,
 FTLL-owned config dir); the commander's content-addressed blob store (skills travel as blobs);
@@ -1524,7 +1524,7 @@ restart; add a skill → `/api/skill` lists it and a big-pickle thread activates
 an MCP server's env never appears in any SQLite file or log under either data dir (grep in the
 test); a satellite that was offline converges on reconnect and shows drift until then.
 
-**C7 — FTLL MCP server and thread tools.** Depends: C4b. Parallel with C5, C6, H1.
+**C7: FTLL MCP server and thread tools.** Depends: C4b. Parallel with C5, C6, H1.
 Scope: `native/crates/ftll-mcp`; hosting on the satellite and attaching to OpenCode; **resolve caller
 identity first** (§3.7) and write down which mechanism was used; `hub.tool_call` uplink; tools
 `ftll_thread`, `ftll_machines`, `ask_user`; a registry other units add tools to.
@@ -1534,7 +1534,7 @@ its transcript; a forged `thread` argument cannot read another project's thread.
 `scripts/e2e/delegate.sh`: big-pickle on satellite 1 is told to launch a thread with brief "Reply
 with exactly: pong"; a thread appears on satellite 2 whose last assistant message is `pong`.
 
-**P1 — Service and app packaging.** Depends: C4b. Parallel with wave C5–C7.
+**P1: Service and app packaging.** Depends: C4b. Parallel with wave C5–C7.
 Scope: `ftll service install|uninstall|status|logs` for launchd and systemd user units;
 `FTLL.app` bundle with the embedded `ftll` and first-run start; `ftll doctor`.
 Owns: `native/apps/cli/src/{service,doctor}.rs`, `native/apps/desktop` bundle script.
@@ -1543,10 +1543,10 @@ shows it running, kill -9 it and it returns, uninstall removes the plist; genera
 checked with `systemd-analyze verify` in a Linux container; the bundled app starts its embedded
 `ftll up` on a clean data dir.
 
-> **Milestone A — multi-machine FTLL.** After C1–C7 and P1: one app, a commander, any number of
+> **Milestone A: multi-machine FTLL.** After C1–C7 and P1: one app, a commander, any number of
 > machines, central MCP and skills, agents that start threads on other machines.
 
-**H1 — Hub core.** Depends: C4b (tools need C7, which may land in parallel; H1 registers into it).
+**H1: Hub core.** Depends: C4b (tools need C7, which may land in parallel; H1 registers into it).
 Scope: hub enable and disable; hub tables; inbox, feeders from the mirror, coalescing, the wake
 loop; circuit breaker; PM thread creation, host choice and the `ftll-captain` profile; rotation and
 fallback; context injection through instruction entries; `subscribe_hub`; the hub page shell with
@@ -1607,7 +1607,7 @@ As built (H1):
   real links), `ftll-ui` `hub::tests`, scenes `hub`, `hub-waiting`, `swarms`, and
   `scripts/e2e/hub.sh`.
 
-**H2 — Memory.** Depends: H1, C7. Parallel with H3–H6.
+**H2: Memory.** Depends: H1, C7. Parallel with H3–H6.
 Scope: memory files, revisions, revert, search, disk safety, requests, habits; `project_memory`
 (without dream actions); Memory tab.
 Owns: `ftll-commander/src/hub/memory.rs`, `ftll-protocol/src/hub/memory.rs`, `ftll-ui/src/hub/memory.rs`.
@@ -1624,7 +1624,7 @@ revision. Runtime tests and snaps for the tab. big-pickle: told to append one ex
   Evidence: `ftll-commander` `tests/it/tools/memory.rs`, `tests/it/memory.rs`; `ftll-ui`
   `hub::memory::tests`; scenes `hub-memory*`; `scripts/e2e/memory.sh`.
 
-**H3 — Board.** Depends: H1, C7.
+**H3: Board.** Depends: H1, C7.
 Scope: tasks, dependencies, leases, review state and cap, channels, posts, mentions, peer notices;
 `project_board`; Board tab; the inbox events it feeds.
 Owns: `ftll-commander/src/hub/board.rs`, `ftll-protocol/src/hub/board.rs`, `ftll-ui/src/hub/board.rs`.
@@ -1674,7 +1674,7 @@ third review round is refused until a user grants it. Runtime tests and snaps.
 - **Not yet:** peer notices with hop limits (`notify_peer`) and grooming; the Board's part of the context block names counts and the
   caller's leases only.
 
-**H4 — Outbox and the decision queue.** Depends: H1, C7.
+**H4: Outbox and the decision queue.** Depends: H1, C7.
 Scope: `notify_user`, options and answers, attention policy, quiet hours, DND, digest, catch-up
 brief; the fleet-wide decision queue folding Outbox, approvals, questions and alerts;
 `subscribe_fleet` queue part; "Needs you" panel, desktop notifications, dock badge.
@@ -1686,7 +1686,7 @@ queue in order; answering the approval from the queue resumes the run on satelli
 notify; the catch-up brief lists what happened during DND. `--realtime --script`: answer a
 question by clicking its recommended option and see the PM's inbox event.
 
-**H5 — Artifacts.** Depends: H1, C7, C6 (blob store), C2 (blob lanes).
+**H5: Artifacts.** Depends: H1, C7, C6 (blob store), C2 (blob lanes).
 Scope: versioned artifacts on the blob store, kinds, pin, archive, restore, comments with anchors;
 native renderers; "open HTML in browser" from a signed, expiring commander URL; `project_artifact`;
 Artifacts tab.
@@ -1714,7 +1714,7 @@ URL returns 403. Snaps per kind.
   `ftll-ui` `hub::artifacts::tests`; scenes `hub-artifacts*`; `scripts/e2e/artifact.sh` (a real
   agent on the gateway publishes version 1 inline and version 2 by upload).
 
-**H6 — Automations.** Depends: H1, C7.
+**H6: Automations.** Depends: H1, C7.
 Scope: the scheduler, schedules, triggers, actions, pause and resume, missed-fire rule, the webhook
 endpoint; `schedule_timer` and friends in `project_hub`; Automation tab with the schedule editor.
 Owns: `ftll-commander/src/scheduler/`, `ftll-protocol/src/automation.rs`, `ftll-ui/src/hub/automation.rs`.
@@ -1759,10 +1759,10 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   wake lands in that swarm's inbox; the thread joins its agents, placed where they run). Board task triggers
   came with H3. `project_hub` holds only the timers until H4's `notify_user` joins it.
 
-> **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
+> **Milestone B: project managers.** After H1–H6: a per-project manager with memory, a Board, a
 > decision queue, artifacts and schedules, across machines.
 
-**H7 — Captains.** Depends: H1, H3, H4.
+**H7: Captains.** Depends: H1, H3, H4.
 Scope: captain entity, create, promote, demote, archive, delete; crew membership and crew events
 into the captain's inbox; the Drive with revisions and `captain_drive`; `CREW.md` injection;
 "crew runs on"; Captain view (overview, issues, crew beside the chat, drive) and a sidebar Captains
@@ -1829,7 +1829,7 @@ with brief "Reply with exactly: pong" and then report; the crew thread says `pon
 - **Not yet:** captains notifying the user through the Outbox (only a project swarm's PM may),
   captains messaging each other by name, lifting the planner profile per captain.
 
-**H8 — Dreaming.** Depends: H2, H3.
+**H8: Dreaming.** Depends: H2, H3.
 Scope: dream runs, triggers, the dream worker and its read-only profile, coverage, `dream_inputs`
 and `dream_finish`, proposals into the Board and habits, per-run revert, time cap and `partial`,
 code-drift check (runs on a satellite that has a checkout); dream list in the Memory tab.
@@ -1868,7 +1868,7 @@ cap ends `partial` with its edits kept; a memory line citing a deleted path is f
     `an_idle_trigger_fires_…`, `a_run_past_its_cap_…`; `ftll-ui` `hub::dreams::tests`,
     `motion::tests` on `motion-dream`; `scripts/e2e/dream.sh`.
 
-**H9 — Thread transfer.** Depends: C4b, C2. Parallel with H7, H8.
+**H9: Thread transfer.** Depends: C4b, C2. Parallel with H7, H8.
 Scope: `thread.move` per §2.4 with receipts at each step, session export and import with the
 handoff-brief fallback, cleanup; "Move to machine…" in the UI and `ftll_thread move`.
 Owns: `ftll-commander/src/transfer.rs`, `ftll-satellite/src/transfer.rs`,
@@ -1879,7 +1879,7 @@ gone; killing the commander between export and import and restarting completes t
 `scripts/e2e/move.sh`: after the move a big-pickle follow-up on satellite 2 answers a question
 whose answer is only in the earlier conversation.
 
-**H10 — Swarms.** Depends: H7, H3.
+**H10: Swarms.** Depends: H7, H3.
 Scope: `swarm.launch`, placement by capacity and checkout, `max_parallel`, retries, rollup,
 `collect`, `ftll_swarm`; the rollup row and swarm view.
 Owns: `ftll-commander/src/swarm.rs`, `ftll-ui/src/captains/swarm.rs`.
@@ -1936,14 +1936,14 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
 - **Not yet:** `collect: review`; picking models or machines in the start sheet (the protocol and
   `ftll_swarm` take them). Automations launch batches (see Automations, "Batches (H10)").
 
-**P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
+**P2: SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
 Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`),
 "Add machine over SSH" in the Machines screen.
 Owns: `native/apps/cli/src/ssh.rs`, `ftll-link/src/stdio.rs` additions.
 Evidence: against `ssh localhost` with a second data dir: the machine appears online, runs a
 thread, and with `--install` survives the SSH session ending.
 
-**P3 — Export, import, backup.** Depends: H5. Parallel with H10.
+**P3: Export, import, backup.** Depends: H5. Parallel with H10.
 Scope: `ftll export` and `ftll import` of commander state with checksums, a moved-to marker so two
 commanders never run the same fleet, nightly SQLite online backup.
 Owns: `native/apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
@@ -1960,14 +1960,14 @@ the database).
 Backups live in `<data>/backups/<name>/` with blobs hard-linked; `backups.nightly` and
 `backups.keep` (7) are commander settings.
 
-**H11 — Hub finish.** Depends: H2–H7.
+**H11: Hub finish.** Depends: H2–H7.
 Scope: Threads tab with the five groups, PM view filter and folded inbox cards, cross-project
 `message_project` and `list_hubs`, `bootstrap_project`, Board grooming, role tags on usage.
 Owns: `ftll-ui/src/hub/threads.rs`, `ftll-commander/src/hub/{federation,bootstrap,grooming}.rs`.
 Evidence: a message with hop count 3 is refused; a bootstrap retried with the same dedupe key
 creates nothing twice; snaps of both filter modes.
 
-> **Milestone C — captains, swarms and dreaming.** After H7–H11 and P2–P3.
+> **Milestone C: captains, swarms and dreaming.** After H7–H11 and P2–P3.
 
 ### 7.3 Order and parallelism
 
