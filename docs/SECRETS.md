@@ -1,8 +1,8 @@
 # Secrets: kept by reference
 
-Status: the interface, the operator vault (a credential helper) and an opt-in Deadbolt adapter
-are built (K2, 2026-12-14). Wiring them into the commander's settings, the migration flow and the
-Settings › Secrets page come next.
+Status: built (K2, 2026-12-14 and 15): the interface (#9), the operator vault and the opt-in
+Deadbolt adapter (#13), and the commander's wiring, protocol 99's `secret.*` and Settings › Secrets
+(#35). Delivering job-scoped values to workers (§5) is a proposal, not built.
 
 The user, 2026-12-14: "build a backend-neutral secret-reference interface with a supported
 user-owned vault path that survives a commander move", and later: "use a commander-owned vault as
@@ -227,3 +227,27 @@ operator's own vault or Deadbolt carries it through a move.
 - `deadbolt::deadbolt_serves_an_authorised_commander_and_refuses_a_removed_one` (ignored; needs
   `FTLL_DEADBOLT_BIN`): the same contract, then pairing, lock, unlock and removal, against a real
   `deadbolt`.
+
+`cargo test -p ftll-commander --test it secrets::`: a real commander with a satellite linked, the
+app as a client and a fake vault. The app switches stores and sets a secret (a second set rotates
+it). A locked vault fails closed for the page, a set and a caller's resolve. The commander is
+exported as a move, revoked on the vault and imported: the moved commander lists its secrets as
+unreadable with the vault's own hint, resolves once authorised, and shows a keychain secret as kept
+elsewhere. A canary value is in no reply and in no file under either commander's folder, the
+satellite's folder or the export bundle.
+
+`cargo test -p ftll-ui --lib settings::tests::secrets`: the page's value field is secure, sent once
+and wiped before any answer; a stale answer never replaces a newer one; Remove takes two presses.
+
+## 7. The commander and the page
+
+- The operator's choice of store is a row in the `secrets` subject, so it moves with the database.
+  Every reference made through `Commander::secrets()` is recorded there (never a value), which is
+  how the page and a moved commander know what to list.
+- `secret.overview` needs `read`; `secret.use_store`, `secret.set` and `secret.remove` need
+  `admin`. `secret.set` carries a value, so it goes on a live link only and is excluded from MCP.
+  Agents can read the page's names and states through `ftll_account` (`secrets`).
+- Settings › Secrets shows the store and its status. When the store refuses this commander, the
+  bracketed waiting card shows how many secrets it can't read and how to authorise it there. Each
+  secret is listed with its state, and a secret kept elsewhere gets a caption saying where. Replace
+  uses a secure field; Remove takes two presses.
