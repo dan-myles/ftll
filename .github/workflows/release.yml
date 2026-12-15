@@ -1,11 +1,18 @@
 name: Release
 
 # Pushing a tag vX.Y.Z (scripts/release.sh does it) runs CI, builds every platform in parallel and
-# publishes the GitHub release. See RELEASING.md.
+# publishes the GitHub release. See RELEASING.md. nightly.yml calls it with a nightly's tag, and
+# then it publishes a prerelease instead (docs/UPDATES.md).
 
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: "A nightly's tag, vX.Y.Z-nightly.YYYYMMDDHHMM.g<sha7>, created at this commit"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -13,6 +20,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # The release's tag: the pushed one, or the nightly's.
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   checks:
@@ -38,9 +47,17 @@ jobs:
         with:
           persist-credentials: false
       - name: The tag is the workspace version
+        if: ${{ !inputs.tag }}
         run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
           test "v$version" = "$GITHUB_REF_NAME" || { echo "Cargo.toml says $version, the tag is $GITHUB_REF_NAME"; exit 1; }
+      # A nightly's binaries say the nightly's version: it is what updaters compare.
+      - name: The nightly's version
+        if: ${{ inputs.tag }}
+        run: |
+          sed -i.bak '/^\[workspace.package\]/,/^\[/s/^version = ".*"/version = "'"${TAG#v}"'"/' Cargo.toml
+          rm Cargo.toml.bak
+          grep -A2 '^\[workspace.package\]' Cargo.toml
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -118,17 +135,17 @@ jobs:
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
           {
-            notes="../docs/releases/$GITHUB_REF_NAME.md"
+            notes="../docs/releases/$TAG.md"
             [ -f "$notes" ] && cat "$notes" && echo
             echo "## Install"
             echo
             echo '```sh'
-            echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | bash"
+            echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | bash"
             echo '```'
             echo
             echo "Flags: \`--up\` (commander and satellite on this machine), \`--commander\`, \`--satellite LINK\`, \`--cli\`. See [docs/INSTALL.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/INSTALL.md)."
             echo
-            echo "\`SHA256SUMS\` is signed with minisign (\`SHA256SUMS.minisig\`, trusted comment \`ftll $GITHUB_REF_NAME\`); FTLL's updater checks it against the key compiled into \`ftll\` (docs/UPDATES.md)."
+            echo "\`SHA256SUMS\` is signed with minisign (\`SHA256SUMS.minisig\`, trusted comment \`ftll $TAG\`); FTLL's updater checks it against the key compiled into \`ftll\` (docs/UPDATES.md)."
             echo
             echo "The macOS app is ad-hoc signed and not notarized; \`install.sh\` installs it without Gatekeeper's quarantine."
             echo
@@ -152,7 +169,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends minisign
           key="$RUNNER_TEMP/ftll-update.key"
           (umask 077; printf '%s\n' "$FTLL_UPDATE_KEY" > "$key")
-          minisign -S -s "$key" -m dist/SHA256SUMS -x dist/SHA256SUMS.minisig -t "ftll $GITHUB_REF_NAME"
+          minisign -S -s "$key" -m dist/SHA256SUMS -x dist/SHA256SUMS.minisig -t "ftll $TAG"
           rm -f "$key"
           # The public key compiled into ftll (native/crates/ftll-release, PUBLIC_KEY): a wrong
           # secret fails the release here instead of shipping one every updater refuses.
@@ -161,5 +178,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FTLL ${GITHUB_REF_NAME#v}" \
-            --notes-file NOTES.md --generate-notes dist/*
+          if [ -n "${{ inputs.tag }}" ]; then
+            # A nightly: tagged here, at the commit it was built from.
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --title "FTLL ${TAG#v}" \
+              --notes-file NOTES.md --generate-notes dist/*
+          else
+            gh release create "$TAG" --verify-tag --title "FTLL ${TAG#v}" \
+              --notes-file NOTES.md --generate-notes dist/*
+          fi
