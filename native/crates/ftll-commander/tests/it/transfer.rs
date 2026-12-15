@@ -465,7 +465,7 @@ async fn grouped_move_requires_every_checkout_and_keeps_turn_history() {
     let Reply::MessageSent { run, .. } = app.command(send(&thread.id, "hang")).await.unwrap() else {
         panic!("run")
     };
-    std::fs::write(old.join("app/client/README.md"), "client").unwrap();
+    edit_in_same_tick(&old.join("app/client"));
     std::fs::write(old.join("api/README.md"), "service").unwrap();
     app.command(Command::RunInterrupt {
         thread: thread.id.clone(),
@@ -537,4 +537,30 @@ async fn grouped_move_requires_every_checkout_and_keeps_turn_history() {
             "# app\n"
         );
     }
+}
+
+/// Model a checkout and a same-size edit in one filesystem tick. Git must rehash
+/// README.md at checkpoint, export and release even when the index copy happens later.
+fn edit_in_same_tick(client: &Path) {
+    let readme = client.join("README.md");
+    let tick = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let stamp = |path: &Path| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(tick)
+            .unwrap()
+    };
+    git(client, &["config", "core.trustctime", "false"]);
+    git(client, &["config", "core.checkStat", "minimal"]);
+    stamp(&readme);
+    git(client, &["update-index", "--refresh"]);
+    let index = git(
+        client,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    );
+    stamp(Path::new(index.trim_end()));
+    std::fs::write(&readme, "client").unwrap();
+    stamp(&readme);
 }

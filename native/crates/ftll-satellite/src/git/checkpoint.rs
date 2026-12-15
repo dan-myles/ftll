@@ -14,6 +14,8 @@
 //! counted in the previous turn.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,18 +40,11 @@ pub async fn capture(dir: &Path) -> Result<String, RpcError> {
     .await
     .map_err(git_error)?;
     let index = PathBuf::from(index.trim_end_matches('\n'));
-    let temp = Temp(PathBuf::from(format!(
-        "{}.ftll-{}",
-        index.display(),
-        uuid::Uuid::new_v4().simple()
-    )));
+    let temp = tokio::task::spawn_blocking(move || Temp::copy_index(&index))
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
+        .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
     let env = temp.0.to_string_lossy().into_owned();
-    // Starting from the real index lets git skip hashing files whose stat data hasn't changed.
-    if tokio::fs::try_exists(&index).await.unwrap_or(false) {
-        tokio::fs::copy(&index, &temp.0)
-            .await
-            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
-    }
     let staged = async {
         git(dir, ["add", "--all", "--", "."])
             .env("GIT_INDEX_FILE", env.clone())
@@ -73,6 +68,29 @@ pub async fn capture(dir: &Path) -> Result<String, RpcError> {
 struct Temp(PathBuf);
 
 impl Temp {
+    // Git rechecks same-size edits with timestamps as recent as the index ("racy Git").
+    // A new timestamp on the copy makes those entries look safe to skip. Take both the
+    // bytes and the timestamp from one open file in case Git replaces the index.
+    fn copy_index(index: &Path) -> io::Result<Self> {
+        let path = PathBuf::from(format!(
+            "{}.ftll-{}",
+            index.display(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut source = match File::open(index) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self(path)),
+            Err(e) => return Err(e),
+        };
+        let metadata = source.metadata()?;
+        let mut copy = File::create_new(&path)?;
+        let temp = Self(path);
+        copy.set_permissions(metadata.permissions())?;
+        io::copy(&mut source, &mut copy)?;
+        copy.set_modified(metadata.modified()?)?;
+        Ok(temp)
+    }
+
     async fn remove(mut self) {
         let path = std::mem::take(&mut self.0);
         let _ = tokio::fs::remove_file(&path).await;
