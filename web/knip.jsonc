@@ -12,7 +12,7 @@
       ],
     },
     "apps/site": {
-      "entry": ["src/routes/**/*.tsx"],
+      "entry": ["src/routes/**/*.tsx", "scripts/*.tsx"],
     },
   },
 }

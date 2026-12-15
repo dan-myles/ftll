@@ -2,7 +2,8 @@
  * Serves a production build with Bun: files from `dist/client`, held in
  * memory with gzip and Brotli copies made once at start, and every other
  * request through TanStack Start's handler in `dist/server/server.js`.
- * Hashed files under /assets/ cache for a year; the rest revalidate.
+ * Hashed files under /assets/ cache for a year; the rest revalidate. Pages
+ * the handler renders stream out gzipped when the browser accepts it.
  */
 import { readdir } from "node:fs/promises"
 import path from "node:path"
@@ -72,6 +73,30 @@ const respond = (asset: Asset, accept: string) => {
   return new Response(asset.body, { headers })
 }
 
+/** The handler's response, gzipped on the way out when it is a page. */
+const compress = (response: Response, accept: string) => {
+  const type = response.headers.get("content-type") ?? ""
+  if (!(
+    response.body &&
+    type.startsWith("text/html") &&
+    accept.includes("gzip")
+  )) {
+    return response
+  }
+  const headers = new Headers(response.headers)
+  headers.set("Content-Encoding", "gzip")
+  headers.delete("Content-Length")
+  headers.append("Vary", "Accept-Encoding")
+  return new Response(
+    response.body.pipeThrough(new CompressionStream("gzip")),
+    {
+      headers,
+      status: response.status,
+      statusText: response.statusText,
+    },
+  )
+}
+
 const isHandler = (value: unknown): value is Handler =>
   typeof value === "object" &&
   value !== null &&
@@ -91,10 +116,11 @@ if (!isHandler(handler)) {
 const server = Bun.serve({
   port,
   fetch: async (request) => {
+    const accept = request.headers.get("accept-encoding") ?? ""
     const asset = assets.get(new URL(request.url).pathname)
     return asset
-      ? respond(asset, request.headers.get("accept-encoding") ?? "")
-      : await handler.fetch(request)
+      ? respond(asset, accept)
+      : compress(await handler.fetch(request), accept)
   },
 })
 
