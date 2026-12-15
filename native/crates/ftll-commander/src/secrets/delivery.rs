@@ -70,6 +70,45 @@ fn current(core: &Core, name: &str) -> Result<(SecretRef, Scope, SecretValue), R
     Ok(row)
 }
 
+fn policy_scope(scope: secret::Scope) -> Scope {
+    Scope {
+        projects: scope.projects,
+        machines: scope.machines,
+        kinds: scope.kinds,
+    }
+}
+
+/// The same core lock covers the name check, the first seal and publication of the reference.
+pub(crate) fn create(
+    core: &Core,
+    name: &str,
+    value: &str,
+    scope: secret::Scope,
+) -> Result<SecretRef, RpcError> {
+    let key = key(name)?;
+    if super::references(core.conn())
+        .map_err(internal)?
+        .iter()
+        .any(|r| r.name == key)
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "This name is taken. Refresh and use Replace.",
+        ));
+    }
+    vault(core)?
+        .put_scoped(
+            &key,
+            &SecretValue::new(value),
+            Metadata {
+                owner: "loadout".into(),
+                ..Metadata::default()
+            },
+            &policy_scope(scope),
+        )
+        .map_err(super::refused)
+}
+
 pub(crate) fn save(
     core: &Core,
     name: &str,
@@ -147,11 +186,7 @@ fn wire(scope: Scope) -> secret::Scope {
 
 pub(crate) fn narrow(core: &Core, name: &str, scope: secret::Scope) -> Result<Option<SecretRef>, RpcError> {
     let (reference, previous, _) = current(core, name)?;
-    let scope = Scope {
-        projects: scope.projects,
-        machines: scope.machines,
-        kinds: scope.kinds,
-    };
+    let scope = policy_scope(scope);
     if scope == previous {
         return Ok(None);
     }

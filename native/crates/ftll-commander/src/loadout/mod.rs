@@ -179,7 +179,16 @@ pub async fn command(
             if value.expose().is_empty() || value.expose().len() > MAX_SECRET {
                 return Err(bad(format!("a secret's value is 1 to {MAX_SECRET} bytes")));
             }
-            change(commander, id, Change::SecretSet { name, value }).await?
+            change(
+                commander,
+                id,
+                Change::SecretSet {
+                    name,
+                    value,
+                    initial: None,
+                },
+            )
+            .await?
         }
         C::SecretRemove { name } => change(commander, id, Change::SecretRemove { name }).await?,
         C::LoadoutPut { loadout, expect } => change(commander, id, Change::Put { loadout, expect }).await?,
@@ -205,6 +214,7 @@ enum Change {
     SecretSet {
         name: String,
         value: config::SecretValue,
+        initial: Option<ftll_protocol::secret::Scope>,
     },
     Scope {
         name: String,
@@ -231,6 +241,27 @@ struct Planned {
     events: Vec<config::Event>,
     rows: Rows,
     describe: String,
+}
+
+pub(crate) async fn create_secret(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    name: String,
+    value: ftll_protocol::credential::Secret,
+    scope: ftll_protocol::secret::Scope,
+) -> Result<(), RpcError> {
+    let value = config::SecretValue(value.expose().to_owned());
+    change(
+        commander,
+        id,
+        Change::SecretSet {
+            name,
+            value,
+            initial: Some(scope),
+        },
+    )
+    .await
+    .map(drop)
 }
 
 pub(crate) async fn set_scope(
@@ -456,13 +487,25 @@ fn plan_change(
                 describe,
             }))
         }
-        Change::SecretSet { name, value } => {
+        Change::SecretSet { name, value, initial } => {
             let secrets = store::secrets(conn).map_err(internal)?;
             if !secrets.contains_key(&name) && secrets.len() >= MAX_SECRETS {
                 return Err(bad(format!("a commander keeps at most {MAX_SECRETS} secrets")));
             }
-            let Some(reference) = crate::secrets::delivery::save(core, &name, value.expose(), false)? else {
-                return Ok(None);
+            let reference = if let Some(scope) = initial {
+                if secrets.contains_key(&name) {
+                    return Err(RpcError::new(
+                        ErrorCode::Conflict,
+                        "This name is taken. Refresh and use Replace.",
+                    ));
+                }
+                crate::secrets::delivery::create(core, &name, value.expose(), scope)?
+            } else {
+                let Some(reference) = crate::secrets::delivery::save(core, &name, value.expose(), false)?
+                else {
+                    return Ok(None);
+                };
+                reference
             };
             Ok(Some(Planned {
                 events: vec![config::Event::SecretSet {

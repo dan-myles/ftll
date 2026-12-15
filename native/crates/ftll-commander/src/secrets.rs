@@ -61,6 +61,8 @@ pub fn chosen(conn: &Connection) -> rusqlite::Result<Store> {
         .optional()?;
     Ok(text
         .and_then(|text| serde_json::from_str(&text).ok())
+        // Leave old references visible for re-entry without launching a retired helper.
+        .filter(|store| !matches!(store, Store::Deadbolt { .. }))
         // The FTLL Vault (K3) is the default: a commander that never chose a store uses it.
         .unwrap_or(Store::Vault))
 }
@@ -348,6 +350,11 @@ impl Secrets {
 
     /// Keeps secrets in `choice` from now on, durably.
     pub fn use_store(&self, choice: Store) -> Result<(), SecretError> {
+        if matches!(choice, Store::Deadbolt { .. }) {
+            return Err(SecretError::Unavailable {
+                reason: "This store has retired. Use the FTLL Vault.".into(),
+            });
+        }
         self.run(|conn| choose(conn, &choice))?;
         let store = open(&choice, &self.dir);
         self.set(choice, store);
@@ -506,6 +513,16 @@ pub async fn command(
     // Settings and the CLI edit the same agent secrets. Internal names such as Boat's
     // provider/boat/api-key stay outside the environment namespace.
     let command = match command {
+        Command::Create { name, value, scope } => {
+            if commander.secrets_state().active().0 != Store::Vault {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "Select the FTLL Vault to add an agent secret.",
+                ));
+            }
+            crate::loadout::create_secret(commander, id, name, value, scope).await?;
+            Command::Overview
+        }
         Command::Policy { name } => return delivery::policy(commander, name).await,
         Command::SetScope { name, scope } => {
             crate::loadout::set_scope(commander, id, name.clone(), scope).await?;
@@ -557,7 +574,7 @@ pub async fn command(
         let secrets = commander.secrets_state();
         let name = |name: &str| SecretName::new(name).map_err(refused);
         match command {
-            Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
+            Command::Create { .. } | Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
             Command::Overview => {}
             Command::UseStore { store } => secrets.use_store(store).map_err(refused)?,
             Command::Set { name: which, value } => {

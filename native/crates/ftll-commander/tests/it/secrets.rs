@@ -622,13 +622,28 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
         )
     };
     let run = |call| forward(&worker.uplink, call, WAIT, WAIT);
-    let set = |value: &str| {
-        Command::Config(config::Command::SecretSet {
+    // Two Settings pages can show the same free name. Only the first add wins, and even
+    // its first dispatch is subject to the access policy chosen on that page.
+    let initial = secret::Scope {
+        projects: vec![project.id.to_string()],
+        machines: vec!["worker".into()],
+        kinds: vec!["worker".into()],
+    };
+    let add = |value: &str| {
+        Command::Secret(secret::Command::Create {
             name: name.into(),
-            value: config::SecretValue(value.into()),
+            value: Secret::new(value),
+            scope: initial.clone(),
         })
     };
-    app.command(set(CANARY)).await.unwrap();
+    let mut other = linked(&hq, addr).await;
+    let (a, b) = tokio::join!(app.command(add(CANARY)), other.command(add(CANARY)));
+    assert!(matches!((a, b), (Ok(_), Err(_)) | (Err(_), Ok(_))));
+    assert!(other.command(add("wrong-value")).await.is_err());
+    let policy = Command::Secret(secret::Command::Policy { name: name.into() });
+    assert!(matches!(app.command(policy).await.unwrap(),
+        Reply::Secret(secret::Reply::Policy { scope: Some(scope), recent, .. })
+            if scope == initial && recent.is_empty()));
     // Before full access, a user can decline. An agent cannot approve its own question.
     let pending = {
         let uplink = worker.uplink.clone();

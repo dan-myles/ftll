@@ -158,6 +158,13 @@ pub type Environment = std::collections::BTreeMap<String, Secret>;
 #[serde(tag = "command")]
 pub enum Command {
     // FTLL Vault (K3)
+    /// Create a Vault entry with its initial scope. A concurrent add must never rotate it.
+    #[serde(rename = "secret.create")]
+    Create {
+        name: String,
+        value: Secret,
+        scope: Scope,
+    },
     #[serde(rename = "secret.policy")]
     Policy { name: String },
     #[serde(rename = "secret.set_scope")]
@@ -185,11 +192,16 @@ impl Command {
 
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            Command::SetScope { scope, .. } => scope.validate(),
-            Command::UseStore { store } => store.validate(),
-            Command::Set { value, .. } if value.is_empty() || value.len() > 64 * 1024 => {
+            Command::Create { name, .. } if !crate::config::is_secret_name(name) => {
+                Err("Use an environment variable name for a vault secret.".into())
+            }
+            Command::Set { value, .. } | Command::Create { value, .. }
+                if value.is_empty() || value.len() > crate::config::MAX_SECRET =>
+            {
                 Err("a secret is 1 byte to 64 KiB".into())
             }
+            Command::SetScope { scope, .. } | Command::Create { scope, .. } => scope.validate(),
+            Command::UseStore { store } => store.validate(),
             _ => Ok(()),
         }
     }

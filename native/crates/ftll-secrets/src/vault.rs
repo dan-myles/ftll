@@ -549,6 +549,41 @@ impl VaultStore {
         Ok((self.reference(name, &row), scope, value))
     }
 
+    /// Bind access to the first seal, before the value can be used.
+    pub fn put_scoped(
+        &self,
+        name: &SecretName,
+        value: &SecretValue,
+        metadata: Metadata,
+        scope: &Scope,
+    ) -> Result<SecretRef, SecretError> {
+        check_value(value)?;
+        let now = now_ms();
+        let scope = scope.canonical();
+        let (nonce, sealed) = self.seal(name.as_str(), 1, &scope, value)?;
+        let inserted = self
+            .conn()
+            .execute(
+                "INSERT OR IGNORE INTO secrets (name, version, scope, label, owner, created_ms, updated_ms, nonce, sealed)
+                 VALUES (?1, 1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+                params![name.as_str(), scope, metadata.label, metadata.owner, now as i64, nonce, sealed],
+            )
+            .map_err(|error| failed("database", error))?;
+        if inserted == 0 {
+            return Err(SecretError::Exists { name: name.clone() });
+        }
+        Ok(SecretRef {
+            scheme: Scheme::Vault,
+            name: name.clone(),
+            version: 1,
+            metadata: Metadata {
+                created_ms: now,
+                updated_ms: now,
+                ..metadata
+            },
+        })
+    }
+
     /// Who may use the named secret.
     pub fn scope(&self, name: &SecretName) -> Result<Scope, SecretError> {
         self.scoped(name).map(|(_, scope, _)| scope)
@@ -721,31 +756,7 @@ impl SecretStore for VaultStore {
         value: &SecretValue,
         metadata: Metadata,
     ) -> Result<SecretRef, SecretError> {
-        check_value(value)?;
-        let now = now_ms();
-        let scope = Scope::default().canonical();
-        let (nonce, sealed) = self.seal(name.as_str(), 1, &scope, value)?;
-        let inserted = self
-            .conn()
-            .execute(
-                "INSERT OR IGNORE INTO secrets (name, version, scope, label, owner, created_ms, updated_ms, nonce, sealed)
-                 VALUES (?1, 1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
-                params![name.as_str(), scope, metadata.label, metadata.owner, now as i64, nonce, sealed],
-            )
-            .map_err(|error| failed("database", error))?;
-        if inserted == 0 {
-            return Err(SecretError::Exists { name: name.clone() });
-        }
-        Ok(SecretRef {
-            scheme: Scheme::Vault,
-            name: name.clone(),
-            version: 1,
-            metadata: Metadata {
-                created_ms: now,
-                updated_ms: now,
-                ..metadata
-            },
-        })
+        self.put_scoped(name, value, metadata, &Scope::default())
     }
 
     fn rotate(&self, reference: &SecretRef, value: &SecretValue) -> Result<SecretRef, SecretError> {
