@@ -1486,6 +1486,36 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::onboarding::scenes::machines_pairing(s);
             }
         }),
+        // Settings › Backups: a backup running and done, a new one arriving as the oldest kept
+        // is pruned, and a failure.
+        ("settings-backups", "running", |s, _| {
+            if s.settings.backups.running() {
+                crate::settings::scenes::backups(s);
+            } else {
+                crate::scenes::motion::backup_running(s);
+            }
+        }),
+        ("settings-backups", "taken", |s, _| {
+            let taken = s
+                .settings
+                .backups
+                .status
+                .as_ref()
+                .is_some_and(|st| st.backups.first().is_some_and(|b| b.name.ends_with("manual")));
+            if taken {
+                crate::settings::scenes::backups(s);
+            } else {
+                crate::scenes::motion::backup_taken(s);
+            }
+        }),
+        ("settings-backups", "failed", |s, _| {
+            if let Some(status) = s.settings.backups.status.as_mut() {
+                status.error = match status.error {
+                    Some(_) => None,
+                    None => Some("the disk is full. Free some space, then back up again".into()),
+                };
+            }
+        }),
         // Settings › Updates: checking, a release found, its progress, the commander restarted
         // and its machines following, a failed update, the channel.
         ("settings-updates", "checking", |s, _| {
