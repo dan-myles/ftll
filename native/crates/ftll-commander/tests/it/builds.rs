@@ -25,6 +25,9 @@ use serde_json::{Value, json};
 use crate::routing::{HEARTBEAT, commander, local, online, prepared};
 
 const WAIT: Duration = Duration::from_secs(120);
+/// A label no machine has, for a build that must stay queued. Not `gpu`: a satellite on a
+/// machine with a GPU detects that one (Baku, B1), so it would be placed after all.
+const NO_HOST: &str = "no-host-has-this";
 
 fn git(dir: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
@@ -319,7 +322,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
         one,
         &thread,
         "c-arch-2",
-        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+        json!({"action": "run", "command": "true", "labels": [NO_HOST]}),
     )
     .await;
     let waiting = waiting["build"].as_str().unwrap().to_owned();
@@ -360,7 +363,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
         one,
         &other,
         "c-del-1",
-        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+        json!({"action": "run", "command": "true", "labels": [NO_HOST]}),
     )
     .await;
     assert!(!error, "{orphan}");

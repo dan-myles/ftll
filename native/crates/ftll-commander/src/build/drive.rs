@@ -170,16 +170,11 @@ async fn carry(
     store.push_to(&link_of(to)?, &blob.blob, blob.size).await
 }
 
-async fn sync(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<(), RpcError> {
+/// The steps before a build starts on its host: the caller's snapshot, what the host has
+/// already, and the blobs it lacks. Nothing here starts anything, so it can be dropped midway.
+async fn prepare(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<Start, RpcError> {
     let build = &row.build;
     let step = |name: &str| format!("{}/{name}", build.id);
-    if build.cancelling {
-        change(commander, &build.id, |row| {
-            row.build.state = BuildState::Cancelled
-        })
-        .await;
-        return Ok(());
-    }
     let snapshot = call(
         commander,
         &row.caller,
@@ -253,6 +248,52 @@ async fn sync(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result
         untracked: untracked.map(|b| b.blob),
         spec: row.spec.clone(),
     };
+    Ok(start)
+}
+
+/// Returns once build `id` is cancelling, or done, or gone.
+async fn until_cancelled(commander: &Arc<Commander>, id: &str) {
+    let mut builds = commander.builds().changes();
+    loop {
+        builds.borrow_and_update();
+        let found = {
+            let id = id.to_owned();
+            commander.read(move |core| queue::get(core.conn(), &id)).await
+        };
+        match found {
+            Ok(Some(row)) if !row.build.cancelling && !row.build.state.is_done() => {}
+            _ => return,
+        }
+        let _ = tokio::time::timeout(super::RECHECK, builds.changed()).await;
+    }
+}
+
+async fn sync(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<(), RpcError> {
+    let build = &row.build;
+    let step = |name: &str| format!("{}/{name}", build.id);
+    let cancelled = || async {
+        change(commander, &build.id, |row| {
+            row.build.state = BuildState::Cancelled
+        })
+        .await;
+        Ok(())
+    };
+    if build.cancelling {
+        return cancelled().await;
+    }
+    // A cancel while preparing ends it there: nothing has started on the host yet, and a slow
+    // snapshot or copy (a loaded or departing caller) never holds a cancelled build open.
+    let start = tokio::select! {
+        prepared = prepare(commander, row, host) => prepared?,
+        () = until_cancelled(commander, &build.id) => return cancelled().await,
+    };
+    // A last look before the host starts anything; a cancel after this reaches the running
+    // build through its stopper.
+    let id = build.id.clone();
+    let now = commander.read(move |core| queue::get(core.conn(), &id)).await;
+    if matches!(now, Ok(Some(ref row)) if row.build.cancelling) {
+        return cancelled().await;
+    }
     let started = call(commander, host, step("start"), Command::Start(Box::new(start))).await?;
     if !matches!(started, Reply::Status(_)) {
         return Err(internal("the host's start came back as something else"));
