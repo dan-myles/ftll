@@ -598,6 +598,12 @@ A thread whose agent opened a scene gets a **3D** tab in its side panel, beside 
   renders with a transparent film, then throws: Baku's atomic rollback takes the camera and light
   away, and the agent's scene and undo history stay as they were (tested: nothing named
   `ftll-view` or `ftll-sun` is left).
+- **A steady camera.** A viewer's frames share one framing (a sphere round the model): a new take
+  keeps it while everything standing fits inside, so it cross-fades in place and the new part
+  appears. Only when the model outgrows it does the camera frame anew, with 15% headroom so a
+  growing tower doesn't do it every take, and that frame says `reframed` (`FrameHead::reframed`)
+  so a viewer cuts instead. Measured on the lighthouse: one reframe in six takes, when the tower
+  rose above the rock.
 - **Orbiting.** A drag sends `orbit {yaw, pitch}`; the satellite folds every orbit and take that
   arrived meanwhile into one frame, Workbench while the drag moves and EEVEE when it ends.
   Measured warm on this Mac at 720 × 720: a draft 46 ms, a final 80 to 140 ms, end to end; the

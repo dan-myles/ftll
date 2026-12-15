@@ -92,6 +92,8 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
     let mut flip = false;
     // The take the last frame showed.
     let mut framed: Option<u32> = None;
+    // The framing this viewer's frames share, once the first set it.
+    let mut framing: Option<scene::Framing> = None;
     let dir = home.data.join("baku").join(&scene.session);
     if std::fs::create_dir_all(&dir).is_err() {
         return;
@@ -118,8 +120,10 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
             flip = !flip;
             let path: PathBuf = dir.join(if flip { "view-a.png" } else { "view-b.png" });
             let draft = quality == Quality::Draft;
-            match scene::view(home, &scene, &path, size, yaw, pitch, draft).await {
-                Ok(render_ms) => {
+            match scene::view(home, &scene, &path, size, yaw, pitch, draft, framing).await {
+                Ok(viewed) => {
+                    // The framing carries to the next take, so it appears in place.
+                    framing = Some(viewed.framing);
                     let png = match tokio::fs::read(&path).await {
                         Ok(png) => png,
                         Err(error) => {
@@ -134,7 +138,8 @@ async fn pump(home: &'static super::Home, scene: Arc<Scene>, lane: Lane) {
                         yaw,
                         pitch,
                         quality,
-                        render_ms,
+                        render_ms: viewed.ms,
+                        reframed: viewed.reframed,
                     };
                     if down.send(&Down::Frame(head, png).framed()).await.is_err() {
                         return;
