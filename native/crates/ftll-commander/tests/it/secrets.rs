@@ -331,7 +331,11 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
         let name = name.clone();
         tokio::task::spawn_blocking(move || {
             store
-                .put(&name, &ftll_secrets::SecretValue::new(CANARY), ftll_secrets::Metadata::default())
+                .put(
+                    &name,
+                    &ftll_secrets::SecretValue::new(CANARY),
+                    ftll_secrets::Metadata::default(),
+                )
                 .unwrap()
         })
         .await
@@ -342,7 +346,9 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
     // After: no store was ever chosen, so the Vault is the default, and it takes the secret in.
     let commander = Commander::open(&dir, "hq").await.unwrap();
     let state = commander.clone();
-    let (copied, left) = tokio::task::spawn_blocking(move || state.secrets_state().migrate()).await.unwrap();
+    let (copied, left) = tokio::task::spawn_blocking(move || state.secrets_state().migrate())
+        .await
+        .unwrap();
     assert!(left.is_empty(), "{left:?}");
     assert!(copied <= 1, "the start may already have copied it");
     let store = commander.secrets();
@@ -366,14 +372,20 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
         .unwrap()
     };
     assert_eq!(resolved, CANARY);
-    assert_eq!(scrubbed, vec![CANARY.to_owned()], "the scrubber still knows the migrated value");
+    assert_eq!(
+        scrubbed,
+        vec![CANARY.to_owned()],
+        "the scrubber still knows the migrated value"
+    );
     let info = page.secrets.iter().find(|s| s.name == name.as_str()).unwrap();
     assert_eq!(info.readable, Readable::Ok, "read here, not kept elsewhere");
     assert_eq!(page.store, Store::Vault);
 
     // A second start copies nothing more.
     let state = commander.clone();
-    let (copied, _) = tokio::task::spawn_blocking(move || state.secrets_state().migrate()).await.unwrap();
+    let (copied, _) = tokio::task::spawn_blocking(move || state.secrets_state().migrate())
+        .await
+        .unwrap();
     assert_eq!(copied, 0);
 
     // The vault folder holds no value in the clear.
@@ -383,16 +395,29 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
     // answers the same old reference. The bundle never holds the value in the clear.
     let bundle_path = root.path().join("hq.ftll");
     let (from, to) = (dir.clone(), bundle_path.clone());
-    tokio::task::spawn_blocking(move || bundle::export(&from, &to, PASSPHRASE, false, bundle::KeyStore::File))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(holding(root.path(), CANARY.as_bytes()).iter().all(|p| p != &bundle_path), "the bundle holds the value");
+    tokio::task::spawn_blocking(move || {
+        bundle::export(&from, &to, PASSPHRASE, false, bundle::KeyStore::File)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        holding(root.path(), CANARY.as_bytes())
+            .iter()
+            .all(|p| p != &bundle_path),
+        "the bundle holds the value"
+    );
     let into = root.path().join("moved");
     let from = bundle_path.clone();
     let target = into.clone();
     tokio::task::spawn_blocking(move || {
-        bundle::import(&from, &target, bundle::KeyStore::File, |_| Ok(PASSPHRASE.to_owned().into()), |_| {})
+        bundle::import(
+            &from,
+            &target,
+            bundle::KeyStore::File,
+            |_| Ok(PASSPHRASE.to_owned().into()),
+            |_| {},
+        )
     })
     .await
     .unwrap()
@@ -405,8 +430,9 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
     assert_eq!(mode(&into.join("vault/key")), 0o600);
     let moved = Commander::open(&into, "hq").await.unwrap();
     let old2 = old.clone();
-    let value = tokio::task::spawn_blocking(move || moved.secrets().resolve(&old2).unwrap().expose().to_owned())
-        .await
-        .unwrap();
+    let value =
+        tokio::task::spawn_blocking(move || moved.secrets().resolve(&old2).unwrap().expose().to_owned())
+            .await
+            .unwrap();
     assert_eq!(value, CANARY);
 }

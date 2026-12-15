@@ -125,7 +125,9 @@ struct Unopened(String);
 
 impl Unopened {
     fn error(&self) -> SecretError {
-        SecretError::Unavailable { reason: self.0.clone() }
+        SecretError::Unavailable {
+            reason: self.0.clone(),
+        }
     }
 }
 
@@ -137,7 +139,9 @@ impl SecretStore for Unopened {
         "the FTLL Vault".into()
     }
     fn status(&self) -> ftll_secrets::Status {
-        ftll_secrets::Status::Unavailable { reason: self.0.clone() }
+        ftll_secrets::Status::Unavailable {
+            reason: self.0.clone(),
+        }
     }
     fn resolve(&self, _: &SecretRef) -> Result<SecretValue, SecretError> {
         Err(self.error())
@@ -310,7 +314,10 @@ impl Secrets {
             } else {
                 KeychainStore::open(&self.dir)
             };
-            match from.resolve(&reference).and_then(|value| vault.import(&reference, &value)) {
+            match from
+                .resolve(&reference)
+                .and_then(|value| vault.import(&reference, &value))
+            {
                 Ok(_) => copied += 1,
                 Err(error) => {
                     tracing::warn!(secret = %reference.name, "couldn't copy a secret into the vault: {error}");

@@ -772,12 +772,19 @@ pub fn import(
             {
                 use std::os::unix::fs::PermissionsExt as _;
                 std::fs::set_permissions(&vault_folder, std::fs::Permissions::from_mode(0o700))?;
-                std::fs::set_permissions(vault_folder.join(VAULT_DB), std::fs::Permissions::from_mode(0o600))?;
+                std::fs::set_permissions(
+                    vault_folder.join(VAULT_DB),
+                    std::fs::Permissions::from_mode(0o600),
+                )?;
             }
             ftll_link::tls::write_private(&vault_folder.join(VAULT_KEY), key.as_bytes())?;
         }
         (None, false) => {}
-        _ => return Err(invalid("the bundle's vault is incomplete: its key and its database must come together")),
+        _ => {
+            return Err(invalid(
+                "the bundle's vault is incomplete: its key and its database must come together",
+            ));
+        }
     }
 
     // The database is whole and is this commander's.
