@@ -1,0 +1,20 @@
+[package]
+name = "ftll-secrets"
+description = "Secret references and the stores that resolve them: the OS keychain, an operator's vault, or Deadbolt"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-keychain.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

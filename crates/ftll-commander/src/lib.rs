@@ -84,6 +84,8 @@ mod slack;
 pub mod ssh;
 // Batches (H10)
 pub mod swarm;
+// Portable secrets (K2)
+pub mod secrets;
 pub mod tools;
 // Thread transfer (H9)
 pub mod transfer;

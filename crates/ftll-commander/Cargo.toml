@@ -12,6 +12,7 @@ ftll-chart.workspace = true
 ftll-visual.workspace = true
 aws-lc-rs.workspace = true
 ftll-keychain.workspace = true
+ftll-secrets.workspace = true
 ftll-link.workspace = true
 ftll-mcp.workspace = true
 ftll-otlp.workspace = true

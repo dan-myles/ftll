@@ -2326,6 +2326,7 @@ dependencies = [
  "ftll-otlp",
  "ftll-protocol",
  "ftll-satellite",
+ "ftll-secrets",
  "ftll-store",
  "ftll-testkit",
  "ftll-video",
@@ -2540,6 +2541,19 @@ dependencies = [
  "tracing",
  "uuid",
  "vte",
+]
+
+[[package]]
+name = "ftll-secrets"
+version = "0.1.0"
+dependencies = [
+ "ftll-keychain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "zeroize",
 ]
 
 [[package]]

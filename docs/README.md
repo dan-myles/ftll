@@ -13,6 +13,7 @@
 - [COMMANDER.md](COMMANDER.md): the commander machine: projects, swarms, memory, loadouts, updates
 - [FLEET.md](FLEET.md): build hosts, simulator hosts and device mirrors
 - [BYOK.md](BYOK.md): accounts and keys on the commander, for every machine
+- [SECRETS.md](SECRETS.md): secrets by reference, the operator's vault, and moving a commander
 - [MCP.md](MCP.md): FTLL's own tools for agents
 - [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat
 - [opencode-tools.md](opencode-tools.md): OpenCode's tools and FTLL's permission policy

@@ -110,6 +110,28 @@ impl Keychain {
         }
     }
 
+    /// Stores `secret` only where [`Self::store`] says, never falling back to the file store: an
+    /// error if that store fails.
+    pub fn set_strict(&self, account: &str, secret: &str) -> io::Result<()> {
+        match self.store {
+            Store::File => self.file_set(account, secret),
+            store => native_set(store, account, secret),
+        }
+    }
+
+    /// Reads `account` only from [`Self::store`]: an error if that store fails, never a look in
+    /// the file store instead.
+    pub fn get_strict(&self, account: &str) -> io::Result<Option<String>> {
+        match self.store {
+            Store::File => match std::fs::read_to_string(self.path(account)) {
+                Ok(secret) => Ok(Some(secret.trim().to_owned())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            },
+            store => native_get(store, account),
+        }
+    }
+
     /// Forgets `account`'s secret everywhere. Forgetting one that isn't there is fine.
     pub fn delete(&self, account: &str) -> io::Result<()> {
         if self.store != Store::File {
