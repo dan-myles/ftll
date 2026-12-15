@@ -9,15 +9,15 @@ use std::process::{Child, Command as Process};
 use std::time::{Duration, Instant};
 
 use ftll_protocol::machine::{self, Machine, MachineStatus};
-use ftll_protocol::{Command, Reply};
+use ftll_protocol::{Command, MachineId, Reply, Request, StreamItem};
 use ftll_testkit::Client;
 use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(90);
+const WAIT: Duration = Duration::from_secs(60);
 const STAMP: &[u8] = b"FTLL-BUILD-STAMP:";
 
-/// Kills a child (and whatever it left in its process group) when the test ends.
+/// Stops a child the test started.
 struct Stopping(Child);
 
 impl Drop for Stopping {
@@ -27,26 +27,50 @@ impl Drop for Stopping {
     }
 }
 
-/// A copy of this build at `to`, its stamp set to `stamp` (16 ASCII digits) when given, signed
-/// again on macOS so it still runs.
-fn build(to: &Path, stamp: Option<&str>) {
-    let mut bytes = std::fs::read(FTLL).unwrap();
-    if let Some(stamp) = stamp {
-        let at = bytes
-            .windows(STAMP.len())
-            .position(|w| w == STAMP)
-            .expect("the binary carries its build stamp")
-            + STAMP.len();
-        bytes[at..at + stamp.len()].copy_from_slice(stamp.as_bytes());
+/// The watchdog starts satellites outside our child handles. Stop them even on a failed RPC,
+/// and print the watchdog log before the temporary folder goes away.
+struct Restarts<'a> {
+    installed: &'a Path,
+    data: &'a Path,
+}
+
+impl Drop for Restarts<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("update.log:\n{}", log(self.data));
+        }
+        let _ = Process::new("pkill").arg("-f").arg(self.installed).status();
     }
-    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-    std::fs::write(to, bytes).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o755)).unwrap();
-    if cfg!(target_os = "macos") && stamp.is_some() {
+}
+
+/// Two real executables that differ only in their build stamp and, on macOS, signature.
+fn builds(a: &Path, b: &Path) {
+    std::fs::create_dir_all(a.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+    // An update RPC includes the whole transfer. Leave Linux's debug sections out of the
+    // test copies so the link needn't carry hundreds of MB of symbols in each direction.
+    std::fs::copy(FTLL, a).unwrap();
+    if cfg!(target_os = "linux") {
+        let stripped = Process::new("strip").arg(a).output().unwrap();
+        assert!(
+            stripped.status.success(),
+            "{}",
+            String::from_utf8_lossy(&stripped.stderr)
+        );
+    }
+    let mut bytes = std::fs::read(a).unwrap();
+    let at = bytes
+        .windows(STAMP.len())
+        .position(|w| w == STAMP)
+        .expect("the binary carries its build stamp")
+        + STAMP.len();
+    bytes[at] = b'1';
+    std::fs::write(b, bytes).unwrap();
+    std::fs::set_permissions(b, std::fs::metadata(a).unwrap().permissions()).unwrap();
+    if cfg!(target_os = "macos") {
         let signed = Process::new("codesign")
             .args(["--force", "--sign", "-"])
-            .arg(to)
+            .arg(b)
             .output()
             .unwrap();
         assert!(
@@ -61,56 +85,88 @@ fn digest(path: &Path) -> String {
     ftll_link::build::file_digest(path).unwrap()
 }
 
-async fn machine(client: &mut Client, name: &str) -> Option<Machine> {
-    match client.command(Command::Machine(machine::Command::List)).await {
-        Ok(Reply::Machines { machines }) => machines.into_iter().find(|m| m.name == name),
-        other => panic!("machines: {other:?}"),
-    }
+fn log(data: &Path) -> String {
+    std::fs::read_to_string(data.join(ftll_satellite::update::LOG))
+        .unwrap_or_else(|error| format!("no update.log: {error}"))
 }
 
-/// Waits until `name` is online on a build whose digest is `want`. On a timeout it says what the
-/// machine last announced and what its watchdog wrote, if one started.
-async fn online_on(client: &mut Client, name: &str, want: &str, what: &str, data: &Path) {
+/// The fleet subscription sends its current state, then each change. A rollback returns to the
+/// same build, so skip any queued snapshots of the registration before the failed update.
+async fn online_on(client: &mut Client, want: &str, step: &str, before: Option<&Machine>) -> Machine {
     let deadline = Instant::now() + WAIT;
-    loop {
-        let found = machine(client, name).await;
-        if let Some(m) = &found
-            && m.status == MachineStatus::Online
-            && ftll_link::build::build_of(&m.software).is_some_and(|b| want.starts_with(b))
-        {
-            return;
+    let mut last = None;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        let Some((_, item)) = client.try_next_stream_within(remaining).await else {
+            break;
+        };
+        let StreamItem::Fleet(fleet) = item else {
+            panic!("expected a fleet snapshot");
+        };
+        for entry in fleet.machines {
+            let sat = entry.machine;
+            if sat.name != "sat" {
+                continue;
+            }
+            if sat.status == MachineStatus::Online
+                && ftll_link::build::build_of(&sat.software).is_some_and(|b| want.starts_with(b))
+                && before.is_none_or(|old| old.id == sat.id && old.last_seen != sat.last_seen)
+            {
+                return sat;
+            }
+            last = Some((sat.status, sat.software));
         }
-        if Instant::now() >= deadline {
-            let log =
-                std::fs::read_to_string(data.join(ftll_satellite::update::LOG)).unwrap_or_else(|error| {
-                    format!(
-                        "(no {}: {error}; no watchdog started)",
-                        ftll_satellite::update::LOG
-                    )
-                });
-            panic!(
-                "{name} never came back {what} (want build {}). Last seen: {:?}\n--- {}:\n{log}",
-                &want[..12],
-                found.map(|m| (m.status, m.software)),
-                ftll_satellite::update::LOG,
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!(
+        "sat never came back {step} (wanted {}). Last seen: {last:?}",
+        &want[..12]
+    )
+}
+
+/// The next install copies over the watchdog's executable. On Linux it stays busy until the
+/// watchdog sees the ready mark and exits. Check without truncating or writing the backup.
+async fn watchdog_done(installed: &Path) {
+    if cfg!(target_os = "linux") {
+        let prev = ftll_satellite::update::prev_of(installed);
+        tokio::time::timeout(WAIT, async {
+            loop {
+                match tokio::fs::OpenOptions::new().write(true).open(&prev).await {
+                    Ok(_) => return,
+                    Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => continue,
+                    Err(error) => panic!("opening {}: {error}", prev.display()),
+                }
+            }
+        })
+        .await
+        .expect("the watchdog releases the backup");
     }
 }
 
-async fn update(client: &mut Client, offer: &Path, to: &Path, name: &str) -> Reply {
-    std::fs::copy(to, offer).unwrap();
-    let id = match machine(client, name).await {
-        Some(m) => m.id,
-        None => panic!("no {name}"),
-    };
-    client
+/// The commander can publish the fleet before the satellite gets its registration reply and
+/// writes its pid. Ignore an empty mark while the write is in progress.
+async fn ready_pid(data: &Path) -> u32 {
+    let path = data.join(ftll_satellite::update::READY);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Ok(mark) = tokio::fs::read_to_string(&path).await
+                && let Ok(pid) = mark.parse()
+            {
+                return pid;
+            }
+        }
+    })
+    .await
+    .expect("the registered satellite writes its pid")
+}
+
+async fn update(client: &mut Client, sat: &MachineId, offer: &Path, to: &Path) {
+    let size = std::fs::copy(to, offer).unwrap();
+    eprintln!("update.machine to {} ({size} bytes)", to.display());
+    let reply = client
         .command(Command::Update(ftll_protocol::update::Command::Machine {
-            machine: id,
+            machine: sat.clone(),
         }))
-        .await
-        .unwrap_or_else(|error| panic!("update.machine: {error}"))
+        .await;
+    assert_eq!(reply.unwrap(), Reply::Accepted);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -118,8 +174,7 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
     let (a, b, broken) = (root.join("a/ftll"), root.join("b/ftll"), root.join("broken/ftll"));
-    build(&a, None);
-    build(&b, Some("0000000000000042"));
+    builds(&a, &b);
     std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
     std::fs::write(&broken, "#!/bin/sh\nexit 3\n").unwrap();
     {
@@ -168,17 +223,26 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
             .unwrap()
             .unwrap();
     let mut client = Client::connect_as(addr, Some(machine::Credential::Local(token).to_auth())).await;
-    online_on(&mut client, "sat", &digest_a, "on A", &root.join("sat")).await;
+    let data = root.join("sat");
+    let _restarts = Restarts {
+        installed: &installed,
+        data: &data,
+    };
+    assert_eq!(
+        client.request(Request::SubscribeFleet).await.unwrap(),
+        Reply::Subscribed
+    );
+    let sat = online_on(&mut client, &digest_a, "on A", None).await.id;
 
     // A to B.
-    assert_eq!(update(&mut client, &offer, &b, "sat").await, Reply::Accepted);
-    online_on(&mut client, "sat", &digest_b, "on B", &root.join("sat")).await;
+    update(&mut client, &sat, &offer, &b).await;
+    online_on(&mut client, &digest_b, "on B", None).await;
     assert_eq!(digest(&installed), digest_b, "B is in place");
     assert_eq!(digest(&root.join("sat-bin/ftll.prev")), digest_a, "A is kept");
-    let sat = machine(&mut client, "sat").await.unwrap().id;
+    eprintln!("update.machine while already on B");
     let refused = client
         .command(Command::Update(ftll_protocol::update::Command::Machine {
-            machine: sat,
+            machine: sat.clone(),
         }))
         .await;
     assert_eq!(
@@ -188,42 +252,18 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
     );
 
     // And back to A.
-    assert_eq!(update(&mut client, &offer, &a, "sat").await, Reply::Accepted);
-    online_on(&mut client, "sat", &digest_a, "on A again", &root.join("sat")).await;
+    watchdog_done(&installed).await;
+    update(&mut client, &sat, &offer, &a).await;
+    let before = online_on(&mut client, &digest_a, "on A again", None).await;
+    let pid = ready_pid(&data).await;
     assert_eq!(digest(&installed), digest_a);
 
-    // A build that never comes back is rolled back to A: A is in place again, and a new process
-    // registered (the ready mark names another pid).
-    let ready = root.join("sat").join(ftll_satellite::update::READY);
-    let before = std::fs::read_to_string(&ready).unwrap();
-    assert_eq!(update(&mut client, &offer, &broken, "sat").await, Reply::Accepted);
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let again = std::fs::read_to_string(&ready).ok();
-        if again.is_some_and(|pid| pid != before) && digest(&installed) == digest_a {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the old build never came back: {}",
-            std::fs::read_to_string(root.join("sat").join(ftll_satellite::update::LOG)).unwrap_or_default()
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    online_on(
-        &mut client,
-        "sat",
-        &digest_a,
-        "after the rollback",
-        &root.join("sat"),
-    )
-    .await;
-    let log = std::fs::read_to_string(root.join("sat").join(ftll_satellite::update::LOG)).unwrap();
+    // A again after the failed build must be a new process.
+    watchdog_done(&installed).await;
+    update(&mut client, &sat, &offer, &broken).await;
+    online_on(&mut client, &digest_a, "after the rollback", Some(&before)).await;
+    assert_ne!(ready_pid(&data).await, pid, "a new process registered");
+    assert_eq!(digest(&installed), digest_a);
+    let log = log(&data);
     assert!(log.contains("rolling back"), "{log}");
-
-    // The satellites the watchdog started belong to no test handle: stop them.
-    let _ = Process::new("pkill")
-        .arg("-f")
-        .arg(installed.to_str().unwrap())
-        .status();
 }
