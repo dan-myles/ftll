@@ -884,6 +884,10 @@ impl crate::machines::Connector for Starts {
     }
 
     fn disconnect(&self) {}
+
+    fn remote_key(&self) -> Option<String> {
+        None
+    }
 }
 
 fn spec_says(rt: &Runtime<State>, text: &str) -> bool {

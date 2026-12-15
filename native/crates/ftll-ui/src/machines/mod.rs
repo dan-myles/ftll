@@ -81,6 +81,8 @@ pub trait Connector {
     /// Connection lamp (O2): forgets the commander this client is paired with and closes the
     /// link. The app then picks one again.
     fn disconnect(&self);
+    /// The paired commander's key, short (its iroh key or pinned fingerprint), for the card.
+    fn remote_key(&self) -> Option<String>;
 }
 
 /// What the Machines screen and its dialogs hold.

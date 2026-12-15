@@ -344,6 +344,9 @@ impl super::Connector for ClientOf {
     fn remote(&self) -> Option<String> {
         Some(self.0.clone())
     }
+    fn remote_key(&self) -> Option<String> {
+        Some("8f3c2a91d4".into())
+    }
     fn commander(&self) {}
     fn browse(&self, _: bool) {}
     fn ask(&self, _: ftll_client::Nearby, _: u64) {}
@@ -474,6 +477,10 @@ impl super::Connector for Quiet {
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 
     fn disconnect(&self) {}
+
+    fn remote_key(&self) -> Option<String> {
+        None
+    }
 }
 
 /// S5: a machine restored from an older backup: what it said, and Mirror again; then its

@@ -57,6 +57,15 @@ impl std::fmt::Debug for Remote {
 }
 
 impl Remote {
+    /// Connection lamp (O2): the commander's key, short, as the lamp's card shows it: its iroh key,
+    /// or its certificate's pinned fingerprint.
+    pub fn key(&self) -> String {
+        match &self.via {
+            Via::Iroh { target, .. } => target.id.fmt_short().to_string(),
+            Via::Tls(pinned) => pinned.fingerprint().to_string().chars().take(10).collect(),
+        }
+    }
+
     /// `Hello.auth` for every link to it.
     pub fn auth(&self) -> String {
         Credential::Token(self.token.clone()).to_auth()

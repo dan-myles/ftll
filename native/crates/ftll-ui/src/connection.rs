@@ -83,8 +83,8 @@ pub fn live(s: &State) -> bool {
     matches!(phase(s), Phase::Reconnecting { .. })
 }
 
-/// How a route is said in the lamp: short.
-fn route_word(th: &Theme, route: Route) -> String {
+/// How a route is said in the lamp: short. The fleet map's link chip uses the same words.
+pub fn route_word(th: &Theme, route: Route) -> String {
     match route {
         Route::Local => localized!(th, "this Mac", "este Mac"),
         Route::Lan => "LAN".into(),
@@ -181,7 +181,7 @@ pub fn facts(s: &State, th: &Theme) -> Vec<(String, String)> {
     {
         out.push((localized!(th, "Its build", "Su versión"), software.clone()));
     }
-    if let Some(key) = crate::machines::remote_commander(s) {
+    if let Some(key) = s.machines.connector.as_ref().and_then(|c| c.remote_key()) {
         out.push((localized!(th, "Its key", "Su clave"), key));
     }
     let phase = phase(s);
@@ -563,6 +563,12 @@ mod tests {
         rt.click("connection-lamp");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("connection-card").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("8f3c2a91d4")),
+            "the card shows the commander's short key, not its name"
+        );
         let line = format!(
             "This app is {}; your commander runs 9.9.9.",
             env!("CARGO_PKG_VERSION")
