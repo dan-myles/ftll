@@ -908,16 +908,18 @@ pub fn slack_picker(s: &mut State) {
 
 // Roles (O2)
 fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint {
-    use ftll_client::this_mac::{Folder, Footprint};
+    use ftll_client::this_mac::{Folder, FolderKind, Footprint};
     let commander = role == ftll_client::role::Role::Commander;
     Footprint {
         role: Some(role),
         folders: vec![
             Folder {
+                kind: FolderKind::Data,
                 path: "/Users/you/.ftll".into(),
                 bytes: if commander { 412_800_000 } else { 9_400 },
             },
             Folder {
+                kind: FolderKind::Preferences,
                 path: "/Users/you/Library/Application Support/FTLL".into(),
                 bytes: 2_100,
             },

@@ -224,7 +224,12 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
         out.push(line(
             th,
             &format!("this-mac-folder-{i}"),
-            localized!(th, "Folder", "Carpeta"),
+            match folder.kind {
+                ftll_client::this_mac::FolderKind::Data => localized!(th, "Data", "Datos"),
+                ftll_client::this_mac::FolderKind::Preferences => {
+                    localized!(th, "Preferences", "Preferencias")
+                }
+            },
             format!("{}  ({})", folder.path.display(), megabytes(folder.bytes)),
             true,
         ));

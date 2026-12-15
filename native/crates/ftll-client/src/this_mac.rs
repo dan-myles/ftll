@@ -57,8 +57,18 @@ impl Places {
 /// A folder FTLL keeps, and how much it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
+    pub kind: FolderKind,
     pub path: PathBuf,
     pub bytes: u64,
+}
+
+/// Which of FTLL's folders it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderKind {
+    /// FTLL's data folder (`~/.ftll`): the commander's projects and threads, the app's pairing.
+    Data,
+    /// The app's preferences folder.
+    Preferences,
 }
 
 /// What FTLL has put on this Mac.
@@ -157,15 +167,19 @@ fn ftll_on(port: u16) -> Option<u32> {
 /// `ftll path status` and `lsof`.
 pub fn survey(places: &Places) -> Footprint {
     let role = role::read(&places.root).ok().flatten();
-    let folders = [Some(places.root.clone()), places.config.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|path| path.exists())
-        .map(|path| Folder {
-            bytes: size(&path),
-            path,
-        })
-        .collect();
+    let folders = [
+        Some((FolderKind::Data, places.root.clone())),
+        places.config.clone().map(|path| (FolderKind::Preferences, path)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, path)| path.exists())
+    .map(|(kind, path)| Folder {
+        kind,
+        bytes: size(&path),
+        path,
+    })
+    .collect();
     let mut services: Vec<(String, PathBuf)> = std::fs::read_dir(services_dir(&places.home))
         .map(|entries| {
             entries

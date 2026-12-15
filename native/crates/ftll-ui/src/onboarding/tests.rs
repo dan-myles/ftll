@@ -1102,6 +1102,7 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
         ..Default::default()
     };
     found.folders.push(ftll_client::this_mac::Folder {
+        kind: ftll_client::this_mac::FolderKind::Data,
         path: "/tmp/home/.ftll".into(),
         bytes: 4096,
     });
