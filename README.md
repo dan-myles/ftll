@@ -8,7 +8,12 @@ This is a very experimental harness. It changes daily and it will break.
 
 ## Install
 
-No release yet. When there is one, it will be under [Releases](https://github.com/dan-myles/ftll/releases).
+```sh
+curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash
+```
+
+macOS (Apple silicon) and Linux. It installs FTLL and nothing else. Roles, flags and removal:
+[docs/INSTALL.md](docs/INSTALL.md). Builds are under [Releases](https://github.com/dan-myles/ftll/releases).
 
 ## More
 

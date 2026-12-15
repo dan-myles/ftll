@@ -1,0 +1,165 @@
+name: Release
+
+# Pushing a tag vX.Y.Z (scripts/release.sh does it) runs CI, builds every platform in parallel and
+# publishes the GitHub release. See RELEASING.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: checks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: The tag is the workspace version
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Cargo.toml says $version, the tag is $GITHUB_REF_NAME"; exit 1; }
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 libxkbcommon-dev libwayland-dev
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: release-${{ matrix.target }}
+      - run: mkdir -p dist
+
+      # macOS: FTLL.app, checked to start its own `ftll up` (which needs OpenCode), and its `ftll`.
+      - name: OpenCode, for the bundle's start check
+        if: runner.os == 'macOS'
+        run: |
+          npm install --global @opencode/cli@2.4.6
+          # The check starts the app as Finder would, with launchd's bare PATH; the satellite then
+          # finds `opencode` through the login shell's PATH, which has /usr/local/bin.
+          sudo ln -sf "$(command -v opencode)" /usr/local/bin/opencode
+          sudo ln -sf "$(command -v node)" /usr/local/bin/node
+          opencode --version
+      - name: FTLL.app
+        if: runner.os == 'macOS'
+        run: |
+          scripts/bundle-macos.sh --check --out stage
+          # The format the app's self-update unpacks.
+          ditto -c -k --sequesterRsrc --keepParent stage/FTLL.app dist/FTLL-macos-arm64.zip
+          tar -czf dist/ftll-${{ matrix.target }}.tar.gz -C stage/FTLL.app/Contents/MacOS ftll
+
+      # Linux: the `ftll` CLI for headless commanders and satellites, then the desktop app if it builds.
+      - name: ftll
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release -p ftll-cli --bin ftll
+          target/release/ftll --version
+          tar -czf dist/ftll-${{ matrix.target }}.tar.gz -C target/release ftll
+      - name: ftll-desktop
+        id: desktop
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          cargo build --release -p ftll-desktop --bin ftll-desktop
+          tar -czf dist/ftll-desktop-${{ matrix.target }}.tar.gz -C target/release ftll-desktop ftll
+      - name: Say when the Linux desktop app didn't build
+        if: runner.os == 'Linux' && steps.desktop.outcome == 'failure'
+        run: echo "::warning::ftll-desktop didn't build for ${{ matrix.target }}; this release has the CLI only there"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    # The one job that writes: it creates the release.
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums and notes
+        run: |
+          cp scripts/install.sh dist/install.sh
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          {
+            notes="../docs/releases/$GITHUB_REF_NAME.md"
+            [ -f "$notes" ] && cat "$notes" && echo
+            echo "## Install"
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | bash"
+            echo '```'
+            echo
+            echo "Flags: \`--up\` (commander and satellite on this machine), \`--commander\`, \`--satellite LINK\`, \`--cli\`. See [docs/INSTALL.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/INSTALL.md)."
+            echo
+            echo "\`SHA256SUMS\` is signed with minisign (\`SHA256SUMS.minisig\`, trusted comment \`ftll $GITHUB_REF_NAME\`); FTLL's updater checks it against the key compiled into \`ftll\` (docs/UPDATES.md)."
+            echo
+            echo "The macOS app is ad-hoc signed and not notarized; \`install.sh\` installs it without Gatekeeper's quarantine."
+            echo
+            echo "## Assets"
+            echo
+            echo "| File | Size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            while read -r sum name; do
+              echo "| \`$name\` | $(numfmt --to=iec --suffix=B "$(stat -c %s "$name")") | \`$sum\` |"
+            done < SHA256SUMS
+            echo
+            echo "Built by [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) from \`$GITHUB_SHA\`."
+          } > ../NOTES.md
+      # The signature every updater checks first (docs/UPDATES.md). The key exists only in this job:
+      # written to a private file, used once, deleted, and never printed.
+      - name: Sign the checksums
+        env:
+          FTLL_UPDATE_KEY: ${{ secrets.FTLL_UPDATE_KEY }}
+        run: |
+          test -n "$FTLL_UPDATE_KEY" || { echo "the FTLL_UPDATE_KEY secret is missing"; exit 1; }
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends minisign
+          key="$RUNNER_TEMP/ftll-update.key"
+          (umask 077; printf '%s\n' "$FTLL_UPDATE_KEY" > "$key")
+          minisign -S -s "$key" -m dist/SHA256SUMS -x dist/SHA256SUMS.minisig -t "ftll $GITHUB_REF_NAME"
+          rm -f "$key"
+          # The public key compiled into ftll (native/crates/ftll-release, PUBLIC_KEY): a wrong
+          # secret fails the release here instead of shipping one every updater refuses.
+          minisign -V -P RWQI7qLW5Zi+R61gczpq803Cay00EtXpn1ecRTtAjjPrufGSu65uBpoV -m dist/SHA256SUMS -x dist/SHA256SUMS.minisig
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "FTLL ${GITHUB_REF_NAME#v}" \
+            --notes-file NOTES.md --generate-notes dist/*

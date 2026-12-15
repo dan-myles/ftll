@@ -36,7 +36,7 @@ flags=()
 [ "$profile" = release ] && flags+=(--release)
 cargo build ${flags[@]+"${flags[@]}"} -p ftll-desktop -p ftll-cli --bin ftll-desktop --bin ftll
 
-bin="$root/target/$profile"
+bin="${CARGO_TARGET_DIR:-$root/target}/$profile"
 app="$out/FTLL.app"
 contents="$app/Contents"
 rm -rf "$app"
@@ -90,7 +90,7 @@ if [ "$check" = 1 ]; then
   trap stop EXIT
   # The environment an app opened from Finder gets: no shell, launchd's bare PATH.
   env -i HOME="$HOME" USER="${USER:-}" SHELL="${SHELL:-/bin/zsh}" TMPDIR="${TMPDIR:-/tmp}" \
-    PATH=/usr/bin:/bin:/usr/sbin:/sbin FTLL_DATA_DIR="$data" FTLL_PORT="$port" \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin FTLL_DATA_DIR="$data" FTLL_PORT="$port" FTLL_KEYCHAIN=file \
     "$contents/MacOS/ftll-desktop" --check
   pgrep -fl "$contents/MacOS/ftll up --port $port"
   # With launchd's PATH, the satellite still found `opencode` (through the login shell's PATH).
@@ -105,7 +105,7 @@ if [ "$check" = 1 ]; then
     exit 1
   fi
   echo "opencode serve is running (pid $server) under the bundle's ftll up"
-  FTLL_DATA_DIR="$data" "$contents/MacOS/ftll" doctor --port "$port" --app "$app" || true
+  FTLL_DATA_DIR="$data" FTLL_KEYCHAIN=file "$contents/MacOS/ftll" doctor --port "$port" --app "$app" || true
   started=$SECONDS
   stop
   trap - EXIT
