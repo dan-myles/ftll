@@ -883,20 +883,11 @@ pub fn view(s: &State, th: &Theme) -> El {
         .max_w(WIDTH)
         .gap(space::X6)
         .child(head(s, th))
-        .children(ui.error.as_ref().map(|error| {
-            row()
-                .key("automations-error")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(
-                    text::para(th, error.clone(), text::UI)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
-                )
-        }))
+        .children(
+            ui.error
+                .as_ref()
+                .map(|error| parts::failure(th, error.clone()).key("automations-error")),
+        )
         .children(ui.secret.as_ref().map(|(id, value)| secret(s, th, id, value)))
         .children(ui.editor.as_ref().map(|e| editor(s, th, e)))
         .child(

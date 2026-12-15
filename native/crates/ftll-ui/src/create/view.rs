@@ -332,20 +332,7 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
     let value = match &dialog.owners {
         // Motion (A1): without `gh` there is nowhere to publish, said in its own line.
         Owners::Unavailable(why) => {
-            return motion::screen(
-                row()
-                    .key("publish-under-missing")
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, Status::Failed))
-                    .child(
-                        text::para(th, why.clone(), text::UI)
-                            .color(th.ink)
-                            .grow(1.0)
-                            .shrink(),
-                    ),
-            );
+            return motion::screen(parts::failure(th, why.clone()).key("publish-under-missing"));
         }
         Owners::Asking(_) => words(
             "publish-under-asking",

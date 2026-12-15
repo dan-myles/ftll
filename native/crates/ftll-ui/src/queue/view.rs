@@ -382,13 +382,7 @@ pub(super) fn open_thread(s: &State, th: &Theme, e: &Entry) -> Option<El> {
 }
 
 fn failure(th: &Theme, message: &str) -> El {
-    row()
-        .key("queue-error")
-        .w_full()
-        .gap(space::X2)
-        .center_y()
-        .child(parts::mark(th, Status::Failed))
-        .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
+    parts::failure(th, message).key("queue-error")
 }
 
 fn notice(s: &State, th: &Theme, e: &Entry) -> El {

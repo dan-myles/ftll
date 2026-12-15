@@ -224,13 +224,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
         )
         .child(field)
         .children(sheet.error.as_ref().map(|error| {
-            row()
-                .key("ssh-error")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Failed))
-                .child(text::para(th, error.clone(), text::UI).color(th.ink).grow(1.0).shrink())
+            parts::failure(th, error.clone()).key("ssh-error")
         }))
         .child(
             row()
