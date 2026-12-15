@@ -151,6 +151,10 @@ counts a reconnect's seconds and tries, then after 30 s says what still works of
 trip and uptime, a line when this app and the commander run different versions, "Change
 commander…", and on a client "Disconnect". Settings › This Mac shows the same facts.
 
+In Machines, Apps marks the current device as "this app (you)". The commander sets `Fleet.you`
+from the subscribing link, so two apps can have the same name. A paired app gets its own device
+ID even without admin access. Only admins get the device list. A local owner has no paired ID.
+
 ## 2. Wire and trust
 
 ### 2.1 One protocol, two links

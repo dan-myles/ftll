@@ -904,6 +904,9 @@ pub struct Fleet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<MachineId>,
     pub machines: Vec<FleetMachine>,
+    /// The subscribing app's device, even without admin scope. Local owners have no device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub you: Option<DeviceId>,
     /// Paired and pending devices; only for an `admin` client, empty otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<Device>,

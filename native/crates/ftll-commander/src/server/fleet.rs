@@ -17,8 +17,9 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
 
-/// The fleet as `admin` (or not) sees it now.
-pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, RpcError> {
+/// The fleet this subscriber can see on its link.
+async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fleet, RpcError> {
+    let admin = identity.has(Scope::Admin);
     let (mut machines, config, values) = commander
         .read(|core| {
             (
@@ -52,6 +53,7 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
         ftll_store::now(),
         &values,
     );
+    fleet.you = identity.device().cloned();
     // SSH bootstrap (P2): adding machines is an admin's, so are its jobs.
     if admin {
         fleet.ssh = commander.ssh().jobs();
@@ -112,13 +114,12 @@ pub async fn subscribe(
     link: &Link,
     id: &RequestId,
 ) -> Option<AbortHandle> {
-    let admin = identity.has(Scope::Admin);
     // Subscribed to the signals before the first read, so a change between them is not missed.
     let mut links = commander.link_changes();
     let mut changes = commander.fleet().changes();
     // Builds (F2)
     let mut builds = commander.builds().changes();
-    let first = match snapshot(commander, admin).await {
+    let first = match snapshot(commander, identity).await {
         Ok(fleet) => fleet,
         Err(error) => {
             let _ = incoming.fail(error);
@@ -134,6 +135,7 @@ pub async fn subscribe(
     };
     incoming.reply(&Reply::Subscribed).ok()?;
     let (commander, link, id) = (commander.clone(), link.clone(), id.clone());
+    let identity = identity.clone();
     let task = tokio::spawn(async move {
         if !super::subscriptions::send(&link, initial).await {
             return;
@@ -146,7 +148,7 @@ pub async fn subscribe(
                 changed = builds.changed() => if changed.is_err() { return },
                 () = tokio::time::sleep(crate::fleet::RECHECK) => {}
             }
-            let fleet = match snapshot(&commander, admin).await {
+            let fleet = match snapshot(&commander, &identity).await {
                 Ok(fleet) => fleet,
                 Err(error) => {
                     tracing::warn!(%error, "could not read the fleet for a subscriber");

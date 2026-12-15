@@ -100,6 +100,23 @@ impl Trial {
         ftll(&all)
     }
 
+    async fn paired_client(&self, name: &str, scopes: &str) -> Client {
+        let link = self.pair(&["--role", "client", "--scopes", scopes]);
+        let joined = self.join(&link.to_string(), name, &["--role", "client"]);
+        assert!(joined.status.success(), "{}", text(&joined.stderr));
+
+        let stream = TlsDialer::new(
+            TcpDialer::new(self.addr().to_string()),
+            Pin::Exact(link.fingerprint),
+        )
+        .dial()
+        .await
+        .unwrap();
+        let mut config = ftll_testkit::client_config();
+        config.auth = Some(Credential::Token(self.token(name)).to_auth());
+        Client::over(stream, config).await.unwrap()
+    }
+
     /// The token `name` joined with, from its file keychain.
     fn token(&self, name: &str) -> String {
         let dir = self.dir(name);
@@ -232,21 +249,7 @@ async fn a_code_joins_once_and_reused_expired_and_misdirected_codes_say_why() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_client_follows_but_is_refused_message_send() {
     let trial = Trial::new();
-    let link = trial.pair(&["--role", "client", "--scopes", "read"]);
-    let joined = trial.join(&link.to_string(), "viewer", &["--role", "client"]);
-    assert!(joined.status.success(), "{}", text(&joined.stderr));
-
-    let stream = TlsDialer::new(
-        TcpDialer::new(trial.addr().to_string()),
-        Pin::Exact(link.fingerprint),
-    )
-    .dial()
-    .await
-    .unwrap();
-    let mut config = ftll_testkit::client_config();
-    config.auth = Some(Credential::Token(trial.token("viewer")).to_auth());
-    let mut viewer = Client::over(stream, config).await.unwrap();
-
+    let mut viewer = trial.paired_client("viewer", "read").await;
     assert_eq!(
         viewer.request(Request::SubscribeShell { after: None }).await,
         Ok(Reply::Subscribed)
@@ -278,6 +281,50 @@ async fn a_read_client_follows_but_is_refused_message_send() {
         .await
         .unwrap_err();
     assert_eq!(pair.code, ErrorCode::Forbidden);
+    trial.fleet.stop().unwrap();
+}
+
+/// A paired app sees its own ID on each snapshot. Only admins can see the other apps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_fleet_identifies_each_app_on_its_own_link() {
+    async fn next(client: &mut Client) -> Box<machine::Fleet> {
+        let ftll_protocol::StreamItem::Fleet(fleet) = client.next_item_within(WAIT).await else {
+            panic!("expected the fleet");
+        };
+        fleet
+    }
+
+    let trial = Trial::new();
+    let mut admin = trial.paired_client("laptop", "read,admin").await;
+    admin.request(Request::SubscribeFleet).await.unwrap();
+    let first = next(&mut admin).await;
+    let laptop = first.you.expect("a paired app");
+    assert!(first.devices.iter().any(|d| d.id == laptop && d.name == "laptop"));
+
+    let mut viewer = trial.paired_client("tablet", "read").await;
+    viewer.request(Request::SubscribeFleet).await.unwrap();
+    let seen = next(&mut viewer).await;
+    assert!(seen.devices.is_empty());
+    let tablet = seen.you.expect("even a read-only app knows its own ID");
+    assert_ne!(laptop, tablet);
+
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let update = next(&mut admin).await;
+        assert_eq!(update.you.as_ref(), Some(&laptop));
+        if update
+            .devices
+            .iter()
+            .any(|d| d.id == tablet && d.name == "tablet")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the tablet never appeared");
+    }
+
+    let mut owner = trial.fleet.commander().client().await;
+    owner.request(Request::SubscribeFleet).await.unwrap();
+    assert!(next(&mut owner).await.you.is_none());
     trial.fleet.stop().unwrap();
 }
 

@@ -901,7 +901,18 @@ fn the_pair_sheet_offers_presets_and_custom_roles_each_with_its_own_link() {
 /// it, says the commander runs threads itself, and never calls it "this machine".
 #[test]
 fn a_client_sees_the_commanders_own_machine_as_one_that_runs_threads() {
-    let (rt, _) = runtime(scenes::client);
+    let (rt, _) = runtime(|s| {
+        scenes::client(s);
+        // Two linked apps can use the same name.
+        for app in &mut s.store.fleet.as_mut().unwrap().devices {
+            app.name = "MacBook".into();
+        }
+    });
+    assert_eq!(
+        text(&rt, "app-status-dev_laptop").as_deref(),
+        Some("this app (you)")
+    );
+    assert_eq!(text(&rt, "app-status-dev_tablet").as_deref(), Some("Linked now"));
     let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
     for said in [
         "Connected to this-mac",
