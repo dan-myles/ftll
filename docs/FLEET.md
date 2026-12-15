@@ -592,7 +592,8 @@ A thread whose agent opened a scene gets a **3D** tab in its side panel, beside 
   viewport camera with preset `eevee_fast` (Cycles at 4 samples without a GPU) and sent down the
   lane as a PNG. Always FTLL's own camera, never the agent's renders, so the filmstrip reads as
   one turntable. With nobody watching, takes are counted and nothing renders.
-- **The viewport camera** is made inside a `script.run` that frames every visible mesh from the
+- **The viewport camera** is made inside a `script.run` that frames every visible standing mesh
+  (flat ones, a sea or a ground plane far wider than tall, only when nothing stands) from the
   viewer's yaw and pitch (by the narrower field of view), lights a scene that has no light,
   renders with a transparent film, then throws: Baku's atomic rollback takes the camera and light
   away, and the agent's scene and undo history stay as they were (tested: nothing named

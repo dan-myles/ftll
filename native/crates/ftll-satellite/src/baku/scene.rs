@@ -615,17 +615,26 @@ pub async fn end(home: &Home, thread: &ThreadId) {
 /// thrown message carries the render's time.
 const VIEWPORT: &str = r#"
 const yaw = params.yaw, pitch = params.pitch;
-const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-let meshes = 0, lights = 0;
+// Each visible mesh's world bounds; flat ones (a sea, a ground plane: far wider than tall) are
+// framed only when nothing stands up, so the subject fills the frame.
+let lights = 0;
+const boxes = [];
 for (const o of D.objects) {
   if (o.type === 'LIGHT') lights += 1;
   if (o.type !== 'MESH' || o.hide_render) continue;
-  meshes += 1;
+  const a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity];
   for (const corner of o.bound_box) {
     const w = o.matrix_world.matmul(new Vector([corner[0], corner[1], corner[2]]));
-    for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], w[i]); hi[i] = Math.max(hi[i], w[i]); }
+    for (let i = 0; i < 3; i++) { a[i] = Math.min(a[i], w[i]); b[i] = Math.max(b[i], w[i]); }
   }
+  const flat = (b[2] - a[2]) < 0.05 * Math.max(b[0] - a[0], b[1] - a[1]);
+  boxes.push({ a, b, flat });
 }
+const standing = boxes.filter(x => !x.flat);
+const framed = standing.length ? standing : boxes;
+const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+for (const x of framed) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], x.a[i]); hi[i] = Math.max(hi[i], x.b[i]); }
+const meshes = framed.length;
 const mid = meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
 const radius = meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2;
 const data = D.cameras.new('ftll-view');
@@ -635,7 +644,7 @@ C.scene.collection.objects.link(cam);
 // The narrower of the two angles, so the whole scene fits either way.
 const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
 // The bounding sphere is generous for boxy scenes: a little inside it still leaves a margin.
-const far = radius / Math.sin(fov / 2) * 0.92;
+const far = radius / Math.sin(fov / 2) * 1.02;
 cam.location = [
   mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
   mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
