@@ -99,6 +99,8 @@ pub mod transfer;
 pub mod update;
 // Agents' visuals (V1)
 pub mod visual;
+// Repos, not folders (G1)
+pub mod repos;
 
 use std::net::SocketAddr;
 

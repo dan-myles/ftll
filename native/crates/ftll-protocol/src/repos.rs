@@ -1,0 +1,153 @@
+//! Repositories, not folders (G1, docs/REPOS.md): a repository's name, from its remote.
+
+use serde::{Deserialize, Serialize};
+
+/// The longest repository name taken: host, owner and repository together.
+pub const MAX_KEY: usize = 200;
+
+/// A repository named by its remote: `host/owner/repo`, lowercase, as T3 Code's `canonicalKey`.
+/// Made only by [`RepoKey::parse`], so every one is safe as a relative path (no `..`, no empty
+/// segment, no separators but its two slashes).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RepoKey(String);
+
+impl RepoKey {
+    /// The key of a remote URL: `https://host/owner/repo(.git)`, `ssh://user@host[:port]/owner/repo`,
+    /// `user@host:owner/repo`, or the key itself. Credentials, a trailing slash and `.git` go;
+    /// a non-default port stays on the host (`host:2222`). `None` for anything else.
+    pub fn parse(url: &str) -> Option<RepoKey> {
+        let url = url.trim();
+        let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+            if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/')?;
+            let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+            let host = match host.rsplit_once(':') {
+                Some((name, port))
+                    if (scheme == "https" && port == "443")
+                        || (scheme == "http" && port == "80")
+                        || (scheme == "ssh" && port == "22") =>
+                {
+                    name
+                }
+                _ => host,
+            };
+            (host.to_owned(), path.to_owned())
+        } else if let Some((authority, path)) = url.split_once(':') {
+            // scp-like: user@host:owner/repo. A bare key (`host/owner/repo`) has no colon.
+            if authority.contains('/') {
+                return None;
+            }
+            let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+            (host.to_owned(), path.to_owned())
+        } else {
+            let (host, path) = url.split_once('/')?;
+            (host.to_owned(), path.to_owned())
+        };
+        let path = path.trim_end_matches('/');
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        let mut parts = path.split('/');
+        let (owner, repo) = (parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let ok = |part: &str| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        let host_ok = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b':'))
+            && !host.starts_with('.');
+        if !host_ok || !ok(owner) || !ok(repo) {
+            return None;
+        }
+        let key = format!("{host}/{owner}/{repo}").to_ascii_lowercase();
+        (key.len() <= MAX_KEY).then_some(RepoKey(key))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// `host`, `owner` and `repo`.
+    pub fn parts(&self) -> (&str, &str, &str) {
+        let mut parts = self.0.splitn(3, '/');
+        let host = parts.next().unwrap_or_default();
+        let owner = parts.next().unwrap_or_default();
+        (host, owner, parts.next().unwrap_or_default())
+    }
+
+    /// `owner/repo`, as people say it.
+    pub fn short(&self) -> &str {
+        self.0.split_once('/').map_or(&self.0, |(_, rest)| rest)
+    }
+}
+
+impl std::fmt::Display for RepoKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for RepoKey {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        RepoKey::parse(&text).ok_or_else(|| format!("{text} isn't a repository"))
+    }
+}
+
+impl From<RepoKey> for String {
+    fn from(key: RepoKey) -> String {
+        key.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_way_of_writing_a_remote_names_the_same_repository() {
+        let key = |url: &str| RepoKey::parse(url).map(|k| k.to_string());
+        let want = Some("github.com/org/repo".to_owned());
+        for url in [
+            "https://github.com/Org/Repo.git",
+            "https://user:token@github.com/org/repo/",
+            "https://github.com:443/org/repo",
+            "ssh://git@github.com/org/repo.git",
+            "ssh://git@github.com:22/org/repo",
+            "git@github.com:org/repo.git",
+            "github.com/org/repo",
+        ] {
+            assert_eq!(key(url), want, "{url}");
+        }
+        assert_eq!(
+            key("ssh://git@git.example.com:2222/a/b"),
+            Some("git.example.com:2222/a/b".to_owned())
+        );
+        for bad in [
+            "",
+            "/tmp/repo",
+            "file:///tmp/repo",
+            "https://github.com/org",
+            "https://github.com/org/repo/extra",
+            "https://github.com/../repo",
+            "git@github.com:org/re po",
+            "https://github.com/org/..",
+        ] {
+            assert_eq!(key(bad), None, "{bad}");
+        }
+        let parsed = RepoKey::parse("git@github.com:org/repo.git").unwrap();
+        assert_eq!(parsed.parts(), ("github.com", "org", "repo"));
+        assert_eq!(parsed.short(), "org/repo");
+    }
+}

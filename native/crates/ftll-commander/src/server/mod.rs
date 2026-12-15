@@ -128,6 +128,8 @@ pub struct Commander {
     provision: crate::provision::Provision,
     // Auto-updates (U7)
     releases: crate::release::Live,
+    // Repos, not folders (G1)
+    repos: crate::repos::Repos,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,6 +152,12 @@ impl Commander {
     /// The store's state: the overview, switching stores, setting and removing.
     pub fn secrets_state(&self) -> &crate::secrets::Secrets {
         &self.secrets
+    }
+
+    // Repos, not folders (G1)
+    /// The commander's mirrors and its GitHub client.
+    pub fn repos(&self) -> &crate::repos::Repos {
+        &self.repos
     }
 
     // Boat machines (V1)
@@ -250,7 +258,14 @@ impl Commander {
             provision,
             // Auto-updates (U7)
             releases: crate::release::Live::default(),
+            // Repos, not folders (G1)
+            repos: crate::repos::Repos::new(&data),
         });
+        // Repos, not folders (G1): the GitHub client's token, read through the commander.
+        commander
+            .repos
+            .github
+            .set_token(crate::repos::token(Arc::downgrade(&commander)));
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
         tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));

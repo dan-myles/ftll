@@ -1,0 +1,215 @@
+//! The commander's mirrors: one bare repository per [`RepoKey`], the only copy that talks to the
+//! host (docs/REPOS.md §2.2). Fetches are on demand and coalesced per repository: one at a time,
+//! a fetch that finished after a caller asked (or within [`FRESH`]) answers it, and at most
+//! [`MAX_FETCHES`] run across repositories. A failed fetch backs off and the mirror keeps serving
+//! what it has.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use ftll_protocol::repos::RepoKey;
+use tokio::sync::Semaphore;
+
+/// A fetch this recent answers a caller without asking the host again.
+pub const FRESH: Duration = Duration::from_secs(30);
+/// Fetches running at once across repositories: GitHub asks for serial requests.
+pub const MAX_FETCHES: usize = 2;
+/// The longest one git command may take.
+const GIT_DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// The first wait after a failed fetch, doubling to [`BACKOFF_MAX`].
+const BACKOFF: Duration = Duration::from_secs(60);
+const BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
+/// Where the mirrors live, under the commander's data folder.
+pub const FOLDER: &str = "repos";
+
+/// How a fetch was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fetched {
+    /// This call asked the host.
+    Fetched,
+    /// A fetch that finished after this call asked, or within [`FRESH`], answered it.
+    Joined,
+}
+
+#[derive(Default)]
+struct State {
+    /// When the last fetch that worked finished.
+    fetched_at: Option<Instant>,
+    /// The last failure: when to try again, how long the next wait is, and why.
+    failed: Option<(Instant, Duration, String)>,
+}
+
+/// Every mirror on this commander.
+pub struct Mirrors {
+    dir: PathBuf,
+    repos: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<State>>>>,
+    slots: Semaphore,
+    /// Fetches sent to a host, for tests and the doctor.
+    asked: AtomicU64,
+    /// For tests: the `upload-pack` a mirror runs on its upstream, to count what the host sees.
+    upload_pack: Mutex<Option<String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Mirrors {
+    pub fn new(data: &Path) -> Mirrors {
+        Mirrors {
+            dir: data.join(FOLDER),
+            repos: Mutex::default(),
+            slots: Semaphore::new(MAX_FETCHES),
+            asked: AtomicU64::new(0),
+            upload_pack: Mutex::default(),
+        }
+    }
+
+    /// Where `key`'s mirror is: `<data>/repos/<host>/<owner>/<repo>.git`.
+    pub fn path(&self, key: &RepoKey) -> PathBuf {
+        let (host, owner, repo) = key.parts();
+        // A port stays in the key (`host:2222`); a colon is a poor folder name on some systems.
+        self.dir
+            .join(host.replace(':', "_"))
+            .join(owner)
+            .join(format!("{repo}.git"))
+    }
+
+    /// Fetches the host asked for since this commander started.
+    pub fn asked(&self) -> u64 {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    #[doc(hidden)]
+    /// For tests: run `program` as the upstream's `git-upload-pack`, to count fetches.
+    pub fn set_upload_pack(&self, program: Option<String>) {
+        *lock(&self.upload_pack) = program;
+    }
+
+    fn state(&self, key: &RepoKey) -> Arc<tokio::sync::Mutex<State>> {
+        lock(&self.repos).entry(key.clone()).or_default().clone()
+    }
+
+    /// Brings `key`'s mirror up to date with `url`, creating it the first time; coalesced as the
+    /// module says. An error says why the host couldn't be reached; the mirror keeps what it had.
+    pub async fn fetch(&self, key: &RepoKey, url: &str) -> Result<Fetched, String> {
+        self.fetch_inner(key, url, false).await
+    }
+
+    /// As [`Mirrors::fetch`], but a fetch that finished before this call doesn't answer it: the
+    /// user pressed Refresh. Still one at a time, so a burst of presses is one fetch.
+    pub async fn refresh(&self, key: &RepoKey, url: &str) -> Result<Fetched, String> {
+        self.fetch_inner(key, url, true).await
+    }
+
+    async fn fetch_inner(&self, key: &RepoKey, url: &str, now: bool) -> Result<Fetched, String> {
+        let asked = Instant::now();
+        let state = self.state(key);
+        // One fetch per repository at a time: a caller that waits here is answered by the one
+        // that ran meanwhile.
+        let mut state = state.lock().await;
+        if let Some(at) = state.fetched_at
+            && (at >= asked || (!now && at.elapsed() < FRESH))
+        {
+            return Ok(Fetched::Joined);
+        }
+        if let Some((until, _, why)) = &state.failed
+            && Instant::now() < *until
+            && !now
+        {
+            return Err(why.clone());
+        }
+        let _slot = self
+            .slots
+            .acquire()
+            .await
+            .map_err(|_| "the commander is stopping".to_owned())?;
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let upload_pack = lock(&self.upload_pack).clone();
+        match update(&self.path(key), url, upload_pack.as_deref()).await {
+            Ok(()) => {
+                state.fetched_at = Some(Instant::now());
+                state.failed = None;
+                Ok(Fetched::Fetched)
+            }
+            Err(why) => {
+                let wait = state
+                    .failed
+                    .as_ref()
+                    .map_or(BACKOFF, |(_, last, _)| (*last * 2).min(BACKOFF_MAX));
+                tracing::warn!(repo = %key, %why, "a mirror's fetch failed");
+                state.failed = Some((Instant::now() + wait, wait, why.clone()));
+                Err(why)
+            }
+        }
+    }
+
+    /// `key`'s branches and tags in its mirror, as `(ref, commit)`.
+    pub async fn refs(&self, key: &RepoKey) -> Result<Vec<(String, String)>, String> {
+        let out = git(
+            &self.path(key),
+            &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags"],
+        )
+        .await?;
+        Ok(out
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(name, oid)| (name.to_owned(), oid.to_owned()))
+            .collect())
+    }
+}
+
+/// Creates the mirror at `path` if it isn't there, points it at `url`, and fetches.
+async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(), String> {
+    if !path.join("HEAD").is_file() {
+        tokio::fs::create_dir_all(path)
+            .await
+            .map_err(|e| format!("making the mirror's folder: {e}"))?;
+        git(path, &["init", "--bare", "--quiet"]).await?;
+        git(path, &["config", "remote.origin.url", url]).await?;
+        // Branches and tags only: `--mirror` would also take every `refs/pull/*` on GitHub.
+        git(path, &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"]).await?;
+        git(path, &["config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"]).await?;
+        // A mirror is read by bundles, never checked out; nothing should repack it mid-read.
+        git(path, &["config", "gc.auto", "0"]).await?;
+    } else {
+        git(path, &["config", "remote.origin.url", url]).await?;
+    }
+    match upload_pack {
+        Some(program) => git(path, &["config", "remote.origin.uploadpack", program]).await?,
+        None => {
+            // Unset fails when it isn't set; that's fine.
+            let _ = git(path, &["config", "--unset", "remote.origin.uploadpack"]).await;
+        }
+    };
+    git(path, &["fetch", "--prune", "--quiet", "origin"]).await?;
+    Ok(())
+}
+
+/// Runs `git args` in `dir` with no prompt, under a deadline; its stdout, or why it failed.
+pub(crate) async fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let run = tokio::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(GIT_DEADLINE, run)
+        .await
+        .map_err(|_| format!("git {} took longer than {} minutes", args[0], GIT_DEADLINE.as_secs() / 60))?
+        .map_err(|e| format!("couldn't run git: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        Err(format!("git {} failed: {line}", args[0]))
+    }
+}

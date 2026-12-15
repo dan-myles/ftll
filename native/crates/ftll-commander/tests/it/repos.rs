@@ -1,0 +1,221 @@
+//! Repositories, not folders (G1, docs/REPOS.md), the commander's half: no test talks to GitHub.
+//!
+//! - The mirror: a burst of threads asking for one repository is one fetch from the host, a
+//!   Refresh is one more, and a host that can't be reached isn't asked again until its backoff ends.
+//! - The GitHub client: a repeated GET is conditional and its 304 answers from what was kept; a 429
+//!   with `retry-after` stops every call until then, without sending any.
+
+use std::convert::Infallible;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use ftll_commander::repos::github::Error;
+use ftll_commander::repos::mirror::Fetched;
+use ftll_protocol::repos::RepoKey;
+use http_body_util::Full;
+use hyper::body::Bytes;
+
+use crate::routing::commander;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// An upstream with one commit on `main`, a working copy that pushes to it, and an `upload-pack`
+/// that writes a line to `count` each time the upstream serves a fetch.
+fn upstream(root: &Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, String) {
+    let bare = root.join("upstream.git");
+    std::fs::create_dir_all(&bare).unwrap();
+    git(&bare, &["init", "--bare", "-q", "-b", "main"]);
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("a.txt"), "one\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "one"]);
+    git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let count = root.join("fetches");
+    let script = root.join("upload-pack.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho fetch >> '{}'\nexec git-upload-pack \"$@\"\n",
+            count.display()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (bare, work, count, script.display().to_string())
+}
+
+fn fetches(count: &Path) -> usize {
+    std::fs::read_to_string(count).map_or(0, |text| text.lines().count())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, _addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let (bare, work, count, script) = upstream(root.path());
+    let mirrors = &commander.repos().mirrors;
+    mirrors.set_upload_pack(Some(script));
+    let key = RepoKey::parse("example.com/org/app").unwrap();
+    let url = bare.to_str().unwrap().to_owned();
+
+    // Six threads start on the repository at once: one fetch, the rest join it.
+    let asks = (0..6).map(|_| mirrors.fetch(&key, &url));
+    let answers = futures_util::future::join_all(asks).await;
+    let fetched = answers.iter().filter(|a| **a == Ok(Fetched::Fetched)).count();
+    let joined = answers.iter().filter(|a| **a == Ok(Fetched::Joined)).count();
+    assert_eq!((fetched, joined), (1, 5), "{answers:?}");
+    assert_eq!(fetches(&count), 1, "the host saw one fetch");
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let refs = mirrors.refs(&key).await.unwrap();
+    assert!(refs.contains(&("refs/heads/main".to_owned(), head)), "{refs:?}");
+
+    // Asked again soon after: answered by the fetch that just ran.
+    assert_eq!(mirrors.fetch(&key, &url).await, Ok(Fetched::Joined));
+    assert_eq!(fetches(&count), 1);
+
+    // A new commit upstream and a Refresh: one more fetch, and the mirror has it.
+    std::fs::write(work.join("a.txt"), "two\n").unwrap();
+    git(&work, &["commit", "-qam", "two"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let presses = (0..3).map(|_| mirrors.refresh(&key, &url));
+    let answers = futures_util::future::join_all(presses).await;
+    assert_eq!(
+        answers.iter().filter(|a| **a == Ok(Fetched::Fetched)).count(),
+        1,
+        "{answers:?}"
+    );
+    assert_eq!(fetches(&count), 2);
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    assert!(mirrors.refs(&key).await.unwrap().contains(&("refs/heads/main".to_owned(), head)));
+
+    // A host that can't be reached: an error that says so, then no more asks until the backoff ends.
+    let gone = RepoKey::parse("example.com/org/gone").unwrap();
+    let missing = root.path().join("nowhere.git").display().to_string();
+    let asked = mirrors.asked();
+    assert!(mirrors.fetch(&gone, &missing).await.is_err());
+    assert!(mirrors.fetch(&gone, &missing).await.is_err());
+    assert_eq!(mirrors.asked(), asked + 1, "the second ask waited out the backoff");
+}
+
+/// What the fake GitHub saw.
+#[derive(Default)]
+struct Seen {
+    requests: Vec<(String, Option<String>, Option<String>)>,
+}
+
+async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let serving = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = serving.clone();
+            tokio::spawn(async move {
+                let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                    let seen = seen.clone();
+                    async move {
+                        let header = |name: &str| {
+                            request
+                                .headers()
+                                .get(name)
+                                .and_then(|v| v.to_str().ok())
+                                .map(str::to_owned)
+                        };
+                        let path = request.uri().path().to_owned();
+                        seen.lock().unwrap().requests.push((
+                            path.clone(),
+                            header("authorization"),
+                            header("if-none-match"),
+                        ));
+                        let reply = hyper::Response::builder()
+                            .header("x-ratelimit-limit", "5000")
+                            .header("x-ratelimit-remaining", "4999")
+                            .header("x-ratelimit-reset", "4102444800");
+                        let reply = match path.as_str() {
+                            "/user/repos" if header("if-none-match").as_deref() == Some("\"v1\"") => {
+                                reply.status(304).body(Full::new(Bytes::new()))
+                            }
+                            "/user/repos" => reply
+                                .status(200)
+                                .header("etag", "\"v1\"")
+                                .body(Full::new(Bytes::from(r#"[{"full_name":"org/app"}]"#))),
+                            _ => reply
+                                .status(429)
+                                .header("retry-after", "120")
+                                .body(Full::new(Bytes::from(r#"{"message":"slow down"}"#))),
+                        };
+                        Ok::<_, Infallible>(reply.unwrap())
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, _addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let (base, seen) = fake_github().await;
+    let github = &commander.repos().github;
+    github.point_at(&base, Arc::new(|| Some("t0k".to_owned())));
+
+    let first = github.get("/user/repos").await.unwrap();
+    let again = github.get("/user/repos").await.unwrap();
+    assert_eq!(first, again, "the 304 answered from what was kept");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.requests.len(), 2);
+        assert_eq!(seen.requests[0].1.as_deref(), Some("Bearer t0k"));
+        assert_eq!(seen.requests[1].2.as_deref(), Some("\"v1\""), "the second GET was conditional");
+    }
+    let budget = github.budget();
+    assert_eq!((budget.remaining, budget.limit), (Some(4999), Some(5000)));
+    assert!(budget.authenticated);
+
+    // A 429 with retry-after: FTLL waits that long, and asks nothing meanwhile.
+    let before = ftll_store::now();
+    let Err(Error::Limited { until }) = github.get("/search/code?q=x").await else {
+        panic!("a 429 is a limit");
+    };
+    assert!(
+        (before + 119_000..=ftll_store::now() + 121_000).contains(&until),
+        "waits retry-after: {until} from {before}"
+    );
+    let sent = github.sent();
+    assert_eq!(
+        github.get("/user/repos").await,
+        Err(Error::Limited { until }),
+        "every call waits"
+    );
+    assert_eq!(github.sent(), sent, "and nothing was sent");
+    assert_eq!(github.budget().waiting_until, Some(until));
+}
