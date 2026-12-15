@@ -535,5 +535,11 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
         })
         .await
         .unwrap();
-    assert!(context.is_none(), "and runs as an ordinary thread: {context:?}");
+    // Issues agents file (I1): an ordinary thread hears only the line about filing issues.
+    assert!(
+        context
+            .as_ref()
+            .is_some_and(|c| c.text == ftll_commander::hub::context::ISSUE_LINE),
+        "and runs as an ordinary thread: {context:?}"
+    );
 }
