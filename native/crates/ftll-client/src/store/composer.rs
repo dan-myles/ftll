@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(view.queue[0].error, None);
     }
 
-    /// Regression (third review of #5): every failure read "Not delivered", and Discard made the
+    /// Regression: every failure read "Not delivered", and Discard made the
     /// message look delivered, offering "Edit from here" for one the agent never had.
     #[test]
     fn an_undelivered_message_says_whether_the_agent_may_have_it() {
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(state(&view, "c"), None);
     }
 
-    /// Sixth review of #5: a message back in the queue keeps its transcript item. Removed, it
+    /// A message back in the queue keeps its transcript item. Removed, it
     /// stays there discarded if it may have arrived, and goes if it never did.
     #[test]
     fn a_returned_message_keeps_its_item_and_removing_it_says_what_is_known() {
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(items, ["a", "b"]);
     }
 
-    /// Seventh review of #5: a rewind past a returned message's item leaves an ordinary queued
+    /// A rewind past a returned message's item leaves an ordinary queued
     /// message, as the satellite's store does.
     #[test]
     fn a_rewind_past_a_returned_message_unlinks_its_queue_entry() {
