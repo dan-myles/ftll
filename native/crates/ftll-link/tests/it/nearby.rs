@@ -8,6 +8,12 @@ use ftll_link::nearby::{Browser, Seen, commander_data};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_commander_on_the_lan_is_found_by_name() {
+    // GitHub's hosted runners don't deliver LAN multicast between processes, so mDNS discovery
+    // can't be tested there; ci.yml sets this on hosted runners only. Real Macs run it.
+    if std::env::var_os("FTLL_TEST_NO_LAN_MULTICAST").is_some_and(|value| !value.is_empty()) {
+        eprintln!("skipped: no LAN multicast on this runner (FTLL_TEST_NO_LAN_MULTICAST)");
+        return;
+    }
     let bind = |secret| async move {
         let mut options = iroh::Options::new(secret, Relay::Off);
         options.accept = true;

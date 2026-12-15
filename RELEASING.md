@@ -54,6 +54,22 @@ keychain, and a `CARGO_HOME` of the runner's own, and fails the job if `HOME` or
 the account's. They use the account's `~/.rustup` toolchain and `~/.cargo/bin` rustup proxies
 without changing them, and nothing that caches or cleans `CARGO_HOME` (rust-cache) runs there.
 
+## Main's CI
+
+Workers merge on local checks; CI is the safety net. GitHub's hosted macOS runners are too scarce
+to test every push, so `ci.yml` splits it:
+
+- **Every push to main and every pull request**: the fast checks. `cargo fmt --check` and
+  `cargo lint` on Linux, web, native-deps and slop. A newer push cancels an older run.
+- **Every two hours** (`schedule`, minute 23): the full run on main's head. fmt, lint and
+  `cargo test --workspace` on hosted macOS and Linux, plus the rest. It is never cancelled, so main
+  always has a recent green or red. Start one by hand with `gh workflow run ci.yml --ref main`.
+- **On hosted runners** the two mDNS tests (LAN discovery) skip with a printed reason
+  (`FTLL_TEST_NO_LAN_MULTICAST`): hosted VMs don't deliver multicast. Real Macs run them.
+
+When the full run fails, the failing test and commit go to the coordinator, who routes them to the
+owner.
+
 ## Check an install
 
 `install.sh --from DIR` installs from assets in DIR instead of downloading them. Try it in a
