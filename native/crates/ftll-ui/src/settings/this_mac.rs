@@ -83,10 +83,19 @@ fn line(th: &Theme, key: &str, label: String, value: String, mono: bool) -> El {
         .border_sides(glass::BOTTOM, th.line)
         .child(text::line(th, label, text::UI).color(th.ink3).w(168.0))
         .child(
-            text::para(th, value, if mono { text::CODE } else { text::UI })
-                .color(th.ink)
-                .grow(1.0)
-                .shrink(),
+            text::para(
+                th,
+                // A path wraps at its slashes, however long the home folder's name is.
+                if mono {
+                    value.replace('/', "/\u{200B}")
+                } else {
+                    value
+                },
+                if mono { text::CODE } else { text::UI },
+            )
+            .color(th.ink)
+            .grow(1.0)
+            .shrink(),
         )
 }
 
@@ -165,7 +174,8 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             th,
             &format!("this-mac-service-{label}"),
             localized!(th, "Login service", "Servicio de inicio"),
-            format!("{label}  ({})", file.display()),
+            // The file names the service (`dev.ftll.up.plist`); one path wraps where two can't.
+            file.display().to_string(),
             true,
         ));
     }
