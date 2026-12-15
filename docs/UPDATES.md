@@ -58,7 +58,8 @@ Takeaways:
 
 `.github/workflows/nightly.yml` builds main every night if it changed since the last nightly. It
 uses the same build and publish jobs as a tagged release, marks the release as a prerelease, and
-keeps the newest seven nightlies.
+keeps the newest seven nightlies. A nightly has no local gate behind it, so it runs the full
+macOS test step on the self-hosted release Mac, and a failing test means no nightly that night.
 
 ### Signatures
 

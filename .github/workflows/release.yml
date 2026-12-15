@@ -56,8 +56,11 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
-      # fmt, lint, slop, web and native-deps; the tests are the local gate's (RELEASING.md).
+      # fmt, lint, slop, web and native-deps; a tagged release's tests are the local gate's
+      # (RELEASING.md). A nightly (inputs.tag) has no local gate, so it runs the macOS tests here
+      # on the self-hosted Mac, and a failing test stops that night's nightly.
       release_gate: true
+      nightly_tests: ${{ inputs.tag && true || false }}
 
   build:
     name: build (${{ matrix.target }})
