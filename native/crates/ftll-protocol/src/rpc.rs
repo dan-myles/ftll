@@ -132,6 +132,12 @@ pub enum Request {
     DeviceWatch {
         lease: String,
     },
+    // Baku (B1)
+    /// Watch `thread`'s 3D scene: the reply ([`crate::fleet::Reply::Watching`]) carries a
+    /// [`crate::lane::LaneKind::Stage`] ticket. Frames render only while a lane is open.
+    SceneWatch {
+        thread: ThreadId,
+    },
     // Fleet UI
     /// The fleet: every machine with its status, route, load, backend and loadout, and (for an
     /// `admin` client) every device. [`StreamItem::Fleet`] now, then again whenever it changes.

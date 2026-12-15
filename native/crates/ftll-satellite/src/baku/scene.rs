@@ -578,6 +578,106 @@ pub async fn end(home: &Home, thread: &ThreadId) {
     scenes().remove(thread);
 }
 
+// The 3D tab (B1, docs/FLEET.md §9.4)
+/// FTLL's viewport camera: it frames every visible mesh from `params.yaw` and `params.pitch`,
+/// lights a scene that has no light, renders to `params.path`, then throws, so Baku's atomic
+/// rollback takes the camera and light away again and the agent's scene is as it was. The
+/// thrown message carries the render's time.
+const VIEWPORT: &str = r#"
+const yaw = params.yaw, pitch = params.pitch;
+const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+let meshes = 0, lights = 0;
+for (const o of D.objects) {
+  if (o.type === 'LIGHT') lights += 1;
+  if (o.type !== 'MESH' || o.hide_render) continue;
+  meshes += 1;
+  for (const corner of o.bound_box) {
+    const w = o.matrix_world.matmul(new Vector([corner[0], corner[1], corner[2]]));
+    for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], w[i]); hi[i] = Math.max(hi[i], w[i]); }
+  }
+}
+const mid = meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
+const radius = meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2;
+const data = D.cameras.new('ftll-view');
+data.lens = 50;
+const cam = D.objects.new('ftll-view', data);
+C.scene.collection.objects.link(cam);
+// The narrower of the two angles, so the whole scene fits either way.
+const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
+const far = radius / Math.sin(fov / 2) * 1.15;
+cam.location = [
+  mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
+  mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
+  mid[2] + far * Math.sin(pitch),
+];
+cam.rotation_euler = new Vector(mid).sub(cam.location).to_track_quat('-Z', 'Y').to_euler();
+data.clip_end = far * 4 + radius * 4;
+C.scene.camera = cam;
+if (!lights) {
+  const sun = D.objects.new('ftll-sun', D.lights.new('ftll-sun', 'SUN'));
+  sun.data.energy = 3;
+  sun.rotation_euler = [0.7, 0.2, yaw + 0.6];
+  C.scene.collection.objects.link(sun);
+}
+const out = await ba.render.frame(params.render);
+throw new Error('ftll-view:' + Math.round(out.render_ms ?? 0));
+"#;
+
+/// Renders `thread`'s scene from FTLL's viewport camera at `size`, `yaw` and `pitch` into `path`,
+/// with Workbench (`draft`) or EEVEE, falling back to Cycles where Baku has no GPU. Answers how
+/// long the render took. Waits behind the agent's own call, if one runs.
+pub async fn view(
+    home: &Home,
+    scene: &Scene,
+    path: &Path,
+    size: (u32, u32),
+    yaw: f32,
+    pitch: f32,
+    draft: bool,
+) -> Result<u32, String> {
+    let _one = scene.lock.lock().await;
+    let preset = if draft { "workbench" } else { "eevee_fast" };
+    let attempts = [
+        // Transparent film: draft and final frames sit on the panel's own colour, so a drag
+        // doesn't flash between Workbench's white and EEVEE's black.
+        json!({ "preset": preset, "width": size.0, "height": size.1, "attach": "none", "path": path, "film_transparent": true }),
+        json!({ "engine": "CYCLES", "samples": 4, "width": size.0, "height": size.1, "attach": "none", "path": path, "film_transparent": true }),
+    ];
+    let mut last = String::new();
+    for render in attempts {
+        let aspect = size.1 as f32 / size.0.max(1) as f32;
+        let params = json!({ "yaw": yaw, "pitch": pitch, "aspect": aspect, "render": render });
+        let ran = ba(
+            home,
+            &scene.session,
+            "script.run",
+            &json!({ "code": VIEWPORT, "params": params, "timeout_ms": 120_000 }),
+            Duration::from_secs(180),
+        )
+        .await;
+        match ran {
+            // The script always throws once it rendered: that is its way back to the scene as it was.
+            Err(why) if why.contains("ftll-view:") => {
+                let ms = why
+                    .split("ftll-view:")
+                    .nth(1)
+                    .and_then(|rest| {
+                        rest.chars()
+                            .take_while(char::is_ascii_digit)
+                            .collect::<String>()
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                return Ok(ms);
+            }
+            Err(why) => last = why,
+            Ok(_) => last = "the viewport script didn't render".into(),
+        }
+    }
+    Err(last)
+}
+
 /// Whether Baku still holds this thread's session (after a satellite restart, say).
 async fn adopt(home: &Home, thread: &ThreadId) -> bool {
     let session = session_name(thread);
@@ -721,6 +821,71 @@ mod tests {
                 .is_err(),
             "closed means closed"
         );
+    }
+
+    /// The viewport camera renders a scene that has no camera or light of its own, from two
+    /// sides, and leaves nothing behind: the agent's scene is as it was. Run explicitly with a
+    /// real `ba` (as above).
+    #[tokio::test]
+    #[ignore = "needs a real Baku: FTLL_BAKU_BIN"]
+    async fn the_viewport_renders_any_scene_and_leaves_it_as_it_was() {
+        assert!(std::env::var_os("FTLL_BAKU_BIN").is_some(), "set FTLL_BAKU_BIN");
+        let data = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let home = Home::new(data.path());
+        let thread = ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple()));
+        let act = |v: Value| ftll_mcp::tools::three_d::action(&v).unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "open", "width": 320, "height": 180})),
+        )
+        .await
+        .unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "run", "code": "bpy.ops.mesh.primitive_ico_sphere_add({subdivisions: 2, radius: 1}); bpy.ops.mesh.primitive_cube_add({size: 1, location: [2, 0, 0]})"})),
+        )
+        .await
+        .unwrap();
+        let scene = scenes().get(&thread).unwrap();
+        let mut times = Vec::new();
+        for (i, (yaw, draft)) in [(0.0, false), (1.5, true), (1.5, false)].into_iter().enumerate() {
+            let path = data.path().join(format!("v{i}.png"));
+            let started = std::time::Instant::now();
+            view(&home, &scene, &path, (480, 270), yaw, 0.4, draft)
+                .await
+                .unwrap();
+            times.push(started.elapsed().as_millis());
+            let png = std::fs::read(&path).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+        }
+        assert_ne!(
+            std::fs::read(data.path().join("v0.png")).unwrap(),
+            std::fs::read(data.path().join("v2.png")).unwrap(),
+            "another side"
+        );
+        println!("viewport frames end to end, ms: {times:?}");
+        if let Some(keep) = std::env::var_os("FTLL_BAKU_KEEP") {
+            for i in 0..3 {
+                let _ = std::fs::copy(
+                    data.path().join(format!("v{i}.png")),
+                    std::path::Path::new(&keep).join(format!("v{i}.png")),
+                );
+            }
+        }
+        let inspected = call(&home, &thread, checkout.path(), act(json!({"action": "inspect"})))
+            .await
+            .unwrap();
+        let text = inspected.to_string();
+        assert!(
+            !text.contains("ftll-view") && !text.contains("ftll-sun"),
+            "nothing left behind: {text}"
+        );
+        end(&home, &thread).await;
     }
 
     #[test]

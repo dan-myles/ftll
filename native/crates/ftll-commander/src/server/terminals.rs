@@ -38,7 +38,7 @@ fn thread_of(request: &Request) -> Option<&ThreadId> {
 }
 
 /// The link to the machine `thread` lives on.
-async fn machine_link(commander: &Arc<Commander>, thread: &ThreadId) -> Result<Link, RpcError> {
+pub(super) async fn machine_link(commander: &Arc<Commander>, thread: &ThreadId) -> Result<Link, RpcError> {
     let wanted = thread.clone();
     let machine = commander.read(move |core| core.thread_machine(&wanted)).await?;
     match commander.linked(&machine) {

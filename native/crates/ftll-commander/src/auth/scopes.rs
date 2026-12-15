@@ -53,6 +53,8 @@ pub fn required(request: &Request) -> Scope {
         // Build hosts and device mirrors (F1): watching is reading; the relay drops input
         // without `operate`.
         Request::DeviceWatch { .. } => Scope::Read,
+        // Baku (B1): watching and orbiting a scene is looking.
+        Request::SceneWatch { .. } => Scope::Read,
     }
 }
 
@@ -298,6 +300,8 @@ pub fn describe(request: &Request) -> String {
         }
         // Build hosts and device mirrors (F1)
         Request::DeviceWatch { .. } => "watch a device".into(),
+        // Baku (B1)
+        Request::SceneWatch { .. } => "watch a 3D scene".into(),
     }
 }
 

@@ -8,11 +8,13 @@
 //! - [`setup`]: installing the pinned Baku.
 //! - [`auto`]: installing it in the background where the `fleet.3d` setting wants it.
 //! - [`scene`]: each thread's scene, driven by `ftll_3d`.
+//! - [`stage`]: a scene on a stage lane, for the 3D tab.
 
 pub mod auto;
 pub mod scene;
 pub mod settle;
 pub mod setup;
+pub mod stage;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

@@ -53,57 +53,113 @@ pub fn handle(
             ));
             return;
         };
-        let payload = match Payload::json(&ClientRequest::new(id, Request::DeviceWatch { lease })) {
-            Ok(payload) => payload,
-            Err(error) => {
-                let _ = incoming.fail(internal(error));
-                return;
-            }
-        };
-        let reply = match host.link.request_raw(payload, WAIT).await {
-            Ok(reply) => reply.decode::<Reply>().map_err(internal),
-            Err(LinkError::Remote(error)) => Err(error),
-            Err(error) => Err(RpcError::new(
-                ErrorCode::Unreachable,
-                format!("the device host's link failed: {error}"),
-            )),
-        };
-        let ticket = match reply {
-            Ok(Reply::Fleet(FleetReply::Watching { ticket })) => ticket,
-            Ok(_) => {
-                let _ = incoming.fail(internal("the device host answered a watch with something else"));
-                return;
-            }
+        watch(
+            &host.link,
+            Request::DeviceWatch { lease },
+            LaneKind::Screen,
+            incoming,
+            &link,
+            id,
+            typing,
+        )
+        .await;
+    });
+}
+
+// Baku (B1)
+/// Answers an app's `SceneWatch`: the thread's own machine renders its scene, and its stage lane
+/// is relayed. Orbiting is looking, so `read` may send it.
+pub fn scene(
+    commander: &Arc<Commander>,
+    incoming: IncomingRequest,
+    link: &Link,
+    id: RequestId,
+    thread: ftll_protocol::ThreadId,
+) {
+    let commander = commander.clone();
+    let link = link.clone();
+    tokio::spawn(async move {
+        let satellite = match super::terminals::machine_link(&commander, &thread).await {
+            Ok(satellite) => satellite,
             Err(error) => {
                 let _ = incoming.fail(error);
                 return;
             }
         };
-        let upstream = match host.link.accept_lane(&ticket).await {
-            Ok(lane) => lane,
-            Err(error) => {
-                let _ = incoming.fail(internal(error));
-                return;
-            }
-        };
-        let (ticket, pending) = match link.open_lane(LaneKind::Screen, None) {
-            Ok(opened) => opened,
-            Err(error) => {
-                let _ = incoming.fail(internal(error));
-                return;
-            }
-        };
-        if incoming
-            .reply(&Reply::Fleet(FleetReply::Watching { ticket }))
-            .is_err()
-        {
+        watch(
+            &satellite,
+            Request::SceneWatch { thread },
+            LaneKind::Stage,
+            incoming,
+            &link,
+            id,
+            true,
+        )
+        .await;
+    });
+}
+
+/// Asks `host` for `request`'s lane, opens one of `kind` to the app on `link`, answers it, and
+/// relays the two until either ends.
+async fn watch(
+    host: &Link,
+    request: Request,
+    kind: LaneKind,
+    incoming: IncomingRequest,
+    link: &Link,
+    id: RequestId,
+    typing: bool,
+) {
+    let payload = match Payload::json(&ClientRequest::new(id, request)) {
+        Ok(payload) => payload,
+        Err(error) => {
+            let _ = incoming.fail(internal(error));
             return;
         }
-        let Ok(downstream) = pending.accepted().await else {
+    };
+    let reply = match host.request_raw(payload, WAIT).await {
+        Ok(reply) => reply.decode::<Reply>().map_err(internal),
+        Err(LinkError::Remote(error)) => Err(error),
+        Err(error) => Err(RpcError::new(
+            ErrorCode::Unreachable,
+            format!("the machine's link failed: {error}"),
+        )),
+    };
+    let ticket = match reply {
+        Ok(Reply::Fleet(FleetReply::Watching { ticket })) => ticket,
+        Ok(_) => {
+            let _ = incoming.fail(internal("the machine answered a watch with something else"));
             return;
-        };
-        relay(upstream, downstream, typing).await;
-    });
+        }
+        Err(error) => {
+            let _ = incoming.fail(error);
+            return;
+        }
+    };
+    let upstream = match host.accept_lane(&ticket).await {
+        Ok(lane) => lane,
+        Err(error) => {
+            let _ = incoming.fail(internal(error));
+            return;
+        }
+    };
+    let (ticket, pending) = match link.open_lane(kind, None) {
+        Ok(opened) => opened,
+        Err(error) => {
+            let _ = incoming.fail(internal(error));
+            return;
+        }
+    };
+    if incoming
+        .reply(&Reply::Fleet(FleetReply::Watching { ticket }))
+        .is_err()
+    {
+        return;
+    }
+    let Ok(downstream) = pending.accepted().await else {
+        return;
+    };
+    relay(upstream, downstream, typing).await;
 }
 
 /// Copies the host's frames to the app and the app's input to the host until either side ends.

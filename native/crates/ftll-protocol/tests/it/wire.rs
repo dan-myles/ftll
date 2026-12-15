@@ -83,6 +83,8 @@ fn every_request() -> Vec<Request> {
         Request::DeviceWatch {
             lease: "ftll-t-1".into(),
         },
+        // Baku (B1)
+        Request::SceneWatch { thread: "t1".into() },
         Request::SubscribeBoard {
             view: BoardView::tasks("p1".into(), 20),
         },
@@ -103,6 +105,7 @@ fn every_request() -> Vec<Request> {
             | Request::TerminalList { .. }
             // Build hosts and device mirrors (F1)
             | Request::DeviceWatch { .. }
+            | Request::SceneWatch { .. }
             | Request::SubscribeFleet
             | Request::SubscribeHub
             | Request::SubscribeGrep { .. }
