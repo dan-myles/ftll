@@ -42,7 +42,7 @@ assigned, created, closed; `query`), `issue` (`number`), and `issue_act` (`numbe
 close with `reason` completed or not_planned; reopen; labels or assignees with `add` and `remove`). `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
-folder a git repository. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
+folder a git repository with an optional `remote`. `github_budget` reads the commander's last GitHub API limits. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
 the ports a running one listens on; `run_script` and `stop_script` (`thread`, `script`) run and stop one, once \
 the user trusted the project.",
     project_schema,
@@ -90,6 +90,7 @@ fn project_schema() -> Value {
             // Projects and scripts (U5)
             "thread",
             "url",
+            "remote",
             "parent",
             "job",
             "query",

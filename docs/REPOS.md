@@ -229,6 +229,10 @@ One protocol change for the model and the satellite steps, at main's number plus
    the list locally. An address still works while GitHub limits API requests. Setup takes an address
    for the first project. Both paths send `placement.repo_add`. The app no longer offers the folder
    chooser, New scratch thread or Turn into project.
-   Still to come in 3b are the "Not a git repo" state, machine tiles listing their repositories
-   and the GitHub budget in Settings.
+   **3b, placement and status.** The new-thread picker and the empty thread’s machine menu say
+   which machines need a clone. Machines lists each checkout and shows the first copy being
+   prepared on a chosen machine until the shell reports it or the request ends. A migrated folder
+   offers Make it a repo, with an optional origin. Settings, Source control and
+   `ftll_project github_budget` read the commander’s last rate limit and retry time through
+   `placement.github_budget` (protocol 116). Opening Settings sends nothing to GitHub.
 4. The e2e.

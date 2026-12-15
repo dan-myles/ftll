@@ -400,7 +400,29 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
         // Approvals: the trust card says it already.
         (_, Some(_)) if s.approvals.trust.is_some() => return None,
         (_, Some(error)) => error.clone(),
-        _ => return None,
+        _ => {
+            let (machine, repo) = crate::machines::picker::preparing(s)?;
+            let name = crate::machines::name_of(s, machine);
+            return Some(
+                row()
+                    .key("preparing-checkout")
+                    .role("status")
+                    .w_full()
+                    .min_h(theme::size::BAR)
+                    .px(space::X5)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(parts::mark(th, Status::Running))
+                    .child(
+                        text::clipped(
+                            th,
+                            localized!(th, "Preparing {repo} on {name}", "Preparando {repo} en {name}"),
+                            text::UI,
+                        )
+                        .color(th.ink2),
+                    ),
+            );
+        }
     };
     Some(
         row()

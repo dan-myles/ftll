@@ -161,6 +161,61 @@ fn the_scripts_menu_runs_a_script_shows_its_port_and_stops_it() {
     );
 }
 
+#[test]
+fn a_migrated_folder_needs_git_before_it_can_start_a_thread() {
+    let (mut rt, sent) = runtime(super::scenes::folder);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("ftll · Not a git repo"))
+    );
+    press(&mut rt, "init-cancel");
+    press(&mut rt, "new-thread-p-ftll");
+    assert!(rt.find("init-dialog").is_some());
+    assert!(rt.state.opening().is_none());
+    rt.update(|s, _| s.scripts.init.as_mut().unwrap().remote = rune::TextEdit::new("bad"));
+    step(&mut rt);
+    press(&mut rt, "init-go");
+    assert!(rt.find("init-error").is_some());
+    rt.update(|s, _| s.scripts.init.as_mut().unwrap().remote = rune::TextEdit::new("acme/site"));
+    step(&mut rt);
+    press(&mut rt, "init-go");
+    let init = |c: &Command| is_repo(c, |r| matches!(r, repo::Command::GitInit { .. }));
+    let (request, command) = sent.last(init);
+    assert_eq!(
+        command,
+        Command::Repo(repo::Command::GitInit {
+            project: "p-ftll".into(),
+            remote: Some("https://github.com/acme/site.git".into()),
+        })
+    );
+    press(&mut rt, "init-go");
+    assert_eq!(sent.last(init).0, request, "one init in flight");
+    answer(
+        &mut rt,
+        &request,
+        Err(RpcError::new(ErrorCode::BadRequest, "read only")),
+    );
+    assert!(rt.find("init-error").is_some());
+    press(&mut rt, "init-cancel");
+    press(&mut rt, "new-thread-p-ftll");
+    press(&mut rt, "init-go");
+    let (second, command) = sent.last(init);
+    assert!(matches!(
+        command,
+        Command::Repo(repo::Command::GitInit { remote: None, .. })
+    ));
+    answer(&mut rt, &request, Ok(Reply::Accepted));
+    assert!(rt.find("init-dialog").is_some());
+    answer(&mut rt, &second, Ok(Reply::Accepted));
+    assert!(rt.find("init-dialog").is_none());
+    assert_eq!(
+        rt.state.store.shell.projects[0].git,
+        Some(false),
+        "wait for the shell"
+    );
+}
+
 /// Add a repo (G1): picked from the commander's GitHub list, added by its address through the
 /// commander, and gone once it is a project. A clone already running is followed and stopped.
 #[test]

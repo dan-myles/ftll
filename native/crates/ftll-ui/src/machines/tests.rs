@@ -382,7 +382,9 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
         s.close_picker();
     });
     press(&mut rt, "new-thread-p-site");
-    assert!(rt.find("place-dialog").is_some(), "three machines hold website");
+    assert!(rt.find("place-dialog").is_some());
+    assert!(rt.find("place-studio").is_some(), "studio can clone website");
+    assert!(!super::picker::machines(&rt.state, &"p-site".into()).contains(&"studio".into()));
     assert!(recorder.sent.lock().unwrap().is_empty());
     // studio was last time's choice and is highlighted; pi is offline and can't be picked.
     rt.click("place-pi");
@@ -391,6 +393,7 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
         recorder.sent.lock().unwrap().is_empty(),
         "an offline machine is not a choice"
     );
+    rt.update(|s, _| s.store.fleet.as_mut().unwrap().machines.reverse());
     key(&mut rt, Key::Enter);
     let create = |on| {
         Command::Placement(placement::Command::ThreadCreate {
@@ -407,6 +410,35 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
             machine: "studio".into()
         })
     );
+    assert!(rt.find("preparing-checkout").is_some());
+    press(&mut rt, "rail-machines");
+    press(&mut rt, "fleet-tabs-Machines");
+    assert_eq!(
+        text(&rt, "machine-preparing-studio").as_deref(),
+        Some("Preparing acme/website")
+    );
+    assert_eq!(
+        text(&rt, "machine-repos-this-mac").as_deref(),
+        Some("acme/website")
+    );
+    rt.update(|s, _| {
+        let mut fleet = scenes::fleet();
+        fleet.machines[0].host.as_mut().unwrap().roles.cordon = true;
+        scenes::with_fleet(s, fleet);
+        assert_eq!(
+            super::picker::targets(s, &"p-site".into()),
+            vec![ftll_protocol::MachineId::from("pi")]
+        );
+        s.apply(Update::Failed {
+            request: s.opening().unwrap(),
+            command: None,
+            error: RpcError::new(ftll_protocol::ErrorCode::BadRequest, "offline"),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("machine-preparing-studio").is_none());
+    rt.update(|s, _| scenes::with_fleet(s, scenes::fleet()));
+    rt.frame(1.0 / 60.0);
     // Auto stays the plain command; a project on one machine never asks.
     press(&mut rt, "new-thread-p-site");
     press(&mut rt, "place-auto");

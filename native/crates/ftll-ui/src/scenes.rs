@@ -366,6 +366,8 @@ pub const SCENES: &[Scene] = &[
     ("machines-diverged", crate::machines::scenes::diverged),
     ("machines-remirror", crate::machines::scenes::remirror),
     ("machines-picker", crate::machines::scenes::picker),
+    ("repo-folder", crate::scripts::scenes::folder),
+    ("repo-preparing", crate::machines::scenes::preparing),
     ("machines-offline-thread", crate::machines::scenes::offline_thread),
     // SSH bootstrap (P2)
     ("machines-ssh", crate::machines::scenes::ssh_form),

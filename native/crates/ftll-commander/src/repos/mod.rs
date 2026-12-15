@@ -193,7 +193,7 @@ pub async fn copy_for_thread(
 }
 
 /// Expired waits no longer block requests, even if the client has made no calls since.
-fn budget(commander: &Commander) -> ftll_protocol::repos::GitHubBudget {
+pub(crate) fn budget(commander: &Commander) -> ftll_protocol::repos::GitHubBudget {
     let budget = commander.repos().github.budget();
     ftll_protocol::repos::GitHubBudget {
         remaining: budget.remaining,

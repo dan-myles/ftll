@@ -97,6 +97,8 @@ pub struct Settings {
     pub this_mac: this_mac::ThisMac,
     slack: Option<slack::Picker>,
     repositories: Option<repositories::Draft>,
+    github_request: Option<RequestId>,
+    github_budget: Option<ftll_protocol::repos::GitHubBudget>,
 }
 
 impl Settings {
@@ -281,11 +283,18 @@ impl State {
         self.settings.slack = None;
         self.settings.repositories = None;
         self.settings.page = page;
+        self.settings.github_request = None;
+        self.settings.github_budget = None;
         self.settings.query = TextEdit::default();
         self.settings.error = None;
         self.keys.page = page == Page::Keybindings;
         self.keys.recording = None;
         match page {
+            Page::SourceControl if self.outbox.is_some() => {
+                self.settings.github_request = self.send(Command::Placement(
+                    ftll_protocol::placement::Command::GitHubBudget,
+                ));
+            }
             Page::Providers => self.list_providers(),
             Page::Tools => self.list_tools(),
             // BYOK (K1)
@@ -521,6 +530,17 @@ impl State {
             Update::Failed { request, error, .. } => (request, Err(error)),
             _ => return,
         };
+        if self.settings.github_request.as_ref() == Some(request) {
+            self.settings.github_request = None;
+            match outcome {
+                Ok(Reply::Repos(ftll_protocol::repos::Reply::Budget { budget })) => {
+                    self.settings.github_budget = Some(budget.clone())
+                }
+                Err(error) => self.settings.error = Some(error.message.clone()),
+                _ => {}
+            }
+            return;
+        }
         let Some(asked) = self.settings.asked.remove(request) else {
             return;
         };

@@ -57,6 +57,7 @@ pub struct ScriptsUi {
     /// What the last action said, under the scripts in the menu.
     pub said: Option<String>,
     pub clone: Option<CloneDialog>,
+    init: Option<Init>,
     /// Clones the machines reported, running first.
     pub clones: Vec<CloneJob>,
     clones_asking: Option<RequestId>,
@@ -71,6 +72,14 @@ pub struct ScriptsUi {
     pub admission: glass::Admission,
     /// The clock, for polls.
     now: f64,
+}
+
+/// Make a migrated folder a repository on its original machine.
+struct Init {
+    project: ftll_protocol::ProjectId,
+    remote: TextEdit,
+    request: Option<RequestId>,
+    error: Option<String>,
 }
 
 /// The clone dialog.
@@ -119,8 +128,13 @@ impl ScriptsUi {
         (is(&self.clones_asking) && !self.clones.is_empty())
             || self.acting.contains_key(request)
             || is(&self.undoing)
+            || self.init.as_ref().is_some_and(|i| is(&i.request))
             || self.clone.as_ref().is_some_and(|c| is(&c.starting))
             || self.restore.as_ref().is_some_and(|r| is(&r.restoring))
+    }
+
+    pub(crate) fn initializing(&self, request: &RequestId) -> bool {
+        self.init.as_ref().and_then(|init| init.request.as_ref()) == Some(request)
     }
 
     /// The selected thread's runs going.
@@ -147,6 +161,7 @@ impl ScriptsUi {
     /// A dialog of this module is open.
     pub fn dialog(&self) -> bool {
         self.clone.is_some()
+            || self.init.is_some()
             || self
                 .restore
                 .as_ref()
@@ -238,11 +253,76 @@ impl State {
         }
     }
 
+    pub(crate) fn init_changed(&mut self) {
+        if let Some(init) = &self.scripts.init
+            && !self
+                .store
+                .shell
+                .projects
+                .iter()
+                .any(|p| p.id == init.project && p.git == Some(false) && !p.sidebar.scratch)
+        {
+            self.scripts.init = None;
+        }
+    }
+
+    /// A folder from before repository placement needs an explicit git init.
+    pub(crate) fn needs_init(&mut self, project: &ftll_protocol::ProjectId) -> bool {
+        if !self
+            .store
+            .shell
+            .projects
+            .iter()
+            .any(|p| &p.id == project && p.git == Some(false) && !p.sidebar.scratch)
+        {
+            return false;
+        }
+        self.scripts.init = Some(Init {
+            project: project.clone(),
+            remote: TextEdit::default(),
+            request: None,
+            error: None,
+        });
+        true
+    }
+
+    fn confirm_init(&mut self) {
+        let Some(init) = &mut self.scripts.init else {
+            return;
+        };
+        if init.request.is_some() {
+            return;
+        }
+        let project = init.project.clone();
+        let remote = if init.remote.text.trim().is_empty() {
+            None
+        } else if let Some(url) = repo::github_url(&init.remote.text)
+            .filter(|url| ftll_protocol::repos::RepoKey::parse(url).is_some())
+        {
+            Some(url)
+        } else {
+            init.error = Some(localized!(
+                self.keys.remembered.language,
+                "Enter a repository address or leave the origin blank.",
+                "Escribe la dirección del repositorio o deja el origen en blanco."
+            ));
+            return;
+        };
+        let request = self.send_repo(repo::Command::GitInit { project, remote });
+        if let Some(init) = &mut self.scripts.init {
+            init.request = request;
+            init.error = self.notice.clone();
+        }
+    }
+
     /// Makes the selected thread's project folder a repository.
     pub fn git_init(&mut self) {
         let Some(project) = self.selected_project() else {
             return;
         };
+        if self.needs_init(&project) {
+            return;
+        }
         self.send_repo(repo::Command::GitInit {
             project,
             remote: None,
@@ -489,6 +569,10 @@ impl State {
     fn scripts_replied(&mut self, request: &RequestId, reply: &Reply) {
         let language = self.keys.remembered.language;
         let ui = &mut self.scripts;
+        if ui.initializing(request) {
+            ui.init = None;
+            return;
+        }
         if ui.listing.as_ref().is_some_and(|(r, _)| r == request) {
             let (_, thread) = ui.listing.take().expect("checked");
             if let Some(repo::Reply::Scripts { scripts }) = repo_reply(reply) {
@@ -641,6 +725,13 @@ impl State {
         }
         if ui.clones_asking.as_ref() == Some(request) {
             ui.clones_asking = None;
+            return;
+        }
+        if let Some(init) = &mut ui.init
+            && init.request.as_ref() == Some(request)
+        {
+            init.request = None;
+            init.error = Some(error.message.clone());
             return;
         }
         if ui.undoing.as_ref() == Some(request) {

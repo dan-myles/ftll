@@ -526,6 +526,7 @@ fn load(history: &[u32]) -> Vec<f32> {
 /// One fact on a tile: a mark when it needs one, then its words.
 fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: rune::Color) -> El {
     row()
+        .key(format!("{key}-row"))
         .w_full()
         .gap(space::X2)
         .center_y()
@@ -772,8 +773,53 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         details.extend(r.details);
         strip = Some(r.strip);
     }
+    if let Some((target, repo)) = super::picker::preparing(s)
+        && target == &id
+    {
+        facts = facts.child(fact(
+            th,
+            format!("machine-preparing-{id}"),
+            Some(Status::Running),
+            localized!(th, "Preparing {repo}", "Preparando {repo}"),
+            th.ink,
+        ));
+    }
+    let mut repos: Vec<_> = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .filter(|p| !p.sidebar.scratch && p.checkouts.iter().any(|c| c.machine == id))
+        .filter_map(|p| {
+            p.repo
+                .as_ref()
+                .map(|repo| repo.short())
+                .or_else(|| (p.git == Some(true)).then_some(p.name.as_str()))
+        })
+        .collect();
+    repos.sort_unstable();
+    if let Some(first) = repos.first() {
+        let more = repos.len() - 1;
+        let words = if more == 0 {
+            (*first).to_owned()
+        } else {
+            localized!(th, "{first} and {more} more", "{first} y {more} más")
+        };
+        facts = facts.child(fact(th, format!("machine-repos-{id}"), None, words, th.ink2));
+        if s.machines.details.contains(&id) {
+            for (i, repo) in repos.iter().enumerate().skip(1) {
+                details.push(fact(
+                    th,
+                    format!("machine-repo-{id}-{i}"),
+                    None,
+                    (*repo).to_owned(),
+                    th.ink2,
+                ));
+            }
+        }
+    }
     // Details: one quiet disclosure per tile.
-    if !details.is_empty() {
+    if !details.is_empty() || repos.len() > 1 {
         let open = s.machines.details.contains(&machine.id);
         let toggle = {
             let id = machine.id.clone();

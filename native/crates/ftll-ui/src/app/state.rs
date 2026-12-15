@@ -138,7 +138,8 @@ impl State {
                 || self.shows_check(request)
                 || self.shows_artifact_read(request)
                 || self.shows_visual_render(request)
-                || self.shows_account_listing(request));
+                || self.shows_account_listing(request)
+                || self.scripts.initializing(request));
         self.settings_update(&update);
         // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
         self.first_model_update(&update);
@@ -268,6 +269,7 @@ impl State {
             snapshot || self.store.shell.seq != shell_seq || self.store.shell.threads.len() != thread_count;
         if shell_changed {
             self.composer.forget_thread_miss();
+            self.init_changed();
         }
         crate::sidebar::list::Keep::after(self, keep, shell_changed);
         // Self-update (U6): machines being updated, as the fleet now shows them.
@@ -322,6 +324,9 @@ impl State {
     }
 
     pub fn new_thread(&mut self, project: ProjectId) {
+        if self.needs_init(&project) {
+            return;
+        }
         // Fleet UI: a project on several machines asks where the thread runs.
         if self.pick_machine(&project) {
             return;
@@ -346,6 +351,12 @@ impl State {
         let workspace = self.new_thread_workspace(&project);
         // Composer: new threads start on the model last picked.
         let model = self.composer.prefs.default_model.clone();
+        let cold = match &on {
+            Place::Machine { machine } if !crate::machines::picker::holds(self, &project, machine) => {
+                Some((project.clone(), machine.clone()))
+            }
+            _ => None,
+        };
         let command = match on {
             Place::Auto => Command::ThreadCreate {
                 project,
@@ -370,6 +381,8 @@ impl State {
             self.prompt_link = None;
         }
         self.open_on_reply = self.send(command);
+        self.machines.preparing =
+            cold.and_then(|(project, machine)| Some((self.opening()?, project, machine)));
         // Composer: and on its effort and mode, once the thread exists.
         if let Some(id) = self.open_on_reply.clone() {
             self.new_thread_asked(id);

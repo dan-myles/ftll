@@ -257,6 +257,12 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     }
     match page {
         Page::General => out.extend(general(s, th)),
+        Page::SourceControl => {
+            if let Some(budget) = &s.settings.github_budget {
+                out.push(rows(th, vec![github_budget(s, th, budget)]));
+            }
+            out.extend(schema_cards(s, th, page));
+        }
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
         // The page's title already names Machines: its first rows sit under a rule, no heading.
@@ -321,6 +327,65 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         _ => out.extend(schema_cards(s, th, page)),
     }
     out
+}
+
+/// The shared API budget as GitHub last reported it. An expired window says nothing about
+/// how many calls remain now.
+fn github_budget(s: &State, th: &Theme, budget: &ftll_protocol::repos::GitHubBudget) -> El {
+    use crate::sidebar::threads::clock;
+    let now = s.sidebar.now();
+    let reset = budget.reset.filter(|at| *at > now);
+    let wait = budget.waiting_until.filter(|at| *at > now);
+    let remaining = match (budget.remaining, budget.limit) {
+        _ if budget.reset.is_some() && reset.is_none() => None,
+        (Some(n), Some(limit)) => Some(localized!(th, "{n} of {limit} left", "Quedan {n} de {limit}")),
+        (Some(n), None) => Some(localized!(th, "{n} left", "Quedan {n}")),
+        _ => None,
+    };
+    let mut details = Vec::new();
+    if let Some(at) = wait {
+        details.push(localized!(
+            th,
+            "Waiting for GitHub until {}",
+            "Esperando a GitHub hasta las {}",
+            clock(at)
+        ));
+    }
+    if let Some(at) = reset
+        && Some(at) != wait
+    {
+        details.push(localized!(
+            th,
+            "Resets at {}",
+            "Se restablece a las {}",
+            clock(at)
+        ));
+    }
+    if !budget.authenticated && budget.remaining.is_some() {
+        details.push(localized!(th, "Unauthenticated", "Sin autenticar"));
+    }
+    if details.is_empty() {
+        details.push(if remaining.is_some() {
+            localized!(th, "Last reported by GitHub", "Último informe de GitHub")
+        } else {
+            localized!(
+                th,
+                "The next GitHub request will update the limit.",
+                "La próxima solicitud a GitHub actualizará el límite."
+            )
+        });
+    }
+    action_row(
+        th,
+        &localized!(th, "GitHub API requests", "Solicitudes a la API de GitHub"),
+        &details.join(" · "),
+        row().children(remaining.map(|words| {
+            text::line(th, words, text::UI_STRONG)
+                .key("github-remaining")
+                .color(th.ink)
+        })),
+    )
+    .key("github-budget")
 }
 
 pub(crate) fn failure(th: &Theme, key: &str, message: &str) -> El {

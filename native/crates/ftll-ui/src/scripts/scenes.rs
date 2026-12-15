@@ -76,6 +76,25 @@ fn repos() -> Vec<HostRepo> {
     ]
 }
 
+pub fn folder(s: &mut State) {
+    crate::scenes::projects(s);
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{Event, EventRecord, Seq, StreamItem};
+
+    let mut project = s.store.shell.projects[0].clone();
+    project.git = Some(false);
+    let id = project.id.clone();
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Event(EventRecord {
+            seq: Seq(s.store.shell.seq.unwrap().0 + 1),
+            at: crate::scenes::SCENE_EPOCH,
+            event: Event::ProjectUpdated { project },
+        }),
+    });
+    s.new_thread(id);
+}
+
 pub fn clone_dialog(s: &mut State) {
     crate::scenes::streaming(s);
     fleet(s);

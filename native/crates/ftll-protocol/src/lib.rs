@@ -302,7 +302,8 @@ use serde::{Deserialize, Serialize};
 /// 113: C1, `chief.errand`, first-message deadlines, errand summaries, inbox events and Drive revisions.
 /// 114: K3, secret scopes and audit, live command and build environments.
 /// 115: V2, the fleet map: `Request::SubscribeFlows`, `StreamItem::Flows` and `flows::*`.
-pub const PROTOCOL_VERSION: u32 = 115;
+/// 116: G1, `placement.github_budget` reads the commander's cached GitHub limits (`repos.github_budget`).
+pub const PROTOCOL_VERSION: u32 = 116;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -97,6 +97,9 @@ pub enum Command {
     /// this list locally. Replies [`crate::repos::Reply::GitHub`].
     #[serde(rename = "placement.github_repos")]
     GitHubRepos,
+    /// Last observed API limits, without contacting GitHub. Replies [`crate::repos::Reply::Budget`].
+    #[serde(rename = "placement.github_budget")]
+    GitHubBudget,
     /// `thread.create` on the machine `on` picks. Replies [`crate::Reply::Thread`].
     #[serde(rename = "placement.thread_create")]
     ThreadCreate {

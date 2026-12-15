@@ -101,6 +101,8 @@ pub struct Machines {
     pub rename: Option<(MachineId, TextEdit)>,
     pub connect: Option<Connect>,
     pub picker: Option<picker::Picker>,
+    /// A first checkout requested for a new thread.
+    pub(crate) preparing: Option<(RequestId, ProjectId, MachineId)>,
     /// Where each project's last new thread was asked to run.
     pub places: HashMap<ProjectId, Place>,
     /// Requests in flight, and what each was for.

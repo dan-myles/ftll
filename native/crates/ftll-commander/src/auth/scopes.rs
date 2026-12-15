@@ -165,6 +165,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Captain(command) if !command.changes() => Scope::Read,
         // Batches (H10): reading a report needs `read`.
         Command::Swarm(command) if !command.changes() => Scope::Read,
+        Command::Placement(ftll_protocol::placement::Command::GitHubBudget) => Scope::Read,
         Command::Placement(_)
         | Command::Hub(_)
         | Command::Automation(_)
