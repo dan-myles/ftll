@@ -43,6 +43,9 @@ const VAULT: Cover = Excluded(
 );
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
 // Builds (F2)
+const REPOS_STEP: Cover = Excluded(
+    "the commander's own step to carry a repository to or from one of its machines, never a client's",
+);
 const BUILD_STEP: Cover = Excluded(
     "a step of a build, which only the commander sends the machines involved; agents build with the build tool",
 );
@@ -218,6 +221,10 @@ Settings › Updates",
     ("build.watch", BUILD_STEP),
     ("build.status", BUILD_STEP),
     ("build.stop", BUILD_STEP),
+    // Repos, not folders (G1): the commander's own steps to its machines.
+    ("repos.heads", REPOS_STEP),
+    ("repos.receive", REPOS_STEP),
+    ("repos.send", REPOS_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
     ("feedback.list", Action("issue", "search")),

@@ -286,6 +286,8 @@ impl MachineCommand {
             C::Transfer(_) => Target::Commander,
             // Builds (F2)
             C::Build(_) => Target::Commander,
+            // Repos, not folders (G1): the commander sends these to its machines itself.
+            C::Repos(_) => Target::Commander,
             // Self-update (U6): the commander runs it, and hands a machine its binary itself.
             C::Update(_) => Target::Commander,
             // Boat machines (V1): the commander rents them.

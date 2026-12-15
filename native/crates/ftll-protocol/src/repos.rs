@@ -111,6 +111,61 @@ impl From<RepoKey> for String {
     }
 }
 
+/// The commander's steps for a repository on one of its machines (docs/REPOS.md §2.3, §2.4).
+/// Only the commander sends them, on the machine's own link; a commander refuses them from a
+/// client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Command {
+    /// The commits this machine's copy of `repo` has at its branch and tag tips. Replies
+    /// [`Reply::Heads`] (empty when it has no copy).
+    #[serde(rename = "repos.heads")]
+    Heads { repo: RepoKey },
+    /// Brings this machine's copy of `repo` up from `bundle` (a blob already here), cloning it the
+    /// first time; `url` is the upstream, which the copy names as `origin`. No bundle: nothing
+    /// new, but the copy must exist. Replies [`Reply::Checkout`].
+    #[serde(rename = "repos.receive")]
+    Receive {
+        repo: RepoKey,
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<crate::build::BlobRef>,
+        /// The upstream's default branch, checked out in a new copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_branch: Option<String>,
+    },
+    /// A bundle of `branch` in this machine's copy of `repo`, without what `not` (commits the
+    /// commander's mirror has) reaches. Replies [`Reply::Bundle`].
+    #[serde(rename = "repos.send")]
+    Send {
+        repo: RepoKey,
+        branch: String,
+        #[serde(default)]
+        not: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reply")]
+pub enum Reply {
+    #[serde(rename = "repos.heads")]
+    Heads { heads: Vec<String> },
+    /// Where this machine's copy is.
+    #[serde(rename = "repos.checkout")]
+    Checkout { path: String },
+    /// The branch's commit and a bundle of what the mirror lacks of it (none when it lacks
+    /// nothing).
+    #[serde(rename = "repos.bundle")]
+    Bundle {
+        commit: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<crate::build::BlobRef>,
+    },
+}
+
+/// The most commits a machine reports at its tips, and the most a step leaves out.
+pub const MAX_HEADS: usize = 4096;
+
 #[cfg(test)]
 mod tests {
     use super::*;

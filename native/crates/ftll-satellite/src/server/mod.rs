@@ -69,6 +69,9 @@ pub struct Server<B> {
     pub simlock: Option<crate::devices::Source>,
     /// The roles it joined for, sent as it registers (fleet roles).
     pub fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
+    // Repos, not folders (G1)
+    /// This machine's copies of the repositories FTLL manages; `None` refuses `repos.*`.
+    pub repos: Option<Arc<crate::repos::Repos>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -89,7 +92,15 @@ impl<B: Backend> Server<B> {
             // Build hosts and device mirrors (F1)
             simlock: None,
             fleet: None,
+            repos: None,
         }
+    }
+
+    // Repos, not folders (G1)
+    /// Keeps copies of repositories under `dir`, their bundles in `blobs`.
+    pub fn with_repos(mut self, dir: PathBuf, blobs: PathBuf) -> Self {
+        self.repos = Some(Arc::new(crate::repos::Repos::new(dir, blobs)));
+        self
     }
 
     /// The roles it joined for (`ftll join --as`), which its registration carries.
@@ -251,6 +262,34 @@ impl<B: Backend> Server<B> {
                     ErrorCode::BadRequest,
                     "only this machine's commander moves threads",
                 ));
+                return;
+            }
+            // Repos, not folders (G1): only the commander this satellite dialed carries
+            // repositories to it.
+            Request::Command(ftll_protocol::Command::Repos(command)) => {
+                match &self.repos {
+                    Some(repos) if link.remote().role == Role::Commander => {
+                        let repos = repos.clone();
+                        tokio::spawn(async move {
+                            let _ = match repos.command(command).await {
+                                Ok(reply) => incoming.reply(&ftll_protocol::Reply::Repos(reply)),
+                                Err(error) => incoming.fail(error),
+                            };
+                        });
+                    }
+                    Some(_) => {
+                        let _ = incoming.fail(RpcError::new(
+                            ErrorCode::BadRequest,
+                            "only this machine's commander carries repositories",
+                        ));
+                    }
+                    None => {
+                        let _ = incoming.fail(RpcError::new(
+                            ErrorCode::Unsupported,
+                            "this machine's FTLL doesn't keep repositories",
+                        ));
+                    }
+                }
                 return;
             }
             // Builds (F2): only the commander this satellite dialed runs builds' steps.

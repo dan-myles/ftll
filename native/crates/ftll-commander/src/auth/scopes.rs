@@ -255,6 +255,8 @@ fn command_scope(command: &Command) -> Scope {
         Command::Build(command) if command.from_clients() && command.changes() => Scope::Operate,
         Command::Build(command) if command.from_clients() => Scope::Read,
         Command::Build(_) => Scope::Admin,
+        // Repos, not folders (G1): the commander's own steps.
+        Command::Repos(_) => Scope::Admin,
         // Self-update (U6): replacing a machine's binary is the fleet's admin's; the apply is the
         // commander's own to its satellites.
         Command::Update(_) => Scope::Admin,

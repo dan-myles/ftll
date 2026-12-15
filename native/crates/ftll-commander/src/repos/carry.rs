@@ -1,0 +1,205 @@
+//! Carrying a repository between the commander's mirror and its machines (docs/REPOS.md §2.3,
+//! §2.4): bundles over the blob lane, so a satellite never talks to the host or holds a
+//! credential.
+
+use std::sync::Arc;
+
+use ftll_protocol::build::BlobRef;
+use ftll_protocol::lane::MAX_BLOB;
+use ftll_protocol::placement::Delivery;
+use ftll_protocol::repos::{Command, MAX_HEADS, Reply, RepoKey};
+use ftll_protocol::{
+    Command as MachineCommand, ErrorCode, MachineId, Reply as MachineReply, RequestId, RpcError,
+};
+
+use super::mirror::git;
+use crate::Commander;
+use crate::server::router::forward;
+
+fn failed(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Internal, message)
+}
+
+fn unreachable_host(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Unreachable, message)
+}
+
+/// Sends `command` to `machine` now; its repos reply.
+async fn ask(commander: &Arc<Commander>, machine: &MachineId, command: Command) -> Result<Reply, RpcError> {
+    let id = RequestId(format!("repos-{}", crate::build::random_suffix()));
+    match forward(
+        commander,
+        machine,
+        id,
+        MachineCommand::Repos(command),
+        Delivery::Now,
+    )
+    .await?
+    {
+        MachineReply::Repos(reply) => Ok(reply),
+        _ => Err(failed(
+            "the machine answered a repository step with something else",
+        )),
+    }
+}
+
+/// Makes sure `machine` has an up-to-date copy of `key` (upstream `url`), cloning it there from
+/// the commander's mirror the first time. Returns where the copy is on that machine.
+pub async fn ensure(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+) -> Result<String, RpcError> {
+    let mirrors = &commander.repos().mirrors;
+    // A host that can't be reached leaves the mirror as it was: serve what it has, if anything.
+    if let Err(why) = mirrors.fetch(key, url).await
+        && !mirrors.path(key).join("HEAD").is_file()
+    {
+        return Err(unreachable_host(format!("Couldn't fetch {key}: {why}")));
+    }
+    let Reply::Heads { mut heads } = ask(commander, machine, Command::Heads { repo: key.clone() }).await?
+    else {
+        return Err(failed("the machine answered its heads with something else"));
+    };
+    heads.truncate(MAX_HEADS);
+    let blobs = commander.builds().blobs.clone();
+    let file = {
+        let blobs = blobs.clone();
+        tokio::task::spawn_blocking(move || blobs.staged_file("repos-bundle"))
+            .await
+            .map_err(failed_from)?
+            .map_err(failed_from)?
+    };
+    let made = mirrors.bundle_for(key, &heads, &file).await;
+    let bundle = match made {
+        Ok(true) => {
+            let (blob, size) = {
+                let (blobs, file) = (blobs.clone(), file.clone());
+                tokio::task::spawn_blocking(move || blobs.store_file(&file))
+                    .await
+                    .map_err(failed_from)?
+                    .map_err(failed_from)?
+            };
+            if size > MAX_BLOB {
+                return Err(RpcError::new(
+                    ErrorCode::BadRequest,
+                    format!("{key} comes to {} MB, more than one transfer carries", size >> 20),
+                ));
+            }
+            let link = commander
+                .linked(machine)
+                .map(|linked| linked.link)
+                .ok_or_else(|| unreachable_host(format!("{machine} is offline")))?;
+            blobs.push_to(&link, &blob, size).await?;
+            Some(BlobRef { blob, size })
+        }
+        Ok(false) => {
+            let _ = tokio::fs::remove_file(&file).await;
+            None
+        }
+        Err(why) => {
+            let _ = tokio::fs::remove_file(&file).await;
+            return Err(failed(format!("Couldn't bundle {key}: {why}")));
+        }
+    };
+    let default_branch = mirrors.default_branch(key).await;
+    let receive = Command::Receive {
+        repo: key.clone(),
+        url: url.to_owned(),
+        bundle,
+        default_branch,
+    };
+    match ask(commander, machine, receive).await? {
+        Reply::Checkout { path } => Ok(path),
+        _ => Err(failed("the machine answered the copy with something else")),
+    }
+}
+
+/// Pushes `branch` of `machine`'s copy of `key` upstream through the commander: into the mirror
+/// under `refs/ftll/machines/<machine>/heads/<branch>`, then to `url` with the commander's own
+/// credentials, leased against what the mirror last saw of the branch. Returns the commit pushed.
+pub async fn push(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+    branch: &str,
+) -> Result<String, RpcError> {
+    let mirrors = &commander.repos().mirrors;
+    mirrors
+        .fetch(key, url)
+        .await
+        .map_err(|why| unreachable_host(format!("Couldn't fetch {key} before pushing: {why}")))?;
+    let mut not: Vec<String> = mirrors
+        .refs(key)
+        .await
+        .map_err(failed)?
+        .into_iter()
+        .map(|(_, commit)| commit)
+        .collect();
+    not.sort();
+    not.dedup();
+    not.truncate(MAX_HEADS);
+    let send = Command::Send {
+        repo: key.clone(),
+        branch: branch.to_owned(),
+        not,
+    };
+    let Reply::Bundle { commit, bundle } = ask(commander, machine, send).await? else {
+        return Err(failed("the machine answered its bundle with something else"));
+    };
+    let path = mirrors.path(key);
+    let ours = format!("refs/ftll/machines/{machine}/heads/{branch}");
+    match bundle {
+        Some(BlobRef { blob, size }) => {
+            let link = commander
+                .linked(machine)
+                .map(|linked| linked.link)
+                .ok_or_else(|| unreachable_host(format!("{machine} is offline")))?;
+            let blobs = commander.builds().blobs.clone();
+            blobs.fetch_from(&link, &blob, size).await?;
+            let file = blobs.path(&blob).to_string_lossy().into_owned();
+            git(
+                &path,
+                &["fetch", "--quiet", &file, &format!("+refs/heads/{branch}:{ours}")],
+            )
+            .await
+            .map_err(failed)?;
+        }
+        // The mirror has the commit already: point the machine's ref at it.
+        None => {
+            git(&path, &["update-ref", &ours, &commit])
+                .await
+                .map_err(failed)?;
+        }
+    }
+    // Leased against what the mirror last fetched of the branch: someone else's push since
+    // refuses this one rather than being overwritten.
+    let upstream = format!("refs/heads/{branch}");
+    let expected = git(&path, &["rev-parse", "--verify", "--quiet", &upstream])
+        .await
+        .map(|out| out.trim().to_owned())
+        .unwrap_or_default();
+    let lease = format!("--force-with-lease={upstream}:{expected}");
+    git(
+        &path,
+        &["push", "--quiet", "origin", &lease, &format!("{ours}:{upstream}")],
+    )
+    .await
+    .map_err(|why| {
+        RpcError::new(
+            ErrorCode::Conflict,
+            format!("Couldn't push {branch} to {key}: {why}"),
+        )
+    })?;
+    // The mirror now has the branch as pushed, until its next fetch says otherwise.
+    git(&path, &["update-ref", &upstream, &commit])
+        .await
+        .map_err(failed)?;
+    Ok(commit)
+}
+
+fn failed_from(error: impl std::fmt::Display) -> RpcError {
+    failed(error.to_string())
+}

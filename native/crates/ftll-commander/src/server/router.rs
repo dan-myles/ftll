@@ -313,6 +313,11 @@ async fn answer(
         Command::Update(command) => crate::update::command(commander, id, command).await,
         // Builds (F2)
         Command::Build(command) => crate::build::command(commander, command).await,
+        // Repos, not folders (G1): the commander's own steps to its machines, never a client's.
+        Command::Repos(_) => Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "the commander carries repositories to its machines itself",
+        )),
         // Boat machines (V1)
         Command::Provision(command) => crate::provision::command(commander, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(

@@ -241,3 +241,76 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     assert_eq!(github.sent(), sent, "and nothing was sent");
     assert_eq!(github.budget().waiting_until, Some(until));
 }
+
+/// Satellites get their copy from the commander's mirror and push back through it: the first
+/// satellite's copy costs the host one fetch, the second's none, and a branch committed on a
+/// satellite lands upstream through the commander (which alone could reach the host).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn satellites_clone_from_the_mirror_and_push_through_the_commander() {
+    use ftll_commander::repos::carry;
+    use ftll_testkit::Daemon;
+
+    use crate::routing::{HEARTBEAT, local, online, prepared};
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let mut sats = Vec::new();
+    for name in ["sat-1", "sat-2"] {
+        let mut daemon = Daemon::start(&prepared(root.path(), name)).await;
+        daemon.dial_commander(name, local(&commander, addr), HEARTBEAT);
+        online(&commander, name).await;
+        sats.push(daemon);
+    }
+    let (bare, work, count, script) = upstream(root.path());
+    commander.repos().mirrors.set_upload_pack(Some(script));
+    let key = RepoKey::parse("example.com/org/app").unwrap();
+    let url = bare.to_str().unwrap().to_owned();
+    let head = git(&work, &["rev-parse", "HEAD"]);
+
+    let one = carry::ensure(&commander, &"sat-1".into(), &key, &url)
+        .await
+        .unwrap();
+    let one = std::path::PathBuf::from(one);
+    assert_eq!(
+        git(&one, &["rev-parse", "HEAD"]),
+        head,
+        "the copy is checked out on main"
+    );
+    assert_eq!(
+        git(&one, &["remote", "get-url", "origin"]),
+        url,
+        "origin names the upstream"
+    );
+    assert_eq!(fetches(&count), 1, "the host saw one fetch");
+    // The second satellite, soon after: from the mirror, no fetch from the host.
+    let two = carry::ensure(&commander, &"sat-2".into(), &key, &url)
+        .await
+        .unwrap();
+    assert_eq!(git(Path::new(&two), &["rev-parse", "HEAD"]), head);
+    assert_eq!(fetches(&count), 1, "the second copy cost the host nothing");
+    // Asked again with nothing new: no bundle, the copy is kept.
+    carry::ensure(&commander, &"sat-1".into(), &key, &url)
+        .await
+        .unwrap();
+
+    // An agent's branch on sat-1 goes upstream through the commander.
+    git(&one, &["checkout", "-q", "-b", "agent/fix"]);
+    std::fs::write(one.join("b.txt"), "fixed\n").unwrap();
+    git(&one, &["add", "-A"]);
+    git(&one, &["commit", "-qm", "fix"]);
+    let fix = git(&one, &["rev-parse", "HEAD"]);
+    let pushed = carry::push(&commander, &"sat-1".into(), &key, &url, "agent/fix")
+        .await
+        .unwrap();
+    assert_eq!(pushed, fix);
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/agent/fix"]), fix);
+    // A second commit on the branch pushes on top, leased against the first.
+    std::fs::write(one.join("b.txt"), "fixed again\n").unwrap();
+    git(&one, &["commit", "-qam", "again"]);
+    let again = git(&one, &["rev-parse", "HEAD"]);
+    carry::push(&commander, &"sat-1".into(), &key, &url, "agent/fix")
+        .await
+        .unwrap();
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/agent/fix"]), again);
+    drop(sats);
+}

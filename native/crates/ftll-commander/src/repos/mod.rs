@@ -1,6 +1,7 @@
 //! Repositories, not folders (G1, docs/REPOS.md): the commander's mirrors, the only copies that
 //! talk to the host, and its one GitHub API client.
 
+pub mod carry;
 pub mod github;
 pub mod mirror;
 
