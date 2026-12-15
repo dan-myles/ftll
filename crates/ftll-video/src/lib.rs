@@ -2,8 +2,9 @@
 //! big-endian length, a tag byte, a payload); [`FrameSplitter`] cuts a byte stream into
 //! [`Frame`]s and [`Decoder`] turns them into straight RGBA [`Picture`]s the app can draw.
 //!
-//! h264 decodes with VideoToolbox on macOS. Other platforms, and Simlock's mjpeg fallback, answer
-//! [`Error::Unsupported`] until they get a decoder (OpenH264, zune-jpeg; docs/FLEET.md §5.2).
+//! h264 decodes with VideoToolbox on macOS and with OpenH264 elsewhere (or on macOS with the
+//! `openh264` feature, so its path is tested there too). Simlock's mjpeg fallback answers
+//! [`Error::Unsupported`] until it gets a decoder (zune-jpeg; docs/FLEET.md §5.2).
 //! This crate is a codec, not machine access: it reads no files and starts no processes.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -12,25 +13,25 @@ mod annexb;
 mod avcc;
 mod decoder;
 mod frame;
-#[cfg(target_os = "macos")]
+#[cfg(any(not(target_os = "macos"), feature = "openh264"))]
+mod oh264;
+#[cfg(all(target_os = "macos", not(feature = "openh264")))]
 #[allow(unsafe_code)]
 mod vt;
+
+#[cfg(any(not(target_os = "macos"), feature = "openh264"))]
+use oh264 as backend;
+#[cfg(all(target_os = "macos", not(feature = "openh264")))]
+use vt as backend;
 
 pub use annexb::simlock_frames_from_annexb;
 pub use decoder::{Decoder, Picture};
 pub use frame::{Codec, Ended, Frame, FrameSplitter, Meta, Tag, encode_frame};
 
-/// How many VideoToolbox decode sessions are open in this process now: each [`Decoder`] holds at
+/// How many decode sessions (VideoToolbox or OpenH264) are open in this process now: each [`Decoder`] holds at
 /// most one, and gives it back when it is dropped. Tests check watches leave none behind.
 pub fn live_sessions() -> usize {
-    #[cfg(target_os = "macos")]
-    {
-        vt::live()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        0
-    }
+    backend::live()
 }
 
 /// The largest frame Simlock sends: its length field (tag and payload) at most this many bytes.

@@ -351,13 +351,11 @@ fn the_device_tab_mirrors_the_screen_takes_a_touch_and_stops_watching_when_close
         vec!["ftll-t-stream-1".to_owned()]
     );
 
-    let decodes = ftll_video::Decoder::supports(ftll_video::Codec::H264);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         rt.frame(1.0 / 60.0);
         match super::mirror::picture(&rt.state, "ftll-t-stream-1") {
-            super::mirror::Picture::Live { .. } if decodes => break,
-            super::mirror::Picture::Failed(_) if !decodes => return,
+            super::mirror::Picture::Live { .. } => break,
             super::mirror::Picture::Failed(why) => panic!("{why}"),
             _ => {}
         }
@@ -570,9 +568,6 @@ impl Outbox for LongScreen {
 /// before, 0.84 ms a picture against 0.34.
 #[test]
 fn a_mirror_picture_repaints_without_building_the_view_again() {
-    if !ftll_video::Decoder::supports(ftll_video::Codec::H264) {
-        return;
-    }
     let mut state = State::default();
     scenes::thread_device(&mut state);
     state.fleet.pictures.clear();

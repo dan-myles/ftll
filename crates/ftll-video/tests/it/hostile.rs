@@ -57,16 +57,11 @@ fn parts() -> (Vec<Frame>, Vec<Frame>) {
 fn ready(head: &[Frame]) -> Decoder {
     let mut decoder = Decoder::new();
     for frame in head {
-        let pushed = decoder.push(frame);
-        // Where h264 has no decoder yet, the description is refused, explicitly.
-        if Decoder::supports(ftll_video::Codec::H264) {
-            assert_eq!(pushed.unwrap(), None);
-        }
+        assert_eq!(decoder.push(frame), Ok(None));
     }
     decoder
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn bad_units_give_errors_and_the_next_keyframe_decodes() {
     bounded(|| {
@@ -131,9 +126,7 @@ fn thousands_of_random_units_never_crash_or_hang_the_decoder() {
             }
             let _ = decoder.push(&Frame { tag, payload });
         }
-        if Decoder::supports(ftll_video::Codec::H264) {
-            assert!(decoder.push(&keys[2]).expect("a good keyframe decodes").is_some());
-        }
+        assert!(decoder.push(&keys[2]).expect("a good keyframe decodes").is_some());
     });
 }
 

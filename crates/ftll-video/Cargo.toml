@@ -9,6 +9,15 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+openh264 = { workspace = true, optional = true }
+
+[features]
+# OpenH264 instead of VideoToolbox on macOS, so its path runs in tests there too. Every other
+# platform always uses it.
+openh264 = ["dep:openh264"]
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+openh264.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation.workspace = true

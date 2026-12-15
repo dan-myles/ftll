@@ -1,7 +1,6 @@
 //! ftll-video's integration tests: one binary, a module per subject.
 
 mod annexb;
-#[cfg(target_os = "macos")]
 mod decode;
 mod hostile;
 mod splitter;

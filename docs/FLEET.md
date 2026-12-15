@@ -340,8 +340,21 @@ machine access: it is a codec, as a font rasterizer is.
   (`tests/it/hostile.rs`); after a bad picture it waits for the next keyframe, and the mirror
   says "Stream interrupted" over the last good picture until one comes. Sessions are counted
   (`ftll_video::live_sessions`), and the tests check a watch gives its session back when it ends.
-- **Linux and Windows:** refused as unsupported for now, never silently. OpenH264 (Cisco, BSD-2)
-  goes behind the same `Decoder`.
+- **Linux and Windows:** OpenH264 (Cisco), behind the same `Decoder` (`src/oh264.rs`, no
+  `unsafe` of ours: the `openh264` crate holds the FFI). The avcC's SPS and PPS go in once per
+  session as Annex B, then each AVCC unit with its length prefixes turned into start codes; out
+  comes YUV, written as RGBA. About 1 ms a 360 × 780 picture in release, like VideoToolbox. The
+  same tests run against it (decode, stream control, hostile input, session count): the
+  `openh264` feature puts it in place of VideoToolbox on macOS
+  (`cargo test -p ftll-video --features openh264`), and CI's Linux job runs it as the only
+  decoder.
+  - *Licence.* The `openh264` crate and Cisco's source are both BSD-2-Clause. The crate builds
+    the C from source with `cc` (any C/C++ compiler, as on GitHub's `ubuntu-latest`; `nasm` on
+    `PATH` speeds it up but isn't needed). So nothing is downloaded at build or run time.
+  - *Patents.* Cisco pays the MPEG LA h264 licence only for its own prebuilt binary, downloaded
+    by the user. A source build isn't covered by it. FTLL only decodes, and only in a
+    developer tool, but a commercial distribution should decide this; switching to Cisco's
+    binary is the crate's `libloading` feature, a reversible build choice.
 - **MJPEG**, Simlock's fallback codec: refused as unsupported for now.
 
 The mirror always shows the whole screen: the picture is scaled to fit the room it has (in the

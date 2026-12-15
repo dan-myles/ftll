@@ -244,7 +244,6 @@ async fn a_watched_device_streams_pictures_through_the_commander_and_takes_a_tap
     let mut splitter = ftll_video::FrameSplitter::new();
     let mut decoder = ftll_video::Decoder::new();
     let mut pictures = 0;
-    let decodes = ftll_video::Decoder::supports(ftll_video::Codec::H264);
     while pictures < 30 {
         let chunk = tokio::time::timeout(WAIT, down.recv())
             .await
@@ -252,13 +251,6 @@ async fn a_watched_device_streams_pictures_through_the_commander_and_takes_a_tap
             .unwrap()
             .expect("the screen stays open while it is watched");
         for frame in splitter.push(&chunk).unwrap() {
-            if !decodes {
-                pictures += usize::from(matches!(
-                    frame.tag,
-                    ftll_video::Tag::KEYFRAME | ftll_video::Tag::DELTA
-                ));
-                continue;
-            }
             if let Some(picture) = decoder.push(&frame).unwrap() {
                 assert_eq!((picture.width, picture.height), (360, 780));
                 pictures += 1;

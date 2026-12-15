@@ -60,6 +60,10 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSMenu", "NSMenuItem", "NSResponder", "NSSpeechSynthesizer"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+# F1: the device mirror's h264 decode (ftll-video) through OpenH264 off macOS. BSD-2-Clause (the
+# crate and Cisco's source), built from source with cc: no prebuilt binary, so no Cisco patent
+# licence either (docs/FLEET.md §5.2).
+openh264 = { version = "0.9.10", default-features = false, features = ["source"] }
 # F1: the device mirror's h264 decode (ftll-video) through VideoToolbox, on macOS.
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMSync"] }

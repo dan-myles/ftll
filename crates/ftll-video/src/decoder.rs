@@ -22,9 +22,7 @@ impl std::fmt::Debug for Picture {
 pub struct Decoder {
     meta: Option<Meta>,
     /// The platform session, built from the latest DESCRIPTION.
-    #[cfg(target_os = "macos")]
-    session: Option<crate::vt::Session>,
-    #[cfg(target_os = "macos")]
+    session: Option<crate::backend::Session>,
     nal_length_size: usize,
     /// Set when a session is (re)built: deltas are skipped until the next keyframe, so a late
     /// joiner or a restarted encoder never decodes a picture against a missing reference.
@@ -42,9 +40,7 @@ impl Decoder {
     pub fn new() -> Decoder {
         Decoder {
             meta: None,
-            #[cfg(target_os = "macos")]
             session: None,
-            #[cfg(target_os = "macos")]
             nal_length_size: 4,
             awaiting_keyframe: true,
             ended: None,
@@ -53,7 +49,7 @@ impl Decoder {
 
     /// Whether this build decodes `codec` at all.
     pub fn supports(codec: Codec) -> bool {
-        matches!(codec, Codec::H264) && cfg!(target_os = "macos")
+        matches!(codec, Codec::H264)
     }
 
     /// The latest meta frame: codec, size and frame rate.
@@ -124,21 +120,14 @@ impl Decoder {
         }
     }
 
-    #[cfg(target_os = "macos")]
     fn describe(&mut self, avcc: &Avcc) -> Result<(), Error> {
         // Drop the old session first: it may hold decoder hardware the new one needs.
         self.session = None;
-        self.session = Some(crate::vt::Session::new(avcc)?);
+        self.session = Some(crate::backend::Session::new(avcc)?);
         self.nal_length_size = avcc.nal_length_size;
         Ok(())
     }
 
-    #[cfg(not(target_os = "macos"))]
-    fn describe(&mut self, _avcc: &Avcc) -> Result<(), Error> {
-        Err(Error::Unsupported("h264 decode on this platform"))
-    }
-
-    #[cfg(target_os = "macos")]
     fn decode(&mut self, unit: &[u8]) -> Result<Option<Picture>, Error> {
         let session = self.session.as_mut().ok_or(Error::Missing("description frame"))?;
         check_access_unit(unit, self.nal_length_size)?;
@@ -147,12 +136,6 @@ impl Decoder {
         };
         crate::frame::check_size(picture.width, picture.height)?;
         Ok(Some(picture))
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn decode(&mut self, unit: &[u8]) -> Result<Option<Picture>, Error> {
-        check_access_unit(unit, 4)?;
-        Err(Error::Unsupported("h264 decode on this platform"))
     }
 }
 
