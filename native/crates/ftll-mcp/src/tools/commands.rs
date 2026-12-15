@@ -97,9 +97,8 @@ pub const ROWS: &[Row] = &[
     row("thread", "link_issue", "issue.link"),
     // project
     row("project", "list", "project.list"),
-    row("project", "add", "placement.project_add"),
-    row("project", "scratch", "scratch.create"),
-    row("project", "promote", "project.promote"),
+    // Repos, not folders (G1): a project is added as a git repository, by its address.
+    row("project", "add", "placement.repo_add"),
     // Session import (N1)
     row("project", "import", "thread.import"),
     // Project identity (N1)
@@ -341,6 +340,11 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("thread", "A thread's id."),
     ("project", "A project's id (see the project tool's `list`)."),
     ("machine", "A machine's id (see the machine tool's `list`)."),
+    // Repos, not folders (G1)
+    (
+        "url",
+        "project add: the repository's address, https://host/owner/repo or git@host:owner/repo.",
+    ),
     ("title", "rename: the new title; launch: the batch's title."),
     (
         "item",
@@ -401,10 +405,7 @@ branch: the new branch.",
         "queued_update: the new text. files write: the whole new content. memory: the text.",
     ),
     ("to", "queued_move: its new place, from 0."),
-    (
-        "path",
-        "files and memory: a path inside the scope or memory. project add: a folder on the machine.",
-    ),
+    ("path", "files and memory: a path inside the scope or memory."),
     ("pinned", "project pin: true or false."),
     ("archived", "project archive: true or false."),
     ("trust", "project trust: `trusted` or `untrusted`."),

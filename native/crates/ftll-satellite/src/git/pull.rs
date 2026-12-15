@@ -114,7 +114,16 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// `git.init`.
-    pub(crate) async fn git_init(&self, project: ProjectId) -> Result<(), RpcError> {
+    pub(crate) async fn git_init(&self, project: ProjectId, remote: Option<String>) -> Result<(), RpcError> {
+        // Repos, not folders (G1): only a remote that names a repository.
+        if let Some(url) = &remote
+            && ftll_protocol::repos::RepoKey::parse(url).is_none()
+        {
+            return Err(RpcError::new(
+                ErrorCode::BadRequest,
+                format!("{url} isn't a git remote FTLL knows how to name"),
+            ));
+        }
         let id = project.clone();
         let project = self
             .read(move |store| store.project(&id))
@@ -127,15 +136,61 @@ impl<B: Backend> Orchestrator<B> {
                 format!("The folder {} is gone", project.path),
             )
         })?;
-        if common_dir(&root).await?.is_some() {
+        if common_dir(&root).await?.is_none() {
+            git(&root, ["init", "--quiet"])
+                .deadline(run::WRITE)
+                .output()
+                .await
+                .map_err(git_error)?;
+        }
+        if let Some(url) = remote {
+            let has = git(&root, ["config", "--get", "remote.origin.url"])
+                .output()
+                .await
+                .is_ok();
+            if !has {
+                git(&root, ["remote", "add", "origin", url.as_str()])
+                    .deadline(run::WRITE)
+                    .output()
+                    .await
+                    .map_err(git_error)?;
+            }
+        }
+        self.git.watch.refresh(&root);
+        // Repos, not folders (G1): the project is a repository now; say so.
+        self.reinspect(&project.id).await
+    }
+
+    // Repos, not folders (G1)
+    /// Looks at `project`'s folder again and records what it is, as git goes.
+    pub(crate) async fn reinspect(&self, project: &ProjectId) -> Result<(), RpcError> {
+        let id = project.clone();
+        let Some(before) = self
+            .read(move |store| store.project(&id))
+            .await
+            .map_err(internal)?
+        else {
+            return Ok(());
+        };
+        let path = before.path.clone();
+        let seen = tokio::task::spawn_blocking(move || crate::projects::inspect(&path))
+            .await
+            .unwrap_or_default();
+        let mut after = before.clone();
+        crate::projects::apply(&mut after, &seen, true);
+        if after == before {
             return Ok(());
         }
-        git(&root, ["init", "--quiet"])
-            .deadline(run::WRITE)
-            .output()
-            .await
-            .map_err(git_error)?;
-        self.git.watch.refresh(&root);
+        self.with(move |inner, live| {
+            inner.commit(
+                live,
+                crate::store::Batch {
+                    events: vec![ftll_protocol::Event::ProjectUpdated { project: after }],
+                    ..Default::default()
+                },
+            )
+        })
+        .await?;
         Ok(())
     }
 

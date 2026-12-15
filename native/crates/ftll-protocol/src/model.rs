@@ -31,6 +31,17 @@ pub struct Project {
     /// What the user chose about the project's own OpenCode config.
     #[serde(default)]
     pub trust: ProjectTrust,
+    // Repos, not folders (G1)
+    /// Whether its folder is a git repository: `Some(false)` for a folder that isn't, which takes
+    /// no new thread until it is made one; `None` when it hasn't been looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<bool>,
+    /// Its `origin` remote, as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The repository it is, named by its remote: any machine can run it, cloned there on demand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<crate::repos::RepoKey>,
 }
 
 /// What the user chose for a project with OpenCode config of its own (`opencode.json`,

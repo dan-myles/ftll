@@ -192,6 +192,9 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
         // which a paused clock can't order against the session tasks (seeds replayed differently
         // under load). Whether the folder has config is the approvals tests' to check.
         trust: ftll_protocol::ProjectTrust::Trusted,
+        git: None,
+        remote: None,
+        repo: None,
     };
     store
         .append(Batch {

@@ -82,6 +82,17 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<ProjectId>,
     },
+    // Repos, not folders (G1)
+    /// Adds the git repository at `url` as a project, the only way a person adds one: the
+    /// commander fetches it into its mirror and clones it onto `machine` (the home satellite when
+    /// `None`). A repository already added gets a copy on `machine` if it lacks one. Replies
+    /// [`crate::Reply::Project`].
+    #[serde(rename = "placement.repo_add")]
+    RepoAdd {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<MachineId>,
+    },
     /// `thread.create` on the machine `on` picks. Replies [`crate::Reply::Thread`].
     #[serde(rename = "placement.thread_create")]
     ThreadCreate {

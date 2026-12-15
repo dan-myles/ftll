@@ -557,6 +557,9 @@ mod tests {
                 scratch,
             },
             checkouts: Vec::new(),
+            git: None,
+            remote: None,
+            repo: None,
         }
     }
 

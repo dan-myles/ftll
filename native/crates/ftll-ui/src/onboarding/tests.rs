@@ -374,6 +374,9 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         sidebar: Default::default(),
         checkouts: vec![],
         trust: Default::default(),
+        git: None,
+        remote: None,
+        repo: None,
     };
     reply(&mut rt, add, Reply::Project { project });
     assert_eq!(
@@ -454,6 +457,9 @@ fn a_restart_resumes_at_the_saved_step() {
                 sidebar: Default::default(),
                 checkouts: vec![],
                 trust: Default::default(),
+                git: None,
+                remote: None,
+                repo: None,
             });
         }
     });

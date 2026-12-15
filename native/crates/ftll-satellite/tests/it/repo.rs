@@ -731,6 +731,7 @@ async fn pull_fast_forwards_refuses_to_merge_and_keeps_the_default_branch_up_whe
         let init = client
             .command(Command::Repo(repo::Command::GitInit {
                 project: plain.id.clone(),
+                remote: None,
             }))
             .await;
         assert_eq!(init, Ok(Reply::Accepted));

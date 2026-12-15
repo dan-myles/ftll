@@ -148,6 +148,9 @@ fn shell(threads: usize) -> Update {
                     created_at: 0,
                     sidebar: Default::default(),
                     checkouts: Vec::new(),
+                    git: None,
+                    remote: None,
+                    repo: None,
                 })
                 .collect(),
             threads: (0..threads).map(thread_meta).collect(),

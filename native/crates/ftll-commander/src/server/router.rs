@@ -194,6 +194,10 @@ async fn answer(
             machine,
             project,
         }) => project_add(commander, id, path, machine, project, delivery).await,
+        // Repos, not folders (G1)
+        Command::Placement(placement::Command::RepoAdd { url, machine }) => {
+            crate::repos::add(commander, &url, machine).await
+        }
         Command::Placement(placement::Command::ThreadCreate {
             project,
             title,
@@ -411,7 +415,7 @@ async fn routed(
 }
 
 /// The home satellite, or the only machine there is.
-async fn home(commander: &Arc<Commander>) -> Result<MachineId, RpcError> {
+pub(crate) async fn home(commander: &Arc<Commander>) -> Result<MachineId, RpcError> {
     commander.read(|core| core.home_machine()).await
 }
 
@@ -426,6 +430,9 @@ async fn thread_create(
         return Err(internal("not a thread.create"));
     };
     let (project, on) = (project.clone(), on.clone());
+    // Repos, not folders (G1): a repository goes to the machine placement wants, cloned there
+    // first when it has no copy.
+    crate::repos::copy_for_thread(commander, &project, &on).await?;
     let machine = commander.read(move |core| core.place(&project, &on)).await?;
     // Settings and providers: the project's default model, and its providers turned off.
     let command = crate::settings::thread_create(commander, command, &machine).await?;
@@ -735,7 +742,11 @@ pub async fn sweep(commander: std::sync::Weak<Commander>, every: Duration) {
 }
 
 /// A reply naming a new thread or project, once the mirror has it, as a client sees it.
-async fn settle(commander: &Arc<Commander>, machine: &MachineId, reply: Reply) -> Result<Reply, RpcError> {
+pub(crate) async fn settle(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    reply: Reply,
+) -> Result<Reply, RpcError> {
     match reply {
         Reply::Thread { mut thread } => {
             let id = thread.id.clone();

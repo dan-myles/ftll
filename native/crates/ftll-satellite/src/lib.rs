@@ -523,6 +523,11 @@ where
         orchestrator.logins.clone(),
     );
     tokio::spawn(credentials.clone().watch(credentials::SCAN));
+    // Repos, not folders (G1): once, what each project from before is, as git goes.
+    {
+        let orchestrator = orchestrator.clone();
+        tokio::spawn(async move { repos::migrate(&orchestrator).await });
+    }
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))

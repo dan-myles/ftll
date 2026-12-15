@@ -1,4 +1,5 @@
-//! Repositories, not folders (G1, docs/REPOS.md): a repository's name, from its remote.
+//! Repositories, not folders (G1, docs/REPOS.md): a repository's name, from its remote. A
+//! repository on a disk (`file:///srv/git/org/app.git`) is `local/org/app`.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +19,14 @@ impl RepoKey {
     /// a non-default port stays on the host (`host:2222`). `None` for anything else.
     pub fn parse(url: &str) -> Option<RepoKey> {
         let url = url.trim();
-        let (host, path) = if let Some((scheme, rest)) = url.split_once("://") {
+        let (host, path) = if let Some(rest) = url.strip_prefix("file://") {
+            // A repository on a disk: `local/<owner>/<repo>` from its last two folders.
+            let rest = rest.trim_end_matches('/');
+            let rest = rest.strip_suffix(".git").unwrap_or(rest);
+            let mut parts = rest.rsplit('/');
+            let (repo, owner) = (parts.next()?, parts.next()?);
+            ("local".to_owned(), format!("{owner}/{repo}"))
+        } else if let Some((scheme, rest)) = url.split_once("://") {
             if !matches!(scheme, "https" | "http" | "ssh" | "git") {
                 return None;
             }
@@ -186,13 +194,17 @@ mod tests {
             assert_eq!(key(url), want, "{url}");
         }
         assert_eq!(
+            key("file:///srv/git/Org/App.git"),
+            Some("local/org/app".to_owned())
+        );
+        assert_eq!(
             key("ssh://git@git.example.com:2222/a/b"),
             Some("git.example.com:2222/a/b".to_owned())
         );
         for bad in [
             "",
             "/tmp/repo",
-            "file:///tmp/repo",
+            "file:///repo",
             "https://github.com/org",
             "https://github.com/org/repo/extra",
             "https://github.com/../repo",

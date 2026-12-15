@@ -191,6 +191,17 @@ impl Core {
         if held.is_empty() {
             return Err(not_found(format!("no machine holds project {project}")));
         }
+        // Repos, not folders (G1): a folder that isn't a git repository takes no new thread until
+        // it is made one. The Commander's scratch projects are its own.
+        if let Some(found) = held
+            .iter()
+            .find(|h| h.project.git == Some(false) && !h.project.sidebar.scratch)
+        {
+            return Err(bad_request(format!(
+                "{} isn't a git repo. Make it a repo, or remove it from FTLL.",
+                found.project.name
+            )));
+        }
         // Only machines that run threads take a new one (a build and simulator machine doesn't);
         // threads already on a machine stay when its role changes.
         let roles = |machine: &MachineId| ftll_protocol::fleet::roles(&settings, machine);

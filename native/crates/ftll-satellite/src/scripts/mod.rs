@@ -526,8 +526,8 @@ impl<B: Backend> Orchestrator<B> {
             C::GitPull { thread } => R::Pulled {
                 pulled: self.git_pull(thread).await?,
             },
-            C::GitInit { project } => {
-                self.git_init(project).await?;
+            C::GitInit { project, remote } => {
+                self.git_init(project, remote).await?;
                 return Ok(Reply::Accepted);
             }
             C::GitRestorePlan { thread, run } => R::RestorePlan {

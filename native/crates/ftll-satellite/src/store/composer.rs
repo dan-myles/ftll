@@ -888,6 +888,9 @@ mod tests {
             sidebar: Default::default(),
             checkouts: Default::default(),
             trust: Default::default(),
+            git: None,
+            remote: None,
+            repo: None,
         };
         store
             .append(Batch {
