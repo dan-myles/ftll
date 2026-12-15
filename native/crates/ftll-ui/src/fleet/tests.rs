@@ -35,6 +35,10 @@ fn runtime(scene: fn(&mut State)) -> Runtime<State> {
 }
 
 fn runtime_with(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    runtime_sized(scene, (1180.0, 760.0))
+}
+
+fn runtime_sized(scene: fn(&mut State), size: (f32, f32)) -> (Runtime<State>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let mut state = State::default();
     scene(&mut state);
@@ -42,7 +46,7 @@ fn runtime_with(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     let mut rt = Runtime::new(
         state,
         view,
-        (1180.0, 760.0),
+        size,
         Env {
             system_dark: true,
             scale: 2.0,
@@ -106,14 +110,16 @@ fn a_tile_switch_sets_the_role_for_that_machine_alone() {
             .find(|e| e.key.as_deref() == Some(key))
             .and_then(|e| e.text)
     };
+    // A fixed name; what the state means sits under it.
     assert_eq!(
         words(&rt, "roles-threads-studio").as_deref(),
-        Some("No threads: a build machine")
-    );
-    assert_eq!(
-        words(&rt, "roles-threads-this-mac").as_deref(),
         Some("Runs threads")
     );
+    assert_eq!(
+        words(&rt, "roles-threads-why-studio").as_deref(),
+        Some("Off: a build machine")
+    );
+    assert_eq!(words(&rt, "roles-threads-why-this-mac"), None);
     let set = |key: &str, machine: &str, on: bool| {
         Command::Settings(settings::Command::Set {
             key: key.into(),
@@ -161,7 +167,8 @@ fn release_sends_the_commanders_release_for_that_lease() {
 
 #[test]
 fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
-    let (mut rt, sent) = runtime_with(scenes::simlock_missing);
+    // Tall enough for the whole tile, the confirmation at its foot included.
+    let (mut rt, sent) = runtime_sized(scenes::simlock_missing, (1180.0, 1000.0));
     press(&mut rt, "simlock-setup-studio");
     assert!(
         rt.find("simlock-confirm-studio").is_some(),
@@ -807,8 +814,9 @@ fn a_tile_greys_what_its_machine_cant_do_with_the_reason() {
         }
     });
     rt.frame(1.0 / 60.0);
+    assert_eq!(words(&rt, "roles-devices-studio").as_deref(), Some("Devices"));
     assert_eq!(
-        words(&rt, "roles-devices-studio").as_deref(),
+        words(&rt, "roles-devices-why-studio").as_deref(),
         Some("Devices need Xcode on macOS or the Android SDK")
     );
     assert!(rt.find("role-devices-studio").is_none(), "nothing to switch on");
