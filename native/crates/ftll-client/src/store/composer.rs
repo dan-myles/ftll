@@ -389,7 +389,7 @@ mod tests {
     }
 
     /// Seventh review of #5: a rewind past a returned message's item leaves an ordinary queued
-    /// message, as ftlld's store does.
+    /// message, as the satellite's store does.
     #[test]
     fn a_rewind_past_a_returned_message_unlinks_its_queue_entry() {
         let mut view = view();

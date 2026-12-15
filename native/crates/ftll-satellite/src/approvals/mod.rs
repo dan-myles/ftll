@@ -14,7 +14,7 @@
 //!   request run one at a time; the same answer again is accepted again, and an answer nobody
 //!   waits for fails with [`ErrorCode::Expired`] and the item expires.
 //! - A thread waits on the user while any of its requests does, including a subagent's that
-//!   outlived the thread's own run. When ftlld starts, nobody waits for anything asked before.
+//!   outlived the thread's own run. When the satellite starts, nobody waits for anything asked before.
 
 // Agent questions (U6)
 pub mod files;
@@ -46,7 +46,7 @@ type Gate = Arc<tokio::sync::Mutex<()>>;
 /// their way out.
 pub struct Gates {
     requests: Mutex<HashMap<ApprovalId, Gate>>,
-    /// Threads whose session asks FTLL before acting, as made sure of since ftlld started.
+    /// Threads whose session asks FTLL before acting, as made sure of since the satellite started.
     prepared: Mutex<HashSet<ThreadId>>,
     /// Where replies queue for the workers, started with the first one.
     replies: OnceLock<mpsc::UnboundedSender<Job>>,
@@ -451,7 +451,7 @@ pub fn waits_on_subagents(store: &Store, thread: &ThreadId) -> bool {
     })
 }
 
-/// When ftlld starts nobody waits for what was asked before: every pending request expires and
+/// When the satellite starts nobody waits for what was asked before: every pending request expires and
 /// its thread stops waiting.
 pub fn expire_all(store: &Store) -> Result<Vec<Event>, StoreError> {
     let pending = store.all_pending_requests()?;
@@ -878,7 +878,7 @@ impl<B: Backend> Orchestrator<B> {
         self.approvals.release(held);
     }
 
-    /// Makes sure the thread's session asks FTLL before acting, once per thread after ftlld
+    /// Makes sure the thread's session asks FTLL before acting, once per thread after the satellite
     /// starts. Every prompt path goes through here before the backend sees the prompt.
     pub(crate) async fn before_dispatch(
         &self,

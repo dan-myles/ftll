@@ -1,4 +1,4 @@
-//! The interface between `ftlld` and the agent harnesses it drives.
+//! The interface between the satellite and the agent harnesses it drives.
 //!
 //! OpenCode is the first implementation (`ftll-opencode`). Claude Code and Codex can be added as
 //! direct backends later without the daemon or UI changing: each backend turns its own events into

@@ -1202,7 +1202,7 @@ fn an_unavailable_thread_can_be_asked_for_again() {
             thread,
             ftll_protocol::RpcError::new(
                 ftll_protocol::ErrorCode::Internal,
-                "ftlld sent more than 80 MB at once",
+                "the satellite sent more than 80 MB at once",
             ),
         );
     });

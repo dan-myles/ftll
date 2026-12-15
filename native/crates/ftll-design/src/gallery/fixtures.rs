@@ -133,9 +133,9 @@ pub fn machine(th: &Theme, id: u32, state: MachineState, name: &str, kind: &str)
     let (note, code, action) = match state {
         MachineState::Offline => ("Last seen Tuesday 21:40, 2 queued", None, None),
         MachineState::Mismatch => (
-            "Runs ftlld 0.0.9, which speaks protocol 1. Update it to reach its threads.",
+            "Runs FTLL 0.0.9, which speaks protocol 1. Update it to reach its threads.",
             None,
-            Some(Button::new(format!("Update ftlld on {name}")).build(th)),
+            Some(Button::new(format!("Update FTLL on {name}")).build(th)),
         ),
         MachineState::Pairing => (
             "Check that this machine shows the same code, then confirm.",

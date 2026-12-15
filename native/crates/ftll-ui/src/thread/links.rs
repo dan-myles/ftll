@@ -62,7 +62,7 @@ pub fn link_target(url: &str) -> Option<LinkTarget> {
 
 /// `path` as a path inside the project at `root`, relative to it, or `None` when it leaves the
 /// project: an absolute path elsewhere, `~`, or `..` past the root. Lexical only, since the UI
-/// never reads the disk; whatever opens the file must still resolve it in ftlld, symlinks
+/// never reads the disk; whatever opens the file must still resolve it in the satellite, symlinks
 /// included, before touching it.
 pub fn in_project(path: &str, root: &str) -> Option<String> {
     let root = root.trim_end_matches('/');

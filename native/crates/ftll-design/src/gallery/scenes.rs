@@ -181,7 +181,7 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
             .trigger(Button::new("forge").build(th))
             .title("forge")
             .description("Linux, 32 cores. 7 threads, 1 waiting on you.")
-            .child(para(th, "Runs ftlld 0.1.0 over SSH from stapler.", text::UI).color(th.ink2))
+            .child(para(th, "Runs FTLL 0.1.0 over SSH from stapler.", text::UI).color(th.ink2))
             .open(true)
             .on_close(noop)
             .build(&k, layer),

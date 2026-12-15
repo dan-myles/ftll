@@ -1408,7 +1408,7 @@ impl<B: Backend> Orchestrator<B> {
         for thread in threads {
             let _gate = self.enter(&thread).await;
         }
-        // A queue whose last run completed was due to send its head when ftlld stopped (a message
+        // A queue whose last run completed was due to send its head when the satellite stopped (a message
         // can come back to it just as a run ends). Stop and failure still hold it.
         let queued: Vec<ThreadId> = std::mem::take(&mut *locked(&self.composer.queued))
             .into_iter()

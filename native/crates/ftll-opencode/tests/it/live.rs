@@ -26,7 +26,7 @@ fn fresh_id() -> String {
     format!("msg_ftlltest{at}{n}")
 }
 
-/// Not a test: this test binary plays `ftlld --watchdog` when started as one.
+/// Not a test: this test binary plays `ftll --watchdog` when started as one.
 #[test]
 fn watchdog_entry() {
     if std::env::var_os(ftll_opencode::watchdog::SPEC_ENV).is_some() {
@@ -49,7 +49,7 @@ fn watchdog() -> ftll_opencode::watchdog::Launch {
     )
 }
 
-/// A server keeping its data, config and grants in `home`, as ftlld's does.
+/// A server keeping its data, config and grants in `home`, as the satellite's does.
 async fn start(home: &Path) -> (Server, Client) {
     std::fs::create_dir_all(home.join("config").join("opencode")).unwrap();
     std::fs::write(home.join("config.json"), "{}").unwrap();
@@ -343,7 +343,7 @@ fn project_with_plugin(folder: &Path, mark: &Path) {
     .unwrap();
 }
 
-/// A server that reads no project config, as ftlld runs one for projects whose plugins the user
+/// A server that reads no project config, as the satellite runs one for projects whose plugins the user
 /// chose not to run.
 async fn start_without_project_config(home: &Path) -> (Server, Client) {
     std::fs::create_dir_all(home.join("config").join("opencode")).unwrap();
@@ -506,7 +506,7 @@ fn git_repo(folder: &Path) {
     assert!(init.success());
 }
 
-/// The OpenCode backend as ftlld runs it, in `home`, with its server for projects run without
+/// The OpenCode backend as the satellite runs it, in `home`, with its server for projects run without
 /// their own config.
 async fn backend(
     home: &Path,

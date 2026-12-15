@@ -317,7 +317,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   While the read is pending, steers and late child updates keep a visible owner. A replay
   that does start moves its prompts into the new run in the same transaction.
   A user message alone is only evidence of admission. With no work previously shown, a dead
-  period still fails. A completion or explicit failure OpenCode recorded while ftlld was down
+  period still fails. A completion or explicit failure OpenCode recorded while the satellite was down
   goes to the replay run as Completed or Failed, along with the prompt and output. Recovery visits
   threads in the order their rows were written, so a restart replays the same way every time.
   Sessions known from before are read back once, for what changed while no daemon listened.

@@ -1,6 +1,6 @@
 //! The watchdog that keeps `opencode serve` from outliving the daemon that started it.
 //!
-//! The daemon runs it as a child of its own (`ftlld --watchdog`), in a process group of its own so
+//! The daemon runs it as a child of its own (`ftll --watchdog`), in a process group of its own so
 //! terminal signals for the daemon's group don't reach it, with a pipe on its stdin. The watchdog
 //! starts the server as the leader of another new process group and waits for either:
 //! - the pipe to reach end of file, which happens however the daemon ends, SIGKILL included; or
@@ -42,7 +42,7 @@ pub struct Spec {
 pub struct Launch(pub Vec<OsString>);
 
 impl Default for Launch {
-    /// This executable with `--watchdog`, as `ftlld` handles it.
+    /// This executable with `--watchdog`, as the satellite handles it.
     fn default() -> Self {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ftlld"));
         Launch(vec![exe.into_os_string(), "--watchdog".into()])

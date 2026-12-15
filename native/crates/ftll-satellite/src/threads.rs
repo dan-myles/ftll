@@ -69,7 +69,7 @@ pub fn new_item_id() -> TurnItemId {
 /// What an item still running becomes when its run ends: text keeps what streamed and stops
 /// streaming; anything else that never finished failed with the run. An unanswered approval or
 /// question stays as it is: it ends when the backend says it settled or expired (the execution
-/// that asked ended, its server died, or it is gone on reading back), and when ftlld restarts. A
+/// that asked ended, its server died, or it is gone on reading back), and when the satellite restarts. A
 /// run's end can't decide it, as a request isn't always filed under the run that asked it.
 pub fn close(mut item: TurnItem, outcome: &RunOutcome, now: i64) -> TurnItem {
     if item.body.request().is_none() {

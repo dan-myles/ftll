@@ -1,6 +1,6 @@
 //! OpenCode as an FTLL backend.
 //!
-//! `ftlld` owns one `opencode serve` process per machine (per account profile, later) and talks to
+//! The satellite owns one `opencode serve` process per machine (per account profile, later) and talks to
 //! its HTTP API with HTTP Basic auth (user `opencode`, a password generated per process and passed
 //! as `OPENCODE_PASSWORD`). OpenCode does the agent work: sessions, tools, providers and
 //! credentials. FTLL never runs its own agent loop.

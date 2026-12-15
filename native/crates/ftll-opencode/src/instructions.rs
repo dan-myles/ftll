@@ -185,7 +185,7 @@ pub struct Attached {
     /// The folder each session reads from, kept whether or not attaching worked.
     directories: Mutex<HashMap<SessionId, String>>,
     /// What each session holds now, by key, as FTLL last confirmed it. Missing when FTLL doesn't
-    /// know (since ftlld started, or after a write that failed): then it reads what is there.
+    /// know (since the satellite started, or after a write that failed): then it reads what is there.
     sent: Mutex<HashMap<SessionId, BTreeMap<String, String>>>,
     /// One change at a time per session, so an older write never lands after a newer one.
     writing: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,

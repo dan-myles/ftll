@@ -240,7 +240,7 @@ mod tests {
         let a = shell.thread(&"a".into()).unwrap();
         assert_eq!(
             a.sidebar.placement_revision, 1,
-            "a reorder moves the revision, as in ftlld"
+            "a reorder moves the revision, as on the satellite"
         );
         let c = shell.thread(&"c".into()).unwrap();
         assert_eq!(

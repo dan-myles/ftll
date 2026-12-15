@@ -3875,7 +3875,7 @@ impl Session {
                         kind(m).as_deref() == Some("user")
                             && !created(m).zip(taken).is_some_and(|(at, taken)| at == taken)
                     });
-                    // S4: or the first server death after its message (an ftlld restart, say) came
+                    // S4: or the first server death after its message (a satellite restart, say) came
                     // before later work: whatever was stored after it is a later period's.
                     let death = taken.and_then(|taken| {
                         self.deaths

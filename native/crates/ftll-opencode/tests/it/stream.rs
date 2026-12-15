@@ -2183,7 +2183,7 @@ async fn a_stopped_preparations_write_never_lands_after_the_next_prompts() {
     );
 }
 
-// Approvals, review 5 F7: after ftlld restarts, FTLL finds what it put on a session before and
+// Approvals, review 5 F7: after the satellite restarts, FTLL finds what it put on a session before and
 // takes away what the instructions no longer need, leaving other entries alone.
 #[tokio::test]
 async fn after_a_restart_instruction_entries_left_from_before_are_cleared() {

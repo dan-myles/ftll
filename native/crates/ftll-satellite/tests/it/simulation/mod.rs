@@ -7,7 +7,7 @@
 //! - `scenarios`: scripted histories, each a bug found before; they run on every test run.
 //!
 //! The composer rides on it: the queue, starts and steers, `Busy` sending a message back to the
-//! queue, Send now, Retry and Discard, and ftlld restarting (taking OpenCode's server with it)
+//! queue, Send now, Retry and Discard, and the satellite restarting (taking OpenCode's server with it)
 //! with its outbox replayed. Its invariants: every accepted message reaches OpenCode once or shows
 //! as undelivered, the queue keeps its order, no start goes into a period FTLL knows is open, and
 //! a message OpenCode may have is never called refused.
