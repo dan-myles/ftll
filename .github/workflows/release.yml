@@ -24,8 +24,15 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # The Linux checks gate the builds. macOS arm64 runners are scarce at busy times: on 2026-12-15
+  # v0.1.0's macOS check was cancelled by GitHub after 35 minutes unassigned ("not acquired by
+  # Runner of type hosted even after multiple attempts"). The macOS side is covered by the local
+  # gate on the tagged commit (RELEASING.md) and by the macOS build below, which compiles the
+  # release and starts FTLL.app's own `ftll up` before anything is published.
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      linux_only: true
 
   build:
     name: build (${{ matrix.target }})
@@ -34,7 +41,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          # arm64. macos-15 rather than macos-latest (the macOS 26 image): a second arm64 image,
+          # and GitHub documents neither as more available, so it is a bet on a less busy pool.
+          # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu

@@ -9,6 +9,11 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      linux_only:
+        description: "Skip the macOS check. A release passes true (release.yml says why)."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,11 +33,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macos
-            os: macos-latest
-          - name: linux
-            os: ubuntu-24.04
+        # Both systems, unless a caller passes linux_only: true. Compared with `== true` on
+        # purpose: on push and pull_request `inputs.linux_only` is null, and Actions' loose
+        # equality makes `null == false` true but `null == true` false.
+        include: ${{ fromJSON(inputs.linux_only == true && '[{"name":"linux","os":"ubuntu-24.04"}]' || '[{"name":"macos","os":"macos-latest"},{"name":"linux","os":"ubuntu-24.04"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:

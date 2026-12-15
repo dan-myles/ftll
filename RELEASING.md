@@ -5,9 +5,10 @@ GitHub Actions builds and publishes every release. Nothing is built locally.
 1. Bump `[workspace.package] version` in `Cargo.toml` in a PR, and merge it.
 2. Write the notes at `docs/releases/vX.Y.Z.md` (the main changes, grouped and short, and the known
    limits) in a PR, and merge it.
-3. On an up-to-date, clean `main`:
+3. On an up-to-date, clean `main`, run the local gate on a Mac, then tag:
 
    ```sh
+   cargo fmt --all --check && cargo lint && cargo test --workspace --no-fail-fast
    scripts/release.sh vX.Y.Z
    ```
 
@@ -15,12 +16,15 @@ GitHub Actions builds and publishes every release. Nothing is built locally.
    version, missing notes, and a tag that already exists. Then it tags `vX.Y.Z` and pushes the tag.
 4. The tag starts [`release.yml`](.github/workflows/release.yml):
    - **checks**: the CI workflow (`cargo fmt --check`, `cargo lint`, `cargo test --workspace`) on
-     macOS and Linux. A failure stops the release.
+     Linux, plus web, native-deps and slop. A failure stops the release. macOS arm64 runners are
+     scarce at busy times, so a release doesn't wait for a macOS test run: the macOS side is the
+     local gate on the tagged commit (step 3), and the macOS build below, which must
+     start FTLL.app's own `ftll up` before anything is published.
    - **build**, in parallel:
 
      | Runner | Assets |
      | --- | --- |
-     | macos-latest | `FTLL-macos-arm64.zip` (FTLL.app, `ditto -c -k --keepParent`, the app's self-update format; the bundle must start its own `ftll up` first), `ftll-aarch64-apple-darwin.tar.gz` |
+     | macos-15 | `FTLL-macos-arm64.zip` (FTLL.app, `ditto -c -k --keepParent`, the app's self-update format; the bundle must start its own `ftll up` first), `ftll-aarch64-apple-darwin.tar.gz` |
      | ubuntu-24.04 | `ftll-x86_64-unknown-linux-gnu.tar.gz`, and `ftll-desktop-x86_64-unknown-linux-gnu.tar.gz` when the desktop app builds |
      | ubuntu-24.04-arm | the same for `aarch64-unknown-linux-gnu` |
 
