@@ -157,6 +157,13 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     );
     assert!(rt.state.feedback.comment.text.is_empty());
 
+    // Make a task, on the Board of the project that hit it.
+    press(&mut rt, "issue-make-task");
+    let (_, command) = recorder.last();
+    assert!(
+        matches!(command, Command::Feedback(wire::Command::Task { seq: 14, ref project }) if project.as_str() == "prj_ftll")
+    );
+
     // A report's thread opens, leaving the screen.
     press(&mut rt, "issue-report-0-thread");
     assert!(!rt.state.feedback.open);
