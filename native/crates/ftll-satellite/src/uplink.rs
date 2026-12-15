@@ -175,7 +175,25 @@ impl<B: Backend> Session for Commander<B> {
                     }
                     sent = now;
                 }
-                tokio::time::sleep(crate::fleet::REDETECT).await;
+                // Baku (B1): an install that ends is looked for at once.
+                let mut tools = crate::baku::auto::states();
+                tokio::select! {
+                    () = tokio::time::sleep(crate::fleet::REDETECT) => {}
+                    _ = tools.changed() => {}
+                }
+            }
+        };
+        // Baku (B1): where the tools this machine installs itself stand, sent as that changes.
+        let tools = async {
+            let mut states = crate::baku::auto::states();
+            loop {
+                let now = states.borrow_and_update().clone();
+                if !now.is_empty() && link.notify(&UplinkNotice::Tools { tools: now }).is_err() {
+                    return;
+                }
+                if states.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
             }
         };
         tokio::select! {
@@ -186,6 +204,7 @@ impl<B: Backend> Session for Commander<B> {
             }
             () = heartbeat => {}
             () = labels => {}
+            () = tools => {}
         }
     }
 }

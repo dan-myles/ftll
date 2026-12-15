@@ -24,6 +24,12 @@ pub const BUILD: &str = "fleet.build";
 pub const BUILD_SLOTS: &str = "fleet.build_slots";
 pub const DEVICES: &str = "fleet.devices";
 pub const LABELS: &str = "fleet.labels";
+// Baku (B1)
+/// The setting that makes a machine a 3D host, and how many scenes it holds at once.
+pub const THREE_D: &str = "fleet.3d";
+pub const THREE_D_SLOTS: &str = "fleet.3d_slots";
+/// The most scenes one 3D host holds at once.
+pub const MAX_THREE_D_SLOTS: u32 = 8;
 
 /// The labels a person typed, separated by spaces or commas.
 pub fn parse_labels(text: &str) -> Result<Vec<Label>, String> {
@@ -50,6 +56,11 @@ pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
             .as_u64()
             .map_or(1, |n| n.clamp(1, u64::from(MAX_BUILD_SLOTS)) as u32),
         devices: get(DEVICES).as_bool().unwrap_or(false),
+        // Baku (B1)
+        three_d: get(THREE_D).as_bool().unwrap_or(true),
+        three_d_slots: get(THREE_D_SLOTS)
+            .as_u64()
+            .map_or(2, |n| n.clamp(1, u64::from(MAX_THREE_D_SLOTS)) as u32),
     }
 }
 
@@ -128,6 +139,13 @@ pub struct Roles {
     pub build_slots: u32,
     /// Hosts simulators, emulators and enrolled phones through Simlock.
     pub devices: bool,
+    // Baku (B1)
+    /// Holds 3D scenes for agents on any machine, through Baku.
+    #[serde(default, rename = "3d")]
+    pub three_d: bool,
+    /// How many scenes at once, 1 to [`MAX_THREE_D_SLOTS`].
+    #[serde(default, rename = "3d_slots")]
+    pub three_d_slots: u32,
 }
 
 /// What a host has and offers: its roles, labels, and how full it is.
@@ -145,6 +163,13 @@ pub struct Host {
     pub devices_leased: u32,
     #[serde(default)]
     pub device_capacity: u32,
+    // Baku (B1)
+    /// 3D scenes open now.
+    #[serde(default)]
+    pub scenes_open: u32,
+    /// Each role and tool here: available, off, unavailable, installing or failed, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<Capability>,
     /// What keeps a role from working, in words: "Xcode isn't installed", "Simlock isn't answering".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
@@ -440,10 +465,13 @@ pub enum Device {
     /// The FTLL leases the host's Simlock holds now, by id. Replies [`Reply::Held`].
     #[serde(rename = "device.held")]
     Held,
-    /// Install and start the pinned Simlock and give FTLL a token for it. Replies
-    /// [`Reply::SetUp`] with what each step did.
+    /// Install `tool` on this machine: the pinned Simlock, started, with a token for FTLL; or
+    /// (B1) the pinned Baku. Replies [`Reply::SetUp`] with what each step did.
     #[serde(rename = "device.setup")]
-    Setup,
+    Setup {
+        #[serde(default)]
+        tool: Tool,
+    },
 }
 
 /// What an app asks the commander about devices.
@@ -453,11 +481,80 @@ pub enum Command {
     /// Give a leased device back now, whichever thread holds it. Replies `Accepted`.
     #[serde(rename = "fleet.release")]
     Release { lease: String },
-    /// Install and start Simlock on `machine`, a device host, as an admin confirmed. Replies
-    /// [`Reply::SetUp`].
+    /// Install `tool` on `machine`, as an admin confirmed: Simlock on a device host, started;
+    /// or (B1) Baku on any machine it runs on. Replies [`Reply::SetUp`].
     #[serde(rename = "fleet.setup")]
-    Setup { machine: MachineId },
+    Setup {
+        machine: MachineId,
+        #[serde(default)]
+        tool: Tool,
+    },
 }
+
+// Baku (B1, docs/FLEET.md §9)
+/// What `fleet.setup` installs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    /// Simlock, for a device host (§4.2).
+    #[default]
+    Simlock,
+    /// Baku, the headless Blender agents model with (§9.2).
+    Baku,
+}
+
+/// The free disk Baku needs before FTLL installs it: 778 MB installed, plus room to unpack and for
+/// scenes and renders.
+pub const BAKU_MIN_FREE: u64 = 5 * 1000 * 1000 * 1000;
+
+/// One role or tool on one machine (B1 and F1, docs/FLEET.md §9.2), as the commander works it
+/// out from the machine's platform, detected labels, settings and reported [`ToolState`]s.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capability {
+    /// A role (`threads`, `builds`, `devices`, `ios`, `android`, `3d`) or a tool (`baku`,
+    /// `simlock`, `executor`).
+    pub key: String,
+    pub state: CapState,
+    /// One line: why it is unavailable or failed, or what is happening.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The installed version, for a tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// Where a role or tool stands on a machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapState {
+    Available,
+    /// Possible here, and switched off.
+    Off,
+    /// Not possible here: the platform, a missing toolchain, the disk.
+    Unavailable,
+    /// A tool installing itself.
+    Installing,
+    /// A tool whose install failed.
+    Failed,
+}
+
+/// What a satellite says about a tool it installs itself (`machine.tools`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolState {
+    pub tool: Tool,
+    pub state: CapState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// The Baku FTLL installs and expects.
+pub const BAKU_VERSION: &str = "0.6.1";
+/// Baku's installer, from the pinned version's GitHub release.
+pub const BAKU_INSTALLER: &str = "https://github.com/anomalyco/baku/releases/download/v0.6.1/install.sh";
+/// That installer's SHA-256: FTLL runs no other. It checks the release's signature itself.
+pub const BAKU_INSTALLER_SHA256: &str = "7c192c89b04358efd33bfaaa131deefee0cec7ca9c8aee64cc4dd294784459f8";
 
 /// Replies to [`Device`] and [`Command`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

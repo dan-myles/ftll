@@ -159,6 +159,16 @@ pub fn detect() -> Vec<Label> {
         "simlock",
         probe("simlock", &["--version"]).and_then(|t| version(&t, 3)),
     );
+    // Baku (B1, docs/FLEET.md §9.2)
+    if let Some(ba) = crate::baku::program() {
+        add(
+            "baku",
+            probe(&ba.to_string_lossy(), &["--version"]).and_then(|t| crate::baku::version(&t)),
+        );
+    }
+    if crate::baku::has_gpu() {
+        add("gpu", Some(String::new()));
+    }
     if cfg!(windows) {
         let vswhere = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe";
         add(

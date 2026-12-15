@@ -3,7 +3,7 @@
 
 use crate::i18n::Translate;
 use ftll_protocol::MachineId;
-use ftll_protocol::fleet::{self, Build, BuildState, Host, Lease};
+use ftll_protocol::fleet::{self, Build, BuildState, Host, Lease, Tool};
 use ftll_protocol::machine::FleetMachine;
 use rune::{El, col, el, row};
 
@@ -106,7 +106,7 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
 pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    if !admin && !host.roles.build && !host.roles.devices && host.labels.is_empty() {
+    if !admin && !host.roles.build && !host.roles.devices && !host.roles.three_d && host.labels.is_empty() {
         return None;
     }
     let mut block = col().key(format!("roles-{machine}")).w_full().gap(space::X1);
@@ -184,8 +184,10 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         );
     }
     if admin && host.roles.devices {
-        block = block.children(setup(s, th, machine, host));
+        block = block.children(setup(s, th, machine, host, Tool::Simlock));
     }
+    // Baku (B1)
+    block = block.children(three_d(s, th, machine, host, admin));
     if !host.labels.is_empty() {
         let labels = host
             .labels
@@ -204,28 +206,38 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
 }
 
 /// Setting Simlock up from a device host's tile: an offer while it is missing, a confirmation
-/// that says what happens, then what it did.
-fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host) -> Option<El> {
+/// that says what happens, then what it did. (Baku installs by itself: [`three_d`].)
+fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host, tool: Tool) -> Option<El> {
     let setup = &s.fleet.setup;
-    let missing = host.problems.iter().any(|p| p.contains("Simlock"));
-    if setup.running(machine) {
+    let (key, missing_words, running, go, offer) = match tool {
+        Tool::Simlock => (
+            "simlock",
+            "Simlock isn't installed",
+            th.tr("Setting Simlock up…"),
+            th.tr("Set up Simlock"),
+            th.tr("Set up Simlock…"),
+        ),
+        Tool::Baku => return None,
+    };
+    let missing = host.problems.iter().any(|p| p == missing_words);
+    if setup.running(machine, tool) {
         return Some(
             row()
-                .key(format!("simlock-running-{machine}"))
+                .key(format!("{key}-running-{machine}"))
                 .gap(space::X2)
                 .center_y()
                 .child(parts::mark(th, Status::Running))
-                .child(text::caption(th, th.tr("Setting Simlock up…")).color(th.live)),
+                .child(text::caption(th, running).color(th.live)),
         );
     }
-    if let Some(said) = setup.said.get(machine) {
+    if let Some(said) = setup.said.get(&(machine.clone(), tool)) {
         let (status, words) = match said {
             Ok(steps) => (Status::Done, steps.last().cloned().unwrap_or_default()),
             Err(why) => (Status::Failed, why.clone()),
         };
         return Some(
             row()
-                .key(format!("simlock-said-{machine}"))
+                .key(format!("{key}-said-{machine}"))
                 .w_full()
                 .gap(space::X2)
                 .center_y()
@@ -233,52 +245,131 @@ fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host) -> Option<El> 
                 .child(text::caption(th, words).wrap().color(th.ink2).shrink()),
         );
     }
-    if setup.confirm.as_ref() == Some(machine) {
+    if setup.confirm.as_ref() == Some(&(machine.clone(), tool)) {
         let id = machine.clone();
+        let what = match tool {
+            Tool::Simlock => localized!(
+                th,
+                "Install Simlock {} on {machine} with npm and start it at login. It needs Node 22 or later.",
+                "Instalar Simlock {} en {machine} con npm e iniciarlo al arrancar. Necesita Node 22 o posterior.",
+                ftll_protocol::fleet::SIMLOCK_VERSION
+            ),
+            Tool::Baku => return None,
+        };
         return Some(
             col()
-                .key(format!("simlock-confirm-{machine}"))
+                .key(format!("{key}-confirm-{machine}"))
                 .w_full()
                 .gap(space::X2)
                 .padding(space::X3)
                 .fill(th.well)
-                .child(
-                    text::para(
-                        th,
-                        localized!(
-                            th,
-                            "Install Simlock {} on {machine} with npm and start it at login. It needs Node 22 or later.",
-                            "Instalar Simlock {} en {machine} con npm e iniciarlo al arrancar. Necesita Node 22 o posterior.",
-                            ftll_protocol::fleet::SIMLOCK_VERSION
-                        ),
-                        text::UI,
-                    )
-                    .color(th.ink),
-                )
+                .child(text::para(th, what, text::UI).color(th.ink))
                 .child(
                     row()
                         .gap(space::X2)
                         .child(
-                            theme::button(th, &format!("simlock-cancel-{machine}"), th.tr("Cancel"), Tone::Quiet)
-                                .on_press(|s: &mut State| s.confirm_setup(None)),
+                            theme::button(
+                                th,
+                                &format!("{key}-cancel-{machine}"),
+                                th.tr("Cancel"),
+                                Tone::Quiet,
+                            )
+                            .on_press(|s: &mut State| s.confirm_setup(None)),
                         )
                         .child(
-                            theme::button(th, &format!("simlock-go-{machine}"), th.tr("Set up Simlock"), Tone::Primary)
-                                .on_press(move |s: &mut State| s.setup_simlock(id.clone())),
+                            theme::button(th, &format!("{key}-go-{machine}"), go, Tone::Primary)
+                                .on_press(move |s: &mut State| s.setup_tool(id.clone(), tool)),
                         ),
                 ),
         );
     }
     missing.then(|| {
         let id = machine.clone();
-        theme::button(
-            th,
-            &format!("simlock-setup-{machine}"),
-            th.tr("Set up Simlock…"),
-            Tone::Secondary,
-        )
-        .on_press(move |s: &mut State| s.confirm_setup(Some(id.clone())))
+        theme::button(th, &format!("{key}-setup-{machine}"), offer, Tone::Secondary)
+            .on_press(move |s: &mut State| s.confirm_setup(Some((id.clone(), tool))))
     })
+}
+
+// Baku (B1)
+/// The 3D row on a tile, from the machine's `3d` and `baku` capabilities: what it is doing, why
+/// it can't (greyed, with the reason, never hidden), and for an admin the switch and a Retry
+/// after a failed install. Baku installs by itself where 3D is on; the setting is the consent.
+fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool) -> Option<El> {
+    use fleet::CapState;
+    let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
+    let role = cap("3d")?;
+    let baku = cap("baku");
+    let retrying = s.fleet.setup.running(machine, Tool::Baku);
+    let (words, color, mark) = match (role.state, baku.map(|b| b.state)) {
+        _ if retrying => (
+            th.tr("Installing Baku…").to_owned(),
+            th.live,
+            Some(Status::Running),
+        ),
+        (CapState::Available, _) => (
+            localized!(
+                th,
+                "3D with Baku {}, {} of {} scenes open",
+                "3D con Baku {}, {} de {} escenas abiertas",
+                baku.and_then(|b| b.version.clone()).unwrap_or_default(),
+                host.scenes_open,
+                host.roles.three_d_slots
+            ),
+            if host.scenes_open > 0 { th.live } else { th.ink2 },
+            None,
+        ),
+        (CapState::Off, _) => (th.tr("3D is off").to_owned(), th.ink3, None),
+        (_, Some(CapState::Installing)) => (
+            th.tr("Installing Baku…").to_owned(),
+            th.live,
+            Some(Status::Running),
+        ),
+        (_, Some(CapState::Failed)) => (
+            baku.and_then(|b| b.reason.clone())
+                .unwrap_or_else(|| th.tr("Baku didn't install").to_owned()),
+            th.ink,
+            Some(Status::Failed),
+        ),
+        _ => (role.reason.clone().unwrap_or_default(), th.ink3, None),
+    };
+    let mut line = row().w_full().gap(space::X2).center_y();
+    if let Some(mark) = mark {
+        line = line.child(parts::mark(th, mark));
+    }
+    line = line.child(
+        text::caption(th, words)
+            .wrap()
+            .key(format!("roles-3d-{machine}"))
+            .color(color)
+            .grow(1.0)
+            .shrink(),
+    );
+    // Where Baku has no build, there is nothing to switch.
+    let possible = baku.is_none_or(|b| {
+        !(b.state == CapState::Unavailable
+            && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
+    });
+    if admin && possible {
+        if baku.is_some_and(|b| b.state == CapState::Failed) && !retrying {
+            let id = machine.clone();
+            line = line.child(
+                theme::button(
+                    th,
+                    &format!("baku-retry-{machine}"),
+                    th.tr("Retry"),
+                    Tone::Secondary,
+                )
+                .on_press(move |s: &mut State| s.setup_tool(id.clone(), Tool::Baku)),
+            );
+        }
+        let (id, on) = (machine.clone(), host.roles.three_d);
+        line = line.child(
+            parts::switch(th, &format!("role-3d-{machine}"), on)
+                .label(th.tr("3D with Baku"))
+                .on_press(move |s: &mut State| s.set_role(id.clone(), fleet::THREE_D, !on)),
+        );
+    }
+    Some(line)
 }
 
 /// A section: its number and name over its body.

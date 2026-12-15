@@ -147,7 +147,8 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
         assert_eq!(
             sent.last(),
             Some(&Command::Fleet(ftll_protocol::fleet::Command::Setup {
-                machine: "studio".into()
+                machine: "studio".into(),
+                tool: ftll_protocol::fleet::Tool::Simlock,
             }))
         );
         RequestId(format!("r{}", sent.len()))
@@ -699,4 +700,36 @@ fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
     resume.send(()).unwrap();
     until(&mut rt, false);
     assert!(rt.find("device-screen-interrupted").is_none());
+}
+
+// Baku (B1)
+/// A failed Baku install offers Retry, which sends the setup at once (the 3D setting is the
+/// consent) and shows it installing; a machine Baku can't run on reads greyed with no switch.
+#[test]
+fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why() {
+    let (mut rt, sent) = runtime_with(scenes::baku_failed);
+    assert!(rt.find("role-3d-pi").is_none(), "no switch where Baku can't run");
+    assert!(rt.find("roles-3d-pi").is_some(), "but the reason shows");
+    press(&mut rt, "baku-retry-studio");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&Command::Fleet(ftll_protocol::fleet::Command::Setup {
+            machine: "studio".into(),
+            tool: ftll_protocol::fleet::Tool::Baku,
+        }))
+    );
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("baku-retry-studio").is_none(), "one retry at a time");
+    press(&mut rt, "role-3d-studio");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&Command::Settings(settings::Command::Set {
+            key: ftll_protocol::fleet::THREE_D.into(),
+            level: Level::Machine {
+                machine: "studio".into()
+            },
+            value: Some(serde_json::Value::Bool(false)),
+            expect: None,
+        }))
+    );
 }

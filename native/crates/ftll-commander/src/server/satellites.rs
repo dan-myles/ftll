@@ -354,6 +354,8 @@ impl Feeding<'_> {
             Ok(UplinkNotice::Backend(health)) => self.commander.fleet().backend(self.machine, health),
             // Build hosts and device mirrors (F1)
             Ok(UplinkNotice::Labels { labels }) => self.commander.fleet().labels(self.machine, labels),
+            // Baku (B1)
+            Ok(UplinkNotice::Tools { tools }) => self.commander.fleet().tools(self.machine, tools),
             // A bundle that waited for OpenCode to go idle has now been taken.
             Ok(UplinkNotice::ConfigApplied { rev, hash, took }) => {
                 let (commander, machine) = (self.commander.clone(), self.machine.clone());

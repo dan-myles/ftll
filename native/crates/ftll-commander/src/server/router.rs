@@ -288,8 +288,8 @@ async fn answer(
                 .await
                 .map(|()| Reply::Accepted)
         }
-        Command::Fleet(ftll_protocol::fleet::Command::Setup { machine }) => {
-            crate::devices::setup(commander, &machine).await
+        Command::Fleet(ftll_protocol::fleet::Command::Setup { machine, tool }) => {
+            crate::devices::setup(commander, &machine, tool).await
         }
         Command::Device(_) => Err(RpcError::new(
             ErrorCode::BadRequest,

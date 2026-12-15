@@ -384,19 +384,50 @@ async fn finish_release(commander: &Arc<Commander>, row: &Row) -> Result<(), Rpc
     Ok(())
 }
 
-/// Sets Simlock up on `machine`, which must be an online device host.
-pub async fn setup(commander: &Arc<Commander>, machine: &MachineId) -> Result<Reply, RpcError> {
+/// Sets `tool` up on `machine`: Simlock on an online device host, or (B1) Baku on a machine
+/// Baku has a build for.
+pub async fn setup(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    tool: fleet::Tool,
+) -> Result<Reply, RpcError> {
     let values = commander
         .read(|core| crate::settings::store::load(core.conn()))
         .await
         .map_err(internal)?;
-    if !commander.fleet().host(machine, &values).roles.devices {
-        return Err(RpcError::new(
-            ErrorCode::BadRequest,
-            format!("turn on Devices for {machine} before setting Simlock up there"),
-        ));
+    let host = commander.fleet().host(machine, &values);
+    match tool {
+        fleet::Tool::Simlock if !host.roles.devices => {
+            return Err(RpcError::new(
+                ErrorCode::BadRequest,
+                format!("turn on Devices for {machine} before setting Simlock up there"),
+            ));
+        }
+        // Baku (B1): Linux x86_64 and macOS on Apple silicon only, once the machine has said.
+        fleet::Tool::Baku => {
+            let label = |key: &str| {
+                host.labels
+                    .iter()
+                    .find(|l| l.key == key)
+                    .and_then(|l| l.value.clone())
+            };
+            if let (Some(os), Some(arch)) = (label("os"), label("arch"))
+                && !matches!(
+                    (os.as_str(), arch.as_str()),
+                    ("macos", "arm64") | ("linux", "x86_64")
+                )
+            {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "Baku runs on Linux x86_64 and on Macs with Apple silicon, and {machine} is {os} {arch}"
+                    ),
+                ));
+            }
+        }
+        fleet::Tool::Simlock => {}
     }
-    let reply = ask(commander, machine, "setup", Device::Setup).await?;
+    let reply = ask(commander, machine, "setup", Device::Setup { tool }).await?;
     commander.fleet().touch();
     Ok(reply)
 }

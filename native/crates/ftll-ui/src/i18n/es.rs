@@ -5,6 +5,19 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         // Build hosts and device mirrors (F1)
         "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
+        // Baku (B1)
+        "Installing Baku…" => "Instalando Baku…",
+        "3D is off" => "3D está desactivado",
+        "Baku didn't install" => "Baku no se instaló",
+        "scenes" => "escenas",
+        "3D with Baku" => "3D con Baku",
+        "Agents on each Mac and Linux machine build and render 3D models with ftll_3d, through Baku, a headless Blender FTLL installs (about 780 MB)." => {
+            "Los agentes de cada Mac y equipo Linux crean y renderizan modelos 3D con ftll_3d, mediante Baku, un Blender sin interfaz que FTLL instala (unos 780 MB)."
+        }
+        "3D scenes at once" => "Escenas 3D a la vez",
+        "How many 3D scenes this machine holds open at the same time, each about half a gigabyte." => {
+            "Cuántas escenas 3D mantiene abiertas este equipo a la vez, cada una de medio gigabyte."
+        }
         "Set up Simlock" => "Configurar Simlock",
         "Set up Simlock…" => "Configurar Simlock…",
         "Agents can lease iOS simulators and Android emulators here through Simlock." => {
