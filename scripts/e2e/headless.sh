@@ -3,7 +3,7 @@
 # MacBook that is only a client, each in its own throwaway home and data folder on this Mac.
 #
 #   1. `ftll commander --listen lan`: the commander alone, no agent, no satellite of its own.
-#   2. `ftll pair --role satellite` on it, then `ftll join <link>` and `ftll satellite` in the
+#   2. `ftll pair --role satellite --as thread-satellite` on it, then `ftll join <link>` and `ftll satellite` in the
 #      satellite's folder: it joins, comes online and runs `opencode serve`.
 #   3. The model is the user's gateway (BYOK), its key read at run time and piped, never stored
 #      or printed, and made the default for new threads. A project is added on the satellite.
@@ -55,7 +55,7 @@ link_of() { grep -oE 'ftll://[^ ]+' | head -1; }
 echo "PASS 1: ftll commander listens on $port (LAN)"
 
 # 2. The satellite: pair, join, run.
-sat_link=$(on_hq pair --role satellite | link_of)
+sat_link=$(on_hq pair --role satellite --as thread-satellite | link_of)
 [[ -n $sat_link ]] || fail "ftll pair printed no link"
 HOME=$sat/home "$ftll" join "$sat_link" --name forge --data-dir "$sat/data" >"$sat/join.log" 2>&1 ||
   { cat "$sat/join.log"; fail "ftll join"; }
@@ -72,7 +72,7 @@ ms = json.load(sys.stdin)["machines"]
 sys.exit(0 if any(m["name"] == "forge" and m["online"] for m in ms) else 1)'; }
 until_ok "forge online" 120 online
 forge=$(call machine | python3 -c 'import json,sys; print([m["id"] for m in json.load(sys.stdin)["machines"] if m["name"] == "forge"][0])')
-echo "PASS 2: forge joined with ftll join and is online ($forge)"
+echo "PASS 2: forge joined as a thread satellite and is online ($forge)"
 
 # 3. The gateway, the default model, a project on forge.
 bash -c "$API_KEY_CMD" | on_hq accounts add-endpoint gateway --base-url "$BASE_URL" --models "$MODEL" >/dev/null
