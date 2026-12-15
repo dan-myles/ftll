@@ -322,6 +322,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Back" => "Atrás",
         "Backing up" => "Creando copia",
         "Backups" => "Copias de seguridad",
+        // Portable secrets (K2)
+        "Secrets" => "Secretos",
         "Balanced" => "Equilibrado",
         "Base URL" => "URL base",
         "Batch" => "Lote",
@@ -461,6 +463,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Copied code" => "Código copiado",
         "Copied the output" => "Salida copiada",
         "Copied the reply" => "Respuesta copiada",
+        // Portable secrets (K2)
+        "Where the commander keeps its own secrets, such as a Boat API key. Only names and states show here." => {
+            "Dónde guarda el coordinador sus propios secretos, como una clave de la API de Boat. Aquí solo se ven nombres y estados."
+        }
         "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine." => {
             "Copias de proyectos, hilos, memoria, tablero y ajustes guardadas en el equipo del coordinador."
         }
