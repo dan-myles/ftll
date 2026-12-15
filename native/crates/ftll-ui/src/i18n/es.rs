@@ -66,7 +66,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Reconnecting…" => "Reconectando…",
         "The agent is editing" => "El agente está editando",
         "The agent is rendering" => "El agente está renderizando",
-        "Up to date" => "Al día",
         "The 3D scene. Drag to turn it." => "La escena 3D. Arrastra para girarla.",
         "No frame" => "Sin imagen",
         "Rendering the first frame…" => "Renderizando la primera imagen…",
