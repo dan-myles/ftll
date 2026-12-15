@@ -57,6 +57,11 @@ impl Recorder {
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    runtime_sized(scene, (1180.0, 760.0))
+}
+
+/// [`runtime`] in a window `size` points big, for Settings › This Mac, whose cards run long.
+fn runtime_sized(scene: fn(&mut State), size: (f32, f32)) -> (Runtime<State>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let mut state = State::default();
     scene(&mut state);
@@ -65,7 +70,7 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
         system_dark: true,
         scale: 2.0,
     };
-    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    let mut rt = Runtime::new(state, view, size, env);
     rt.on_key = Some(crate::app::on_key);
     rt.frame(0.0);
     (rt, recorder)
@@ -829,12 +834,16 @@ struct Starts {
     kept: Mutex<u32>,
     surveys: Mutex<u32>,
     removes: Mutex<Vec<ftll_client::this_mac::Footprint>>,
+    clients: Mutex<u32>,
+    locals: Mutex<u32>,
 }
 
 impl crate::machines::Connector for Starts {
     fn join(&self, _: String, _: u64) {}
 
-    fn go_local(&self) {}
+    fn go_local(&self) {
+        *self.locals.lock().unwrap() += 1;
+    }
 
     fn remote(&self) -> Option<String> {
         self.remote.clone()
@@ -862,6 +871,10 @@ impl crate::machines::Connector for Starts {
 
     fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint) {
         self.removes.lock().unwrap().push(found);
+    }
+
+    fn become_client(&self, _: ftll_client::this_mac::Footprint) {
+        *self.clients.lock().unwrap() += 1;
     }
 }
 
@@ -1068,10 +1081,13 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
 fn this_mac_removes_what_it_found_only_after_a_confirm() {
     let starts = Arc::new(Starts::default());
     let connector = starts.clone();
-    let (mut rt, _) = runtime(|s| {
-        connected(s);
-        s.machines.connector = None;
-    });
+    let (mut rt, _) = runtime_sized(
+        |s| {
+            connected(s);
+            s.machines.connector = None;
+        },
+        (1180.0, 1600.0),
+    );
     rt.update(move |s: &mut State, _| {
         s.machines.connector = Some(connector);
         s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
@@ -1122,7 +1138,7 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
 fn a_commanders_removal_needs_its_name_typed_and_enter_never_removes() {
     let starts = Arc::new(Starts::default());
     let connector = starts.clone();
-    let (mut rt, _) = runtime(connected);
+    let (mut rt, _) = runtime_sized(connected, (1180.0, 1600.0));
     rt.update(move |s: &mut State, _| {
         s.machines.connector = Some(connector);
         s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
@@ -1175,4 +1191,62 @@ fn a_commanders_removal_needs_its_name_typed_and_enter_never_removes() {
         1,
         "removed once the name matches"
     );
+}
+
+/// O2: changing role from Settings › This Mac. A commander's confirm says what stops and what
+/// stays; once its FTLL stopped, setup opens on Connect. A client's confirm starts this Mac's own
+/// commander and setup waits for it. Nothing changes before the confirm, and esc cancels.
+#[test]
+fn changing_role_says_what_moves_then_hands_over_to_setup() {
+    use ftll_client::role::Role;
+    for role in [Role::Commander, Role::Client] {
+        let starts = Arc::new(Starts {
+            remote: (role == Role::Client).then(|| "hq".into()),
+            ..Starts::default()
+        });
+        let connector = starts.clone();
+        let (mut rt, _) = runtime_sized(connected, (1180.0, 1600.0));
+        rt.update(move |s: &mut State, _| {
+            s.machines.connector = Some(connector);
+            s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
+            s.surveyed(ftll_client::this_mac::Footprint {
+                role: Some(role),
+                ..Default::default()
+            });
+        });
+        rt.frame(1.0 / 60.0);
+        rt.click("this-mac-change-open");
+        rt.frame(1.0 / 60.0);
+        key(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.settings.this_mac.changing, "esc cancels");
+        rt.click("this-mac-change-open");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            (*starts.clients.lock().unwrap(), *starts.locals.lock().unwrap()),
+            (0, 0),
+            "nothing before the confirm"
+        );
+        assert_eq!(
+            rt.find("this-mac-backup").is_some(),
+            role == Role::Commander,
+            "a commander is shown the way to Backups"
+        );
+        rt.click("this-mac-change-confirm");
+        rt.frame(1.0 / 60.0);
+        match role {
+            Role::Commander => {
+                assert_eq!(*starts.clients.lock().unwrap(), 1);
+                rt.update(|s: &mut State, _| s.became_client(Err("launchctl refused".into())));
+                rt.frame(1.0 / 60.0);
+                assert!(rt.find("this-mac-change-error").is_some() && !rt.state.onboarding.open);
+                rt.update(|s: &mut State, _| s.became_client(Ok(())));
+                rt.frame(1.0 / 60.0);
+                assert!(rt.state.onboarding.open && rt.find("connect-step").is_some());
+            }
+            Role::Client => {
+                assert_eq!(*starts.locals.lock().unwrap(), 1, "forgets hq, starts this Mac's");
+                assert!(rt.state.onboarding.open && rt.state.onboarding.starting.is_some());
+            }
+        }
+    }
 }

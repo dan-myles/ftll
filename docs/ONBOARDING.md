@@ -335,6 +335,12 @@ it; a client's commander keeps everything). Then it stops and removes the servic
 running FTLL, takes back the command and the keychain items, deletes the folders, and offers
 Quit. A failed step says which; running it again finishes the rest (`ftll_client::this_mac`).
 
+This Mac's "Change role" says what moves before anything does. A commander becoming a client
+stops its FTLL and login service and keeps its folder (its projects and threads, with the way to
+Backups to move them first), then setup opens on Connect. A client becoming the commander forgets
+its commander, whose projects and threads stay there, and setup starts this Mac's own as the
+welcome would (`ftll_client::this_mac::stop_commander`, `Connector::go_local`).
+
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
 `ftll service install`), and a Mac with the app that should also run threads is a client that turns
 on "Also run threads on this Mac" later. Both are still owed: O2's later PRs build and test them.

@@ -511,6 +511,10 @@ pub const SCENES: &[Scene] = &[
     // Roles (O2)
     ("settings-this-mac", crate::settings::scenes::this_mac),
     (
+        "settings-this-mac-change",
+        crate::settings::scenes::this_mac_change,
+    ),
+    (
         "settings-this-mac-confirm",
         crate::settings::scenes::this_mac_confirm,
     ),

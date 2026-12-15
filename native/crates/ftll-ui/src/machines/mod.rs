@@ -75,6 +75,9 @@ pub trait Connector {
     /// Removes everything `found` lists from this Mac; the outcome comes back through
     /// [`State::removed_from_mac`].
     fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint);
+    /// Stops this Mac's commander and makes it a client; the outcome comes back through
+    /// [`State::became_client`].
+    fn become_client(&self, found: ftll_client::this_mac::Footprint);
 }
 
 /// What the Machines screen and its dialogs hold.
