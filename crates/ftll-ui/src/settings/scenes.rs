@@ -504,7 +504,7 @@ pub fn diagnostics(s: &mut State) {
                 finding(Verdict::Ok, "The data folder /Users/you/.ftll is writable."),
                 finding(
                     Verdict::Ok,
-                    "Port 7420 is held by the service dev.ftll.up (ftll, pid 812): ftll 0.0.1 on machine this-mac.",
+                    "Port 7420 is held by the service dev.ftll.up (ftll, pid 812): ftll 0.1.0 on machine this-mac.",
                 ),
                 finding(
                     Verdict::Note,

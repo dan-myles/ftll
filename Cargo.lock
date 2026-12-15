@@ -2228,7 +2228,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "ftll-backend"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "ftll-protocol",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-chart"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-backend",
  "ftll-chart",
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-client"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "ftll-keychain",
@@ -2296,7 +2296,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-commander"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "ftll-backend",
@@ -2342,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-design"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "png",
  "qrcode",
@@ -2352,7 +2352,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-desktop"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-client",
  "ftll-protocol",
@@ -2367,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-keychain"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "security-framework",
  "tempfile",
@@ -2376,7 +2376,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-link"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "ftll-protocol",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-chart",
  "ftll-protocol",
@@ -2415,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-opencode"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "ftll-backend",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-otlp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-protocol",
  "nix",
@@ -2445,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-protocol"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-satellite"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2501,7 +2501,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-store"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-protocol",
  "rusqlite",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-testkit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ftll-backend",
  "ftll-client",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-ui"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-video"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "objc2-core-foundation",
  "objc2-core-media",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-visual"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "ftll-webview"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rune",
  "serde_json",

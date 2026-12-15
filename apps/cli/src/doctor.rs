@@ -458,9 +458,9 @@ fn local_token(data_dir: &Path) -> Option<String> {
 
 /// What answered a handshake.
 struct Answer {
-    /// Such as `ftll 0.0.1 on machine studio`.
+    /// Such as `ftll 0.1.0 on machine studio`.
     what: String,
-    /// `ftll 0.0.1`, when it said.
+    /// `ftll 0.1.0`, when it said.
     software: Option<String>,
 }
 
