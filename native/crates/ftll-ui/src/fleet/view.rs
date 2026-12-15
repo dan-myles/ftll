@@ -117,86 +117,133 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         return None;
     }
     let mut block = col().key(format!("roles-{machine}")).w_full().gap(space::X1);
-    let build = host.roles.build.then(|| {
-        localized!(
-            th,
-            "Builds, {} of {} slots busy",
-            "Compilaciones, {} de {} ranuras ocupadas",
-            host.builds_running,
-            host.roles.build_slots
-        )
-    });
-    let devices = host.roles.devices.then(|| {
-        localized!(
-            th,
-            "Devices, {} of {} leased",
-            "Dispositivos, {} de {} asignados",
-            host.devices_leased,
-            host.device_capacity
-        )
-    });
-    let threads = host.roles.threads.then(|| th.tr("Runs threads").to_owned());
-    let no_threads = if host.roles.dedicated() {
-        th.tr("No threads: a build machine")
-    } else {
-        th.tr("Runs no threads")
-    };
-    for (kind, key, words, busy, off) in [
-        ("threads", fleet::THREADS, threads, false, no_threads),
+    // Each role: a fixed name with its switch, and what it means now in a caption under it. A
+    // role this machine can't have is muted, marked like an offline machine, says why, and has
+    // no switch: on, off and unavailable read apart at a glance.
+    let build_words = localized!(
+        th,
+        "{} of {} slots busy",
+        "{} de {} ranuras ocupadas",
+        host.builds_running,
+        host.roles.build_slots
+    );
+    let device_words = localized!(
+        th,
+        "{} of {} leased",
+        "{} de {} asignados",
+        host.devices_leased,
+        host.device_capacity
+    );
+    let rows = [
+        (
+            "threads",
+            fleet::THREADS,
+            th.tr("Runs threads"),
+            host.roles.threads,
+            false,
+            (!host.roles.threads && host.roles.dedicated()).then(|| th.tr("Off: a build machine").to_owned()),
+        ),
         (
             "cordon",
             fleet::CORDON,
+            th.tr("Draining"),
+            host.roles.cordon,
+            false,
             host.roles
                 .cordon
-                .then(|| th.tr("Draining: takes nothing new").to_owned()),
-            false,
-            th.tr("Not draining"),
+                .then(|| th.tr("Takes nothing new while its work finishes").to_owned()),
         ),
         (
             "build",
             fleet::BUILD,
-            build,
+            th.tr("Builds"),
+            host.roles.build,
             host.builds_running > 0,
-            th.tr("Not a build host"),
+            host.roles.build.then_some(build_words),
         ),
         (
             "devices",
             fleet::DEVICES,
-            devices,
+            th.tr("Devices"),
+            host.roles.devices,
             host.devices_leased > 0,
-            th.tr("Not a device host"),
+            host.roles.devices.then_some(device_words),
         ),
-    ] {
-        let on = words.is_some();
-        if !on && !admin {
+    ];
+    for (kind, key, name, on, busy, context) in rows {
+        let ruled_out = host
+            .capabilities
+            .iter()
+            .find(|c| c.key == kind && c.state == fleet::CapState::Unavailable)
+            .and_then(|c| c.reason.clone());
+        if !on && !admin && ruled_out.is_none() {
             continue;
         }
-        let line = text::caption(th, words.unwrap_or_else(|| off.to_owned()))
-            .key(format!("roles-{kind}-{machine}"))
-            .color(if busy {
-                th.live
-            } else if on {
-                th.ink2
-            } else {
-                th.ink3
-            })
-            .grow(1.0)
-            .shrink();
-        let mut fact = row().w_full().gap(space::X2).center_y().child(line);
-        if admin {
+        let unavailable = ruled_out.is_some() && !on;
+        let mut head = row().w_full().gap(space::X2).center_y();
+        if unavailable {
+            head = head.child(parts::mark(th, Status::Offline));
+        }
+        head = head.child(
+            text::caption(th, name)
+                .key(format!("roles-{kind}-{machine}"))
+                .color(if unavailable {
+                    th.ink3
+                } else if busy {
+                    th.live
+                } else {
+                    th.ink
+                })
+                .grow(1.0)
+                .shrink(),
+        );
+        if admin && !unavailable {
             let id = machine.clone();
-            fact = fact.child(
+            head = head.child(
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
-                    .label(match kind {
-                        "threads" => th.tr("Runs threads"),
-                        "cordon" => th.tr("Draining"),
-                        "build" => th.tr("Build host"),
-                        _ => th.tr("Device host"),
-                    })
+                    .label(name)
                     .on_press(move |s: &mut State| s.set_role(id.clone(), key, !on)),
             );
         }
-        block = block.child(fact);
+        let under = if unavailable { ruled_out } else { context };
+        block = block.child(
+            col()
+                .w_full()
+                .gap(space::X1)
+                .child(head)
+                .children(under.map(|words| {
+                    text::caption(th, words)
+                        .wrap()
+                        .key(format!("roles-{kind}-why-{machine}"))
+                        .color(if busy && !unavailable { th.ink2 } else { th.ink3 })
+                })),
+        );
+    }
+    // What this kind of machine can't do, and why: one greyed line, so an agent's iOS build is
+    // never a surprise on a Linux box.
+    // Where devices are ruled out altogether their row says why, so iOS and Android don't repeat it.
+    let no_devices = host
+        .capabilities
+        .iter()
+        .any(|c| c.key == "devices" && c.state == fleet::CapState::Unavailable);
+    let cannot: Vec<String> = host
+        .capabilities
+        .iter()
+        .filter(|c| c.key == "xcode" || (!no_devices && (c.key == "ios" || c.key == "android")))
+        .filter(|c| c.state == fleet::CapState::Unavailable)
+        .filter_map(|c| c.reason.clone())
+        .collect();
+    // One line each, so none is cut off in a narrow tile.
+    if !cannot.is_empty() {
+        block = block.child(
+            col()
+                .key(format!("roles-cannot-{machine}"))
+                .w_full()
+                .gap(space::X1)
+                .children(cannot.iter().enumerate().map(|(n, why)| {
+                    unavailable_line(th, &format!("roles-cannot-{machine}-{n}"), why.clone())
+                })),
+        );
     }
     for problem in &host.problems {
         block = block.child(
@@ -315,6 +362,24 @@ fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host, tool: Tool) ->
     })
 }
 
+/// Something this machine can't do, as every tile row shows it: the offline machine's dotted
+/// mark and muted ink, so unavailable never reads like off or on. `key` names the words.
+pub(crate) fn unavailable_line(th: &Theme, key: &str, words: String) -> El {
+    row()
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, Status::Offline))
+        .child(
+            text::caption(th, words)
+                .wrap()
+                .key(key.to_owned())
+                .color(th.ink3)
+                .grow(1.0)
+                .shrink(),
+        )
+}
+
 // Baku (B1)
 /// The 3D row on a tile, from the machine's `3d` and `baku` capabilities: what it is doing, why
 /// it can't (greyed, with the reason, never hidden), and for an admin the switch and a Retry
@@ -334,8 +399,8 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
         (CapState::Available, _) => (
             localized!(
                 th,
-                "3D with Baku {}, {} of {} scenes open",
-                "3D con Baku {}, {} de {} escenas abiertas",
+                "3D, Baku {}, {} of {} open",
+                "3D, Baku {}, {} de {} abiertas",
                 baku.and_then(|b| b.version.clone()).unwrap_or_default(),
                 host.scenes_open,
                 host.roles.three_d_slots
@@ -355,7 +420,12 @@ fn three_d(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool)
             th.ink,
             Some(Status::Failed),
         ),
-        _ => (role.reason.clone().unwrap_or_default(), th.ink3, None),
+        // Fleet roles (F1): unavailable reads like the other unavailable rows, marked and muted.
+        _ => (
+            role.reason.clone().unwrap_or_default(),
+            th.ink3,
+            Some(Status::Offline),
+        ),
     };
     let mut line = row().w_full().gap(space::X2).center_y();
     if let Some(mark) = mark {
