@@ -2,6 +2,20 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-15, old commit SHAs (coordinator's go-ahead)
+
+**Fixed.** Comments and docs that cited a commit from main's history before the move to the public
+repository ("(main 9d70ed0)", "the review of 067b541"): DESIGN.md §8 (12, now dated through the
+cutover map), `ftll-opencode` (1), `ftll-satellite` (7) and `ftll-ui` (10). Measurements keep their
+numbers.
+
+**Guards added.** Check 3 in `scripts/slop-check.sh`: "main <sha>" or "review of <sha>" in a Rust
+comment.
+
+**Skipped.** `ftll-commander/tests/it/perf.rs` (F1's `feat/fleet-roles-ui`), excluded from checks 2
+and 3 until it lands. Records that name the commit they were written against (DECISIONS.md, the
+status lines of COMMANDER.md and FLEET.md, E2E-AUDIT.md) stay as history.
+
 ## 2026-12-15, run 1 follow-up (coordinator decisions)
 
 **Fixed.** Prose em dashes in COMMANDER.md (31 lines) and DECISIONS.md (1). P2's watchdog fallback
