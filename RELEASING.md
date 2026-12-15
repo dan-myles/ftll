@@ -5,24 +5,27 @@ GitHub Actions builds and publishes every release. Nothing is built locally.
 1. Bump `[workspace.package] version` in `Cargo.toml` in a PR, and merge it.
 2. Write the notes at `docs/releases/vX.Y.Z.md` (the main changes, grouped and short, and the known
    limits) in a PR, and merge it.
-3. On an up-to-date, clean `main`:
+3. On an up-to-date, clean `main`, run the local gate on that commit, then tag:
 
    ```sh
+   cargo fmt --all --check && cargo lint && cargo test --workspace --no-fail-fast && scripts/slop-check.sh
    scripts/release.sh vX.Y.Z
    ```
 
    It refuses a dirty tree, a `main` that isn't `origin/main`, a tag that isn't the workspace
    version, missing notes, and a tag that already exists. Then it tags `vX.Y.Z` and pushes the tag.
 4. The tag starts [`release.yml`](.github/workflows/release.yml):
-   - **checks**: the CI workflow (`cargo fmt --check`, `cargo lint`, `cargo test --workspace`) on
-     macOS and Linux. A failure stops the release.
-   - **build**, in parallel:
+   - **checks**: the CI workflow's fmt, lint, slop, web and native-deps checks, with the macOS
+     check on the self-hosted release Mac (`ftll-release`). It skips the test step: the local gate
+     you ran on this exact commit (step 3) is the release's test gate. A failure stops the release.
+   - **build**, on the self-hosted release Mac:
 
      | Runner | Assets |
      | --- | --- |
-     | macos-latest | `FTLL-macos-arm64.zip` (FTLL.app, `ditto -c -k --keepParent`, the app's self-update format; the bundle must start its own `ftll up` first), `ftll-aarch64-apple-darwin.tar.gz` |
-     | ubuntu-24.04 | `ftll-x86_64-unknown-linux-gnu.tar.gz`, and `ftll-desktop-x86_64-unknown-linux-gnu.tar.gz` when the desktop app builds |
-     | ubuntu-24.04-arm | the same for `aarch64-unknown-linux-gnu` |
+     | self-hosted, `ftll-release` | `FTLL-macos-arm64.zip` (FTLL.app, `ditto -c -k --keepParent`, the app's self-update format; the bundle must start its own `ftll up` first), `ftll-aarch64-apple-darwin.tar.gz` |
+
+     Linux builds are paused for now (2026-12-15): releases are Apple silicon only, and
+     `install.sh` on Linux says so.
 
    - **publish**: `SHA256SUMS` over every asset, `SHA256SUMS.minisig` (minisign, signed with the
      `FTLL_UPDATE_KEY` secret, trusted comment `ftll vX.Y.Z`, then checked against the public key

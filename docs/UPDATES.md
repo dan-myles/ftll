@@ -137,10 +137,16 @@ These names come from `release.yml` (P1); the updater depends on them:
 | --- | --- |
 | `FTLL-macos-arm64.zip` | a commander or `ftll update` running from FTLL.app |
 | `ftll-aarch64-apple-darwin.tar.gz` | a Mac running a bare `ftll` |
-| `ftll-x86_64-unknown-linux-gnu.tar.gz`, `ftll-aarch64-unknown-linux-gnu.tar.gz` | Linux commanders and satellites |
+| `ftll-x86_64-unknown-linux-gnu.tar.gz`, `ftll-aarch64-unknown-linux-gnu.tar.gz` | Linux commanders and satellites (paused, see below) |
 | `SHA256SUMS`, `SHA256SUMS.minisig` | every updater, first |
 
 Each tarball holds `ftll` at its root, and nothing else in it is read.
+
+**Macs only, for now (2026-12-15).** Releases and nightlies publish only the Apple silicon assets,
+built on the self-hosted release Mac, so Linux machines get no updates until Linux builds come back.
+`install.sh` on Linux says so and stops. A release's CI checks are fmt, lint, slop, web and
+native-deps; its tests are the local gate on the exact tagged commit (RELEASING.md). Signing is
+unchanged: `SHA256SUMS` over every published asset, signed in CI and checked against the pinned key.
 
 ## Limits
 
