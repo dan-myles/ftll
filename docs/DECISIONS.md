@@ -404,4 +404,12 @@ a bit rough". Adopted as [REPOS.md](REPOS.md) sets out. Choices the brief left o
   burst of threads, serial requests per GitHub's guidance.
 - **Token order for the API client:** FTLL's secret `github.token`, then `gh auth token` on the
   commander, then unauthenticated with a warning.
+- **Repo-only (the user, 2026-12-15).** "the ONLY way to add a project is a git repo for now":
+  projects are added only as repositories, by address. A folder from before that isn't one shows
+  "Not a git repo" (make it one, or remove it) and takes no new thread until then. A repository
+  with no remote counts, and stays on its machine. The one-time look marks only projects from
+  before; the old `placement.project_add` stays on the wire for the commander's own copies and
+  for tests, and no person or agent is offered it.
+- **Scratch projects** are the Commander's (C1, agreed 2026-12-15): exempt from repo-only, made
+  only by the commander, hidden from repos and pickers.
 

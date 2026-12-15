@@ -246,7 +246,10 @@ impl State {
         let Some(project) = self.selected_project() else {
             return;
         };
-        self.send_repo(repo::Command::GitInit { project });
+        self.send_repo(repo::Command::GitInit {
+            project,
+            remote: None,
+        });
     }
 
     /// Shows the Terminal tab on `run`'s terminal, attaching it when this app hasn't yet.

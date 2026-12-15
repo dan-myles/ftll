@@ -93,6 +93,9 @@ impl World {
                     sidebar: Default::default(),
                     checkouts: Vec::new(),
                     trust: Default::default(),
+                    git: None,
+                    remote: None,
+                    repo: None,
                 },
             }])
             .unwrap();

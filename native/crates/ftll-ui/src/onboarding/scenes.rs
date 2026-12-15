@@ -399,6 +399,9 @@ fn ftll_project() -> Project {
         sidebar: Default::default(),
         checkouts: Vec::new(),
         trust: Default::default(),
+        git: None,
+        remote: None,
+        repo: None,
     }
 }
 

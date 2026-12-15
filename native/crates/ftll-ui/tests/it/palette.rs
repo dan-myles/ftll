@@ -70,6 +70,9 @@ fn shell(threads: usize) -> State {
                 created_at: 0,
                 sidebar: Default::default(),
                 checkouts: Vec::new(),
+                git: None,
+                remote: None,
+                repo: None,
             }],
             threads: (0..threads)
                 .map(|n| Thread {

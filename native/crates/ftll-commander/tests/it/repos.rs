@@ -314,3 +314,139 @@ async fn satellites_clone_from_the_mirror_and_push_through_the_commander() {
     assert_eq!(git(&bare, &["rev-parse", "refs/heads/agent/fix"]), again);
     drop(sats);
 }
+
+/// Projects are repositories: one is added by its address and cloned wherever its threads go, and
+/// a folder from before that isn't a repository takes no new thread until it is made one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go() {
+    use ftll_protocol::placement::{self, Place};
+    use ftll_protocol::{Command, Reply, repo};
+    use ftll_testkit::{Client, Daemon};
+
+    use crate::routing::{HEARTBEAT, local, online, prepared};
+
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander"), Some("sat-1")).await;
+    let mut sats = Vec::new();
+    for name in ["sat-1", "sat-2"] {
+        let mut daemon = Daemon::start(&prepared(root.path(), name)).await;
+        daemon.dial_commander(name, local(&commander, addr), HEARTBEAT);
+        online(&commander, name).await;
+        sats.push(daemon);
+    }
+    let mut app = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    // An upstream at <root>/hosts/org/app.git, named local/org/app.
+    let hosts = root.path().join("hosts").join("org");
+    std::fs::create_dir_all(&hosts).unwrap();
+    let (bare, _work, count, script) = upstream(&hosts);
+    let named = hosts.join("app.git");
+    std::fs::rename(&bare, &named).unwrap();
+    commander.repos().mirrors.set_upload_pack(Some(script));
+    let url = format!("file://{}", named.display());
+
+    // Added by its address: cloned onto the home satellite, from one fetch.
+    let added = app
+        .command(Command::Placement(placement::Command::RepoAdd {
+            url: url.clone(),
+            machine: None,
+        }))
+        .await;
+    let Ok(Reply::Project { project }) = added else {
+        panic!("{added:?}");
+    };
+    assert_eq!(project.repo.as_ref().map(|k| k.as_str()), Some("local/org/app"));
+    assert_eq!(project.git, Some(true));
+    assert_eq!(fetches(&count), 1);
+    // A thread on sat-2, which has no copy: cloned there first, from the mirror.
+    let created = app
+        .command(Command::Placement(placement::Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+            workspace: Default::default(),
+            on: Place::Machine {
+                machine: "sat-2".into(),
+            },
+        }))
+        .await;
+    let Ok(Reply::Thread { thread }) = created else {
+        panic!("{created:?}");
+    };
+    assert_eq!(thread.machine.as_ref().map(|m| m.as_str()), Some("sat-2"));
+    let id = project.id.clone();
+    let held = commander
+        .read(move |core| core.project(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    let machines: Vec<&str> = held.checkouts.iter().map(|c| c.machine.as_str()).collect();
+    assert_eq!(machines, ["sat-1", "sat-2"]);
+    assert_eq!(fetches(&count), 1, "sat-2's copy came from the mirror");
+    // Adding it again is the same project.
+    let again = app
+        .command(Command::Placement(placement::Command::RepoAdd {
+            url: url.clone(),
+            machine: Some("sat-2".into()),
+        }))
+        .await;
+    assert!(
+        matches!(&again, Ok(Reply::Project { project: p }) if p.id == project.id),
+        "{again:?}"
+    );
+
+    // A folder from before repos that isn't one: marked by the one-time look, no new thread.
+    let plain = prepared(root.path(), "plain").canonicalize().unwrap();
+    let folder = match app
+        .command(Command::Placement(placement::Command::ProjectAdd {
+            path: plain.to_str().unwrap().into(),
+            machine: Some("sat-1".into()),
+            project: None,
+        }))
+        .await
+    {
+        Ok(Reply::Project { project }) => project,
+        other => panic!("{other:?}"),
+    };
+    ftll_satellite::repos::migrate(&sats[0].orchestrator).await;
+    let thread_in = |project: &ftll_protocol::Project| {
+        Command::Placement(placement::Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+            workspace: Default::default(),
+            on: Place::Auto,
+        })
+    };
+    let refused = crate::routing::until("the folder refused for new threads", async || {
+        match app.command(thread_in(&folder)).await {
+            Err(error) if error.message.contains("isn't a git repo") => Some(error.message),
+            _ => None,
+        }
+    })
+    .await;
+    assert!(refused.contains("Make it a repo"), "{refused}");
+    // Made a repository with a remote: it is that repository, and takes threads again.
+    let made = app
+        .command(Command::Repo(repo::Command::GitInit {
+            project: folder.id.clone(),
+            remote: Some("https://github.com/org/plain.git".into()),
+        }))
+        .await;
+    assert_eq!(made, Ok(Reply::Accepted));
+    let made = crate::routing::until("the folder made a repository", async || {
+        let id = folder.id.clone();
+        commander
+            .read(move |core| core.project(&id))
+            .await
+            .ok()
+            .flatten()
+            .filter(|p| p.git == Some(true))
+    })
+    .await;
+    assert_eq!(
+        made.repo.as_ref().map(|k| k.as_str()),
+        Some("github.com/org/plain")
+    );
+    assert!(app.command(thread_in(&folder)).await.is_ok());
+    drop(sats);
+}

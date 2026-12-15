@@ -221,6 +221,20 @@ Settings › Updates",
     ("build.watch", BUILD_STEP),
     ("build.status", BUILD_STEP),
     ("build.stop", BUILD_STEP),
+    // Repos, not folders (G1): projects are added as repositories (`project add`); a folder is
+    // the commander's own copy of one. Scratch projects are the Commander's alone.
+    (
+        "placement.project_add",
+        Excluded("adds a folder; projects are added as git repositories with `project add`"),
+    ),
+    (
+        "scratch.create",
+        Excluded("only the Commander makes scratch projects"),
+    ),
+    (
+        "project.promote",
+        Excluded("only the Commander makes scratch projects"),
+    ),
     // Repos, not folders (G1): the commander's own steps to its machines.
     ("repos.heads", REPOS_STEP),
     ("repos.receive", REPOS_STEP),
@@ -353,7 +367,11 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
         Excluded("restarts the person's own app on a new build; an agent never restarts it"),
     ),
     ("thread.new", Action("thread", "launch")),
-    ("thread.newScratch", Action("project", "scratch")),
+    // Repos, not folders (G1): scratch projects are the Commander's alone.
+    (
+        "thread.newScratch",
+        Excluded("only the Commander makes scratch projects"),
+    ),
     ("project.add", Action("project", "add")),
     // Projects and scripts (U5)
     ("project.clone", Action("project", "clone")),

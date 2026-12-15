@@ -33,6 +33,9 @@ fn origin(threads: usize) -> ftll_store::Store {
             sidebar: Default::default(),
             checkouts: Vec::new(),
             trust: Default::default(),
+            git: None,
+            remote: None,
+            repo: None,
         },
     }];
     for n in 0..threads {

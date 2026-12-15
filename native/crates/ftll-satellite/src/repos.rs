@@ -335,3 +335,49 @@ async fn git_input(dir: &Path, args: &[&str], input: &str) -> Result<String, Str
         Err(format!("git {} failed: {line}", args[0]))
     }
 }
+
+/// The `meta` key set once [`migrate`] has looked at this machine's projects.
+const MIGRATED: &str = "repos.migrated";
+
+/// Once per machine, as it first runs with repos (G1): records what each project from before is,
+/// as git goes. A repository gets its remote and name; a folder that isn't one is marked so, and
+/// takes no new thread until it is made one. Scratch projects are the Commander's and are left
+/// alone. Later projects are looked at as they are added.
+pub async fn migrate<B: ftll_backend::Backend>(orchestrator: &Arc<crate::orchestrator::Orchestrator<B>>) {
+    let done = orchestrator
+        .read(|store| {
+            store
+                .conn()
+                .query_row("SELECT value FROM meta WHERE key = ?1", [MIGRATED], |row| {
+                    row.get::<_, String>(0)
+                })
+                .is_ok()
+        })
+        .await;
+    if done {
+        return;
+    }
+    let projects = match orchestrator.read(|store| store.projects()).await {
+        Ok(projects) => projects,
+        Err(error) => {
+            tracing::warn!(%error, "couldn't read the projects to look at them as repositories");
+            return;
+        }
+    };
+    for project in projects.iter().filter(|p| !p.sidebar.scratch && p.git.is_none()) {
+        if let Err(error) = orchestrator.reinspect(&project.id).await {
+            tracing::warn!(project = %project.id, %error, "couldn't look at a project as a repository");
+        }
+    }
+    let marked = orchestrator
+        .with(|inner, _| {
+            inner.store.conn().execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')",
+                [MIGRATED],
+            )
+        })
+        .await;
+    if let Err(error) = marked {
+        tracing::warn!(%error, "couldn't note that the projects were looked at");
+    }
+}

@@ -70,3 +70,124 @@ fn gh_token() -> Option<String> {
     let token = String::from_utf8(out.stdout).ok()?.trim().to_owned();
     (out.status.success() && !token.is_empty()).then_some(token)
 }
+
+// Projects are repositories (G1, docs/REPOS.md §2.6, §2.7)
+
+use ftll_protocol::placement::{Delivery, Place};
+use ftll_protocol::repos::RepoKey;
+use ftll_protocol::{Command as MachineCommand, ErrorCode, MachineId, ProjectId, Reply, RequestId, RpcError};
+
+fn internal(error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+fn request(what: &str) -> RequestId {
+    RequestId(format!("repos-{what}-{}", crate::build::random_suffix()))
+}
+
+/// `placement.repo_add`: the repository at `url` as a project, with a copy on `machine` (the
+/// home satellite when `None`), cloned there from the commander's mirror.
+pub async fn add(
+    commander: &Arc<Commander>,
+    url: &str,
+    machine: Option<MachineId>,
+) -> Result<Reply, RpcError> {
+    let url = url.trim();
+    let key = RepoKey::parse(url).ok_or_else(|| {
+        RpcError::new(
+            ErrorCode::BadRequest,
+            format!(
+                "{url} isn't a git repository's address: use https://host/owner/repo or git@host:owner/repo"
+            ),
+        )
+    })?;
+    let machine = match machine {
+        Some(machine) => machine,
+        None => crate::server::router::home(commander).await?,
+    };
+    let wanted = key.clone();
+    let existing = commander
+        .read(move |core| core.projects())
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .find(|p| p.repo.as_ref() == Some(&wanted) && !p.sidebar.scratch);
+    if let Some(project) = &existing
+        && project.checkouts.iter().any(|c| c.machine == machine)
+    {
+        return Ok(Reply::Project {
+            project: project.clone(),
+        });
+    }
+    let path = carry::ensure(commander, &machine, &key, url).await?;
+    let command = match existing {
+        Some(project) => MachineCommand::ProjectAttach {
+            project: project.id,
+            path,
+        },
+        None => MachineCommand::ProjectAdd { path },
+    };
+    let reply =
+        crate::server::router::forward(commander, &machine, request("add"), command, Delivery::Now).await?;
+    crate::server::router::settle(commander, &machine, reply).await
+}
+
+/// Before a thread of `project` is placed by `on`: a repository whose chosen machine has no copy
+/// gets one there from the commander's mirror. Named machine: if it lacks a copy. Placement's own
+/// pick: only when no machine with a copy is online and runs threads; then the least busy one
+/// that does gets the copy. A folder project, or a scratch one, is left as it is.
+pub async fn copy_for_thread(
+    commander: &Arc<Commander>,
+    project: &ProjectId,
+    on: &Place,
+) -> Result<(), RpcError> {
+    let id = project.clone();
+    let Some(project) = commander
+        .read(move |core| core.project(&id))
+        .await
+        .map_err(internal)?
+    else {
+        return Ok(());
+    };
+    let (Some(key), Some(url)) = (project.repo.clone(), project.remote.clone()) else {
+        return Ok(());
+    };
+    if project.sidebar.scratch {
+        return Ok(());
+    }
+    let (machines, values) = commander
+        .read(|core| (core.machines(), crate::settings::store::load(core.conn())))
+        .await;
+    let values = values.unwrap_or_default();
+    let takes_threads = |machine: &MachineId| {
+        let roles = ftll_protocol::fleet::roles(&values, machine);
+        roles.threads && !roles.cordon && commander.is_online(machine)
+    };
+    let holds = |machine: &MachineId| project.checkouts.iter().any(|c| &c.machine == machine);
+    let target = match on {
+        Place::Machine { machine } => (!holds(machine)).then(|| machine.clone()),
+        Place::Auto => {
+            if project.checkouts.iter().any(|c| takes_threads(&c.machine)) {
+                None
+            } else {
+                machines
+                    .iter()
+                    .filter(|m| takes_threads(&m.id))
+                    .min_by_key(|m| (m.load.map(|l| l.running_runs).unwrap_or_default(), m.id.clone()))
+                    .map(|m| m.id.clone())
+            }
+        }
+    };
+    let Some(target) = target else {
+        return Ok(());
+    };
+    let path = carry::ensure(commander, &target, &key, &url).await?;
+    let attach = MachineCommand::ProjectAttach {
+        project: project.id.clone(),
+        path,
+    };
+    let reply =
+        crate::server::router::forward(commander, &target, request("attach"), attach, Delivery::Now).await?;
+    crate::server::router::settle(commander, &target, reply).await?;
+    Ok(())
+}

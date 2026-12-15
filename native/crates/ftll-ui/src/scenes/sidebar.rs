@@ -20,6 +20,9 @@ fn project(id: &str, name: &str, sidebar: ProjectSidebar) -> Project {
         created_at: 0,
         sidebar,
         checkouts: Vec::new(),
+        git: None,
+        remote: None,
+        repo: None,
     }
 }
 

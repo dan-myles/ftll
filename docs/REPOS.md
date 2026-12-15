@@ -71,9 +71,21 @@ with credentials, ports for the default scheme, a trailing slash and `.git` remo
 Code's `canonicalKey`, so a project matches across machines, PRs and T3's own grouping. The
 remote URL the user gave is kept beside it, since it says whether to use SSH or HTTPS.
 
-A project with a `repo` can run on any machine. A project made from a folder with no remote is a
-**local folder** project: it stays on its machine, as every project is today. New projects are
-added as repositories.
+**A project is a git repository, and the only way to add one is by its address** (the user,
+2026-12-15: "the ONLY way to add a project is a git repo for now, we need it to be a git repo for
+advanced features"): the app, `ftll_project add` and any client send `placement.repo_add { url }`;
+no surface opens a folder. A repository on a disk is `file:///srv/git/org/app.git`, named
+`local/org/app` from its last two folders. A project with a `repo` can run on any machine.
+
+**A folder from before that isn't a repository** shows as "Not a git repo", with one action:
+make it a repo (`git.init`, with an optional remote that becomes its `origin`, and with it its
+name), or remove it from FTLL. It takes no new thread until it is one; the commander refuses with
+what to do. A repository with no remote stays on its own machine.
+
+**Scratch projects are the Commander's.** The chief of staff (unit C1) runs its own thread and its
+errands in scratch projects (`sidebar.scratch`), which only the commander makes. They are exempt
+from every repo-only rule, never offered to people, and hidden from the repo list, pickers and the
+sidebar's repositories.
 
 ### 2.2 The commander's mirror
 
@@ -153,10 +165,11 @@ commander-side client:
 - `Project` gains `repo: Option<RepoKey>` and `remote: Option<String>`. Its `checkouts` stay: a
   checkout is now a machine's copy of the repository, made by FTLL or found on migration.
 - A thread names its repository (through its project), a base ref and its branch, as today.
-- **Migration**, done by the commander on first start of the new version, and kept as a step of
-  its subject: a folder project whose checkout has an `origin` remote becomes that repository, its
-  folder kept as that machine's checkout; folder projects on several machines with the same key
-  merge into one. A folder with no remote stays a local folder project.
+- **Migration**, once per satellite as it first runs with repos (a `meta` key marks it done): each
+  non-scratch project from before is looked at. A repository records `git`, its `origin` and its
+  name; a folder that isn't one is marked `git: false`. Projects added later are looked at as they
+  are added, and a folder added through the old wire command is left unmarked. Folder projects on
+  several machines with the same name stay separate projects for now; merging them is a follow-up.
 
 ### 2.7 Placement
 
@@ -204,5 +217,10 @@ One protocol change for the model and the satellite steps, at main's number plus
    `repos::satellites_clone_from_the_mirror_and_push_through_the_commander`: two satellites over
    real links, one upstream fetch for both copies, and a branch pushed twice (the second leased on
    the first) lands upstream.
-3. The repository model, migration, protocol and UI.
+3. The repository model, migration and protocol (3a); the UI (3b). **3a built:** `Project.git`,
+   `remote` and `repo`; `placement.repo_add`; `git.init` with a remote; the one-time look
+   (`ftll_satellite::repos::migrate`); placement refusing a folder that isn't a repository and
+   cloning a repository onto the machine a thread goes to (`ftll_commander::repos::copy_for_thread`);
+   `ftll_project add` takes a `url`, and its `scratch` and `promote` are gone (the Commander's alone).
+   Test `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go`.
 4. The e2e.

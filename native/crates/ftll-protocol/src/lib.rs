@@ -291,7 +291,9 @@ use serde::{Deserialize, Serialize};
 /// inbox kind, and the swarm setting `triage_issues`.
 /// 106: G1, repos: the commander's `repos.heads`, `repos.receive` and `repos.send` to its machines.
 /// 107: C1, the Chief of Staff: `chief.snapshot` and `chief.open`, with `chief::Reply::Chief`.
-pub const PROTOCOL_VERSION: u32 = 107;
+/// 108: G1, projects are repositories: `Project::git`, `remote` and `repo`, `placement.repo_add`,
+/// and `git.init`'s `remote`.
+pub const PROTOCOL_VERSION: u32 = 108;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

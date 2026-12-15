@@ -68,7 +68,8 @@ async fn fast_forward(app: &mut Client, root: &Path, thread: &Thread) {
     assert!(!work.join(".git").exists());
     assert_eq!(
         app.command(Command::Repo(repo::Command::GitInit {
-            project: project.id.clone()
+            project: project.id.clone(),
+            remote: None,
         }))
         .await,
         Ok(Reply::Accepted)

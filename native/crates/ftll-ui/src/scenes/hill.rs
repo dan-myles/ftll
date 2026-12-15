@@ -28,6 +28,9 @@ fn project(id: &str, name: &str) -> Project {
         sidebar: ProjectSidebar::default(),
         checkouts: Vec::new(),
         trust: Default::default(),
+        git: None,
+        remote: None,
+        repo: None,
     }
 }
 

@@ -106,6 +106,9 @@ mod tests {
                 created_at: 0,
                 sidebar: Default::default(),
                 checkouts: Vec::new(),
+                git: None,
+                remote: None,
+                repo: None,
             }],
             threads: vec![thread("a", 3), thread("b", 2), thread("c", 1)],
         });

@@ -575,11 +575,19 @@ impl<B: Backend> Orchestrator<B> {
             }),
             Command::ProjectAdd { path } => {
                 let path = projects::resolve(&path)?;
+                // Repos, not folders (G1): what the folder is, as git goes.
+                let seen = {
+                    let path = path.clone();
+                    tokio::task::spawn_blocking(move || projects::inspect(&path))
+                        .await
+                        .unwrap_or_default()
+                };
                 self.with(move |inner, live| {
                     let (project, events) = match inner.store.project_by_path(&path).map_err(internal)? {
                         Some(existing) => (existing, Vec::new()),
                         None => {
-                            let project = projects::new_project(path, now());
+                            let mut project = projects::new_project(path, now());
+                            projects::apply(&mut project, &seen, false);
                             let event = Event::ProjectAdded {
                                 project: project.clone(),
                             };
@@ -814,6 +822,13 @@ impl<B: Backend> Orchestrator<B> {
             Command::ProjectAttach { project, path } => {
                 projects::check_id(&project)?;
                 let path = projects::resolve(&path)?;
+                // Repos, not folders (G1): what the folder is, as git goes.
+                let seen = {
+                    let path = path.clone();
+                    tokio::task::spawn_blocking(move || projects::inspect(&path))
+                        .await
+                        .unwrap_or_default()
+                };
                 self.with(move |inner, live| {
                     let reply = |project| Reply::Project { project };
                     if let Some(existing) = inner.store.project_by_path(&path).map_err(internal)? {
@@ -837,7 +852,8 @@ impl<B: Backend> Orchestrator<B> {
                             format!("this machine already holds {} at {}", other.name, other.path),
                         ));
                     }
-                    let added = projects::with_id(project, path, now());
+                    let mut added = projects::with_id(project, path, now());
+                    projects::apply(&mut added, &seen, false);
                     let reply = reply(added.clone());
                     let batch = Batch {
                         events: vec![Event::ProjectAdded { project: added }],

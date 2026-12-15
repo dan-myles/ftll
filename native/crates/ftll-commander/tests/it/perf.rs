@@ -73,6 +73,9 @@ fn board_of(tasks: u64, posts: u64) -> (tempfile::TempDir, Core) {
                 sidebar: Default::default(),
                 checkouts: Vec::new(),
                 trust: Default::default(),
+                git: None,
+                remote: None,
+                repo: None,
             },
         }])
         .unwrap();
@@ -387,6 +390,9 @@ fn swarms() -> (tempfile::TempDir, Core, i64) {
                         sidebar: Default::default(),
                         checkouts: Vec::new(),
                         trust: Default::default(),
+                        git: None,
+                        remote: None,
+                        repo: None,
                     },
                 })
                 .collect(),

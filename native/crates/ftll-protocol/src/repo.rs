@@ -369,9 +369,15 @@ pub enum Command {
     /// works there, and when the branch can't fast-forward. Replies [`Reply::Pulled`].
     #[serde(rename = "git.pull")]
     GitPull { thread: ThreadId },
-    /// Makes the project's folder a git repository. One already is: accepted.
+    /// Makes the project's folder a git repository. One already is: accepted. With `remote`
+    /// (G1), it becomes the repository's `origin` if it has none, so the project is that
+    /// repository and any machine can run it.
     #[serde(rename = "git.init")]
-    GitInit { project: ProjectId },
+    GitInit {
+        project: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote: Option<String>,
+    },
     /// What restoring the thread's files to before `run` would change. Replies
     /// [`Reply::RestorePlan`].
     #[serde(rename = "git.restore_plan")]
@@ -501,7 +507,7 @@ impl Command {
                 Some(thread) => Target::Thread(thread),
                 None => Target::Project(&hooks.project),
             },
-            Command::GitInit { project } => Target::Project(project),
+            Command::GitInit { project, .. } => Target::Project(project),
             // New and publish (N1)
             Command::GitPublish { project, .. } | Command::GitPublishOwners { project } => {
                 Target::Project(project)
