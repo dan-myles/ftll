@@ -1296,3 +1296,81 @@ async fn settings_reach_each_machines_opencode_config_live_and_overrides_stay_wh
         .await;
     assert!(removed.is_ok(), "nothing references it now: {removed:?}");
 }
+
+/// O2: a new thread starts on the default in effect when it is made, from whichever level set it,
+/// even when the default changed a moment before and the machine hasn't applied the new settings:
+/// the commander pins it at creation. Project beats machine beats global.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_made_just_after_the_default_changes_starts_on_the_new_default() {
+    use ftll_protocol::settings::Level;
+    let mut world = World::new().await;
+    let folder = world.root.join("first-use");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = match world
+        .app
+        .command(Command::Placement(placement::Command::ProjectAdd {
+            path: folder.to_str().unwrap().into(),
+            machine: Some("s1".into()),
+            project: None,
+        }))
+        .await
+    {
+        Ok(Reply::Project { project }) => project,
+        other => panic!("{other:?}"),
+    };
+    let unset = thread_on(&mut world.app, &project, "s1").await;
+    assert_eq!(unset.model, None, "no default: the machine's OpenCode picks");
+
+    let model = |v: &str| Some(serde_json::Value::from(v));
+    setting(
+        &mut world,
+        "g",
+        "models.default",
+        Level::Global,
+        model("gateway/new"),
+        None,
+    )
+    .await
+    .unwrap();
+    let global = thread_on(&mut world.app, &project, "s1").await;
+    assert_eq!(
+        global.model.as_deref(),
+        Some("gateway/new"),
+        "made at once, on the new default"
+    );
+
+    let machine = Level::Machine { machine: "s1".into() };
+    setting(
+        &mut world,
+        "m",
+        "models.default",
+        machine,
+        model("gateway/s1"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        thread_on(&mut world.app, &project, "s1").await.model.as_deref(),
+        Some("gateway/s1"),
+        "the machine's default beats the global one"
+    );
+    let level = Level::Project {
+        project: project.id.clone(),
+    };
+    setting(
+        &mut world,
+        "p",
+        "models.default",
+        level,
+        model("gateway/project"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        thread_on(&mut world.app, &project, "s1").await.model.as_deref(),
+        Some("gateway/project"),
+        "the project's default beats both"
+    );
+}

@@ -212,8 +212,12 @@ pub(crate) fn layout(
     Ok(layout)
 }
 
-/// `thread.create` as the settings shape it: with no model named, the project's own default;
-/// refused when its model's provider is turned off for the project.
+/// `thread.create` as the settings shape it: with no model named, the default in effect now
+/// (the project's, else the machine's, else the global one); refused when its model's provider is
+/// turned off for the project. The default is pinned here, at creation, because a machine applies
+/// settings when its bundle arrives: a thread created just after the default changed would
+/// otherwise start on the machine's old one. Moving a thread to another project takes only that
+/// project's own default, so a move never quietly changes a thread's model.
 pub async fn thread_create(
     commander: &Arc<Commander>,
     command: ftll_protocol::Command,
@@ -221,10 +225,11 @@ pub async fn thread_create(
 ) -> Result<ftll_protocol::Command, RpcError> {
     use ftll_protocol::Command;
     let mut command = command;
-    let (project, model) = match &mut command {
-        Command::ThreadCreate { project, model, .. }
-        | Command::ThreadImport { project, model, .. }
-        | Command::ThreadMoveProject { project, model, .. } => (project, model),
+    let (project, model, moving) = match &mut command {
+        Command::ThreadCreate { project, model, .. } | Command::ThreadImport { project, model, .. } => {
+            (project, model, false)
+        }
+        Command::ThreadMoveProject { project, model, .. } => (project, model, true),
         _ => return Ok(command),
     };
     let values = commander
@@ -233,7 +238,12 @@ pub async fn thread_create(
         .map_err(internal)?;
     *model = model.take().or_else(|| {
         let resolved = values.resolve("models.default", Some(machine), Some(project));
-        matches!(resolved.from, Some(Level::Project { .. }))
+        let pinned = match resolved.from {
+            Some(Level::Project { .. }) => true,
+            Some(_) => !moving,
+            None => false,
+        };
+        pinned
             .then(|| resolved.value.as_str().map(str::to_owned))
             .flatten()
     });
