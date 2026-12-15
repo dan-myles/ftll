@@ -179,6 +179,7 @@ this machine's satellite in one process.
 | `crates/ftll-satellite` | The satellite role: a machine's projects, threads and agent backends |
 | `crates/ftll-store` | The event log, its projections and receipts, per-subject migrations |
 | `crates/ftll-keychain` | Device tokens in the macOS Keychain, the Secret Service, or a private file |
+| `crates/ftll-secrets` | Secrets kept by reference, and the stores that resolve them |
 | `crates/ftll-mcp` | FTLL's MCP server: agent tools, their registry, the loopback endpoint, coverage |
 | `crates/ftll-backend` | The interface agent backends implement |
 | `crates/ftll-opencode` | OpenCode as a backend |

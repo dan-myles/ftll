@@ -15,6 +15,7 @@ members = [
     "crates/ftll-commander",
     "crates/ftll-testkit",
     "crates/ftll-keychain",
+    "crates/ftll-secrets",
     "crates/ftll-mcp",
     "crates/ftll-visual",
     "crates/ftll-chart",
@@ -44,6 +45,7 @@ ftll-satellite = { path = "crates/ftll-satellite" }
 ftll-commander = { path = "crates/ftll-commander" }
 ftll-testkit = { path = "crates/ftll-testkit" }
 ftll-keychain = { path = "crates/ftll-keychain" }
+ftll-secrets = { path = "crates/ftll-secrets" }
 ftll-mcp = { path = "crates/ftll-mcp" }
 ftll-visual = { path = "crates/ftll-visual" }
 ftll-chart = { path = "crates/ftll-chart" }

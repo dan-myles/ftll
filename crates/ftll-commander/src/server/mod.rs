@@ -122,6 +122,8 @@ pub struct Commander {
     transfers: crate::transfer::Runs,
     // Builds (F2)
     builds: crate::build::Live,
+    // Portable secrets (K2)
+    secrets: crate::secrets::Secrets,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -129,6 +131,17 @@ fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Commander {
+    // Portable secrets (K2)
+    /// The secret store secrets kept by reference resolve in. Every call on it blocks.
+    pub fn secrets(&self) -> Arc<dyn ftll_secrets::SecretStore> {
+        self.secrets.store()
+    }
+
+    /// Makes `store` the commander's secret store (tests; an operator's vault).
+    pub fn set_secrets(&self, store: Arc<dyn ftll_secrets::SecretStore>) {
+        self.secrets.set(store);
+    }
+
     // Export, import, backup (P3)
     pub fn backups(&self) -> &crate::backup::Live {
         &self.backups
@@ -184,6 +197,8 @@ impl Commander {
             reach: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
+            // Portable secrets (K2)
+            secrets: crate::secrets::Secrets::new(&data),
             executor: Arc::new(crate::executor::Executor::new(&data)),
             catalog: crate::catalog::Catalog::default(),
             // Thread extras (U4)
