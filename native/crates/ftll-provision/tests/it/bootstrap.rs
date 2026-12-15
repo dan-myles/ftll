@@ -204,3 +204,72 @@ async fn installs_only_what_was_pinned() {
         }
     }
 }
+
+/// With U7's real verification: a signed release installs; a release tampered after signing is
+/// refused by the VM, and an unsigned one by the commander before anything is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_commander_pins_only_a_signed_release() {
+    use ftll_provision::drive::Pinner;
+    use ftll_provision::pin::{ReleasePinner, TARGET};
+    use ftll_release::fake::FakeGithub;
+    use ftll_release::sign::Keys;
+
+    let dir = tempfile::tempdir().unwrap();
+    let asset = ftll_release::binary_asset_for(TARGET);
+    let ftll = tarball(dir.path(), "ftll", &[("ftll", FAKE_FTLL)]);
+    let opencode = tarball(dir.path(), "oc", &[("package/bin/opencode", FAKE_OPENCODE)]);
+    let base = serve(vec![("/oc.tgz", opencode.clone())]).await;
+
+    let keys = Keys::generate();
+    let github = FakeGithub::start().await;
+    github.publish(&keys, "v9.9.9", "", vec![(asset.clone(), ftll)]);
+    github.publish_raw("v9.9.8", "", vec![(asset.clone(), b"unsigned".to_vec())]);
+    let pinner = |tag: &str| ReleasePinner {
+        source: ftll_release::Source::with_key(&github.api(), &keys.public()),
+        tag: tag.into(),
+        opencode_version: "2.4.6".into(),
+        opencode: Artifact {
+            url: format!("{base}/oc.tgz"),
+            check: Check::Sha512Integrity(format!(
+                "sha512-{}",
+                base64::engine::general_purpose::STANDARD.encode(Sha512::digest(&opencode))
+            )),
+        },
+        allow_http: true,
+    };
+
+    let refused = pinner("v9.9.8").pins().await.unwrap_err();
+    assert!(refused.contains("isn't signed"), "{refused}");
+    let mut strict = pinner("v9.9.9");
+    strict.allow_http = false;
+    assert!(strict.pins().await.unwrap_err().contains("HTTPS"));
+
+    let layout = |home: &Path| Layout {
+        user: "nobody".into(),
+        data_dir: home.join("ftll-data").to_str().unwrap().into(),
+        bin_dir: home.join("bin").to_str().unwrap().into(),
+        service: false,
+    };
+    let pins = pinner("v9.9.9").pins().await.unwrap();
+    for (name, tamper) in [("signed", false), ("tampered", true)] {
+        if tamper {
+            github.tamper(
+                "v9.9.9",
+                &asset,
+                tarball(dir.path(), "evil2", &[("ftll", "#!/bin/sh\nexit 0\n")]),
+            );
+        }
+        let home = dir.path().join(name);
+        std::fs::create_dir_all(&home).unwrap();
+        let script = bootstrap::script(&pins, &PairingLink::new(LINK), "boat-1", &layout(&home)).unwrap();
+        let (code, output) = tokio::task::spawn_blocking({
+            let (script, home) = (script.to_string(), home.clone());
+            move || run(&script, &home)
+        })
+        .await
+        .unwrap();
+        let want = if tamper { exit::FTLL_HASH } else { 0 };
+        assert_eq!(code, want, "{name}: {output}");
+        assert_eq!(home.join("bin/ftll").exists(), !tamper, "{name}");
+    }
+}

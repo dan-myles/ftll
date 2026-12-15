@@ -10,7 +10,7 @@
 //! - [`connect`]: connect, validate, replace, disconnect.
 //! - [`ledger`]: the durable intents, provider state and FTLL health kept apart, run time.
 //! - [`guard`]: sizes, TTL, running machines and the monthly spend cap.
-//! - [`bootstrap`]: the setup script.
+//! - [`bootstrap`]: the setup script; [`pin`]: the signed release it installs.
 //! - [`drive`]: create to ready, stop, resume, drain, delete. [`reconcile`]: crash recovery.
 
 pub mod boat;
@@ -20,6 +20,7 @@ pub mod drive;
 pub mod guard;
 pub mod ledger;
 pub mod mock;
+pub mod pin;
 pub mod provider;
 pub mod reconcile;
 pub mod secret;

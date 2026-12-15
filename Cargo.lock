@@ -2480,6 +2480,7 @@ name = "ftll-provision"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "ftll-release",
  "ftll-secrets",
  "ftll-store",
  "http-body-util",
