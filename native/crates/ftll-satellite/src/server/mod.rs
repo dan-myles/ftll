@@ -753,19 +753,17 @@ impl<B: Backend> Server<B> {
             return;
         };
         tokio::spawn(async move {
-            match updater.take_release(Some(&source), &tag).await {
-                Ok(()) => {
-                    let _ = answer(incoming, Ok(Reply::Accepted));
-                    // The answer goes out before this process does.
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    match updater.restart() {
-                        Ok(()) => std::process::exit(0),
-                        Err(error) => tracing::error!(%error, "couldn't start the update's watchdog"),
-                    }
-                }
-                Err(error) => {
-                    let _ = answer(incoming, Err(error));
-                }
+            // As `update.apply`: accepted only once the watchdog runs.
+            let outcome = match updater.take_release(Some(&source), &tag).await {
+                Ok(()) => updater.restart(),
+                Err(error) => Err(error),
+            };
+            let restarting = outcome.is_ok();
+            let _ = answer(incoming, outcome.map(|()| Reply::Accepted));
+            if restarting {
+                // The answer goes out before this process does.
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                std::process::exit(0);
             }
         });
     }

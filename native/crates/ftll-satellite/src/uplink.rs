@@ -471,10 +471,12 @@ async fn run_session<B: Backend, D: Dialer>(
             let tag = ftll_release::tag_of(&theirs);
             tracing::info!(%tag, "taking the commander's release to speak its protocol");
             match updater.take_release(None, &tag).await {
-                Ok(()) => match updater.restart() {
-                    Ok(()) => std::process::exit(0),
-                    Err(error) => tracing::error!(%error, "couldn't start the update's watchdog"),
-                },
+                // A watchdog that doesn't start is logged by `restart`, and the old build is back.
+                Ok(()) => {
+                    if updater.restart().is_ok() {
+                        std::process::exit(0);
+                    }
+                }
                 Err(error) => tracing::error!(%error, %tag, "couldn't take the commander's release"),
             }
         }

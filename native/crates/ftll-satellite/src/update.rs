@@ -118,7 +118,7 @@ impl Updater {
         if let Err(error) = &started {
             let mut said = format!("update: couldn't start the watchdog: {}", error.message);
             match &self.exe {
-                Some(exe) => match std::fs::rename(prev_of(exe), exe) {
+                Some(exe) => match put_back(exe) {
                     Ok(()) => said.push_str("; the old build is back in place"),
                     Err(undo) => said.push_str(&format!("; and couldn't put the old build back: {undo}")),
                 },
@@ -203,6 +203,17 @@ pub fn install_at(exe: &Path, from: &Path, expected: &str) -> std::io::Result<()
     std::fs::rename(&staged, &exe).map_err(fail)
 }
 
+/// Puts the build before an update back in place of `exe`: `<binary>.prev`, or `<app>.prev` when
+/// an auto-update (U7) replaced the whole app.
+fn put_back(exe: &Path) -> std::io::Result<()> {
+    let prev = prev_of(exe);
+    if prev.exists() {
+        return std::fs::rename(prev, exe);
+    }
+    let target = ftll_release::install::Target::of(exe);
+    ftll_release::install::undo(target.path()).map_err(|error| std::io::Error::other(error.to_string()))
+}
+
 /// The old build's binary, which the watchdog runs: `<binary>.prev`, or inside `<app>.prev` when
 /// an auto-update (U7) replaced the whole app.
 pub fn watchdog_of(exe: &Path) -> PathBuf {
@@ -250,9 +261,7 @@ impl Updater {
                 ),
             ));
         }
-        let exe = std::env::current_exe()
-            .and_then(|exe| exe.canonicalize())
-            .map_err(internal)?;
+        let exe = self.exe()?;
         let target = ftll_release::install::Target::of(&exe);
         let stage = self.data_dir.join("updates").join(tag);
         let staged = ftll_release::install::stage(&source, &release, &target, &stage).await;

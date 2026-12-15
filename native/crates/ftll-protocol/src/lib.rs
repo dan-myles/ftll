@@ -277,7 +277,6 @@ use serde::{Deserialize, Serialize};
 /// satellite asks for (`machine.register`), applied as it registers; `fleet.cordon`.
 /// 101: V1, Boat machines in the fleet snapshot: `machine::Fleet::rent`.
 /// 102: B1, the 3D tab: `Request::SceneWatch`, the `Stage` lane and `scene::{Down, Up}`.
-
 /// 103: U7, auto-updates: `update.status`, `update.check`, `update.now` and `update.release`,
 /// `update::Reply::Status`, the settings page `updates` and its `updates.*` settings, and a
 /// version refusal's `software`.
