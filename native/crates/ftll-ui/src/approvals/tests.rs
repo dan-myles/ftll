@@ -155,6 +155,52 @@ fn each_approval_button_sends_its_decision() {
 }
 
 #[test]
+fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
+    let (mut rt, recorder) = runtime(scenes::approval_command);
+    rt.update(|s, _| {
+        s.apply(Update::Disconnected {
+            reason: "link lost".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    let reason = "Approvals can't be answered while offline.";
+    for (key, name) in [
+        ("approve-per_push", "Allow once"),
+        ("always-per_push", "Always in this thread"),
+        ("decline-per_push", "Deny"),
+    ] {
+        let control = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap();
+        assert!(!control.focusable);
+        assert_eq!(control.label, Some(format!("{name}. {reason}")));
+        assert_eq!(control.help.as_deref(), Some(reason));
+        assert!(rt.find(&format!("{key}-hint")).is_none());
+        press(&mut rt, key);
+    }
+    rt.update(|s, _| {
+        s.sidebar.clock = Some(s.sidebar.now() + crate::connection::OFFLINE_AFTER);
+        s.apply(Update::Connecting);
+    });
+    rt.frame(1.0 / 60.0);
+    bare(&mut rt, Key::Enter, false);
+    bare(&mut rt, Key::Enter, true);
+    bare(&mut rt, Key::Escape, false);
+    assert_eq!(approvals_sent(&recorder), 0);
+    rt.update(|s, _| crate::scenes::connected(s));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        crate::connection::phase(&rt.state),
+        crate::connection::Phase::Back
+    );
+    assert!(rt.find("always-per_push-hint").is_some());
+    press(&mut rt, "approve-per_push");
+    assert_eq!(approvals_sent(&recorder), 1);
+}
+
+#[test]
 fn an_answered_approval_shows_its_outcome_without_buttons() {
     let (mut rt, _) = runtime(scenes::approval_command);
     resolve(&mut rt, command_body(Some(ApprovalDecision::Once)));

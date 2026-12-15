@@ -390,17 +390,21 @@ fn notice(s: &State, th: &Theme, e: &Entry) -> El {
     let mut actions = Vec::new();
     for (i, option) in e.options.iter().enumerate() {
         let key = key.clone();
-        actions.push(
+        let tone = if e.recommended == Some(i as u32) {
+            Tone::Primary
+        } else {
+            Tone::Secondary
+        };
+        let id = format!("queue-option-{i}");
+        actions.push(if e.kind == Kind::Approval && !s.can_approve() {
+            crate::approvals::offline_button(th, id, option, tone)
+        } else {
             Button::new(option.clone())
-                .tone(if e.recommended == Some(i as u32) {
-                    Tone::Primary
-                } else {
-                    Tone::Secondary
-                })
+                .tone(tone)
                 .build(th)
-                .key(format!("queue-option-{i}"))
-                .on_press(move |s: &mut State| s.answer_option(&key, i)),
-        );
+                .key(id)
+                .on_press(move |s: &mut State| s.answer_option(&key, i))
+        });
     }
     actions.push(
         Button::new(th.tr("Dismiss"))

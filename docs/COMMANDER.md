@@ -147,7 +147,9 @@ sidebar's lamp row reads "Connected to stapler · LAN · 4 ms" on a client, "Thi
 commander" on the commander, and "Reconnecting to stapler…" or "Offline" when the link is down.
 The client reports the route and round trip it sees (`Update::Link`). A strip across the content
 counts a reconnect's seconds and tries, then after 30 s says what still works offline, and says
-"Back" for a moment on return. The lamp's card has the commander's name, build, key, route, round
+"Back" for a moment on return. As soon as the link drops, the app disables approval buttons
+and shortcuts in threads and the Inbox. Each button explains why. They work again as soon as
+the link returns. The lamp's card has the commander's name, build, key, route, round
 trip and uptime, a line when this app and the commander run different versions, "Change
 commander…", and on a client "Disconnect". Settings › This Mac shows the same facts.
 

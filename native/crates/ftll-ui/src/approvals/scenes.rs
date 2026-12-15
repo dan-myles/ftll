@@ -198,6 +198,14 @@ pub fn approval_command(s: &mut State) {
     open(s, ThreadStatus::NeedsApproval, items);
 }
 
+pub fn approval_offline(s: &mut State) {
+    approval_command(s);
+    s.apply(Update::Disconnected {
+        reason: "Connection lost".into(),
+    });
+    s.sidebar.clock = Some(s.sidebar.now() + crate::connection::OFFLINE_AFTER);
+}
+
 pub fn approval_edit(s: &mut State) {
     open(
         s,

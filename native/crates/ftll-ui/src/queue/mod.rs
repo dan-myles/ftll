@@ -290,6 +290,9 @@ impl State {
 
     /// Answers entry `key`. It stays until the commander says it was answered.
     pub fn answer_entry(&mut self, key: &str, answer: Answer) {
+        if matches!(answer, Answer::Approval { .. }) && !self.can_approve() {
+            return;
+        }
         if self.queue.sent.iter().any(|(k, _)| k == key) {
             return;
         }
