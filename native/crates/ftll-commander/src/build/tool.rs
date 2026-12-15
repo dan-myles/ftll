@@ -170,18 +170,40 @@ async fn approved(ctx: &Ctx, spec: &Spec) -> Result<(), ToolResult> {
     if matches!(granted, Ok(Some(()))) {
         return Ok(());
     }
-    let id = QuestionId(format!("build:{}", ctx.request));
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(serde_json::to_vec(spec).expect("serializable build spec"));
+    let id = QuestionId(format!("build:{}:{digest:x}", ctx.request));
     let place = match (&spec.host, spec.labels.is_empty()) {
         (Some(host), _) => format!("on {host}"),
         (None, false) => format!("on a host with {}", spec.labels.join(" ")),
         (None, true) => "on one of your build hosts".to_owned(),
     };
+    let secrets = spec
+        .env
+        .iter()
+        .filter_map(|(key, value)| {
+            value
+                .strip_prefix("secret:")
+                .map(|name| format!("{key}=secret:{name}"))
+        })
+        .collect::<Vec<_>>();
+    let env = if secrets.is_empty() {
+        String::new()
+    } else {
+        format!(" with {}", secrets.join(", "))
+    };
+    let text = format!("Run a build {place}{env} for this thread?\n$ {}", spec.command);
+    if text.len() > ftll_protocol::tool::MAX_QUESTION {
+        return Err(ToolResult::error(
+            "Shorten the command so it fits in an approval request.",
+        ));
+    }
     let question = Question {
         id: id.clone(),
         thread: thread.clone(),
         machine: ctx.caller.machine.clone(),
         project: ctx.caller.project().clone(),
-        text: format!("Run a build {place} for this thread?\n$ {}", spec.command),
+        text,
         options: vec![ALLOW_ONCE.into(), ALWAYS.into(), DECLINE.into()],
         asked_at: ftll_store::now(),
         answer: None,

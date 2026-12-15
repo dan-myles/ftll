@@ -11,6 +11,7 @@ pub mod ask;
 // Builds (F2): `ftll_build`.
 pub mod build;
 pub mod devices;
+pub mod secret;
 // Named swarms (H7): `captain_drive`.
 pub mod captain;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
@@ -62,6 +63,7 @@ pub fn defaults() -> Vec<ToolSpec> {
         captain::SPEC,
         // Builds (F2)
         build::SPEC,
+        secret::SPEC,
         // Build hosts and device mirrors (F1)
         devices::SPEC,
         // Issues agents file (I1)
@@ -94,6 +96,7 @@ pub const THREADS_ONLY: &[&str] = &[
     captain::NAME,
     // Builds (F2): a build carries the calling thread's code.
     build::NAME,
+    secret::NAME,
     // Build hosts and device mirrors (F1): a lease is a thread's.
     devices::NAME,
     // Issues agents file (I1): a report carries the calling thread's context.

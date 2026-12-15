@@ -538,14 +538,20 @@ impl VaultStore {
             .map_err(|error| failed("database", error))
     }
 
-    /// Who may use `name`.
-    pub fn scope(&self, name: &SecretName) -> Result<Scope, SecretError> {
+    /// Read the reference, policy and value from one authenticated row. A change between
+    /// separate scope and value reads must never authorize a different value.
+    pub fn scoped(&self, name: &SecretName) -> Result<(SecretRef, Scope, SecretValue), SecretError> {
         let row = self
             .row(name.as_str())?
             .ok_or_else(|| SecretError::NotFound { name: name.clone() })?;
-        // Only from a row that opens: a scope changed on disk is never believed.
-        self.open_row(name.as_str(), row.version, &row.scope, &row.nonce, &row.sealed)?;
-        serde_json::from_str(&row.scope).map_err(|error| failed("scope", error))
+        let value = self.open_row(name.as_str(), row.version, &row.scope, &row.nonce, &row.sealed)?;
+        let scope = serde_json::from_str(&row.scope).map_err(|error| failed("scope", error))?;
+        Ok((self.reference(name, &row), scope, value))
+    }
+
+    /// Who may use the named secret.
+    pub fn scope(&self, name: &SecretName) -> Result<Scope, SecretError> {
+        self.scoped(name).map(|(_, scope, _)| scope)
     }
 
     /// Narrows or widens who may use `name`. The value is sealed again, bound to the new scope.
@@ -750,6 +756,8 @@ impl SecretStore for VaultStore {
             name: reference.name.clone(),
         })?;
         rolled_back(reference, &row)?;
+        // A rotation must never carry an edited policy into a new, genuine seal.
+        self.open_row(name, row.version, &row.scope, &row.nonce, &row.sealed)?;
         let version = row.version + 1;
         let now = now_ms();
         let (nonce, sealed) = self.seal(name, version, &row.scope, value)?;

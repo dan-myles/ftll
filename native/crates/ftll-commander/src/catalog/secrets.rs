@@ -1,6 +1,6 @@
 //! Secret references resolved on the commander, for the servers it starts or reaches itself (the
-//! catalog's tests and gateway) and for Executor's credential. Values come from the loadouts'
-//! sealed store (`secret:NAME`); they live only in memory here and in the child's environment or
+//! catalog's tests and gateway) and for Executor's credential. Values come from the
+//! FTLL Vault (`secret:NAME`); they live only in memory here and in the child's environment or
 //! the outgoing request, never in a log.
 //!
 //! `deadbolt://` references are resolved by each satellite from its own vault (loadouts), so on
@@ -19,11 +19,13 @@ pub enum Resolved {
     Local {
         command: Vec<String>,
         env: Vec<(String, String)>,
+        secrets: Vec<ftll_protocol::credential::Secret>,
         cwd: Option<String>,
     },
     Remote {
         url: String,
         headers: Vec<(String, String)>,
+        secrets: Vec<ftll_protocol::credential::Secret>,
     },
 }
 
@@ -45,16 +47,10 @@ fn missing(name: &str) -> RpcError {
 
 /// The value of the commander secret `name`.
 pub async fn reveal(commander: &Arc<Commander>, name: &str) -> Result<String, RpcError> {
-    let sealer = commander.loadouts().sealer().await?;
     let wanted = name.to_owned();
-    let row = commander
-        .read(move |core| crate::loadout::store::secrets(core.conn()).map(|mut rows| rows.remove(&wanted)))
+    commander
+        .read(move |core| crate::secrets::delivery::local(core, &wanted, "catalog"))
         .await
-        .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?
-        .ok_or_else(|| missing(name))?;
-    sealer
-        .open(name, &row.sealed)
-        .map_err(|error| RpcError::new(ErrorCode::Internal, format!("secret {name}: {error}")))
 }
 
 /// `value` with its references replaced, from `values` (every secret it names, already revealed).
@@ -110,6 +106,10 @@ pub async fn resolve(commander: &Arc<Commander>, server: &McpServer) -> Result<R
                 .map(|(key, value)| Ok((key.clone(), substitute(value, &values)?)))
                 .collect::<Result<_, RpcError>>()?,
             cwd: cwd.clone(),
+            secrets: values
+                .into_values()
+                .map(ftll_protocol::credential::Secret::new)
+                .collect(),
         }),
         Transport::Remote { url, headers } => Ok(Resolved::Remote {
             url: url.clone(),
@@ -117,6 +117,10 @@ pub async fn resolve(commander: &Arc<Commander>, server: &McpServer) -> Result<R
                 .iter()
                 .map(|(key, value)| Ok((key.to_ascii_lowercase(), substitute(value, &values)?)))
                 .collect::<Result<_, RpcError>>()?,
+            secrets: values
+                .into_values()
+                .map(ftll_protocol::credential::Secret::new)
+                .collect(),
         }),
         Transport::Executor => Err(RpcError::new(
             ErrorCode::BadRequest,

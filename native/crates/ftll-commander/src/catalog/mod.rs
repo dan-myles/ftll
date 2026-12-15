@@ -104,24 +104,35 @@ async fn test(commander: &Arc<Commander>, name: &str) -> Result<Reply, RpcError>
     let resolved = secrets::resolve(commander, &server).await?;
     let failed = |error: String| RpcError::new(ErrorCode::Backend, format!("{name}: {error}"));
     let listed = match resolved {
-        secrets::Resolved::Local { command, env, cwd } => {
+        secrets::Resolved::Local {
+            command,
+            env,
+            cwd,
+            secrets,
+        } => {
             let log = commander
                 .executor()
                 .dir()
                 .with_file_name("catalog")
                 .join(format!("{name}.test.log"));
-            let stdio =
-                tokio::time::timeout(TEST, client::Stdio::start(&command, &env, cwd.as_deref(), &log))
-                    .await
-                    .map_err(|_| failed("its server didn't start in time".into()))?
-                    .map_err(failed)?;
+            let stdio = tokio::time::timeout(
+                TEST,
+                client::Stdio::start(&command, &env, cwd.as_deref(), &log, secrets),
+            )
+            .await
+            .map_err(|_| failed("its server didn't start in time".into()))?
+            .map_err(failed)?;
             stdio
                 .request("tools/list", json!({}), TEST)
                 .await
                 .map_err(failed)?
         }
-        secrets::Resolved::Remote { url, headers } => {
-            let (mut http, _) = client::Http::connect(commander.executor().http(), &url, headers)
+        secrets::Resolved::Remote {
+            url,
+            headers,
+            secrets,
+        } => {
+            let (mut http, _) = client::Http::connect(commander.executor().http(), &url, headers, secrets)
                 .await
                 .map_err(failed)?;
             http.request("tools/list", json!({}), TEST)

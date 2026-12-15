@@ -132,6 +132,15 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    // An agent may request a command, never grant its own or another thread's shell access.
+    let approval = match command {
+        Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => Some(question.as_str()),
+        Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. }) => entry.strip_prefix("ask:"),
+        _ => None,
+    };
+    if approval.is_some_and(|id| id.starts_with("vault:") || id.starts_with("build:")) {
+        return Err(ToolResult::error("Only the user can approve a shell command."));
+    }
     // A tool may ask for a push, but only a client or the Inbox can approve its hooks.
     let answers_push = match command {
         Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => {

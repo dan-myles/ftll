@@ -17,6 +17,7 @@ async fn events_relays_and_machine_notices_reach_their_own_destinations() {
     let mut batch = Vec::new();
     let mut load = None;
     let mut feed = Feeding {
+        generation: crate::core::Generation(1),
         commander: &commander,
         machine: &machine,
         subscription: &subscription,

@@ -242,6 +242,9 @@ pub enum Uplink {
     /// An agent on this machine called one of FTLL's tools. Answered [`crate::Reply::ToolResult`].
     #[serde(rename = "hub.tool_call")]
     ToolCall(crate::tool::ToolCall),
+    // FTLL Vault (K3). Only a placed host may fetch its own build's environment, once.
+    #[serde(rename = "build.secrets")]
+    BuildSecrets { build: String },
     /// How to reach the commander over iroh now: its key, relay and addresses. Answered
     /// [`crate::Reply::Reach`]. A satellite keeps it for its next dial.
     #[serde(rename = "machine.reach")]

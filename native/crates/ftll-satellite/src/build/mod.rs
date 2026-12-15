@@ -10,6 +10,7 @@
 
 pub mod host;
 pub mod pack;
+mod secret;
 pub mod tree;
 
 use std::path::PathBuf;
@@ -78,6 +79,15 @@ impl Builds {
         command: Command,
     ) -> Result<Reply, RpcError> {
         match command {
+            Command::SecretRun {
+                thread,
+                line,
+                env,
+                timeout_secs,
+            } => {
+                let dir = Self::checkout(orchestrator, &thread).await?;
+                secret::direct(&dir, &line, env, timeout_secs).await
+            }
             Command::Snapshot { thread, .. } => {
                 let dir = Self::checkout(orchestrator, &thread).await?;
                 let found = tree::snapshot(&dir, &self.blobs).await?;
@@ -119,7 +129,9 @@ impl Builds {
                         format!("This machine lacks blobs the build needs: {missing:?}"),
                     ));
                 }
-                Ok(Reply::Status(self.host.start(*start).await?))
+                Ok(Reply::Status(
+                    self.host.start_on(*start, Some(link.clone())).await?,
+                ))
             }
             Command::Watch { build, after } => Ok(Reply::Watching {
                 ticket: self.host.watch(link, &build, after).await?,

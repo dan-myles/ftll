@@ -669,10 +669,10 @@ stay `config.*`.
   moment. A server whose secret the running OpenCode doesn't have yet is written `disabled` until
   it does. The answer says which (`live`, `restarted`, `restart_waiting { runs }`, `no_backend`);
   a restart that waited is reported with an uplink notice when it happens.
-- **Secrets** are sealed with AES-256-GCM, bound to their name, under a key in the OS keychain
-  (`ftll-keychain`). Values go to a satellite only inside `config.apply`, are held in memory, and
-  are never in an event, receipt, revision, synced file or log (`Secrets` and `ServerConfig` print
-  names only). A satellite that restarts has none until its commander pushes again on link-up.
+- **Secrets** live in the commander's [FTLL Vault](SECRETS.md#84-use). Loadout files, events and
+  revisions hold names or versions. A shared MCP server gets only values allowed for the entire
+  machine. A project or agent-kind restriction disables that server. A thread can request a
+  scoped command environment with `ftll_secret` or `ftll_build` on a live link.
 - **Push.** One task per satellite link sends `config.apply` on link-up and after every change,
   unless the machine already runs that hash; `config.sync` rewrites every file. A refused hash isn't
   sent again on the same link until something changes. An offline machine runs its cached files and
@@ -989,6 +989,7 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 | `captain_drive` | `list`, `read`, `write`, `append`, `history` | the captain and, read-only for `CREW.md` and `skills/`, its crew |
 | `ask_user` | one question with options | any thread |
 | `ftll_issue` | `report`, `search`, `comment`, `workaround` ([ISSUES.md](ISSUES.md)) | any thread |
+| `secret` | list allowed names and scopes or run a command with a scrubbed result | any thread |
 | `request_secret` | ask an admin to add a named secret to the configuration vault | any thread |
 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one

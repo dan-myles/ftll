@@ -89,6 +89,9 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("secret.set", SECRET),
     ("secret.use_store", VAULT),
     ("secret.remove", VAULT),
+    ("secret.policy", VAULT),
+    ("secret.set_scope", VAULT),
+    ("build.secret_run", BUILD_STEP),
     ("account.sign_in", SIGN_IN),
     (
         "thread.restore",

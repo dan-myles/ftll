@@ -48,13 +48,7 @@ impl Known {
 
 /// `text` with every known value and every token shape replaced by [`REDACTED`].
 pub fn scrub(known: &Known, text: &str) -> String {
-    let mut out = text.to_owned();
-    for value in &known.0 {
-        let value = value.trim();
-        if out.contains(value) {
-            out = out.replace(value, REDACTED);
-        }
-    }
+    let mut out = ftll_protocol::secret::scrub(text, known.0.iter().map(|value| value.as_str()));
     for (pattern, replace) in SHAPES.iter() {
         out = pattern.replace_all(&out, *replace).into_owned();
     }
@@ -126,31 +120,31 @@ pub async fn known(commander: &Arc<Commander>) -> Result<Known, RpcError> {
             .map(|value| Zeroizing::new(value.expose().to_owned())),
     );
 
-    // The accounts (BYOK) and the loadouts' secrets, sealed in the database.
+    // Config references stay in the vault even when the operator uses a helper for other
+    // credentials. A legacy row that failed migration makes the check fail closed.
     let (accounts, loadout) = commander
         .read(|core| {
-            let conn = core.conn();
-            Ok::<_, crate::Error>((
-                crate::credentials::store::accounts(conn)?,
-                crate::loadout::store::secrets(conn)?,
-            ))
+            (
+                crate::credentials::store::accounts(core.conn()),
+                crate::secrets::delivery::values(core),
+            )
         })
-        .await
-        .map_err(internal)?;
-    if !accounts.is_empty() || !loadout.is_empty() {
+        .await;
+    let accounts = accounts.map_err(internal)?;
+    let loadout = loadout?;
+    if !accounts.is_empty() {
         let sealer = commander.loadouts().sealer().await?;
         for row in accounts.values() {
             if let Ok(value) = crate::credentials::open(&sealer, row) {
                 leaves(value.0.expose(), &mut values);
             }
         }
-        for (name, row) in &loadout {
-            if let Ok(value) = sealer.open(name, &row.sealed) {
-                values.push(Zeroizing::new(value));
-            }
-        }
     }
-    Ok(Known::new(values))
+    // Short account metadata can be ordinary words. Every explicit loadout value, even
+    // a short one, must be masked.
+    let mut known = Known::new(values);
+    known.0.extend(loadout);
+    Ok(known)
 }
 
 /// A credential's value is JSON text (`{"type":"key","key":…}`): its string leaves, or the whole

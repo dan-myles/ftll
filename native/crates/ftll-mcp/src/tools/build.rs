@@ -40,7 +40,7 @@ fn schema() -> Value {
             "dir": {"type": "string", "description": "run: where to run, relative to the checkout."},
             "env": {
                 "type": "object", "additionalProperties": {"type": "string"},
-                "description": "run: environment variables, at most 32."
+                "description": "run: up to 32 environment variables. Use secret:NAME to inject a vault secret at launch. Builds with secrets cannot publish artifacts."
             },
             "artifacts": {
                 "type": "array", "items": {"type": "string"},

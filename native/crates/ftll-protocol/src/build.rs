@@ -52,6 +52,14 @@ pub struct BlobRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
+    // FTLL Vault (K3). Sent once on the live link. Never part of a saved build.
+    #[serde(rename = "build.secret_run")]
+    SecretRun {
+        thread: ThreadId,
+        line: String,
+        env: crate::secret::Environment,
+        timeout_secs: u64,
+    },
     /// A client stops a build (or takes a queued one off the queue). Replies [`Reply::One`].
     #[serde(rename = "build.cancel")]
     Cancel { build: String },
@@ -150,6 +158,13 @@ pub struct HostStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    // FTLL Vault (K3)
+    #[serde(rename = "build.secret_output")]
+    SecretOutput {
+        code: Option<i32>,
+        output: String,
+        truncated: bool,
+    },
     #[serde(rename = "build.snapshot")]
     Snapshot {
         commit: String,
@@ -205,6 +220,10 @@ pub struct Spec {
 }
 
 impl Spec {
+    pub fn has_secrets(&self) -> bool {
+        self.env.iter().any(|(_, value)| value.starts_with("secret:"))
+    }
+
     /// Why this spec can't run, in words an agent can act on.
     pub fn check(&self) -> Result<(), String> {
         if self.command.trim().is_empty() {
@@ -222,6 +241,11 @@ impl Spec {
             return Err(format!("A build takes at most {MAX_ENV} environment variables."));
         }
         for (name, value) in &self.env {
+            if let Some(secret) = value.strip_prefix("secret:")
+                && !crate::config::is_secret_name(secret)
+            {
+                return Err("Use secret:NAME for a secret environment variable.".into());
+            }
             let name_ok = !name.is_empty()
                 && name.len() <= 128
                 && !name.starts_with(|c: char| c.is_ascii_digit())
@@ -232,6 +256,11 @@ impl Spec {
             if value.len() > MAX_ENV_VALUE || value.contains('\0') {
                 return Err(format!("The value of {name} is too long or holds a NUL."));
             }
+        }
+        if self.has_secrets() && !self.artifacts.is_empty() {
+            return Err(
+                "A build using secrets cannot publish artifacts. Package them in a separate build.".into(),
+            );
         }
         if self.artifacts.len() > MAX_ARTIFACT_GLOBS {
             return Err(format!(

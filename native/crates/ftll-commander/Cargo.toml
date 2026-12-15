@@ -46,6 +46,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 ftll-backend.workspace = true
 ftll-client.workspace = true
 ftll-satellite.workspace = true

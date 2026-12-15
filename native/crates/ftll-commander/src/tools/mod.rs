@@ -265,6 +265,7 @@ impl Registry {
             .add(Arc::new(crate::captain::drive::tool::DriveTool))
             // Builds (F2): `ftll_build`.
             .add(Arc::new(crate::build::tool::BuildTool))
+            .add(Arc::new(crate::secrets::tool::SecretTool))
             // Build hosts and device mirrors (F1)
             .add(Arc::new(devices::DeviceTool))
             // Issues agents file (I1): `ftll_issue`.
@@ -366,6 +367,17 @@ impl Tools {
     /// Runs an agent's `call`, which came on `machine`'s link. A request id runs once: a resend
     /// joins the call still running, or gets the result kept for it.
     pub async fn call(commander: &Arc<Commander>, machine: &MachineId, call: ToolCall) -> ToolResult {
+        // Join retries only within the same authenticated caller. Receipts are checked before
+        // the handler runs, including on an uplink trying to replay another thread's call.
+        let mut call = call;
+        if matches!(call.tool.as_str(), "secret" | "build") {
+            use sha2::{Digest, Sha256};
+            let identity = (machine, &call.caller, &call.tool, &call.request);
+            let digest = Sha256::digest(serde_json::to_vec(&identity).expect("string tuple"));
+            call.request = RequestId(format!("dispatch:{digest:x}"));
+        } else if call.request.as_str().starts_with("dispatch:") {
+            return ToolResult::error("Reserved request id.");
+        }
         let (request, caller, tool) = (call.request.clone(), call.caller.0.clone(), call.tool.clone());
         Self::once(
             commander,

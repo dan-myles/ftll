@@ -66,6 +66,8 @@ pub struct Ingested {
 }
 
 pub struct Core {
+    // FTLL Vault (K3). Open lazily on the blocking pool, never per simulated machine.
+    pub(crate) vault: std::sync::OnceLock<Result<ftll_secrets::vault::VaultStore, String>>,
     dir: PathBuf,
     store: ftll_store::Store,
     pub(crate) registry: Registry,
@@ -230,6 +232,7 @@ impl Core {
             }
         }
         let mut core = Self {
+            vault: Default::default(),
             dir: dir.to_owned(),
             store,
             registry,

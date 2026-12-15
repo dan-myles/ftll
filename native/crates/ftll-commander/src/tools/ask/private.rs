@@ -210,8 +210,6 @@ pub(super) async fn save(
             "Enter a value of up to 64 KiB.",
         ));
     }
-    let sealer = commander.loadouts().sealer().await?;
-    let sealed = sealer.seal(&name, value.expose()).map_err(failed)?;
     // Recheck both the question and the name under the lock. Saving and answering commit together.
     let changed = commander
         .with(move |inner| -> Result<bool, RpcError> {
@@ -222,6 +220,8 @@ pub(super) async fn save(
             if name != current {
                 return Err(conflict("The request changed."));
             }
+            let reference = crate::secrets::delivery::save(core, &name, value.expose(), true)?
+                .ok_or_else(|| conflict("The name is already in use."))?;
             let rev = config::Rev(store::rev(core.conn()).map_err(failed)?.0 + 1);
             let now = ftll_store::now();
             q.answer = Some(SAVED.into());
@@ -238,7 +238,7 @@ pub(super) async fn save(
                 }),
             ];
             core.write(events, |tx| {
-                store::put_secret(tx, &name, &sealed, now)?;
+                store::put_secret(tx, &reference, now)?;
                 store::save_receipt(tx, &request, &config::Reply::Changed { rev, changed: true }, now)?;
                 store::record_revision(tx, rev, &format!("set secret {name}"), now)?;
                 tx.execute(

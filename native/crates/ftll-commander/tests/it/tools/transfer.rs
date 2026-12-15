@@ -249,14 +249,7 @@ async fn a_running_commander_exports_imports_equal_and_a_moved_one_stays_stopped
         ("the secret's value", SECRET.as_bytes().to_vec()),
         ("the TLS key", std::fs::read(source.join("tls/key.der")).unwrap()),
         ("the iroh key", std::fs::read(source.join("iroh.key")).unwrap()),
-        (
-            "the secrets key",
-            ftll_keychain::Keychain::file(&source)
-                .get(&bundle::key_account(&exported.log))
-                .unwrap()
-                .expect("sealing the secret made the key")
-                .into_bytes(),
-        ),
+        ("the vault key", std::fs::read(source.join("vault/key")).unwrap()),
         ("the passphrase", PASSPHRASE.as_bytes().to_vec()),
     ] {
         assert!(!contains(&bytes, &secret), "{what} is in the bundle in the clear");
@@ -298,18 +291,22 @@ async fn a_running_commander_exports_imports_equal_and_a_moved_one_stays_stopped
     );
     assert_eq!(moved.trust().fingerprint(), commander.trust().fingerprint());
     assert_eq!(moved.log(), commander.log());
-    let sealed: Vec<u8> = database(&target)
-        .query_row(
-            "SELECT sealed FROM config_secrets WHERE name = 'TOKEN'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let sealer = moved.loadouts().sealer().await.unwrap();
     assert_eq!(
-        sealer.open("TOKEN", &sealed).unwrap(),
-        SECRET,
-        "the vault opens on the new commander"
+        database(&target)
+            .query_row(
+                "SELECT length(sealed) FROM config_secrets WHERE name = 'TOKEN'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0,
+        "the old sealer keeps no second copy"
+    );
+    assert_eq!(
+        ftll_commander::catalog::secrets::reveal(&moved, "TOKEN")
+            .await
+            .unwrap(),
+        SECRET
     );
     // The imported commander serves its artifact and memory through the protocol, as it did.
     let read = ftll_protocol::hub::artifact::Command::Read {

@@ -90,7 +90,13 @@ impl Gateway {
         server: &McpServer,
         resolved: &Resolved,
     ) -> Result<Arc<Stdio>, String> {
-        let Resolved::Local { command, env, cwd } = resolved else {
+        let Resolved::Local {
+            command,
+            env,
+            cwd,
+            secrets,
+        } = resolved
+        else {
             return Err("not a local entry".into());
         };
         let definition = serde_json::to_string(server).unwrap_or_default();
@@ -98,6 +104,7 @@ impl Gateway {
         let mut bridge = slot.lock().await;
         if let Some(running) = bridge.as_mut()
             && running.definition == definition
+            && running.stdio.secrets.as_ref() == secrets
             && !running.stdio.exited().await
         {
             running.used = tokio::time::Instant::now();
@@ -106,7 +113,7 @@ impl Gateway {
         let log = commander_dir(commander)
             .join("catalog")
             .join(format!("{name}.log"));
-        let stdio = Arc::new(Stdio::start(command, env, cwd.as_deref(), &log).await?);
+        let stdio = Arc::new(Stdio::start(command, env, cwd.as_deref(), &log, secrets.clone()).await?);
         *bridge = Some(Bridge {
             definition,
             stdio: stdio.clone(),
@@ -294,7 +301,11 @@ async fn answer(commander: &Arc<Commander>, request: Request<Incoming>) -> Respo
         }
     };
     match resolved {
-        Resolved::Remote { url, headers } => remote(commander, request, &url, headers).await,
+        Resolved::Remote {
+            url,
+            headers,
+            secrets,
+        } => remote(commander, request, &url, headers, secrets).await,
         local @ Resolved::Local { .. } => {
             if request.method() == Method::GET {
                 let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "post JSON-RPC messages");
@@ -360,6 +371,7 @@ async fn remote(
     request: Request<Incoming>,
     url: &str,
     headers: Vec<(String, String)>,
+    secrets: Vec<ftll_protocol::credential::Secret>,
 ) -> Response<Body> {
     let method = match *request.method() {
         Method::GET => reqwest::Method::GET,
@@ -391,10 +403,47 @@ async fn remote(
         Err(_) => return plain(StatusCode::GATEWAY_TIMEOUT, "the server took too long to answer"),
     };
     let mut response = Response::builder().status(upstream.status().as_u16());
+    let events = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"));
     for (name, value) in upstream.headers() {
         if RESPONSE_HEADERS.contains(&name.as_str()) {
+            if !secrets.is_empty()
+                && !value.to_str().is_ok_and(|text| {
+                    ftll_protocol::secret::scrub(text, secrets.iter().map(|s| s.expose())) == text
+                })
+            {
+                continue;
+            }
             response = response.header(name, value);
         }
+    }
+    if !secrets.is_empty() {
+        let body = if events {
+            clean_events(upstream, secrets)
+        } else {
+            let Ok(Ok(bytes)) = tokio::time::timeout(ANSWER, client::read_bounded(upstream)).await else {
+                return plain(StatusCode::BAD_GATEWAY, "The server didn't finish its answer.");
+            };
+            if bytes.is_empty() {
+                full(Bytes::new())
+            } else if let Some(clean) = serde_json::from_slice(&bytes)
+                .ok()
+                .and_then(|v| client::clean(v, &secrets).ok())
+            {
+                full(clean.to_string())
+            } else {
+                return plain(
+                    StatusCode::BAD_GATEWAY,
+                    "The server's answer couldn't be checked for secrets.",
+                );
+            }
+        };
+        return response
+            .body(body)
+            .unwrap_or_else(|_| plain(StatusCode::BAD_GATEWAY, "bad upstream headers"));
     }
     let stream = upstream.bytes_stream().map(|chunk| match chunk {
         Ok(bytes) => Ok::<_, Infallible>(Frame::data(bytes)),
@@ -406,9 +455,81 @@ async fn remote(
         .unwrap_or_else(|_| plain(StatusCode::BAD_GATEWAY, "bad upstream headers"))
 }
 
+/// A remote event stream can stay open indefinitely. Only forward complete, checked MCP
+/// messages, even when the upstream split a value across HTTP chunks or JSON escapes.
+fn clean_events(mut upstream: reqwest::Response, secrets: Vec<ftll_protocol::credential::Secret>) -> Body {
+    let (send, recv) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let mut line = Vec::new();
+        let mut data = Vec::new();
+        loop {
+            let chunk = tokio::select! {
+                () = send.closed() => break,
+                chunk = tokio::time::timeout(ANSWER, upstream.chunk()) => match chunk {
+                    Ok(Ok(Some(bytes))) => bytes,
+                    _ => break,
+                },
+            };
+            for part in chunk.split_inclusive(|&b| b == b'\n') {
+                if data.len() + line.len() + part.len() > client::MAX_ANSWER {
+                    return;
+                }
+                line.extend_from_slice(part);
+                if !line.ends_with(b"\n") {
+                    continue;
+                }
+                let field = line.trim_ascii_end();
+                if let Some(text) = field.strip_prefix(b"data:") {
+                    data.extend_from_slice(text);
+                    data.push(b'\n');
+                } else if field.is_empty() && !data.is_empty() {
+                    let Some(message) = serde_json::from_slice(&data)
+                        .ok()
+                        .and_then(|v| client::clean(v, &secrets).ok())
+                    else {
+                        return;
+                    };
+                    let bytes = Bytes::from(format!("data: {message}\n\n"));
+                    if send.send(Ok::<_, Infallible>(Frame::data(bytes))).await.is_err() {
+                        return;
+                    }
+                    data.clear();
+                }
+                line.clear();
+            }
+        }
+    });
+    let events = futures_util::stream::unfold(recv, |mut recv| async move {
+        recv.recv().await.map(|frame| (frame, recv))
+    });
+    BodyExt::boxed(StreamBody::new(events))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn event_stream_masks_a_secret_split_between_http_chunks_and_json_escapes() {
+        let chunks = futures_util::stream::iter([
+            Ok::<_, std::io::Error>("event: message\r\ndata: {\"result\":\"weather-"),
+            Ok("can\\u0061ry\"}\r\n\r\ndata: {\"result\":\"second\"}\n\n"),
+        ]);
+        let upstream = Response::new(reqwest::Body::wrap_stream(chunks)).into();
+        let body = clean_events(
+            upstream,
+            vec![ftll_protocol::credential::Secret::new("weather-canary")],
+        );
+        let bytes = tokio::time::timeout(Duration::from_secs(60), body.collect())
+            .await
+            .unwrap()
+            .unwrap()
+            .to_bytes();
+        assert_eq!(
+            bytes,
+            "data: {\"result\":\"[redacted]\"}\n\ndata: {\"result\":\"second\"}\n\n"
+        );
+    }
 
     #[test]
     fn paths_name_an_entry_and_its_token() {

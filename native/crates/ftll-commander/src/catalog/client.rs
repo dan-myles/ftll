@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ftll_protocol::catalog::{MAX_TOOLS, Tool};
+use ftll_protocol::credential::Secret;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -86,6 +87,7 @@ pub struct Http {
     client: reqwest::Client,
     url: String,
     headers: Vec<(String, String)>,
+    secrets: Vec<Secret>,
     session: Option<String>,
     next: u64,
 }
@@ -97,11 +99,13 @@ impl Http {
         client: &reqwest::Client,
         url: &str,
         headers: Vec<(String, String)>,
+        secrets: Vec<Secret>,
     ) -> Result<(Self, Value), String> {
         let mut http = Self {
             client: client.clone(),
             url: url.to_owned(),
             headers,
+            secrets,
             session: None,
             next: 1,
         };
@@ -122,7 +126,7 @@ impl Http {
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let answer = self.post(&message, deadline).await?;
         let answer = answer.ok_or_else(|| format!("the server didn't answer {method}"))?;
-        result(answer)
+        result(clean(answer, &self.secrets)?)
     }
 
     async fn notify(&mut self, method: &str) -> Result<(), String> {
@@ -164,6 +168,9 @@ impl Http {
         }
         let body = read_bounded(response).await?;
         if !status.is_success() {
+            if !self.secrets.is_empty() {
+                return Err(format!("the server answered HTTP {status}"));
+            }
             let text = String::from_utf8_lossy(&body);
             return Err(format!(
                 "the server answered HTTP {status}: {}",
@@ -196,7 +203,18 @@ pub fn describe(error: &reqwest::Error) -> String {
     }
 }
 
-async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
+/// Normalize JSON escapes before masking. Withhold the reply if masking a short secret
+/// changed a number or punctuation and the result is no longer JSON.
+pub(super) fn clean(value: Value, secrets: &[Secret]) -> Result<Value, String> {
+    if secrets.is_empty() {
+        return Ok(value);
+    }
+    let raw = zeroize::Zeroizing::new(value.to_string());
+    let masked = ftll_protocol::secret::scrub(&raw, secrets.iter().map(Secret::expose));
+    serde_json::from_str(&masked).map_err(|_| "The server's reply contained a secret.".into())
+}
+
+pub(super) async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|error| describe(&error))? {
         if body.len() + chunk.len() > MAX_ANSWER {
@@ -247,6 +265,7 @@ pub struct Stdio {
     waiting: Waiting,
     next: AtomicU64,
     child: AsyncMutex<Child>,
+    pub(super) secrets: Arc<Vec<Secret>>,
     /// What the server answered `initialize`.
     pub info: Value,
 }
@@ -259,15 +278,24 @@ impl Stdio {
         env: &[(String, String)],
         cwd: Option<&str>,
         log: &Path,
+        secrets: Vec<Secret>,
     ) -> Result<Self, String> {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| "the entry has no command".to_owned())?;
-        let path = log.to_owned();
-        let stderr = tokio::task::spawn_blocking(move || open_log(&path))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| format!("its log {}: {error}", log.display()))?;
+        // Stderr is arbitrary bytes. A server with a secret gets no log file at all.
+        let stderr = if secrets.is_empty() {
+            let path = log.to_owned();
+            Piped::from(
+                tokio::task::spawn_blocking(move || open_log(&path))
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .map_err(|error| format!("its log {}: {error}", log.display()))?,
+            )
+        } else {
+            Piped::null()
+        };
+        let secrets = Arc::new(secrets);
         let mut process = Command::new(program);
         process
             .args(args)
@@ -291,9 +319,10 @@ impl Stdio {
             waiting: waiting.clone(),
             next: AtomicU64::new(1),
             child: AsyncMutex::new(child),
+            secrets: secrets.clone(),
             info: Value::Null,
         };
-        tokio::spawn(read(stdout, waiting, stdin));
+        tokio::spawn(read(stdout, waiting, stdin, secrets));
         let info = stdio.request("initialize", initialize_params(), START).await?;
         stdio
             .send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
@@ -410,7 +439,12 @@ async fn write_line(stdin: &AsyncMutex<ChildStdin>, message: &Value) -> Result<(
     stdin.flush().await.map_err(|error| error.to_string())
 }
 
-async fn read(stdout: tokio::process::ChildStdout, waiting: Waiting, stdin: Arc<AsyncMutex<ChildStdin>>) {
+async fn read(
+    stdout: tokio::process::ChildStdout,
+    waiting: Waiting,
+    stdin: Arc<AsyncMutex<ChildStdin>>,
+    secrets: Arc<Vec<Secret>>,
+) {
     let mut lines = BufReader::new(stdout).lines();
     loop {
         let line = match lines.next_line().await {
@@ -428,6 +462,11 @@ async fn read(stdout: tokio::process::ChildStdout, waiting: Waiting, stdin: Arc<
             (Some(id), true) => {
                 let sender = waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
                 if let Some(sender) = sender {
+                    let message = clean(message, &secrets).unwrap_or_else(|message| {
+                        json!({
+                            "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message }
+                        })
+                    });
                     let _ = sender.send(message);
                 }
             }

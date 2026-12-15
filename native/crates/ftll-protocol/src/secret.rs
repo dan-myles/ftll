@@ -108,10 +108,60 @@ impl Overview {
     }
 }
 
+/// Empty lists allow the whole fleet. A nonempty list must match in each dimension.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Scope {
+    pub projects: Vec<String>,
+    pub machines: Vec<String>,
+    pub kinds: Vec<String>,
+}
+
+impl Scope {
+    fn validate(&self) -> Result<(), String> {
+        for ids in [&self.projects, &self.machines, &self.kinds] {
+            if ids.len() > 32
+                || ids
+                    .iter()
+                    .any(|id| id.is_empty() || id.len() > 128 || id.contains(char::is_control))
+            {
+                return Err("A scope takes up to 32 ids per list, each 1 to 128 bytes.".into());
+            }
+        }
+        if self
+            .kinds
+            .iter()
+            .any(|kind| !matches!(kind.as_str(), "commander" | "pm" | "captain" | "worker"))
+        {
+            return Err("Choose commander, pm, captain or worker.".into());
+        }
+        Ok(())
+    }
+}
+
+/// A dispatch, recorded before any value leaves the commander. No shell text or output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Use {
+    pub at: crate::Millis,
+    pub machine: String,
+    pub thread: Option<crate::ThreadId>,
+    pub project: Option<crate::ProjectId>,
+    pub kind: String,
+    pub action: String,
+}
+
+/// Live environment for one child. Keys are variable names.
+pub type Environment = std::collections::BTreeMap<String, Secret>;
+
 /// App to commander. Reading needs `read`, every change `admin`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
+    // FTLL Vault (K3)
+    #[serde(rename = "secret.policy")]
+    Policy { name: String },
+    #[serde(rename = "secret.set_scope")]
+    SetScope { name: String, scope: Scope },
     /// Replies [`Reply::Overview`].
     #[serde(rename = "secret.overview")]
     Overview,
@@ -130,11 +180,12 @@ pub enum Command {
 
 impl Command {
     pub fn changes(&self) -> bool {
-        !matches!(self, Command::Overview)
+        !matches!(self, Command::Overview | Command::Policy { .. })
     }
 
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Command::SetScope { scope, .. } => scope.validate(),
             Command::UseStore { store } => store.validate(),
             Command::Set { value, .. } if value.is_empty() || value.len() > 64 * 1024 => {
                 Err("a secret is 1 byte to 64 KiB".into())
@@ -147,6 +198,70 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    // FTLL Vault (K3)
+    #[serde(rename = "secret.policy")]
+    Policy {
+        name: String,
+        scope: Option<Scope>,
+        recent: Vec<Use>,
+    },
     #[serde(rename = "secret.overview")]
     Overview(Overview),
+}
+
+/// Mask literal values and their common printed forms. Mark all matches in the original text
+/// before replacing any, so two overlapping secrets cannot leave one another's tails behind.
+pub fn scrub<'a>(text: &str, values: impl IntoIterator<Item = &'a str>) -> String {
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, URL_SAFE},
+    };
+    use std::fmt::Write;
+    use zeroize::Zeroizing;
+    let mut masked = vec![false; text.len()];
+    let mut mark = |value: &str| {
+        if !value.is_empty() {
+            for (start, _) in text.match_indices(value) {
+                masked[start..start + value.len()].fill(true);
+            }
+        }
+    };
+    for value in values {
+        mark(value);
+        mark(value.trim());
+        for engine in [STANDARD, URL_SAFE] {
+            let encoded = Zeroizing::new(engine.encode(value));
+            mark(&encoded);
+            mark(encoded.trim_end_matches('='));
+        }
+        let mut hex = Zeroizing::new(String::new());
+        let mut escaped = Zeroizing::new(String::new());
+        for byte in value.bytes() {
+            let _ = write!(hex, "{byte:02x}");
+            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                escaped.push(char::from(byte));
+            } else {
+                let _ = write!(escaped, "%{byte:02X}");
+            }
+        }
+        mark(&hex);
+        hex.make_ascii_uppercase();
+        mark(&hex);
+        mark(&escaped);
+        if let Ok(json) = serde_json::to_string(value) {
+            let json = Zeroizing::new(json);
+            mark(&json[1..json.len() - 1]);
+        }
+    }
+    let mut clean = String::new();
+    let mut removing = false;
+    for (index, ch) in text.char_indices() {
+        if !masked[index] {
+            clean.push(ch);
+        } else if !removing {
+            clean.push_str("[redacted]");
+        }
+        removing = masked[index];
+    }
+    clean
 }

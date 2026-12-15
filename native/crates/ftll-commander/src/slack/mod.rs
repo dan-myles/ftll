@@ -19,7 +19,7 @@ use ftll_store::Subject;
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use crate::{Commander, core::Core, hub, loadout, settings};
+use crate::{Commander, core::Core, hub, settings};
 
 pub(crate) const SLACK: Subject = Subject {
     name: "slack",
@@ -80,13 +80,13 @@ struct Connection {
 async fn tokens(commander: &Commander) -> Option<(SecretValue, SecretValue)> {
     let (app, bot) = commander
         .read(|core| {
-            let mut vault = loadout::store::secrets(core.conn()).ok()?;
-            Some((vault.remove(APP)?.sealed, vault.remove(BOT)?.sealed))
+            use crate::secrets::delivery::local;
+            Some((
+                SecretValue(local(core, APP, "slack").ok()?),
+                SecretValue(local(core, BOT, "slack").ok()?),
+            ))
         })
         .await?;
-    let key = commander.loadouts().sealer().await.ok()?;
-    let app = SecretValue(key.open(APP, &app).ok()?);
-    let bot = SecretValue(key.open(BOT, &bot).ok()?);
     if !app.expose().starts_with("xapp-") || !bot.expose().starts_with("xoxb-") {
         return None;
     }
