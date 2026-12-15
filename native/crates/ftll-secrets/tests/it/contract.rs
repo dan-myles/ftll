@@ -7,7 +7,7 @@ use ftll_secrets::{Metadata, Scheme, SecretError, SecretName, SecretStore, Secre
 
 const CANARY: &str = "ftll-canary-7f3e2a91-not-a-real-key";
 
-fn contract(store: &dyn SecretStore) {
+pub fn contract(store: &dyn SecretStore) {
     let name = SecretName::new("boat/api-key").unwrap();
     let metadata = Metadata {
         label: "Boat API key".into(),

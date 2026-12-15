@@ -156,7 +156,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-segmentation = "1"
 # BYOK: credential values are overwritten when dropped.
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]

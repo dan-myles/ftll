@@ -14,11 +14,14 @@
 //!   `spawn_blocking`.
 //!
 //! Stores: [`keychain::KeychainStore`] (the OS keychain, or the 0600 file store under
-//! `FTLL_KEYCHAIN=file`), and [`memory::MemoryStore`] for tests (it can be locked, made
+//! `FTLL_KEYCHAIN=file`), [`helper::HelperStore`] (the operator's vault, through a program they
+//! chose), and [`memory::MemoryStore`] for tests (it can be locked, made
 //! unavailable or revoked on demand).
 
+pub mod helper;
 pub mod keychain;
 pub mod memory;
+mod process;
 
 use std::fmt;
 
