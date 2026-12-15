@@ -51,7 +51,9 @@ pub enum Refusal {
     Size { size: Size },
     #[error("The auto-stop is longer than the {max} hour limit. Pick a shorter one, or raise the limit in Settings.", max = .max_secs / 3600)]
     Ttl { max_secs: u64 },
-    #[error("{running} Boat machines are already running, the limit is {max}. Stop one, or raise the limit in Settings.")]
+    #[error(
+        "{running} Boat machines are already running, the limit is {max}. Stop one, or raise the limit in Settings."
+    )]
     Running { running: u32, max: u32 },
     #[error("This would pass the monthly spend cap of {cap}: {spent} spent this month, and this machine's auto-stop can add {adds}. Stop a machine, shorten its auto-stop, or raise the cap in Settings.", cap = dollars(*.cap), spent = dollars(*.spent), adds = dollars(*.adds))]
     Spend { spent: u64, adds: u64, cap: u64 },
@@ -112,9 +114,18 @@ mod tests {
     fn limits_hold() {
         let guard = Guard::default();
         assert_eq!(check(&guard, Size::Default, 3600, 0, 0), Ok(()));
-        assert!(matches!(check(&guard, Size::Large, 3600, 0, 0), Err(Refusal::Size { .. })));
-        assert!(matches!(check(&guard, Size::Small, 9 * 3600, 0, 0), Err(Refusal::Ttl { .. })));
-        assert!(matches!(check(&guard, Size::Small, 3600, 2, 0), Err(Refusal::Running { .. })));
+        assert!(matches!(
+            check(&guard, Size::Large, 3600, 0, 0),
+            Err(Refusal::Size { .. })
+        ));
+        assert!(matches!(
+            check(&guard, Size::Small, 9 * 3600, 0, 0),
+            Err(Refusal::Ttl { .. })
+        ));
+        assert!(matches!(
+            check(&guard, Size::Small, 3600, 2, 0),
+            Err(Refusal::Running { .. })
+        ));
         // $19.99 spent; an hour of default ($0.036) passes $20.
         assert!(matches!(
             check(&guard, Size::Default, 3600, 0, 19_990_000),

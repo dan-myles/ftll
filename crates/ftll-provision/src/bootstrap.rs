@@ -113,7 +113,9 @@ pub fn explain(code: i32) -> &'static str {
     match code {
         exit::DOWNLOAD => "A download failed.",
         exit::FTLL_HASH => "The FTLL release didn't match its signed checksum, so nothing was installed.",
-        exit::OPENCODE_HASH => "OpenCode's package didn't match its pinned checksum, so nothing was installed.",
+        exit::OPENCODE_HASH => {
+            "OpenCode's package didn't match its pinned checksum, so nothing was installed."
+        }
         exit::OPENCODE_VERSION => "OpenCode installed but reports another version.",
         exit::JOIN => "The machine couldn't pair with this commander.",
         exit::SERVICE => "The FTLL service didn't install or start.",
@@ -142,7 +144,12 @@ fn plain(text: &str) -> bool {
 pub struct ScriptError(String);
 
 /// Builds the setup script for `name`, the machine name it joins as.
-pub fn script(pins: &Pins, link: &PairingLink, name: &str, layout: &Layout) -> Result<Zeroizing<String>, ScriptError> {
+pub fn script(
+    pins: &Pins,
+    link: &PairingLink,
+    name: &str,
+    layout: &Layout,
+) -> Result<Zeroizing<String>, ScriptError> {
     for (what, value) in [
         ("the FTLL URL", pins.ftll.url.as_str()),
         ("the OpenCode URL", pins.opencode.url.as_str()),
@@ -155,22 +162,36 @@ pub fn script(pins: &Pins, link: &PairingLink, name: &str, layout: &Layout) -> R
         ("the user", layout.user.as_str()),
     ] {
         if !plain(value) {
-            return Err(ScriptError(format!("{what} has characters a setup script won't take")));
+            return Err(ScriptError(format!(
+                "{what} has characters a setup script won't take"
+            )));
         }
     }
     let Check::Sha256(ftll_sha) = &pins.ftll.check else {
         return Err(ScriptError("the FTLL release must be pinned by SHA-256".into()));
     };
-    if ftll_sha.len() != 64 || !ftll_sha.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
-        return Err(ScriptError("the FTLL release's SHA-256 isn't 64 lowercase hex digits".into()));
+    if ftll_sha.len() != 64
+        || !ftll_sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(ScriptError(
+            "the FTLL release's SHA-256 isn't 64 lowercase hex digits".into(),
+        ));
     }
     let Check::Sha512Integrity(oc_integrity) = &pins.opencode.check else {
-        return Err(ScriptError("OpenCode must be pinned by its npm sha512 integrity".into()));
+        return Err(ScriptError(
+            "OpenCode must be pinned by its npm sha512 integrity".into(),
+        ));
     };
     let Some(oc_b64) = oc_integrity.strip_prefix("sha512-") else {
         return Err(ScriptError("OpenCode's integrity isn't sha512".into()));
     };
-    if oc_b64.len() != 88 || !oc_b64.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+    if oc_b64.len() != 88
+        || !oc_b64
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+    {
         return Err(ScriptError("OpenCode's integrity isn't a sha512 digest".into()));
     }
     let link = link.expose();
@@ -181,7 +202,10 @@ pub fn script(pins: &Pins, link: &PairingLink, name: &str, layout: &Layout) -> R
     let mut s = String::with_capacity(4096);
     let w = &mut s;
     let _ = writeln!(w, "#!/usr/bin/env bash");
-    let _ = writeln!(w, "# FTLL satellite setup. Sent by the commander; nothing here is a provider key.");
+    let _ = writeln!(
+        w,
+        "# FTLL satellite setup. Sent by the commander; nothing here is a provider key."
+    );
     let _ = writeln!(w, "set -euo pipefail");
     let _ = writeln!(w, "umask 077");
     let _ = writeln!(w, "export LC_ALL=C");
@@ -284,7 +308,15 @@ mod tests {
         bad.ftll.check = Check::Sha256("nothex".into());
         assert!(script(&bad, &link, "boat-1", &Layout::boat()).is_err());
         assert!(script(&pins(), &link, "boat-1; rm -rf ~", &Layout::boat()).is_err());
-        assert!(script(&pins(), &PairingLink::new("ftll://x'y"), "boat-1", &Layout::boat()).is_err());
+        assert!(
+            script(
+                &pins(),
+                &PairingLink::new("ftll://x'y"),
+                "boat-1",
+                &Layout::boat()
+            )
+            .is_err()
+        );
         assert_eq!(format!("{link:?}"), "PairingLink(…)");
     }
 }

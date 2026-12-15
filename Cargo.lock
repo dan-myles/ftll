@@ -2479,6 +2479,7 @@ dependencies = [
 name = "ftll-provision"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ftll-store",
  "http-body-util",
  "hyper",
@@ -2492,6 +2493,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
 ]

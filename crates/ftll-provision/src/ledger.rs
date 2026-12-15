@@ -22,10 +22,10 @@ use crate::secret::SecretRef;
 pub const SUBJECT: ftll_store::Subject = ftll_store::Subject {
     name: "provision",
     steps: &[
-        // 1: each rented machine (`intents`), the run time counted per machine and month for the
-        // spend cap (`usage`), and each provider's connection and guardrails (`providers`).
+        // 1: each rented machine (`provision_intents`), the run time counted per machine and month for the
+        // spend cap (`usage`), and each provider's connection and guardrails (`provision_providers`).
         "
-    CREATE TABLE intents (
+    CREATE TABLE provision_intents (
         id TEXT PRIMARY KEY,
         provider TEXT NOT NULL,
         idempotency_key TEXT NOT NULL UNIQUE,
@@ -43,14 +43,14 @@ pub const SUBJECT: ftll_store::Subject = ftll_store::Subject {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
     );
-    CREATE TABLE usage (
+    CREATE TABLE provision_usage (
         intent TEXT NOT NULL,
         month TEXT NOT NULL,
         size TEXT NOT NULL,
         run_ms INTEGER NOT NULL,
         PRIMARY KEY (intent, month)
     );
-    CREATE TABLE providers (
+    CREATE TABLE provision_providers (
         name TEXT PRIMARY KEY,
         secret TEXT,
         key_info TEXT,
@@ -105,7 +105,10 @@ impl ProviderState {
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            ProviderState::Requested | ProviderState::Starting | ProviderState::Running | ProviderState::Stopping
+            ProviderState::Requested
+                | ProviderState::Starting
+                | ProviderState::Running
+                | ProviderState::Stopping
         )
     }
 }
@@ -274,8 +277,9 @@ const COLUMNS: &str = "id, provider, idempotency_key, spec, duties, provider_id,
 
 fn intent_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Intent> {
     fn json<T: serde::de::DeserializeOwned>(i: usize, text: String) -> rusqlite::Result<T> {
-        serde_json::from_str(&text)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
+        serde_json::from_str(&text).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+        })
     }
     Ok(Intent {
         id: row.get(0)?,
@@ -338,13 +342,15 @@ impl Ledger {
     pub fn open(path: &Path) -> Result<Self> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
-        ftll_store::migrations::migrate(&mut conn, &[&SUBJECT]).map_err(|e| LedgerError::Store(e.to_string()))?;
+        ftll_store::migrations::migrate(&mut conn, &[&ftll_store::LOG, &SUBJECT])
+            .map_err(|e| LedgerError::Store(e.to_string()))?;
         Ok(Self { conn })
     }
 
     pub fn in_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory()?;
-        ftll_store::migrations::migrate(&mut conn, &[&SUBJECT]).map_err(|e| LedgerError::Store(e.to_string()))?;
+        ftll_store::migrations::migrate(&mut conn, &[&ftll_store::LOG, &SUBJECT])
+            .map_err(|e| LedgerError::Store(e.to_string()))?;
         Ok(Self { conn })
     }
 
@@ -353,20 +359,26 @@ impl Ledger {
         Self { conn }
     }
 
-    // ---- providers ----
+    // ---- provision_providers ----
 
     pub fn guard(&self, provider: &str) -> Result<Guard> {
         let text: Option<String> = self
             .conn
-            .query_row("SELECT guard FROM providers WHERE name = ?1", [provider], |r| r.get(0))
+            .query_row(
+                "SELECT guard FROM provision_providers WHERE name = ?1",
+                [provider],
+                |r| r.get(0),
+            )
             .optional()?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default())
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
     }
 
     pub fn set_guard(&mut self, provider: &str, guard: &Guard) -> Result<()> {
         let text = serde_json::to_string(guard).map_err(|e| LedgerError::Store(e.to_string()))?;
         self.conn.execute(
-            "INSERT INTO providers (name, guard) VALUES (?1, ?2)
+            "INSERT INTO provision_providers (name, guard) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET guard = excluded.guard",
             params![provider, text],
         )?;
@@ -377,7 +389,7 @@ impl Ledger {
         let row: Option<(Option<String>, Option<String>)> = self
             .conn
             .query_row(
-                "SELECT secret, key_info FROM providers WHERE name = ?1",
+                "SELECT secret, key_info FROM provision_providers WHERE name = ?1",
                 [provider],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -391,11 +403,13 @@ impl Ledger {
     }
 
     pub fn set_connected(&mut self, provider: &str, connected: &Connected) -> Result<()> {
-        let secret = serde_json::to_string(&connected.secret).map_err(|e| LedgerError::Store(e.to_string()))?;
+        let secret =
+            serde_json::to_string(&connected.secret).map_err(|e| LedgerError::Store(e.to_string()))?;
         let info = serde_json::to_string(connected).map_err(|e| LedgerError::Store(e.to_string()))?;
-        let guard = serde_json::to_string(&self.guard(provider)?).map_err(|e| LedgerError::Store(e.to_string()))?;
+        let guard =
+            serde_json::to_string(&self.guard(provider)?).map_err(|e| LedgerError::Store(e.to_string()))?;
         self.conn.execute(
-            "INSERT INTO providers (name, secret, key_info, guard, connected_at) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO provision_providers (name, secret, key_info, guard, connected_at) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (name) DO UPDATE SET secret = excluded.secret, key_info = excluded.key_info,
                 connected_at = excluded.connected_at",
             params![provider, secret, info, guard, connected.connected_at],
@@ -405,21 +419,23 @@ impl Ledger {
 
     pub fn clear_connected(&mut self, provider: &str) -> Result<()> {
         self.conn.execute(
-            "UPDATE providers SET secret = NULL, key_info = NULL, connected_at = NULL WHERE name = ?1",
+            "UPDATE provision_providers SET secret = NULL, key_info = NULL, connected_at = NULL WHERE name = ?1",
             [provider],
         )?;
         Ok(())
     }
 
-    // ---- intents ----
+    // ---- provision_intents ----
 
     /// Records a new intent after checking the guardrails, in one write transaction: two racing
     /// creates can't both take the last slot or the last of the budget.
     pub fn begin_create(&mut self, request: &Request, commander: &str, now: i64) -> Result<Intent> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let connected: Option<String> = tx
             .query_row(
-                "SELECT secret FROM providers WHERE name = ?1",
+                "SELECT secret FROM provision_providers WHERE name = ?1",
                 [&request.provider],
                 |r| r.get(0),
             )
@@ -429,9 +445,11 @@ impl Ledger {
             return Err(Refusal::NotConnected.into());
         }
         let guard: Guard = tx
-            .query_row("SELECT guard FROM providers WHERE name = ?1", [&request.provider], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT guard FROM provision_providers WHERE name = ?1",
+                [&request.provider],
+                |r| r.get::<_, String>(0),
+            )
             .optional()?
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
@@ -476,12 +494,16 @@ impl Ledger {
 
     /// Checks the guardrails for resuming `id` (a stopped VM starting again).
     pub fn check_resume(&mut self, id: &str, now: i64) -> Result<Intent> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let intent = get(&tx, id)?.ok_or(LedgerError::NotFound)?;
         let guard: Guard = tx
-            .query_row("SELECT guard FROM providers WHERE name = ?1", [&intent.provider], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT guard FROM provision_providers WHERE name = ?1",
+                [&intent.provider],
+                |r| r.get::<_, String>(0),
+            )
             .optional()?
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
@@ -493,12 +515,12 @@ impl Ledger {
         allowed.sizes.push(intent.spec.size);
         guard::check(&allowed, intent.spec.size, ttl, running, spent)?;
         tx.execute(
-            "UPDATE intents SET op = 'resume', provider_state = 'starting', error = NULL, updated_at = ?2
+            "UPDATE provision_intents SET op = 'resume', provider_state = 'starting', error = NULL, updated_at = ?2
              WHERE id = ?1",
             params![id, now],
         )?;
         tx.commit()?;
-        Ok(get(&self.conn, id)?.ok_or(LedgerError::NotFound)?)
+        get(&self.conn, id)?.ok_or(LedgerError::NotFound)
     }
 
     pub fn get(&self, id: &str) -> Result<Option<Intent>> {
@@ -509,7 +531,7 @@ impl Ledger {
         Ok(self
             .conn
             .query_row(
-                &format!("SELECT {COLUMNS} FROM intents WHERE provider_id = ?1"),
+                &format!("SELECT {COLUMNS} FROM provision_intents WHERE provider_id = ?1"),
                 [provider_id],
                 intent_of,
             )
@@ -519,7 +541,7 @@ impl Ledger {
     /// Every intent not yet deleted, oldest first.
     pub fn live(&self) -> Result<Vec<Intent>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM intents WHERE provider_state != 'deleted' ORDER BY created_at, id"
+            "SELECT {COLUMNS} FROM provision_intents WHERE provider_state != 'deleted' ORDER BY created_at, id"
         ))?;
         let rows = stmt.query_map([], intent_of)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -528,7 +550,7 @@ impl Ledger {
     /// Every intent, deleted ones too, newest first, at most `limit`.
     pub fn all(&self, limit: usize) -> Result<Vec<Intent>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM intents ORDER BY created_at DESC, id LIMIT ?1"
+            "SELECT {COLUMNS} FROM provision_intents ORDER BY created_at DESC, id LIMIT ?1"
         ))?;
         let rows = stmt.query_map([limit as i64], intent_of)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -538,7 +560,7 @@ impl Ledger {
     /// same intent (an adopt racing a retry) can't swap it.
     pub fn set_provider_id(&mut self, id: &str, provider_id: &str, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET provider_id = ?2, updated_at = ?3 WHERE id = ?1 AND provider_id IS NULL",
+            "UPDATE provision_intents SET provider_id = ?2, updated_at = ?3 WHERE id = ?1 AND provider_id IS NULL",
             params![id, provider_id, now],
         )?;
         Ok(())
@@ -546,7 +568,9 @@ impl Ledger {
 
     /// Takes the provider's view of the VM, counting run time for the spend cap.
     pub fn observe(&mut self, id: &str, vm: &Vm, now: i64) -> Result<Intent> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut intent = get(&tx, id)?.ok_or(LedgerError::NotFound)?;
         let state = ProviderState::from(vm.state);
         let billed = vm.state.is_billed();
@@ -575,7 +599,9 @@ impl Ledger {
 
     /// Marks a VM gone, ending its run time.
     pub fn mark_deleted(&mut self, id: &str, now: i64) -> Result<()> {
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(mut intent) = get(&tx, id)? {
             if let Some(since) = intent.running_since.take() {
                 count(&tx, &intent, since, now)?;
@@ -593,7 +619,7 @@ impl Ledger {
 
     pub fn set_health(&mut self, id: &str, health: Health, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET health = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE provision_intents SET health = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, health.as_str(), now],
         )?;
         Ok(())
@@ -601,7 +627,7 @@ impl Ledger {
 
     pub fn set_machine(&mut self, id: &str, machine: &str, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET machine = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE provision_intents SET machine = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, machine, now],
         )?;
         Ok(())
@@ -609,7 +635,7 @@ impl Ledger {
 
     pub fn set_op(&mut self, id: &str, op: Option<Op>, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET op = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE provision_intents SET op = ?2, updated_at = ?3 WHERE id = ?1",
             params![id, op.map(Op::as_str), now],
         )?;
         Ok(())
@@ -619,7 +645,7 @@ impl Ledger {
     /// or delete.
     pub fn fail(&mut self, id: &str, error: &str, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET error = ?2, op = NULL, updated_at = ?3 WHERE id = ?1",
+            "UPDATE provision_intents SET error = ?2, op = NULL, updated_at = ?3 WHERE id = ?1",
             params![id, error, now],
         )?;
         Ok(())
@@ -627,7 +653,7 @@ impl Ledger {
 
     pub fn clear_error(&mut self, id: &str, now: i64) -> Result<()> {
         self.conn.execute(
-            "UPDATE intents SET error = NULL, updated_at = ?2 WHERE id = ?1",
+            "UPDATE provision_intents SET error = NULL, updated_at = ?2 WHERE id = ?1",
             params![id, now],
         )?;
         Ok(())
@@ -647,7 +673,7 @@ impl Ledger {
     pub fn machine_spent(&self, id: &str, now: i64) -> Result<u64> {
         let intent = self.get(id)?.ok_or(LedgerError::NotFound)?;
         let counted: i64 = self.conn.query_row(
-            "SELECT COALESCE(SUM(run_ms), 0) FROM usage WHERE intent = ?1",
+            "SELECT COALESCE(SUM(run_ms), 0) FROM provision_usage WHERE intent = ?1",
             [id],
             |r| r.get(0),
         )?;
@@ -662,13 +688,17 @@ fn cost(size: Size, run_ms: i64) -> u64 {
 
 fn get(conn: &Connection, id: &str) -> Result<Option<Intent>> {
     Ok(conn
-        .query_row(&format!("SELECT {COLUMNS} FROM intents WHERE id = ?1"), [id], intent_of)
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM provision_intents WHERE id = ?1"),
+            [id],
+            intent_of,
+        )
         .optional()?)
 }
 
 fn insert(conn: &Connection, intent: &Intent) -> Result<()> {
     conn.execute(
-        &format!("INSERT INTO intents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
+        &format!("INSERT INTO provision_intents ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
         params_of(intent)?,
     )?;
     Ok(())
@@ -676,7 +706,7 @@ fn insert(conn: &Connection, intent: &Intent) -> Result<()> {
 
 fn update(conn: &Connection, intent: &Intent) -> Result<()> {
     conn.execute(
-        "UPDATE intents SET provider = ?2, idempotency_key = ?3, spec = ?4, duties = ?5, provider_id = ?6,
+        "UPDATE provision_intents SET provider = ?2, idempotency_key = ?3, spec = ?4, duties = ?5, provider_id = ?6,
             provider_state = ?7, provider_status = ?8, health = ?9, op = ?10, machine = ?11, error = ?12,
             stops_at = ?13, running_since = ?14, created_at = ?15, updated_at = ?16
          WHERE id = ?1",
@@ -731,7 +761,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String> {
 
 fn active_count(conn: &Connection, provider: &str) -> Result<u32> {
     let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM intents WHERE provider = ?1
+        "SELECT COUNT(*) FROM provision_intents WHERE provider = ?1
             AND provider_state IN ('requested', 'starting', 'running', 'stopping')",
         [provider],
         |r| r.get(0),
@@ -745,7 +775,7 @@ fn count(conn: &Connection, intent: &Intent, since: i64, until: i64) -> Result<(
     while from < until {
         let end = next_month_start(from).min(until);
         conn.execute(
-            "INSERT INTO usage (intent, month, size, run_ms) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO provision_usage (intent, month, size, run_ms) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (intent, month) DO UPDATE SET run_ms = run_ms + excluded.run_ms",
             params![intent.id, month_of(from), intent.spec.size.as_str(), end - from],
         )?;
@@ -757,14 +787,13 @@ fn count(conn: &Connection, intent: &Intent, since: i64, until: i64) -> Result<(
 fn spend(conn: &Connection, now: i64) -> Result<u64> {
     let month = month_of(now);
     let mut total = 0u64;
-    let mut stmt = conn.prepare("SELECT size, run_ms FROM usage WHERE month = ?1")?;
+    let mut stmt = conn.prepare("SELECT size, run_ms FROM provision_usage WHERE month = ?1")?;
     for row in stmt.query_map([&month], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
         let (size, ms) = row?;
         total += cost(Size::parse(&size).unwrap_or(Size::Xlarge), ms);
     }
-    let mut stmt = conn.prepare(
-        "SELECT spec, running_since FROM intents WHERE running_since IS NOT NULL",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT spec, running_since FROM provision_intents WHERE running_since IS NOT NULL")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
         let (spec, since) = row?;
         let size = serde_json::from_str::<Spec>(&spec).map_or(Size::Xlarge, |spec| spec.size);

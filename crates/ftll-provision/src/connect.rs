@@ -23,9 +23,13 @@ pub type MakeProvider = Arc<dyn Fn(KeySource) -> Arc<dyn MachineProvider> + Send
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
-    #[error("Boat refused the key: {0}. Check you pasted all of it and that it hasn't expired or been revoked.")]
+    #[error(
+        "Boat refused the key: {0}. Check you pasted all of it and that it hasn't expired or been revoked."
+    )]
     Refused(String),
-    #[error("The key works but lacks an action FTLL needs: {0}. Create a key with the actions in docs/BOAT.md.")]
+    #[error(
+        "The key works but lacks an action FTLL needs: {0}. Create a key with the actions in docs/BOAT.md."
+    )]
     Scope(String),
     #[error("Boat didn't answer: {0}. Try again.")]
     Unreachable(String),
@@ -100,7 +104,10 @@ impl Connector {
         drop(key);
         if !(trimmed.expose().starts_with("boat_") || trimmed.expose().starts_with("box_"))
             || trimmed.expose().len() < 12
-            || trimmed.expose().bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || trimmed
+                .expose()
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         {
             return Err(ConnectError::Malformed);
         }
@@ -177,16 +184,18 @@ fn metadata() -> Metadata {
 /// The non-secret facts about the connection, for Settings.
 pub fn summary(connected: &Connected) -> BTreeMap<&'static str, String> {
     let mut out = BTreeMap::new();
-    out.insert("reference", format!("{:?}:{}", connected.secret.scheme, connected.secret.name.as_str()));
+    out.insert(
+        "reference",
+        format!("{:?}:{}", connected.secret.scheme, connected.secret.name.as_str()),
+    );
     if let Some(account) = &connected.account {
         out.insert("account", account.clone());
     }
     out.insert(
         "scope",
-        connected
-            .scope
-            .clone()
-            .unwrap_or_else(|| "not reported (Boat shows a key's scope only to keys with account.read)".into()),
+        connected.scope.clone().unwrap_or_else(|| {
+            "not reported (Boat shows a key's scope only to keys with account.read)".into()
+        }),
     );
     out
 }

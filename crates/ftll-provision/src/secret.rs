@@ -23,11 +23,15 @@ impl SecretName {
             && name
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._/-".contains(&b))
-            && name.split('/').all(|seg| !seg.is_empty() && seg.bytes().any(|b| b != b'.'));
+            && name
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg.bytes().any(|b| b != b'.'));
         if ok {
             Ok(Self(name.to_owned()))
         } else {
-            Err(SecretError::InvalidName { name: name.to_owned() })
+            Err(SecretError::InvalidName {
+                name: name.to_owned(),
+            })
         }
     }
 
@@ -137,7 +141,12 @@ pub trait SecretStore: Send + Sync {
     fn status(&self) -> Status;
     fn resolve(&self, reference: &SecretRef) -> Result<SecretValue, SecretError>;
     /// Creates `name`. `Exists` when it is already there: use [`SecretStore::rotate`] to replace.
-    fn put(&self, name: &SecretName, value: &SecretValue, metadata: Metadata) -> Result<SecretRef, SecretError>;
+    fn put(
+        &self,
+        name: &SecretName,
+        value: &SecretValue,
+        metadata: Metadata,
+    ) -> Result<SecretRef, SecretError>;
     /// Swaps the value in one step; the reference keeps its name and gains a version.
     fn rotate(&self, reference: &SecretRef, value: &SecretValue) -> Result<SecretRef, SecretError>;
     /// Removes the secret. Removing one that is gone is not an error.
@@ -145,8 +154,10 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// An in-memory store for tests, whose status can be forced.
+type Values = BTreeMap<SecretName, (u64, Zeroizing<String>)>;
+
 pub struct MemoryStore {
-    inner: Mutex<(BTreeMap<SecretName, (u64, Zeroizing<String>)>, Status)>,
+    inner: Mutex<(Values, Status)>,
 }
 
 impl Default for MemoryStore {
@@ -170,16 +181,14 @@ impl MemoryStore {
         self.len() == 0
     }
 
-    #[allow(clippy::type_complexity)]
-    fn open(
-        &self,
-    ) -> Result<std::sync::MutexGuard<'_, (BTreeMap<SecretName, (u64, Zeroizing<String>)>, Status)>, SecretError>
-    {
+    fn open(&self) -> Result<std::sync::MutexGuard<'_, (Values, Status)>, SecretError> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &inner.1 {
             Status::Ok => Ok(inner),
             Status::Locked { hint } => Err(SecretError::Locked { hint: hint.clone() }),
-            Status::Unavailable { reason } => Err(SecretError::Unavailable { reason: reason.clone() }),
+            Status::Unavailable { reason } => Err(SecretError::Unavailable {
+                reason: reason.clone(),
+            }),
             Status::NotAuthorized { hint } => Err(SecretError::NotAuthorized { hint: hint.clone() }),
         }
     }
@@ -205,14 +214,21 @@ impl SecretStore for MemoryStore {
             })
     }
 
-    fn put(&self, name: &SecretName, value: &SecretValue, metadata: Metadata) -> Result<SecretRef, SecretError> {
+    fn put(
+        &self,
+        name: &SecretName,
+        value: &SecretValue,
+        metadata: Metadata,
+    ) -> Result<SecretRef, SecretError> {
         let mut inner = self.open()?;
         if inner.0.contains_key(name) {
             return Err(SecretError::Exists {
                 name: name.as_str().to_owned(),
             });
         }
-        inner.0.insert(name.clone(), (1, Zeroizing::new(value.expose().to_owned())));
+        inner
+            .0
+            .insert(name.clone(), (1, Zeroizing::new(value.expose().to_owned())));
         Ok(SecretRef {
             scheme: Scheme::Memory,
             name: name.clone(),

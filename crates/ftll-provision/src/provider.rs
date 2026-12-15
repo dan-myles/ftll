@@ -127,7 +127,9 @@ impl Vm {
     /// Whether this VM carries `commander`'s ownership label. Every caller that acts on a listed
     /// VM checks it again, whatever filter the list used.
     pub fn owned_by(&self, commander: &str) -> bool {
-        self.labels.get(OWNER_LABEL).is_some_and(|owner| owner == commander)
+        self.labels
+            .get(OWNER_LABEL)
+            .is_some_and(|owner| owner == commander)
     }
 
     pub fn intent(&self) -> Option<&str> {

@@ -70,7 +70,8 @@ impl Driver {
                             let seen = ledger.observe(&intent.id, &vm, now)?;
                             match seen.op {
                                 Some(Op::Create | Op::Bootstrap)
-                                    if seen.provider_state != ProviderState::Deleted && self.idle(&intent.id) =>
+                                    if seen.provider_state != ProviderState::Deleted
+                                        && self.idle(&intent.id) =>
                                 {
                                     report.resume.push(intent.id.clone());
                                 }
@@ -100,7 +101,10 @@ impl Driver {
             let by_intent = vm.intent().is_some_and(|id| known.contains(id));
             let by_id = known.contains(vm.id.as_str()) || ledger.by_provider_id(&vm.id)?.is_some();
             if !by_intent && !by_id {
-                tracing::info!(vm = vm.id, "a VM labelled for this commander has no intent; leaving it");
+                tracing::info!(
+                    vm = vm.id,
+                    "a VM labelled for this commander has no intent; leaving it"
+                );
                 report.orphans.push(vm);
             }
         }

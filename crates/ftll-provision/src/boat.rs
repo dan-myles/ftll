@@ -227,11 +227,7 @@ fn checked(id: &str) -> Result<&str> {
         && id[3..]
             .bytes()
             .all(|b| b"23456789abcdefghjkmnpqrstuvwxyz".contains(&b));
-    if ok {
-        Ok(id)
-    } else {
-        Err(ProviderError::NotFound)
-    }
+    if ok { Ok(id) } else { Err(ProviderError::NotFound) }
 }
 
 fn parse_time(text: Option<&str>) -> Option<i64> {
@@ -262,7 +258,11 @@ fn vm_of(sandbox: &Value) -> Result<Vm> {
         .and_then(Value::as_str)
         .ok_or_else(|| ProviderError::Transient("Boat answered without a sandbox id".into()))?
         .to_owned();
-    let status = sandbox.get("state").and_then(Value::as_str).unwrap_or("unknown").to_owned();
+    let status = sandbox
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_owned();
     let state = match status.as_str() {
         "init" | "provisioning" | "provisioned" | "cloning" => VmState::Starting,
         "ready" | "idle" | "running" => VmState::Running,
@@ -294,10 +294,7 @@ fn vm_of(sandbox: &Value) -> Result<Vm> {
         size: sandbox.get("type").and_then(Value::as_str).and_then(Size::parse),
         stops_at: parse_time(sandbox.get("archiveAfter").and_then(Value::as_str)),
         cost_micro_dollars: cost,
-        reason: sandbox
-            .get("error")
-            .and_then(Value::as_str)
-            .map(|reason| redact(reason)),
+        reason: sandbox.get("error").and_then(Value::as_str).map(redact),
     })
 }
 
@@ -408,7 +405,12 @@ impl MachineProvider for BoatProvider {
                 let page = self
                     .call(Method::GET, "/sandboxes", &query, &[], None, DEADLINE)
                     .await?;
-                for sandbox in page.get("sandboxes").and_then(Value::as_array).into_iter().flatten() {
+                for sandbox in page
+                    .get("sandboxes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let vm = vm_of(sandbox)?;
                     // The filter is Boat's; ownership is checked here again.
                     if vm.owned_by(commander) {
@@ -434,9 +436,16 @@ impl MachineProvider for BoatProvider {
     fn stop<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let id = checked(id)?;
-            self.call(Method::POST, &format!("/sandboxes/{id}/stop"), &[], &[], Some(json!({})), DEADLINE)
-                .await
-                .map(drop)
+            self.call(
+                Method::POST,
+                &format!("/sandboxes/{id}/stop"),
+                &[],
+                &[],
+                Some(json!({})),
+                DEADLINE,
+            )
+            .await
+            .map(drop)
         })
     }
 
@@ -508,12 +517,21 @@ impl MachineProvider for BoatProvider {
                 "stdin": exec.stdin.as_str(),
                 "detached": true,
             });
-            let started = self.call(Method::POST, &path, &[], &[], Some(body), DEADLINE).await?;
+            let started = self
+                .call(Method::POST, &path, &[], &[], Some(body), DEADLINE)
+                .await?;
             let process = started
                 .get("processId")
-                .and_then(|p| p.as_str().map(str::to_owned).or_else(|| p.as_u64().map(|n| n.to_string())))
+                .and_then(|p| {
+                    p.as_str()
+                        .map(str::to_owned)
+                        .or_else(|| p.as_u64().map(|n| n.to_string()))
+                })
                 .ok_or_else(|| ProviderError::Transient("Boat gave no process id".into()))?;
-            if !process.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            if !process
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
                 return Err(ProviderError::Transient("Boat gave an odd process id".into()));
             }
             let deadline = tokio::time::Instant::now() + exec.timeout;
@@ -522,14 +540,28 @@ impl MachineProvider for BoatProvider {
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(15));
                 let status = self
-                    .call(Method::GET, &format!("{path}/{process}"), &[], &[], None, DEADLINE)
+                    .call(
+                        Method::GET,
+                        &format!("{path}/{process}"),
+                        &[],
+                        &[],
+                        None,
+                        DEADLINE,
+                    )
                     .await?;
                 if status.get("running").and_then(Value::as_bool) == Some(false) {
                     return Ok(outcome_of(&status));
                 }
                 if tokio::time::Instant::now() >= deadline {
                     let _ = self
-                        .call(Method::DELETE, &format!("{path}/{process}"), &[], &[], None, DEADLINE)
+                        .call(
+                            Method::DELETE,
+                            &format!("{path}/{process}"),
+                            &[],
+                            &[],
+                            None,
+                            DEADLINE,
+                        )
                         .await;
                     return Ok(ExecOutcome {
                         exit_code: 124,

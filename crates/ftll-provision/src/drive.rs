@@ -161,7 +161,9 @@ impl Driver {
     }
 
     fn current(&self, id: &str) -> Result<Intent> {
-        self.ledger().get(id)?.ok_or(DriveError::Ledger(LedgerError::NotFound))
+        self.ledger()
+            .get(id)?
+            .ok_or(DriveError::Ledger(LedgerError::NotFound))
     }
 
     /// One provider call, retried while the provider says a retry is safe.
@@ -252,7 +254,9 @@ impl Driver {
         ledger.set_provider_id(id, &vm.id, now)?;
         let intent = ledger.observe(id, vm, now)?;
         if intent.provider_id.as_deref() != Some(vm.id.as_str()) {
-            return Err(DriveError::Failed("This intent already has another machine.".into()));
+            return Err(DriveError::Failed(
+                "This intent already has another machine.".into(),
+            ));
         }
         Ok(intent)
     }
@@ -267,9 +271,9 @@ impl Driver {
                 Box::pin(async move { provider.list_owned(&commander).await })
             })
             .await?;
-        Ok(vms
-            .into_iter()
-            .find(|vm| vm.owned_by(&self.commander) && vm.intent() == Some(id) && vm.state != VmState::Deleted))
+        Ok(vms.into_iter().find(|vm| {
+            vm.owned_by(&self.commander) && vm.intent() == Some(id) && vm.state != VmState::Deleted
+        }))
     }
 
     async fn read(&self, intent: &Intent) -> Result<Intent> {
@@ -290,7 +294,9 @@ impl Driver {
             Ok(vm) => Ok(self.ledger().observe(&intent.id, &vm, now)?),
             Err(ProviderError::NotFound) => {
                 self.ledger().mark_deleted(&intent.id, now)?;
-                Err(DriveError::Failed("The machine was deleted at the provider.".into()))
+                Err(DriveError::Failed(
+                    "The machine was deleted at the provider.".into(),
+                ))
             }
             Err(error) => Err(error.into()),
         }
@@ -310,7 +316,9 @@ impl Driver {
                     )));
                 }
                 ProviderState::Stopped | ProviderState::Stopping => {
-                    return Err(DriveError::Failed("The machine stopped before it was ready.".into()));
+                    return Err(DriveError::Failed(
+                        "The machine stopped before it was ready.".into(),
+                    ));
                 }
                 _ => {}
             }
@@ -342,7 +350,16 @@ impl Driver {
         // Never retried blindly: a pairing works once, and a timeout may mean it is still running.
         let outcome = self.provider.exec(&provider_id, exec).await?;
         if outcome.exit_code != 0 {
-            let tail: String = outcome.output.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+            let tail: String = outcome
+                .output
+                .lines()
+                .rev()
+                .take(6)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n");
             let now = self.now();
             // The pairing is spent; the next attempt mints a new one.
             self.ledger().set_health(&intent.id, Health::Pending, now)?;
@@ -432,7 +449,7 @@ impl Driver {
             if now.provider_state == ProviderState::Stopped {
                 let at = self.now();
                 self.ledger().set_op(id, None, at)?;
-                return Ok(self.current(id)?);
+                return self.current(id);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(DriveError::Failed("The machine is still stopping.".into()));
@@ -447,7 +464,8 @@ impl Driver {
         let lock = self.lock_for(id);
         let _held = lock.lock().await;
         let intent = self.current(id)?;
-        if intent.provider_state != ProviderState::Stopped && intent.provider_state != ProviderState::Errored {
+        if intent.provider_state != ProviderState::Stopped && intent.provider_state != ProviderState::Errored
+        {
             return Ok(intent);
         }
         let Some(provider_id) = intent.provider_id.clone() else {
@@ -466,7 +484,10 @@ impl Driver {
             .await?;
             let intent = self.wait_running(&intent).await?;
             if let Some(machine) = &intent.machine {
-                self.fleet.cordon(machine, false).await.map_err(DriveError::Failed)?;
+                self.fleet
+                    .cordon(machine, false)
+                    .await
+                    .map_err(DriveError::Failed)?;
             }
             if intent.health == Health::Pending {
                 let intent = self.setup(intent).await?;
@@ -491,7 +512,10 @@ impl Driver {
         let now = self.now();
         self.ledger().set_op(id, Some(Op::Drain), now)?;
         if let Some(machine) = &intent.machine {
-            self.fleet.cordon(machine, true).await.map_err(DriveError::Failed)?;
+            self.fleet
+                .cordon(machine, true)
+                .await
+                .map_err(DriveError::Failed)?;
             let deadline = tokio::time::Instant::now() + self.patience.drain;
             let mut attempt = 0;
             while self.fleet.view(&intent).await.busy > 0 && tokio::time::Instant::now() < deadline {
@@ -547,15 +571,49 @@ impl Driver {
         if let Some(machine) = &intent.machine
             && let Err(error) = self.fleet.forget(machine).await
         {
-            tracing::warn!(intent = id, "couldn't forget the deleted machine's satellite: {error}");
+            tracing::warn!(
+                intent = id,
+                "couldn't forget the deleted machine's satellite: {error}"
+            );
         }
-        Ok(self.current(id)?)
+        self.current(id)
+    }
+
+    /// Reads both sides of a settled machine again: the provider's state and the satellite's
+    /// health, each recorded as reported, so the two can disagree (a VM running with its
+    /// satellite offline, or a satellite still linked for a moment after its VM stopped).
+    /// A machine a flow holds is left to that flow.
+    pub async fn refresh(&self, id: &str) -> Result<Intent> {
+        let lock = self.lock_for(id);
+        let Ok(_held) = lock.try_lock() else {
+            return self.current(id);
+        };
+        let intent = self.current(id)?;
+        if intent.provider_state == ProviderState::Deleted || intent.provider_id.is_none() {
+            return Ok(intent);
+        }
+        let intent = match self.read(&intent).await {
+            Ok(intent) => intent,
+            Err(DriveError::Failed(_)) => return self.current(id),
+            Err(error) => return Err(error),
+        };
+        if matches!(intent.health, Health::Pending | Health::Pairing) {
+            return Ok(intent);
+        }
+        let view = self.fleet.view(&intent).await;
+        let now = self.now();
+        let mut ledger = self.ledger();
+        if view.health != Health::Pending {
+            ledger.set_health(id, view.health, now)?;
+        }
+        Ok(ledger.get(id)?.ok_or(LedgerError::NotFound)?)
     }
 
     /// Moves a busy machine's auto-stop later when the user allowed it. Returns whether it did.
     pub async fn keep_alive(&self, id: &str, ttl_secs: u64) -> Result<bool> {
         let intent = self.current(id)?;
-        let (Some(provider_id), ProviderState::Running) = (intent.provider_id.clone(), intent.provider_state) else {
+        let (Some(provider_id), ProviderState::Running) = (intent.provider_id.clone(), intent.provider_state)
+        else {
             return Ok(false);
         };
         if self.fleet.view(&intent).await.busy == 0 {
