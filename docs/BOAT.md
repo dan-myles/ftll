@@ -1,9 +1,10 @@
 # Boat machines
 
-Status: unit V1, 2026-12-15. The provider adapter, ledger, guardrails, bootstrap and driver are in
-`native/crates/ftll-provision`, tested against a mock provider and a fake Boat on loopback. The commander
-wiring, the CLI and the Machines tile come next (see [Plan](#plan)). Nothing here has run against
-the real Boat: that is the [live pilot](#live-pilot-checklist), a later step the user approves.
+Status: unit V1, 2026-12-15. The commander can rent Boat machines (`provision.*`, protocol 97),
+from the CLI for now. The Machines tile and Settings page come next (see [Plan](#plan)). Nothing
+has run against the real Boat yet: that is the [live pilot](#live-pilot-checklist), a later step
+the user approves. Until then, tests cover it with a mock provider, a fake Boat on loopback, U7's
+stand-in GitHub, and an end-to-end run where a real `ftll satellite` stands in for the VM.
 
 Boat ([boat.dev](https://boat.dev)) rents Ubuntu 24.04 VMs by the second. FTLL can rent one and
 add it to the fleet as an ordinary Linux satellite. It pairs, takes roles and gets placed like any
@@ -16,12 +17,14 @@ emulators. It is never an iOS or macOS host.
 
 1. At [boat.dev](https://boat.dev), create a scoped API key that can manage sandboxes and nothing
    else (see [The key](#the-key)).
-2. In FTLL, open Settings › Machines › Providers › Boat and paste the key, or run
-   `ftll providers boat connect` and paste it on stdin. FTLL never reads a key from a command line.
+2. Run `ftll providers boat connect` and paste the key (typed unseen, or piped on stdin). FTLL
+   never reads a key from a command line. Settings › Machines › Providers › Boat will do the same.
 3. FTLL checks the key with one read-only call and stores it in the commander's vault.
-4. Set the guardrails on the same page.
-5. On the Machines screen, choose Add a Boat machine, then pick a size, an auto-stop and the
-   machine's roles.
+4. Set the guardrails: `ftll providers boat guard --sizes small,default --ttl 1h --ttl-max 8h
+   --running 2 --cap 20`.
+5. Add a machine: `ftll machines boat add --size default --ttl 1h --roles builds`. Then follow it
+   with `ftll machines boat`, and act on it with `stop`, `resume`, `drain`, `delete` or `retry`
+   and its id.
 
 ## The key
 
@@ -99,8 +102,9 @@ running machine is counted as running.
    (U7's `ftll-release`) and takes the SHA-256 of `ftll-x86_64-unknown-linux-gnu.tar.gz` from it.
    OpenCode's `@opencode/cli-linux-x64` tarball is pinned by its npm sha512 integrity. An unsigned
    or tampered release stops here, before anything reaches the VM.
-6. **Pairing.** A one-use satellite pairing that expires in minutes, carrying the chosen roles
-   (F1's `DevicePair { fleet }`).
+6. **Pairing.** A one-use satellite pairing that expires in 30 minutes. It will carry the chosen
+   roles once F1's `DevicePair { fleet }` is on main. Until then, set them with `ftll machines
+   role` after the machine joins.
 7. **Setup.** One `exec` of `bash -s`, with the script on stdin (Boat keeps stdin out of its command
    history). The script downloads both pinned files and refuses either if its hash differs. It
    installs `ftll` and `opencode` in `~/.local/bin`, then runs `ftll join` with the link (never
@@ -130,7 +134,7 @@ moment after Boat stopped its VM.
   healthy. It doesn't pair again: the satellite's identity is on the disk.
 - **Drain** stops placing new threads, builds and device leases on the machine (F1's
   `fleet.cordon`), waits up to an hour for running work, then stops or deletes it. Resume lifts
-  the cordon.
+  the cordon. Until `fleet.cordon` is on main, a drain fails saying so, and changes nothing.
 - **Delete** removes the VM and its disk at Boat, then revokes the satellite. It can't be undone.
 
 Each confirm says what happens to work in progress. Every operation on one machine holds that
@@ -213,7 +217,8 @@ money (about $0.04 an hour for a `default` machine).
 
 | PR | What |
 | --- | --- |
-| 1 | `ftll-provision`: the provider trait, Boat over REST, the mock with faults, the ledger, guardrails, bootstrap, the driver, reconcile, and this doc. Tests on the mock and a fake Boat. |
-| 2 | The commander: the ledger in its database, the Boat provider on K2's vault, `Fleet` over F1's pairing with duties, cordon and fleet health, and the `Pinner` over U7's `ftll-release`. Protocol messages, `ftll providers boat` and `ftll machines boat`, MCP actions, and reconcile at start and on a timer. An end-to-end test with a real commander, and a real satellite standing in for the VM. |
+| 1 (#11) | `ftll-provision`: the provider trait, Boat over REST, the mock with faults, the ledger, guardrails, bootstrap, the driver, reconcile, and this doc. Tests on the mock and a fake Boat. |
+| 2 | The commander: the ledger in its database, the key in K2's vault, `Fleet` over its pairing, revoke and fleet health, and the `Pinner` over U7's `ftll-release`. `provision.*` (protocol 97), `ftll providers boat` and `ftll machines boat`, MCP exclusions (renting spends money; the key is a secret), reconcile at start and every 5 minutes, and a refresh of both states every minute. An end-to-end test with a real commander, and a real satellite standing in for the VM. |
+| 2b | When F1's `DevicePair { fleet }` and `fleet.cordon` land: roles in the pairing, and drain. |
 | 3 | Settings › Machines › Providers › Boat, and the Machines tile: provider state and FTLL health as two readouts, auto-stop, cost so far, and Stop, Resume, Drain and Delete with confirms. |
 | Later | Bounded automation behind a flag that's off by default: scale-up for a deep build queue, scale-down when idle. |
