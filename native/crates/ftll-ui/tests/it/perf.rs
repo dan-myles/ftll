@@ -1285,3 +1285,60 @@ fn model_catalog_keys() {
         "picker open and key p99 {runs:?}"
     );
 }
+
+/// Frames that build `page` again after a change each, and how many frames it draws in two seconds
+/// of nothing changing after them.
+fn settings_page(page: &str) -> (Vec<Duration>, usize) {
+    let mut state = State::default();
+    (ftll_ui::scenes::SCENES
+        .iter()
+        .find(|(n, _)| *n == page)
+        .unwrap()
+        .1)(&mut state);
+    let mut rt = runtime(state);
+    for _ in 0..30 {
+        rt.frame(FRAME);
+    }
+    rt.settle_all();
+    let rebuilds = rt.stats.rebuilds;
+    let frames = (0..60)
+        .map(|_| {
+            let started = Instant::now();
+            rt.update(|_, _| {});
+            rt.frame(FRAME);
+            started.elapsed()
+        })
+        .collect();
+    assert_eq!(
+        rt.stats.rebuilds - rebuilds,
+        60,
+        "{page}: each change built the page again"
+    );
+    rt.settle_all();
+    for _ in 0..30 {
+        rt.frame(FRAME);
+    }
+    let drawn = (0..120).filter(|_| rt.frame(FRAME)).count();
+    (frames, drawn)
+}
+
+/// The Settings pages added on 2026-12-15 (Worker tools, This Mac, Secrets): building one again
+/// costs under 2 ms at p99, best of three runs, and each rests, drawing nothing while nothing
+/// changes. Quiet, they took 0.16 to 0.19 ms at p50 and at most 0.48 ms at p99.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn the_new_settings_pages_build_within_2_ms_and_rest() {
+    let _alone = budget_alone();
+    for page in ["settings-worker-tools", "settings-this-mac", "settings-secrets"] {
+        let mut best = Duration::MAX;
+        for _ in 0..3 {
+            let (mut frames, drawn) = settings_page(page);
+            assert_eq!(drawn, 0, "{page} draws while nothing changes");
+            best = best.min(emit_spread(&format!("settings.{page}"), 1, &mut frames).1);
+        }
+        assert!(best < Duration::from_millis(2), "{page}: best p99 {best:?}");
+    }
+}
