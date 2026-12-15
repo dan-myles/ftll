@@ -142,6 +142,15 @@ commander's Machines screen. Asking goes over the LAN, since the commander's rel
 devices it knows. Away from the LAN, a pairing link (or its QR) works over the relay as before. A
 client never runs its commander's setup: that is the commander's own.
 
+The app always says which commander it is connected to, and how (`ftll-ui` `connection`). The
+sidebar's lamp row reads "Connected to stapler · LAN · 4 ms" on a client, "This Mac is the
+commander" on the commander, and "Reconnecting to stapler…" or "Offline" when the link is down.
+The client reports the route and round trip it sees (`Update::Link`). A strip across the content
+counts a reconnect's seconds and tries, then after 30 s says what still works offline, and says
+"Back" for a moment on return. The lamp's card has the commander's name, build, key, route, round
+trip and uptime, a line when this app and the commander run different versions, "Change
+commander…", and on a client "Disconnect". Settings › This Mac shows the same facts.
+
 ## 2. Wire and trust
 
 ### 2.1 One protocol, two links

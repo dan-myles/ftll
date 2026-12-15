@@ -288,15 +288,43 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// One line about the connection or the last failure, when there is something to say.
 fn banner(s: &State, th: &Theme) -> Option<El> {
+    // Connection lamp (O2): "Back" for a moment once the link returns.
+    if crate::connection::phase(s) == crate::connection::Phase::Back
+        && let Some((status, words)) = crate::connection::strip_words(s, th)
+    {
+        return Some(
+            row()
+                .key("banner")
+                .w_full()
+                .min_h(theme::size::BAR)
+                .px(space::X5)
+                .py(space::X2)
+                .gap(space::X2)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line)
+                .child(parts::mark(th, status))
+                .child(
+                    text::para(th, words, text::UI)
+                        .key("connection-back")
+                        .color(th.ink2),
+                ),
+        );
+    }
     if let Some(name) = s.disconnected_commander() {
         if s.store.shell.seq.is_none() && s.selected.is_none() && !s.sidebar.settings && !s.machines.open {
             return None;
         }
-        let message = localized!(
-            th,
-            "Can’t reach {name}. FTLL will keep trying.",
-            "No se puede conectar con {name}. FTLL seguirá intentándolo."
-        );
+        // Connection lamp (O2): reconnecting with its count, or offline and what still works.
+        let (status, message) = crate::connection::strip_words(s, th).unwrap_or_else(|| {
+            (
+                Status::Offline,
+                localized!(
+                    th,
+                    "Can’t reach {name}. FTLL will keep trying.",
+                    "No se puede conectar con {name}. FTLL seguirá intentándolo."
+                ),
+            )
+        });
         return Some(
             col()
                 .key("banner")
@@ -310,9 +338,21 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                         .w_full()
                         .center_y()
                         .gap(space::X2)
-                        .child(parts::mark(th, Status::Offline))
+                        // Connection lamp (O2): a reconnect is work under way: the thinking
+                        // strip steps; offline is the dotted mark, still.
+                        .child(if status == Status::Running {
+                            parts::thinking(
+                                th,
+                                crate::theme::dither::id::HOST,
+                                s.appearance.pacer.tick(),
+                                th.ink3,
+                            )
+                        } else {
+                            parts::mark(th, status)
+                        })
                         .child(
                             text::para(th, message, text::UI)
+                                .key("connection-strip")
                                 .color(th.ink)
                                 .grow(1.0)
                                 .shrink()

@@ -78,6 +78,8 @@ pub mod feedback;
 pub mod motion;
 pub mod notify;
 pub mod offline;
+// Connection lamp (O2)
+pub mod connection;
 pub mod onboarding;
 // Organize (N1)
 pub mod organize;
@@ -372,6 +374,7 @@ fn connect(handle: &AppHandle<State>, name: &str, config: Option<ClientConfig>, 
         chosen,
         browsing: Mutex::new(None),
         asking: Mutex::new(None),
+        key: Mutex::new(config.as_ref().and_then(|c| c.remote.as_ref().map(|r| r.key()))),
     }));
     if let Some(config) = config {
         let fixed = config.launch.is_none() && config.remote.is_none();
@@ -397,6 +400,8 @@ struct Inner {
     remote: Mutex<Option<String>>,
     /// Roles (O2): this Mac has a role, so the app may keep its files.
     chosen: Arc<AtomicBool>,
+    /// Connection lamp (O2): the paired commander's short key.
+    key: Mutex<Option<String>>,
     /// The LAN watch running, by its stop flag.
     browsing: Mutex<Option<Arc<AtomicBool>>>,
     /// The ask waiting for approval, by its cancel flag.
@@ -413,6 +418,7 @@ impl Inner {
     fn linked(&self, outcome: Result<(ftll_client::remote::Remote, String), String>, attempt: u64) {
         match outcome {
             Ok((remote, commander)) => {
+                *locked(&self.key) = Some(remote.key());
                 self.choose(ftll_client::role::Role::Client);
                 self.set_remote(Some(remote.commander.clone()));
                 let mut config = ftll_client::local_config(&self.name);
@@ -503,6 +509,7 @@ impl machines::Connector for Host {
 
     fn go_local(&self) {
         let inner = self.0.clone();
+        *locked(&inner.key) = None;
         std::thread::spawn(move || {
             if let Some(dir) = ftll_client::remote::data_dir()
                 && let Err(error) = ftll_client::remote::forget(&dir)
@@ -612,6 +619,32 @@ impl machines::Connector for Host {
                 .map(|places| ftll_client::this_mac::survey(&places))
                 .unwrap_or_default();
             handle.update(move |s: &mut State, _| s.surveyed(found));
+        });
+    }
+
+    fn remote_key(&self) -> Option<String> {
+        locked(&self.0.key).clone()
+    }
+
+    fn disconnect(&self) {
+        let inner = self.0.clone();
+        *locked(&inner.key) = None;
+        std::thread::spawn(move || {
+            if let Some(dir) = ftll_client::remote::data_dir()
+                && let Err(error) = ftll_client::remote::forget(&dir)
+            {
+                let notice = format!("Could not forget the commander: {error}");
+                inner
+                    .handle
+                    .update(move |s: &mut State, _| s.notice = Some(notice));
+            }
+            // No commander now: stop the link, so nothing dials the old one.
+            inner.generation.fetch_add(1, Ordering::SeqCst);
+            inner.set_remote(None);
+            inner.handle.update(|s: &mut State, _| {
+                s.outbox = None;
+                s.store = ftll_client::Store::default();
+            });
         });
     }
 

@@ -612,6 +612,12 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     };
     vec![
         super::view::card(th, th.tr("This Mac"), role_lines(s, th, footprint)),
+        // Connection lamp (O2): the same facts the lamp's card has.
+        super::view::card(
+            th,
+            &localized!(th, "Connection", "Conexión"),
+            crate::connection::facts_rows(s, th),
+        ),
         super::view::card(
             th,
             &localized!(th, "What FTLL keeps here", "Lo que FTLL guarda aquí"),

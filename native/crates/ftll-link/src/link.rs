@@ -404,6 +404,11 @@ impl Link {
         self.shared.mux.as_ref().and_then(|mux| mux.route())
     }
 
+    /// The round trip on the path the link uses now, when its transport measures one (iroh).
+    pub fn rtt(&self) -> Option<std::time::Duration> {
+        self.shared.mux.as_ref().and_then(|mux| mux.rtt())
+    }
+
     /// [`Link::route`] with the relay and how long the link has been on it.
     pub fn route_info(&self) -> Option<crate::transport::RouteInfo> {
         self.shared.mux.as_ref().and_then(|mux| mux.route_info())
