@@ -1082,9 +1082,21 @@ pub fn worker_tools(s: &mut State) {
         host.capabilities = vec![
             cap("threads", CapState::Available, None),
             cap("builds", CapState::Available, None),
-            cap("devices", CapState::Unavailable, Some("Simulators need macOS with Xcode or the Android SDK")),
-            cap("3d", CapState::Unavailable, Some("3D needs macOS (Apple silicon) or Linux x86_64")),
-            cap("baku", CapState::Unavailable, Some("Baku needs macOS (Apple silicon) or Linux x86_64")),
+            cap(
+                "devices",
+                CapState::Unavailable,
+                Some("Simulators need macOS with Xcode or the Android SDK"),
+            ),
+            cap(
+                "3d",
+                CapState::Unavailable,
+                Some("3D needs macOS (Apple silicon) or Linux x86_64"),
+            ),
+            cap(
+                "baku",
+                CapState::Unavailable,
+                Some("Baku needs macOS (Apple silicon) or Linux x86_64"),
+            ),
         ];
         pi.host = Some(host);
     }

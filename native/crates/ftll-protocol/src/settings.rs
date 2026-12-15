@@ -197,7 +197,9 @@ impl Page {
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
             // Worker tools (B1.6)
-            Page::WorkerTools => "What agents get on each machine. A tool's switch at the top is the default for every machine; a cell sets one machine its own way.",
+            Page::WorkerTools => {
+                "What agents get on each machine. A tool's switch at the top is the default for every machine; a cell sets one machine its own way."
+            }
             Page::ThisMac => "What FTLL keeps on this Mac, and taking all of it back.",
             // Hub finish (H11)
             Page::Swarms => {

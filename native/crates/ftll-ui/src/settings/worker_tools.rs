@@ -25,6 +25,8 @@ use crate::theme::{self, Status, Theme, parts, space, text};
 pub struct Tool {
     /// The capability's key, which also names the column (`tools-<key>`).
     pub key: &'static str,
+    /// The Machines tile's channel for it (`fleet::view::Channel::kind`).
+    pub channel: &'static str,
     pub setting: &'static str,
     pub name: &'static str,
     /// The tool that carries it, whose install state shows in the cell (`baku`, `simlock`).
@@ -35,24 +37,28 @@ pub struct Tool {
 pub const TOOLS: [Tool; 4] = [
     Tool {
         key: "threads",
+        channel: "threads",
         setting: fleet::THREADS,
         name: "Runs threads",
         carried_by: None,
     },
     Tool {
         key: "builds",
+        channel: "build",
         setting: fleet::BUILD,
         name: "Builds",
         carried_by: None,
     },
     Tool {
         key: "devices",
+        channel: "devices",
         setting: fleet::DEVICES,
         name: "Simulators",
         carried_by: Some("simlock"),
     },
     Tool {
         key: "3d",
+        channel: "3d",
         setting: fleet::THREE_D,
         name: "3D",
         carried_by: Some("baku"),
@@ -111,6 +117,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         .as_ref()
         .map(|f| f.machines.iter().collect())
         .unwrap_or_default();
+    let admin = s.store.fleet.as_ref().is_some_and(|f| f.admin);
     let mut grid = col().key("worker-tools-grid").w_full().gap(0.0);
     // The head: tool names over each default's switch.
     let mut head = row()
@@ -121,20 +128,31 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         .center_y()
         .border_sides(theme::glass::BOTTOM, th.line)
         .child(
-            el().w(NAMES).child(text::caption(th, th.tr("Every machine")).wrap().color(th.ink2)),
+            el().w(NAMES)
+                .child(text::caption(th, th.tr("Every machine")).wrap().color(th.ink2)),
         );
     for tool in &TOOLS {
-        let on = values.resolve(tool.setting, None, None).value.as_bool().unwrap_or(false);
+        let on = values
+            .resolve(tool.setting, None, None)
+            .value
+            .as_bool()
+            .unwrap_or(false);
         let key = tool.setting;
         head = head.child(
             col()
                 .key(format!("tools-{}", tool.key))
-                .w(0.0).grow(1.0)
+                .w(0.0)
+                .grow(1.0)
                 .gap(space::X1)
                 .child(text::caption(th, th.tr(tool.name)).color(th.ink))
                 .child(
                     parts::switch(th, &format!("tools-default-{}", tool.key), on)
-                        .label(localized!(th, "{} on every machine", "{} en cada equipo", th.tr(tool.name)))
+                        .label(localized!(
+                            th,
+                            "{} on every machine",
+                            "{} en cada equipo",
+                            th.tr(tool.name)
+                        ))
                         .on_press(move |s: &mut State| s.set_tool_default(key, !on)),
                 ),
         );
@@ -142,9 +160,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     grid = grid.child(head);
     if machines.is_empty() {
         grid = grid.child(
-            text::para(th, th.tr("No machines yet. Pair one on the Machines screen."), text::UI)
-                .key("worker-tools-none")
-                .color(th.ink3),
+            text::para(
+                th,
+                th.tr("No machines yet. Pair one on the Machines screen."),
+                text::UI,
+            )
+            .key("worker-tools-none")
+            .color(th.ink3),
         );
     }
     for m in machines {
@@ -163,8 +185,9 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                         .color(th.ink),
                 ),
             );
+        let channels = crate::fleet::view::channels(s, th, &id, &host, admin);
         for tool in &TOOLS {
-            line = line.child(cell(th, values, &id, &host, tool));
+            line = line.child(cell(th, values, &id, &host, &channels, tool));
         }
         grid = grid.child(line);
     }
@@ -175,39 +198,86 @@ fn capability<'a>(host: &'a Host, key: &str) -> Option<&'a Capability> {
     host.capabilities.iter().find(|c| c.key == key)
 }
 
-/// One machine's cell for one tool: why it can't run here (muted, marked, no switch), or its
-/// switch, whether it follows the default, and its tool's install state.
-fn cell(th: &Theme, values: &settings::Values, machine: &MachineId, host: &Host, tool: &Tool) -> El {
+/// One machine's cell for one tool, read from the same channel the Machines tile draws
+/// (`fleet::view::channels`): why it can't run here (the channel's dotted lamp and reason, no
+/// switch), or its switch, whether it follows the default, its lamp and figure, and its tool's
+/// install state.
+fn cell(
+    th: &Theme,
+    values: &settings::Values,
+    machine: &MachineId,
+    host: &Host,
+    channels: &[crate::fleet::view::Channel],
+    tool: &Tool,
+) -> El {
     let key = format!("tools-{}-{machine}", tool.key);
-    let cap = capability(host, tool.key);
     let carried = tool.carried_by.and_then(|t| capability(host, t));
-    // Unavailable for good (the platform, a missing toolchain): the reason, no switch.
-    let ruled_out = cap
-        .filter(|c| c.state == CapState::Unavailable)
-        .filter(|_| !carried.is_some_and(|t| matches!(t.state, CapState::Installing | CapState::Failed)))
-        .filter(|c| !matches!(c.reason.as_deref(), Some(r) if r.contains("isn't installed") || r.contains("installing")));
-    if let Some(cap) = ruled_out {
-        return col().key(key.clone()).w(0.0).grow(1.0).child(crate::fleet::view::unavailable_line(
-            th,
-            &format!("{key}-why"),
-            cap.reason.clone().unwrap_or_else(|| th.tr("Not on this machine").to_owned()),
-        ));
+    let Some(channel) = channels.iter().find(|c| c.kind == tool.channel) else {
+        return col().key(key).w(0.0).grow(1.0);
+    };
+    if channel.mark == Some(Status::Offline) && !channel.switchable {
+        return col().key(key.clone()).w(0.0).grow(1.0).child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(crate::fleet::view::channel_lamp(th, channel))
+                .child(
+                    text::caption(th, channel.words.clone())
+                        .key(format!("{key}-why"))
+                        .wrap()
+                        .color(th.ink3)
+                        .grow(1.0)
+                        .shrink(),
+                ),
+        );
     }
     let resolved = values.resolve(tool.setting, Some(machine), None);
-    let on = resolved.value.as_bool().unwrap_or(false);
+    // On as the tile shows it (the machine's roles, which the commander resolves from these same
+    // settings), so the two never read differently.
+    let on = channel.on;
     let own = matches!(resolved.from, Some(Level::Machine { .. }));
     let setting = tool.setting;
     let (id, flip) = (machine.clone(), !on);
     let mut cell = col().key(key.clone()).w(0.0).grow(1.0).gap(space::X1).child(
-        parts::switch(th, &format!("{key}-switch"), on)
-            .label(localized!(th, "{} on {machine}", "{} en {machine}", th.tr(tool.name)))
-            .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, Some(flip))),
+        row()
+            .gap(space::X2)
+            .center_y()
+            .child(
+                parts::switch(th, &format!("{key}-switch"), on)
+                    .label(localized!(
+                        th,
+                        "{} on {machine}",
+                        "{} en {machine}",
+                        th.tr(tool.name)
+                    ))
+                    .on_press(move |s: &mut State| s.set_tool_for(id.clone(), setting, Some(flip))),
+            )
+            // The tile's lamp and figure, so the two read alike.
+            .child(crate::fleet::view::channel_lamp(th, channel))
+            .child(
+                text::caption(th, channel.figure.clone())
+                    .key(format!("{key}-figure"))
+                    .color(if channel.busy { th.live } else { th.ink3 }),
+            ),
     );
     // What the tool itself is doing: its version, installing, or why it failed.
     let state = carried.map(|t| match t.state {
-        CapState::Available => (None, t.version.clone().map(|v| localized!(th, "Version {v}", "Versión {v}"))),
+        CapState::Available => (
+            None,
+            t.version
+                .clone()
+                .map(|v| localized!(th, "Version {v}", "Versión {v}")),
+        ),
         CapState::Installing => (Some(Status::Running), Some(th.tr("Installing…").to_owned())),
-        CapState::Failed => (Some(Status::Failed), Some(t.reason.clone().unwrap_or_else(|| th.tr("Didn't install").to_owned()))),
+        CapState::Failed => (
+            Some(Status::Failed),
+            Some(
+                t.reason
+                    .clone()
+                    .unwrap_or_else(|| th.tr("Didn't install").to_owned()),
+            ),
+        ),
         CapState::Unavailable => (None, t.reason.clone()),
         CapState::Off => (None, None),
     });
@@ -220,7 +290,11 @@ fn cell(th: &Theme, values: &settings::Values, machine: &MachineId, host: &Host,
             line.child(
                 text::caption(th, words)
                     .key(format!("{key}-state"))
-                    .color(if mark == Some(Status::Failed) { th.ink } else { th.ink3 })
+                    .color(if mark == Some(Status::Failed) {
+                        th.ink
+                    } else {
+                        th.ink3
+                    })
                     .wrap()
                     .shrink(),
             ),
