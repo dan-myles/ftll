@@ -160,8 +160,7 @@ impl Repos {
                 .await
                 .is_ok()
             {
-                let head = format!("refs/remotes/origin/HEAD");
-                git(&path, &["symbolic-ref", &head, &remote])
+                git(&path, &["symbolic-ref", "refs/remotes/origin/HEAD", &remote])
                     .await
                     .map_err(failed)?;
                 if new {
