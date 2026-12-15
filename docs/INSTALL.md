@@ -1,15 +1,16 @@
 # Install
 
-Releases are on [GitHub Releases](https://github.com/dan-myles/ftll/releases): FTLL.app for Apple
-silicon Macs, and the `ftll` command for macOS and Linux (x86_64 and arm64). `install.sh` checks
-`SHA256SUMS`, installs FTLL.app in /Applications (or ~/Applications) on a Mac, or `ftll` in
-~/.local/bin on Linux, puts `ftll` on your PATH, and installs nothing else unless you ask.
+Releases are on [GitHub Releases](https://github.com/dan-myles/ftll/releases): FTLL.app and the
+`ftll` command for Apple silicon Macs. Linux builds aren't published yet; on Linux, build from
+source ([CONTRIBUTING.md](CONTRIBUTING.md)). `install.sh` checks `SHA256SUMS`, installs FTLL.app in
+/Applications (or ~/Applications), puts `ftll` on your PATH, and installs nothing else unless you
+ask.
 
 ```sh
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash                    # the app only; it asks for this Mac's role
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --up         # this machine is the commander and runs threads
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --commander  # a commander alone
-curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --satellite 'ftll://…'  # a satellite (Linux, or a Mac with --cli)
+curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash -s -- --satellite 'ftll://…'  # a headless Mac satellite (add --cli for no app)
 ```
 
 | Flag | What it adds |
