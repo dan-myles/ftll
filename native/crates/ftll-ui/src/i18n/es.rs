@@ -44,7 +44,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Devices" => "Dispositivos",
         "Not a build host" => "No compila para otros",
         "Runs threads" => "Ejecuta hilos",
-        "New threads can run here. A build and simulator machine turns this off; its threads stay where they are." => "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están.",
+        "New threads can run here. A build and simulator machine turns this off; its threads stay where they are." => {
+            "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están."
+        }
         "Not a device host" => "No aloja dispositivos",
         "No builds yet" => "Aún no hay compilaciones",
         "No device hosts" => "No hay equipos de dispositivos",
