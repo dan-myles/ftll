@@ -203,6 +203,22 @@ impl Secrets {
         })
     }
 
+    // Repos, not folders (G1)
+    /// The value of the secret called `name` in the active store, if it has one. Blocking.
+    pub fn value_of(&self, name: &str) -> Option<String> {
+        let name = ftll_secrets::SecretName::new(name).ok()?;
+        let store = self.active().1;
+        let reference = self
+            .run(references)
+            .ok()?
+            .into_iter()
+            .find(|reference| reference.name == name && reference.scheme == store.scheme())?;
+        store
+            .resolve(&reference)
+            .ok()
+            .map(|value| value.expose().to_owned())
+    }
+
     // Issues agents file (I1)
     /// The value of every secret recorded in the active store, to take out of what agents
     /// report. An error when there are some and the store won't answer.

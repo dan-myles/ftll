@@ -100,6 +100,8 @@ pub mod transfer;
 pub mod update;
 // Agents' visuals (V1)
 pub mod visual;
+// Repos, not folders (G1)
+pub mod repos;
 
 pub use command::{Command, Reply};
 pub use composer::{

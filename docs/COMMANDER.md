@@ -550,6 +550,17 @@ crashes around publication and ownership changes, and a refused move to an incom
 destination. A gateway run must edit both repositories in one turn, show both paths
 in the restore plan and restore both originals.
 
+### 2.4.2 Repositories, not folders (G1)
+
+A project is a git repository named by its remote (`host/owner/repo`), runnable on any machine. The
+commander keeps one bare mirror per repository and is the only machine that fetches from the host,
+with its own git auth, on demand and coalesced per repository. Satellites get their copy from the
+mirror as git bundles over the blob lane (as builds and thread transfer carry code), and push back
+the same way into a per-machine ref namespace that the commander pushes upstream. Every GitHub API
+call goes through one commander-side client with conditional requests and the documented backoff.
+A folder with no remote stays a local folder project on its machine. Research, decisions and plan:
+[REPOS.md](REPOS.md).
+
 ### 2.5 Lanes and blobs
 
 A lane is a second connection to the commander, opened with a single-use ticket from `lane.open`
