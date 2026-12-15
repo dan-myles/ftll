@@ -138,6 +138,17 @@ After 32 moves without a read, the next read rebuilds once for the burst. The re
 Run the sidebar budgets with `cargo test --release -p ftll-ui --lib sidebar::` and the palette
 budgets with `cargo test --release -p ftll-ui --test it palette::`.
 
+The current baseline, Q2's quiet-load run on main b59792c (release, headless, Apple silicon):
+
+| Metric | Size | Now |
+| --- | --- | --- |
+| Launch to an interactive window | 50,000 threads | 20.7 ms |
+| Thread switch, click to transcript painted | 5,000 turns | 10.8 ms |
+| Palette open | 50,000 threads | 1.7 ms |
+| Palette keystroke | 50,000 threads | p50 1.0 ms, p99 2.5 ms |
+
+The history of each fix, measured under load when it landed:
+
 Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load average 16 to 21):
 
 | Metric | Size | Before (main 9d70ed0) | After |
