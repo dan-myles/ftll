@@ -1303,6 +1303,9 @@ fn page_frames(page: &str) -> (Vec<Duration>, usize) {
         rt.frame(FRAME);
     }
     rt.settle_all();
+    if matches!(page, "machines-pair" | "ob-machines-pairing") {
+        assert!(rt.find("pairing-qr").is_some(), "{page} shows a QR code");
+    }
     let rebuilds = rt.stats.rebuilds;
     let frames = (0..60)
         .map(|_| {
@@ -1372,11 +1375,7 @@ fn the_issues_screen_builds_within_2_ms_and_rests() {
     }
 }
 
-/// The pairing dialogs, on Machines and in onboarding, build again within budget and rest. Their
-/// QR code was a few hundred laid-out rects encoded afresh on every build: 2.2 to 2.5 ms and 1.0 to
-/// 1.2 ms at p50 (2026-12-15, load 19 to 31). Drawn on one canvas from the kept encoding, they
-/// took 0.67 to 0.77 and 0.10 to 0.14 ms in the same runs. Most of what Machines' dialog costs
-/// now is the screen under it.
+/// Rebuilding a pairing dialog must reuse the QR drawing as its countdown changes.
 #[test]
 #[cfg_attr(
     debug_assertions,
