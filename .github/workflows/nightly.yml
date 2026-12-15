@@ -1,0 +1,93 @@
+name: Nightly
+
+# Every night, if main changed since the last nightly, builds it and publishes a prerelease
+# vX.Y.Z-nightly.YYYYMMDDHHMM.g<sha7> with the same assets and signature as a release, then keeps
+# the newest seven nightlies. Nothing is published before the first stable release exists. See
+# docs/UPDATES.md.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      # The commit this run is for (main's, on schedule): the release jobs build the same one.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The nightly's tag, unless main hasn't changed
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Nightlies follow a stable release: none before the first one exists.
+          stable="$(gh release list --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -z "$stable" ]; then
+            echo "no stable release yet; no nightly"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha="$(git rev-parse HEAD)"
+          last="$(gh release list --limit 50 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))][0].tagName // ""')"
+          if [ -n "$last" ] && [ "$(git rev-list -n 1 "$last" 2>/dev/null)" = "$sha" ]; then
+            echo "main is still $last's commit; no nightly"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The next version: the workspace's, or its next minor once that is released.
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            IFS=. read -r major minor _ <<< "$version"
+            version="$major.$((minor + 1)).0"
+          fi
+          tag="v$version-nightly.$(date -u +%Y%m%d%H%M).g${sha:0:7}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "nightly $tag from $sha"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/release.yml
+    # The release workflow's publish job creates the prerelease.
+    permissions:
+      contents: write
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    secrets: inherit
+
+  prune:
+    needs: release
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Keep the newest seven nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | sort_by(.createdAt) | reverse | .[7:] | .[].tagName' |
+          while read -r tag; do
+            echo "removing $tag"
+            gh release delete "$tag" --cleanup-tag --yes
+          done
