@@ -161,6 +161,11 @@ async fn handle(
             super::screens::handle(commander, identity, incoming, link, id, lease);
             return;
         }
+        // Baku (B1): a thread's 3D scene, relayed from its own machine.
+        Request::SceneWatch { thread } => {
+            super::screens::scene(commander, incoming, link, id, thread);
+            return;
+        }
         _ if subscriptions.contains_key(&id) => {
             let error = RpcError::new(
                 ErrorCode::Conflict,

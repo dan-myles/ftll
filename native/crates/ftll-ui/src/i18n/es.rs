@@ -7,6 +7,21 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Setting Simlock up…" => "Configurando Simlock…",
         // Baku (B1)
         "3D" => "3D",
+        "Drag to orbit" => "Arrastra para girar",
+        "No 3D scene" => "No hay escena 3D",
+        "The agent builds a scene with ftll_3d when it models something. You watch it here as it goes." => {
+            "El agente crea una escena con ftll_3d cuando modela algo. Aquí la ves mientras avanza."
+        }
+        "Reconnecting…" => "Reconectando…",
+        "The agent is editing" => "El agente está editando",
+        "The agent is rendering" => "El agente está renderizando",
+        "Up to date" => "Al día",
+        "The 3D scene. Drag to turn it." => "La escena 3D. Arrastra para girarla.",
+        "No frame" => "Sin imagen",
+        "Rendering the first frame…" => "Renderizando la primera imagen…",
+        " (an earlier take)" => " (una toma anterior)",
+        "Earlier take" => "Toma anterior",
+        "Later take" => "Toma siguiente",
         "3D with Baku" => "3D con Baku",
         "Installing Baku…" => "Instalando Baku…",
         "scenes" => "escenas",

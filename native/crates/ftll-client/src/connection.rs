@@ -89,6 +89,12 @@ pub trait Outbox: Send + Sync {
         let _ = lease;
         None
     }
+    // Baku (B1)
+    /// Watches `thread`'s 3D scene. `None` where this outbox can't.
+    fn stage(&self, thread: ThreadId) -> Option<(crate::stage::StageHandle, crate::stage::StageEvents)> {
+        let _ = thread;
+        None
+    }
     /// The thread's terminals on the machine. `None` where this outbox can't.
     fn terminals(&self, thread: ThreadId) -> Option<TerminalList> {
         let _ = thread;
@@ -175,6 +181,12 @@ enum Op {
         String,
         mpsc::Sender<crate::screen::ScreenEvent>,
         mpsc::UnboundedReceiver<ftll_protocol::fleet::Input>,
+    ),
+    // Baku (B1)
+    Stage(
+        ThreadId,
+        mpsc::Sender<crate::stage::StageEvent>,
+        mpsc::UnboundedReceiver<ftll_protocol::scene::Up>,
     ),
 }
 
@@ -308,6 +320,13 @@ impl Outbox for Client {
         let (handle, ops) = crate::screen::ScreenHandle::channel();
         let (events, rx) = mpsc::channel(crate::screen::EVENTS);
         let _ = self.ops.send(Op::Screen(lease, events, ops));
+        Some((handle, rx))
+    }
+    // Baku (B1)
+    fn stage(&self, thread: ThreadId) -> Option<(crate::stage::StageHandle, crate::stage::StageEvents)> {
+        let (handle, ops) = crate::stage::StageHandle::channel();
+        let (events, rx) = mpsc::channel(crate::stage::EVENTS);
+        let _ = self.ops.send(Op::Stage(thread, events, ops));
         Some((handle, rx))
     }
 }
@@ -879,6 +898,11 @@ impl Connection {
             // Build hosts and device mirrors (F1)
             Op::Screen(lease, events, ops) => {
                 tokio::spawn(crate::screen::drive(lease, events, ops, self.links.subscribe()));
+                Ok(())
+            }
+            // Baku (B1)
+            Op::Stage(thread, events, ops) => {
+                tokio::spawn(crate::stage::drive(thread, events, ops, self.links.subscribe()));
                 Ok(())
             }
             // Board: a new view replaces the one followed.

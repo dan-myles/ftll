@@ -53,6 +53,8 @@ pub enum Tab {
     Device,
     // Builds (F2): the thread's builds and their logs.
     Builds,
+    // Baku (B1): the thread's 3D scene, live.
+    Scene,
 }
 
 impl Tab {
@@ -69,6 +71,8 @@ impl Tab {
             Tab::Device => "Device",
             // Builds (F2)
             Tab::Builds => "Builds",
+            // Baku (B1)
+            Tab::Scene => "3D",
         }
     }
 }

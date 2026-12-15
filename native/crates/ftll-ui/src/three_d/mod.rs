@@ -1,0 +1,316 @@
+//! The 3D tab (B1, docs/FLEET.md §9.4): a thread's Baku scene as its agent builds it, a frame per
+//! committed edit, live while the tab is on screen.
+//!
+//! - **Watching costs nothing hidden.** The tab on screen holds one [`Watch`]; anything else drops
+//!   it, which closes the stage lane, which stops the machine rendering.
+//! - **Off the UI thread.** A small thread moves the stage lane's events into [`Watch::inbox`] and
+//!   wakes the window; Rune's image cache decodes each PNG off the UI thread too. The UI thread
+//!   only takes what arrived and draws.
+//! - **The filmstrip** keeps the last [`MAX_FRAMES`] takes' frames. Stepping through them only
+//!   looks; it never touches the agent's scene.
+
+pub mod scenes;
+#[cfg(test)]
+mod tests;
+pub mod view;
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ftll_client::{StageEvent, StageHandle};
+use ftll_protocol::scene::{Quality, Stage, Up};
+use ftll_protocol::{ThreadId, TurnItemBody};
+
+use crate::app::State;
+
+/// Frames kept for the filmstrip, one per take, newest last.
+pub const MAX_FRAMES: usize = 60;
+/// How far a point of drag turns the camera, in radians.
+pub const TURN: f32 = 0.012;
+/// The tool an agent builds scenes with, as OpenCode names it.
+pub const TOOL: &str = "ftll_3d";
+
+/// One take's newest frame.
+#[derive(Clone)]
+pub struct Frame {
+    pub take: u32,
+    pub image: rune::Image,
+    pub draft: bool,
+    /// A serial, so each new picture is a new element and cross-fades in.
+    pub serial: u64,
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Frame")
+            .field("take", &self.take)
+            .field("draft", &self.draft)
+            .field("serial", &self.serial)
+            .finish()
+    }
+}
+
+/// The scene on screen.
+pub struct Watch {
+    pub thread: ThreadId,
+    handle: Option<StageHandle>,
+    inbox: Arc<Mutex<Vec<StageEvent>>>,
+    pub stage: Stage,
+    pub frames: Vec<Frame>,
+    /// The filmstrip frame looked at, by take; `None` follows the newest.
+    pub picked: Option<u32>,
+    pub failed: Option<String>,
+    pub interrupted: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// The camera where a drag began.
+    grab: (f32, f32),
+    /// The frame size last sent up.
+    sent: (u32, u32),
+    /// The camera has turned once: the drag hint has done its job.
+    pub orbited: bool,
+    serial: u64,
+}
+
+/// The 3D tab's state.
+#[derive(Default)]
+pub struct ThreeD {
+    pub waker: Option<rune::Waker>,
+    pub images: Option<Arc<rune::ImageCache>>,
+    pub watch: Option<Watch>,
+    /// Whether the open thread has used `ftll_3d`, for the tab strip: worked out in the poll
+    /// when the transcript grows, never while drawing.
+    has_scene: Option<(ThreadId, usize, bool)>,
+}
+
+impl ThreeD {
+    pub fn set_cache(&mut self, cache: rune::ImageCache, waker: rune::Waker) {
+        self.images = Some(Arc::new(cache));
+        self.waker = Some(waker);
+    }
+}
+
+impl Watch {
+    /// A watch of `thread` fed by `handle` (`None`: a scene's stand-in, fed by hand).
+    pub fn new(thread: ThreadId, handle: Option<StageHandle>) -> Self {
+        Self {
+            thread,
+            handle,
+            inbox: Arc::default(),
+            stage: Stage::default(),
+            frames: Vec::new(),
+            picked: None,
+            failed: None,
+            interrupted: false,
+            yaw: START.0,
+            pitch: START.1,
+            grab: START,
+            sent: (0, 0),
+            orbited: false,
+            serial: 0,
+        }
+    }
+
+    /// The frame to show: the picked take's, else the newest.
+    pub fn shown(&self) -> Option<&Frame> {
+        match self.picked {
+            Some(take) => self.frames.iter().rev().find(|f| f.take == take),
+            None => self.frames.last(),
+        }
+    }
+
+    /// Adds `image` as `take`'s frame: a newer picture of a take replaces its last one.
+    pub fn add(&mut self, take: u32, image: rune::Image, quality: Quality) {
+        self.serial += 1;
+        let frame = Frame {
+            take,
+            image,
+            draft: quality == Quality::Draft,
+            serial: self.serial,
+        };
+        match self.frames.iter().position(|f| f.take == take) {
+            Some(i) => {
+                self.frames.remove(i);
+            }
+            None if self.frames.len() >= MAX_FRAMES => {
+                self.frames.remove(0);
+            }
+            None => {}
+        }
+        self.frames.push(frame);
+    }
+
+    fn send(&self, up: Up) {
+        if let Some(handle) = &self.handle {
+            handle.send(up);
+        }
+    }
+}
+
+impl State {
+    /// Whether the open thread has a 3D scene: its agent called `ftll_3d`.
+    pub fn thread_has_scene(&self) -> bool {
+        matches!(&self.three_d.has_scene, Some((thread, _, true)) if Some(thread) == self.thread().map(|t| &t.thread.id))
+    }
+
+    /// Steps the filmstrip by `by` takes; past the newest follows the newest again.
+    pub fn scene_step(&mut self, by: i32) {
+        let Some(watch) = self.three_d.watch.as_mut() else {
+            return;
+        };
+        let takes: Vec<u32> = watch.frames.iter().map(|f| f.take).collect();
+        let Some(&newest) = takes.last() else {
+            return;
+        };
+        let at = watch
+            .picked
+            .and_then(|t| takes.iter().position(|x| *x == t))
+            .unwrap_or(takes.len() - 1) as i32;
+        let to = (at + by).clamp(0, takes.len() as i32 - 1) as usize;
+        watch.picked = (takes[to] != newest).then_some(takes[to]);
+    }
+
+    /// Looks at take `take` in the filmstrip.
+    pub fn scene_pick(&mut self, take: u32) {
+        if let Some(watch) = self.three_d.watch.as_mut() {
+            let newest = watch.frames.last().map(|f| f.take);
+            watch.picked = (Some(take) != newest).then_some(take);
+        }
+    }
+
+    /// A drag on the frame turns the viewport camera. `phase` 0 starts, 1 moves, 2 ends.
+    pub fn scene_orbit(&mut self, phase: u8, dx: f32, dy: f32) {
+        let Some(watch) = self.three_d.watch.as_mut() else {
+            return;
+        };
+        if phase == 0 {
+            watch.grab = (watch.yaw, watch.pitch);
+        }
+        watch.orbited = true;
+        watch.yaw = watch.grab.0 - dx * TURN;
+        watch.pitch = (watch.grab.1 + dy * TURN).clamp(-1.4, 1.4);
+        // Looking around is looking at the newest take.
+        watch.picked = None;
+        let up = Up::Orbit {
+            yaw: watch.yaw,
+            pitch: watch.pitch,
+            done: phase == 2,
+        };
+        watch.send(up);
+    }
+
+    /// Tells the machine the size frames are shown at.
+    pub fn scene_view(&mut self, width: u32, height: u32) {
+        if let Some(watch) = self.three_d.watch.as_mut()
+            && watch.sent != (width, height)
+        {
+            watch.sent = (width, height);
+            watch.send(Up::View { width, height });
+        }
+    }
+}
+
+/// Starts the watch when the 3D tab comes on screen, drops it when it leaves, and takes what
+/// arrived. True when the tab has something new to draw.
+pub fn poll(s: &mut State) -> bool {
+    let mut changed = false;
+    // The tab strip's question, answered once per transcript change (a scene's stand-in answers
+    // it itself).
+    let stand_in = s.three_d.watch.as_ref().is_some_and(|w| w.handle.is_none());
+    if !stand_in && let Some(thread) = s.thread() {
+        let len = thread.items.len();
+        let stale = !matches!(&s.three_d.has_scene, Some((id, n, _)) if *id == thread.thread.id && *n == len);
+        if stale {
+            let has = thread
+                .items
+                .iter()
+                .any(|i| matches!(&i.body, TurnItemBody::Tool { name, .. } if name == TOOL));
+            let was = s.three_d.has_scene.as_ref().is_some_and(|(_, _, h)| *h);
+            s.three_d.has_scene = Some((thread.thread.id.clone(), len, has));
+            changed |= was != has;
+        }
+    }
+    let shown = (s.git.open && s.git.tab == crate::git::Tab::Scene)
+        .then(|| s.thread().map(|t| t.thread.id.clone()))
+        .flatten();
+    let keep = shown.is_some() && s.three_d.watch.as_ref().map(|w| &w.thread) == shown.as_ref();
+    if !keep {
+        // A scene's stand-in watch (no handle) stays for its scene.
+        let stand_in = s.three_d.watch.as_ref().is_some_and(|w| w.handle.is_none());
+        if !stand_in || shown.is_none() {
+            changed |= s.three_d.watch.take().is_some();
+        }
+        if let Some(thread) = shown
+            && s.three_d.watch.is_none()
+            && let Some((handle, mut events)) = s.outbox.as_ref().and_then(|o| o.stage(thread.clone()))
+        {
+            let inbox = Arc::new(Mutex::new(Vec::new()));
+            let (into, wake) = (inbox.clone(), s.three_d.waker.clone());
+            let spawned = std::thread::Builder::new()
+                .name(format!("stage {thread}"))
+                .spawn(move || {
+                    while let Some(event) = events.blocking_recv() {
+                        into.lock().unwrap_or_else(PoisonError::into_inner).push(event);
+                        if let Some(wake) = &wake {
+                            wake();
+                        }
+                    }
+                });
+            if spawned.is_ok() {
+                let mut watch = Watch::new(thread, Some(handle));
+                watch.inbox = inbox;
+                s.three_d.watch = Some(watch);
+                changed = true;
+            }
+        }
+    }
+    if s.three_d.watch.as_ref().is_some_and(|w| w.handle.is_some()) {
+        let (w, h) = view::view_size(s.panel_wanted(), 2.0);
+        s.scene_view(w, h);
+    }
+    // The app's setup gives the cache its waker; without one (a test), it is made here.
+    if s.three_d.images.is_none() {
+        let wake = s.three_d.waker.clone();
+        s.three_d.images = Some(Arc::new(rune::ImageCache::new(Arc::new(move || {
+            if let Some(wake) = &wake {
+                wake();
+            }
+        }))));
+    }
+    let images = s.three_d.images.clone();
+    let Some(watch) = s.three_d.watch.as_mut() else {
+        return changed;
+    };
+    let arrived: Vec<StageEvent> =
+        std::mem::take(&mut *watch.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+    for event in arrived {
+        changed = true;
+        match event {
+            StageEvent::Watching => {
+                watch.interrupted = false;
+                watch.failed = None;
+            }
+            StageEvent::Stage(stage) => watch.stage = stage,
+            StageEvent::Frame(head, png) => {
+                if let Some(images) = &images {
+                    watch.add(head.take, images.load(png), head.quality);
+                }
+            }
+            StageEvent::Interrupted => watch.interrupted = true,
+            StageEvent::Failed(error) => watch.failed = Some(error.message),
+        }
+    }
+    // A picture still decoding is drawn when it is ready; the cache wakes the window for it.
+    changed
+}
+
+/// A scene's stand-in: `watch` shown for the open thread, as if its agent had built a scene.
+pub fn stand_in(s: &mut State, watch: Watch) {
+    if let Some(thread) = s.thread() {
+        let len = thread.items.len();
+        s.three_d.has_scene = Some((thread.thread.id.clone(), len, true));
+    }
+    s.three_d.watch = Some(watch);
+}
+
+/// Where the viewport camera starts, as the machine's own (`ftll_satellite::baku::stage::START`).
+pub const START: (f32, f32) = (-0.9, 0.42);

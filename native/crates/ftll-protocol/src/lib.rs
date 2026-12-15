@@ -78,6 +78,8 @@ pub mod queue;
 // Projects and scripts
 pub mod repo;
 pub mod rpc;
+// Baku (B1): a thread's 3D scene on a stage lane.
+pub mod scene;
 pub mod settings;
 pub mod setup;
 pub mod shell;
@@ -274,7 +276,8 @@ use serde::{Deserialize, Serialize};
 /// 100: F1, fleet roles: the `fleet` duties a pairing grants (`device.pair`) and a joining
 /// satellite asks for (`machine.register`), applied as it registers; `fleet.cordon`.
 /// 101: V1, Boat machines in the fleet snapshot: `machine::Fleet::rent`.
-pub const PROTOCOL_VERSION: u32 = 101;
+/// 102: B1, the 3D tab: `Request::SceneWatch`, the `Stage` lane and `scene::{Down, Up}`.
+pub const PROTOCOL_VERSION: u32 = 102;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

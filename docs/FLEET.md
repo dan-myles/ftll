@@ -584,19 +584,27 @@ A thread whose agent opened a scene gets a **3D** tab in its side panel, beside 
 
 - **A take** is one committed edit: an `ftll_3d` call whose result has `changed` (`run`, `open`,
   `restore`). The satellite numbers the scene's takes.
-- **Frames only while watched.** `scene.watch { thread }` answers a `Stage` lane. While one is open,
-  each new take is rendered once from FTLL's viewport camera with preset `eevee_fast` (Cycles at 4
-  samples without a GPU) and sent down the lane as a PNG; a take the agent rendered itself uses the
-  agent's image. With nobody watching, takes are counted and nothing renders.
-- **The viewport camera** is made inside a `script.run` that frames every visible object from the
-  viewer's yaw and pitch, renders, then throws: Baku's atomic rollback removes it, and the agent's
-  scene and undo history stay as they were (measured: the agent's camera comes back unmoved).
-- **Orbiting.** A drag sends `orbit {yaw, pitch}`; the satellite keeps the newest and renders it
-  with Workbench (6 ms), then EEVEE once the drag stops (30 to 57 ms a frame end to end).
-- **Newest frame only**, at most 8 MB, at the viewer's size up to 1280 × 720. A slow viewer skips.
-- **Filmstrip.** The frame cuts in with a short cross-fade (A1's motion tokens); under it, the
-  takes seen while watching, with step back and forward (← →). Stepping only looks; it never
-  restores the agent's scene. One line says what Baku is doing.
+- **Frames only while watched.** `Request::SceneWatch { thread }` answers a `Stage` lane
+  (`ftll_protocol::scene`). While one is open, each new take is rendered once from FTLL's
+  viewport camera with preset `eevee_fast` (Cycles at 4 samples without a GPU) and sent down the
+  lane as a PNG. Always FTLL's own camera, never the agent's renders, so the filmstrip reads as
+  one turntable. With nobody watching, takes are counted and nothing renders.
+- **The viewport camera** is made inside a `script.run` that frames every visible mesh from the
+  viewer's yaw and pitch (by the narrower field of view), lights a scene that has no light,
+  renders with a transparent film, then throws: Baku's atomic rollback takes the camera and light
+  away, and the agent's scene and undo history stay as they were (tested: nothing named
+  `ftll-view` or `ftll-sun` is left).
+- **Orbiting.** A drag sends `orbit {yaw, pitch}`; the satellite folds every orbit and take that
+  arrived meanwhile into one frame, Workbench while the drag moves and EEVEE when it ends.
+  Measured warm on this Mac at 720 × 720: a draft 46 ms, a final 80 to 140 ms, end to end; the
+  first EEVEE frame in a fresh data folder takes 1 to 20 s while Baku compiles its shaders.
+- **Square frames**, at the panel's width up to 720 × 720, newest only, at most 8 MB. The frame
+  fills the panel's height with the camera's aspect kept; the take's caption and the filmstrip
+  sit at the bottom.
+- **Filmstrip.** A new frame fades in over the last (A1's `swap`, no travel); the last six takes'
+  frames sit under it with step back and forward. Stepping only looks; it never restores the
+  agent's scene. A one-time "Drag to orbit" caption fades after the first drag. One line says
+  what Baku is doing: the agent's edit or render running, reconnecting, or up to date.
 - Hidden costs nothing: unmounting closes the lane and the satellite stops rendering.
 
 ### 9.5 Settings › Worker tools

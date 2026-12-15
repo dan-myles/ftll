@@ -461,6 +461,17 @@ impl<B: Backend> Server<B> {
             | Request::TerminalClose { .. }
             | Request::TerminalList { .. } => return,
             // Build hosts and device mirrors (F1): a leased device's screen, on a lane.
+            // Baku (B1): this machine's scene for one of its threads, on a lane.
+            Request::SceneWatch { thread } => {
+                let link = link.clone();
+                tokio::spawn(async move {
+                    let outcome = crate::baku::stage::watch(&link, &thread)
+                        .await
+                        .map(|ticket| Reply::Fleet(ftll_protocol::fleet::Reply::Watching { ticket }));
+                    let _ = answer(incoming, outcome);
+                });
+                return;
+            }
             Request::DeviceWatch { lease } => {
                 let simlock = self.simlock.as_ref().and_then(crate::devices::Source::get);
                 let link = link.clone();

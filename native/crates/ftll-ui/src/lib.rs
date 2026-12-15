@@ -35,6 +35,8 @@ use i18n::Translate;
 // N2: announcements, the window title, F6 regions.
 pub mod a11y;
 pub mod app;
+// Baku (B1)
+pub mod three_d;
 // N2: read aloud and dictation, through the host.
 pub mod speech;
 // N2: prompt links, `ftll://new?prompt=…`.
@@ -317,6 +319,9 @@ fn window_app(size: (f32, f32)) -> App<State> {
             s.terminal.set_waker(waker.clone());
             // Build hosts and device mirrors (F1)
             s.fleet.waker = Some(waker.clone());
+            // Baku (B1): a scene's frames decode off the UI thread and wake it.
+            s.three_d
+                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
             // Files panel: wakes the app when a highlight or an image decode finishes.
             s.files.set_waker(waker.clone());
             // git: wakes the app when a large diff arrives.

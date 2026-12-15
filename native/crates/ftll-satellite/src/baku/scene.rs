@@ -578,6 +578,107 @@ pub async fn end(home: &Home, thread: &ThreadId) {
     scenes().remove(thread);
 }
 
+// The 3D tab (B1, docs/FLEET.md §9.4)
+/// FTLL's viewport camera: it frames every visible mesh from `params.yaw` and `params.pitch`,
+/// lights a scene that has no light, renders to `params.path`, then throws, so Baku's atomic
+/// rollback takes the camera and light away again and the agent's scene is as it was. The
+/// thrown message carries the render's time.
+const VIEWPORT: &str = r#"
+const yaw = params.yaw, pitch = params.pitch;
+const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+let meshes = 0, lights = 0;
+for (const o of D.objects) {
+  if (o.type === 'LIGHT') lights += 1;
+  if (o.type !== 'MESH' || o.hide_render) continue;
+  meshes += 1;
+  for (const corner of o.bound_box) {
+    const w = o.matrix_world.matmul(new Vector([corner[0], corner[1], corner[2]]));
+    for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], w[i]); hi[i] = Math.max(hi[i], w[i]); }
+  }
+}
+const mid = meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
+const radius = meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2;
+const data = D.cameras.new('ftll-view');
+data.lens = 50;
+const cam = D.objects.new('ftll-view', data);
+C.scene.collection.objects.link(cam);
+// The narrower of the two angles, so the whole scene fits either way.
+const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
+// The bounding sphere is generous for boxy scenes: a little inside it still leaves a margin.
+const far = radius / Math.sin(fov / 2) * 0.92;
+cam.location = [
+  mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
+  mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
+  mid[2] + far * Math.sin(pitch),
+];
+cam.rotation_euler = new Vector(mid).sub(cam.location).to_track_quat('-Z', 'Y').to_euler();
+data.clip_end = far * 4 + radius * 4;
+C.scene.camera = cam;
+if (!lights) {
+  const sun = D.objects.new('ftll-sun', D.lights.new('ftll-sun', 'SUN'));
+  sun.data.energy = 3;
+  sun.rotation_euler = [0.7, 0.2, yaw + 0.6];
+  C.scene.collection.objects.link(sun);
+}
+const out = await ba.render.frame(params.render);
+throw new Error('ftll-view:' + Math.round(out.render_ms ?? 0));
+"#;
+
+/// Renders `thread`'s scene from FTLL's viewport camera at `size`, `yaw` and `pitch` into `path`,
+/// with Workbench (`draft`) or EEVEE, falling back to Cycles where Baku has no GPU. Answers how
+/// long the render took. Waits behind the agent's own call, if one runs.
+pub async fn view(
+    home: &Home,
+    scene: &Scene,
+    path: &Path,
+    size: (u32, u32),
+    yaw: f32,
+    pitch: f32,
+    draft: bool,
+) -> Result<u32, String> {
+    let _one = scene.lock.lock().await;
+    let preset = if draft { "workbench" } else { "eevee_fast" };
+    let attempts = [
+        // Transparent film: draft and final frames sit on the panel's own colour, so a drag
+        // doesn't flash between Workbench's white and EEVEE's black.
+        json!({ "preset": preset, "width": size.0, "height": size.1, "attach": "none", "path": path, "film_transparent": true }),
+        json!({ "engine": "CYCLES", "samples": 4, "width": size.0, "height": size.1, "attach": "none", "path": path, "film_transparent": true }),
+    ];
+    let mut last = String::new();
+    for render in attempts {
+        let aspect = size.1 as f32 / size.0.max(1) as f32;
+        let params = json!({ "yaw": yaw, "pitch": pitch, "aspect": aspect, "render": render });
+        let ran = ba(
+            home,
+            &scene.session,
+            "script.run",
+            &json!({ "code": VIEWPORT, "params": params, "timeout_ms": 120_000 }),
+            Duration::from_secs(180),
+        )
+        .await;
+        match ran {
+            // The script always throws once it rendered: that is its way back to the scene as it was.
+            Err(why) if why.contains("ftll-view:") => {
+                let ms = why
+                    .split("ftll-view:")
+                    .nth(1)
+                    .and_then(|rest| {
+                        rest.chars()
+                            .take_while(char::is_ascii_digit)
+                            .collect::<String>()
+                            .parse()
+                            .ok()
+                    })
+                    .unwrap_or(0);
+                return Ok(ms);
+            }
+            Err(why) => last = why,
+            Ok(_) => last = "the viewport script didn't render".into(),
+        }
+    }
+    Err(last)
+}
+
 /// Whether Baku still holds this thread's session (after a satellite restart, say).
 async fn adopt(home: &Home, thread: &ThreadId) -> bool {
     let session = session_name(thread);
@@ -721,6 +822,129 @@ mod tests {
                 .is_err(),
             "closed means closed"
         );
+    }
+
+    /// The viewport camera renders a scene that has no camera or light of its own, from two
+    /// sides, and leaves nothing behind: the agent's scene is as it was. Run explicitly with a
+    /// real `ba` (as above).
+    #[tokio::test]
+    #[ignore = "needs a real Baku: FTLL_BAKU_BIN"]
+    async fn the_viewport_renders_any_scene_and_leaves_it_as_it_was() {
+        assert!(std::env::var_os("FTLL_BAKU_BIN").is_some(), "set FTLL_BAKU_BIN");
+        let data = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let home = Home::new(data.path());
+        let thread = ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple()));
+        let act = |v: Value| ftll_mcp::tools::three_d::action(&v).unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "open", "width": 320, "height": 180})),
+        )
+        .await
+        .unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "run", "code": "bpy.ops.mesh.primitive_ico_sphere_add({subdivisions: 2, radius: 1}); bpy.ops.mesh.primitive_cube_add({size: 1, location: [2, 0, 0]})"})),
+        )
+        .await
+        .unwrap();
+        let scene = scenes().get(&thread).unwrap();
+        let mut times = Vec::new();
+        for (i, (yaw, draft)) in [(0.0, false), (1.5, true), (1.5, false)].into_iter().enumerate() {
+            let path = data.path().join(format!("v{i}.png"));
+            let started = std::time::Instant::now();
+            view(&home, &scene, &path, (480, 270), yaw, 0.4, draft)
+                .await
+                .unwrap();
+            times.push(started.elapsed().as_millis());
+            let png = std::fs::read(&path).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+        }
+        assert_ne!(
+            std::fs::read(data.path().join("v0.png")).unwrap(),
+            std::fs::read(data.path().join("v2.png")).unwrap(),
+            "another side"
+        );
+        println!("viewport frames end to end, ms: {times:?}");
+        if let Some(keep) = std::env::var_os("FTLL_BAKU_KEEP") {
+            for i in 0..3 {
+                let _ = std::fs::copy(
+                    data.path().join(format!("v{i}.png")),
+                    std::path::Path::new(&keep).join(format!("v{i}.png")),
+                );
+            }
+        }
+        let inspected = call(&home, &thread, checkout.path(), act(json!({"action": "inspect"})))
+            .await
+            .unwrap();
+        let text = inspected.to_string();
+        assert!(
+            !text.contains("ftll-view") && !text.contains("ftll-sun"),
+            "nothing left behind: {text}"
+        );
+        end(&home, &thread).await;
+    }
+
+    /// A low-poly lighthouse on a rock, one edit a take, with a viewport frame of each: the 3D
+    /// tab's stand-in frames come from here (`FTLL_BAKU_KEEP` names where to keep them).
+    #[tokio::test]
+    #[ignore = "needs a real Baku: FTLL_BAKU_BIN"]
+    async fn a_lighthouse_takes_shape_one_frame_a_take() {
+        assert!(std::env::var_os("FTLL_BAKU_BIN").is_some(), "set FTLL_BAKU_BIN");
+        let data = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let home = Home::new(data.path());
+        let thread = ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple()));
+        let act = |v: Value| ftll_mcp::tools::three_d::action(&v).unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "open", "width": 1280, "height": 720})),
+        )
+        .await
+        .unwrap();
+        let paint = "function paint(o, name, rgb, glow) { const m = D.materials.new(name); m.use_nodes = true;             const b = m.node_tree.nodes.get('Principled BSDF'); b.inputs.get('Base Color').default_value = [rgb[0], rgb[1], rgb[2], 1];             b.inputs.get('Roughness').default_value = 0.8;             if (glow) { b.inputs.get('Emission Color').default_value = [rgb[0], rgb[1], rgb[2], 1]; b.inputs.get('Emission Strength').default_value = glow; }             m.diffuse_color = [rgb[0], rgb[1], rgb[2], 1]; o.data.materials.append(m); return o; }";
+        let steps = [
+            "bpy.ops.mesh.primitive_ico_sphere_add({subdivisions: 1, radius: 1.7, location: [0, 0, -0.2]}); const r = C.active_object; r.name = 'Rock'; r.scale = [1.2, 1, 0.5]; paint(r, 'rock', [0.32, 0.29, 0.26]);",
+            "bpy.ops.mesh.primitive_cone_add({vertices: 8, radius1: 0.62, radius2: 0.42, depth: 2.6, location: [0, 0, 1.75]}); const t = C.active_object; t.name = 'Tower'; paint(t, 'white', [0.92, 0.9, 0.86]);",
+            "for (const [i, z] of [[0, 1.1], [1, 2.2]]) { bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.66 - (z - 0.45) / 2.6 * 0.2, depth: 0.3, location: [0, 0, z]}); const b = C.active_object; b.name = 'Band' + i; paint(b, 'red' + i, [0.72, 0.1, 0.08]); }",
+            "bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.36, depth: 0.5, location: [0, 0, 3.3]}); const l = C.active_object; l.name = 'Lamp'; paint(l, 'lamp', [1.0, 0.82, 0.35], 6); bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.56, depth: 0.08, location: [0, 0, 3.07]}); const g = C.active_object; g.name = 'Gallery'; paint(g, 'iron', [0.12, 0.12, 0.13]);",
+            "bpy.ops.mesh.primitive_cone_add({vertices: 8, radius1: 0.48, radius2: 0.0, depth: 0.6, location: [0, 0, 3.85]}); const c = C.active_object; c.name = 'Roof'; paint(c, 'roof', [0.62, 0.08, 0.06]);",
+            "bpy.ops.mesh.primitive_plane_add({size: 5.5, location: [0, 0, -0.35]}); const s = C.active_object; s.name = 'Sea'; paint(s, 'sea', [0.08, 0.22, 0.36]); const sun = D.objects.new('Sun', D.lights.new('Sun', 'SUN')); sun.data.energy = 3.5; sun.rotation_euler = [0.8, 0.15, -0.6]; C.scene.collection.objects.link(sun);",
+        ];
+        let keep = std::env::var_os("FTLL_BAKU_KEEP").map(std::path::PathBuf::from);
+        let scene = scenes().get(&thread).unwrap();
+        for (i, step) in steps.iter().enumerate() {
+            let code = format!("{paint}\n{step}");
+            let ran = call(
+                &home,
+                &thread,
+                checkout.path(),
+                act(json!({"action": "run", "code": code})),
+            )
+            .await;
+            assert!(ran.is_ok(), "step {i}: {ran:?}");
+            let path = data.path().join(format!("take-{i}.png"));
+            let started = std::time::Instant::now();
+            view(&home, &scene, &path, (720, 720), -0.9, 0.42, false)
+                .await
+                .unwrap();
+            println!("take {} framed in {} ms", i + 2, started.elapsed().as_millis());
+            if let Some(keep) = &keep {
+                std::fs::copy(&path, keep.join(format!("take-{}.png", i + 1))).unwrap();
+            }
+        }
+        assert_eq!(
+            scene.stage().borrow().takes.len(),
+            steps.len() + 1,
+            "open and each step"
+        );
+        end(&home, &thread).await;
     }
 
     #[test]

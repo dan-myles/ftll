@@ -46,6 +46,10 @@ pub enum LaneKind {
     /// A leased device's screen, as Simlock frames it, one way; input messages
     /// ([`crate::fleet::Input`]) the other.
     Screen,
+    // Baku (B1)
+    /// A thread's 3D scene: its takes and frames one way ([`crate::scene::Down`]), the viewer's
+    /// size and orbit the other ([`crate::scene::Up`]).
+    Stage,
 }
 
 /// Where the ticket's lane runs.

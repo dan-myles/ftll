@@ -298,9 +298,18 @@ lucide!(
     r#"<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>"#
 );
 
+// Baku (B1): a thread's 3D scene.
+lucide!(
+    BOX,
+    "box",
+    r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
+);
+
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 53] {
+pub fn all() -> [&'static Icon; 54] {
     [
+        // Baku (B1)
+        &BOX,
         // Build hosts and device mirrors (F1)
         &SMARTPHONE,
         // Agents' visuals (V1)
