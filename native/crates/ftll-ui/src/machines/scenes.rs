@@ -95,6 +95,143 @@ fn device(id: &str, name: &str, role: Role, status: DeviceStatus) -> Device {
     }
 }
 
+// Fleet roles (F1)
+/// A scene machine's kind, for a host with realistic roles, labels and capabilities.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HostKind {
+    /// A Mac with Xcode that runs threads.
+    MacThreads,
+    /// A Linux x86_64 build and simulator machine with the Android SDK.
+    LinuxBuild,
+    /// A Linux arm64 board that runs threads: no devices, no 3D.
+    LinuxArm,
+    /// A Boat VM: Linux x86_64, builds, no Android SDK.
+    Boat,
+}
+
+/// What a machine of `kind` offers, as the commander would say it.
+pub(crate) fn host(kind: HostKind) -> ftll_protocol::fleet::Host {
+    use ftll_protocol::fleet::{CapState, Capability, Host, Label, Roles};
+    let cap = |key: &str, state: CapState, reason: Option<&str>, version: Option<&str>| Capability {
+        key: key.into(),
+        state,
+        reason: reason.map(Into::into),
+        version: version.map(Into::into),
+    };
+    let label = |key: &str, value: &str| Label::detected(key, Some(value));
+    use CapState::{Available, Off, Unavailable};
+    let no_android = Some("Android emulators need the Android SDK");
+    let no_xcode = Some("Xcode builds need macOS");
+    let no_ios = Some("iOS simulators need macOS with Xcode");
+    let no_devices = Some("Devices need Xcode on macOS or the Android SDK");
+    match kind {
+        HostKind::MacThreads => Host {
+            roles: Roles {
+                three_d: true,
+                three_d_slots: 2,
+                ..Roles::default()
+            },
+            labels: vec![
+                label("arch", "arm64"),
+                label("baku", "0.6.1"),
+                label("os", "macos"),
+                label("xcode", "16.4"),
+            ],
+            capabilities: vec![
+                cap("threads", Available, None, None),
+                cap("builds", Off, None, None),
+                cap("xcode", Off, None, None),
+                cap("devices", Off, None, None),
+                cap("ios", Off, None, None),
+                cap("android", Unavailable, no_android, None),
+                cap("3d", Available, None, None),
+                cap("baku", Available, None, Some("0.6.1")),
+                cap("simlock", Off, None, None),
+            ],
+            ..Host::default()
+        },
+        HostKind::LinuxBuild => Host {
+            roles: Roles {
+                threads: false,
+                build: true,
+                build_slots: 4,
+                devices: true,
+                ..Roles::default()
+            },
+            labels: vec![
+                label("android-sdk", "35"),
+                label("arch", "x86_64"),
+                label("os", "linux"),
+                label("simlock", "0.11.0"),
+            ],
+            builds_running: 1,
+            device_capacity: 6,
+            capabilities: vec![
+                cap("threads", Off, None, None),
+                cap("builds", Available, None, None),
+                cap("xcode", Unavailable, no_xcode, None),
+                cap("devices", Available, None, None),
+                cap("ios", Unavailable, no_ios, None),
+                cap("android", Available, None, None),
+                cap("3d", Off, None, None),
+                cap("baku", Off, None, None),
+                cap("simlock", Available, None, Some("0.11.0")),
+            ],
+            ..Host::default()
+        },
+        HostKind::LinuxArm => Host {
+            labels: vec![label("arch", "arm64"), label("os", "linux")],
+            capabilities: vec![
+                cap("threads", Available, None, None),
+                cap("builds", Off, None, None),
+                cap("xcode", Unavailable, no_xcode, None),
+                cap("devices", Unavailable, no_devices, None),
+                cap("ios", Unavailable, no_ios, None),
+                cap("android", Unavailable, no_android, None),
+                cap(
+                    "3d",
+                    Unavailable,
+                    Some("3D needs macOS (Apple silicon) or Linux x86_64"),
+                    None,
+                ),
+                cap(
+                    "baku",
+                    Unavailable,
+                    Some("Baku needs macOS (Apple silicon) or Linux x86_64"),
+                    None,
+                ),
+                cap("simlock", Off, None, None),
+            ],
+            ..Host::default()
+        },
+        HostKind::Boat => Host {
+            roles: Roles {
+                threads: false,
+                build: true,
+                build_slots: 2,
+                ..Roles::default()
+            },
+            labels: vec![
+                label("arch", "x86_64"),
+                label("os", "linux"),
+                label("provider", "boat"),
+            ],
+            capabilities: vec![
+                cap("threads", Off, None, None),
+                cap("builds", Available, None, None),
+                cap("xcode", Unavailable, no_xcode, None),
+                cap("devices", Unavailable, no_devices, None),
+                cap("ios", Unavailable, no_ios, None),
+                cap("android", Unavailable, no_android, None),
+                cap("3d", Off, None, None),
+                cap("baku", Off, None, None),
+                cap("simlock", Off, None, None),
+            ],
+            ..Host::default()
+        },
+    }
+}
+
 /// The fleet every Machines scene starts from.
 pub fn fleet() -> Fleet {
     Fleet {
@@ -108,7 +245,7 @@ pub fn fleet() -> Fleet {
                 ],
                 backend: opencode(),
                 config: Some(config("this-mac", true, 7)),
-                host: None,
+                host: Some(host(HostKind::MacThreads)),
             },
             FleetMachine {
                 machine: machine(
@@ -124,14 +261,14 @@ pub fn fleet() -> Fleet {
                 ],
                 backend: opencode(),
                 config: Some(config("studio", true, 6)),
-                host: None,
+                host: Some(host(HostKind::LinuxBuild)),
             },
             FleetMachine {
                 machine: machine("pi", "linux", "aarch64", false, None, 0),
                 history: Vec::new(),
                 backend: None,
                 config: Some(config("pi", false, 6)),
-                host: None,
+                host: Some(host(HostKind::LinuxArm)),
             },
         ],
         devices: vec![

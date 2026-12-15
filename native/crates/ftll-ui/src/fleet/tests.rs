@@ -212,7 +212,15 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
 
 #[test]
 fn a_machine_without_roles_shows_no_switch() {
-    let rt = runtime(crate::machines::scenes::screen);
+    fn no_roles(s: &mut State) {
+        crate::machines::scenes::screen(s);
+        if let Some(fleet) = s.store.fleet.as_mut() {
+            for m in &mut fleet.machines {
+                m.host = None;
+            }
+        }
+    }
+    let rt = runtime(no_roles);
     assert!(rt.find("fleet-tabs").is_none());
 }
 

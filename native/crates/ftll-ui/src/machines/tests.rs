@@ -68,8 +68,9 @@ impl super::Connector for Joins {
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
 }
 
+/// Tall enough for a tile's roles and what its machine can't do (F1), with its actions below.
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
-    runtime_sized(scene, (1180.0, 760.0))
+    runtime_sized(scene, (1180.0, 1200.0))
 }
 
 /// [`runtime`] in a window `size` points big, for a screen whose control sits below 760 points.
