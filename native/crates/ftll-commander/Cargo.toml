@@ -58,6 +58,8 @@ png.workspace = true
 tempfile.workspace = true
 # Auto-updates (U7): signed releases on a stand-in GitHub.
 ftll-release = { workspace = true, features = ["sign"] }
+# Its own tests hold a delivery before it is recorded.
+ftll-commander = { workspace = true, features = ["test-seams"] }
 # Build hosts and device mirrors (F1): pictures from a watched device.
 ftll-video.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

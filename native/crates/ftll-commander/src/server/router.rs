@@ -675,6 +675,7 @@ pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
             Sent::Answered(outcome) => {
                 let outcome = *outcome;
                 tracing::info!(%machine, request = %entry.request, ok = outcome.is_ok(), "delivered a queued command");
+                commander.before_delivery_record().await;
                 let request = entry.request.clone();
                 let done = commander
                     .with(move |inner| {
@@ -688,6 +689,10 @@ pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
                     tracing::error!(%machine, %error, "could not record a delivery; it goes again");
                     return;
                 }
+                // What waits on this command (an agent's `wait` for its follow-up) reads the outbox
+                // too: the run it started may have finished, and its last batch been mirrored,
+                // before this was recorded, so nothing else would tell it.
+                commander.mirrored();
             }
         }
     }
@@ -713,6 +718,8 @@ pub async fn sweep(commander: std::sync::Weak<Commander>, every: Duration) {
             Ok((expired, waiting)) => {
                 if !expired.is_empty() {
                     tracing::info!(count = expired.len(), "queued commands expired");
+                    // A `wait` on an expired follow-up says it never started: tell it.
+                    commander.mirrored();
                 }
                 for machine in waiting {
                     if commander.is_online(&machine) {

@@ -336,6 +336,93 @@ async fn an_agents_follow_up_waits_for_an_offline_machine_but_a_launch_there_doe
     );
 }
 
+// The follow-up's run can finish, and its last batch be mirrored, before the commander records
+// the delivery that started it. A `wait` already waiting must still hear of it then: it reads the
+// outbox as well as the mirror. (Hosted CI caught it hanging, once.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_wait_hears_of_a_follow_up_recorded_after_its_run_finished() {
+    let Fleet {
+        commander,
+        addr,
+        mut app,
+        project,
+        mut two,
+        two_uplink,
+        ..
+    } = fleet().await;
+    let lead = create(&mut app, &project, "sat-1").await;
+    let (launched, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "launch", "brief": "say first", "machine": "sat-2" }),
+    )
+    .await;
+    assert!(!error, "{launched}");
+    let child = ThreadId(
+        json_of(&launched)["launched"]["thread"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    );
+    let (waited, _) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "wait", "thread": child.as_str() }),
+    )
+    .await;
+    assert_eq!(json_of(&waited)["last_message"], "first");
+
+    // A follow-up queued while sat-2 is away, and a wait for it.
+    two_uplink.abort();
+    offline(&commander, "sat-2").await;
+    let (queued, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "send", "thread": child.as_str(), "text": "say later" }),
+    )
+    .await;
+    assert!(!error, "{queued}");
+    let gate = commander.hold_delivery_records();
+    let mut other = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    let waiting = agent(
+        &mut other,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "wait", "thread": child.as_str() }),
+    );
+    let returning = async {
+        // Back: the follow-up runs to the end and is mirrored, its delivery not recorded yet.
+        two.dial_commander("sat-2", local(&commander, addr), HEARTBEAT);
+        online(&commander, "sat-2").await;
+        until("the follow-up's reply mirrored", async || {
+            let child = child.clone();
+            commander
+                .read(move |core| {
+                    let store = core.mirror_store(core.thread_log(&child)?)?;
+                    let snapshot = store.thread_snapshot(&child).ok()??;
+                    let replied = snapshot.items.iter().any(|item| {
+                        matches!(&item.body, TurnItemBody::AssistantMessage { text, .. } if text == "later")
+                    });
+                    (replied && snapshot.thread.status != ftll_protocol::ThreadStatus::Running).then_some(())
+                })
+                .await
+        })
+        .await;
+        // Recorded now, with no batch mirrored after it: the wait must still finish, on that reply.
+        gate.add_permits(1);
+    };
+    let ((waited, error), ()) = tokio::join!(waiting, returning);
+    assert!(!error, "{waited}");
+    assert_eq!(json_of(&waited)["last_message"], "later", "{waited}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_launches_a_child_on_another_machine_waits_for_it_and_reads_it() {
     let Fleet {
