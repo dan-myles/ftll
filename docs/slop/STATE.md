@@ -8,7 +8,7 @@ in the same pull request as its log entry.
 | | |
 | --- | --- |
 | Last run | 2026-12-15 (run 1) |
-| Main reviewed up to | `661c6215e` (#20). #10, #13 and #17 landed during the run; run 2 starts with them |
+| Main reviewed up to | `a0be43f6d` (#27) |
 | This run's deep area | the whole workspace, once: dependencies and the retired `ftlld` name |
 | Next deep area | `native/crates/ftll-backend` |
 
