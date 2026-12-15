@@ -1,1 +1,145 @@
-//! The fleet map driven like a user: open, hover, select, filter, zoom, and Reduce Motion.
+//! The fleet map driven like a user: it opens on the fleet and follows its traffic while it
+//! shows; pressing a node opens it, a filter hides a kind, zoom and Fit move the camera; under
+//! Reduce Motion nothing travels, and with nothing flowing it rests.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::Outbox;
+use ftll_protocol::flows::FlowKind;
+use ftll_protocol::{Command, Delivery, RequestId, ThreadId};
+use rune::{Env, Runtime};
+
+use super::{Node, scenes};
+use crate::app::{self, State};
+use crate::view;
+
+/// What the map asked of the connection: each `watch_flows`.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<bool>>);
+
+impl Outbox for Recorder {
+    fn send(&self, _: Command) -> RequestId {
+        RequestId("r".into())
+    }
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+    fn watch(&self, _: ThreadId) {}
+    fn unwatch(&self, _: ThreadId) {}
+    fn watch_flows(&self, on: bool) {
+        self.0.lock().unwrap().push(on);
+    }
+}
+
+fn runtime(scene: fn(&mut State), reduced: bool) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1440.0, 1000.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.poll = Some(app::poll);
+    rt.on_key = Some(app::on_key);
+    rt.set_system_reduced_motion(reduced);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    (rt, recorder)
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
+}
+
+fn text(rt: &Runtime<State>, key: &str) -> Option<String> {
+    let els = rt.elements();
+    let at = els.iter().position(|e| e.key.as_deref() == Some(key))?;
+    els.iter()
+        .skip(at)
+        .find_map(|e| e.text.clone().filter(|t| !t.is_empty()))
+}
+
+#[test]
+fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
+    let (mut rt, watched) = runtime(scenes::map, false);
+    // Every node: the commander, its machines, the laptop, and this app; and the traffic drawn.
+    for key in [
+        "map-node-commander",
+        "map-node-m-studio",
+        "map-node-m-pi",
+        "map-node-a-dev_laptop",
+        "map-node-you",
+        "map-link-m-studio",
+        "map-traffic",
+    ] {
+        assert!(rt.find(key).is_some(), "{key} draws");
+    }
+    assert_eq!(
+        watched.0.lock().unwrap().as_slice(),
+        [true],
+        "it follows fleet.flows while it shows"
+    );
+    // studio's build offload, mirror and logs, in one readout.
+    assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
+
+    // Pressing a node opens its tile in the side card; Close puts it away.
+    press(&mut rt, "map-node-m-studio");
+    assert_eq!(rt.state.fleet.map.selected, Some(Node::Machine("studio".into())));
+    assert!(
+        rt.find("machine-studio").is_some(),
+        "studio's tile, in the side card"
+    );
+    press(&mut rt, "map-side-close");
+    assert!(rt.find("map-side").is_none());
+
+    // A link's readout opens its lanes.
+    press(&mut rt, "map-link-m-studio");
+    assert!(rt.find("map-link-card-m-studio").is_some());
+
+    // A filter hides a kind from the dots and the readouts.
+    press(&mut rt, "map-filter-Devices");
+    assert!(rt.state.fleet.map.hidden.contains(&FlowKind::Devices));
+    assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("2.6 MB/s"));
+
+    // Zoom in, then Fit: back on the whole fleet.
+    press(&mut rt, "map-zoom-in");
+    assert!(rt.state.fleet.map.view().1 > 1.2);
+    press(&mut rt, "map-fit");
+    for _ in 0..40 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(rt.state.fleet.map.view(), ([0.0, 0.0], 1.0));
+
+    // Leaving the Map stops following its traffic.
+    rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false]);
+}
+
+#[test]
+fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
+    let (rt, _) = runtime(scenes::map, true);
+    assert!(rt.find("map-traffic").is_none(), "no dots");
+    assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
+}
+
+#[test]
+fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
+    let (mut rt, _) = runtime(scenes::quiet, false);
+    assert!(rt.find("map-traffic").is_none());
+    let moving = std::cell::Cell::new(true);
+    rt.update(|s: &mut State, tx| moving.set(super::poll(s, 10.0, tx)));
+    assert!(!moving.get(), "nothing to run the clock for");
+    let (rt, _) = runtime(scenes::one, false);
+    assert!(
+        rt.find("map-node-ghost").is_some(),
+        "a place for the next machine"
+    );
+}

@@ -337,6 +337,10 @@ pub struct Theme {
     pub merged: Color,
     /// Added lines, passing checks. Not "done".
     pub ok: Color,
+    // The fleet map (V2)
+    /// Traffic on the fleet map, one muted instrument hue per kind: turns, files, logs,
+    /// terminals, devices, 3D. Never amber, which waits on you.
+    pub flow: [Color; 6],
     /// The primary action and its foreground.
     pub action: Color,
     pub on_action: Color,
@@ -494,6 +498,14 @@ impl Theme {
             fail,
             merged: oklch(0.79, 0.036, 300.0),
             ok,
+            flow: [
+                oklch(0.90, 0.0, 0.0),
+                oklch(0.78, 0.10, 152.0),
+                oklch(0.66, 0.0, 0.0),
+                oklch(0.78, 0.08, 195.0),
+                oklch(0.76, 0.10, 245.0),
+                oklch(0.76, 0.10, 310.0),
+            ],
             action,
             on_action: swatch("#151614"),
             hover: Color::WHITE.alpha(0.045),
@@ -545,6 +557,14 @@ impl Theme {
             fail,
             merged: oklch(0.47, 0.044, 300.0),
             ok,
+            flow: [
+                oklch(0.30, 0.0, 0.0),
+                oklch(0.52, 0.11, 152.0),
+                oklch(0.55, 0.0, 0.0),
+                oklch(0.52, 0.09, 195.0),
+                oklch(0.50, 0.12, 245.0),
+                oklch(0.50, 0.12, 310.0),
+            ],
             action,
             on_action: swatch("#fffefa"),
             hover: ink.alpha(0.04),
@@ -601,6 +621,20 @@ impl Theme {
             ("dither_hi", self.dither_hi),
         ];
         roles.extend(syntax::roles(self));
+        // The fleet map (V2): each traffic kind.
+        for (i, c) in self.flow.into_iter().enumerate() {
+            roles.push((
+                [
+                    "flow_turns",
+                    "flow_files",
+                    "flow_logs",
+                    "flow_terminals",
+                    "flow_devices",
+                    "flow_3d",
+                ][i],
+                c,
+            ));
+        }
         // Agents' visuals (V1): the chart series.
         for (i, c) in visual::series(self).into_iter().enumerate() {
             roles.push((["series_1", "series_2", "series_3", "series_4"][i], c));

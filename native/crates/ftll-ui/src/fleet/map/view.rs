@@ -1,39 +1,40 @@
-//! The fleet map's drawing: a recessed stage with registration rulers, the links as one canvas,
-//! the traffic as another, node cards and rate readouts over them, and a side card for what is
-//! open. Cards and readouts are elements (they take hover, focus and presses); lines and
-//! particles are shapes, one layer each.
+//! The fleet map's drawing, full bleed under the screen's tabs: a quiet dither field that drifts
+//! as you pan, curved links styled by route, dots carrying the traffic, node cards with depth,
+//! one floating bar for filters, legend and zoom, and a side card for what is open. Cards, chips
+//! and the bar are elements (they take hover, focus and presses); lines and dots are shapes, one
+//! layer each.
 
 use ftll_protocol::flows::{FlowKind, LinkFlow};
 use ftll_protocol::machine::Route;
 use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, col, el, row};
 
-use super::{Kind, MAX_PARTICLES, Node, Placed, link_of, placed, rate_words, visible_rates};
+use super::{Kind, MAX_PARTICLES, Node, PULSE, Placed, link_of, placed, rate_words, visible_rates};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
+use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text};
 
-/// The stage's height.
-pub const STAGE_H: f32 = 520.0;
-/// A node card's size; the commander's is larger.
-const CARD: [f32; 2] = [184.0, 66.0];
-const COMMANDER_CARD: [f32; 2] = [212.0, 74.0];
+/// A node card's size; the commander's is larger, and the ghost place holds a sentence.
+const CARD: [f32; 2] = [184.0, 70.0];
+const GHOST_CARD: [f32; 2] = [248.0, 70.0];
+const COMMANDER_CARD: [f32; 2] = [236.0, 92.0];
 /// The side card's width.
 const SIDE: f32 = 340.0;
+/// How far the dither field reaches past the stage, so panning reveals no edge.
+const FIELD_MARGIN: f32 = 80.0;
+/// The dots' one speed along a link, in points a second, and the gap in a trail.
+const SPEED: f32 = 72.0;
+const TRAIL: [(f32, f32); 3] = [(5.0, 0.45), (10.0, 0.25), (15.0, 0.1)];
+/// Points each curve is drawn through.
+const STEPS: usize = 32;
 
-/// What a kind of traffic looks like: its colour.
+/// A traffic kind's colour.
 pub fn kind_ink(th: &Theme, kind: FlowKind) -> rune::Color {
-    match kind {
-        FlowKind::Turns => th.ink,
-        FlowKind::Files => th.ok,
-        FlowKind::Logs => th.ink2,
-        FlowKind::Terminals => th.ink3,
-        FlowKind::Devices => th.live,
-        FlowKind::Scenes => th.merged,
-    }
+    let i = FlowKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+    th.flow[i]
 }
 
-/// How a route draws: solid, dashed or dotted, and in words.
+/// How a route draws.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stroke {
     Solid,
@@ -49,231 +50,173 @@ pub fn stroke_of(route: Option<Route>) -> Stroke {
     }
 }
 
-/// The Map tab: the toolbar, then the stage beside the open side card.
-pub fn view(s: &State, th: &Theme, width: f32) -> El {
-    let side = s.fleet.map.selected.is_some() || s.fleet.map.link.is_some();
-    let stage_w = if side {
-        (width - SIDE - space::X4).max(320.0)
-    } else {
-        width
-    };
-    col()
-        .key("fleet-map")
-        .w_full()
-        .gap(space::X3)
-        .child(toolbar(s, th))
-        .child(
-            row()
-                .w_full()
-                .gap(space::X4)
-                .child(stage(s, th, stage_w))
-                .children(side.then(|| side_card(s, th))),
-        )
+/// A link's curve: points from the commander to the peer, and their running lengths.
+struct Curve {
+    points: Vec<[f32; 2]>,
+    lengths: Vec<f32>,
 }
 
-/// Filters for each traffic kind, the route legend, and zoom.
-fn toolbar(s: &State, th: &Theme) -> El {
-    let map = &s.fleet.map;
-    let filters = row()
-        .gap(space::X1)
-        .center_y()
-        .wrap()
-        .children(FlowKind::ALL.map(|kind| {
-            let on = !map.hidden.contains(&kind);
-            let key = parts::hairline_key(th, row())
-                .key(format!("map-filter-{kind:?}"))
-                .role("checkbox")
-                .label(th.tr(kind.label()))
-                .checked(on)
-                .focusable(true)
-                .hit()
-                .h(size::PILL)
-                .px(space::X2)
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    el().size(space::X2, space::X2)
-                        .fill(if on { kind_ink(th, kind) } else { th.line })
-                        .border(1.0, kind_ink(th, kind)),
-                )
-                .child(text::caption(th, th.tr(kind.label())).color(if on { th.ink } else { th.ink3 }))
-                .on_press(move |s: &mut State| s.map_toggle_kind(kind));
-            theme::motion::hover(parts::key_open(th, key, false), th.hover)
-        }));
-    let legend = |stroke: Stroke, words: &'static str| {
-        row()
-            .gap(space::X1 + 2.0)
-            .center_y()
-            .child(canvas(dash(Shape::new(), [0.0, 4.0], [18.0, 4.0], stroke, 1.5, th.ink2)).size(18.0, 8.0))
-            .child(text::caption(th, th.tr(words)))
-    };
-    let zoom = |key: &str, words: &str, act: fn(&mut State)| {
-        theme::button(th, key, words, Tone::Quiet).on_press(act)
-    };
-    row()
-        .key("map-toolbar")
-        .w_full()
-        .gap(space::X4)
-        .center_y()
-        .child(filters.grow(1.0).shrink())
-        .child(legend(Stroke::Solid, "Direct"))
-        .child(legend(Stroke::Dashed, "Commander relay"))
-        .child(legend(Stroke::Dotted, "Public relay"))
-        .child(
-            row()
-                .gap(space::X1)
-                .child(zoom("map-zoom-out", "−", |s| s.map_zoom(1.0 / 1.25)))
-                .child(zoom("map-zoom-in", "+", |s| s.map_zoom(1.25)))
-                .child(zoom("map-fit", th.tr("Fit"), State::map_fit)),
-        )
-}
-
-/// One segment from `a` to `b` in `stroke`.
-fn dash(mut shape: Shape, a: [f32; 2], b: [f32; 2], stroke: Stroke, width: f32, ink: rune::Color) -> Shape {
-    let (on, off) = match stroke {
-        Stroke::Solid => return shape.line(a, b, width, LineCap::Butt, ink),
-        Stroke::Dashed => (6.0, 4.0),
-        Stroke::Dotted => (width.max(1.5), 3.5),
-    };
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 0.5 {
-        return shape;
+impl Curve {
+    /// A gentle bow from `a` to `b`, always bending the same way round the commander.
+    fn new(a: [f32; 2], b: [f32; 2]) -> Curve {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt().max(1.0);
+        let (nx, ny) = (-dy / len, dx / len);
+        let bend = len * 0.14;
+        let c = [a[0] + dx * 0.5 + nx * bend, a[1] + dy * 0.5 + ny * bend];
+        let mut points: Vec<[f32; 2]> = Vec::with_capacity(STEPS + 1);
+        let mut lengths = Vec::with_capacity(STEPS + 1);
+        let mut total = 0.0;
+        for i in 0..=STEPS {
+            let t = i as f32 / STEPS as f32;
+            let u = 1.0 - t;
+            let p = [
+                u * u * a[0] + 2.0 * u * t * c[0] + t * t * b[0],
+                u * u * a[1] + 2.0 * u * t * c[1] + t * t * b[1],
+            ];
+            if let Some(q) = points.last() {
+                total += ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+            }
+            points.push(p);
+            lengths.push(total);
+        }
+        Curve { points, lengths }
     }
-    let (ux, uy) = (dx / len, dy / len);
-    let mut t = 0.0;
-    while t < len {
-        let e = (t + on).min(len);
-        shape = shape.line(
-            [a[0] + ux * t, a[1] + uy * t],
-            [a[0] + ux * e, a[1] + uy * e],
-            width,
-            LineCap::Butt,
-            ink,
-        );
-        t += on + off;
+
+    fn len(&self) -> f32 {
+        *self.lengths.last().unwrap_or(&0.0)
     }
-    shape
+
+    /// The point `d` along the curve, and the normal there.
+    fn at(&self, d: f32) -> ([f32; 2], [f32; 2]) {
+        let d = d.clamp(0.0, self.len());
+        let i = self
+            .lengths
+            .partition_point(|l| *l < d)
+            .clamp(1, self.points.len() - 1);
+        let (l0, l1) = (self.lengths[i - 1], self.lengths[i]);
+        let f = if l1 > l0 { (d - l0) / (l1 - l0) } else { 0.0 };
+        let (p, q) = (self.points[i - 1], self.points[i]);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let n = (dx * dx + dy * dy).sqrt().max(0.001);
+        ([p[0] + dx * f, p[1] + dy * f], [-dy / n, dx / n])
+    }
+
+    /// Draws the curve in `stroke`: solid, dashed or dotted along its length.
+    fn stroke(&self, mut shape: Shape, stroke: Stroke, width: f32, ink: rune::Color) -> Shape {
+        if stroke == Stroke::Solid {
+            return shape.stroke(self.points.clone(), width, ink);
+        }
+        let (on, off) = match stroke {
+            Stroke::Dashed => (7.0, 5.0),
+            _ => (1.6, 4.0),
+        };
+        let mut d = 0.0;
+        while d < self.len() {
+            let e = (d + on).min(self.len());
+            let (a, _) = self.at(d);
+            let (b, _) = self.at(e);
+            shape = shape.line(a, b, width.max(1.4), LineCap::Round, ink);
+            d += on + off;
+        }
+        shape
+    }
 }
 
-/// A node's centre on the stage.
-fn at(s: &State, p: &Placed, w: f32) -> [f32; 2] {
-    let map = &s.fleet.map;
-    [
-        w / 2.0 + map.pan[0] + p.at[0] * map.zoom,
-        STAGE_H / 2.0 + map.pan[1] + p.at[1] * map.zoom,
-    ]
+/// A round dot.
+fn dot(shape: Shape, p: [f32; 2], r: f32, ink: rune::Color) -> Shape {
+    shape.rounded_rect([p[0] - r, p[1] - r, r * 2.0, r * 2.0], r, ink)
 }
 
-/// The stage: rulers, links, traffic, readouts and cards. It takes the map's drag, double
-/// press and keys.
-fn stage(s: &State, th: &Theme, w: f32) -> El {
-    let nodes = placed(s, [w / 2.0, STAGE_H / 2.0]);
+/// The Map tab: the stage, filling the rest of the screen.
+pub fn view(s: &State, th: &Theme) -> El {
+    let rect = s.fleet.map.rect;
+    let (w, h) = (rect[2].max(320.0), rect[3].max(320.0));
+    let (pan, zoom) = s.fleet.map.view();
+    let nodes = placed(s, [w / 2.0, h / 2.0]);
     let flows = s.store.flows.as_ref();
     let reduced = s.motion.reduced();
-    let centre = nodes
-        .first()
-        .map(|c| at(s, c, w))
-        .unwrap_or([w / 2.0, STAGE_H / 2.0]);
+    let place = |p: &Placed| {
+        [
+            w / 2.0 + pan[0] + p.at[0] * zoom,
+            h / 2.0 + pan[1] + p.at[1] * zoom,
+        ]
+    };
+    let centre = nodes.first().map(place).unwrap_or([w / 2.0, h / 2.0]);
 
-    // Rulers: the welcome cover's registration marks, on the stage's edges.
     let mut lines = Shape::new();
-    for x in [space::X4, w - space::X4] {
-        for y in [space::X4, STAGE_H - space::X4] {
-            lines = lines
-                .line([x - 5.0, y], [x + 5.0, y], 1.0, LineCap::Butt, th.ink3)
-                .line([x, y - 5.0], [x, y + 5.0], 1.0, LineCap::Butt, th.ink3);
-        }
-    }
-    let mut x = space::X8;
-    while x < w - space::X8 {
-        let tall = ((x - space::X8) / 24.0).round() as i32 % 4 == 0;
-        let h = if tall { 5.0 } else { 2.5 };
-        lines = lines
-            .line(
-                [x, space::X4],
-                [x, space::X4 + h],
-                1.0,
-                LineCap::Butt,
-                th.line_strong,
-            )
-            .line(
-                [x, STAGE_H - space::X4],
-                [x, STAGE_H - space::X4 - h],
-                1.0,
-                LineCap::Butt,
-                th.line_strong,
-            );
-        x += 24.0;
-    }
-
-    // Links, then traffic.
     let mut traffic = Shape::new();
-    let mut particles = 0usize;
+    let mut count = 0usize;
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
-        let to = at(s, p, w);
+        let to = place(p);
+        let curve = Curve::new(centre, to);
+        if p.kind == Kind::Ghost {
+            lines = curve.stroke(lines, Stroke::Dotted, 1.0, th.line_strong);
+            lines = ghost_frame(lines, to, th);
+            continue;
+        }
         let link = link_of(flows, &p.node);
         let route = link
             .and_then(|l| l.route)
             .or_else(|| p.machine.as_ref().and_then(|m| m.machine.route));
         let rate = link.map_or(0, |l| visible_rates(&s.fleet.map, l));
         let weight = if rate > 0 {
-            1.25 + ((rate as f32).log10() - 2.0).clamp(0.0, 4.0) * 0.5
+            1.1 + ((rate as f32).log10() - 2.5).clamp(0.0, 4.0) * 0.3
         } else {
             1.0
         };
-        let ink = if !p.online {
-            th.line_strong
+        let (stroke, ink) = if !p.online {
+            (Stroke::Dotted, th.line_strong)
         } else if rate > 0 {
-            th.ink2
+            (stroke_of(route), th.ink2.alpha(0.8))
         } else {
-            th.ink3
+            (stroke_of(route), th.ink3.alpha(0.7))
         };
-        let stroke = if p.online {
-            stroke_of(route)
-        } else {
-            Stroke::Dotted
-        };
-        lines = dash(lines, centre, to, stroke, weight, ink);
+        lines = curve.stroke(lines, stroke, weight, ink);
         if let Some(l) = link.filter(|_| p.online) {
-            if !reduced && particles < MAX_PARTICLES {
-                traffic = flow(s, th, traffic, centre, to, l, &mut particles);
+            if !reduced && count < MAX_PARTICLES {
+                traffic = flow(s, th, traffic, &curve, l, &mut count);
+                traffic = pulses(s, th, traffic, &curve, &p.node);
             }
-            chips.push(chip(
-                s,
-                th,
-                p,
-                l,
-                route,
-                [(centre[0] + to[0]) / 2.0, (centre[1] + to[1]) / 2.0],
-            ));
+            let (mid, _) = curve.at(curve.len() / 2.0);
+            chips.push(chip(s, th, p, l, route, mid));
         }
     }
-
-    let cards = nodes.iter().map(|p| card(s, th, p, at(s, p, w)));
+    let cards = nodes.iter().map(|p| card(s, th, p, place(p)));
     let order: Vec<Node> = nodes.iter().map(|p| p.node.clone()).collect();
-    el().key("map-stage")
+    // The field drifts a quarter as far as the map pans: depth, without a seam.
+    let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
+    let field = dither::slot(th, dither::id::MAP, dither::Spec::field(th, 11.0).intensity(0.16))
+        .absolute(-FIELD_MARGIN + drift(pan[0]), -FIELD_MARGIN + drift(pan[1]))
+        .size(w + 2.0 * FIELD_MARGIN, h + 2.0 * FIELD_MARGIN);
+    let side = s.fleet.map.selected.is_some() || s.fleet.map.link.is_some();
+    el().key("fleet-map")
         .role("application")
         .label(th.tr("Fleet map"))
         .focusable(true)
-        .w(w)
-        .h(STAGE_H)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
+        .grow(1.0)
+        .w_full()
+        .h(0.0)
         .clip_rounded(0.0)
+        .border_sides(glass::TOP, th.line)
+        .on_layout(|s: &mut State, r: [f32; 4]| {
+            if s.fleet.map.rect != r {
+                s.fleet.map.rect = r;
+            }
+        })
         .on_drag(|s: &mut State, d: &mut rune::Drag, _: &mut Tx| s.map_drag(d))
         .on_double_press(State::map_fit)
+        .on_wheel(|s: &mut State, ev, _: &mut Tx| s.map_wheel(&ev))
+        .on_magnify(|s: &mut State, ev, _: &mut Tx| s.map_magnify(&ev))
         .on_key(move |s: &mut State, k: &KeyEvent, _: &mut Tx| keys(s, k, &order))
-        .child(canvas(lines).key("map-links").absolute(0.0, 0.0).size(w, STAGE_H))
-        .children((particles > 0).then(|| {
-            canvas(traffic)
-                .key("map-traffic")
-                .absolute(0.0, 0.0)
-                .size(w, STAGE_H)
-        }))
+        .child(field)
+        .child(canvas(lines).key("map-links").absolute(0.0, 0.0).size(w, h))
+        .children((count > 0).then(|| canvas(traffic).key("map-traffic").absolute(0.0, 0.0).size(w, h)))
         .children(chips)
         .children(cards)
+        .child(bar(s, th, h))
+        .children(side.then(|| side_card(s, th, w, h)))
 }
 
 fn keys(s: &mut State, k: &KeyEvent, order: &[Node]) -> bool {
@@ -289,20 +232,31 @@ fn keys(s: &mut State, k: &KeyEvent, order: &[Node]) -> bool {
     true
 }
 
-/// A link's traffic: for each kind not filtered out, squares travelling toward the side that
-/// receives, as many and as fast as its rate. The way out and the way back run 3 pt apart.
-fn flow(
-    s: &State,
-    th: &Theme,
-    mut shape: Shape,
-    from: [f32; 2],
-    to: [f32; 2],
-    link: &LinkFlow,
-    count: &mut usize,
-) -> Shape {
-    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-    let len = (dx * dx + dy * dy).sqrt().max(1.0);
-    let (nx, ny) = (-dy / len * 3.5, dx / len * 3.5);
+/// A ghost place's dashed frame.
+fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme) -> Shape {
+    let (hw, hh) = (GHOST_CARD[0] / 2.0, GHOST_CARD[1] / 2.0);
+    let corners = [
+        [c[0] - hw, c[1] - hh],
+        [c[0] + hw, c[1] - hh],
+        [c[0] + hw, c[1] + hh],
+        [c[0] - hw, c[1] + hh],
+    ];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let side = Curve {
+            points: vec![a, b],
+            lengths: vec![0.0, ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()],
+        };
+        shape = side.stroke(shape, Stroke::Dashed, 1.0, th.line_strong);
+    }
+    shape
+}
+
+/// A link's traffic: for each kind not filtered out, dots toward the side that receives, all at
+/// one speed, as many as the log of the rate, each with a short fading trail. The way out and the
+/// way back run 5 pt apart.
+fn flow(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, link: &LinkFlow, count: &mut usize) -> Shape {
+    let len = curve.len().max(1.0);
     let clock = s.fleet.map.clock as f32;
     for (k, r) in link.rates.iter().enumerate() {
         if s.fleet.map.hidden.contains(&r.kind) {
@@ -313,19 +267,24 @@ fn flow(
             if bytes == 0 {
                 continue;
             }
-            let lg = (bytes as f32).log2();
-            let n = ((lg - 8.0).clamp(0.0, 14.0) * 1.5 + 1.0) as usize;
-            // Points a second, so a short link and a long one read the same rate.
-            let speed = (40.0 + lg * 6.0) / len;
-            let side = if out { 1.0 } else { -1.0 };
+            let n = ((bytes as f32 / 2048.0).log2().clamp(0.0, 16.0) * 1.1 + 1.0) as usize;
+            let gap = len / n as f32;
+            let side = if out { 5.0 } else { -5.0 };
             for i in 0..n {
-                if *count >= super::MAX_PARTICLES {
+                if *count >= MAX_PARTICLES {
                     return shape;
                 }
-                let phase = (k as f32 * 0.37 + i as f32 / n as f32 + clock * speed).fract();
-                let f = if out { phase } else { 1.0 - phase };
-                let (x, y) = (from[0] + dx * f + nx * side, from[1] + dy * f + ny * side);
-                shape = shape.rect([x - 2.0, y - 2.0, 4.0, 4.0], ink);
+                let d = (clock * SPEED + i as f32 * gap + k as f32 * 17.0).rem_euclid(len);
+                let along = |back: f32| {
+                    let d = (d - back).rem_euclid(len);
+                    let d = if out { d } else { len - d };
+                    let (p, nrm) = curve.at(d);
+                    [p[0] + nrm[0] * side, p[1] + nrm[1] * side]
+                };
+                for (back, alpha) in TRAIL.iter().rev() {
+                    shape = dot(shape, along(*back), 1.6, ink.alpha(*alpha));
+                }
+                shape = dot(shape, along(0.0), 2.2, ink);
                 *count += 1;
             }
         }
@@ -333,7 +292,29 @@ fn flow(
     shape
 }
 
-/// A link's readout at its middle: the rate while it flows; its route and round trip on hover.
+/// Bursts on this link: a ring travelling it once.
+fn pulses(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, node: &Node) -> Shape {
+    let clock = s.fleet.map.clock;
+    for p in s.fleet.map.pulses.iter().filter(|p| &p.node == node) {
+        let t = (((clock - p.start) / PULSE) as f32).clamp(0.0, 1.0);
+        let d = if p.out { t } else { 1.0 - t } * curve.len();
+        let (c, _) = curve.at(d);
+        let fade = 1.0 - t;
+        let ink = kind_ink(th, p.kind);
+        let ring: Vec<[f32; 2]> = (0..=24)
+            .map(|i| {
+                let a = i as f32 / 24.0 * std::f32::consts::TAU;
+                [c[0] + a.cos() * 7.0, c[1] + a.sin() * 7.0]
+            })
+            .collect();
+        shape = shape.stroke(ring, 1.2, ink.alpha(0.8 * fade));
+        shape = dot(shape, c, 3.0, ink.alpha(fade));
+    }
+    shape
+}
+
+/// A link's readout on its curve: the rate while it flows, else its round trip; its route on
+/// hover; pressing it opens its lanes.
 fn chip(s: &State, th: &Theme, p: &Placed, link: &LinkFlow, route: Option<Route>, mid: [f32; 2]) -> El {
     let rate = visible_rates(&s.fleet.map, link);
     let words = route_words(th, route, link.rtt_ms);
@@ -343,10 +324,8 @@ fn chip(s: &State, th: &Theme, p: &Placed, link: &LinkFlow, route: Option<Route>
     } else {
         link.rtt_ms.map_or_else(|| "·".into(), |ms| format!("{ms} ms"))
     };
-    let (w, h) = (
-        rune::text::measure(&figure, &[], th.text(text::CAPTION), None).0 + 2.0 * space::X2,
-        20.0,
-    );
+    let w = rune::text::measure(&figure, &[], th.text(text::CAPTION), None).0 + 2.0 * space::X2;
+    let h = 20.0;
     let node = p.node.clone();
     let e = row()
         .key(format!("map-link-{}", p.node.key()))
@@ -377,13 +356,33 @@ fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
     }
 }
 
-/// A node's card at its place: mark, name, active runs; what it is; for a machine, its role
-/// lamps. Pressing it opens it in the side card.
+/// "You are here": a ring round a dot, drawn.
+fn you_mark(th: &Theme) -> El {
+    let r = 4.5;
+    let ring: Vec<[f32; 2]> = (0..=20)
+        .map(|i| {
+            let a = i as f32 / 20.0 * std::f32::consts::TAU;
+            [5.0 + a.cos() * r, 5.0 + a.sin() * r]
+        })
+        .collect();
+    canvas(dot(
+        Shape::new().stroke(ring, 1.2, th.ink),
+        [5.0, 5.0],
+        1.8,
+        th.ink,
+    ))
+    .size(10.0, 10.0)
+}
+
+/// A node's card at its place, lifted off the field: mark, name and active runs; what it is; a
+/// machine's role lamps. The commander's is larger, its runs a dot-matrix figure. Offline nodes
+/// are ghosted; the ghost place offers a pair.
 fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
-    let size_of = if p.kind == Kind::Commander {
-        COMMANDER_CARD
-    } else {
-        CARD
+    let commander = p.kind == Kind::Commander;
+    let size_of = match p.kind {
+        Kind::Commander => COMMANDER_CARD,
+        Kind::Ghost => GHOST_CARD,
+        _ => CARD,
     };
     let selected = s.fleet.map.selected.as_ref() == Some(&p.node);
     let runs = p
@@ -402,12 +401,25 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
                 }),
             ))
         });
+    let lead: El = match p.kind {
+        Kind::You => you_mark(th),
+        Kind::Ghost => el().size(size::MARK, size::MARK),
+        _ => parts::mark(th, if p.online { Status::Online } else { Status::Offline }),
+    };
+    let figure: Option<El> = runs.map(|n| {
+        if commander {
+            theme::instrument::number(th, n as usize, theme::instrument::INDEX, th.ink)
+        } else {
+            text::figure(th, n.to_string()).color(th.ink2)
+        }
+    });
     let node = p.node.clone();
-    let mut e = col()
+    let ink = if p.online { th.ink } else { th.ink3 };
+    let e = col()
         .key(format!("map-node-{}", p.node.key()))
         .role("button")
         .label(format!("{}, {}", p.name, p.detail))
-        .help(if p.online {
+        .help(if p.online || p.kind == Kind::Ghost {
             p.detail.clone()
         } else {
             th.tr("Offline").to_owned()
@@ -418,7 +430,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
         .absolute(centre[0] - size_of[0] / 2.0, centre[1] - size_of[1] / 2.0)
         .size(size_of[0], size_of[1])
         .px(space::X3)
-        .py(space::X2)
+        .py(space::X2 + if commander { 2.0 } else { 0.0 })
         .gap(space::X1)
         .motion(theme::motion::GLIDE)
         .child(
@@ -426,67 +438,169 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
                 .w_full()
                 .gap(space::X2)
                 .center_y()
-                .child(parts::mark(
-                    th,
-                    if p.online { Status::Online } else { Status::Offline },
-                ))
+                .child(lead)
                 .child(
-                    text::clipped(th, p.name.clone(), text::UI_STRONG)
-                        .color(if p.online { th.ink } else { th.ink3 })
-                        .grow(1.0)
-                        .shrink(),
+                    text::clipped(
+                        th,
+                        p.name.clone(),
+                        if commander {
+                            text::READ_STRONG
+                        } else {
+                            text::UI_STRONG
+                        },
+                    )
+                    .color(ink)
+                    .grow(1.0)
+                    .shrink(),
                 )
-                .children(runs.map(|n| text::figure(th, n.to_string()).color(th.ink2))),
+                .children(figure),
         )
         .child(text::caption(th, p.detail.clone()).color(th.ink3))
         .children(lamps)
         .on_press(move |s: &mut State| s.map_select(Some(node.clone())));
-    e = if !p.online {
-        e.border(1.0, th.line)
-    } else if selected {
-        parts::selected_row(th, glass::card(th, e))
-    } else {
-        glass::card(th, e)
+    let e = match (p.kind, p.online, selected) {
+        (Kind::Ghost, ..) => e,
+        (_, false, _) => glass::card(th, e).opacity(0.55),
+        (_, true, true) => theme::elevation_lift(th, parts::selected_row(th, glass::card(th, e))),
+        (_, true, false) => theme::elevation_lift(th, glass::card(th, e)),
     };
-    theme::motion::hover(e, th.hover)
+    theme::motion::appear(theme::motion::hover(e, th.hover))
 }
 
-/// What is open: a machine's tile, an app, or a link's lanes and rates.
-fn side_card(s: &State, th: &Theme) -> El {
+/// One quiet glass bar, bottom left: each traffic kind (a filter), the route legend, and zoom.
+fn bar(s: &State, th: &Theme, h: f32) -> El {
     let map = &s.fleet.map;
+    let filters = row()
+        .gap(space::X1)
+        .center_y()
+        .children(FlowKind::ALL.map(|kind| {
+            let on = !map.hidden.contains(&kind);
+            theme::motion::hover(
+                row()
+                    .key(format!("map-filter-{kind:?}"))
+                    .role("checkbox")
+                    .label(th.tr(kind.label()))
+                    .checked(on)
+                    .focusable(true)
+                    .hit()
+                    .h(size::PILL)
+                    .px(space::X2)
+                    .gap(space::X1 + 2.0)
+                    .center_y()
+                    .child(
+                        canvas(dot(
+                            Shape::new(),
+                            [4.0, 4.0],
+                            3.0,
+                            if on { kind_ink(th, kind) } else { th.line_strong },
+                        ))
+                        .size(8.0, 8.0),
+                    )
+                    .child(text::caption(th, th.tr(kind.label())).color(if on { th.ink } else { th.ink3 }))
+                    .on_press(move |s: &mut State| s.map_toggle_kind(kind)),
+                th.hover,
+            )
+        }));
+    let legend = |stroke: Stroke, words: &'static str| {
+        let c = Curve {
+            points: vec![[0.0, 4.0], [18.0, 4.0]],
+            lengths: vec![0.0, 18.0],
+        };
+        row()
+            .gap(space::X1 + 2.0)
+            .center_y()
+            .child(canvas(c.stroke(Shape::new(), stroke, 1.4, th.ink2)).size(18.0, 8.0))
+            .child(text::caption(th, th.tr(words)))
+    };
+    let zoom = |key: &str, words: &str, act: fn(&mut State)| {
+        theme::button(th, key, words, Tone::Quiet).on_press(act)
+    };
+    let bar_h = size::PILL + 2.0 * space::X2;
+    glass::card(
+        th,
+        row()
+            .key("map-bar")
+            .absolute(space::X4, h - bar_h - space::X4)
+            .h(bar_h)
+            .px(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .border(1.0, th.line)
+            .child(filters)
+            .child(parts::separator(th))
+            .child(legend(Stroke::Solid, "Direct"))
+            .child(legend(Stroke::Dashed, "Commander relay"))
+            .child(legend(Stroke::Dotted, "Public relay"))
+            .child(parts::separator(th))
+            .child(zoom("map-zoom-out", "−", |s| s.map_zoom(1.0 / 1.25)))
+            .child(zoom("map-zoom-in", "+", |s| s.map_zoom(1.25)))
+            .child(zoom("map-fit", th.tr("Fit"), State::map_fit)),
+    )
+}
+
+/// What is open, floating at the right: a machine's tile, an app, this app, or a link's lanes.
+fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
+    let map = &s.fleet.map;
+    let tile_of = |id: &ftll_protocol::MachineId| {
+        s.store
+            .fleet
+            .as_ref()
+            .and_then(|f| f.machines.iter().find(|m| &m.machine.id == id))
+            .map_or_else(col, |m| crate::machines::view::tile(s, th, 0, m))
+    };
     let body: El = if let Some(node) = &map.link {
         link_card(s, th, node)
     } else {
         match map.selected.as_ref() {
-            Some(Node::Machine(id)) => s
-                .store
-                .fleet
-                .as_ref()
-                .and_then(|f| f.machines.iter().find(|m| &m.machine.id == id))
-                .map_or_else(col, |m| crate::machines::view::tile(s, th, 0, m)),
-            Some(Node::Commander) => s
-                .store
-                .fleet
-                .as_ref()
-                .and_then(|f| {
-                    let home = f.home.as_ref()?;
-                    f.machines.iter().find(|m| &m.machine.id == home)
-                })
-                .map_or_else(col, |m| crate::machines::view::tile(s, th, 0, m)),
+            Some(Node::Machine(id)) => tile_of(id),
+            Some(Node::Commander) => match s.store.fleet.as_ref().and_then(|f| f.home.clone()) {
+                Some(home) => tile_of(&home),
+                None => col(),
+            },
             Some(Node::App(id)) => app_card(s, th, id),
-            None => col(),
+            Some(Node::You) => you_card(s, th),
+            _ => col(),
         }
     };
+    theme::elevation_lift(
+        th,
+        glass::card(
+            th,
+            col()
+                .key("map-side")
+                .absolute(w - SIDE - space::X4, space::X4)
+                .w(SIDE)
+                .max_h(h - 2.0 * space::X4)
+                .border(1.0, th.line)
+                .child(
+                    row()
+                        .w_full()
+                        .px(space::X2)
+                        .pt(space::X2)
+                        .child(el().grow(1.0))
+                        .child(
+                            theme::button(th, "map-side-close", th.tr("Close"), Tone::Quiet)
+                                .on_press(|s: &mut State| s.map_select(None)),
+                        ),
+                )
+                .child(body),
+        ),
+    )
+}
+
+fn you_card(s: &State, th: &Theme) -> El {
+    let link = link_of(s.store.flows.as_ref(), &Node::You);
     col()
-        .key("map-side")
-        .w(SIDE)
+        .key("map-you")
+        .w_full()
+        .padding(space::X4)
         .gap(space::X2)
-        .child(row().w_full().child(el().grow(1.0)).child(
-            theme::button(th, "map-side-close", th.tr("Close"), Tone::Quiet).on_press(|s: &mut State| {
-                s.map_select(None);
-            }),
+        .child(text::line(th, th.tr("This app"), text::READ_STRONG).color(th.ink))
+        .child(text::caption(th, th.tr("You are here")))
+        .child(text::caption(
+            th,
+            route_words(th, link.and_then(|l| l.route), link.and_then(|l| l.rtt_ms)),
         ))
-        .child(body)
 }
 
 fn app_card(s: &State, th: &Theme, id: &ftll_protocol::machine::DeviceId) -> El {
@@ -504,25 +618,22 @@ fn app_card(s: &State, th: &Theme, id: &ftll_protocol::machine::DeviceId) -> El 
         .map(|sc| format!("{sc:?}").to_lowercase())
         .collect::<Vec<_>>()
         .join(", ");
-    glass::card(
-        th,
-        col()
-            .key(format!("map-app-{}", id.0))
-            .w_full()
-            .padding(space::X4)
-            .gap(space::X2)
-            .child(text::line(th, d.name.clone(), text::READ_STRONG).color(th.ink))
-            .child(text::caption(th, th.tr("App")))
-            .child(text::caption(th, scopes))
-            .child(text::caption(
-                th,
-                if d.links > 0 {
-                    th.tr("Linked now")
-                } else {
-                    th.tr("Not linked")
-                },
-            )),
-    )
+    col()
+        .key(format!("map-app-{}", id.0))
+        .w_full()
+        .padding(space::X4)
+        .gap(space::X2)
+        .child(text::line(th, d.name.clone(), text::READ_STRONG).color(th.ink))
+        .child(text::caption(th, th.tr("App")))
+        .child(text::caption(th, scopes))
+        .child(text::caption(
+            th,
+            if d.links > 0 {
+                th.tr("Linked now")
+            } else {
+                th.tr("Not linked")
+            },
+        ))
 }
 
 /// A link's lanes: route and round trip, then each kind's rate each way.
@@ -556,8 +667,8 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
             .border_sides(glass::BOTTOM, th.line)
             .py(space::X1)
             .child(text::caption(th, a.to_owned()).grow(1.0))
-            .child(text::caption(th, b.to_owned()).w(88.0))
-            .child(text::caption(th, c.to_owned()).w(88.0))
+            .child(text::caption(th, b.to_owned()).w(80.0))
+            .child(text::caption(th, c.to_owned()).w(80.0))
     };
     body = body.child(head(th.tr("Kind"), th.tr("Out"), th.tr("In")));
     for kind in FlowKind::ALL {
@@ -570,11 +681,11 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
                 .py(space::X1)
                 .center_y()
                 .border_sides(glass::BOTTOM, th.line)
-                .child(el().size(space::X2, space::X2).fill(kind_ink(th, kind)))
+                .child(canvas(dot(Shape::new(), [4.0, 4.0], 3.0, kind_ink(th, kind))).size(8.0, 8.0))
                 .child(text::caption(th, th.tr(kind.label())).color(th.ink).grow(1.0))
-                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.out_bytes))).w(88.0))
-                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.in_bytes))).w(88.0)),
+                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.out_bytes))).w(80.0))
+                .child(text::figure(th, r.map_or("·".into(), |r| rate_words(r.in_bytes))).w(80.0)),
         );
     }
-    glass::card(th, body)
+    body
 }

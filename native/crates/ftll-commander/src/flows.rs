@@ -41,13 +41,14 @@ pub async fn subscribe(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let links = sample(&commander, &mut last, Instant::now());
+            let (links, viewer) = sample(&commander, &link, &mut last, Instant::now());
             if sent.as_ref() == Some(&links) {
                 continue;
             }
             let flows = Flows {
                 at: ftll_store::now(),
                 links: links.clone(),
+                viewer,
             };
             let Ok(payload) = payload(&id, flows) else { return };
             if !crate::server::send_stream(&link, payload).await {
@@ -69,20 +70,29 @@ fn payload(id: &RequestId, flows: Flows) -> Result<Payload, RpcError> {
 
 /// Every live link's rates since its last sample. A link first seen this sample reports none
 /// yet: it has nothing to compare against.
+/// The viewer's own link is [`Peer::Viewer`], named by its device when it is a paired app.
 fn sample(
     commander: &Commander,
+    viewer: &Link,
     last: &mut HashMap<Peer, (TrafficSample, Instant)>,
     now: Instant,
-) -> Vec<LinkFlow> {
+) -> (Vec<LinkFlow>, Option<ftll_protocol::machine::DeviceId>) {
     let mut peers: Vec<(Peer, Link, Option<ftll_protocol::machine::Route>)> = Vec::new();
     for (machine, link) in commander.linked_machines() {
         let route = commander.route_of(&machine);
         peers.push((Peer::Machine(machine), link, route));
     }
+    let mut viewer_device = None;
     for (device, link) in commander.trust().client_links() {
+        if link.same(viewer) {
+            viewer_device = Some(device);
+            continue;
+        }
         let route = Some(crate::network::route(&link, commander.network().as_deref()));
         peers.push((Peer::App(device), link, route));
     }
+    let route = Some(crate::network::route(viewer, commander.network().as_deref()));
+    peers.push((Peer::Viewer, viewer.clone(), route));
     let mut out = Vec::with_capacity(peers.len());
     let mut seen = Vec::with_capacity(peers.len());
     for (peer, link, route) in peers {
@@ -104,7 +114,7 @@ fn sample(
     }
     last.retain(|peer, _| seen.contains(peer));
     out.sort_by(|a, b| format!("{:?}", a.peer).cmp(&format!("{:?}", b.peer)));
-    out
+    (out, viewer_device)
 }
 
 /// Per-second rates between two samples, only for kinds that moved.

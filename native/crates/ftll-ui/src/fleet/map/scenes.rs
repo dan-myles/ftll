@@ -58,13 +58,21 @@ pub fn flows() -> Flows {
                 peer: Peer::App(ftll_protocol::machine::DeviceId("dev_laptop".into())),
                 route: Some(Route::Lan),
                 rtt_ms: Some(4),
+                rates: vec![rate(FlowKind::Turns, 9_000, 1_200)],
+            },
+            // This Mac's own app, watching: the mirror and the 3D scene come to it.
+            LinkFlow {
+                peer: Peer::Viewer,
+                route: Some(Route::Local),
+                rtt_ms: Some(1),
                 rates: vec![
-                    rate(FlowKind::Turns, 12_000, 1_400),
+                    rate(FlowKind::Turns, 14_000, 1_800),
                     rate(FlowKind::Devices, 1_600_000, 2_400),
                     rate(FlowKind::Scenes, 900_000, 600),
                 ],
             },
         ],
+        viewer: None,
     }
 }
 
@@ -99,6 +107,31 @@ pub fn link(s: &mut State) {
     s.map_open_link(Some(super::Node::App(ftll_protocol::machine::DeviceId(
         "laptop".into(),
     ))));
+}
+
+/// A fleet of one: the commander and this app, and the place for a second machine.
+pub fn one(s: &mut State) {
+    crate::machines::scenes::screen(s);
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        let home = fleet.home.clone();
+        fleet.machines.retain(|m| Some(&m.machine.id) == home.as_ref());
+        fleet.devices.clear();
+    }
+    s.fleet.tab = Tab::Map;
+    s.apply(Update::Stream {
+        topic: Topic::Flows,
+        item: StreamItem::Flows(Box::new(Flows {
+            at: 0,
+            links: vec![LinkFlow {
+                peer: Peer::Viewer,
+                route: Some(Route::Local),
+                rtt_ms: Some(1),
+                rates: vec![rate(FlowKind::Turns, 18_000, 2_600)],
+            }],
+            viewer: None,
+        })),
+    });
+    s.fleet.map.clock = 1.3;
 }
 
 /// The Map with no traffic: it draws, then rests.

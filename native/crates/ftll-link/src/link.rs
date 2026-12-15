@@ -546,6 +546,11 @@ impl Link {
     }
 
     // The fleet map (V2)
+    /// Whether `other` is this same link.
+    pub fn same(&self, other: &Link) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     /// What this link has carried so far, and its last round trip: the transport's own where it
     /// measures one (iroh), else the keepalive's.
     pub fn traffic(&self) -> crate::traffic::TrafficSample {

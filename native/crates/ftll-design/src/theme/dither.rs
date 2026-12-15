@@ -302,6 +302,8 @@ pub mod id {
     pub const PRESENCE: u32 = 300;
     /// The gallery's specimens.
     pub const SPECIMEN: u32 = 400;
+    // The fleet map (V2): the field behind it.
+    pub const MAP: u32 = 500;
     pub const HOST: u32 = 1000;
 }
 

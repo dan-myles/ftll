@@ -62,6 +62,8 @@ impl FlowKind {
 pub enum Peer {
     Machine(MachineId),
     App(DeviceId),
+    /// The app watching the map, on the link it asked on: "you are here".
+    Viewer,
 }
 
 /// One kind of traffic on one link, per second over the last sample.
@@ -113,6 +115,9 @@ impl LinkFlow {
 pub struct Flows {
     pub at: Millis,
     pub links: Vec<LinkFlow>,
+    /// The paired app watching, when it is one: its [`Peer::App`] link is [`Peer::Viewer`] here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<DeviceId>,
 }
 
 impl Flows {

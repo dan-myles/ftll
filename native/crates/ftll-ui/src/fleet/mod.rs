@@ -179,6 +179,11 @@ pub fn any_role(s: &State) -> bool {
 
 impl State {
     pub fn fleet_tab(&mut self, tab: Tab) {
+        // The fleet map (V2): it opens fitted, on the whole fleet.
+        if tab == Tab::Map && self.fleet.tab != Tab::Map {
+            self.fleet.map.zoom = 1.0;
+            self.fleet.map.pan = [0.0, 0.0];
+        }
         self.fleet.tab = tab;
         self.fleet.focus = None;
     }
