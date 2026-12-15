@@ -1322,7 +1322,7 @@ fn settings_page(page: &str) -> (Vec<Duration>, usize) {
     (frames, drawn)
 }
 
-/// The Settings pages added on 2026-12-15 (Worker tools, This Mac, Secrets): building one again
+/// The Settings pages added on 2026-12-15 (Worker tools, This Mac, Secrets, Updates): building one again
 /// costs under 2 ms at p99, best of three runs, and each rests, drawing nothing while nothing
 /// changes. Quiet, they took 0.16 to 0.19 ms at p50 and at most 0.48 ms at p99.
 #[test]
@@ -1332,7 +1332,12 @@ fn settings_page(page: &str) -> (Vec<Duration>, usize) {
 )]
 fn the_new_settings_pages_build_within_2_ms_and_rest() {
     let _alone = budget_alone();
-    for page in ["settings-worker-tools", "settings-this-mac", "settings-secrets"] {
+    for page in [
+        "settings-worker-tools",
+        "settings-this-mac",
+        "settings-secrets",
+        "settings-updates",
+    ] {
         let mut best = Duration::MAX;
         for _ in 0..3 {
             let (mut frames, drawn) = settings_page(page);
