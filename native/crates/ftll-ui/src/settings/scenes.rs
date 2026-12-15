@@ -960,6 +960,8 @@ pub fn this_mac_confirm(s: &mut State) {
     s.settings.this_mac.confirming = true;
     s.settings.backups.status = Some(backups_status(false, None));
     s.settings.this_mac.typed = rune::TextEdit::new("this-m");
+}
+
 // Portable secrets (K2)
 
 pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overview {
