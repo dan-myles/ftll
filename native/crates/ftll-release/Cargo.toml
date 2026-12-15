@@ -20,7 +20,6 @@ sha2.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs"] }
-tracing.workspace = true
 
 bytes = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
