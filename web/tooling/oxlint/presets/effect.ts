@@ -15,7 +15,10 @@ export default defineConfig({
     "eslint/class-methods-use-this": "off",
     "eslint/func-names": ["error", "as-needed", { generators: "never" }],
     "eslint/func-style": "off",
-    "eslint/no-use-before-define": ["error", { functions: false, variables: false }],
+    "eslint/no-use-before-define": [
+      "error",
+      { functions: false, variables: false },
+    ],
     "eslint/sort-keys": "off",
     "promise/prefer-await-to-callbacks": "off",
     "unicorn/consistent-function-scoping": "off",

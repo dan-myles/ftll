@@ -56,7 +56,7 @@ tasks:
     dir: web
     cmds:
       - bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --check package.json turbo.json knip.jsonc
-      - bun turbo run format lint typecheck build {{.CLI_ARGS}}
+      - bun turbo run format lint typecheck test build {{.CLI_ARGS}}
       - task: lint:web
 
   lint:web:

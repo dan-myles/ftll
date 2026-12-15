@@ -39,7 +39,7 @@ const Answer = Schema.Struct({
 })
 
 /** The zone id and the token, from Alchemy's secrets or the environment. */
-export const credentials = Effect.gen(function* () {
+const credentials = Effect.gen(function* () {
   const zone = yield* Config.String("CLOUDFLARE_ZONE_ID")
   const token = yield* Config.Redacted("CLOUDFLARE_API_TOKEN")
   return { zone, token }

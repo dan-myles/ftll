@@ -12,7 +12,6 @@ import { Config, Data, Effect, Layer, Option, Redacted, Schema } from "effect"
  * it alone unless the operator passes `--adopt`.
  */
 
-const API = "https://api.vercel.com"
 const TIMEOUT_MS = 30_000
 
 const Unexpected = Data.TaggedError("Vercel.Unexpected")<{
@@ -36,9 +35,13 @@ const request = Effect.fn("vercel.request")(function* (
   headers.set("Authorization", `Bearer ${Redacted.value(token)}`)
   headers.set("Content-Type", "application/json")
   const method = init?.method ?? "GET"
+  // Tests point this at a local stand-in; nothing else sets it.
+  const api = yield* Config.String("VERCEL_API_URL").pipe(
+    Config.withDefault("https://api.vercel.com"),
+  )
   const response = yield* Effect.tryPromise({
     try: async (signal) =>
-      await fetch(`${API}${path}`, {
+      await fetch(`${api}${path}`, {
         ...init,
         headers,
         redirect: "manual",
@@ -212,7 +215,7 @@ interface ProjectDomainProps {
   redirect?: string
 }
 
-export interface Challenge {
+interface Challenge {
   type: string
   domain: string
   value: string

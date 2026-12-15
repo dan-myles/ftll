@@ -44,7 +44,6 @@
         "@alchemy.run/cloudflare": "catalog:infra",
         "@alchemy.run/frontend-frameworks": "catalog:infra",
         "@effect/platform-bun": "catalog:",
-        "@ftll/site": "workspace:*",
         "alchemy": "catalog:infra",
         "effect": "catalog:",
         "vercel": "catalog:infra",

@@ -12,7 +12,7 @@ import { PROJECT } from "#infra/lib/config.ts"
  */
 export type Kind = "prod" | "preview" | "personal"
 
-export interface Deployment {
+interface Deployment {
   readonly stage: string
   readonly kind: Kind
   /** The stage's Vercel project; every stage owns one, so destroy stays inside it. */

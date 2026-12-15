@@ -28,7 +28,7 @@ const config = defineConfig({
   plugins: [
     tailwindcss(),
     tanstackStart(),
-    ...(preset ? [nitro({ preset })] : []),
+    ...(preset === undefined || preset === "" ? [] : [nitro({ preset })]),
     viteReact(),
   ],
 })
