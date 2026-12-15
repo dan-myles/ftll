@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes apps/desktop/assets/AppIcon.icns from the design system's own render of the app icon
+# Makes native/apps/desktop/assets/AppIcon.icns from the design system's own render of the app icon
 # (`ftll-gallery --scene logo/app-icon`, the logo tournament's winner on macOS's 1024 grid).
 #
 # The render's ground is opaque, so the corners outside the tile are masked to transparent with
@@ -10,7 +10,7 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-out="$root/apps/desktop/assets/AppIcon.icns"
+out="$root/native/apps/desktop/assets/AppIcon.icns"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

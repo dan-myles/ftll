@@ -331,7 +331,7 @@ machine access: it is a codec, as a font rasterizer is.
   session, and deltas before the next keyframe are skipped, so a late joiner never decodes
   against a missing reference. The crate's VideoToolbox calls are the workspace's one `unsafe`
   module (`src/vt.rs`), each with a `// SAFETY:` note.
-- **The one `unsafe`.** VideoToolbox is a C API, so `crates/ftll-video/src/vt.rs` is the
+- **The one `unsafe`.** VideoToolbox is a C API, so `native/crates/ftll-video/src/vt.rs` is the
   workspace's only `unsafe` code (decided 2026-12-14). It is contained: the crate denies
   `unsafe_code` everywhere else and `unsafe_op_in_unsafe_fn` throughout, every block carries a
   `// SAFETY:` note, and the public API is safe (no raw pointers or CF types leave the crate).

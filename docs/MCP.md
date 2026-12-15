@@ -92,7 +92,7 @@ commander.
 ## The tools
 
 Each tool takes an `action`. Most actions are one protocol command each, taking that command's own
-fields, exactly as the app sends them (`crates/ftll-mcp/src/tools/commands.rs`); `ftll tools --json`
+fields, exactly as the app sends them (`native/crates/ftll-mcp/src/tools/commands.rs`); `ftll tools --json`
 documents every field.
 
 | Tool | Actions |

@@ -9,41 +9,41 @@ C4b), queueing them for an offline one when asked. `ftll up` runs both roles in 
 ## Layers
 
 ```text
-apps/desktop (ftll-desktop), apps/web,   Rune hosts. No logic of their own.
-apps/mobile
+native/apps/desktop (ftll-desktop), native/apps/web,   Rune hosts. No logic of their own.
+native/apps/mobile
         │
-crates/ftll-ui                           State, views, scenes. Reaches machines only through ftll-client.
+native/crates/ftll-ui                           State, views, scenes. Reaches machines only through ftll-client.
         │
-crates/ftll-client                       One link to a machine: resume, resend, blobs, and the state fold.
+native/crates/ftll-client                       One link to a machine: resume, resend, blobs, and the state fold.
         │
-crates/ftll-link                         Machine links: transports (memory, TCP, stdio, iroh), symmetric
+native/crates/ftll-link                         Machine links: transports (memory, TCP, stdio, iroh), symmetric
         │                                framing, reconnect with backoff, lanes. Used by apps and roles.
-crates/ftll-protocol                     The contract. Versioned JSON payloads, transport-agnostic.
+native/crates/ftll-protocol                     The contract. Versioned JSON payloads, transport-agnostic.
 
-apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll commander`,
+native/apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll commander`,
         │                                `ftll doctor`.
-crates/ftll-commander                    The commander role, a library: the machine registry, a mirror of
+native/crates/ftll-commander                    The commander role, a library: the machine registry, a mirror of
         │                                every satellite's log, routing, placement and the outbox.
         │                                Never depends on a backend.
-crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
+native/crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
         │                    \           Serves apps over ftll-link and dials its commander.
-crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
-crates/ftll-mcp                          │               The agents' MCP server; both roles use it.
-crates/ftll-otlp                         │               OpenTelemetry to a receiver on this machine,
+native/crates/ftll-store                 native/crates/ftll-backend      The event log and projections; the Backend trait.
+native/crates/ftll-mcp                          │               The agents' MCP server; both roles use it.
+native/crates/ftll-otlp                         │               OpenTelemetry to a receiver on this machine,
                                          │               when the user sets one; `ftll up` and the
                                          │               commander use it. On Unix the sender samples
                                          │               CPU time, peak resident memory and space
                                          │               available on the data volume every 30 s.
                                          │
-                                  crates/ftll-opencode, (later) others   Each drives one agent harness.
+                                  native/crates/ftll-opencode, (later) others   Each drives one agent harness.
 
-crates/ftll-design                       The design system and its gallery.
-crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s
+native/crates/ftll-design                       The design system and its gallery.
+native/crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s
                                          (a commander and satellites, scripted ones included).
 ```
 
 Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection from `ftll-client`;
-`ftll-ui` never depends on a role or a backend; backends never depend on each other. `apps/cli`
+`ftll-ui` never depends on a role or a backend; backends never depend on each other. `native/apps/cli`
 depends on the roles; `ftll-satellite` depends on `ftll-store`, `ftll-link` and the backends;
 `ftll-client` and the roles share `ftll-link`, which depends only on `ftll-protocol`. The commander
 (`ftll-commander`, later) depends on `ftll-store`, `ftll-link` and `ftll-mcp` and never on a backend crate,
@@ -143,8 +143,8 @@ update.
 
 | Binary | Crate | What |
 | --- | --- | --- |
-| `ftll` | `apps/cli` | The headless binary. `ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--commander ADDR]` runs a satellite, dialing a commander when given one; `ftll commander [--listen ADDR] [--port N] [--data-dir D] [--name N]` runs a commander (data in `~/.ftll/commander`); `ftll up` runs everything this machine runs (only its satellite until the commander lands, on port 7420); `ftll doctor` checks OpenCode, the data folder and the port; `ftll --version`. `ftll --watchdog` is a mode only a satellite starts. |
-| `ftll-desktop` | `apps/desktop` | The Rune app. |
+| `ftll` | `native/apps/cli` | The headless binary. `ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--commander ADDR]` runs a satellite, dialing a commander when given one; `ftll commander [--listen ADDR] [--port N] [--data-dir D] [--name N]` runs a commander (data in `~/.ftll/commander`); `ftll up` runs everything this machine runs (only its satellite until the commander lands, on port 7420); `ftll doctor` checks OpenCode, the data folder and the port; `ftll --version`. `ftll --watchdog` is a mode only a satellite starts. |
+| `ftll-desktop` | `native/apps/desktop` | The Rune app. |
 
 `ftll satellite --port 0` picks a free port and prints `ftll satellite listening on ADDR` on stdout
 once it listens. `--stdio` registers with the commander on the other end of stdin and stdout (a
@@ -154,7 +154,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 
 ## Commander
 
-`crates/ftll-commander`, by subject ([COMMANDER.md](COMMANDER.md) §1.3, §2.1, §2.3):
+`native/crates/ftll-commander`, by subject ([COMMANDER.md](COMMANDER.md) §1.3, §2.1, §2.3):
 
 | Module | Owns |
 | --- | --- |
@@ -181,13 +181,13 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
   between the two commits is finished when the commander next opens, before it serves anything.
 - **Threads** are served from the mirror in the satellite's seq space, also while it is offline;
   `ThreadSnapshot.log` names the log.
-- The deterministic mirror simulation (`crates/ftll-commander/tests/it/mirror_simulation.rs`, same knobs as
+- The deterministic mirror simulation (`native/crates/ftll-commander/tests/it/mirror_simulation.rs`, same knobs as
   the satellite's) drops and re-links satellites, restarts and crashes the commander, wipes
   satellites and follows threads and the shell through it all.
 
 ## Satellite
 
-`crates/ftll-satellite`, by subject:
+`native/crates/ftll-satellite`, by subject:
 
 | Module | Owns |
 | --- | --- |
@@ -209,7 +209,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | `build` | Builds (F2): as the machine with a thread's code, its tree as blobs (commit, binary dirty diff, untracked files packed), thin bundles and artifacts placed back; as a build host, a bare mirror and slot work trees per project, each build's run in its own process group with its log, artifacts and stop |
 | `clone` | Clones as jobs on this machine: progress read from `git clone --progress`, cancel by process group, the folder reserved first and removed on failure, jobs a restart cut short ended (`clone_jobs`) |
 
-- **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
+- **Event log** (`native/crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
   rows of a role's own. The projections of projects, threads, runs and items, streamed text
   (`item_text`, one row per append), search and command outcomes live there so every role folds
@@ -369,7 +369,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 
 ### Git
 
-`crates/ftll-satellite/src/git` runs the `git` CLI (`run`: `tokio::process`, a deadline per call,
+`native/crates/ftll-satellite/src/git` runs the `git` CLI (`run`: `tokio::process`, a deadline per call,
 an output cap, no prompts, `GIT_OPTIONAL_LOCKS=0`, `core.quotePath=false`) rather than `gix`:
 worktree add and remove, rename detection and porcelain status with ahead and behind all behave as
 in the user's terminal, with their config, hooks and helpers, and git's own locks keep FTLL safe
@@ -448,7 +448,7 @@ beside an agent using git in the same checkout. What git prints is read by pure 
 
 ### Terminals
 
-`crates/ftll-satellite/src/terminal` runs one PTY per terminal with `portable-pty`, which starts
+`native/crates/ftll-satellite/src/terminal` runs one PTY per terminal with `portable-pty`, which starts
 the user's login shell (`$SHELL -l`, `TERM=xterm-256color`, `COLORTERM=truecolor`) in a session of
 its own in the thread's workspace (checked as git's is: symlinks resolved, refused if one was
 swapped in). It keeps every `unsafe` call (`openpty`, `setsid`) in its own crate, which this
@@ -485,7 +485,7 @@ OS threads of its own (read, write from a bounded queue, wait), never a Tokio wo
 
 ### Files
 
-`crates/ftll-satellite/src/files` serves the Files panel, Go to file and Search in files. A
+`native/crates/ftll-satellite/src/files` serves the Files panel, Go to file and Search in files. A
 request names a scope, never a path to the folder: the satellite resolves the thread's worktree
 (or its project's folder) through symlinks and refuses one that no longer resolves to itself.
 
@@ -743,11 +743,11 @@ interrupt, a withdrawal) have none past connecting: they answer, or their connec
 dies. It is tested against a captured real stream (`tests/fixtures`), a
 scripted server (`tests/it/stream.rs`), a stand-in server process (`tests/it/supervise.rs`), and the
 simulation below. The OpenAPI spec of the pinned OpenCode version is in
-`crates/ftll-opencode/openapi/`.
+`native/crates/ftll-opencode/openapi/`.
 
 ## Simulation
 
-`crates/ftll-satellite/tests/it/simulation` is the merge gate for the session and run lifecycle. A seeded,
+`native/crates/ftll-satellite/tests/it/simulation` is the merge gate for the session and run lifecycle. A seeded,
 in-process OpenCode 2.4.6 (`world`, modelled on its source) drives the real orchestrator (with its
 store inline, `Orchestrator::new_inline`) and the OpenCode backend's session tasks
 (`OpenCode::with_api`) on a single-threaded runtime with a paused clock, so a seed is one exact
@@ -805,8 +805,8 @@ server is out and no child's report waits, so a slow read-back can't land after 
 
 `cargo test -p ftll-satellite --test it simulation::` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
 regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
-are kept as tests too: `crates/ftll-opencode/tests/it/probes.rs`, the timed-out interrupt in
-`tests/it/stream.rs`, and `crates/ftll-satellite/tests/it/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
+are kept as tests too: `native/crates/ftll-opencode/tests/it/probes.rs`, the timed-out interrupt in
+`tests/it/stream.rs`, and `native/crates/ftll-satellite/tests/it/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
 --test it simulation:: -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
 `FTLL_SIM_FIRST` and `FTLL_SIM_SEED` widen it or replay one seed with its full history;
 `FTLL_SIM_THREADS` sets how many seeds run at once (a third of the cores by default). Add a
@@ -814,11 +814,11 @@ scenario for every bug it finds.
 
 ## Test kit
 
-`crates/ftll-testkit` (dev-only) holds what tests across crates share: `Scripted`, a deterministic
+`native/crates/ftll-testkit` (dev-only) holds what tests across crates share: `Scripted`, a deterministic
 agent backend; `Daemon`, a satellite on it in the test's own process; `Client`, a line-protocol
 client; and `Fleet`, satellites as child `ftll` processes, each with its own data folder, `--name`
 and port 0, for anything about processes, links and restarts. Units C2 and C4 grow `Fleet` into a
-commander and N satellites. The tests that run the `ftll` binary itself live in `apps/cli/tests`.
+commander and N satellites. The tests that run the `ftll` binary itself live in `native/apps/cli/tests`.
 
 ## Client
 

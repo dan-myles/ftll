@@ -100,7 +100,7 @@ Release, headless, the whole window, median of 21 frames
 ### 8.1 Runtime budgets and the benchmark suite (Q2)
 
 The app runs against budgets, and a release test asserts each one, so a regression fails the
-gate. `crates/ftll-ui/tests/it/perf.rs` drives the real `State` and view in a headless runtime
+gate. `native/crates/ftll-ui/tests/it/perf.rs` drives the real `State` and view in a headless runtime
 over fixed, seeded data. Its report prints one JSON line per metric, with the machine's load
 average, so runs compare:
 
@@ -171,7 +171,7 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | A long-lived swarm's Threads tab with Settled open, a frame | 4,500 settled threads | 4.0 to 5.7 ms, every row built (main c591b44) | 0.14 to 0.21 ms, the rows virtual (budget p99 under 2 ms) |
 | A1's motion after those events (rows rising, words cross-fading, counts rolling), each frame | 10,000 / 50,000 threads | (A1, 7a941a0) | p50 0.13 to 0.15 ms, p99 about 0.6 ms |
 
-The daemons (`apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
+The daemons (`native/apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
 processes in throwaway data folders, the app's `ftll-client` linked to the commander, one JSON line
 per metric. `cargo test --release -p ftll-cli --test it perf:: -- --nocapture`. Its asserts are
 regression guards about ten times past what it measures. Release, load 13 to 44:
@@ -187,7 +187,7 @@ regression guards about ten times past what it measures. Release, load 13 to 44:
 | Memory at rest: `ftll up` / commander / satellite | 40 / 36 / 20 MiB | |
 | Memory under that load: commander / satellite | 46 / 41 MiB | under 200 MiB each |
 
-The commander's Board (`crates/ftll-commander/tests/it/perf.rs`): every page the Board tab asks
+The commander's Board (`native/crates/ftll-commander/tests/it/perf.rs`): every page the Board tab asks
 for, read as each change reads it again for every watcher, over 10,000 tasks and 2,000 posts, best
 of five. `cargo test --release -p ftll-commander --test it perf:: -- --nocapture`. Budget: every
 page under 5 ms. A page picks its 50 tasks from index columns and reads only those whole, counts

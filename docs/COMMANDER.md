@@ -596,7 +596,7 @@ is no automatic rotation. A revoked satellite forgets every account.
 **As built (unit C6, loadouts).** Code: `ftll-protocol/src/config.rs`, `ftll-commander/src/loadout/`
 (store, resolution, sealed secrets, push) and `blobs.rs`, `ftll-satellite/src/loadout/` (applying,
 the owned folder, deadbolt), `ftll-opencode/src/config.rs` (the file OpenCode reads, restarts),
-`apps/cli/src/loadout.rs` and `secret.rs`. The commander and satellite modules are named `loadout`
+`native/apps/cli/src/loadout.rs` and `secret.rs`. The commander and satellite modules are named `loadout`
 because both crates already have a `config.rs` for their flags; the protocol module and wire names
 stay `config.*`.
 
@@ -706,7 +706,7 @@ run on each machine (local file tools) still go in a loadout directly.
 **As built (unit E1).** Code: `ftll-protocol/src/{executor,catalog}.rs`,
 `ftll-commander/src/executor/` (supervisor, tunnel proxy, app registration, settings) and
 `catalog/` (store, secrets, MCP client, gateway), `ftll-satellite/src/executor.rs`, the
-`executor` transport in `ftll-opencode/src/config.rs`, `apps/cli/src/mcp.rs`.
+`executor` transport in `ftll-opencode/src/config.rs`, `native/apps/cli/src/mcp.rs`.
 
 - **Where Executor runs.** `executor.configure` chooses: `managed` (the default), the pinned
   release (`executor@2.0.0-beta.83`) run by the commander from `<commander>/executor/` with its own
@@ -771,10 +771,10 @@ run on each machine (local file tools) still go in a loadout directly.
   [status]|install|off|use managed|use URL [--key-secret NAME]|use cloud --key-secret NAME`, with
   `--json`; `ftll doctor` says whether Executor runs, what to run next, and whether an Executor of
   the user's own listens on 4312.
-- **Evidence.** `crates/ftll-commander/tests/it/tools/executor.rs` (module `tools::executor` of the `it` binary: the tunnel
+- **Evidence.** `native/crates/ftll-commander/tests/it/tools/executor.rs` (module `tools::executor` of the `it` binary: the tunnel
   against a stand-in Executor checking the bearer, streams on a lane, approvals, the built-in
   loadout's file, no key on the satellite; a stdio catalog entry with a `secret:` env tested and
-  reached by the stand-in through the gateway). `apps/cli/tests/it/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
+  reached by the stand-in through the gateway). `native/apps/cli/tests/it/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
   real commander with the real install of `executor@2.0.0-beta.83`, two satellites with real
   `opencode serve`.
 - **Not yet:** a card of its own for Executor's approval prompts (approvals #3 is in; see above); settings and onboarding screens
@@ -969,7 +969,7 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one
 call into the commander's placement.
 
-**As built (unit C7).** Code: `crates/ftll-mcp` (schemas, registry, MCP methods, the loopback
+**As built (unit C7).** Code: `native/crates/ftll-mcp` (schemas, registry, MCP methods, the loopback
 endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
 `ftll-commander/src/tools/` (the tools, receipts, access rules), `ftll-opencode/src/mcp.rs`
 (attaching).
@@ -1026,9 +1026,9 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   agents only, `tools::agent::AgentTool` for any agent; `Tools::add`); nothing matches on tool
   names centrally.
 
-**As built (unit M1, "MCP for everything").** Code: `crates/ftll-mcp/src/tools/{commands,fleet,
+**As built (unit M1, "MCP for everything").** Code: `native/crates/ftll-mcp/src/tools/{commands,fleet,
 thread,machines}.rs` and `coverage.rs`; `ftll-commander/src/tools/{agent,talk,output,fleet,
-terminal,outside,thread,machines}.rs`, `server/agents.rs`; `apps/cli/src/agent.rs`. How to use it:
+terminal,outside,thread,machines}.rs`, `server/agents.rs`; `native/apps/cli/src/agent.rs`. How to use it:
 [MCP.md](MCP.md).
 
 - **Everything the app does.** Most actions are one protocol command each: the action's other
@@ -1127,7 +1127,7 @@ quiet hours and DND apply to notifications, never to the queue itself.
 | `ftll` | the headless CLI and daemon, both roles |
 | `FTLL.app` (binary `ftll-desktop`) | the Rune GUI; `Contents/MacOS/ftll` is the embedded CLI |
 
-`ftlld` is retired as a name. `apps/desktop`'s binary, currently `ftll`, becomes `ftll-desktop`.
+`ftlld` is retired as a name. `native/apps/desktop`'s binary, currently `ftll`, becomes `ftll-desktop`.
 
 ### 4.2 CLI
 
@@ -1210,29 +1210,29 @@ A hosted commander has no home satellite, which the "captain host" rule in §3.2
 ### 5.1 Target layout
 
 ```text
-apps/cli               ftll: argument parsing, service install, doctor. Thin.          (new)
-apps/desktop           ftll-desktop / FTLL.app. Thin Rune host.                        (bin renamed)
-crates/ftll-protocol   the contract; new modules in §2.1
-crates/ftll-link       transports (memory, TCP, TLS, stdio), framing, symmetric RPC,
+native/apps/cli               ftll: argument parsing, service install, doctor. Thin.          (new)
+native/apps/desktop           ftll-desktop / FTLL.app. Thin Rune host.                        (bin renamed)
+native/crates/ftll-protocol   the contract; new modules in §2.1
+native/crates/ftll-link       transports (memory, TCP, TLS, stdio), framing, symmetric RPC,
                        reconnect, pairing handshake, lanes                             (new)
-crates/ftll-store      the event log, receipts, per-subject migrations, and the thread
+native/crates/ftll-store      the event log, receipts, per-subject migrations, and the thread
                        projections both roles fold                                     (new, from apps/daemon/src/store)
-crates/ftll-satellite  today's daemon as a library: server, orchestrator, projects,
+native/crates/ftll-satellite  today's daemon as a library: server, orchestrator, projects,
                        threads, backends; plus uplink, config apply, MCP host          (moved from apps/daemon/src)
-crates/ftll-commander  registry, auth, mirror, router, placement, config, scheduler,
+native/crates/ftll-commander  registry, auth, mirror, router, placement, config, scheduler,
                        hub/{inbox,board,memory,artifact,outbox,dream}, captain, swarm   (new)
-crates/ftll-mcp        the FTLL MCP server and tool schemas                            (new)
-crates/ftll-backend    unchanged
-crates/ftll-opencode   + runtime MCP, instruction entries, config patch, session
+native/crates/ftll-mcp        the FTLL MCP server and tool schemas                            (new)
+native/crates/ftll-backend    unchanged
+native/crates/ftll-opencode   + runtime MCP, instruction entries, config patch, session
                        export/import, agent profiles
-crates/ftll-client     one connection to a commander; unchanged API, + fleet and hub
+native/crates/ftll-client     one connection to a commander; unchanged API, + fleet and hub
                        topics and lanes
-crates/ftll-ui         + machines/, hub/, captains/, queue/, settings/config
-crates/ftll-testkit    dev-only: Fleet (a commander and N satellites), scripted backend (new, from apps/daemon/tests/common)
+native/crates/ftll-ui         + machines/, hub/, captains/, queue/, settings/config
+native/crates/ftll-testkit    dev-only: Fleet (a commander and N satellites), scripted backend (new, from apps/daemon/tests/common)
 ```
 
 Dependencies still point down: hosts → `ftll-ui` → `ftll-client` → `ftll-link` → `ftll-protocol`;
-`apps/cli` → `ftll-commander`, `ftll-satellite` → `ftll-store`, `ftll-link`; `ftll-satellite` →
+`native/apps/cli` → `ftll-commander`, `ftll-satellite` → `ftll-store`, `ftll-link`; `ftll-satellite` →
 `ftll-mcp`, backends. `ftll-commander` never depends on a backend, which is how "the commander never
 runs a model" is enforced by the build. `ftll-ui` never depends on either role.
 
@@ -1253,7 +1253,7 @@ What they touch: transcript, approvals and sidebar touch `ftll-protocol`, `ftll-
    the only daemon changes; the other three then conflict only in `model.rs`, `command.rs`,
    `event.rs`, `mapper.rs` and `ftll-ui/src/app`, which the coordinator resolves once).
 2. **Then unit C1 does the move**, as `git mv` with no edits in the same commit:
-   `apps/daemon/src` → `crates/ftll-satellite/src`, `apps/daemon/tests` → `crates/ftll-satellite/tests`.
+   `apps/daemon/src` → `native/crates/ftll-satellite/src`, `apps/daemon/tests` → `native/crates/ftll-satellite/tests`.
    Renames are tracked, so a late fix on an old branch still rebases.
 3. **Nothing the UI depends on changes meaning.** The commander speaks the machine protocol upward
    and routes it, new fields are defaulted, so `ftll-client::Store`, every scene and every headless
@@ -1421,7 +1421,7 @@ Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
   assertable.
 - **UI**: three layers, all required for a UI unit. Headless `rune::Runtime` tests that fold fleet
   and hub updates and drive clicks and keys; `--snap` scenes for every new screen and state
-  (checked in under `crates/ftll-ui/snaps/`); and one `--realtime --script` run of the real
+  (checked in under `native/crates/ftll-ui/snaps/`); and one `--realtime --script` run of the real
   `ftll-desktop` against a child-process Fleet, asserting on the app's accessibility tree and a
   final snapshot.
 - **Two satellites on one Mac** differ by data dir and name only. Each has its own `opencode serve`
@@ -1433,19 +1433,19 @@ Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
 transcript, sidebar per §5.2.
 
 **C1 — Role split and the `ftll` CLI.** Depends: wave 0.
-Scope: `git mv` the daemon into `crates/ftll-satellite`; extract `crates/ftll-store` (log, receipts,
-per-subject migrations, thread projections); new `apps/cli` with `ftll satellite` and a temporary
+Scope: `git mv` the daemon into `native/crates/ftll-satellite`; extract `native/crates/ftll-store` (log, receipts,
+per-subject migrations, thread projections); new `native/apps/cli` with `ftll satellite` and a temporary
 `ftll up` that runs only the satellite on 7420; rename the desktop binary and its launcher logic;
-move test helpers into `crates/ftll-testkit`. No behavior change.
-Owns: `apps/cli`, `crates/ftll-satellite` (move), `crates/ftll-store`, `crates/ftll-testkit`.
+move test helpers into `native/crates/ftll-testkit`. No behavior change.
+Owns: `native/apps/cli`, `native/crates/ftll-satellite` (move), `native/crates/ftll-store`, `native/crates/ftll-testkit`.
 Evidence: every existing test passes at its new path; `scripts/e2e-first-session.sh` passes through
 `ftll up`; `ftll-desktop --snap` scenes are byte-identical to before.
 
 **C2 — Links.** Depends: C1.
-Scope: `crates/ftll-link`: `Transport` (memory, TCP, stdio), symmetric request/reply framing,
+Scope: `native/crates/ftll-link`: `Transport` (memory, TCP, stdio), symmetric request/reply framing,
 `Hello.role`, reconnect with backoff, lanes (ticket, binary frames, credits). Protocol v3 `link` and
 `lane` modules. `ftll-client` and the satellite server move onto it.
-Owns: `crates/ftll-link`, `ftll-protocol/src/{link,lane}.rs`, `ftll-client/src/connection.rs`.
+Owns: `native/crates/ftll-link`, `ftll-protocol/src/{link,lane}.rs`, `ftll-client/src/connection.rs`.
 Evidence: property test of framing over all three transports; a 500 MB blob lane runs while a chat
 stream on the control link keeps p99 delta latency under 5 ms; existing reconnect tests pass on
 `ftll-link`.
@@ -1461,7 +1461,7 @@ codes fail; a `read` client is refused `message.send`; revoking a satellite clos
 1 s and its next connect is refused; a packet capture of the LAN link shows no plaintext token.
 
 **C4 — Commander core.** Depends: C2. Two units, in order.
-*C4a — registry and mirror.* `crates/ftll-commander` with its own log; machine registry and status;
+*C4a — registry and mirror.* `native/crates/ftll-commander` with its own log; machine registry and status;
 `subscribe_log` on the satellite; the mirror and its projections; serving `subscribe_thread` from
 the mirror with `ThreadSnapshot.log`; re-emitting shell events. Adds the wrapping `Command`/`Event`
 variants per subject.
@@ -1469,7 +1469,7 @@ variants per subject.
 placement; routing of every machine command; `delivery: now | when_online` and the per-machine
 outbox; `ErrorCode::Unreachable`; real `ftll up` (both roles over a memory link) and
 `ftll commander`.
-Owns: `crates/ftll-commander/src/{registry,mirror,router,placement,directory}.rs`,
+Owns: `native/crates/ftll-commander/src/{registry,mirror,router,placement,directory}.rs`,
 `ftll-protocol/src/placement.rs`, `ftll-satellite/src/uplink.rs`.
 Evidence: (a) Fleet of one commander and two satellites: a thread created on satellite 2 through the
 commander streams to the client; kill satellite 2 mid-run and restart it: the mirror ends
@@ -1525,10 +1525,10 @@ an MCP server's env never appears in any SQLite file or log under either data di
 test); a satellite that was offline converges on reconnect and shows drift until then.
 
 **C7 — FTLL MCP server and thread tools.** Depends: C4b. Parallel with C5, C6, H1.
-Scope: `crates/ftll-mcp`; hosting on the satellite and attaching to OpenCode; **resolve caller
+Scope: `native/crates/ftll-mcp`; hosting on the satellite and attaching to OpenCode; **resolve caller
 identity first** (§3.7) and write down which mechanism was used; `hub.tool_call` uplink; tools
 `ftll_thread`, `ftll_machines`, `ask_user`; a registry other units add tools to.
-Owns: `crates/ftll-mcp`, `ftll-satellite/src/mcp.rs`, `ftll-commander/src/tools/`.
+Owns: `native/crates/ftll-mcp`, `ftll-satellite/src/mcp.rs`, `ftll-commander/src/tools/`.
 Evidence: scripted backend: a thread on satellite 1 launches a child on satellite 2, waits, reads
 its transcript; a forged `thread` argument cannot read another project's thread.
 `scripts/e2e/delegate.sh`: big-pickle on satellite 1 is told to launch a thread with brief "Reply
@@ -1537,7 +1537,7 @@ with exactly: pong"; a thread appears on satellite 2 whose last assistant messag
 **P1 — Service and app packaging.** Depends: C4b. Parallel with wave C5–C7.
 Scope: `ftll service install|uninstall|status|logs` for launchd and systemd user units;
 `FTLL.app` bundle with the embedded `ftll` and first-run start; `ftll doctor`.
-Owns: `apps/cli/src/{service,doctor}.rs`, `apps/desktop` bundle script.
+Owns: `native/apps/cli/src/{service,doctor}.rs`, `native/apps/desktop` bundle script.
 Evidence: on this Mac, install the `up` service into a throwaway label and data dir, `launchctl`
 shows it running, kill -9 it and it returns, uninstall removes the plist; generated systemd unit
 checked with `systemd-analyze verify` in a Linux container; the bundled app starts its embedded
@@ -1939,18 +1939,18 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
 **P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
 Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`),
 "Add machine over SSH" in the Machines screen.
-Owns: `apps/cli/src/ssh.rs`, `ftll-link/src/stdio.rs` additions.
+Owns: `native/apps/cli/src/ssh.rs`, `ftll-link/src/stdio.rs` additions.
 Evidence: against `ssh localhost` with a second data dir: the machine appears online, runs a
 thread, and with `--install` survives the SSH session ending.
 
 **P3 — Export, import, backup.** Depends: H5. Parallel with H10.
 Scope: `ftll export` and `ftll import` of commander state with checksums, a moved-to marker so two
 commanders never run the same fleet, nightly SQLite online backup.
-Owns: `apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
+Owns: `native/apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
 Evidence: export from one data dir, import into another, start it: projects, memory revisions,
 artifacts and Board are equal; the source refuses to start as a commander without an override;
 a corrupted bundle is refused by checksum.
-As built: `ftll-commander/src/backup.rs` (`snapshot`, `bundle`), `apps/cli/src/transfer.rs`,
+As built: `ftll-commander/src/backup.rs` (`snapshot`, `bundle`), `native/apps/cli/src/transfer.rs`,
 `ftll-ui/src/settings/backups.rs`, protocol `backup.*` (48). The bundle carries the databases,
 blobs and reach choice, and sealed under a passphrase the secrets key and the commander's identity
 (certificate, iroh key), so paired machines keep trusting it and iroh links find it at its new

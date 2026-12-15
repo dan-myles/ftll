@@ -20,26 +20,26 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 
 ## Rules
 
-- Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `apps/cli` → roles
+- Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `native/apps/cli` → roles
   (`ftll-satellite`, `ftll-commander`) → `ftll-store`, `ftll-mcp`; `ftll-satellite` → backends →
   `ftll-backend`.
   `ftll-ui` never depends on a role or a backend.
 - The commander never depends on a backend crate.
-- The UI never touches the machine: no filesystem, git or process calls in `ftll-ui` or `apps/desktop`.
+- The UI never touches the machine: no filesystem, git or process calls in `ftll-ui` or `native/apps/desktop`.
   Ask the commander through the protocol. `ftll-client` is the only app-side crate that reaches a
   machine (connecting, and starting the local `ftll up`).
 - A hub or captain tool resolves its caller from the link, never from arguments.
 - Migrations belong to a subject (`ftll_store::Subject`). A step on main never changes; add one.
-- Hosts in `apps/` stay thin; app logic goes in `ftll-ui`.
+- Hosts in `native/apps/` stay thin; app logic goes in `ftll-ui`.
 - Changing a message in `ftll-protocol` is a protocol change: bump `PROTOCOL_VERSION` if old clients
   or daemons would misread it.
 - A feature only one backend has goes behind a `Capabilities` flag, not a new trait method.
-- One subject per crate, named `ftll-<subject>` under `crates/`. No catch-all crates.
+- One subject per crate, named `ftll-<subject>` under `native/crates/`. No catch-all crates.
 - Rune: change the rev only in `Cargo.toml`, every `[patch.crates-io]` entry with it, in its own commit.
-- UI changes: check them with `--snap` and test behavior with `rune::Runtime` (see `crates/ftll-ui`).
+- UI changes: check them with `--snap` and test behavior with `rune::Runtime` (see `native/crates/ftll-ui`).
 - Workspace dependencies only: add versions to the root `[workspace.dependencies]`, then
   `dep.workspace = true` in the crate.
-- No `unsafe`: the only unsafe is ftll-video's VideoToolbox FFI (`crates/ftll-video/src/vt.rs`).
+- No `unsafe`: the only unsafe is ftll-video's VideoToolbox FFI (`native/crates/ftll-video/src/vt.rs`).
 
 ## Tests and build time
 

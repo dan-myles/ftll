@@ -9,7 +9,7 @@
 #   --check   then start the bundle's own `ftll up` on a fresh data folder and a spare port,
 #             connect to it as the app does (`ftll-desktop --check`), and stop it
 #
-# The icon comes from apps/desktop/assets (see the README there).
+# The icon comes from native/apps/desktop/assets (see the README there).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,11 +46,11 @@ cp "$bin/ftll" "$contents/MacOS/ftll"
 
 # The bundle's version is the embedded `ftll`'s, so `ftll doctor` can tell when they drift.
 version="$("$contents/MacOS/ftll" --version | awk '{print $2}')"
-sed "s/@VERSION@/$version/g" apps/desktop/bundle/Info.plist > "$contents/Info.plist"
+sed "s/@VERSION@/$version/g" native/apps/desktop/bundle/Info.plist > "$contents/Info.plist"
 plutil -lint -s "$contents/Info.plist"
 printf 'APPL????' > "$contents/PkgInfo"
 
-assets="$root/apps/desktop/assets"
+assets="$root/native/apps/desktop/assets"
 if [ -f "$assets/AppIcon.icns" ]; then
   cp "$assets/AppIcon.icns" "$contents/Resources/AppIcon.icns"
 elif [ -f "$assets/AppIcon.png" ]; then
@@ -64,7 +64,7 @@ elif [ -f "$assets/AppIcon.png" ]; then
   iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns"
   rm -rf "$(dirname "$iconset")"
 else
-  echo "note: no icon in apps/desktop/assets yet; FTLL.app gets the generic one."
+  echo "note: no icon in native/apps/desktop/assets yet; FTLL.app gets the generic one."
 fi
 
 # Ad-hoc: inner code first, then the bundle, which seals Info.plist and the resources.

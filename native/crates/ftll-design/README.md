@@ -1,6 +1,6 @@
 # ftll-design
 
-Lookout is FTLL's [design system](../../docs/DESIGN.md). The app and gallery share
+Lookout is FTLL's [design system](../../../docs/DESIGN.md). The app and gallery share
 the same colours, type, measurements, controls, motion and native artwork.
 
 ```rust

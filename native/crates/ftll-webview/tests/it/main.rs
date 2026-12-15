@@ -37,7 +37,7 @@ mod mac {
 
     // docs/VISUALS.md's example page, with the e2e's sandbox probes after it.
     const PAGE: &str = concat!(
-        include_str!("../../../../docs/examples/studio-board.html"),
+        include_str!("../../../../../docs/examples/studio-board.html"),
         include_str!("../../../../apps/cli/tests/fixtures/studio-probes.html")
     );
     const BRIDGE: &str = include_str!("../../../ftll-ui/src/hub/artifacts/studio/bridge.js");

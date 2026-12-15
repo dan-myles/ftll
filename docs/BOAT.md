@@ -1,7 +1,7 @@
 # Boat machines
 
 Status: unit V1, 2026-12-15. The provider adapter, ledger, guardrails, bootstrap and driver are in
-`crates/ftll-provision`, tested against a mock provider and a fake Boat on loopback. The commander
+`native/crates/ftll-provision`, tested against a mock provider and a fake Boat on loopback. The commander
 wiring, the CLI and the Machines tile come next (see [Plan](#plan)). Nothing here has run against
 the real Boat: that is the [live pilot](#live-pilot-checklist), a later step the user approves.
 

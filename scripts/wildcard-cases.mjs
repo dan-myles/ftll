@@ -1,7 +1,7 @@
 // Expected results for FTLL's port of OpenCode's permission pattern matcher, from the matcher
 // itself. `match` below is copied verbatim from OpenCode 2.4.6 (b774eac),
 // packages/core/src/util/wildcard.ts, with its platform default made an argument.
-// Run: node scripts/wildcard-cases.mjs > crates/ftll-satellite/tests/fixtures/wildcard-cases.json
+// Run: node scripts/wildcard-cases.mjs > native/crates/ftll-satellite/tests/fixtures/wildcard-cases.json
 function match(input, pattern, ignoreCase) {
   const normalized = input.replaceAll("\\", "/")
   let escaped = pattern

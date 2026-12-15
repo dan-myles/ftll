@@ -69,7 +69,7 @@ publish job:
 minisign -S -s key -m SHA256SUMS -x SHA256SUMS.minisig -t "ftll $TAG"
 ```
 
-Nothing is installed unless all of these hold (`crates/ftll-release`):
+Nothing is installed unless all of these hold (`native/crates/ftll-release`):
 
 1. Both files are there. A release without them is unsigned and refused.
 2. The signature verifies with a key compiled into the running build (`PUBLIC_KEYS`). Only

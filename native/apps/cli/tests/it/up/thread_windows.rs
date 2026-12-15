@@ -39,7 +39,10 @@ impl Inspector {
 // failure, dropping its stdin also asks the helper to restore the original.
 async fn copy_items(ui: &mut Inspector, main: &str, menu: &str, items: [(&str, &str); 4]) {
     let mut helper = tokio::process::Command::new("/usr/bin/swift")
-        .args(["-e", include_str!("../../../../../scripts/e2e/pasteboard.swift")])
+        .args([
+            "-e",
+            include_str!("../../../../../../scripts/e2e/pasteboard.swift"),
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

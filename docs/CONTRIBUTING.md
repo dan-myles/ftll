@@ -165,30 +165,52 @@ this machine's satellite in one process.
 
 ## Repository layout
 
+Two stacks sit side by side, each self-contained, under one root:
+
+```text
+ftll/
+├─ native/        Rust: the FTLL product
+│  ├─ apps/       binaries: cli (ftll), desktop (FTLL.app)
+│  └─ crates/     libraries: ftll-*
+├─ web/           Bun: websites (TypeScript), once it lands
+├─ docs/  scripts/  .github/
+├─ Cargo.toml     the Cargo workspace, kept at the root
+└─ rust-toolchain.toml  rustfmt.toml  .cargo/
+```
+
+- **Why `native/`.** Rust and TypeScript don't share an `apps/` folder: each stack's tools glob
+  their own tree and never see the other's, so `cargo` never trips over a `package.json` and Bun
+  never over a `Cargo.toml`.
+- **Why `Cargo.toml` stays at the root.** Every `cargo` command, alias (`cargo desktop`,
+  `cargo ftll`, `cargo lint`) and the `target/` folder work from the root as before; only the
+  members' paths name `native/`.
+- **Branches from before the move** rebase with `git -c merge.directoryRenames=true rebase
+  origin/main`, so files they add under `crates/` or `apps/` follow it.
+
 | Path | What it holds |
 | --- | --- |
-| `apps/desktop` | `ftll-desktop`, the app: a thin Rune host |
-| `apps/cli` | `ftll`, the headless binary: up, satellite, commander, pair, join, service, doctor and more |
-| `apps/web`, `apps/mobile`, `apps/www` | Planned hosts |
-| `crates/ftll-ui` | Views, state and scenes shared by every host |
-| `crates/ftll-design` | The design system: tokens, type, parts, motion, dither, the gallery |
-| `crates/ftll-client` | An app's connection to a commander and the state it folds |
-| `crates/ftll-protocol` | Messages between apps and machines |
-| `crates/ftll-link` | Machine links: memory, TCP, stdio and iroh transports, framing, reconnect, lanes |
-| `crates/ftll-commander` | The commander role: machines, mirrors, projects, swarms, loadouts, accounts |
-| `crates/ftll-satellite` | The satellite role: a machine's projects, threads and agent backends |
-| `crates/ftll-store` | The event log, its projections and receipts, per-subject migrations |
-| `crates/ftll-keychain` | Device tokens in the macOS Keychain, the Secret Service, or a private file |
-| `crates/ftll-secrets` | Secrets kept by reference, and the stores that resolve them |
-| `crates/ftll-mcp` | FTLL's MCP server: agent tools, their registry, the loopback endpoint, coverage |
-| `crates/ftll-backend` | The interface agent backends implement |
-| `crates/ftll-opencode` | OpenCode as a backend |
-| `crates/ftll-chart` | Agents' charts: the spec, its bounds and layout |
-| `crates/ftll-visual` | Agents' visuals: HTML made safe and rendered to pictures |
-| `crates/ftll-webview` | The Artifact Studio's sandboxed system webview |
-| `crates/ftll-video` | Device mirror decoding |
-| `crates/ftll-otlp` | OpenTelemetry to a receiver on this machine, only when the user sets one |
-| `crates/ftll-testkit` | Test helpers: a scripted backend, a test client, a fleet in a process |
+| `native/apps/desktop` | `ftll-desktop`, the app: a thin Rune host |
+| `native/apps/cli` | `ftll`, the headless binary: up, satellite, commander, pair, join, service, doctor and more |
+| `native/apps/web`, `native/apps/mobile`, `native/apps/www` | Planned hosts |
+| `native/crates/ftll-ui` | Views, state and scenes shared by every host |
+| `native/crates/ftll-design` | The design system: tokens, type, parts, motion, dither, the gallery |
+| `native/crates/ftll-client` | An app's connection to a commander and the state it folds |
+| `native/crates/ftll-protocol` | Messages between apps and machines |
+| `native/crates/ftll-link` | Machine links: memory, TCP, stdio and iroh transports, framing, reconnect, lanes |
+| `native/crates/ftll-commander` | The commander role: machines, mirrors, projects, swarms, loadouts, accounts |
+| `native/crates/ftll-satellite` | The satellite role: a machine's projects, threads and agent backends |
+| `native/crates/ftll-store` | The event log, its projections and receipts, per-subject migrations |
+| `native/crates/ftll-keychain` | Device tokens in the macOS Keychain, the Secret Service, or a private file |
+| `native/crates/ftll-secrets` | Secrets kept by reference, and the stores that resolve them |
+| `native/crates/ftll-mcp` | FTLL's MCP server: agent tools, their registry, the loopback endpoint, coverage |
+| `native/crates/ftll-backend` | The interface agent backends implement |
+| `native/crates/ftll-opencode` | OpenCode as a backend |
+| `native/crates/ftll-chart` | Agents' charts: the spec, its bounds and layout |
+| `native/crates/ftll-visual` | Agents' visuals: HTML made safe and rendered to pictures |
+| `native/crates/ftll-webview` | The Artifact Studio's sandboxed system webview |
+| `native/crates/ftll-video` | Device mirror decoding |
+| `native/crates/ftll-otlp` | OpenTelemetry to a receiver on this machine, only when the user sets one |
+| `native/crates/ftll-testkit` | Test helpers: a scripted backend, a test client, a fleet in a process |
 | `scripts` | Bundling, end-to-end checks, snapshots and perf runs |
 | `docs` | Everything else; see [the index](README.md) |
 

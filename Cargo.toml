@@ -1,29 +1,29 @@
 [workspace]
 resolver = "3"
 members = [
-    "apps/cli",
-    "apps/desktop",
-    "crates/ftll-protocol",
-    "crates/ftll-provision",
-    "crates/ftll-backend",
-    "crates/ftll-opencode",
-    "crates/ftll-client",
-    "crates/ftll-ui",
-    "crates/ftll-design",
-    "crates/ftll-link",
-    "crates/ftll-store",
-    "crates/ftll-satellite",
-    "crates/ftll-commander",
-    "crates/ftll-testkit",
-    "crates/ftll-keychain",
-    "crates/ftll-secrets",
-    "crates/ftll-mcp",
-    "crates/ftll-visual",
-    "crates/ftll-chart",
-    "crates/ftll-otlp",
-    "crates/ftll-webview",
-    "crates/ftll-video",
-    "crates/ftll-release",
+    "native/apps/cli",
+    "native/apps/desktop",
+    "native/crates/ftll-protocol",
+    "native/crates/ftll-provision",
+    "native/crates/ftll-backend",
+    "native/crates/ftll-opencode",
+    "native/crates/ftll-client",
+    "native/crates/ftll-ui",
+    "native/crates/ftll-design",
+    "native/crates/ftll-link",
+    "native/crates/ftll-store",
+    "native/crates/ftll-satellite",
+    "native/crates/ftll-commander",
+    "native/crates/ftll-testkit",
+    "native/crates/ftll-keychain",
+    "native/crates/ftll-secrets",
+    "native/crates/ftll-mcp",
+    "native/crates/ftll-visual",
+    "native/crates/ftll-chart",
+    "native/crates/ftll-otlp",
+    "native/crates/ftll-webview",
+    "native/crates/ftll-video",
+    "native/crates/ftll-release",
 ]
 
 [workspace.package]
@@ -34,29 +34,29 @@ publish = false
 
 [workspace.dependencies]
 # Ours
-ftll-protocol = { path = "crates/ftll-protocol" }
-ftll-backend = { path = "crates/ftll-backend" }
-ftll-opencode = { path = "crates/ftll-opencode" }
-ftll-client = { path = "crates/ftll-client" }
-ftll-ui = { path = "crates/ftll-ui" }
-ftll-design = { path = "crates/ftll-design" }
-ftll-link = { path = "crates/ftll-link" }
-ftll-store = { path = "crates/ftll-store" }
-ftll-satellite = { path = "crates/ftll-satellite" }
-ftll-commander = { path = "crates/ftll-commander" }
-ftll-testkit = { path = "crates/ftll-testkit" }
-ftll-keychain = { path = "crates/ftll-keychain" }
-ftll-secrets = { path = "crates/ftll-secrets" }
-ftll-mcp = { path = "crates/ftll-mcp" }
-ftll-visual = { path = "crates/ftll-visual" }
-ftll-chart = { path = "crates/ftll-chart" }
-ftll-otlp = { path = "crates/ftll-otlp" }
+ftll-protocol = { path = "native/crates/ftll-protocol" }
+ftll-backend = { path = "native/crates/ftll-backend" }
+ftll-opencode = { path = "native/crates/ftll-opencode" }
+ftll-client = { path = "native/crates/ftll-client" }
+ftll-ui = { path = "native/crates/ftll-ui" }
+ftll-design = { path = "native/crates/ftll-design" }
+ftll-link = { path = "native/crates/ftll-link" }
+ftll-store = { path = "native/crates/ftll-store" }
+ftll-satellite = { path = "native/crates/ftll-satellite" }
+ftll-commander = { path = "native/crates/ftll-commander" }
+ftll-testkit = { path = "native/crates/ftll-testkit" }
+ftll-keychain = { path = "native/crates/ftll-keychain" }
+ftll-secrets = { path = "native/crates/ftll-secrets" }
+ftll-mcp = { path = "native/crates/ftll-mcp" }
+ftll-visual = { path = "native/crates/ftll-visual" }
+ftll-chart = { path = "native/crates/ftll-chart" }
+ftll-otlp = { path = "native/crates/ftll-otlp" }
 # H1: the Artifact Studio's system webview, linked by the desktop host only.
-ftll-webview = { path = "crates/ftll-webview" }
-ftll-video = { path = "crates/ftll-video" }
-ftll-release = { path = "crates/ftll-release" }
+ftll-webview = { path = "native/crates/ftll-webview" }
+ftll-video = { path = "native/crates/ftll-video" }
+ftll-release = { path = "native/crates/ftll-release" }
 # V1: machines rented from a provider (Boat).
-ftll-provision = { path = "crates/ftll-provision" }
+ftll-provision = { path = "native/crates/ftll-provision" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit, rune-notify and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.

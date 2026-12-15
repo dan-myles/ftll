@@ -288,7 +288,7 @@ ground to the right: its title (`DISPLAY`), a sentence or two, what it shows, an
 stays put while the step scrolls: the filled action with ↵, Back with esc, Skip with ⌘. where it is
 safe. Done widens the panel again with the mark settled, so setup ends where it began.
 
-**Steps and what each runs** (`crates/ftll-ui/src/onboarding`, `ftll_protocol::setup`):
+**Steps and what each runs** (`native/crates/ftll-ui/src/onboarding`, `ftll_protocol::setup`):
 
 | Step | Runs | Settles as |
 | --- | --- | --- |

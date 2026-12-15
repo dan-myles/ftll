@@ -16,7 +16,7 @@ use super::{gateway_thread, gateway_tool_turn, local_auth};
 
 /// docs/VISUALS.md's example page, with the sandbox probes after it.
 const PAGE: &str = concat!(
-    include_str!("../../../../../docs/examples/studio-board.html"),
+    include_str!("../../../../../../docs/examples/studio-board.html"),
     include_str!("../../fixtures/studio-probes.html")
 );
 const SLUG: &str = "launch-board";

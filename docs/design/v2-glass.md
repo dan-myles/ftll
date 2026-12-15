@@ -112,7 +112,7 @@ round (section 9). Its test is "does this convey real information here?".
 
 ## 3. Tokens
 
-All values live in `crates/ftll-ui/src/theme/`. No other file may name a colour, a radius, a shadow,
+All values live in `native/crates/ftll-ui/src/theme/`. No other file may name a colour, a radius, a shadow,
 a blur or a spring. The prototype's `src/theme.rs` is the reference implementation.
 
 ### 3.1 Colour
@@ -270,7 +270,7 @@ The macOS window keeps its own corners.
 
 **Geist** for everything, **Geist Mono** for code. Both SIL Open Font License 1.1, Copyright the
 Geist Project Authors (github.com/vercel/geist-font). Bundle the two variable TTFs and `OFL.txt`
-under `crates/ftll-ui/assets/fonts/` (169 KB and 172 KB; weight axis 100–900). Rune loads variable
+under `native/crates/ftll-ui/assets/fonts/` (169 KB and 172 KB; weight axis 100–900). Rune loads variable
 fonts through `AppSpec::fonts`; the prototype renders 400, 500 and 600 from the one file.
 
 ```rust
@@ -617,9 +617,9 @@ Applied to the PNGs. Any fail blocks the merge.
     table in section 2.1. At most a handful of marks move on any screen. End with the AI Slop Test:
     shown this and told "AI made it", would they believe you instantly?
 
-### 8.3 Automated tests for D1 (`crates/ftll-ui/src/theme/tests.rs`)
+### 8.3 Automated tests for D1 (`native/crates/ftll-ui/src/theme/tests.rs`)
 
-1. **Token-only source lint.** Walk `crates/ftll-ui/src/**/*.rs` outside `theme/`. Fail on: `oklch(`,
+1. **Token-only source lint.** Walk `native/crates/ftll-ui/src/**/*.rs` outside `theme/`. Fail on: `oklch(`,
    `oklcha(`, `hex(`, `Color::rgb`, `Color::WHITE`, `Color::BLACK`, `rune::tok`, `Kit::neutral`,
    `.backdrop_blur(`, `.system_material(`, `.blur(`, `.box_shadow(`, `.shadow(`, `Shadow {`,
    `.radius(` with a literal, `.border_gradient(`, `gradient(`, `Spring::new(`, `TextStyle::new(`,

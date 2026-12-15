@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# H1: the studio's sandbox and bridge in the real WKWebView (crates/ftll-webview/tests/it), in the
+# H1: the studio's sandbox and bridge in the real WKWebView (native/crates/ftll-webview/tests/it), in the
 # login session. No FTLL runs; the throwaway env only satisfies the launcher's guard.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

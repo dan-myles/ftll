@@ -244,8 +244,9 @@ async fn a_tool_using_run_produces_only_known_items() {
         snapshot.items.iter().all(|i| i.started_at.is_some()),
         "every item has its start time"
     );
-    let out = std::env::var("FTLL_E2E_SNAPSHOT")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/e2e-transcript.json").into());
+    let out = std::env::var("FTLL_E2E_SNAPSHOT").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../../target/e2e-transcript.json").into()
+    });
     std::fs::write(&out, serde_json::to_string_pretty(&snapshot).unwrap()).unwrap();
     println!("snapshot -> {out}");
     up.stop();
