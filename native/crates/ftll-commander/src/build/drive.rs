@@ -261,8 +261,60 @@ async fn sync(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result
     Ok(())
 }
 
+/// Keeps asking `host` to stop build `id` once it is cancelling, until the host says it has
+/// stopped it or the build is done here. A cancel's first stop (the tool, an archive, a delete)
+/// is sent once, and a slow or relinking host can lose it; the log lane stays open as long as
+/// the command runs, so without this a lost stop leaves the build running until it ends.
+async fn stop_when_cancelled(commander: Arc<Commander>, id: String, host: MachineId) {
+    let mut builds = commander.builds().changes();
+    loop {
+        builds.borrow_and_update();
+        let found = {
+            let id = id.clone();
+            commander.read(move |core| queue::get(core.conn(), &id)).await
+        };
+        let Ok(Some(row)) = found else { return };
+        if row.build.state.is_done() {
+            return;
+        }
+        if row.build.cancelling {
+            // A fresh id each time: a repeated one would get the first answer back unacted.
+            let asked = forward(
+                &commander,
+                &host,
+                RequestId(format!("{id}/stop-{}", super::random_suffix())),
+                MachineCommand::Build(Command::Stop { build: id.clone() }),
+                Delivery::Now,
+            )
+            .await;
+            if let Ok(MachineReply::Build(Reply::Status(status))) = asked
+                && (status.cancelled || !status.running)
+            {
+                return;
+            }
+        }
+        // Not cancelling yet, or the host didn't take the stop: look again at the next change.
+        let _ = tokio::time::timeout(super::RECHECK, builds.changed()).await;
+    }
+}
+
+/// Aborts its task when dropped.
+struct Abort(tokio::task::JoinHandle<()>);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<(), RpcError> {
     let id = row.build.id.clone();
+    // While it runs, a cancel reaches the host however its first stop fared.
+    let _stopper = Abort(tokio::spawn(stop_when_cancelled(
+        commander.clone(),
+        id.clone(),
+        host.clone(),
+    )));
     let logs = commander.builds().logs.clone();
     let lose_after = Duration::from_secs(row.spec.timeout_secs) + GRACE;
     let mut away_since: Option<Instant> = None;
