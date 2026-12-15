@@ -298,7 +298,8 @@ use serde::{Deserialize, Serialize};
 /// 111: G1, Add a repo: `placement.github_repos`, with `repos::Reply::GitHub`.
 /// 112: O2, `machine::Fleet::you` identifies the paired app receiving the snapshot.
 /// 113: C1, `chief.errand`, first-message deadlines, errand summaries, inbox events and Drive revisions.
-pub const PROTOCOL_VERSION: u32 = 113;
+/// 114: K3, secret scopes and audit, live command and build environments.
+pub const PROTOCOL_VERSION: u32 = 114;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

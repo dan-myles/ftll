@@ -3,7 +3,7 @@
 //!
 //! - [`store`]: the config subject's tables, projections of the `config.*` events.
 //! - [`resolve`]: loadouts and assignments to effective items, pure.
-//! - [`seal`]: secrets encrypted at rest, under a key in the OS keychain.
+//! - The FTLL Vault holds named secrets. The old sealer still serves accounts and webhooks.
 //! - [`push`]: one task per satellite link that sends `config.apply` on link-up and after every
 //!   change, and records what the satellite applied.
 //!
@@ -109,6 +109,20 @@ impl Loadouts {
             .remove(machine)
     }
 
+    /// Try the legacy key once for migration. A missing key must stay missing.
+    pub(crate) async fn legacy_key(&self) -> Option<Sealer> {
+        let keychain = self
+            .keychain
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let account = self.account.clone();
+        tokio::task::spawn_blocking(move || Sealer::existing(&keychain, &account))
+            .await
+            .ok()?
+            .ok()?
+    }
+
     /// The secrets key, loaded (or made) once, off the async workers.
     pub async fn sealer(&self) -> Result<Arc<Sealer>, RpcError> {
         self.sealer
@@ -165,19 +179,7 @@ pub async fn command(
             if value.expose().is_empty() || value.expose().len() > MAX_SECRET {
                 return Err(bad(format!("a secret's value is 1 to {MAX_SECRET} bytes")));
             }
-            let sealer = commander.loadouts().sealer().await?;
-            let sealed = sealer.seal(&name, value.expose()).map_err(internal)?;
-            change(
-                commander,
-                id,
-                Change::SecretSet {
-                    name,
-                    sealed,
-                    value,
-                    sealer,
-                },
-            )
-            .await?
+            change(commander, id, Change::SecretSet { name, value }).await?
         }
         C::SecretRemove { name } => change(commander, id, Change::SecretRemove { name }).await?,
         C::LoadoutPut { loadout, expect } => change(commander, id, Change::Put { loadout, expect }).await?,
@@ -202,9 +204,11 @@ enum Change {
     Unassign(Assignment),
     SecretSet {
         name: String,
-        sealed: Vec<u8>,
         value: config::SecretValue,
-        sealer: Arc<Sealer>,
+    },
+    Scope {
+        name: String,
+        scope: ftll_protocol::secret::Scope,
     },
     SecretRemove {
         name: String,
@@ -229,6 +233,17 @@ struct Planned {
     describe: String,
 }
 
+pub(crate) async fn set_scope(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    name: String,
+    scope: ftll_protocol::secret::Scope,
+) -> Result<(), RpcError> {
+    change(commander, id, Change::Scope { name, scope })
+        .await
+        .map(drop)
+}
+
 async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Result<Reply, RpcError> {
     let blobs = commander.loadouts().blobs().clone();
     let (reply, committed) = commander
@@ -241,6 +256,18 @@ async fn change(commander: &Arc<Commander>, id: RequestId, change: Change) -> Re
             let next = Rev(current.0 + 1);
             let now = ftll_store::now();
             let Some(planned) = plan_change(core, &blobs, change, next, now)? else {
+                let tx = core.conn().unchecked_transaction().map_err(internal)?;
+                store::save_receipt(
+                    &tx,
+                    &id,
+                    &Reply::Changed {
+                        rev: current,
+                        changed: false,
+                    },
+                    now,
+                )
+                .map_err(internal)?;
+                tx.commit().map_err(internal)?;
                 return Ok((
                     Reply::Changed {
                         rev: current,
@@ -429,52 +456,50 @@ fn plan_change(
                 describe,
             }))
         }
-        Change::SecretSet {
-            name,
-            sealed,
-            value,
-            sealer,
-        } => {
+        Change::SecretSet { name, value } => {
             let secrets = store::secrets(conn).map_err(internal)?;
-            match secrets.get(&name) {
-                Some(row) => {
-                    // The same value again changes nothing, so no machine restarts for it.
-                    if sealer
-                        .open(&name, &row.sealed)
-                        .is_ok_and(|old| old == value.expose())
-                    {
-                        return Ok(None);
-                    }
-                }
-                None if secrets.len() >= MAX_SECRETS => {
-                    return Err(bad(format!("a commander keeps at most {MAX_SECRETS} secrets")));
-                }
-                None => {}
+            if !secrets.contains_key(&name) && secrets.len() >= MAX_SECRETS {
+                return Err(bad(format!("a commander keeps at most {MAX_SECRETS} secrets")));
             }
+            let Some(reference) = crate::secrets::delivery::save(core, &name, value.expose(), false)? else {
+                return Ok(None);
+            };
             Ok(Some(Planned {
                 events: vec![config::Event::SecretSet {
                     name: name.clone(),
                     rev,
                 }],
                 describe: format!("set secret {name}"),
-                rows: Box::new(move |tx| store::put_secret(tx, &name, &sealed, now)),
+                rows: Box::new(move |tx| store::put_secret(tx, &reference, now)),
+            }))
+        }
+        Change::Scope { name, scope } => {
+            let Some(reference) = crate::secrets::delivery::narrow(core, &name, scope)? else {
+                return Ok(None);
+            };
+            Ok(Some(Planned {
+                events: vec![config::Event::SecretSet {
+                    name: name.clone(),
+                    rev,
+                }],
+                describe: format!("changed scope of {name}"),
+                rows: Box::new(move |tx| store::put_secret(tx, &reference, now)),
             }))
         }
         Change::SecretRemove { name } => {
-            let secrets = store::secrets(conn).map_err(internal)?;
-            if !secrets.contains_key(&name) {
-                return Err(RpcError::new(
-                    ErrorCode::NotFound,
-                    format!("there is no secret {name}"),
-                ));
-            }
+            let owned = crate::secrets::delivery::remove(core, &name)?;
             Ok(Some(Planned {
                 events: vec![config::Event::SecretRemoved {
                     name: name.clone(),
                     rev,
                 }],
                 describe: format!("removed secret {name}"),
-                rows: Box::new(move |tx| store::delete_secret(tx, &name)),
+                rows: Box::new(move |tx| {
+                    for reference in &owned {
+                        crate::secrets::forget(tx, reference)?;
+                    }
+                    store::delete_secret(tx, &name)
+                }),
             }))
         }
         // MCP catalog
@@ -748,20 +773,12 @@ pub fn plan(core: &Core, machine: &MachineId) -> Result<Plan, RpcError> {
 }
 
 impl Plan {
-    /// The bundle, with the values of the secrets it names that `sealed` holds.
-    pub fn bundle(
-        &self,
-        sealed: &BTreeMap<String, store::SecretRow>,
-        sealer: Option<&Sealer>,
-        force: bool,
-    ) -> Result<Bundle, RpcError> {
+    /// Shared servers can use only secrets allowed for this whole machine.
+    pub fn bundle(&self, core: &Core, machine: &MachineId, force: bool) -> Result<Bundle, RpcError> {
         let mut secrets = Secrets::default();
-        if let Some(sealer) = sealer {
-            for name in &self.secrets {
-                if let Some(row) = sealed.get(name) {
-                    let value = sealer.open(name, &row.sealed).map_err(internal)?;
-                    secrets.0.insert(name.clone(), config::SecretValue(value));
-                }
+        for name in &self.secrets {
+            if let Some(value) = crate::secrets::delivery::loadout(core, name, machine)? {
+                secrets.0.insert(name.clone(), config::SecretValue(value));
             }
         }
         Ok(Bundle {

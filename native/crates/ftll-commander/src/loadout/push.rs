@@ -61,7 +61,7 @@ pub async fn follow(commander: Arc<Commander>, machine: MachineId, link: Link, g
         if !current || link.is_closed() {
             return;
         }
-        match push(&commander, &machine, &link, failed.as_deref()).await {
+        match push(&commander, &machine, &link, generation, failed.as_deref()).await {
             Pushed::Done => retry = None,
             Pushed::Failed(hash) => {
                 failed = Some(hash);
@@ -75,7 +75,13 @@ pub async fn follow(commander: Arc<Commander>, machine: MachineId, link: Link, g
     }
 }
 
-async fn push(commander: &Arc<Commander>, machine: &MachineId, link: &Link, failed: Option<&str>) -> Pushed {
+async fn push(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    link: &Link,
+    generation: Generation,
+    failed: Option<&str>,
+) -> Pushed {
     let force = commander.loadouts().take_force(machine);
     let wanted = machine.clone();
     let planned = commander
@@ -85,11 +91,10 @@ async fn push(commander: &Arc<Commander>, machine: &MachineId, link: &Link, fail
                 .map_err(super::internal)?
                 .remove(&wanted)
                 .unwrap_or_default();
-            let sealed = store::secrets(core.conn()).map_err(super::internal)?;
-            Ok::<_, RpcError>((plan, applied, sealed))
+            Ok::<_, RpcError>((plan, applied))
         })
         .await;
-    let (plan, applied, sealed) = match planned {
+    let (plan, applied) = match planned {
         Ok(planned) => planned,
         Err(error) => {
             tracing::error!(%machine, %error, "could not work out a machine's config");
@@ -103,23 +108,26 @@ async fn push(commander: &Arc<Commander>, machine: &MachineId, link: &Link, fail
     if !force && failed == Some(plan.hash.as_str()) {
         return Pushed::Failed(plan.hash);
     }
-    let sealer = if plan.secrets.is_empty() {
-        None
-    } else {
-        match commander.loadouts().sealer().await {
-            Ok(sealer) => Some(sealer),
-            Err(error) => {
-                tracing::error!(%machine, %error, "could not open the secrets key");
-                record_failure(commander, machine, plan.rev, &plan.hash, &error.message).await;
-                return Pushed::Failed(plan.hash);
+    let wanted = machine.clone();
+    let (rev, hash) = (plan.rev, plan.hash.clone());
+    let bundle = match commander
+        .read(move |core| {
+            if !core.is_current(&wanted, generation)
+                || store::rev(core.conn()).map_err(super::internal)? != plan.rev
+            {
+                return Err(RpcError::new(
+                    ftll_protocol::ErrorCode::Conflict,
+                    "The loadout changed before delivery.",
+                ));
             }
-        }
-    };
-    let bundle = match plan.bundle(&sealed, sealer.as_deref(), force) {
+            plan.bundle(core, &wanted, force)
+        })
+        .await
+    {
         Ok(bundle) => bundle,
         Err(error) => {
-            record_failure(commander, machine, plan.rev, &plan.hash, &error.message).await;
-            return Pushed::Failed(plan.hash);
+            record_failure(commander, machine, rev, &hash, &error.message).await;
+            return Pushed::Failed(hash);
         }
     };
     let (rev, hash) = (bundle.rev, bundle.hash.clone());

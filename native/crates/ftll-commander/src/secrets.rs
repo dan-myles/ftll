@@ -9,6 +9,9 @@
 //! as long as one use needs it, and **never while holding the commander's lock**: the recording
 //! takes it.
 
+pub(crate) mod delivery;
+pub(crate) mod tool;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -39,6 +42,12 @@ pub const SECRETS: Subject = Subject {
         PRIMARY KEY (scheme, name)
     );
     ",
+        // 2: a use names a dispatch, never its payload. Claims survive a commander restart.
+        "CREATE TABLE secret_uses (
+             id INTEGER PRIMARY KEY, name TEXT NOT NULL, details TEXT NOT NULL
+         );
+         CREATE INDEX secret_uses_by_name ON secret_uses(name, id);
+         CREATE TABLE secret_dispatch (request TEXT PRIMARY KEY, at INTEGER NOT NULL);",
     ],
     legacy: &[],
 };
@@ -78,7 +87,7 @@ fn references(conn: &Connection) -> rusqlite::Result<Vec<SecretRef>> {
     Ok(out)
 }
 
-fn record(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
+pub(crate) fn record(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO secret_refs (scheme, name, reference) VALUES (?1, ?2, ?3)
          ON CONFLICT (scheme, name) DO UPDATE SET reference = ?3",
@@ -91,7 +100,7 @@ fn record(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn forget(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
+pub(crate) fn forget(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM secret_refs WHERE scheme = ?1 AND name = ?2",
         params![reference.scheme.as_str(), reference.name.as_str()],
@@ -314,7 +323,10 @@ impl Secrets {
             {
                 continue;
             }
-            let _ = vault.mark_tried(&reference);
+            if vault.mark_tried(&reference).is_err() {
+                left.push(reference.name.to_string());
+                continue;
+            }
             let from = if reference.scheme == Scheme::File {
                 KeychainStore::file(&self.dir)
             } else {
@@ -478,6 +490,7 @@ fn refused(error: SecretError) -> RpcError {
 /// Answers one `secret.*` command from an app.
 pub async fn command(
     commander: &Arc<Commander>,
+    id: ftll_protocol::RequestId,
     command: Command,
     delivery: Delivery,
 ) -> Result<ftll_protocol::Reply, RpcError> {
@@ -490,11 +503,61 @@ pub async fn command(
     command
         .validate()
         .map_err(|error| RpcError::new(ErrorCode::BadRequest, error))?;
+    // Settings and the CLI edit the same agent secrets. Internal names such as Boat's
+    // provider/boat/api-key stay outside the environment namespace.
+    let command = match command {
+        Command::Policy { name } => return delivery::policy(commander, name).await,
+        Command::SetScope { name, scope } => {
+            crate::loadout::set_scope(commander, id, name.clone(), scope).await?;
+            return delivery::policy(commander, name).await;
+        }
+        Command::Set { name, value }
+            if ftll_protocol::config::is_secret_name(&name)
+                && commander.secrets_state().active().0 == Store::Vault =>
+        {
+            let value = ftll_protocol::config::SecretValue(value.expose().to_owned());
+            crate::loadout::command(
+                commander,
+                id,
+                ftll_protocol::config::Command::SecretSet { name, value },
+            )
+            .await?;
+            Command::Overview
+        }
+        Command::Remove { name } if ftll_protocol::config::is_secret_name(&name) => {
+            let wanted = name.clone();
+            if commander
+                .read(move |core| {
+                    crate::loadout::store::secrets(core.conn()).map(|rows| rows.contains_key(&wanted))
+                })
+                .await
+                .map_err(delivery::internal)?
+            {
+                if commander.secrets_state().active().0 != Store::Vault {
+                    return Err(RpcError::new(
+                        ErrorCode::Conflict,
+                        "Select the FTLL Vault to remove a loadout secret.",
+                    ));
+                }
+                crate::loadout::command(
+                    commander,
+                    id,
+                    ftll_protocol::config::Command::SecretRemove { name },
+                )
+                .await?;
+                Command::Overview
+            } else {
+                Command::Remove { name }
+            }
+        }
+        other => other,
+    };
     let commander = commander.clone();
     tokio::task::spawn_blocking(move || {
         let secrets = commander.secrets_state();
         let name = |name: &str| SecretName::new(name).map_err(refused);
         match command {
+            Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
             Command::Overview => {}
             Command::UseStore { store } => secrets.use_store(store).map_err(refused)?,
             Command::Set { name: which, value } => {

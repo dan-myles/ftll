@@ -2334,6 +2334,7 @@ name = "ftll-commander"
 version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.22.1",
  "ftll-backend",
  "ftll-client",
  "ftll-commander",
@@ -2585,6 +2586,7 @@ dependencies = [
  "tracing",
  "uuid",
  "vte",
+ "zeroize",
 ]
 
 [[package]]

@@ -132,7 +132,17 @@ pub async fn register(
         .iter()
         .map(|credential| ("authorization".to_owned(), format!("Bearer {}", credential.0)))
         .collect();
-    let (mut session, _) = Http::connect(executor.http(), &target.url, headers).await?;
+    let (mut session, _) = Http::connect(
+        executor.http(),
+        &target.url,
+        headers,
+        target
+            .credential
+            .iter()
+            .map(|key| ftll_protocol::credential::Secret::new(&key.0))
+            .collect(),
+    )
+    .await?;
     let framework = call(
         &mut session,
         "tools.executor.framework.release",

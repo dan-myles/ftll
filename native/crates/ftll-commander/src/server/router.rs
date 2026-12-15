@@ -286,7 +286,7 @@ async fn answer(
         // BYOK (K1)
         Command::Account(command) => crate::credentials::command(commander, id, command, delivery).await,
         // Portable secrets (K2)
-        Command::Secret(command) => crate::secrets::command(commander, command, delivery).await,
+        Command::Secret(command) => crate::secrets::command(commander, id, command, delivery).await,
         // Issues agents file (I1)
         Command::Feedback(command) => crate::feedback::command::command(commander, id, command).await,
         // The Chief of Staff (C1)

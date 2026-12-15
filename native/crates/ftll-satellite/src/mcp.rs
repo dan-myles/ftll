@@ -338,6 +338,7 @@ impl<B: Backend> ftll_mcp::Host for Host<B> {
 /// Sends `call` to the commander on the link in `uplink` and returns what it answered. See the
 /// module docs for what happens when the link is down or drops.
 pub async fn forward(uplink: &UplinkSlot, call: ToolCall, timeout: Duration, relink: Duration) -> ToolResult {
+    let secret = call.tool == ftll_mcp::tools::secret::NAME;
     let payload = match Payload::json(&Uplink::ToolCall(call)) {
         Ok(payload) => payload,
         Err(error) => return ToolResult::error(format!("FTLL could not send the call: {error}")),
@@ -359,6 +360,7 @@ pub async fn forward(uplink: &UplinkSlot, call: ToolCall, timeout: Duration, rel
             let back = tokio::time::timeout_at(deadline.into(), links.changed()).await;
             if !matches!(back, Ok(Ok(()))) {
                 return ToolResult::error(match dropped_at {
+                    None if secret => "The commander isn't reachable. FTLL can't use secrets. Nothing ran.",
                     None => UNREACHABLE,
                     Some(_) => {
                         "The link to FTLL's commander dropped while this call ran, and isn't back, so it may \

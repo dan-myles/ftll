@@ -17,6 +17,7 @@ use ftll_secrets::{Metadata, SecretName, SecretValue};
 
 use super::*;
 
+const LOADOUT: &str = "ftll-issue-loadout-canary-702272";
 const CANARY: &str = "ftll-canary-issue-7e2c-not-a-real-key";
 
 fn issue_reply(reply: Result<Reply, ftll_protocol::RpcError>) -> wire::Issue {
@@ -72,6 +73,12 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
     .await
     .unwrap();
 
+    app.command(Command::Config(ftll_protocol::config::Command::SecretSet {
+        name: "ISSUE".into(),
+        value: ftll_protocol::config::SecretValue(LOADOUT.into()),
+    }))
+    .await
+    .unwrap();
     let one = create(&mut app, &project, "sat-1").await;
     let two = create(&mut app, &project, "sat-2").await;
     let mut wire_text = Vec::new();
@@ -83,7 +90,7 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
             "intent": "Run the test suite before landing the task.",
             "details": format!(
                 "`mise run test` failed on build-07 in /srv/ftll/cache/x.lock: 401 with Authorization: Bearer \
-        abcdefghijklmnopqrstuvwxyz0123 and key {CANARY}"
+        abcdefghijklmnopqrstuvwxyz0123 and key {CANARY} and {LOADOUT}"
             ),
             "tags": ["ci", "mise"],
         });
@@ -286,7 +293,9 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
     // The canary is in no reply, and in no issue row.
     for text in &wire_text {
         assert!(
-            !text.contains(CANARY) && !text.contains("abcdefghijklmnopqrstuvwxyz0123"),
+            !text.contains(CANARY)
+                && !text.contains(LOADOUT)
+                && !text.contains("abcdefghijklmnopqrstuvwxyz0123"),
             "{text}"
         );
     }
@@ -307,7 +316,7 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
     }
     assert!(stored.len() >= 4);
     for row in stored {
-        assert!(!row.contains(CANARY), "{row}");
+        assert!(!row.contains(CANARY) && !row.contains(LOADOUT), "{row}");
     }
 }
 

@@ -42,19 +42,28 @@ impl Sealer {
         })
     }
 
+    /// Read an old key for migration. Never create a replacement for a missing key.
+    pub(crate) fn existing(
+        keychain: &ftll_keychain::Keychain,
+        account: &str,
+    ) -> std::io::Result<Option<Self>> {
+        let Some(stored) = keychain.get(account)? else {
+            return Ok(None);
+        };
+        let stored = zeroize::Zeroizing::new(stored);
+        let bytes = zeroize::Zeroizing::new(
+            unhex(stored.trim())
+                .filter(|bytes| bytes.len() == KEY_LEN)
+                .ok_or_else(|| std::io::Error::other("The secrets key is damaged."))?,
+        );
+        Self::from_bytes(&bytes).map(Some)
+    }
+
     /// The key filed as `account` in `keychain`, made and filed there first if there is none.
     /// Blocking: it may ask the OS.
     pub fn load(keychain: &ftll_keychain::Keychain, account: &str) -> std::io::Result<Self> {
-        if let Some(stored) = keychain.get(account)? {
-            let bytes = unhex(stored.trim())
-                .filter(|bytes| bytes.len() == KEY_LEN)
-                .ok_or_else(|| {
-                    std::io::Error::other(format!(
-                        "the secrets key in {} is damaged; FTLL can't read the secrets it sealed",
-                        keychain.store().describe()
-                    ))
-                })?;
-            return Self::from_bytes(&bytes);
+        if let Some(key) = Self::existing(keychain, account)? {
+            return Ok(key);
         }
         let mut bytes = [0u8; KEY_LEN];
         SystemRandom::new()

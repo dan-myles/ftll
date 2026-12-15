@@ -556,6 +556,43 @@ async fn secrets_reach_the_backend_in_memory_and_no_file_holds_them() {
     assert_eq!(secrets[0].used_by, ["tools"]);
     assert!(!format!("{listed:?}").contains(VALUE));
 
+    // A shared server has a machine, but can't claim a particular project's or worker's scope.
+    for restrict_kind in [false, true] {
+        world
+            .app
+            .command(Command::Secret(ftll_protocol::secret::Command::SetScope {
+                name: "TOKEN".into(),
+                scope: ftll_protocol::secret::Scope {
+                    machines: vec!["s1".into()],
+                    kinds: if restrict_kind {
+                        vec!["worker".into()]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+            }))
+            .await
+            .unwrap();
+        world.settled(&["s1", "s2"]).await;
+        for (index, (daemon, _, _)) in world.satellites.iter().enumerate() {
+            let allowed = index == 0 && !restrict_kind;
+            assert_eq!(
+                daemon
+                    .restarts
+                    .secrets
+                    .lock()
+                    .unwrap()
+                    .contains_key("FTLL_SECRET_TOKEN"),
+                allowed
+            );
+            assert_eq!(
+                world.opencode_json(index)["mcp"]["servers"]["github"]["disabled"] == true,
+                !allowed
+            );
+        }
+    }
+
     // No file under the commander's or either satellite's data folder holds the value: SQLite
     // databases and their journals, mirrors, blobs, the config folders.
     let mut every = Vec::new();

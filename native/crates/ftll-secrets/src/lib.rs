@@ -83,7 +83,7 @@ impl fmt::Display for Scheme {
 
 /// A secret's name in its store: `boat/api-key`, or a loadout's `GITHUB_TOKEN`. ASCII letters,
 /// digits and `._-/`,
-/// starting with a letter or digit, no empty or dot-only segments, at most [`MAX_NAME`] bytes. The
+/// starting with a letter, digit or underscore, no empty or dot-only segments, at most [`MAX_NAME`] bytes. The
 /// same rule holds in every store, so a name can be a file name, a keychain account or a helper's
 /// argument without quoting.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -101,7 +101,7 @@ impl SecretName {
             && name
                 .split('/')
                 .all(|segment| !segment.is_empty() && segment.bytes().any(|b| b != b'.'))
-            && name.as_bytes()[0].is_ascii_alphanumeric();
+            && (name.as_bytes()[0].is_ascii_alphanumeric() || name.starts_with('_'));
         if valid {
             Ok(Self(name))
         } else {

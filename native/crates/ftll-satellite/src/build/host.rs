@@ -153,6 +153,14 @@ impl Host {
 
     /// Starts `start`, or answers for the run of it this machine has.
     pub async fn start(self: &Arc<Self>, start: Start) -> Result<HostStatus, RpcError> {
+        self.start_on(start, None).await
+    }
+
+    pub(super) async fn start_on(
+        self: &Arc<Self>,
+        start: Start,
+        link: Option<Link>,
+    ) -> Result<HostStatus, RpcError> {
         check_id(&start.build)?;
         start
             .spec
@@ -195,7 +203,7 @@ impl Host {
         let build = start.build.clone();
         let id = build.clone();
         tokio::spawn(async move {
-            let result = host.execute(&start).await;
+            let result = host.execute(&start, link.as_ref()).await;
             let path = host.run_dir(&build);
             let bytes = serde_json::to_vec(&result).unwrap_or_default();
             let written = tokio::task::spawn_blocking(move || {
@@ -322,7 +330,7 @@ impl Host {
     }
 
     /// Syncs and runs `start`, returning how it ended.
-    async fn execute(&self, start: &Start) -> HostStatus {
+    async fn execute(&self, start: &Start, link: Option<&Link>) -> HostStatus {
         let run = self.run_dir(&start.build);
         let log = run.join("log");
         let note = |text: String| {
@@ -391,7 +399,11 @@ impl Host {
         };
         note(format!("$ {}", start.spec.command)).await;
         let began = Instant::now();
-        let outcome = run_command(start, &cwd, &log, &mut stop).await;
+        let outcome = if start.spec.has_secrets() {
+            super::secret::build(start, &cwd, &log, link, stop).await
+        } else {
+            run_command(start, &cwd, &log, &mut stop).await
+        };
         let (exit_code, error, cancelled) = match outcome {
             Ok(Exit::Code(code)) => {
                 note(format!(
@@ -582,7 +594,7 @@ impl Host {
     }
 }
 
-enum Exit {
+pub(super) enum Exit {
     Code(i32),
     Signal,
     Stopped,
@@ -651,7 +663,7 @@ async fn run_command(
 }
 
 /// SIGTERM to the group, SIGKILL after [`STOP_GRACE`].
-async fn end_group(group: Option<u32>, child: &mut tokio::process::Child) {
+pub(super) async fn end_group(group: Option<u32>, child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(group) = group.and_then(|g| i32::try_from(g).ok()) {
         use nix::sys::signal::{SIGKILL, SIGTERM, killpg};

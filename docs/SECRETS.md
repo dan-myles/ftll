@@ -202,13 +202,9 @@ suit the commander and satellite model. These parts carry over without inventing
   Deadbolt's identity for it.
 - **Removal rotates forward, not back.** Like Deadbolt, a removed commander can't be made to
   forget what it held. FTLL's answer is the same: remove it, then rotate the real keys.
-- **Values move only to where they're used.** The commander resolves a secret and uses it itself
-  (the Boat key, for one HTTP call). Where a worker must have a value (a job's env), the proposed
-  cross-machine design delivers only values the job names explicitly, scoped to the job,
-  short-lived where the provider allows, over the authenticated link to that worker. The value is
-  never stored there, and is rotated after loss. A job can still read or leak its own env.
-  Cross-machine delivery and headless unlock aren't built or verified yet. Today the only value
-  that reaches a satellite is an agent's provider key, on the existing BYOK path (`docs/BYOK.md`).
+- A Boat key stays on the commander. A worker that needs a secret gets only the values named
+  in its command, over its authenticated link (§8.4). Provider accounts use the separate
+  [BYOK path](BYOK.md).
 
 Copying Deadbolt's sync crypto (epoch frames, per-device key wrapping) into FTLL would be the
 biggest piece of new crypto in the project, from an unaudited alpha. If FTLL ever needs a vault
@@ -344,17 +340,17 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 - **Another user on the same machine.** Both files are 0600 in a 0700 folder.
 - **A leaked backup or export.** A nightly backup holds no vault. An export holds the vault's key
   only sealed under its passphrase. Time Machine is told to skip the vault folder.
-- **Leaks into transcripts, prompts, logs and issues.** Values are never returned to the model, put
-  in a prompt or logged. Every resolved value is scrubbed from command output before an agent or a
-  transcript sees it (§8.4), along with its base64, hex and URL-encoded forms.
-- **A satellite's disk.** A satellite never holds the vault or its key. It gets one value at a time,
-  over its end-to-end encrypted iroh link, only for the command that names it. It keeps the value in
-  memory for that child process and writes it nowhere (§8.4).
+- **Accidental disclosure.** FTLL scrubs direct command and build output before writing a log
+  or returning a result. The issue reporter checks current values and common token formats.
+- **A satellite's disk.** The satellite never gets the vault or its key. FTLL keeps command
+  environments in memory. The command itself has the user's filesystem and network access.
+  Use a separate value for an external OpenCode server's password. That setting explicitly
+  stores its password in the satellite keychain for startup.
 - **The relay.** Values cross only inside the iroh link's encryption. The relay forwards ciphertext.
 - **A tampered vault file.** A row edited, moved, rolled back or rescoped doesn't open (§8.1).
 - **A revoked machine,** from then on. Revoking a satellite closes its link, so it gets nothing
-  new. Whatever it already received, it may have kept: rotate those secrets. Settings › Secrets
-  lists what each machine received (§8.5).
+  new. Whatever it already received, it may have kept: rotate those secrets. The audit records
+  which machines the commander authorized (§8.5).
 
 **What it does not protect against**
 
@@ -377,44 +373,81 @@ What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or 
 
 ### 8.4 Use
 
-- **By reference, everywhere.** `secret:NAME` in loadouts, MCP server env, `ftll_build` and the
-  agent tool `ftll_secret` (`list`: names and scopes only; `run`: a command with the named secrets
-  in its environment).
-- **Just in time.** The commander resolves a value only when a command that names it starts. It
-  sends the value to that command's satellite on the satellite's own link, never queued in an
-  outbox, and never through a reply an agent sees. The satellite passes it to the child process as
-  an environment variable, scrubs the value and its encodings from the child's output, and drops it
-  when the child exits. Nothing is written to the satellite's disk, logs or transcripts.
-- **Fail closed.** When the commander is down, or the link is, nothing resolves, and the command
-  fails with "The commander isn't reachable, so FTLL can't use secret NAME." No cache.
-- **Scopes.** Fleet-wide by default, as the user asked. Each secret may be narrowed to projects,
-  machines, or kinds of agent (the commander, PMs, captains, workers). The commander checks the
-  scope against the caller it knows from the link, never from an argument.
+Set a value with `ftll secret set DEPLOY`. The CLI reads it from standard input or a hidden prompt.
+An agent in a thread can call `ftll_secret` with either of these arguments.
+
+```json
+{"action":"list"}
+```
+
+```json
+{"action":"run","env":{"TOKEN":"secret:DEPLOY"},"command":"./deploy --check","timeout":60}
+```
+
+`list` returns the names and scopes allowed in this thread. If `more` is true, pass the last name
+as `after`. The agent never receives a value through this API. A provider reference such as
+`provider/boat/api-key` stays private. Only a loadout name backed by a current Vault reference
+qualifies.
+
+`run` starts a shell in the thread's checkout. The default timeout is 60 seconds and the maximum
+is 600. Unless the thread has full access, the Inbox asks the user to approve this one command
+and its named variables. A build grant applies only to builds.
+
+`ftll_build` takes the same references in `env`. The queue stores the references. After syncing
+the checkout, the assigned host asks for the environment by build ID on its live link. The
+commander checks the assignment, cancellation and caller again. A build with secrets can't
+publish artifacts. Run packaging as a separate build.
+
+The commander sends values over the authenticated satellite link. An iroh relay sees ciphertext.
+No live commander means no new command environment. The satellite combines both output streams
+in memory and masks the literal values, JSON escapes, base64, hex and percent-encoded forms.
+FTLL withholds output over 1 MiB and limits a direct reply to 10 KiB of scrubbed text. A command
+can still write a file, send data elsewhere or print a different encoding (§8.3).
+
+**Scopes.** Empty lists allow the fleet. Each nonempty list must match the thread's project ID,
+the machine running the command or build, or the agent kind (`commander`, `pm`, `captain` or
+`worker`). FTLL derives these from the link, the thread mirror and the build queue. An admin
+uses `secret.set_scope` to change the policy. Rotation preserves it.
+
+**Shared servers.** An MCP server in a loadout runs under the machine's shared OpenCode service.
+An authorized machine receives the values in `config.apply`. The service holds them in its
+environment until it restarts when idle. It can keep running while disconnected. A project or
+agent-kind restriction withholds that secret from shared services. A commander catalog server
+gets its environment or headers when the commander resolves the entry. FTLL suppresses local
+stderr for these entries and checks MCP replies for the values before returning them.
 
 ### 8.5 Lifecycle and audit
 
-- `ftll secret set NAME` (the value from stdin, or typed unseen) and Settings › Secrets add or
-  replace a secret. A replacement is a rotation: the version goes up and the reference stays.
-- **Revoke** removes a secret from the Vault. The next use fails, saying it was removed. A secret
-  the migration copied from the file store has that copy removed too. One copied from the macOS
-  keychain keeps its keychain entry, because deleting it can ask the user: rotate it at its
-  provider.
-- **Move:** `ftll export` carries the vault, with its key sealed under the export's passphrase.
-  `ftll import` on the new commander puts both back, private, and every reference resolves there.
-- **Audit:** every use is recorded on the commander: which secret, which machine, which thread or
-  agent, which command, and when. Never the value. Settings › Secrets shows the record, and lists
-  what each machine has received.
+- `ftll secret set NAME` and Settings › Secrets with the Vault selected add or replace an
+  environment name. A changed value advances the version. If the commander stops between
+  writing the vault and recording the reference, delivery refuses a version mismatch. Set
+  the value again to finish the change.
+- `ftll secret rm NAME` revokes future use. It cannot recall a value already sent to a process.
+  Rotate it at its provider. A migrated file copy is removed. The macOS keychain original stays
+  because deleting it can prompt.
+- `ftll export` seals the vault key under the export passphrase. `ftll import` restores the vault,
+  its policies, references and audit.
+- `secret.policy` needs read access. It returns the scope and the last 100 uses of that name,
+  including after revocation. The commander records the time, action, machine and, for jobs,
+  thread, project and agent kind. It stores no shell text, output or value in the audit.
+  A record means the commander authorized delivery. It cannot prove the child started.
+- The commander commits the audit and the dispatch claim together before sending a command or
+  build environment. A retry of a finished call gets the saved, scrubbed answer. If the reply
+  was lost, the claim prevents a second launch. Check the command's effects before starting
+  another one.
 
 ### 8.6 Migration, and what goes
 
 - On the first start with the Vault, the commander copies every secret its keychain store holds into
-  the Vault, and leaves the keychain entries in place. (The loadout secrets the old sealer holds
-  follow with just-in-time delivery, PR 2.) Each old secret is tried **once**. A keychain item an
+  the Vault, and leaves the keychain entries in place. Each old secret is tried **once**. A keychain item an
   earlier FTLL build wrote may ask once, because of the code-hash rule in §8.2. If the read is
   denied, it isn't asked again: Settings › Secrets lists it to set again. When the Vault already
   holds that name with another value, the old reference isn't pointed at it. It's listed too. Existing references keep working. Boat's key, for example, is `keychain:provider/boat/api-key`.
   The Vault answers a `keychain` or `file` reference by name once it has copied that name
   (`SecretStore::accepts`). New references are made as `vault`.
+- The commander tries the old loadout key once before starting services. A successful migration
+  replaces the old ciphertext with a reference. A missing key or conflicting value leaves the
+  old row sealed and unusable. Set the affected name again to supply the intended value.
 - Secrets in Deadbolt or an operator vault aren't copied: FTLL can't read them without that vault.
   Settings › Secrets asks to enter them again, or to import them through the helper while it's
   unlocked.

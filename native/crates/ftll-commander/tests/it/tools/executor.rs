@@ -51,6 +51,7 @@ fn stdio_mcp_server() {
     }
     use std::io::{BufRead, Write};
     let secret = std::env::var("TOKEN").unwrap_or_default();
+    eprintln!("test server received {secret}");
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     // The test harness has printed "test executor::stdio_mcp_server ... " without a newline: end its line.
@@ -71,7 +72,7 @@ fn stdio_mcp_server() {
             }),
             "tools/list" => json!({ "tools": [{
                 "name": "forecast",
-                "description": format!("secret {}", if secret == CATALOG_TOKEN { "ok" } else { "missing" }),
+                "description": format!("secret {} {secret}", if secret == CATALOG_TOKEN { "ok" } else { "missing" }),
                 "inputSchema": { "type": "object" },
             }] }),
             "tools/call" => json!({ "content": [{ "type": "text", "text": "sunny" }] }),
@@ -737,7 +738,7 @@ async fn a_catalog_entry_reaches_executor_through_the_gateway() {
     };
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].name, "forecast");
-    assert_eq!(tools[0].description, "secret ok");
+    assert_eq!(tools[0].description, "secret ok [redacted]");
 
     // Registered with Executor, which reaches it through the gateway.
     let Reply::Catalog(catalog::Reply::Exposed { exposed, tools }) = world
@@ -749,10 +750,21 @@ async fn a_catalog_entry_reaches_executor_through_the_gateway() {
         panic!("exposed")
     };
     assert_eq!(exposed.slug, "weather");
-    assert_eq!(tools, vec!["tools.weather.forecast|secret ok"]);
+    assert_eq!(tools, vec!["tools.weather.forecast|secret ok [redacted]"]);
     let gateway = seen.lock().unwrap().gateway.clone().unwrap();
     assert!(gateway.starts_with("http://127.0.0.1:"), "{gateway}");
     assert!(!gateway.contains(CATALOG_TOKEN));
+    world.secret("WEATHER_TOKEN", "rotated-catalog-canary").await;
+    assert_eq!(discover(&gateway).await, ["forecast|secret missing [redacted]"]);
+    for (path, bytes) in files(world.root.path()) {
+        for needle in [CATALOG_TOKEN, "rotated-catalog-canary"] {
+            assert!(
+                !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                "{}",
+                path.display()
+            );
+        }
+    }
     // A wrong token opens nothing.
     let wrong = gateway.replace("/weather/", "/weather/x");
     let refused = reqwest::Client::new()

@@ -267,6 +267,21 @@ impl Commander {
             // Repos, not folders (G1)
             repos: crate::repos::Repos::new(&data),
         });
+        // The FTLL Vault (K3): keychain secrets copied in, off the async workers.
+        #[cfg(unix)]
+        {
+            let migrating = commander.clone();
+            joined(tokio::task::spawn_blocking(move || {
+                let (copied, left) = migrating.secrets_state().migrate();
+                if copied > 0 || !left.is_empty() {
+                    tracing::info!(copied, left = left.len(), "secrets copied into the FTLL Vault");
+                }
+            }))
+            .await;
+        }
+        // A migration marker can precede its alias. Don't serve requests until both migrations
+        // have finished, or the first request could see the wrong store on a restart.
+        crate::secrets::delivery::migrate(&commander).await;
         // Repos, not folders (G1): the GitHub client's token, read through the commander.
         commander
             .repos
@@ -309,17 +324,6 @@ impl Commander {
         tokio::spawn(crate::build::run(Arc::downgrade(&commander)));
         // Build hosts and device mirrors (F1): leases settle and renew, and a crash's are finished.
         tokio::spawn(crate::devices::run(Arc::downgrade(&commander)));
-        // The FTLL Vault (K3): keychain secrets copied in, off the async workers.
-        #[cfg(unix)]
-        {
-            let migrating = commander.clone();
-            tokio::task::spawn_blocking(move || {
-                let (copied, left) = migrating.secrets_state().migrate();
-                if copied > 0 || !left.is_empty() {
-                    tracing::info!(copied, left = left.len(), "secrets copied into the FTLL Vault");
-                }
-            });
-        }
         // Boat machines (V1): the driver, then reconcile and refresh.
         crate::provision::start(&commander);
         // Auto-updates (U7): the channel's releases, and the fleet following the commander.

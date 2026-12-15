@@ -66,6 +66,8 @@ pub const CONFIG: Subject = Subject {
     CREATE TABLE config_receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX config_receipts_by_age ON config_receipts (at);
     ",
+        // 2: legacy ciphertext stays until the vault holds it. No prompt on a second start.
+        "ALTER TABLE config_secrets ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;",
     ],
     legacy: &[],
 };
@@ -169,7 +171,7 @@ pub fn assignments(conn: &Connection) -> Result<Vec<Assignment>> {
     Ok(out)
 }
 
-/// A sealed secret.
+/// A loadout reference. Only unmigrated rows still hold legacy ciphertext.
 #[derive(Debug, Clone)]
 pub struct SecretRow {
     pub sealed: Vec<u8>,
@@ -289,12 +291,17 @@ pub fn unassign(tx: &Transaction<'_>, assignment: &Assignment) -> Result<()> {
     Ok(())
 }
 
-pub fn put_secret(tx: &Transaction<'_>, name: &str, sealed: &[u8], at: Millis) -> Result<()> {
+pub fn put_secret(tx: &Transaction<'_>, reference: &ftll_secrets::SecretRef, at: Millis) -> Result<()> {
+    crate::secrets::record(tx, reference)?;
+    let name = reference.name.as_str();
+    // A remove and re-add may coalesce into one push. Never reuse the old bundle hash.
     tx.execute(
-        "INSERT INTO config_secrets (name, sealed, version, created_at, updated_at) VALUES (?1, ?2, 1, ?3, ?3)
-         ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, version = config_secrets.version + 1,
+        "INSERT INTO config_secrets (name, sealed, version, created_at, updated_at)
+         VALUES (?1, x'', (SELECT COALESCE(MAX(rev), 0) + 1 FROM config_revisions), ?2, ?2)
+         ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed,
+         version = MAX(config_secrets.version + 1, excluded.version),
          updated_at = excluded.updated_at",
-        params![name, sealed, at],
+        params![name, at],
     )?;
     Ok(())
 }

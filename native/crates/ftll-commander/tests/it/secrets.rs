@@ -345,12 +345,7 @@ async fn a_restart_moves_keychain_secrets_into_the_vault_and_old_references_keep
 
     // After: no store was ever chosen, so the Vault is the default, and it takes the secret in.
     let commander = Commander::open(&dir, "hq").await.unwrap();
-    let state = commander.clone();
-    let (copied, left) = tokio::task::spawn_blocking(move || state.secrets_state().migrate())
-        .await
-        .unwrap();
-    assert!(left.is_empty(), "{left:?}");
-    assert!(copied <= 1, "the start may already have copied it");
+    // The first read must already work, without a second migration or a polling loop.
     let store = commander.secrets();
     assert_eq!(store.scheme(), ftll_secrets::Scheme::Vault);
     let (resolved, scrubbed, page) = {
@@ -555,4 +550,268 @@ async fn an_older_vault_spliced_into_a_bundle_is_refused() {
     .unwrap()
     .unwrap_err();
     assert!(error.to_string().contains("was replaced"), "{error}");
+}
+
+/// Real uplinks, real shells. Neither the checkout nor the build host receives a cached copy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_output() {
+    use crate::routing::{self, HEARTBEAT, add, create, folder, linked, local, prepared};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ftll_protocol::{RequestId, RuntimeMode, config, placement::Place, tool::ToolCall};
+    use ftll_satellite::mcp::{UplinkSlot, forward};
+    use serde_json::{Value, json};
+
+    let root = tempfile::tempdir().unwrap();
+    let (hq, addr, _serve) = routing::commander(&root.path().join("hq"), None).await;
+    let mut worker = Daemon::start(&prepared(root.path(), "worker")).await;
+    worker.dial_commander("worker", local(&hq, addr), HEARTBEAT);
+    routing::online(&hq, "worker").await;
+    let mut host = Daemon::start(&prepared(root.path(), "host")).await;
+    host.dial_commander("host", local(&hq, addr), HEARTBEAT);
+    routing::online(&hq, "host").await;
+    let mut app = linked(&hq, addr).await;
+    let repo = folder(root.path(), "checkout");
+    for args in [
+        vec!["init", "-q"],
+        vec![
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+        ],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let project = add(&mut app, &repo, "worker", None).await;
+    let thread = create(
+        &mut app,
+        &project,
+        Place::Machine {
+            machine: "worker".into(),
+        },
+    )
+    .await;
+    let name = "DEPLOY";
+    let call = |id: &str, args: Value| ToolCall {
+        request: RequestId(id.into()),
+        caller: thread.id.clone(),
+        run: None,
+        tool: "secret".into(),
+        arguments: args,
+        upload: None,
+        checkout: None,
+    };
+    let job = |id: &str| {
+        call(
+            id,
+            json!({"action":"run", "env":{"TOKEN":"secret:DEPLOY"},
+        "command":r#"test -n "$TOKEN" || exit 9; printf '%s' "$TOKEN"; printf '\n' >&2; printf '%s' "$TOKEN" | base64; printf '%s' "$TOKEN" >&2; case "$TOKEN" in *rotated) echo NEW;; *) echo OLD;; esac"#}),
+        )
+    };
+    let run = |call| forward(&worker.uplink, call, WAIT, WAIT);
+    let set = |value: &str| {
+        Command::Config(config::Command::SecretSet {
+            name: name.into(),
+            value: config::SecretValue(value.into()),
+        })
+    };
+    app.command(set(CANARY)).await.unwrap();
+    // Before full access, a user can decline. An agent cannot approve its own question.
+    let pending = {
+        let uplink = worker.uplink.clone();
+        let request = job("ask");
+        tokio::spawn(async move { forward(&uplink, request, WAIT, WAIT).await })
+    };
+    let mut changed = hq.queue_signal().subscribe();
+    let question = tokio::time::timeout(WAIT, async {
+        loop {
+            changed.borrow_and_update();
+            if let Reply::Questions { questions } = app
+                .command(Command::Tool(ftll_protocol::tool::Command::Questions))
+                .await
+                .unwrap()
+                && let Some(q) = questions
+                    .into_iter()
+                    .find(|q| q.id.as_str().starts_with("vault:"))
+            {
+                break q;
+            }
+            changed.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert!(question.text.contains("TOKEN=secret:DEPLOY") && !question.text.contains(CANARY));
+    let mut self_grant = call(
+        "self-grant",
+        json!({"action":"answer_question", "question":question.id, "answer":"Allow once"}),
+    );
+    self_grant.tool = "queue".into();
+    let refused = run(self_grant).await;
+    assert!(
+        refused.error && refused.text.contains("Only the user"),
+        "{}",
+        refused.text
+    );
+    app.command(Command::Tool(ftll_protocol::tool::Command::Answer {
+        question: question.id,
+        answer: "Decline".into(),
+    }))
+    .await
+    .unwrap();
+    let declined = pending.await.unwrap();
+    assert!(declined.error && declined.text.contains("declined"));
+
+    app.command(Command::ThreadRuntimeModeSet {
+        thread: thread.id.clone(),
+        mode: RuntimeMode::FullAccess,
+    })
+    .await
+    .unwrap();
+    app.command(Command::Settings(ftll_protocol::settings::Command::Set {
+        key: ftll_protocol::fleet::BUILD.into(),
+        level: ftll_protocol::settings::Level::Machine {
+            machine: "host".into(),
+        },
+        value: Some(json!(true)),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let id = thread.id.clone();
+            if hq
+                .read(move |core| {
+                    core.thread_log(&id)
+                        .and_then(|log| core.mirror_store(log))
+                        .and_then(|s| s.thread(&id).unwrap())
+                        .is_some_and(|t| t.runtime_mode == RuntimeMode::FullAccess)
+                })
+                .await
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let listed = run(call("list", json!({"action":"list"}))).await;
+    assert!(!listed.error && listed.text.contains(name) && !listed.text.contains(CANARY));
+    assert!(
+        run(call("spoof", json!({"action":"list","thread":thread.id})))
+            .await
+            .error
+    );
+    assert!(
+        forward(&host.uplink, job("wrong-machine"), WAIT, WAIT)
+            .await
+            .error
+    );
+    let (one, again) = tokio::join!(run(job("first")), run(job("first")));
+    assert_eq!(one, again);
+    let check = |result: &ftll_protocol::tool::ToolResult, expected: &str| {
+        assert!(!result.text.contains(CANARY) && !result.text.contains(&STANDARD.encode(CANARY)));
+        assert!(!result.error, "{}", result.text);
+        let output: Value = serde_json::from_str(&result.text).unwrap();
+        assert_eq!(output["exit_code"], 0);
+        let text = output["output"].as_str().unwrap();
+        assert!(text.contains(expected) && text.matches("[redacted]").count() >= 3);
+    };
+    check(&one, "OLD");
+    assert!(forward(&host.uplink, job("first"), WAIT, WAIT).await.error);
+    let next = format!("{CANARY}-rotated");
+    app.command(Command::Secret(secret::Command::Set {
+        name: name.into(),
+        value: Secret::new(&next),
+    }))
+    .await
+    .unwrap();
+    let rotated = run(job("second")).await;
+    assert!(!rotated.text.contains(&STANDARD.encode(&next)));
+    check(&rotated, "NEW");
+    let scope = |project: &str, machine: &str, kind: &str| {
+        Command::Secret(secret::Command::SetScope {
+            name: name.into(),
+            scope: secret::Scope {
+                projects: vec![project.into()],
+                machines: vec![machine.into()],
+                kinds: vec![kind.into()],
+            },
+        })
+    };
+    for (n, denied) in [
+        scope("elsewhere", "worker", "worker"),
+        scope(project.id.as_str(), "worker", "pm"),
+        scope(project.id.as_str(), "host", "worker"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.command(denied).await.unwrap();
+        let denied = run(job(&format!("denied-{n}"))).await;
+        assert!(denied.error && denied.text.contains("scope"), "{}", denied.text);
+    }
+    let hidden = run(call("hidden", json!({"action":"list"}))).await;
+    assert!(!hidden.error && !hidden.text.contains(name));
+    let mut build = call(
+        "remote-build",
+        json!({"action":"run","host":"host","wait":60,"env":{"TOKEN":"secret:DEPLOY"},
+        "command": r#"case "$TOKEN" in *rotated) echo GOT-NEW;; *) exit 1;; esac; echo "$TOKEN"; echo "$TOKEN" >&2"#}),
+    );
+    build.tool = "build".into();
+    let built = run(build).await;
+    assert!(!built.text.contains(CANARY));
+    assert!(
+        !built.error
+            && built.text.contains("succeeded")
+            && built.text.contains("GOT-NEW")
+            && built.text.contains("[redacted]"),
+        "{}",
+        built.text
+    );
+    app.command(Command::Config(config::Command::SecretRemove {
+        name: name.into(),
+    }))
+    .await
+    .unwrap();
+    let revoked = run(job("after-revoke")).await;
+    assert!(revoked.error && revoked.text.contains("removed"));
+    let offline = forward(&UplinkSlot::default(), job("offline"), WAIT, Duration::ZERO).await;
+    assert!(offline.error && offline.text.contains("commander"));
+    let Reply::Secret(secret::Reply::Policy { scope, recent, .. }) = app
+        .command(Command::Secret(secret::Command::Policy { name: name.into() }))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(scope.is_none());
+    assert_eq!(recent.len(), 3, "one use per dispatch, including after revoke");
+    assert_eq!((&*recent[0].machine, &*recent[0].action), ("host", "build"));
+    assert!(
+        recent
+            .iter()
+            .all(|entry| entry.thread.as_ref() == Some(&thread.id)
+                && entry.project.as_ref() == Some(&project.id)
+                && entry.kind == "worker")
+    );
+    for needle in [CANARY.to_owned(), STANDARD.encode(CANARY), STANDARD.encode(&next)] {
+        assert_eq!(holding(root.path(), needle.as_bytes()), Vec::<PathBuf>::new());
+    }
 }

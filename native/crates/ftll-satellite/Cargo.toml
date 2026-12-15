@@ -43,6 +43,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
 tracing.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # terminal

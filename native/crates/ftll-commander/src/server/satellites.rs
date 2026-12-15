@@ -55,6 +55,7 @@ pub async fn serve(
         Ok(Uplink::Register(registration)) => registration,
         Ok(
             Uplink::ToolCall(_)
+            | Uplink::BuildSecrets { .. }
             | Uplink::Reach
             | Uplink::ConfigBlob { .. }
             | Uplink::ExecutorMcp(_)
@@ -276,6 +277,7 @@ async fn feed(
         let mut batch = Vec::new();
         let mut load = None;
         let mut feeding = Feeding {
+            generation,
             commander,
             machine,
             subscription: &subscription,
@@ -330,6 +332,7 @@ async fn feed(
 
 /// What one turn of the feed collects.
 struct Feeding<'a> {
+    generation: crate::core::Generation,
     commander: &'a Arc<Commander>,
     machine: &'a MachineId,
     subscription: &'a RequestId,
@@ -343,7 +346,7 @@ impl Feeding<'_> {
     fn take(&mut self, inbound: Inbound) {
         match inbound {
             Inbound::Notify(payload) => self.notice(payload),
-            Inbound::Request(request) => uplink(self.commander, self.machine, request),
+            Inbound::Request(request) => uplink(self.commander, self.machine, self.generation, request),
         }
     }
 
@@ -386,8 +389,33 @@ impl Feeding<'_> {
 
 /// A request the satellite sent up its link: an agent's tool call, run on a task of its own so the
 /// feed never waits on it. The machine is the link's, never the request's.
-fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::IncomingRequest) {
+fn uplink(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    generation: crate::core::Generation,
+    request: ftll_link::IncomingRequest,
+) {
     match request.decode::<Uplink>() {
+        Ok(Uplink::BuildSecrets { build }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let env = commander
+                    .read(move |core| {
+                        if !core.is_current(&machine, generation) {
+                            return Err(ftll_protocol::RpcError::new(
+                                ftll_protocol::ErrorCode::Forbidden,
+                                "This link was replaced.",
+                            ));
+                        }
+                        crate::secrets::delivery::build(core, &machine, &build)
+                    })
+                    .await;
+                let _ = match env {
+                    Ok(env) => request.reply(&env),
+                    Err(error) => request.fail(error),
+                };
+            });
+        }
         Ok(Uplink::ToolCall(call)) => {
             let (commander, machine) = (commander.clone(), machine.clone());
             tokio::spawn(async move {
