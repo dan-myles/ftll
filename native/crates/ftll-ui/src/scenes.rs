@@ -504,6 +504,13 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::backups_running,
     ),
     ("settings-backups-first", crate::settings::scenes::backups_first),
+    // Portable secrets (K2)
+    ("settings-secrets", crate::settings::scenes::secrets),
+    ("settings-secrets-moved", crate::settings::scenes::secrets_moved),
+    (
+        "settings-secrets-replace",
+        crate::settings::scenes::secrets_replace,
+    ),
     // Diagnostics (N3/S5)
     ("settings-slack", crate::settings::scenes::slack),
     ("settings-slack-picker", crate::settings::scenes::slack_picker),

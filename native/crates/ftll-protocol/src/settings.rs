@@ -71,7 +71,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 18] = [
+    pub const ALL: [Page; 19] = [
         Page::General,
         Page::Chat,
         Page::Threads,

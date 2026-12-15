@@ -88,7 +88,9 @@ impl State {
     /// Sends the new value and wipes the field at once.
     pub fn save_secret(&mut self) {
         let secrets = &mut self.settings.secrets;
-        let Some(name) = secrets.replacing.take() else { return };
+        let Some(name) = secrets.replacing.take() else {
+            return;
+        };
         let value = Secret::new(std::mem::take(&mut secrets.value.text));
         secrets.value = TextEdit::default().secure();
         if value.is_empty() {
@@ -185,11 +187,12 @@ fn status_line(th: &Theme, overview: &Overview) -> String {
     }
 }
 
-fn store_name(th: &Theme, store: &Store) -> String {
-    match store {
-        Store::Keychain => th.tr("This machine's keychain").into(),
-        Store::Helper { .. } => th.tr("Your vault").into(),
-        Store::Deadbolt { .. } => th.tr("Deadbolt (alpha)").into(),
+/// `text` with its first letter capitalised: hints come from vaults in any case.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 
@@ -218,23 +221,38 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
         .center_y()
         .child(readable_mark(th, &info.readable))
         .child(
-            theme::button(th, &format!("secret-replace-{name}"), th.tr("Replace"), Tone::Secondary)
-                .on_press(move |s: &mut State| s.replace_secret(Some(name.clone()))),
+            theme::button(
+                th,
+                &format!("secret-replace-{name}"),
+                th.tr("Replace"),
+                Tone::Secondary,
+            )
+            .on_press(move |s: &mut State| s.replace_secret(Some(name.clone()))),
         )
         .child(
             theme::button(
                 th,
                 &format!("secret-remove-{remove_name}"),
-                if removing { th.tr("Remove for good") } else { th.tr("Remove") },
-                if removing { Tone::Danger } else { Tone::Secondary },
+                if removing {
+                    th.tr("Remove for good")
+                } else {
+                    th.tr("Remove")
+                },
+                if removing { Tone::Primary } else { Tone::Secondary },
             )
             .on_press(move |s: &mut State| s.remove_secret(remove_name.clone())),
         );
-    let mut out = col().key(format!("secret-{}", info.name)).w_full().child(
-        action_row(th, &info.name, &about, controls),
-    );
+    let mut out = col()
+        .key(format!("secret-{}", info.name))
+        .w_full()
+        .child(action_row(th, &info.name, &about, controls));
     if let Readable::Blocked { message } = &info.readable {
-        out = out.child(text::para(th, message, text::UI).color(th.ink3).px(space::X1).pb(space::X2));
+        out = out.child(
+            text::para(th, message, text::UI)
+                .color(th.ink3)
+                .px(space::X1)
+                .pb(space::X2),
+        );
     }
     if secrets.replacing.as_deref() == Some(info.name.as_str()) {
         out = out.child(
@@ -245,11 +263,17 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                 .pb(space::X3)
                 .center_y()
                 .child(
-                    field(th, &secrets.value, "secret-value", th.tr("New value"), th.tr("Paste the new value"))
-                        .secure()
-                        .on_edit(|s: &mut State| &mut s.settings.secrets.value)
-                        .on_submit(|s: &mut State, _| s.save_secret())
-                        .grow(1.0),
+                    field(
+                        th,
+                        &secrets.value,
+                        "secret-value",
+                        th.tr("New value"),
+                        th.tr("Paste the new value"),
+                    )
+                    .secure()
+                    .on_edit(|s: &mut State| &mut s.settings.secrets.value)
+                    .on_submit(|s: &mut State, _| s.save_secret())
+                    .grow(1.0),
                 )
                 .child(
                     theme::button(th, "secret-save", th.tr("Save"), Tone::Primary)
@@ -307,46 +331,79 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         out.push(card(
             th,
             th.tr("Store"),
-            vec![action_row(th, th.tr("Asking the commander"), "", El::default())],
+            vec![action_row(th, th.tr("Asking the commander"), "", row())],
         ));
         return out;
     };
 
     let unreadable = overview.unreadable();
-    if unreadable > 0 {
-        let mut rows = vec![
-            col()
-                .key("secrets-authorise")
-                .w_full()
-                .px(space::X1)
-                .py(space::X3)
-                .gap(space::X1)
-                .child(
-                    row()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(parts::mark(th, Mark::Waiting))
-                        .child(
-                            text::line(
-                                th,
-                                localized!(
+    let refused = matches!(
+        overview.status,
+        Status::Locked { .. } | Status::NotAuthorized { .. }
+    );
+    if unreadable > 0 && !refused {
+        out.push(card(
+            th,
+            th.tr("Replace here"),
+            vec![action_row(
+                th,
+                &if unreadable == 1 {
+                    th.tr("One secret can't be read here").to_owned()
+                } else {
+                    localized!(
+                        th,
+                        "{unreadable} secrets can't be read here",
+                        "{unreadable} secretos no se pueden leer aquí"
+                    )
+                },
+                if unreadable == 1 {
+                    th.tr("It stayed in another machine's keychain, or is missing from the vault. Replace it below.")
+                } else {
+                    th.tr("They stayed in another machine's keychain, or are missing from the vault. Replace each one below.")
+                },
+                theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
+                    .on_press(|s: &mut State| s.read_secrets()),
+            )
+            .key("secrets-left")],
+        ));
+    }
+    if unreadable > 0 && refused {
+        let mut rows =
+            vec![
+                col()
+                    .key("secrets-authorise")
+                    .w_full()
+                    .px(space::X1)
+                    .py(space::X3)
+                    .gap(space::X1)
+                    .child(
+                        row()
+                            .gap(space::X2)
+                            .center_y()
+                            .child(parts::mark(th, Mark::Waiting))
+                            .child(
+                                text::line(
                                     th,
-                                    "This commander can't read {unreadable} of its secrets",
-                                    "Este coordinador no puede leer {unreadable} de sus secretos"
-                                ),
-                                text::UI_STRONG,
-                            )
-                            .color(th.ink),
-                        ),
-                )
-                .children(authorise_steps(th, &overview.store).into_iter().enumerate().map(|(at, step)| {
-                    if at == 0 {
-                        text::para(th, step, text::UI).color(th.ink2)
-                    } else {
-                        text::line(th, step, text::CODE).color(th.ink2)
-                    }
-                })),
-        ];
+                                    localized!(
+                                        th,
+                                        "This commander can't read {unreadable} of its secrets",
+                                        "Este coordinador no puede leer {unreadable} de sus secretos"
+                                    ),
+                                    text::UI_STRONG,
+                                )
+                                .color(th.ink),
+                            ),
+                    )
+                    .children(authorise_steps(th, &overview.store).into_iter().enumerate().map(
+                        |(at, step)| {
+                            if at == 0 {
+                                text::para(th, step, text::UI).color(th.ink2)
+                            } else {
+                                text::line(th, step, text::CODE).color(th.ink2)
+                            }
+                        },
+                    )),
+            ];
         rows.push(action_row(
             th,
             th.tr("Then check again"),
@@ -363,8 +420,8 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         vec![
             action_row(
                 th,
-                &format!("{}: {}", store_name(th, &overview.store), overview.describe),
-                &status_line(th, overview),
+                &sentence(&overview.describe),
+                &sentence(&status_line(th, overview)),
                 status_mark(th, &overview.status),
             )
             .key("secrets-store"),
@@ -376,10 +433,14 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             th,
             th.tr("None yet"),
             th.tr("Secrets appear here when part of FTLL keeps one, such as a Boat API key."),
-            El::default(),
+            row(),
         )]
     } else {
-        overview.secrets.iter().map(|info| secret_row(s, th, info)).collect()
+        overview
+            .secrets
+            .iter()
+            .map(|info| secret_row(s, th, info))
+            .collect()
     };
     out.push(card(th, th.tr("Secrets"), rows));
 
@@ -442,8 +503,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 th,
                 th.tr("This machine's keychain"),
                 th.tr("Secrets stay on this machine."),
-                theme::button(th, "secrets-use-keychain", th.tr("Use the keychain"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.use_secret_store(Store::Keychain)),
+                theme::button(
+                    th,
+                    "secrets-use-keychain",
+                    th.tr("Use the keychain"),
+                    Tone::Secondary,
+                )
+                .on_press(|s: &mut State| s.use_secret_store(Store::Keychain)),
             )
             .key("secrets-keychain"),
         );
