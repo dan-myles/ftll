@@ -108,11 +108,19 @@ policy. Repeat it to rebuild the setup from nothing:
    | `aud` | `https://github.com/dan-myles` |
    | `repository` | `dan-myles/ftll` |
    | `repository_id` | `1497249625` (immutable; survives a rename) |
-   | `sub` | `repo:dan-myles/ftll:environment:production` |
+   | `sub` | `repo:dan-myles@79137382/ftll@1497249625:environment:production` |
    | `ref` | `refs/heads/main` |
    | `job_workflow_ref` | `dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main` |
    | Commands | `deploy` only |
    | Projects | `ftll` only |
+
+   `sub` has GitHub's immutable form, which carries the owner and repository ids
+   (`repo:OWNER@OWNER-ID/REPO@REPO-ID:…`): repositories created after 2026-07-15 get it
+   ([OIDC reference](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)),
+   and dan-myles/ftll was created on 2026-12-15. Its subject customization reads
+   `use_immutable_subject: true` with the prefix `repo:dan-myles@79137382/ftll@1497249625`. The
+   first deploy, with the older `repo:dan-myles/ftll:…` form in the policy, was refused
+   "Not authorized."; with this value the exchange succeeds.
 
    Every claim must match, so only this workflow file, on main, in the `production`
    environment, can get a token, and the token can only deploy to `ftll`. The form's "Scopes
@@ -163,8 +171,9 @@ Why two: GitHub sets the OIDC claim `job_workflow_ref` only for a job in a calle
 For this job it names the called file at the caller's ref,
 `dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main`, which the policy requires.
 The other claims describe the caller's run: `ref` is `refs/heads/main`, `repository` and
-`repository_id` this repository, and `sub` is `repo:dan-myles/ftll:environment:production`
-from the called job's environment. The job requests the token with no audience, so `aud` is
+`repository_id` this repository, and `sub` is
+`repo:dan-myles@79137382/ftll@1497249625:environment:production` (GitHub's immutable form, see
+Bootstrap) from the called job's environment. The job requests the token with no audience, so `aud` is
 GitHub's default, `https://github.com/dan-myles`.
 
 **The boundary.** The policy pins the called file, not its caller: any workflow on main in
