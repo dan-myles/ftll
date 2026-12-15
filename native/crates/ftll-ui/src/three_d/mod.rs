@@ -69,6 +69,13 @@ pub struct Watch {
     /// The camera has turned once: the drag hint has done its job.
     pub orbited: bool,
     serial: u64,
+    /// Motion (A1): the take drawn now, and the one drawn before it, which stays under the new
+    /// one while it fades in, so a change of take never shows the empty well between.
+    pub drawn: Option<u32>,
+    pub behind: Option<u32>,
+    /// The last change of take was yours (a pick, a step, a turn), not a new take arriving: the
+    /// filmstrip's outline moves to it rather than arriving with the new take.
+    pub stepped: bool,
 }
 
 /// The 3D tab's state.
@@ -79,7 +86,7 @@ pub struct ThreeD {
     pub watch: Option<Watch>,
     /// Whether the open thread has used `ftll_3d`, for the tab strip: worked out in the poll
     /// when the transcript grows, never while drawing.
-    has_scene: Option<(ThreadId, usize, bool)>,
+    pub(crate) has_scene: Option<(ThreadId, usize, bool)>,
 }
 
 impl ThreeD {
@@ -107,7 +114,41 @@ impl Watch {
             sent: (0, 0),
             orbited: false,
             serial: 0,
+            drawn: None,
+            behind: None,
+            stepped: false,
         }
+    }
+
+    /// The frame to draw: the picked take's, else the newest, whichever has decoded. While a new
+    /// one decodes, the one drawn stays.
+    pub fn display(&self) -> Option<&Frame> {
+        let ready = |f: &&Frame| f.image.is_ready() && f.image.error().is_none();
+        let wanted = match self.picked {
+            Some(take) => self.frames.iter().rev().filter(|f| f.take == take).find(ready),
+            None => self.frames.iter().rev().find(ready),
+        };
+        wanted.or_else(|| self.frame_of(self.drawn?))
+    }
+
+    /// `take`'s newest decoded frame.
+    pub fn frame_of(&self, take: u32) -> Option<&Frame> {
+        self.frames
+            .iter()
+            .rev()
+            .filter(|f| f.take == take)
+            .find(|f| f.image.is_ready() && f.image.error().is_none())
+    }
+
+    /// Notes the take drawn now; true when it changed, keeping the last one behind it.
+    pub fn settle(&mut self) -> bool {
+        let now = self.display().map(|f| f.take);
+        if now == self.drawn {
+            return false;
+        }
+        self.behind = self.drawn;
+        self.drawn = now;
+        true
     }
 
     /// The frame to show: the picked take's, else the newest.
@@ -137,6 +178,8 @@ impl Watch {
             None => {}
         }
         self.frames.push(frame);
+        self.stepped = false;
+        self.settle();
     }
 
     fn send(&self, up: Up) {
@@ -167,6 +210,8 @@ impl State {
             .unwrap_or(takes.len() - 1) as i32;
         let to = (at + by).clamp(0, takes.len() as i32 - 1) as usize;
         watch.picked = (takes[to] != newest).then_some(takes[to]);
+        watch.stepped = true;
+        watch.settle();
     }
 
     /// Looks at take `take` in the filmstrip.
@@ -174,6 +219,8 @@ impl State {
         if let Some(watch) = self.three_d.watch.as_mut() {
             let newest = watch.frames.last().map(|f| f.take);
             watch.picked = (Some(take) != newest).then_some(take);
+            watch.stepped = true;
+            watch.settle();
         }
     }
 
@@ -190,6 +237,8 @@ impl State {
         watch.pitch = (watch.grab.1 + dy * TURN).clamp(-1.4, 1.4);
         // Looking around is looking at the newest take.
         watch.picked = None;
+        watch.stepped = true;
+        watch.settle();
         let up = Up::Orbit {
             yaw: watch.yaw,
             pitch: watch.pitch,
@@ -211,7 +260,7 @@ impl State {
 
 /// Starts the watch when the 3D tab comes on screen, drops it when it leaves, and takes what
 /// arrived. True when the tab has something new to draw.
-pub fn poll(s: &mut State) -> bool {
+pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     // The tab strip's question, answered once per transcript change (a scene's stand-in answers
     // it itself).
@@ -300,6 +349,14 @@ pub fn poll(s: &mut State) -> bool {
         }
     }
     // A picture still decoding is drawn when it is ready; the cache wakes the window for it.
+    // Motion (A1): what the stage says and a newly decoded take are the scene's own beats: they
+    // move (a take fading in over the last, the filmstrip making room), never land at once.
+    if watch.settle() {
+        changed = true;
+    }
+    if changed {
+        tx.animated();
+    }
     changed
 }
 

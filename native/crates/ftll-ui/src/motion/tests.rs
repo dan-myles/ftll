@@ -1441,6 +1441,24 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("boat", "arrive", |s, _| machines::boat_arrive(fleet(s))),
         ("boat", "readouts", |s, _| machines::boat_readouts(fleet(s))),
         ("boat", "spend", |s, _| machines::boat_spend(fleet(s))),
+        // The 3D tab: a new take over the last, stepping back and to live, the hint fading.
+        ("thread-3d-building", "new-take", |s, _| {
+            crate::three_d::scenes::next_take(s)
+        }),
+        ("thread-3d", "step-back", |s, _| {
+            let back = s.three_d.watch.as_ref().is_some_and(|w| w.picked.is_none());
+            s.scene_step(if back { -1 } else { 9 });
+        }),
+        ("thread-3d", "orbit", |s, _| {
+            if let Some(w) = s.three_d.watch.as_mut() {
+                w.orbited = !w.orbited;
+            }
+        }),
+        // The tab strip gaining 3D the first time the agent uses ftll_3d, and losing it.
+        ("thread-3d", "tab-appears", |s, _| {
+            let has = s.thread_has_scene();
+            crate::three_d::scenes::scene_tab(s, !has);
+        }),
         ("boat", "stop-confirm", |s, _| {
             machines::boat_confirm(s, crate::boat::Act::Stop)
         }),

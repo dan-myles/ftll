@@ -250,6 +250,23 @@ pub fn folded(e: El) -> El {
 /// A mark that leads a line and pushes its words along (a role becoming unavailable): it shows
 /// once the words have moved out of its way, and clears before they move back over its place.
 pub fn lead_mark(e: El) -> El {
+    between(e)
+}
+
+/// An item that lands where another is still moving out of (the newest take at a full
+/// filmstrip's end, as the take before moves along): it shows over the end of a glide, once the
+/// place is clear, and leaves at once. A cut either way, for the motion checks.
+pub fn after_room(e: El) -> El {
+    let mut t = Transition::opacity();
+    t.insertion.opacity_window = (0.8, 1.0);
+    e.transition(t)
+        .transition_motion(GLIDE, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
+}
+
+/// One of a row's items inserted between others that move to make room for it (a tab joining a
+/// strip): it shows once they have moved out of its place, and clears before they move back.
+pub fn between(e: El) -> El {
     let mut t = Transition::opacity();
     t.insertion.opacity_window = (0.7, 1.0);
     t.removal.opacity_window = (0.5, 1.0);

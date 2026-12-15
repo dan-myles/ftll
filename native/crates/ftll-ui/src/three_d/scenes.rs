@@ -87,3 +87,58 @@ pub fn empty(s: &mut State) {
     }
     s.toggle_panel(crate::git::Tab::Scene);
 }
+
+/// Motion (A1): the scene growing take by take while you watch: two new takes fading in over the
+/// last, a step back to an earlier take and forward, back to live, the camera turned (the hint
+/// fades), two more takes, the filmstrip moving along to the newest, and the 3D tab coming back to
+/// the strip of tabs.
+pub fn motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    building(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(next_take)),
+        (1.0, Step::Act(next_take)),
+        (1.6, Step::Act(|s| s.scene_pick(3))),
+        (2.2, Step::Act(|s| s.scene_step(1))),
+        (2.8, Step::Act(|s| s.scene_step(9))),
+        (3.4, Step::Act(|s| s.scene_orbit(0, 0.0, 0.0))),
+        (3.5, Step::Act(|s| s.scene_orbit(2, 24.0, 0.0))),
+        (4.0, Step::Act(next_take)),
+        (4.6, Step::Act(next_take)),
+        // The strip of tabs: 3D gone (the panel on Diff), then there the first time the agent
+        // uses ftll_3d.
+        (5.2, Step::Act(|s| scene_tab(s, false))),
+        (5.8, Step::Act(|s| scene_tab(s, true))),
+    ]));
+}
+
+/// Whether the open thread has a scene, as the transcript says, with the panel on Diff.
+pub fn scene_tab(s: &mut State, has: bool) {
+    s.git.tab = crate::git::Tab::Diff;
+    if let Some((_, _, now)) = s.three_d.has_scene.as_mut() {
+        *now = has;
+    }
+}
+
+/// The agent's next edit: its take, and the frame it rendered.
+pub fn next_take(s: &mut State) {
+    let Some(watch) = s.three_d.watch.as_mut() else {
+        return;
+    };
+    let n = watch.stage.takes.len() as u32 + 1;
+    let summary = SUMMARIES
+        .get(n as usize - 1)
+        .copied()
+        .unwrap_or("moved the camera");
+    watch.stage.takes.push(Take {
+        n,
+        tool: "run".into(),
+        summary: summary.into(),
+        at: crate::scenes::SCENE_EPOCH,
+    });
+    // The lighthouse has six renders; later takes reuse the finished one.
+    let png = TAKES[(n as usize - 2).min(TAKES.len() - 1)];
+    if let Some(image) = image(png) {
+        watch.add(n, image, Quality::Final);
+    }
+}

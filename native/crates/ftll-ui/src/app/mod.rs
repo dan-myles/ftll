@@ -213,7 +213,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Build hosts and device mirrors (F1): mirrors on screen, and their newest pictures.
     let mirrors = crate::fleet::watch::poll(s);
     // Baku (B1): the 3D tab's scene, while it is on screen.
-    let scene = crate::three_d::poll(s);
+    let scene = crate::three_d::poll(s, tx);
     // Discard stale message hits before the palette builds rows for a different query.
     let search = crate::search::poll(s, tx);
     // Palette, keys and notifications: the palette's rows, quit-hold's hint, the menu bar.
