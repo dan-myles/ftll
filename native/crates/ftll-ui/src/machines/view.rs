@@ -93,6 +93,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                             .then(|| machines(s, th, width))
                             .flatten()
                             .map(|body| ("machines-list", th.tr("Machines"), body)),
+                        // Boat machines (V1): rented Linux machines, after the fleet's own.
+                        crate::boat::view::section(s, th, width).map(|body| ("machines-boat", "Boat", body)),
                         apps(s, th).map(|body| ("machines-apps", th.tr("Apps"), body)),
                     ]
                 })

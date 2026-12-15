@@ -55,6 +55,8 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
     // SSH bootstrap (P2): adding machines is an admin's, so are its jobs.
     if admin {
         fleet.ssh = commander.ssh().jobs();
+        // Boat machines (V1): renting is an admin's too.
+        fleet.rent = crate::provision::rent(commander).await.ok();
     }
     // Builds (F2): every open build and the newest done, and how busy each host is.
     let (shown, busy) = commander

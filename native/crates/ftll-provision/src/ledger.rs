@@ -354,6 +354,18 @@ impl Ledger {
         Ok(Self { conn })
     }
 
+    /// Calls `changed` after any write to this ledger's tables (SQLite's update hook), so a
+    /// screen showing machines can follow every step of a flow.
+    pub fn on_change(&self, changed: impl Fn() + Send + 'static) {
+        self.conn.update_hook(Some(
+            move |_: rusqlite::hooks::Action, _: &str, table: &str, _: i64| {
+                if table.starts_with("provision_") {
+                    changed();
+                }
+            },
+        ));
+    }
+
     /// On the commander's own connection, already migrated with [`SUBJECT`].
     pub fn with(conn: Connection) -> Self {
         Self { conn }

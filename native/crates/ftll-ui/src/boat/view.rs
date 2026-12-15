@@ -1,0 +1,798 @@
+//! Boat's card in Settings › Machines, and its section on the Machines screen.
+//!
+//! A tile reads top to bottom: its mark and name with its size, then two readouts on the well,
+//! **Provider** (what Boat says the VM is doing) and **FTLL** (whether its satellite is
+//! registered and answering), never merged; then its auto-stop, cost so far, what FTLL is doing
+//! to it, a failure if any, and its actions or the confirm that says what happens to running work.
+
+use crate::i18n::Translate;
+use ftll_protocol::provision::{Provider, Rented};
+use rune::{El, col, el, row, text_input};
+
+use super::{Act, AddForm, TTL_HOURS, rent};
+use crate::app::State;
+use crate::theme::parts::{self, Look, Tone};
+use crate::theme::{self, Status, Theme, glass, radius, size, space, text};
+
+/// `$1.23` from millionths of a dollar, rounded up to the cent.
+pub fn dollars(micro: u64) -> String {
+    let cents = micro.div_ceil(10_000);
+    format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// `4 vCPU, 8 GB` for a Boat size.
+fn shape(size: &str) -> Option<(u32, u32)> {
+    Some(match size {
+        "small" => (2, 4),
+        "default" => (4, 8),
+        "large" => (8, 16),
+        "xlarge" => (16, 32),
+        _ => return None,
+    })
+}
+
+fn hours_words(th: &Theme, secs: u64) -> String {
+    let h = secs / 3600;
+    if secs.is_multiple_of(3600) {
+        localized!(th, "{h} h", "{h} h")
+    } else {
+        localized!(th, "{} min", "{} min", secs / 60)
+    }
+}
+
+fn provider_words(th: &Theme, state: &str) -> String {
+    match state {
+        "requested" => localized!(th, "Requested", "Solicitada"),
+        "starting" => localized!(th, "Starting", "Arrancando"),
+        "running" => localized!(th, "Running", "En marcha"),
+        "stopping" => localized!(th, "Stopping", "Deteniéndose"),
+        "stopped" => localized!(th, "Stopped, disk kept", "Detenida, disco guardado"),
+        "errored" => localized!(th, "Error at Boat", "Error en Boat"),
+        "deleted" => localized!(th, "Deleted", "Eliminada"),
+        other => other.to_owned(),
+    }
+}
+
+fn provider_mark(state: &str) -> Status {
+    match state {
+        "running" => Status::Online,
+        "requested" | "starting" | "stopping" => Status::Running,
+        "errored" => Status::Failed,
+        _ => Status::Offline,
+    }
+}
+
+fn health_words(th: &Theme, health: &str) -> String {
+    match health {
+        "pending" => localized!(th, "Not set up yet", "Sin configurar"),
+        "pairing" => localized!(th, "Joining this commander", "Uniéndose al coordinador"),
+        "registered" => localized!(th, "Joined, checking OpenCode", "Unida, comprobando OpenCode"),
+        "healthy" => localized!(th, "Healthy", "Sana"),
+        "degraded" => localized!(th, "Joined, failing its check", "Unida, falla la comprobación"),
+        "offline" => localized!(th, "Offline", "Sin conexión"),
+        other => other.to_owned(),
+    }
+}
+
+fn health_mark(health: &str) -> Status {
+    match health {
+        "healthy" => Status::Online,
+        "pairing" | "registered" => Status::Running,
+        "degraded" => Status::Failed,
+        _ => Status::Offline,
+    }
+}
+
+fn op_words(th: &Theme, op: &str) -> String {
+    match op {
+        "create" => localized!(th, "Creating at Boat", "Creando en Boat"),
+        "bootstrap" => localized!(th, "Installing FTLL and pairing", "Instalando FTLL y emparejando"),
+        "stop" => localized!(th, "Stopping", "Deteniendo"),
+        "resume" => localized!(th, "Resuming", "Reanudando"),
+        "drain" => localized!(
+            th,
+            "Draining: no new work, waiting for running work",
+            "Vaciando: sin trabajo nuevo, esperando el actual"
+        ),
+        "delete" => localized!(th, "Deleting", "Eliminando"),
+        other => other.to_owned(),
+    }
+}
+
+/// What a confirm says will happen.
+fn consequence(th: &Theme, act: Act) -> String {
+    match act {
+        Act::Stop => localized!(
+            th,
+            "Stop it now? Threads and builds running there end. Its disk is kept, and Resume brings it back.",
+            "¿Detenerla ahora? Los hilos y compilaciones que corren allí terminan. Su disco se guarda y Reanudar la recupera."
+        ),
+        Act::Resume => localized!(
+            th,
+            "Resume it? Boat bills it again while it runs, within your limits.",
+            "¿Reanudarla? Boat vuelve a cobrarla mientras corre, dentro de tus límites."
+        ),
+        Act::Drain => localized!(
+            th,
+            "Drain it? No new threads or builds go there; running ones finish, then it stops with its disk kept.",
+            "¿Vaciarla? No irán hilos ni compilaciones nuevos; los actuales terminan y luego se detiene con su disco guardado."
+        ),
+        Act::Delete => localized!(
+            th,
+            "Delete it for good? Work running there ends and its disk is erased at Boat. This can't be undone.",
+            "¿Eliminarla para siempre? El trabajo que corre allí termina y su disco se borra en Boat. No se puede deshacer."
+        ),
+    }
+}
+
+/// The act's name in element keys, the same in every language.
+fn act_key(act: Act) -> &'static str {
+    match act {
+        Act::Stop => "stop",
+        Act::Resume => "resume",
+        Act::Drain => "drain",
+        Act::Delete => "delete",
+    }
+}
+
+fn act_label(th: &Theme, act: Act) -> String {
+    match act {
+        Act::Stop => localized!(th, "Stop", "Detener"),
+        Act::Resume => localized!(th, "Resume", "Reanudar"),
+        Act::Drain => localized!(th, "Drain", "Vaciar"),
+        Act::Delete => localized!(th, "Delete", "Eliminar"),
+    }
+}
+
+/// One labelled readout on a tile's well.
+fn readout(th: &Theme, key: String, name: String, status: Status, words: String, raw: Option<&str>) -> El {
+    row()
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(text::caption(th, name).color(th.ink3).w(size::CONTROL * 2.0))
+        .child(parts::mark(th, status))
+        .child(
+            text::clipped(th, words, text::UI_STRONG)
+                .key(key)
+                .color(th.ink)
+                .shrink(),
+        )
+        .children(
+            raw.filter(|raw| !raw.is_empty())
+                .map(|raw| text::caption(th, raw.to_owned()).color(th.ink3)),
+        )
+}
+
+fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
+    let id = m.id.clone();
+    let mark = if m.ready {
+        Status::Online
+    } else if m.error.is_some() && m.op.is_none() {
+        Status::Failed
+    } else if m.op.is_some() {
+        Status::Running
+    } else {
+        Status::Offline
+    };
+    let size_words = shape(&m.size).map_or_else(
+        || m.size.clone(),
+        |(cpu, gb)| localized!(th, "{} · {cpu} vCPU, {gb} GB", "{} · {cpu} vCPU, {gb} GB", m.size),
+    );
+    let head = row()
+        .w_full()
+        .h(size::CONTROL)
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, mark))
+        .child(
+            text::clipped(th, m.name.clone(), text::READ_STRONG)
+                .key(format!("boat-name-{id}"))
+                .color(th.ink)
+                .shrink(),
+        )
+        .child(el().grow(1.0))
+        .child(text::caption(th, size_words).shrink());
+    let readouts = col()
+        .w_full()
+        .gap(space::X1)
+        .child(readout(
+            th,
+            format!("boat-provider-{id}"),
+            localized!(th, "Provider", "Proveedor"),
+            provider_mark(&m.provider_state),
+            provider_words(th, &m.provider_state),
+            Some(&m.provider_status),
+        ))
+        .child(readout(
+            th,
+            format!("boat-health-{id}"),
+            "FTLL".into(),
+            health_mark(&m.health),
+            health_words(th, &m.health),
+            None,
+        ))
+        .px(space::X4)
+        .py(space::X3)
+        .fill(th.well)
+        .border_sides(glass::HORIZONTAL, th.line);
+
+    let mut facts = col().w_full().gap(space::X1);
+    if let Some(op) = &m.op {
+        facts = facts.child(
+            text::caption(th, op_words(th, op))
+                .key(format!("boat-op-{id}"))
+                .color(th.ink2),
+        );
+    }
+    let stops = match m.stops_at {
+        Some(at) if m.provider_state == "running" && at > now => {
+            localized!(
+                th,
+                "Stops in {}",
+                "Se detiene en {}",
+                hours_words(th, ((at - now) / 1000) as u64)
+            )
+        }
+        _ if m.provider_state == "running" => localized!(th, "No auto-stop", "Sin parada automática"),
+        _ => String::new(),
+    };
+    facts = facts.child(
+        text::caption(
+            th,
+            localized!(th, "{} so far", "{} hasta ahora", dollars(m.cost_micro_dollars)),
+        )
+        .key(format!("boat-cost-{id}"))
+        .color(th.ink2),
+    );
+    if !stops.is_empty() {
+        facts = facts.child(
+            text::caption(th, stops)
+                .key(format!("boat-stops-{id}"))
+                .color(th.ink2),
+        );
+    }
+    if let Some(error) = &m.error {
+        facts = facts.child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .child(parts::mark(th, Status::Failed))
+                .child(
+                    text::para(th, error.lines().next().unwrap_or("").to_owned(), text::UI)
+                        .key(format!("boat-error-{id}"))
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                ),
+        );
+    }
+
+    let confirm = s
+        .boat
+        .confirm
+        .as_ref()
+        .filter(|(cid, _)| *cid == id)
+        .map(|(_, act)| *act);
+    let foot = match confirm {
+        Some(act) => col()
+            .w_full()
+            .gap(space::X2)
+            .child(
+                text::para(th, consequence(th, act), text::UI)
+                    .key(format!("boat-confirm-{id}"))
+                    .color(th.ink),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .child(el().grow(1.0))
+                    .child(
+                        theme::button(th, &format!("boat-cancel-{id}"), th.tr("Cancel"), Tone::Quiet)
+                            .on_press(State::cancel_boat_confirm),
+                    )
+                    .child(
+                        theme::button(th, &format!("boat-do-{id}"), &act_label(th, act), Tone::Primary)
+                            .on_press(State::boat_act),
+                    ),
+            ),
+        None => {
+            let running = m.provider_state == "running";
+            let parked = matches!(m.provider_state.as_str(), "stopped" | "errored");
+            let mut acts = Vec::new();
+            if running && m.op.is_none() {
+                acts.extend([Act::Stop, Act::Drain]);
+            }
+            if parked && m.op.is_none() {
+                acts.push(Act::Resume);
+            }
+            let mut foot = row().w_full().gap(space::X2);
+            for act in acts {
+                let id = id.clone();
+                foot = foot.child(
+                    theme::button(
+                        th,
+                        &format!("boat-{}-{}", act_key(act), m.id),
+                        &act_label(th, act),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.confirm_boat(id.clone(), act)),
+                );
+            }
+            if running && m.op.is_none() && m.error.is_some() && !m.ready {
+                let id = id.clone();
+                foot = foot.child(
+                    theme::button(
+                        th,
+                        &format!("boat-retry-{}", m.id),
+                        &localized!(th, "Try setup again", "Reintentar"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.retry_boat(id.clone())),
+                );
+            }
+            let delete = id.clone();
+            foot.child(el().grow(1.0)).child(
+                theme::button(
+                    th,
+                    &format!("boat-delete-{}", m.id),
+                    &act_label(th, Act::Delete),
+                    Tone::Quiet,
+                )
+                .on_press(move |s: &mut State| s.confirm_boat(delete.clone(), Act::Delete)),
+            )
+        }
+    };
+
+    col()
+        .key(format!("boat-machine-{id}"))
+        .role("group")
+        .label(m.name.clone())
+        .gap(space::X3)
+        .child(head.px(space::X4).mt(space::X3))
+        .child(readouts)
+        .child(facts.px(space::X4))
+        .child(foot.px(space::X4).pb(space::X3))
+        .border_sides(glass::BOTTOM, th.line_strong)
+}
+
+fn add_form(th: &Theme, provider: &Provider, form: &AddForm) -> El {
+    let sizes: Vec<&str> = provider.guard.sizes.iter().map(String::as_str).collect();
+    let size_on = sizes.iter().position(|s| *s == form.size).unwrap_or(0);
+    let hours: Vec<u64> = TTL_HOURS
+        .iter()
+        .copied()
+        .filter(|h| h * 3600 <= provider.guard.ttl_max_secs)
+        .collect();
+    let hour_names: Vec<String> = hours.iter().map(|h| format!("{h} h")).collect();
+    let hour_refs: Vec<&str> = hour_names.iter().map(String::as_str).collect();
+    let ttl_on = hours.iter().position(|h| *h == form.ttl_hours).unwrap_or(0);
+    let sizes_owned: Vec<String> = provider.guard.sizes.clone();
+    let role = |key: &str, name: String, on: bool, about: String| {
+        let duty = key.to_owned();
+        row()
+            .w_full()
+            .gap(space::X3)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .child(text::line(th, name, text::UI).color(th.ink))
+                    .child(text::caption(th, about).color(th.ink3)),
+            )
+            .child(
+                parts::switch(th, &format!("boat-role-{key}"), on)
+                    .on_press(move |s: &mut State| s.toggle_boat_role(&duty)),
+            )
+    };
+    col()
+        .key("boat-add")
+        .w_full()
+        .gap(space::X3)
+        .px(space::X4)
+        .py(space::X3)
+        .fill(th.well)
+        .radius(radius::CONTROL)
+        .child(
+            text::line(
+                th,
+                localized!(th, "Add a Boat machine", "Añadir una máquina Boat"),
+                text::UI_STRONG,
+            )
+            .color(th.ink),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(
+                    text::caption(th, localized!(th, "Size", "Tamaño"))
+                        .color(th.ink3)
+                        .w(size::CONTROL * 3.0),
+                )
+                .child(parts::segmented_with(
+                    th,
+                    "boat-size",
+                    &sizes,
+                    size_on,
+                    move |s: &mut State, i| {
+                        if let Some(size) = sizes_owned.get(i) {
+                            s.pick_boat_size(size.clone());
+                        }
+                    },
+                )),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(
+                    text::caption(th, localized!(th, "Auto-stop", "Parada"))
+                        .color(th.ink3)
+                        .w(size::CONTROL * 3.0),
+                )
+                .child(parts::segmented_with(
+                    th,
+                    "boat-ttl",
+                    &hour_refs,
+                    ttl_on,
+                    move |s: &mut State, i| {
+                        if let Some(h) = hours.get(i) {
+                            s.pick_boat_ttl(*h);
+                        }
+                    },
+                )),
+        )
+        .child(role(
+            "builds",
+            localized!(th, "Builds", "Compilaciones"),
+            form.builds,
+            localized!(
+                th,
+                "Runs ftll_build jobs for any thread",
+                "Ejecuta trabajos de ftll_build para cualquier hilo"
+            ),
+        ))
+        .child(role(
+            "threads",
+            localized!(th, "Threads", "Hilos"),
+            form.threads,
+            localized!(
+                th,
+                "New threads may run here",
+                "Los hilos nuevos pueden correr aquí"
+            ),
+        ))
+        .child(role(
+            "devices",
+            localized!(th, "Android devices", "Dispositivos Android"),
+            form.devices,
+            localized!(
+                th,
+                "Android emulators through Simlock. Boat is Linux: never iOS or macOS.",
+                "Emuladores Android con Simlock. Boat es Linux: nunca iOS ni macOS."
+            ),
+        ))
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .child(el().grow(1.0))
+                .child(
+                    theme::button(th, "boat-add-cancel", th.tr("Cancel"), Tone::Quiet)
+                        .on_press(State::close_boat_add),
+                )
+                .child(
+                    theme::button(
+                        th,
+                        "boat-add-go",
+                        &localized!(th, "Add machine", "Añadir máquina"),
+                        Tone::Primary,
+                    )
+                    .on_press(State::add_boat_machine),
+                ),
+        )
+}
+
+/// The Boat section of the Machines screen, for an admin whose commander knows Boat.
+pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
+    let rent = rent(s)?;
+    if !rent.provider.connected && rent.machines.is_empty() {
+        return None;
+    }
+    let now = s.sidebar.now();
+    // The same tracks as the machine tiles above: three across a wide column, fewer when narrow.
+    let columns = (width / size::MACHINE).floor().clamp(1.0, 3.0);
+    let tile_width = (width / columns).floor().min(size::MACHINE + size::BAND);
+    let mut body = col().key("boat-section").w_full().pt(space::X2).gap(space::X3);
+    let spend = localized!(
+        th,
+        "{} of {} this month",
+        "{} de {} este mes",
+        dollars(rent.provider.spent_micro_dollars),
+        dollars(rent.provider.guard.monthly_cap_micro_dollars)
+    );
+    let mut line = row()
+        .w_full()
+        .gap(space::X3)
+        .center_y()
+        .child(
+            text::caption(th, spend)
+                .key("boat-spend")
+                .color(if rent.provider.warn { th.ink } else { th.ink2 }),
+        )
+        .children(rent.provider.warn.then(|| {
+            parts::chip(
+                th,
+                &localized!(th, "Past 80% of the cap", "Más del 80% del tope"),
+                false,
+                Look::Rest,
+            )
+        }))
+        .child(el().grow(1.0));
+    if rent.provider.connected && s.boat.add.is_none() {
+        line = line.child(
+            theme::button(
+                th,
+                "boat-add-open",
+                &localized!(th, "Add a Boat machine", "Añadir una máquina Boat"),
+                Tone::Secondary,
+            )
+            .on_press(State::open_boat_add),
+        );
+    }
+    body = body.child(line);
+    if !rent.provider.connected {
+        body = body.child(
+            text::para(th, localized!(th, "Boat is disconnected. These machines are still at Boat; connect again in Settings › Machines to manage them.", "Boat está desconectado. Estas máquinas siguen en Boat; conéctalo de nuevo en Ajustes › Máquinas para gestionarlas."), text::UI)
+                .key("boat-disconnected")
+                .color(th.ink2),
+        );
+    }
+    if let Some(error) = &s.boat.error {
+        body = body.child(
+            row()
+                .key("boat-error")
+                .w_full()
+                .gap(space::X2)
+                .child(parts::mark(th, Status::Failed))
+                .child(
+                    text::para(th, error.clone(), text::UI)
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                ),
+        );
+    }
+    if let Some(form) = &s.boat.add {
+        body = body.child(add_form(th, &rent.provider, form));
+    }
+    if rent.machines.is_empty() {
+        body = body.child(
+            text::para(th, localized!(th, "No Boat machines. Add one to give the fleet a Linux machine for builds, threads or Android devices.", "Sin máquinas Boat. Añade una para dar a la flota una máquina Linux para compilaciones, hilos o dispositivos Android."), text::UI)
+                .key("boat-empty")
+                .color(th.ink2),
+        );
+    }
+    body = body.child(
+        row()
+            .key("boat-tiles")
+            .w_full()
+            .flex_wrap()
+            .items_start()
+            .children(rent.machines.iter().enumerate().map(|(i, m)| {
+                let cell = tile(s, th, m, now).w(tile_width);
+                if i % columns as usize == 0 {
+                    cell
+                } else {
+                    cell.child(el().absolute(0., 0.).w(1.).h_full().fill(th.line))
+                }
+            })),
+    );
+    Some(body)
+}
+
+/// Boat's card in Settings › Machines: the key, the limits and the spend.
+pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
+    let rent = rent(s)?;
+    let p = &rent.provider;
+    let mut rows: Vec<El> = Vec::new();
+    let state_line = if p.connected {
+        localized!(
+            th,
+            "Connected with a scoped key in this commander's vault",
+            "Conectado con una clave limitada en el almacén del coordinador"
+        )
+    } else {
+        localized!(th, "Not connected", "Sin conectar")
+    };
+    rows.push(
+        col()
+            .key("boat-connection")
+            .w_full()
+            .px(space::X1)
+            .py(space::X3)
+            .gap(space::X1)
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(parts::mark(th, if p.connected { Status::Online } else { Status::Offline }))
+                    .child(text::line(th, state_line, text::UI_STRONG).color(th.ink)),
+            )
+            .children(p.reference.clone().map(|r| text::caption(th, r).key("boat-reference").color(th.ink3)))
+            .children(p.vault.clone().map(|v| text::para(th, v, text::UI).key("boat-vault").color(th.ink)))
+            .child(
+                text::caption(
+                    th,
+                    p.scope.clone().unwrap_or_else(|| localized!(th, "Scope not reported: Boat shows it only to keys with account.read, which FTLL doesn't ask for", "Alcance no informado: Boat solo lo muestra a claves con account.read, que FTLL no pide")),
+                )
+                .color(th.ink3),
+            ),
+    );
+    if !p.connected || s.boat.replacing {
+        rows.push(
+            col()
+                .w_full()
+                .px(space::X1)
+                .py(space::X2)
+                .gap(space::X2)
+                .child(text::para(th, localized!(th, "Paste a Boat API key made with only these actions: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. It stays in this commander's vault; machines never see it.", "Pega una clave de API de Boat con solo estas acciones: sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own y exec. Queda en el almacén del coordinador; las máquinas nunca la ven."), text::UI).color(th.ink2))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X2)
+                        .center_y()
+                        .child(
+                            text_input(&s.boat.key, th.text(text::CODE))
+                                .key("boat-key")
+                                .label(localized!(th, "Boat API key", "Clave de API de Boat"))
+                                .placeholder("boat_…", th.ink3)
+                                .color(th.ink)
+                                .single_line()
+                                .secure()
+                                .grow(1.0)
+                                .shrink()
+                                .px(space::X3)
+                                .py(space::X2)
+                                .radius(radius::CONTROL)
+                                .fill(th.well)
+                                .border(1.0, th.line_strong)
+                                .on_edit(|s: &mut State| &mut s.boat.key)
+                                .on_submit(|s: &mut State, _| s.connect_boat()),
+                        )
+                        .child(
+                            theme::button(
+                                th,
+                                "boat-connect",
+                                &if s.boat.connecting {
+                                    localized!(th, "Checking", "Comprobando")
+                                } else if p.connected {
+                                    localized!(th, "Replace key", "Cambiar clave")
+                                } else {
+                                    localized!(th, "Connect", "Conectar")
+                                },
+                                Tone::Primary,
+                            )
+                            .on_press(State::connect_boat),
+                        ),
+                ),
+        );
+    }
+    if let Some(error) = &s.boat.error {
+        rows.push(crate::settings::view::failure(th, "boat-settings-error", error));
+    }
+    if let Some(note) = &s.boat.note {
+        rows.push(
+            text::para(th, note.clone(), text::UI)
+                .key("boat-note")
+                .color(th.ink)
+                .px(space::X1)
+                .py(space::X2),
+        );
+    }
+    let g = &p.guard;
+    let limits = [
+        (localized!(th, "Sizes", "Tamaños"), g.sizes.join(", ")),
+        (
+            localized!(th, "Auto-stop", "Parada automática"),
+            localized!(
+                th,
+                "{} by default, {} at most{}",
+                "{} por defecto, {} como máximo{}",
+                hours_words(th, g.ttl_default_secs),
+                hours_words(th, g.ttl_max_secs),
+                if g.auto_extend {
+                    localized!(th, ", kept alive while busy", ", se mantiene si está ocupada")
+                } else {
+                    String::new()
+                }
+            ),
+        ),
+        (
+            localized!(th, "Running at once", "En marcha a la vez"),
+            g.max_running.to_string(),
+        ),
+        (
+            localized!(th, "Monthly cap", "Tope mensual"),
+            localized!(
+                th,
+                "{}, {} spent",
+                "{}, {} gastado",
+                dollars(g.monthly_cap_micro_dollars),
+                dollars(p.spent_micro_dollars)
+            ),
+        ),
+    ];
+    for (i, (name, value)) in limits.into_iter().enumerate() {
+        rows.push(
+            row()
+                .key(format!("boat-limit-{i}"))
+                .w_full()
+                .px(space::X1)
+                .py(space::X2)
+                .gap(space::X3)
+                .child(text::line(th, name, text::UI).color(th.ink2).grow(1.0))
+                .child(text::line(th, value, text::UI).color(th.ink)),
+        );
+    }
+    rows.push(
+        text::caption(
+            th,
+            localized!(
+                th,
+                "Change limits with ftll providers boat guard",
+                "Cambia los límites con ftll providers boat guard"
+            ),
+        )
+        .color(th.ink3)
+        .px(space::X1)
+        .py(space::X2),
+    );
+    if p.connected {
+        let foot = if s.boat.disconnecting {
+            row()
+                .key("boat-disconnect-confirm")
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(text::para(th, localized!(th, "Disconnect? The key leaves the vault and automation stops. Machines stay at Boat, running or stopped as they are.", "¿Desconectar? La clave sale del almacén y la automatización se detiene. Las máquinas siguen en Boat como están."), text::UI).color(th.ink).grow(1.0).shrink())
+                .child(theme::button(th, "boat-disconnect-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::cancel_boat_disconnect))
+                .child(theme::button(th, "boat-disconnect-go", &localized!(th, "Disconnect", "Desconectar"), Tone::Primary).on_press(State::disconnect_boat))
+        } else {
+            row()
+                .w_full()
+                .gap(space::X2)
+                .child(el().grow(1.0))
+                .child(
+                    theme::button(
+                        th,
+                        "boat-replace",
+                        &if s.boat.replacing {
+                            th.tr("Cancel").to_owned()
+                        } else {
+                            localized!(th, "Replace key", "Cambiar clave")
+                        },
+                        Tone::Secondary,
+                    )
+                    .on_press(State::toggle_boat_replace),
+                )
+                .child(
+                    theme::button(
+                        th,
+                        "boat-disconnect",
+                        &localized!(th, "Disconnect", "Desconectar"),
+                        Tone::Quiet,
+                    )
+                    .on_press(State::ask_boat_disconnect),
+                )
+        };
+        rows.push(foot.px(space::X1).py(space::X2));
+    }
+    Some(crate::settings::view::card(th, "Boat", rows).key("settings-boat"))
+}

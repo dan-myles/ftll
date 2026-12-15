@@ -1,0 +1,164 @@
+//! Boat's scenes: three rented machines whose two states tell different stories (ready; running
+//! at Boat with its satellite offline; stopped with its disk kept), the add form, a delete
+//! confirm, and the Settings card connected and not.
+
+use ftll_protocol::provision::{Guard, Provider, Rent, Rented};
+
+use crate::app::State;
+use crate::scenes::SCENE_EPOCH;
+
+const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
+
+fn guard() -> Guard {
+    Guard {
+        ttl_default_secs: 3600,
+        ttl_max_secs: 8 * 3600,
+        auto_extend: false,
+        sizes: vec!["small".into(), "default".into()],
+        max_running: 2,
+        monthly_cap_micro_dollars: 20_000_000,
+    }
+}
+
+pub fn provider(connected: bool) -> Provider {
+    Provider {
+        name: "boat".into(),
+        connected,
+        reference: connected.then(|| "keychain:provider/boat/api-key@1".into()),
+        account: None,
+        scope: None,
+        vault: None,
+        guard: guard(),
+        spent_micro_dollars: 1_240_000,
+        warn: false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rented(
+    id: &str,
+    name: &str,
+    size: &str,
+    state: &str,
+    status: &str,
+    health: &str,
+    op: Option<&str>,
+    cost: u64,
+) -> Rented {
+    Rented {
+        id: id.into(),
+        provider: "boat".into(),
+        name: name.into(),
+        size: size.into(),
+        duties: vec!["builds".into()],
+        provider_id: Some(format!("bx_{id}")),
+        provider_state: state.into(),
+        provider_status: status.into(),
+        health: health.into(),
+        op: op.map(Into::into),
+        machine: (health != "pending").then(|| name.into()),
+        error: None,
+        stops_at: (state == "running").then_some(NOW + 42 * 60_000),
+        cost_micro_dollars: cost,
+        created_at: NOW - 3 * 3_600_000,
+        ready: state == "running" && health == "healthy",
+    }
+}
+
+pub fn rent() -> Rent {
+    Rent {
+        provider: provider(true),
+        machines: vec![
+            rented(
+                "i1",
+                "boat-3f9a2c",
+                "default",
+                "running",
+                "ready",
+                "healthy",
+                None,
+                108_000,
+            ),
+            rented(
+                "i2",
+                "boat-71be04",
+                "small",
+                "running",
+                "idle",
+                "offline",
+                None,
+                54_000,
+            ),
+            rented(
+                "i3",
+                "boat-c02d55",
+                "small",
+                "stopped",
+                "archived",
+                "offline",
+                None,
+                18_000,
+            ),
+        ],
+    }
+}
+
+fn with_rent(s: &mut State, rent: Rent) {
+    let mut fleet = crate::machines::scenes::fleet();
+    fleet.rent = Some(rent);
+    crate::machines::scenes::with_fleet(s, fleet);
+}
+
+/// The Machines screen with three Boat machines.
+pub fn screen(s: &mut State) {
+    crate::machines::scenes::screen(s);
+    with_rent(s, rent());
+}
+
+/// The add form open.
+pub fn add(s: &mut State) {
+    screen(s);
+    s.open_boat_add();
+}
+
+/// A delete confirm on the stopped machine.
+pub fn confirm(s: &mut State) {
+    screen(s);
+    s.confirm_boat("i3".into(), super::Act::Delete);
+}
+
+/// A machine still setting up: running at Boat, its satellite joining.
+pub fn setting_up(s: &mut State) {
+    crate::machines::scenes::screen(s);
+    let mut rent = rent();
+    rent.machines = vec![rented(
+        "i4",
+        "boat-9d1e77",
+        "default",
+        "running",
+        "ready",
+        "pairing",
+        Some("bootstrap"),
+        2_000,
+    )];
+    with_rent(s, rent);
+}
+
+/// Settings › Machines, Boat connected.
+pub fn settings(s: &mut State) {
+    screen(s);
+    s.open_settings_page(ftll_protocol::settings::Page::Machines);
+}
+
+/// Settings › Machines, Boat not connected yet.
+pub fn settings_unconnected(s: &mut State) {
+    crate::machines::scenes::screen(s);
+    with_rent(
+        s,
+        Rent {
+            provider: provider(false),
+            machines: Vec::new(),
+        },
+    );
+    s.open_settings_page(ftll_protocol::settings::Page::Machines);
+}

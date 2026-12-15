@@ -215,6 +215,17 @@ pub fn start(commander: &Arc<Commander>) {
     );
     driver.clock = clock;
     driver.layout = Mutex::new(provision.layout.lock().unwrap_or_else(|e| e.into_inner()).clone());
+    // Every write to the ledger (a flow's step, a refresh) wakes fleet subscribers.
+    let weak = Arc::downgrade(commander);
+    provision
+        .ledger
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .on_change(move || {
+            if let Some(commander) = weak.upgrade() {
+                commander.fleet().touch();
+            }
+        });
     if provision
         .parts
         .set(Parts {
@@ -522,6 +533,20 @@ fn rented(ledger: &Ledger, intent: &Intent, at: i64) -> wire::Rented {
         created_at: intent.created_at,
         ready: intent.is_ready(),
     }
+}
+
+/// Boat's connection and every rented machine, for the fleet snapshot.
+pub async fn rent(commander: &Arc<Commander>) -> Result<wire::Rent, RpcError> {
+    let (mut providers, machines) = match status(commander, Vec::new()).await? {
+        Reply::Status {
+            providers, machines, ..
+        } => (providers, machines),
+        _ => unreachable!("status answers a status"),
+    };
+    Ok(wire::Rent {
+        provider: providers.remove(0),
+        machines,
+    })
 }
 
 async fn status(commander: &Arc<Commander>, orphans: Vec<String>) -> Result<Reply, RpcError> {

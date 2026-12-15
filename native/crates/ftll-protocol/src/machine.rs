@@ -927,6 +927,10 @@ pub struct Fleet {
     /// Builds across the fleet: every one queued or running and the newest done ones.
     #[serde(default, skip_serializing_if = "crate::fleet::Activity::is_empty")]
     pub activity: crate::fleet::Activity,
+    // Boat machines (V1)
+    /// Boat's connection and the machines rented from it; only for an `admin` client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rent: Option<crate::provision::Rent>,
 }
 
 impl Fleet {
