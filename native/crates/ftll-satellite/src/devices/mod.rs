@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use ftll_link::Link;
 use ftll_protocol::Reply as Answer;
-use ftll_protocol::fleet::{Device, Reply};
+use ftll_protocol::fleet::{Device, Reply, Tool};
 use ftll_protocol::link::Role;
 use ftll_protocol::{ErrorCode, RpcError};
 
@@ -79,14 +79,18 @@ pub async fn command(
             "only this machine's commander leases its devices",
         ));
     }
-    if matches!(device, Device::Setup) {
+    if let Device::Setup { tool } = device {
         let Some(Source::Data(dir)) = source else {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "this satellite's Simlock is given to it; it sets none up",
+                "this satellite's tools are given to it; it sets none up",
             ));
         };
-        let steps = setup::run(&setup::Tools::from_env(), dir).await?;
+        let steps = match tool {
+            Tool::Simlock => setup::run(&setup::Tools::from_env(), dir).await?,
+            // Baku (B1)
+            Tool::Baku => crate::baku::setup::run(&crate::baku::setup::Tools::default(), dir).await?,
+        };
         return Ok(Answer::Fleet(Reply::SetUp { steps }));
     }
     let Some(simlock) = source.and_then(Source::get) else {
@@ -114,7 +118,7 @@ pub async fn command(
             .await
             .map(|ran| Reply::Ran { ran }),
         Device::Held => simlock.held().await.map(|leases| Reply::Held { leases }),
-        Device::Setup => Err(RpcError::new(
+        Device::Setup { .. } => Err(RpcError::new(
             ErrorCode::Internal,
             "setup runs before Simlock is asked",
         )),

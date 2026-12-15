@@ -35,6 +35,8 @@ pub mod artifacts;
 pub mod attachments;
 // Builds (F2)
 pub mod backends;
+// Baku (B1)
+pub mod baku;
 pub mod build;
 // Projects and scripts
 pub mod clone;

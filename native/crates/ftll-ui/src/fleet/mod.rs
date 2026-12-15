@@ -192,6 +192,7 @@ impl State {
         }
         let command = ftll_protocol::Command::Fleet(ftll_protocol::fleet::Command::Setup {
             machine: machine.clone(),
+            tool: ftll_protocol::fleet::Tool::Simlock,
         });
         match self.send(command) {
             Some(id) => {

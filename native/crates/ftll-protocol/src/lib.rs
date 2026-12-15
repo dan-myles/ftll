@@ -265,7 +265,9 @@ use serde::{Deserialize, Serialize};
 /// `fleet::Reply::Watching`.
 /// 97: V1, Boat machines: `provision.*` (status, connect, disconnect, guard, add, stop, resume,
 /// drain, delete, retry).
-pub const PROTOCOL_VERSION: u32 = 97;
+/// 98: B1, Baku: `fleet.setup` and `device.setup` name the `tool` they install; the `3d` role, a
+/// host's `scenes_open` and `capabilities`, and `machine.tools`.
+pub const PROTOCOL_VERSION: u32 = 98;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

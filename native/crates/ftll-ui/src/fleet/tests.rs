@@ -147,7 +147,8 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
         assert_eq!(
             sent.last(),
             Some(&Command::Fleet(ftll_protocol::fleet::Command::Setup {
-                machine: "studio".into()
+                machine: "studio".into(),
+                tool: ftll_protocol::fleet::Tool::Simlock,
             }))
         );
         RequestId(format!("r{}", sent.len()))

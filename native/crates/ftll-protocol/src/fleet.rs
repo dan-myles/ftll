@@ -440,10 +440,13 @@ pub enum Device {
     /// The FTLL leases the host's Simlock holds now, by id. Replies [`Reply::Held`].
     #[serde(rename = "device.held")]
     Held,
-    /// Install and start the pinned Simlock and give FTLL a token for it. Replies
-    /// [`Reply::SetUp`] with what each step did.
+    /// Install `tool` on this machine: the pinned Simlock, started, with a token for FTLL; or
+    /// (B1) the pinned Baku. Replies [`Reply::SetUp`] with what each step did.
     #[serde(rename = "device.setup")]
-    Setup,
+    Setup {
+        #[serde(default)]
+        tool: Tool,
+    },
 }
 
 /// What an app asks the commander about devices.
@@ -453,11 +456,34 @@ pub enum Command {
     /// Give a leased device back now, whichever thread holds it. Replies `Accepted`.
     #[serde(rename = "fleet.release")]
     Release { lease: String },
-    /// Install and start Simlock on `machine`, a device host, as an admin confirmed. Replies
-    /// [`Reply::SetUp`].
+    /// Install `tool` on `machine`, as an admin confirmed: Simlock on a device host, started;
+    /// or (B1) Baku on any machine it runs on. Replies [`Reply::SetUp`].
     #[serde(rename = "fleet.setup")]
-    Setup { machine: MachineId },
+    Setup {
+        machine: MachineId,
+        #[serde(default)]
+        tool: Tool,
+    },
 }
+
+// Baku (B1, docs/FLEET.md §9)
+/// What `fleet.setup` installs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    /// Simlock, for a device host (§4.2).
+    #[default]
+    Simlock,
+    /// Baku, the headless Blender agents model with (§9.2).
+    Baku,
+}
+
+/// The Baku FTLL installs and expects.
+pub const BAKU_VERSION: &str = "0.6.1";
+/// Baku's installer, from the pinned version's GitHub release.
+pub const BAKU_INSTALLER: &str = "https://github.com/anomalyco/baku/releases/download/v0.6.1/install.sh";
+/// That installer's SHA-256: FTLL runs no other. It checks the release's signature itself.
+pub const BAKU_INSTALLER_SHA256: &str = "7c192c89b04358efd33bfaaa131deefee0cec7ca9c8aee64cc4dd294784459f8";
 
 /// Replies to [`Device`] and [`Command`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
