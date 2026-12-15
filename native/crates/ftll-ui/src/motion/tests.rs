@@ -1432,6 +1432,60 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("fleet-machines", "join-request", |s, _| {
             machines::join_request(fleet(s))
         }),
+        // Onboarding, the first thing anyone sees: choosing a role, a commander found on this
+        // network, asking it and being refused, the agent check, the steps forward and back,
+        // and making a pairing link.
+        ("ob-welcome", "pick-commander", |s, _| {
+            s.onboarding.pick = match s.onboarding.pick {
+                Some(ftll_client::role::Role::Commander) => Some(ftll_client::role::Role::Client),
+                _ => Some(ftll_client::role::Role::Commander),
+            };
+        }),
+        ("ob-welcome-commander", "starting", |s, _| {
+            s.onboarding.starting = match s.onboarding.starting {
+                Some(_) => None,
+                None => Some(0.0),
+            };
+        }),
+        ("ob-connect", "asking", |s, _| {
+            if s.machines.connect.as_ref().is_some_and(|c| c.asking.is_some()) {
+                s.stop_asking();
+            } else {
+                s.ask_nearby(0);
+            }
+        }),
+        ("ob-connect-asking", "refused", |s, _| {
+            if s.machines.connect.as_ref().is_some_and(|c| c.asking.is_some()) {
+                s.joined(1, Err("The commander denied this device.".into()));
+            } else {
+                crate::onboarding::scenes::connect_asking(s);
+            }
+        }),
+        ("ob-agent-checking", "ready", |s, _| {
+            if s.onboarding.report.is_some() {
+                crate::onboarding::scenes::agent_checking(s);
+            } else {
+                crate::onboarding::scenes::agent_ready(s);
+            }
+        }),
+        ("ob-commander", "join", |s, _| {
+            s.onboarding.join = !s.onboarding.join
+        }),
+        ("ob-machines", "next-step", |s, _| {
+            // Forward from Machines and back to it.
+            if s.onboarding.step == ftll_protocol::setup::Step::Machines {
+                s.onboarding_continue();
+            } else {
+                s.onboarding_back();
+            }
+        }),
+        ("ob-machines-lan", "pairing", |s, _| {
+            if s.onboarding.pairing.is_some() {
+                s.onboarding.pairing = None;
+            } else {
+                crate::onboarding::scenes::machines_pairing(s);
+            }
+        }),
         // Settings › Updates: checking, a release found, its progress, the commander restarted
         // and its machines following, a failed update, the channel.
         ("settings-updates", "checking", |s, _| {
