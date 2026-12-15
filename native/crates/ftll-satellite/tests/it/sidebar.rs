@@ -434,7 +434,7 @@ async fn without_a_scratch_folder_scratch_is_refused_and_projects_pin_and_archiv
     assert!(projects[0].sidebar.pinned && projects[0].sidebar.archived);
 }
 
-// Regressions from the review of 067b541. Each failed there.
+// Regressions: each failed before its fix.
 
 pub(crate) async fn transcript(daemon: &Daemon, id: &ThreadId) -> ftll_protocol::ThreadSnapshot {
     let mut client = Client::connect(daemon.addr).await;
@@ -844,7 +844,7 @@ async fn an_empty_scratch_folder_goes_with_its_last_thread_and_a_used_one_stays(
     );
 }
 
-// Regressions from the review of bfd6358.
+// Regressions: each failed before its fix.
 
 #[tokio::test]
 async fn an_undo_is_refused_after_the_thread_went_away_and_came_back_to_the_same_place() {
@@ -1153,7 +1153,7 @@ async fn a_thread_from_before_forks_says_so_instead_of_forking() {
     );
 }
 
-// Regressions from the review of 25037fc.
+// Regressions: each failed before its fix.
 
 #[tokio::test]
 async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the_backends() {

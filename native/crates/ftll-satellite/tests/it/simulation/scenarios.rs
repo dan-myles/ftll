@@ -213,7 +213,7 @@ fn a_run_that_finished_unseen_before_its_server_died_ends_as_it_did() {
     ));
 }
 
-// From the review of 1b34ac0: one history per failing seed (by its failure class, since a seed
+// One history per failing seed (by its failure class, since a seed
 // replays a different history once FTLL's behavior changes) and per finding.
 
 /// Seed 4235: OpenCode starts work of its own while a prompt waits to go out, and finishes it in a
@@ -1001,8 +1001,8 @@ fn seed_33995_a_period_whose_start_a_read_covered_still_counts_when_it_ends() {
 }
 
 // Histories this round's world found, replayed by seed: each interleaving needs the random request
-// delays. Each failed on this round's session task (22e5123) before its fix; 13, 150 and 565 fail on
-// the previous one (d13f3c2) too.
+// delays. Each failed on the session task before its fix; 13, 150 and 565 failed on
+// the version before that too.
 
 /// Seed 1: an ask held while a read-back ran that didn't see it (it was newer) was dropped; a held
 /// ask a read can't place is checked with another read.
