@@ -23,6 +23,12 @@ on:
           on the exact tagged commit (RELEASING.md); fmt, lint and the rest still run here.
         type: boolean
         default: false
+      nightly_tests:
+        description: >-
+          With release_gate, run the test step anyway. A nightly has no local gate behind it, so
+          release.yml sets this for nightlies: a failing test means no nightly that night.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +86,7 @@ jobs:
       # The e2e tests need OpenCode and a hosted model, so they're #[ignore]d and don't run here.
       # --no-fail-fast: one run shows every failing test binary, not just the first.
       - name: Test
-        if: inputs.release_gate != true
+        if: inputs.release_gate != true || inputs.nightly_tests == true
         run: cargo test --workspace --no-fail-fast
 
   # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change
