@@ -62,7 +62,7 @@ output line is a known exception, written into the script.
 Identical match arms, redundant closures, and arguments passed by value but never consumed: fix them
 in small behaviour-preserving pull requests over future runs. Pedantic stays out of CI.
 
-## P5. One blob store for the commander and the satellite (open, 2026-12-15)
+## P5. One blob store for the commander and the satellite (accepted, 2026-12-15)
 
 **What.** `ftll-commander/src/blobs.rs` (287 lines) says it works "as on a satellite", and jscpd
 finds about 190 of its lines in `ftll-satellite/src/server/blobs.rs` (301): the lane protocol for
@@ -77,4 +77,16 @@ commander at it. Each step is behaviour-preserving.
 
 **Why not done.** A new crate, and code on the trust boundary: it wants the coordinator's yes and a
 window when neither role's blob code is being changed.
+
+**Decision.** Yes, as its own crate `ftll-blobs`: the satellite first, then the commander, each step
+behaviour-preserving and merged on its own. It starts after v0.1.0 is tagged, because
+`Updater::apply` fetches through blobs. A test that fails if a path from a link reaches the
+filesystem goes with it.
+
+## Design questions from run 2 (answered, 2026-12-15)
+
+- Machines' "01" and "02" section numbers stay: they are the Industrial instrument's section index,
+  used on every page. The sentinel doesn't flag them.
+- Worker tools' bare fractions went to A1, who gives each figure its unit word ("1/4 busy",
+  "1/2 open") with the full meaning in its tooltip.
 
