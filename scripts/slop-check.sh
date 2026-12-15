@@ -23,4 +23,14 @@ if [ -n "$hits" ]; then
     echo "$hits" >&2
 fi
 
+# 2. Comments say what they protect, not which review or pull request found it. Since the move to
+#    the public repository, `#N` and old main SHAs point at the private archive (docs/slop P1).
+#    S1 removes the exclusion once F1's branch, which edits that file, has landed.
+hits=$(git grep -nE '//.*(reviews? of #[0-9]|PR #[0-9]|\(#[0-9]+\))' -- '*.rs' \
+    ':!native/crates/ftll-commander/tests/it/perf.rs')
+if [ -n "$hits" ]; then
+    fail "A comment cites a review or pull request number; say what the code protects instead:"
+    echo "$hits" >&2
+fi
+
 exit $failed
