@@ -443,7 +443,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         // provider side is in the Boat section below.
         .children(
             crate::boat::rented_as(s, &machine.id)
-                .then(|| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
+                .map(|_| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
         )
         .child(el().grow(1.0))
         .child(text::caption(th, kind).shrink());
@@ -681,6 +681,11 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 .border_sides(glass::HORIZONTAL, th.line),
         )
         .child(facts.px(space::X4))
+        // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.
+        .children(
+            crate::boat::rented_as(s, &machine.id)
+                .map(|rented| crate::boat::view::in_fleet_tile(s, th, rented).px(space::X4)),
+        )
         .child(foot.px(space::X4).pb(space::X3));
     card.border_sides(glass::BOTTOM, th.line_strong)
 }

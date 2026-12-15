@@ -83,9 +83,19 @@ pub fn rent(s: &State) -> Option<&Rent> {
     s.store.fleet.as_ref()?.rent.as_ref()
 }
 
-/// Whether fleet machine `id` is the satellite of a machine rented from Boat.
-pub fn rented_as(s: &State, id: &ftll_protocol::MachineId) -> bool {
-    rent(s).is_some_and(|rent| rent.machines.iter().any(|m| m.machine.as_ref() == Some(id)))
+/// The rented machine whose satellite is fleet machine `id`, if it is one.
+pub fn rented_as<'a>(
+    s: &'a State,
+    id: &ftll_protocol::MachineId,
+) -> Option<&'a ftll_protocol::provision::Rented> {
+    rent(s)?.machines.iter().find(|m| m.machine.as_ref() == Some(id))
+}
+
+/// Whether a rented machine has a tile of its own in the fleet: its satellite joined.
+pub fn in_fleet(s: &State, m: &ftll_protocol::provision::Rented) -> bool {
+    m.machine
+        .as_ref()
+        .is_some_and(|id| s.store.fleet.as_ref().is_some_and(|f| f.machine(id).is_some()))
 }
 
 impl State {

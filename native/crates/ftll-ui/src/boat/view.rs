@@ -164,59 +164,10 @@ fn readout(th: &Theme, key: String, name: String, status: Status, words: String,
         )
 }
 
-fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
+/// What FTLL is doing, cost so far, auto-stop and any failure; then the actions, or the confirm
+/// in their place. Shared by the full tile and a fleet tile's Boat block.
+fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
     let id = m.id.clone();
-    let mark = if m.ready {
-        Status::Online
-    } else if m.error.is_some() && m.op.is_none() {
-        Status::Failed
-    } else if m.op.is_some() {
-        Status::Running
-    } else {
-        Status::Offline
-    };
-    let size_words = shape(&m.size).map_or_else(
-        || m.size.clone(),
-        |(cpu, gb)| localized!(th, "{} · {cpu} vCPU, {gb} GB", "{} · {cpu} vCPU, {gb} GB", m.size),
-    );
-    let head = row()
-        .w_full()
-        .h(size::CONTROL)
-        .gap(space::X2)
-        .center_y()
-        .child(parts::mark(th, mark))
-        .child(
-            text::clipped(th, m.name.clone(), text::READ_STRONG)
-                .key(format!("boat-name-{id}"))
-                .color(th.ink)
-                .shrink(),
-        )
-        .child(el().grow(1.0))
-        .child(text::caption(th, size_words).shrink());
-    let readouts = col()
-        .w_full()
-        .gap(space::X1)
-        .child(readout(
-            th,
-            format!("boat-provider-{id}"),
-            localized!(th, "Provider", "Proveedor"),
-            provider_mark(&m.provider_state),
-            provider_words(th, &m.provider_state),
-            Some(&m.provider_status),
-        ))
-        .child(readout(
-            th,
-            format!("boat-health-{id}"),
-            "FTLL".into(),
-            health_mark(&m.health),
-            health_words(th, &m.health),
-            None,
-        ))
-        .px(space::X4)
-        .py(space::X3)
-        .fill(th.well)
-        .border_sides(glass::HORIZONTAL, th.line);
-
     let mut facts = col().w_full().gap(space::X1);
     if let Some(op) = &m.op {
         facts = facts.child(
@@ -344,6 +295,84 @@ fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
             )
         }
     };
+
+    (facts, foot)
+}
+
+/// A rented machine's provider side inside its fleet tile: the provider readout beside the FTLL
+/// health the tile already shows, then cost, auto-stop and the actions.
+pub fn in_fleet_tile(s: &State, th: &Theme, m: &Rented) -> El {
+    let (facts, foot) = facts_and_foot(s, th, m, s.sidebar.now());
+    col()
+        .key(format!("boat-block-{}", m.id))
+        .w_full()
+        .gap(space::X3)
+        .child(readout(
+            th,
+            format!("boat-provider-{}", m.id),
+            localized!(th, "Provider", "Proveedor"),
+            provider_mark(&m.provider_state),
+            provider_words(th, &m.provider_state),
+            Some(&m.provider_status),
+        ))
+        .child(facts)
+        .child(foot)
+}
+
+fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {
+    let id = m.id.clone();
+    let mark = if m.ready {
+        Status::Online
+    } else if m.error.is_some() && m.op.is_none() {
+        Status::Failed
+    } else if m.op.is_some() {
+        Status::Running
+    } else {
+        Status::Offline
+    };
+    let size_words = shape(&m.size).map_or_else(
+        || m.size.clone(),
+        |(cpu, gb)| localized!(th, "{} · {cpu} vCPU, {gb} GB", "{} · {cpu} vCPU, {gb} GB", m.size),
+    );
+    let head = row()
+        .w_full()
+        .h(size::CONTROL)
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, mark))
+        .child(
+            text::clipped(th, m.name.clone(), text::READ_STRONG)
+                .key(format!("boat-name-{id}"))
+                .color(th.ink)
+                .shrink(),
+        )
+        .child(el().grow(1.0))
+        .child(text::caption(th, size_words).shrink());
+    let readouts = col()
+        .w_full()
+        .gap(space::X1)
+        .child(readout(
+            th,
+            format!("boat-provider-{id}"),
+            localized!(th, "Provider", "Proveedor"),
+            provider_mark(&m.provider_state),
+            provider_words(th, &m.provider_state),
+            Some(&m.provider_status),
+        ))
+        .child(readout(
+            th,
+            format!("boat-health-{id}"),
+            "FTLL".into(),
+            health_mark(&m.health),
+            health_words(th, &m.health),
+            None,
+        ))
+        .px(space::X4)
+        .py(space::X3)
+        .fill(th.well)
+        .border_sides(glass::HORIZONTAL, th.line);
+
+    let (facts, foot) = facts_and_foot(s, th, m, now);
 
     col()
         .key(format!("boat-machine-{id}"))
@@ -571,6 +600,8 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
     if let Some(form) = &s.boat.add {
         body = body.child(add_form(th, &rent.provider, form));
     }
+    // Machines whose satellite joined live in Machines above; only those still on their way here.
+    let unjoined: Vec<&Rented> = rent.machines.iter().filter(|m| !super::in_fleet(s, m)).collect();
     if rent.machines.is_empty() {
         body = body.child(
             text::para(th, localized!(th, "No Boat machines. Add one to give the fleet a Linux machine for builds, threads or Android devices.", "Sin máquinas Boat. Añade una para dar a la flota una máquina Linux para compilaciones, hilos o dispositivos Android."), text::UI)
@@ -584,7 +615,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
             .w_full()
             .flex_wrap()
             .items_start()
-            .children(rent.machines.iter().enumerate().map(|(i, m)| {
+            .children(unjoined.into_iter().enumerate().map(|(i, m)| {
                 let cell = tile(s, th, m, now).w(tile_width);
                 if i % columns as usize == 0 {
                     cell
