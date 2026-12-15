@@ -37,7 +37,9 @@ pub fn run(
         reason: "no vault program is configured".into(),
     })?;
     let mut command = Command::new(program);
-    command.args(args).envs(env.iter().map(|(key, value)| (key, value)));
+    command
+        .args(args)
+        .envs(env.iter().map(|(key, value)| (key, value)));
     for name in scrub {
         command.env_remove(name);
     }

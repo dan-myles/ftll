@@ -70,7 +70,10 @@ fn title(name: &SecretName) -> String {
 
 /// A `deadbolt://` reference to `name`'s value: `/` in the title is `%2F`.
 fn reference(vault: &str, name: &SecretName) -> String {
-    format!("deadbolt://{vault}/{}/credential", title(name).replace('/', "%2F"))
+    format!(
+        "deadbolt://{vault}/{}/credential",
+        title(name).replace('/', "%2F")
+    )
 }
 
 impl DeadboltStore {
@@ -165,31 +168,18 @@ impl SecretStore for DeadboltStore {
         format!("Deadbolt (alpha), vault {}", self.config.vault)
     }
 
+    /// A local listing first (it starts Deadbolt's daemon if needed, and answers locked or not
+    /// set up), then a sync, which a peer refuses if this device was removed.
     fn status(&self) -> Status {
-        let state = match self.call(&["debug", "daemon", "status"], &[]) {
-            Ok(output) => String::from_utf8_lossy(&output.stdout).into_owned(),
-            Err(error) => return Status::Unavailable {
+        match self
+            .find(&SecretName("probe".into()))
+            .and_then(|_| self.check_membership())
+        {
+            Ok(()) => Status::Ok,
+            Err(SecretError::Locked { hint }) => Status::Locked { hint },
+            Err(SecretError::NotAuthorized { hint }) => Status::NotAuthorized { hint },
+            Err(error) => Status::Unavailable {
                 reason: error.to_string(),
-            },
-        };
-        let last = state.lines().last().unwrap_or_default().trim();
-        match last {
-            "unlocked" => match self.check_membership().and_then(|()| self.find(&SecretName("probe".into()))) {
-                Ok(_) => Status::Ok,
-                Err(SecretError::Locked { hint }) => Status::Locked { hint },
-                Err(SecretError::NotAuthorized { hint }) => Status::NotAuthorized { hint },
-                Err(error) => Status::Unavailable {
-                    reason: error.to_string(),
-                },
-            },
-            "locked" => Status::Locked {
-                hint: "run `deadbolt unlock` on this commander".into(),
-            },
-            "not set up" => Status::NotAuthorized {
-                hint: self.authorise_hint(),
-            },
-            other => Status::Unavailable {
-                reason: format!("Deadbolt says {other:?}"),
             },
         }
     }
@@ -212,14 +202,21 @@ impl SecretStore for DeadboltStore {
                 check_value(&value)?;
                 Ok(value)
             }
-            Err(SecretError::Failed { reason }) if reason.contains("no item titled") => Err(SecretError::NotFound {
-                name: reference.name.clone(),
-            }),
+            Err(SecretError::Failed { reason }) if reason.contains("no item titled") => {
+                Err(SecretError::NotFound {
+                    name: reference.name.clone(),
+                })
+            }
             Err(error) => Err(error),
         }
     }
 
-    fn put(&self, name: &SecretName, value: &SecretValue, mut metadata: Metadata) -> Result<SecretRef, SecretError> {
+    fn put(
+        &self,
+        name: &SecretName,
+        value: &SecretValue,
+        mut metadata: Metadata,
+    ) -> Result<SecretRef, SecretError> {
         check_value(value)?;
         if !self.find(name)?.is_empty() {
             return Err(SecretError::Exists { name: name.clone() });
@@ -250,7 +247,11 @@ impl SecretStore for DeadboltStore {
                 }
             } else {
                 SecretError::Failed {
-                    reason: format!("{} items are titled {}; keep one", ids.len(), title(&reference.name)),
+                    reason: format!(
+                        "{} items are titled {}; keep one",
+                        ids.len(),
+                        title(&reference.name)
+                    ),
                 }
             });
         };

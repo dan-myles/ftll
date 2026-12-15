@@ -63,7 +63,11 @@ impl Device {
 
     fn run(&self, args: &[&str]) -> String {
         let output = self.command(args).output().unwrap();
-        assert!(output.status.success(), "deadbolt {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "deadbolt {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         String::from_utf8_lossy(&output.stdout).into_owned()
     }
 
@@ -90,7 +94,10 @@ fn deadbolt_serves_an_authorised_commander_and_refuses_a_removed_one() {
 
     // Not set up: not authorised, with the way to authorise it.
     let status = new.store().status();
-    assert!(matches!(&status, Status::NotAuthorized { hint } if hint.contains("deadbolt join")), "{status:?}");
+    assert!(
+        matches!(&status, Status::NotAuthorized { hint } if hint.contains("deadbolt join")),
+        "{status:?}"
+    );
 
     old.run(&["init", "ftll", "--device-name", "old"]);
     let store = old.store();
@@ -98,7 +105,9 @@ fn deadbolt_serves_an_authorised_commander_and_refuses_a_removed_one() {
     super::contract::contract(&store);
 
     let name = SecretName::new("provider/boat/api-key").unwrap();
-    let kept = store.put(&name, &SecretValue::new(CANARY), Metadata::default()).unwrap();
+    let kept = store
+        .put(&name, &SecretValue::new(CANARY), Metadata::default())
+        .unwrap();
 
     // The new commander joins only after the operator approves its code on a device with the vault.
     let mut join = new
@@ -129,7 +138,13 @@ fn deadbolt_serves_an_authorised_commander_and_refuses_a_removed_one() {
 
     // Removed, it refuses, though Deadbolt itself would still read its last copy.
     old.run(&["devices", "remove", "new", "--vault", "ftll"]);
-    assert!(new.run(&["read", "deadbolt://ftll/ftll%2Fprovider%2Fboat%2Fapi-key/credential"]).contains(CANARY));
+    assert!(
+        new.run(&[
+            "read",
+            "deadbolt://ftll/ftll%2Fprovider%2Fboat%2Fapi-key/credential"
+        ])
+        .contains(CANARY)
+    );
     let refused = moved.resolve(&kept).unwrap_err();
     assert!(matches!(refused, SecretError::NotAuthorized { .. }), "{refused}");
     assert!(!format!("{refused} {refused:?}").contains(CANARY));
