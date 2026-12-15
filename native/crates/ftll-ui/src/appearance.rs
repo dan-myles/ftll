@@ -131,6 +131,8 @@ impl State {
             || self.machines.open
             || self.pulls.open.is_some()
             || self.hub.automations.open
+            // Swarms on the rail (B1)
+            || self.swarms.open
             || (self.hub.open.is_none() && self.queue.open.is_some())
         {
             return false;

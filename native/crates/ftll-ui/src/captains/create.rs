@@ -39,6 +39,9 @@ pub struct Create {
     pub error: Option<String>,
     /// The create on its way, and the swarm it makes.
     pub sent: Option<(RequestId, CaptainId)>,
+    // Swarms on the rail (B1)
+    /// Opened from the Swarms screen, where no project is chosen yet: the sheet asks for the repo.
+    pub choose: bool,
 }
 
 impl Create {
@@ -81,7 +84,32 @@ impl State {
             runs_on: Vec::new(),
             error: None,
             sent: None,
+            choose: false,
         });
+    }
+
+    // Swarms on the rail (B1)
+    /// Opens the sheet for a new swarm from the Swarms screen: in the first repo, with a choice of
+    /// every repo. With no repo yet there is nothing to choose; the screen offers to add one.
+    pub fn new_swarm_anywhere(&mut self) {
+        let Some(project) = self.store.shell.projects.first().map(|p| p.id.clone()) else {
+            return;
+        };
+        self.new_named_swarm(project);
+        if let Some(create) = &mut self.hub.captains.create {
+            create.choose = true;
+        }
+    }
+
+    /// Chooses the repo the new swarm works in; where it ran in the last one no longer applies.
+    pub fn create_project(&mut self, project: ProjectId) {
+        if let Some(create) = &mut self.hub.captains.create
+            && matches!(create.making, Making::New(_))
+        {
+            create.making = Making::New(project);
+            create.host = None;
+            create.runs_on.clear();
+        }
     }
 
     /// Opens the sheet that makes `thread` a named swarm, its title as the name.
@@ -100,6 +128,7 @@ impl State {
             runs_on: Vec::new(),
             error: None,
             sent: None,
+            choose: false,
         });
     }
 
@@ -309,6 +338,27 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         .gap(space::X4)
         .child(text::para(th, title, text::TITLE).color(th.ink))
         .child(text::para(th, lead, text::READ).color(th.ink2))
+        // Swarms on the rail (B1): opened from the Swarms screen, it asks which repo.
+        .children(create.choose.then(|| {
+            let projects: Vec<ProjectId> = s.store.shell.projects.iter().map(|p| p.id.clone()).collect();
+            let names: Vec<&str> = s.store.shell.projects.iter().map(|p| p.name.as_str()).collect();
+            let on = projects.iter().position(|p| p == create.project()).unwrap_or(0);
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(th, th.tr("Repo")))
+                .child(parts::segmented_with(
+                    th,
+                    "named-swarm-repo",
+                    &names,
+                    on,
+                    move |s: &mut State, i| {
+                        if let Some(project) = projects.get(i) {
+                            s.create_project(project.clone());
+                        }
+                    },
+                ))
+        }))
         .child(
             col()
                 .w_full()

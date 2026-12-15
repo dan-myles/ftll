@@ -261,6 +261,8 @@ impl State {
         self.machines.open = true;
         // Issues agents file (I1): one screen in the main column at a time.
         self.feedback.open = false;
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         // Settings and providers: one screen in the main column at a time.
         self.sidebar.settings = false;
         self.machines.error = None;

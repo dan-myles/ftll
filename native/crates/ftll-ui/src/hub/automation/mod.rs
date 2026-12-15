@@ -405,6 +405,8 @@ impl State {
 
     /// Opens the Automations screen for `project` (every project when `None`).
     pub fn open_automations(&mut self, project: Option<ProjectId>) {
+        // Swarms on the rail (B1): one screen in the main column at a time.
+        self.swarms.open = false;
         self.machines.open = false;
         // Pull requests (N3)
         self.close_pulls();

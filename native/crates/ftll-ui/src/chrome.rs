@@ -12,6 +12,8 @@ use crate::theme::{Theme, icon, parts, size, space, text};
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // Issues agents file (I1): their screen shows ahead of the screens after it.
     let issues = s.feedback.open && !s.machines.open && !s.sidebar.settings;
+    // Swarms on the rail (B1): their screen hides the thread's title too.
+    let swarms = s.swarms.open && !s.machines.open && !s.sidebar.settings && !issues;
     let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back"))
         .key("history-back")
         .disabled(s.sidebar.back.is_empty())
@@ -62,6 +64,8 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             // Issues agents file (I1): their screen's own title row.
             .children(issues.then(|| crate::feedback::view::bar_title(s, th).grow(1.0).shrink().w(0.0)))
+            // Swarms on the rail (B1): so does theirs.
+            .children(swarms.then(|| crate::swarms::view::bar_title(s, th).grow(1.0).shrink().w(0.0)))
             // Pull requests (N3): their screen's own title row.
             .children(
                 (s.pulls.open.is_some() && !s.machines.open && !s.sidebar.settings && !issues)
@@ -94,13 +98,14 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             // Outbox and the decision queue: the Inbox's title over a decision.
             .children(
-                (crate::queue::view::showing(s) && !issues)
+                (crate::queue::view::showing(s) && !issues && !swarms)
                     .then(|| crate::queue::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
             .children(
                 (!s.machines.open
                     && !s.sidebar.settings
                     && !issues
+                    && !swarms
                     && s.pulls.open.is_none()
                     && s.hub.open.is_none()
                     && !s.hub.automations.open
