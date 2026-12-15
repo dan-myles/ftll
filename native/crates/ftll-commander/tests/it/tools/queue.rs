@@ -15,9 +15,30 @@ use ftll_protocol::{ApprovalDecision, ThreadStatus};
 
 use super::*;
 
-async fn next_queue(app: &mut Client, id: &RequestId) -> Queue {
+/// The next queue on subscription `id`. When none comes within [`WAIT`], it fails saying what the
+/// subscription sent last, what the commander would send now, and each thread's status: a queue
+/// the commander has but never sent, and one it never had, read differently.
+async fn next_queue(commander: &Commander, app: &mut Client, id: &RequestId, last: Option<&Queue>) -> Queue {
     loop {
-        let (subscription, item) = app.next_stream_within(WAIT).await;
+        let Some((subscription, item)) = app.try_next_stream_within(WAIT).await else {
+            let (now, threads) = commander
+                .read(|core| {
+                    let now =
+                        ftll_commander::queue::snapshot(core, ftll_store::now()).map(|(queue, _)| queue);
+                    let threads = core.shell_snapshot().map(|shell| {
+                        shell
+                            .threads
+                            .into_iter()
+                            .map(|thread| (thread.id, thread.machine, thread.status))
+                            .collect::<Vec<_>>()
+                    });
+                    (now, threads)
+                })
+                .await;
+            panic!(
+                "no queue within {WAIT:?}.\nLast sent: {last:#?}\nThe commander's queue now: {now:#?}\nThreads: {threads:#?}"
+            );
+        };
         if &subscription == id
             && let ftll_protocol::StreamItem::Queue(queue) = item
         {
@@ -26,12 +47,19 @@ async fn next_queue(app: &mut Client, id: &RequestId) -> Queue {
     }
 }
 
-async fn queue_until(app: &mut Client, id: &RequestId, ready: impl Fn(&Queue) -> bool) -> Queue {
+async fn queue_until(
+    commander: &Commander,
+    app: &mut Client,
+    id: &RequestId,
+    ready: impl Fn(&Queue) -> bool,
+) -> Queue {
+    let mut last = None;
     loop {
-        let queue = next_queue(app, id).await;
+        let queue = next_queue(commander, app, id, last.as_ref()).await;
         if ready(&queue) {
             return queue;
         }
+        last = Some(queue);
     }
 }
 
@@ -52,7 +80,12 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         app.request_as(follow.clone(), Request::SubscribeQueue).await,
         Ok(Reply::Subscribed)
     );
-    assert!(next_queue(&mut app, &follow).await.entries.is_empty());
+    assert!(
+        next_queue(&commander, &mut app, &follow, None)
+            .await
+            .entries
+            .is_empty()
+    );
 
     // The swarm, its PM on sat-1 (the least busy, and first).
     for command in [
@@ -94,7 +127,7 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         })
         .await;
     assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");
-    queue_until(&mut app, &follow, |q| q.entries.len() == 1).await;
+    queue_until(&commander, &mut app, &follow, |q| q.entries.len() == 1).await;
     let (said, error) = agent(
         &mut app,
         &commander,
@@ -105,7 +138,7 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
     )
     .await;
     assert!(!error, "{said}");
-    let both = queue_until(&mut app, &follow, |q| q.entries.len() == 2).await;
+    let both = queue_until(&commander, &mut app, &follow, |q| q.entries.len() == 2).await;
     let approval = both.entries[0].clone();
     let notice = both.entries[1].clone();
     assert_eq!(
@@ -139,7 +172,7 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         Ok(Reply::Accepted),
         "a second device, the same answer"
     );
-    queue_until(&mut app, &follow, |q| {
+    queue_until(&commander, &mut app, &follow, |q| {
         q.entries.len() == 1 && q.entries[0].key == notice.key
     })
     .await;
@@ -182,7 +215,7 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         app.command(other).await.unwrap_err().code,
         ftll_protocol::ErrorCode::Conflict
     );
-    queue_until(&mut app, &follow, |q| q.entries.is_empty()).await;
+    queue_until(&commander, &mut app, &follow, |q| q.entries.is_empty()).await;
     let wake = until("the PM's inbox event", async || {
         one.backend
             .sent
@@ -263,7 +296,7 @@ async fn an_agents_push_hooks_wait_for_the_user_and_a_resend_pushes_once() {
         let mut call = call.clone();
         call.request = RequestId(format!("tool:push-{allow}"));
         let task = run(call.clone());
-        let queue = queue_until(&mut f.app, &follow, |q| !q.entries.is_empty()).await;
+        let queue = queue_until(&f.commander, &mut f.app, &follow, |q| !q.entries.is_empty()).await;
         let entry = &queue.entries[0];
         assert!(entry.title.contains("origin/main") && entry.title.contains("pre-push"));
         assert!(!entry.other && !work.join(".git/ran").exists());
@@ -277,7 +310,7 @@ async fn an_agents_push_hooks_wait_for_the_user_and_a_resend_pushes_once() {
         let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
         assert_eq!(result.error, !allow, "{result:?}");
         assert_eq!(run(call).await.unwrap(), result);
-        queue_until(&mut f.app, &follow, |q| q.entries.is_empty()).await;
+        queue_until(&f.commander, &mut f.app, &follow, |q| q.entries.is_empty()).await;
     }
     assert_eq!(
         std::fs::read_to_string(work.join(".git/ran")).unwrap(),
@@ -312,7 +345,7 @@ async fn secret_requests_commit_one_encrypted_value_and_only_the_outcome_reaches
         tokio::spawn(
             async move { ftll_commander::tools::Tools::call(&commander, &machine("sat-1"), call).await },
         );
-    let queue = queue_until(&mut f.app, &follow, |q| !q.entries.is_empty()).await;
+    let queue = queue_until(&f.commander, &mut f.app, &follow, |q| !q.entries.is_empty()).await;
     let entry = &queue.entries[0];
     assert_eq!(entry.secret_name.as_deref(), Some("REGISTRY_TOKEN"));
     let question = tool::QuestionId(entry.key.strip_prefix("ask:").unwrap().to_owned());
