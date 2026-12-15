@@ -120,6 +120,10 @@ impl State {
         if crate::machines::asking_live(self) {
             return true;
         }
+        // Connection lamp (O2): a reconnect counts its seconds; "Back" fades.
+        if crate::connection::live(self) {
+            return true;
+        }
         if self.onboarding.open {
             return self.onboarding.live();
         }

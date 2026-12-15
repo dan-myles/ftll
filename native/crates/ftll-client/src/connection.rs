@@ -618,7 +618,10 @@ impl Session for Connection {
         emit(&self.sink, Update::Connected { machine, log });
         // Connection lamp (O2): who answered, on what build, and how.
         self.link_info = Some(link_info(link, welcome));
-        emit(&self.sink, Update::Link(self.link_info.clone().expect("just set")));
+        emit(
+            &self.sink,
+            Update::Link(self.link_info.clone().expect("just set")),
+        );
         // terminal: drivers attach again on the new link.
         self.links.send_replace(Some(link.clone()));
 
@@ -712,7 +715,9 @@ fn link_info(link: &Link, welcome: &Welcome) -> crate::store::LinkInfo {
         name: welcome.name.clone(),
         software: welcome.software.clone(),
         route: route_of(link),
-        rtt_ms: link.rtt().map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX)),
+        rtt_ms: link
+            .rtt()
+            .map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX)),
     }
 }
 
@@ -722,7 +727,9 @@ impl Connection {
     fn look_at_link(&mut self, link: &Link) {
         let Some(last) = &self.link_info else { return };
         let route = route_of(link);
-        let rtt_ms = link.rtt().map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX));
+        let rtt_ms = link
+            .rtt()
+            .map(|rtt| u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX));
         let moved = match (last.rtt_ms, rtt_ms) {
             (Some(was), Some(now)) => was.abs_diff(now) >= 2 && was.abs_diff(now) * 4 >= was,
             (was, now) => was != now,

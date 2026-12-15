@@ -66,6 +66,8 @@ impl super::Connector for Joins {
     fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
+
+    fn disconnect(&self) {}
 }
 
 /// Tall enough for a tile's roles and what its machine can't do (F1), with its actions below.
@@ -798,6 +800,8 @@ impl super::Connector for Lan {
     fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
+
+    fn disconnect(&self) {}
 }
 
 /// The connect dialog looks on the LAN while it is open: a commander found is one press from

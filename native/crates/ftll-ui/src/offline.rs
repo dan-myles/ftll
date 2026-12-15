@@ -26,6 +26,17 @@ pub struct Offline {
     pub unsent: Option<Unsent>,
     /// A message sent to wait, until the commander says it is queued.
     pub queued: Option<RequestId>,
+    // Connection lamp (O2), on the sidebar's wall clock (ms).
+    /// When the link last came up.
+    pub connected_at: Option<i64>,
+    /// When a live link dropped, until it is back.
+    pub lost_at: Option<i64>,
+    /// Tries since it dropped.
+    pub attempts: u32,
+    /// When it came back after a drop, for "Back".
+    pub back_at: Option<i64>,
+    /// The lamp's card is open.
+    pub card: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,11 +49,29 @@ impl State {
     pub(crate) fn offline_update(&mut self, update: &Update) {
         match update {
             Update::Connected { machine, .. } => {
+                let now = self.sidebar.now();
+                // Connection lamp (O2): a different commander is a switch, not a return.
+                let switched = self.offline.commander.as_deref() != Some(machine.as_str());
+                self.offline.back_at = self.offline.lost_at.filter(|_| !switched).map(|_| now);
+                self.offline.lost_at = None;
+                self.offline.attempts = 0;
+                self.offline.connected_at = Some(now);
                 self.offline.commander = Some(machine.to_string());
                 self.offline.reason = None;
                 self.offline.details = false;
             }
-            Update::Disconnected { reason } => self.offline.reason = Some(reason.clone()),
+            Update::Disconnected { reason } => {
+                self.offline.reason = Some(reason.clone());
+                // Connection lamp (O2): a drop of a live link starts the count; each failed try
+                // after it adds one. A first connection that fails isn't "reconnecting".
+                if self.offline.lost_at.is_none() && self.offline.connected_at.is_some() {
+                    self.offline.lost_at = Some(self.sidebar.now());
+                    self.offline.connected_at = None;
+                }
+                if self.offline.lost_at.is_some() {
+                    self.offline.attempts += 1;
+                }
+            }
             _ => {}
         }
         let answered = match update {

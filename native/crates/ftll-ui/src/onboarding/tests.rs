@@ -882,6 +882,8 @@ impl crate::machines::Connector for Starts {
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {
         *self.clients.lock().unwrap() += 1;
     }
+
+    fn disconnect(&self) {}
 }
 
 fn spec_says(rt: &Runtime<State>, text: &str) -> bool {

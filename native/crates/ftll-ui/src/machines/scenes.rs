@@ -352,6 +352,8 @@ impl super::Connector for ClientOf {
     fn survey(&self) {}
     fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
+
+    fn disconnect(&self) {}
 }
 
 // Self-update (U6)
@@ -470,6 +472,8 @@ impl super::Connector for Quiet {
     fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 
     fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
+
+    fn disconnect(&self) {}
 }
 
 /// S5: a machine restored from an older backup: what it said, and Mirror again; then its

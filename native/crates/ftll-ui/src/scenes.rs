@@ -342,6 +342,13 @@ pub const SCENES: &[Scene] = &[
     ),
     ("machines-pair", crate::machines::scenes::pair),
     ("machines-approve", crate::machines::scenes::approve),
+    // O2: the connection lamp in each state.
+    ("conn-client", crate::connection::scene_client),
+    ("conn-card", crate::connection::scene_card),
+    ("conn-reconnecting", crate::connection::scene_reconnecting),
+    ("conn-offline", crate::connection::scene_offline),
+    ("conn-back", crate::connection::scene_back),
+    ("conn-here", crate::connection::scene_here),
     // O2: a client's Machines.
     ("machines-client", crate::machines::scenes::client),
     ("machines-connect", crate::machines::scenes::connect),

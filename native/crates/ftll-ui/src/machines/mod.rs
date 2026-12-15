@@ -78,6 +78,9 @@ pub trait Connector {
     /// Stops this Mac's commander and makes it a client; the outcome comes back through
     /// [`State::became_client`].
     fn become_client(&self, found: ftll_client::this_mac::Footprint);
+    /// Connection lamp (O2): forgets the commander this client is paired with and closes the
+    /// link. The app then picks one again.
+    fn disconnect(&self);
 }
 
 /// What the Machines screen and its dialogs hold.

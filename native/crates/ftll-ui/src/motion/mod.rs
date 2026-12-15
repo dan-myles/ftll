@@ -120,6 +120,12 @@ pub(crate) fn device(s: &mut State, event: ftll_client::DeviceEvent, tx: &mut Tx
 /// Applies `update` from the commander, asking for motion when it is a [`beat`] (or an approval
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
+    // Connection lamp (O2): "Back" folds away on its own, with one wake rather than a pacer.
+    if matches!(update, Update::Connected { .. }) && s.offline.lost_at.is_some() {
+        tx.wake_after(std::time::Duration::from_millis(
+            crate::connection::BACK_FOR as u64 + 50,
+        ));
+    }
     let beat = beat(&s.store, &update) || ui_beat(s, &update);
     // At the top, hold the list while Rune grows a new row into place.
     // Farther down, let the virtual list anchor the reader's row instead.

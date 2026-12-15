@@ -78,6 +78,8 @@ pub mod feedback;
 pub mod motion;
 pub mod notify;
 pub mod offline;
+// Connection lamp (O2)
+pub mod connection;
 pub mod onboarding;
 // Organize (N1)
 pub mod organize;
@@ -612,6 +614,27 @@ impl machines::Connector for Host {
                 .map(|places| ftll_client::this_mac::survey(&places))
                 .unwrap_or_default();
             handle.update(move |s: &mut State, _| s.surveyed(found));
+        });
+    }
+
+    fn disconnect(&self) {
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(dir) = ftll_client::remote::data_dir()
+                && let Err(error) = ftll_client::remote::forget(&dir)
+            {
+                let notice = format!("Could not forget the commander: {error}");
+                inner
+                    .handle
+                    .update(move |s: &mut State, _| s.notice = Some(notice));
+            }
+            // No commander now: stop the link, so nothing dials the old one.
+            inner.generation.fetch_add(1, Ordering::SeqCst);
+            inner.set_remote(None);
+            inner.handle.update(|s: &mut State, _| {
+                s.outbox = None;
+                s.store = ftll_client::Store::default();
+            });
         });
     }
 
