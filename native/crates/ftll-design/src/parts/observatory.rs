@@ -47,12 +47,19 @@ pub fn level_meter(th: &Theme, used: u64, total: u64, ink: rune::Color) -> El {
         .checked_div(total)
         .unwrap_or(0)
         .max(u64::from(used > 0 && total > 0));
+    // Motion (A1): each cell's ink is a layer over the unlit cell that fades on `SETTLE`, a beat
+    // later than the cell before it, so a meter fills (and empties) along its length.
+    use rune::AnimExt;
     row()
         .role("presentation")
         .gap(size::PIXEL)
         .children((0..CELLS).map(|n| {
-            el().size(space::X1, space::X2)
-                .fill(if n < lit { ink } else { th.line_strong })
+            el().size(space::X1, space::X2).fill(th.line_strong).child(
+                el().size(space::X1, space::X2)
+                    .fill(ink)
+                    .opacity(if n < lit { 1.0 } else { 0.0 })
+                    .opacity_motion(crate::theme::motion::SETTLE.delay(n as f32 * 0.02)),
+            )
         }))
 }
 

@@ -252,3 +252,150 @@ pub fn issue_task_done(s: &mut State) {
         });
     }
 }
+
+// Motion (A1): what changes on the Issues screen, each a step that undoes itself when taken
+// again, and a scene that plays them in turn. The motion tests take the same steps.
+
+/// A new issue filed at the top of the list (the others move down), and gone again.
+pub fn new_issue(s: &mut State) {
+    let Some(page) = s.feedback.page.as_mut() else {
+        return;
+    };
+    let top = page.issues.iter().map(|i| i.seq).max().unwrap_or(0);
+    if page
+        .issues
+        .first()
+        .is_some_and(|i| i.title.starts_with("Port 7420"))
+    {
+        page.issues.remove(0);
+        page.stats.open -= 1;
+        *page.stats.statuses.entry("triage".into()).or_default() -= 1;
+    } else {
+        let mut issue = page.issues[0].clone();
+        issue.seq = top + 1;
+        issue.title = "Port 7420 already taken when two commanders start".into();
+        issue.status = ftll_protocol::feedback::Status::Triage;
+        issue.reports = 1;
+        issue.comments = 0;
+        issue.task = None;
+        page.issues.insert(0, issue);
+        page.stats.open += 1;
+        *page.stats.statuses.entry("triage".into()).or_default() += 1;
+    }
+}
+
+/// Another agent hitting an issue already filed: its report count ticks up, and back.
+pub fn another_report(s: &mut State) {
+    let Some(page) = s.feedback.page.as_mut() else {
+        return;
+    };
+    let Some(issue) = page.issues.get_mut(1) else {
+        return;
+    };
+    let more = issue.reports < 4;
+    issue.reports = if more {
+        issue.reports + 2
+    } else {
+        issue.reports - 2
+    };
+    page.stats.reports = if more {
+        page.stats.reports + 2
+    } else {
+        page.stats.reports - 2
+    };
+    if let Some((_, n)) = page.stats.by_model.first_mut() {
+        *n = if more { *n + 2 } else { *n - 2 };
+    }
+}
+
+/// Sorted by priority, and back to newest: the rows move to their new places as one.
+pub fn sort(s: &mut State) {
+    use ftll_protocol::feedback::Sort;
+    let Some(page) = s.feedback.page.as_mut() else {
+        return;
+    };
+    let priority = s.feedback.query.sort != Sort::Priority;
+    s.feedback.query.sort = if priority { Sort::Priority } else { Sort::Newest };
+    page.query.sort = s.feedback.query.sort;
+    if priority {
+        page.issues
+            .sort_by_key(|i| (i.priority, std::cmp::Reverse(i.seq)));
+    } else {
+        page.issues.sort_by_key(|i| std::cmp::Reverse(i.seq));
+    }
+}
+
+/// Filtered to In progress, and back to every open issue.
+pub fn filter(s: &mut State) {
+    use ftll_protocol::feedback::Status;
+    let filtered = s.feedback.query.statuses == [Status::InProgress];
+    s.feedback.query.statuses = if filtered {
+        Vec::new()
+    } else {
+        vec![Status::InProgress]
+    };
+    if let Some(page) = s.feedback.page.as_mut() {
+        if filtered {
+            page.issues = super::scenes::page().issues;
+        } else {
+            page.issues.retain(|i| i.status == Status::InProgress);
+        }
+    }
+}
+
+/// One issue's page opened from the list, and back.
+pub fn open_close(s: &mut State) {
+    if s.feedback.viewing.is_some() {
+        s.feedback.viewing = None;
+        s.feedback.issue = None;
+    } else {
+        let issue = issue();
+        s.feedback.viewing = Some(issue.summary.seq);
+        s.feedback.tags = rune::TextEdit::new(issue.summary.tags.join(", "));
+        s.feedback.issue = Some(issue);
+    }
+}
+
+/// The open issue triaged: moved on to In progress at P1, and back.
+pub fn triage(s: &mut State) {
+    use ftll_protocol::feedback::Status;
+    if let Some(issue) = s.feedback.issue.as_mut() {
+        let on = issue.summary.status != Status::InProgress;
+        issue.summary.status = if on { Status::InProgress } else { Status::Triage };
+        issue.summary.priority = if on { 1 } else { 2 };
+    }
+}
+
+/// Make a task: the open issue becoming Board task #31, and back.
+pub fn make_task(s: &mut State) {
+    if let Some(issue) = s.feedback.issue.as_mut() {
+        issue.summary.task = match issue.summary.task {
+            Some(_) => None,
+            None => Some(ftll_protocol::feedback::TaskLink {
+                project: ProjectId("prj_ftll".into()),
+                seq: 31,
+                done: false,
+            }),
+        };
+    }
+}
+
+/// The Issues screen while things change: a new issue arriving, another report of an existing
+/// one, sorted by priority and back, filtered and back, then one issue opened, triaged, made a
+/// Board task, and back to the list.
+pub fn motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    issues(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(new_issue)),
+        (1.0, Step::Act(another_report)),
+        (1.7, Step::Act(sort)),
+        (2.4, Step::Act(sort)),
+        (3.1, Step::Act(filter)),
+        (3.8, Step::Act(filter)),
+        (4.5, Step::Act(open_close)),
+        (5.2, Step::Act(triage)),
+        (5.9, Step::Act(make_task)),
+        (6.6, Step::Act(open_close)),
+    ]));
+}
