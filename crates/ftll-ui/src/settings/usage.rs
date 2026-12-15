@@ -457,9 +457,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     .center_y()
                     .gap(space::X4)
                     .child(text::line(th, format!("${total:.2}"), text::SECTION).color(th.ink))
-                    .child(
-                        text::line(th, format!("{} tokens · {hit}", count(tokens)), text::UI).color(th.ink2),
-                    ),
+                    .child(text::figure(th, format!("{} tokens · {hit}", count(tokens))).color(th.ink2)),
             );
             out.push(card(th, th.tr("By model"), rows));
         }

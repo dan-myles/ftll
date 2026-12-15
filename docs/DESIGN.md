@@ -318,6 +318,10 @@ belong to the current query.
 
 ### Machines and Settings
 
+Settings choose a place (everywhere, a machine, a project) with hairline keys; the one shown
+stays down. A page's first rows sit under a rule without a heading when the title already
+names them. Steppers read their value as a figure, singular for one ("1 build").
+
 Show “Loading machines…” until the commander sends its list. When only the home
 machine has registered, show its card before “No other machines yet”. If no machine
 has registered, explain that the commander alone cannot run threads. Give administrators
@@ -334,7 +338,8 @@ control when it fits. Let the control wrap below the explanation when space runs
 
 ### Sheets and dialogs
 
-Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. The palette,
+Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. A sheet ends in one action row,
+`parts::sheet_actions`: a rule, then Cancel (with esc) and the filled action at the right. The palette,
 menus, pickers and sheets share a 12 pt blur, a 90% tint, a fine top highlight and a soft shadow.
 Mount floating pickers in the window overlay list so they sample the whole page.
 Only one of these panels can blur at a time, including during dismissal. While it

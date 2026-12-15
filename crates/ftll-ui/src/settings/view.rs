@@ -252,16 +252,17 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::General => out.extend(general(s, th)),
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
-        Page::Machines => out.extend([card(
+        // The page's title already names Machines: its first rows sit under a rule, no heading.
+        Page::Machines => out.extend([rows(
             th,
-            th.tr("Machines"),
             vec![
                 // Dogfood follow-ups (F3): who can reach the commander, changed here.
                 col()
                     .key("settings-reach")
                     .w_full()
-                    .px(space::X5)
-                    .py(space::X4)
+                    // On the same inset as the rows below it.
+                    .px(space::X1)
+                    .py(space::X3)
                     .gap(space::X3)
                     .child(text::line(th, th.tr("Who can reach this commander"), text::UI_STRONG).color(th.ink))
                     .child(crate::machines::reach::control(s, th)),
@@ -269,7 +270,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                 th,
                 th.tr("Open Machines"),
                 th.tr("Pair machines, see their load and backend, approve devices and connect to another commander."),
-                theme::button(th, "settings-open-machines", th.tr("Open Machines"), Tone::Secondary).on_press(
+                theme::button(th, "settings-open-machines", th.tr("Open"), Tone::Secondary).on_press(
                     |s: &mut State| {
                         s.close_settings();
                         s.open_machines();
@@ -313,6 +314,26 @@ pub(super) fn failure(th: &Theme, key: &str, message: &str) -> El {
         .center_y()
         .child(parts::mark(th, Status::Failed))
         .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
+}
+
+/// A unit for `n` of it: one build, two builds.
+fn unit_for(unit: &'static str, n: i64) -> &'static str {
+    match (unit, n) {
+        ("builds", 1) => "build",
+        ("days", 1) => "day",
+        ("backups", 1) => "backup",
+        ("minutes", 1) => "minute",
+        _ => unit,
+    }
+}
+
+/// Rows under a rule with no heading, where the page title already names them.
+fn rows(th: &Theme, rows: Vec<El>) -> El {
+    col()
+        .key("card-untitled")
+        .w_full()
+        .border_sides(glass::TOP, th.line_strong)
+        .children(rows.into_iter().map(|r| r.border_sides(glass::BOTTOM, th.line)))
 }
 
 /// A section with a rule under its title and between settings.
@@ -455,7 +476,8 @@ fn place_name(s: &State, level: &Level) -> String {
 fn context_picker(s: &State, th: &Theme) -> El {
     let pill = |key: String, name: String, level: Level| {
         let on = s.settings.context == level;
-        let pill = row()
+        // A place is a hairline key; the one shown stays down.
+        let pill = parts::hairline_key(th, row())
             .key(key)
             .role("radio")
             .label(name.clone())
@@ -464,11 +486,9 @@ fn context_picker(s: &State, th: &Theme) -> El {
             .hit()
             .h(size::PILL)
             .px(space::X3)
-            .center()
-            .radius(theme::radius::pill(size::PILL))
-            .border(1.0, if on { th.line_strong } else { th.line });
+            .center();
         let pill = if on {
-            pill.fill(th.select)
+            parts::key_open(th, pill, true)
         } else {
             theme::motion::hover(pill, th.hover)
         };
@@ -710,7 +730,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                     .center_y()
                     .child(step(-1, "less", "−"))
                     .child(
-                        text::line(th, format!("{n} {}", th.tr(unit)), text::FIGURE)
+                        text::figure(th, format!("{n} {}", th.tr(unit_for(unit, n))))
                             .key(format!("value-{key}"))
                             .color(th.ink),
                     )
@@ -1794,8 +1814,11 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
         )
         .children(form.error.as_ref().map(|error| failure(th, "tool-form-error", error)))
         .child(
-            row()
-                .gap(space::X2)
+            parts::sheet_actions(th)
+                .child(
+                    theme::button_keys(th, "tool-form-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
+                        .on_press(|s: &mut State| s.settings.tools.form = None),
+                )
                 .child(
                     parts::Button::new(th.tr("Save"))
                         .tone(Tone::Primary)
@@ -1804,10 +1827,6 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
                         .build(th)
                         .key("tool-form-save")
                         .on_press(State::save_tool),
-                )
-                .child(
-                    theme::button(th, "tool-form-cancel", th.tr("Cancel"), Tone::Quiet)
-                        .on_press(|s: &mut State| s.settings.tools.form = None),
                 ),
         )
 }

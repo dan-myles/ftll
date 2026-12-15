@@ -835,19 +835,24 @@ pub fn add_body(s: &State, th: &Theme, inline: bool) -> El {
                 s.submit_account_sheet();
             }
         });
-    let mut actions = row().w_full().pt(space::X2).gap(space::X2).center_y().child(act);
-    if !inline {
-        actions = actions.child(
-            theme::button_keys(
-                th,
-                "account-cancel",
-                th.tr("Cancel"),
-                Tone::Quiet,
-                Keys::Text("esc"),
+    // In a sheet, the sheet's one action row: a rule, Cancel, then the filled action, at the right.
+    // Inline (onboarding's step), the action sits alone at the start.
+    let actions = if inline {
+        row().w_full().pt(space::X2).gap(space::X2).center_y().child(act)
+    } else {
+        parts::sheet_actions(th)
+            .child(
+                theme::button_keys(
+                    th,
+                    "account-cancel",
+                    th.tr("Cancel"),
+                    Tone::Quiet,
+                    Keys::Text("esc"),
+                )
+                .on_press(State::close_account_sheet),
             )
-            .on_press(State::close_account_sheet),
-        );
-    }
+            .child(act)
+    };
     let mut body = col()
         .key(if inline { "account-inline" } else { "account-sheet" })
         .role(if inline { "group" } else { "dialog" })

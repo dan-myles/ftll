@@ -24,6 +24,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Cuántas compilaciones ejecuta este equipo a la vez."
         }
         "builds" => "compilaciones",
+        "build" => "compilación",
+        "backup" => "copia de seguridad",
+        "minute" => "minuto",
         "Builds" => "Compilaciones",
         "Devices" => "Dispositivos",
         "Not a build host" => "No compila para otros",
