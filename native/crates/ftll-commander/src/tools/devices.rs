@@ -87,10 +87,14 @@ impl Handler for DeviceTool {
                     )
                     .await
                     {
-                        Ok(lease) => Done::kept(ToolResult::json(&json!({
-                            "lease": lease,
-                            "note": "Held while this thread works; the user can watch it live in FTLL.",
-                        }))),
+                        Ok(lease) => {
+                            let ran_on = devices::ran_on(commander, &lease, &ctx.caller.machine).await;
+                            Done::kept(ToolResult::json(&json!({
+                                "lease": lease,
+                                "ran_on": ran_on,
+                                "note": "Held while this thread works; the user can watch it live in FTLL.",
+                            })))
+                        }
                         Err(error) => failed(error),
                     }
                 }

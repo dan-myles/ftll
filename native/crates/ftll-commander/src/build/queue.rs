@@ -17,6 +17,8 @@ pub struct Candidate {
     pub name: String,
     pub slots: u32,
     pub labels: Vec<Label>,
+    /// A build machine that runs no threads: builds go here first.
+    pub dedicated: bool,
 }
 
 /// A build to queue.
@@ -50,8 +52,10 @@ pub struct Row {
     pub slot: Option<u32>,
 }
 
-/// How placement ranks a host for a build: its slot built the project last, then fewest busy.
-type Rank = (bool, std::cmp::Reverse<usize>);
+/// How placement ranks a host for a build: not the caller's own machine (a thread satellite
+/// keeps its compute for its agents), then a dedicated build machine, then a slot that built the
+/// project last, then fewest busy.
+type Rank = (bool, bool, bool, std::cmp::Reverse<usize>);
 
 const DONE: &str = "('succeeded','failed','cancelled','lost')";
 
@@ -300,7 +304,7 @@ pub fn place(core: &mut Core, hosts: &[Candidate]) -> crate::Result<Vec<Placed>>
     for mut row in queued {
         let wants = row.spec.wants();
         let named = row.spec.host.as_ref();
-        // (warm, fewest busy) ranks; the first host listed wins a tie.
+        // [`Rank`]; the first host listed wins a tie.
         let mut best: Option<(Rank, &Candidate, u32)> = None;
         for host in hosts {
             if named.is_some_and(|n| n != &host.machine && n.as_str() != host.name) {
@@ -321,7 +325,12 @@ pub fn place(core: &mut Core, hosts: &[Candidate]) -> crate::Result<Vec<Placed>>
                 warm.iter()
                     .any(|(m, s, p)| m == &host.machine && s == slot && p == row.build.project.as_str())
             });
-            let rank = (warm_slot.is_some(), std::cmp::Reverse(used.len()));
+            let rank = (
+                host.machine != row.caller,
+                host.dedicated,
+                warm_slot.is_some(),
+                std::cmp::Reverse(used.len()),
+            );
             if best.as_ref().is_none_or(|(top, ..)| rank > *top) {
                 best = Some((rank, host, warm_slot.unwrap_or(first)));
             }
@@ -465,6 +474,7 @@ mod tests {
             name: machine.into(),
             slots,
             labels: labels.iter().map(|(k, v)| Label::detected(k, Some(v))).collect(),
+            dedicated: false,
         }
     }
 
@@ -606,6 +616,35 @@ mod tests {
         assert_eq!(
             busy(core.conn()).unwrap(),
             vec![("linux".into(), 1), ("mac".into(), 1)]
+        );
+    }
+
+    /// A thread satellite's builds leave it: a dedicated build machine first, then any other
+    /// build host, and the caller's own machine only when nothing else has a free slot.
+    #[test]
+    fn builds_go_to_a_dedicated_machine_before_the_callers_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open(dir.path()).unwrap();
+        let laptop = host("laptop", 1, &[("os", "linux")]);
+        let other = host("other", 1, &[("os", "linux")]);
+        let forge = Candidate {
+            dedicated: true,
+            ..host("forge", 1, &[("os", "linux")])
+        };
+        // The caller first and the dedicated machine last, so the order listed decides nothing.
+        let hosts = [laptop, other, forge];
+        let builds: Vec<_> = ["r1", "r2", "r3"]
+            .iter()
+            .map(|r| ask(&mut core, r, "t1", "app", spec("cargo test", &[])).unwrap())
+            .collect();
+        let placed = place(&mut core, &hosts).unwrap();
+        let on: Vec<_> = builds
+            .iter()
+            .map(|b| placed_on(&placed, &b.id).map(|(host, _)| host))
+            .collect();
+        assert_eq!(
+            on,
+            [Some("forge".into()), Some("other".into()), Some("laptop".into())]
         );
     }
 }

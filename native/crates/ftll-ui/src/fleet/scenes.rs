@@ -76,6 +76,7 @@ pub fn with_fleet(s: &mut State) {
             "this-mac",
             Host {
                 roles: Roles {
+                    threads: true,
                     build: true,
                     build_slots: 2,
                     devices: true,
@@ -107,7 +108,9 @@ pub fn with_fleet(s: &mut State) {
         (
             "studio",
             Host {
+                // A build and simulator machine: no threads of its own.
                 roles: Roles {
+                    threads: false,
                     build: true,
                     build_slots: 4,
                     devices: true,

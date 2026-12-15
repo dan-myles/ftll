@@ -44,14 +44,30 @@ What the systems agree on, and what FTLL copies:
 
 ## 2. Machine roles and labels
 
-A satellite can be a **build host**, a **device host**, both, or neither (the default). A role is
-an admin's choice per machine, on the Machines screen or from the CLI:
+A satellite (macOS or Linux; Windows satellites aren't supported for now) **runs threads**, is a
+**build host**, a **device host**, any mix, or none. Runs threads is on unless turned off; the
+other two are off until turned on. A machine can be a commander, a thread satellite and a build
+and simulator machine at once. A role is an admin's choice per machine, on the Machines screen or
+from the CLI:
 
 ```sh
 ftll machines role mac-studio --build on --devices on
-ftll machines role linux-box --build on --build-slots 4 --labels "gpu fast"
+ftll machines role forge --threads off --build on --build-slots 4 --labels "gpu fast"
 ftll machines role mac-studio --devices off
 ```
+
+**A build and simulator machine** turns Runs threads off and Builds and Devices on
+(`Roles::dedicated`). It takes no new thread; threads already on it stay. Placement skips it for
+a new thread, and a thread asked for there by name is refused with what to change.
+
+**Offload by default.** A thread satellite keeps its compute for its agents: `ftll_build` and
+`ftll_device` go first to a dedicated build or simulator machine, then to any other machine with
+the role, and to the caller's own machine only when nothing else fits or has room. Every result
+says where it ran and why (`ran_on`: "forge, the build machine", "laptop, this thread's own
+machine: no other build machine could take it"). Each thread's per-turn context (`hub.context`) tells
+its agent, whenever another online machine builds or hosts devices, to run builds, test suites and
+simulators through those tools rather than its own shell, keeping quick checks (formatting, lint,
+type checks, one focused test) local.
 
 On the Machines screen an admin turns each role on with a switch on the machine's tile. Both
 write the same settings, for that machine alone.
@@ -61,6 +77,7 @@ bundle the commander already pushes and survive a commander restart:
 
 | Setting | Type | Default |
 | --- | --- | --- |
+| `fleet.threads` | bool | on |
 | `fleet.build` | bool | off |
 | `fleet.build_slots` | 1 to 16 | 1 |
 | `fleet.devices` | bool | off |

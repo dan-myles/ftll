@@ -150,6 +150,22 @@ pub async fn hosts(commander: &Arc<Commander>) -> Vec<(MachineId, fleet::Host)> 
         .collect()
 }
 
+/// Where `lease` is held and why ("studio, the simulator machine").
+pub async fn ran_on(commander: &Arc<Commander>, lease: &Lease, caller: &MachineId) -> String {
+    let (machines, values) = commander
+        .read(|core| (core.machines(), crate::settings::store::load(core.conn())))
+        .await;
+    let name = machines
+        .iter()
+        .find(|m| m.id == lease.host)
+        .map_or_else(|| lease.host.to_string(), |m| m.name.clone());
+    let roles = commander
+        .fleet()
+        .host(&lease.host, &values.unwrap_or_default())
+        .roles;
+    fleet::ran_on(&name, &roles, &lease.host == caller, fleet::Work::Device)
+}
+
 /// Asks `host`'s satellite `device`, now.
 async fn ask(
     commander: &Arc<Commander>,
@@ -161,7 +177,7 @@ async fn ask(
     forward(commander, host, id, Command::Device(device), Delivery::Now).await
 }
 
-/// Leases a device for `thread` (on `caller`'s machine when it is a device host that fits),
+/// Leases a device for `thread` (on a dedicated simulator machine first, `caller`'s own last),
 /// or answers the lease it holds.
 pub async fn lease(
     commander: &Arc<Commander>,
@@ -173,23 +189,30 @@ pub async fn lease(
 ) -> Result<Lease, RpcError> {
     let hosts = hosts(commander).await;
     let platform = ask_for.platform;
-    let fitting: Vec<&MachineId> = hosts
+    let fitting: Vec<(&MachineId, bool)> = hosts
         .iter()
         .filter(|(id, host)| {
             fits(host, platform)
                 && fleet::matches(wants, &host.labels)
                 && wanted.as_ref().is_none_or(|w| w == id)
         })
-        .map(|(id, _)| id)
+        .map(|(id, host)| (id, host.roles.dedicated()))
         .collect();
     let counts = commander.read(|core| rows(core.conn())).await.map_err(internal)?;
-    let host = match fitting.iter().find(|id| **id == caller) {
-        Some(id) => (*id).clone(),
-        None => fitting
-            .iter()
-            .min_by_key(|id| (counts.iter().filter(|r| &r.host == **id).count(), (**id).clone()))
-            .map(|id| (*id).clone())
-            .ok_or_else(|| {
+    // A dedicated simulator machine first, then any other device host, and the caller's own
+    // machine last: a thread satellite keeps its compute for its agents.
+    let host = fitting
+        .iter()
+        .min_by_key(|(id, dedicated)| {
+            (
+                *id == caller,
+                !dedicated,
+                counts.iter().filter(|r| &r.host == *id).count(),
+                (*id).clone(),
+            )
+        })
+        .map(|(id, _)| (*id).clone())
+        .ok_or_else(|| {
                 let what = match platform {
                     Platform::Ios => "a Mac with Xcode",
                     Platform::Android => "a machine with the Android SDK",
@@ -207,8 +230,7 @@ pub async fn lease(
                         ),
                     },
                 )
-            })?,
-    };
+            })?;
     // Claim, under the lock: the thread's lease if it has one, else a new row.
     let (thread_c, host_c, ask_json) = (
         thread.clone(),

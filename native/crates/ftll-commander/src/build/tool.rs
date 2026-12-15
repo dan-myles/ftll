@@ -290,6 +290,26 @@ async fn run(ctx: &Ctx, spec: Spec, key: Option<String>, wait: u64) -> Done {
 }
 
 /// The caller's build `id`, as a tool result when it isn't one.
+/// Where `row` runs and why ("forge, the build machine"), once it is placed.
+async fn ran_on(ctx: &Ctx, row: &queue::Row) -> Option<String> {
+    let host = row.build.host.clone()?;
+    let (machines, values) = ctx
+        .commander
+        .read(|core| (core.machines(), crate::settings::store::load(core.conn())))
+        .await;
+    let name = machines
+        .iter()
+        .find(|m| m.id == host)
+        .map_or_else(|| host.to_string(), |m| m.name.clone());
+    let roles = ctx.commander.fleet().host(&host, &values.ok()?).roles;
+    Some(ftll_protocol::fleet::ran_on(
+        &name,
+        &roles,
+        host == row.caller,
+        ftll_protocol::fleet::Work::Build,
+    ))
+}
+
 async fn mine(ctx: &Ctx, id: &str) -> Result<queue::Row, Done> {
     let wanted = id.to_owned();
     let found = ctx
@@ -326,6 +346,9 @@ async fn finished(ctx: &Ctx, id: &str, wait: u64, keep: bool) -> Done {
         }
     };
     let mut shown = shown(&row.build);
+    if let Some(on) = ran_on(ctx, &row).await {
+        shown["ran_on"] = json!(on);
+    }
     if row.build.state.is_done() {
         let len = ctx.commander.builds().logs.len(id).await;
         if let Ok(page) = ctx
