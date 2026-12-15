@@ -144,6 +144,8 @@ pub fn kind(trigger: &Trigger) -> &'static str {
         Trigger::PrChanged { .. } => "pr_changed",
         Trigger::Webhook => "webhook",
         Trigger::TaskChanged { .. } => "task_changed",
+        // Issues agents file (I1)
+        Trigger::IssueFiled => "issue_filed",
     }
 }
 
@@ -257,6 +259,8 @@ pub fn trigger_words(core: &Core, trigger: &Trigger) -> String {
                 None => "When a Board task changes".into(),
             },
         },
+        // Issues agents file (I1)
+        Trigger::IssueFiled => "When an agent files an issue".into(),
     }
 }
 

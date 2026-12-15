@@ -208,6 +208,9 @@ pub enum Trigger {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<String>,
     },
+    // Issues agents file (I1)
+    /// An agent of the project filed a new issue (not another report of an open one).
+    IssueFiled,
 }
 
 /// The thread an automation starts.

@@ -283,7 +283,9 @@ use serde::{Deserialize, Serialize};
 /// `update::Reply::Status`, the settings page `updates` and its `updates.*` settings, and a
 /// version refusal's `software`.
 /// 104: I1, issues agents file: `feedback.*` commands and replies, and `ToolCall::checkout`.
-pub const PROTOCOL_VERSION: u32 = 104;
+/// 105: I1, issues in swarms: `feedback.task`, `TaskLink::done`, the `issue_filed` trigger and
+/// inbox kind, and the swarm setting `triage_issues`.
+pub const PROTOCOL_VERSION: u32 = 105;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

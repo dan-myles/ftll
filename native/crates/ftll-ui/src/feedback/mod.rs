@@ -181,6 +181,19 @@ impl State {
         }
     }
 
+    /// Makes the open issue a task on the Board of the project that hit it first.
+    pub fn make_feedback_task(&mut self) {
+        let Some(issue) = &self.feedback.issue else { return };
+        let Some(project) = issue.filed.last().map(|report| report.project.clone()) else {
+            return;
+        };
+        let seq = issue.summary.seq;
+        self.feedback.error = None;
+        self.ask_feedback(wire::Command::Task { seq, project }, |n| {
+            Asked::Issue(n, seq, true)
+        });
+    }
+
     pub fn comment_feedback(&mut self) {
         let Some(seq) = self.feedback.viewing else { return };
         let body = self.feedback.comment.text.trim().to_owned();

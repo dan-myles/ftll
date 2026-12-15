@@ -151,6 +151,12 @@ pub enum Op {
         seq: u64,
         into: u64,
     },
+    /// The Board task `seq` was made into.
+    Link {
+        seq: u64,
+        project: ProjectId,
+        task: u64,
+    },
 }
 
 /// What a change came to.
@@ -193,25 +199,68 @@ pub async fn apply(commander: &Commander, request: RequestId, op: Op) -> Result<
     commander
         .with(move |inner| {
             let now = inner.core.now();
-            let mut answer: Option<Outcome> = None;
+            let mut answer: Option<(Outcome, bool)> = None;
+            let mut fired = crate::scheduler::fire::BoardFires::default();
             inner
                 .core
                 .write(Vec::new(), |tx| {
                     if let Some(kept) = receipt(tx, &request)? {
-                        answer = Some(kept);
+                        answer = Some((kept, false));
                         return Ok(());
                     }
                     let outcome = decide(tx, &op, now).unwrap_or_else(|message| Outcome::Refused { message });
+                    // A new issue tells its project's swarm (when its hub is on) and fires the
+                    // project's `issue_filed` automations, in this transaction.
+                    if let (Op::Report { filed, report }, Outcome::Filed { seq }) = (&op, &outcome) {
+                        let on = crate::hub::load(tx, &report.project)?.is_some_and(|hub| hub.enabled);
+                        if on {
+                            crate::hub::inbox::insert(
+                                tx,
+                                &report.project,
+                                ftll_protocol::hub::InboxKind::IssueFiled,
+                                Some(&report.thread),
+                                Some(&report.machine),
+                                &format!("Issue #{seq} filed: {}", filed.title),
+                                &format!("{} hit it. {}", report.who(), filed.intent),
+                                &format!("issue:{seq}"),
+                                now,
+                            )?;
+                        }
+                        fired = crate::scheduler::fire::issue(
+                            tx,
+                            &report.project,
+                            &report.thread,
+                            *seq,
+                            &filed.title,
+                            &request,
+                            now,
+                        )?;
+                        let inserts = std::mem::take(&mut fired.inserts);
+                        let claimed = !inserts.is_empty();
+                        crate::scheduler::fire::insert_board(tx, inserts, now)?;
+                        answer = Some((outcome.clone(), on || claimed));
+                    } else {
+                        answer = Some((outcome.clone(), false));
+                    }
                     tx.execute(
                         "INSERT INTO issue_receipts (request, outcome, at) VALUES (?1, ?2, ?3)",
                         params![request.as_str(), serde_json::to_string(&outcome)?, now],
                     )?;
                     tx.execute("DELETE FROM issue_receipts WHERE at < ?1", [now - KEEP])?;
-                    answer = Some(outcome);
                     Ok(())
                 })
                 .map_err(db)?;
-            answer.ok_or_else(|| db("nothing was decided"))
+            let (outcome, woke) = answer.ok_or_else(|| db("nothing was decided"))?;
+            if woke {
+                // The fires' own events (the automation feed) ride after the rows they describe.
+                if !fired.events.is_empty() {
+                    inner.core.write(fired.events, |_| Ok(())).map_err(db)?;
+                }
+                inner.core.hub_signal().bump();
+                inner.core.queue_signal().bump();
+                inner.core.scheduler_signal().bump();
+            }
+            Ok(outcome)
         })
         .await
 }
@@ -331,6 +380,17 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
             touch(tx, *into, now).map_err(sql)?;
             Ok(Outcome::Changed { seq: *into })
         }
+        Op::Link { seq, project, task } => {
+            exists(tx, *seq)?;
+            // Once: a second press keeps the first task.
+            tx.execute(
+                "UPDATE issues SET task_project = ?2, task_seq = ?3 WHERE seq = ?1 AND task_seq IS NULL",
+                params![seq, project.as_str(), task],
+            )
+            .map_err(sql)?;
+            touch(tx, *seq, now).map_err(sql)?;
+            Ok(Outcome::Changed { seq: *seq })
+        }
     }
 }
 
@@ -429,6 +489,36 @@ fn add_comment(
         params![seq, author, thread.map(ThreadId::as_str), body, workaround, now],
     )?;
     Ok(())
+}
+
+/// The issues a batch's threads filed (each issue once), oldest first.
+pub fn filed_by_batch(conn: &Connection, batch: &str) -> rusqlite::Result<Vec<u64>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT r.issue FROM issue_reports r
+         JOIN swarm_items i ON i.thread = r.thread
+         WHERE i.batch = ?1
+         ORDER BY r.issue",
+    )?;
+    let rows = statement.query_map([batch], |row| row.get::<_, u64>(0))?;
+    rows.collect()
+}
+
+/// Whether `thread` is a swarm orchestrator given triage: a project hub's PM, or a named swarm's
+/// captain, whose settings say `triage_issues`. People always may; other agents never.
+pub fn may_triage(conn: &Connection, thread: &ThreadId) -> crate::Result<bool> {
+    if let Some(project) = crate::hub::pm_project(conn, thread)?
+        && let Some(hub) = crate::hub::load(conn, &project)?
+        && hub.settings.triage_issues == Some(true)
+    {
+        return Ok(true);
+    }
+    if let Some(captain) = crate::captain::captain_of(conn, thread)?
+        && let Some(row) = crate::captain::load(conn, &captain)?
+        && row.settings.triage_issues == Some(true)
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 // Likeness
@@ -550,10 +640,23 @@ fn summary_of(conn: &Connection, seq: u64) -> rusqlite::Result<Option<Summary>> 
         has_workaround: workaround || commented,
         created,
         updated,
-        task: task_project.zip(task_seq).map(|(project, seq)| TaskLink {
-            project: ProjectId(project),
-            seq,
-        }),
+        task: match task_project.zip(task_seq) {
+            Some((project, seq)) => {
+                let status: Option<String> = conn
+                    .query_row(
+                        "SELECT status FROM board_tasks WHERE project = ?1 AND seq = ?2",
+                        params![project, seq],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                Some(TaskLink {
+                    project: ProjectId(project),
+                    seq,
+                    done: status.as_deref() == Some("done"),
+                })
+            }
+            None => None,
+        },
         merged_into,
     }))
 }

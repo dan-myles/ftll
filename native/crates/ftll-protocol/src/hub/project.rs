@@ -69,6 +69,11 @@ pub struct Settings {
     /// bootstrap it. On when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_messages: Option<bool>,
+    // Issues agents file (I1)
+    /// Whether this swarm's orchestrator may triage the issues agents file (status, priority,
+    /// tags, merging duplicates) through `ftll_issue`. Off when left out: people always can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triage_issues: Option<bool>,
 }
 
 impl Settings {
@@ -99,6 +104,8 @@ impl Settings {
                 (kept, new) => new.clone().or_else(|| kept.clone()),
             },
             accept_messages: change.accept_messages.or(self.accept_messages),
+            // Issues agents file (I1)
+            triage_issues: change.triage_issues.or(self.triage_issues),
         }
     }
 

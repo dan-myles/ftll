@@ -528,6 +528,53 @@ pub fn board(
     Ok(out)
 }
 
+// Issues agents file (I1)
+/// The `issue_filed` automations of `project` that a new issue, `#seq`, fires: claimed as
+/// [`board`]'s are, under the same runaway guard. `actor` is the thread that filed it.
+pub fn issue(
+    conn: &rusqlite::Connection,
+    project: &ProjectId,
+    actor: &ThreadId,
+    seq: u64,
+    title: &str,
+    request: &RequestId,
+    now: Millis,
+) -> crate::Result<BoardFires> {
+    let mut out = BoardFires::default();
+    for row in listening(conn, project, "issue_filed")? {
+        if started(conn, &row.id, actor)? {
+            continue;
+        }
+        let recent: i64 = conn.query_row(
+            "SELECT count(*) FROM automation_fires WHERE automation = ?1 AND at > ?2 AND key LIKE ?3",
+            params![row.id.as_str(), now - 3_600_000, format!("{}/on/%", row.id)],
+            |r| r.get(0),
+        )?;
+        if recent >= EVENT_FIRES_PER_HOUR {
+            out.events.push(Event::Automation(auto::Event::Paused {
+                automation: row.id.clone(),
+                reason: format!("it fired {EVENT_FIRES_PER_HOUR} times in an hour"),
+            }));
+            out.inserts.push(BoardFire::Pause(row.id.clone()));
+            continue;
+        }
+        let key = format!("{}/on/issue/{request}", row.id);
+        let reason = format!("Issue #{seq} was filed: {title}");
+        out.events.push(Event::Automation(auto::Event::Fired {
+            automation: row.id.clone(),
+            key: key.clone(),
+            reason: reason.clone(),
+        }));
+        out.inserts.push(BoardFire::Claim {
+            row: Box::new(row.clone()),
+            key,
+            context: format!("{reason}. Read it with ftll_issue search, or on the Issues screen."),
+            reason,
+        });
+    }
+    Ok(out)
+}
+
 /// Writes what [`board`] decided, in the Board change's transaction.
 pub fn insert_board(tx: &rusqlite::Connection, fires: Vec<BoardFire>, now: Millis) -> crate::Result<()> {
     for fire in fires {

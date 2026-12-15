@@ -254,6 +254,17 @@ pub async fn status(act: &Act, arguments: &Value) -> Done {
                     value
                 })
                 .collect();
+            // Issues agents file (I1): the issues each batch's threads filed.
+            let mut shown = shown;
+            for value in &mut shown {
+                let id = value["id"].as_str().unwrap_or_default().to_owned();
+                let filed = act
+                    .commander
+                    .read(move |core| crate::feedback::filed_by_batch(core.conn(), &id))
+                    .await
+                    .unwrap_or_default();
+                value["issues_filed"] = json!(filed.iter().map(|seq| format!("#{seq}")).collect::<Vec<_>>());
+            }
             ToolResult::json(&json!({ "batches": shown })).into()
         }
         Err(error) => ToolResult::error(format!("FTLL's commander failed: {error}")).into(),

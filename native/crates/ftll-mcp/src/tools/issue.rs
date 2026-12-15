@@ -26,7 +26,10 @@ as passwords and API keys; keep internal names, hosts and paths, which make the 
 `report` (title, intent, details, workaround, optional priority 0 urgent to 3 low, tags): if a similar \
 issue is open, your report is added to it instead, and the answer says which. Report once, then carry on \
 with your task. `search` (query): open issues like it. `comment` (issue, body) and `workaround` (issue, \
-body) add to an issue. An issue is named by its number, as `#12` or `12`. FTLL's own list, not GitHub's.",
+body) add to an issue. An issue is named by its number, as `#12` or `12`. FTLL's own list, not GitHub's.\n\
+A swarm's orchestrator given triage (its `triage_issues` setting) also has `triage` (issue and any of status: \
+triage, todo, in_progress, blocked, closed; priority; tags) and `merge` (issue, into): the duplicate's reports \
+move onto `into` and it closes.",
     schema,
 };
 
@@ -34,7 +37,12 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["report", "search", "comment", "workaround"] },
+            "action": {
+                "type": "string",
+                "enum": ["report", "search", "comment", "workaround", "triage", "merge"]
+            },
+            "status": { "type": "string", "enum": ["triage", "todo", "in_progress", "blocked", "closed"] },
+            "into": { "type": ["string", "integer"], "description": "merge: the issue to keep." },
             "title": {
                 "type": "string", "maxLength": MAX_TITLE,
                 "description": "The problem in one line."
@@ -112,5 +120,20 @@ pub enum Args {
     Workaround {
         issue: Seq,
         body: String,
+    },
+    /// A swarm orchestrator given triage only.
+    Triage {
+        issue: Seq,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        priority: Option<u8>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+    },
+    /// A swarm orchestrator given triage only.
+    Merge {
+        issue: Seq,
+        into: Seq,
     },
 }

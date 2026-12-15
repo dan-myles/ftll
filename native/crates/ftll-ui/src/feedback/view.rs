@@ -30,11 +30,8 @@ pub fn rail_button(s: &State, th: &Theme) -> El {
         .center()
         .border(1., th.line_strong);
     let base = if on { base } else { motion::hover(base, th.hover) };
-    base.child(icon::icon(
-        &icon::LIST_FILTER,
-        if on { th.on_action } else { th.ink2 },
-    ))
-    .on_press(State::toggle_feedback)
+    base.child(icon::icon(&icon::FLAG, if on { th.on_action } else { th.ink2 }))
+        .on_press(State::toggle_feedback)
 }
 
 /// The screen's title row in the L frame's top bar.
@@ -169,41 +166,46 @@ fn filters(s: &State, th: &Theme) -> El {
         Scope::All => 2,
     };
     let names: Vec<&str> = scopes.iter().map(String::as_str).collect();
-    let statuses =
-        row()
-            .key("issues-statuses")
-            .gap(space::X1)
-            .flex_wrap()
-            .children(Status::ALL.into_iter().map(|status| {
-                let n = stats
-                    .and_then(|stats| stats.statuses.get(status.name()))
-                    .copied()
-                    .unwrap_or(0);
-                let on = query.statuses == [status];
-                let chip = row()
-                    .key(format!("issues-status-{}", status.name()))
-                    .role("button")
-                    .label(format!("{} {n}", th.tr(status_name(status))))
-                    .focusable(true)
-                    .hit()
-                    .min_h(size::CHIP)
-                    .px(space::X2)
-                    .gap(space::X1 + 2.0)
-                    .center_y()
-                    .radius(radius::CHIP)
-                    .border(1.0, if on { th.ink2 } else { th.line });
-                let chip = if on {
-                    chip.fill(th.hover)
-                } else {
-                    motion::hover(chip, th.hover)
-                };
-                // A mark only where there is something: an amber Triage over nothing would say a
-                // person is waited on.
-                chip.children((n > 0).then(|| parts::mark(th, status_mark(status))))
-                    .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
-                    .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
-                    .on_press(move |s: &mut State| s.feedback_status(status))
-            }));
+    let statuses = row()
+        .key("issues-statuses")
+        .gap(space::X1)
+        .flex_wrap()
+        // Closed has its own tab above; the chips filter within it.
+        .children(
+            Status::ALL
+                .into_iter()
+                .filter(|status| status.is_open())
+                .map(|status| {
+                    let n = stats
+                        .and_then(|stats| stats.statuses.get(status.name()))
+                        .copied()
+                        .unwrap_or(0);
+                    let on = query.statuses == [status];
+                    let chip = row()
+                        .key(format!("issues-status-{}", status.name()))
+                        .role("button")
+                        .label(format!("{} {n}", th.tr(status_name(status))))
+                        .focusable(true)
+                        .hit()
+                        .min_h(size::CHIP)
+                        .px(space::X2)
+                        .gap(space::X1 + 2.0)
+                        .center_y()
+                        .radius(radius::CHIP)
+                        .border(1.0, if on { th.ink2 } else { th.line });
+                    let chip = if on {
+                        chip.fill(th.hover)
+                    } else {
+                        motion::hover(chip, th.hover)
+                    };
+                    // A mark only where there is something: an amber Triage over nothing would say a
+                    // person is waited on.
+                    chip.children((n > 0).then(|| parts::mark(th, status_mark(status))))
+                        .child(text::line(th, th.tr(status_name(status)), text::UI).color(th.ink2))
+                        .child(text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
+                        .on_press(move |s: &mut State| s.feedback_status(status))
+                }),
+        );
     let workarounds = {
         let on = query.workarounds;
         let chip = parts::chip(
@@ -637,6 +639,40 @@ fn report_row(s: &State, th: &Theme, n: usize, report: &Report) -> El {
         )
 }
 
+/// "Make a task", or the task it was made into, and once that task is done, the offer to close
+/// the issue.
+fn task_control(th: &Theme, issue: &Issue) -> El {
+    let summary = &issue.summary;
+    match &summary.task {
+        None => theme::button(th, "issue-make-task", th.tr("Make a task"), Tone::Secondary)
+            .on_press(State::make_feedback_task),
+        Some(task) => {
+            let mut out = row()
+                .key("issue-task")
+                .gap(space::X2)
+                .center_y()
+                .child(text::line(th, th.tr("Board task"), text::UI).color(th.ink3))
+                .child(text::line(th, format!("#{}", task.seq), text::CODE).color(th.ink2));
+            if task.done {
+                out = out.child(text::line(th, th.tr("done"), text::UI).color(th.ink3));
+                if summary.status.is_open() {
+                    out = out.child(
+                        theme::button(th, "issue-close", th.tr("Close issue"), Tone::Secondary).on_press(
+                            |s: &mut State| {
+                                s.triage_feedback(Triage {
+                                    status: Some(Status::Closed),
+                                    ..Triage::default()
+                                })
+                            },
+                        ),
+                    );
+                }
+            }
+            out
+        }
+    }
+}
+
 fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
     let summary = &issue.summary;
     let status_on = Status::ALL
@@ -695,18 +731,28 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
         .key("issue-triage")
         .w_full()
         .gap(space::X2)
-        .child(parts::segmented_on(
-            th,
-            "issue-status",
-            &status_names,
-            status_on,
-            |s: &mut State, i| {
-                s.triage_feedback(Triage {
-                    status: Some(Status::ALL[i]),
-                    ..Triage::default()
-                })
-            },
-        ))
+        .child(
+            row()
+                .key("issue-status-row")
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .flex_wrap()
+                .child(parts::segmented_on(
+                    th,
+                    "issue-status",
+                    &status_names,
+                    status_on,
+                    |s: &mut State, i| {
+                        s.triage_feedback(Triage {
+                            status: Some(Status::ALL[i]),
+                            ..Triage::default()
+                        })
+                    },
+                ))
+                .child(el().grow(1.0))
+                .child(task_control(th, issue)),
+        )
         .child(
             row()
                 .w_full()
