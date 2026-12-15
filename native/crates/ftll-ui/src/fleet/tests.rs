@@ -72,6 +72,14 @@ fn the_switch_moves_between_machines_builds_and_devices() {
     assert_eq!(rt.state.fleet.tab, Tab::Builds);
     assert!(rt.find("build-b-ios").is_some(), "a running build shows");
     assert!(rt.find("build-log-b-ios").is_some(), "with its last log lines");
+    // Each build says where it runs, and why there.
+    let meta = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("build-meta-b-gradle.Running"))
+        .and_then(|e| e.text)
+        .unwrap_or_default();
+    assert!(meta.contains("on studio, the build machine"), "{meta}");
     assert!(rt.find("machines-list").is_none(), "the tiles give way");
 
     press(&mut rt, "fleet-tabs-Devices");

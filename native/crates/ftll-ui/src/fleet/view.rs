@@ -466,7 +466,8 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>, compa
         second.push(thread_title(s, &build.thread));
     }
     if let Some(host) = &build.host {
-        second.push(host.to_string());
+        let on = super::ran_on(s, &build.thread, host, ftll_protocol::fleet::Work::Build);
+        second.push(localized!(th, "on {on}", "en {on}"));
     }
     let commit = &build.commit[..7.min(build.commit.len())];
     second.push(if build.dirty {
