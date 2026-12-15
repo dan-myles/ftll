@@ -403,33 +403,31 @@ fn streamed_command_output_grows_the_running_command() {
     assert!(tail, "the live tail shows the new line");
 }
 
-/// The frame budget: a 2,000-item thread scrolls and streams within `BUDGET_MS` a frame
-/// (layout, build and paint preparation; release build).
 #[test]
-fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
-    const BUDGET_MS: f64 = if cfg!(debug_assertions) { 40.0 } else { 4.0 };
+fn two_thousand_items_scroll_and_stream_without_rebuilding_the_timeline() {
+    scroll_and_stream_two_thousand_items(false);
+}
+
+fn scroll_and_stream_two_thousand_items(timed: bool) -> (Vec<f64>, Vec<f64>) {
     let mut rt = runtime(scenes::stress);
     assert_eq!(rt.state.thread().unwrap().items.len(), 2_000);
-    let mounted = rt
-        .elements()
-        .iter()
-        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-")))
-        .count();
+    let mounted = mounted_items(&rt);
     assert!(
         mounted < 200,
         "only the rows near the viewport are built, not 2,000 ({mounted})"
     );
 
     let mut scroll = Vec::new();
-    let mut scrolled_up = false;
     for n in 0..120 {
         let dy = if n < 60 { 240.0 } else { -240.0 };
         rt.wheel(900.0, 300.0, dy);
-        let started = Instant::now();
+        let started = timed.then(Instant::now);
         rt.frame(FRAME);
-        scroll.push(started.elapsed().as_secs_f64() * 1000.0);
+        if let Some(started) = started {
+            scroll.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
         if n == 59 {
-            scrolled_up = !rt.state.transcript.at_bottom;
+            assert!(!rt.state.transcript.at_bottom, "the wheel moved off the bottom");
         }
     }
 
@@ -462,7 +460,7 @@ fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
     let rebuilds = rt.state.transcript.timeline.rebuilds;
     let mut stream = Vec::new();
     for n in 0..120u64 {
-        let started = Instant::now();
+        let started = timed.then(Instant::now);
         let delta = event(
             102 + n,
             Event::ItemTextAppended {
@@ -473,7 +471,9 @@ fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
         );
         rt.update(move |s, _| s.apply(delta));
         rt.frame(FRAME);
-        stream.push(started.elapsed().as_secs_f64() * 1000.0);
+        if let Some(started) = started {
+            stream.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
     }
     assert_eq!(
         rt.state.transcript.timeline.rebuilds, rebuilds,
@@ -484,8 +484,19 @@ fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
         .iter()
         .any(|e| e.text.as_deref().is_some_and(|t| t.contains("word119")));
     assert!(drawn, "the last delta is on screen");
+    (scroll, stream)
+}
 
-    let report = |name: &str, samples: &mut Vec<f64>| {
+/// Layout, build and paint preparation for a 2,000-item transcript.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib thread::tests::two_thousand_items_scroll_and_stream_within_the_frame_budget -- --exact --nocapture"
+)]
+fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
+    const BUDGET_MS: f64 = 4.0;
+    let (mut scroll, mut stream) = scroll_and_stream_two_thousand_items(true);
+    let report = |name: &str, samples: &mut [f64]| {
         samples.sort_by(f64::total_cmp);
         let p50 = samples[samples.len() / 2];
         let p95 = samples[samples.len() * 95 / 100];
@@ -495,11 +506,10 @@ fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
             "{name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms over {} frames",
             samples.len()
         );
-        (p50, p95)
+        p95
     };
-    assert!(scrolled_up, "the wheel moved the transcript off the bottom");
-    let (_, scroll_p95) = report("scroll", &mut scroll);
-    let (_, stream_p95) = report("stream", &mut stream);
+    let scroll_p95 = report("scroll", &mut scroll);
+    let stream_p95 = report("stream", &mut stream);
     assert!(
         scroll_p95 < BUDGET_MS,
         "scrolling p95 {scroll_p95:.3} ms is over {BUDGET_MS} ms"
