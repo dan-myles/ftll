@@ -1,7 +1,10 @@
 # The Chief of Staff: talk to your commander
 
-Status: design (C1, 2026-12-15), before code. Reviewed independently; the review's outcomes are in
-§16. In the app it is **Commander**; in the code and the protocol it is the **chief**.
+Status: design (C1, 2026-12-15), revised after an independent review (§16). In the app it is
+**Commander**; in the code and the protocol it is the **chief**.
+
+**Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
+swarm** is a captain, and a **batch** is a declared fan-out (`swarm.launch`, the `swarm` module).
 
 ## 0. The ask
 
@@ -131,24 +134,25 @@ interrupting only for what is both urgent and the user's; prepared briefs; owned
 - **Its thread** runs on the commander's co-located satellite (`ftll up`), under `ftll-captain`. A
   commander with no satellite needs a captain host (COMMANDER.md §3.2), as PMs do; until one is
   online the chief is `waiting for a host`, and messages queue in its inbox.
-- **A system project.** A thread needs a project, and projects are repositories (G1,
-  [REPOS.md](REPOS.md)). The chief and its errands use one reserved project, `prj_commander`, a
-  scratch-kind project (the same kind `scratch.create` makes, PARITY row "Scratch threads") whose
-  folder is the chief's drive. It is created on the commander's satellite at start, idempotently,
-  never shown among repos, never promoted, and cannot be the target of `project.*` commands from
-  clients. This keeps "projects are repos" true for the user while reusing every thread mechanism.
-- **The drive**, `~/.ftll/commander/chief/`, revisioned exactly like captain drives (each write a
-  revision with actor and expected revision, revertible):
+- **Built on the captain machinery.** The chief is a captain row of kind `chief` (one per
+  commander), hidden from the Swarms list. That gives it, unchanged: the orchestrator thread and
+  its sessions, placement on a captain host, the wake loop with the hub's breaker and rotation, the
+  crew (every thread its sessions launch, in any project, through `tool_children`), the crew's inbox
+  events, the Drive with revisions, and the per-turn instruction entry. What is new is listed in
+  §13: its reach, its extra event sources, budgets, audit, follow-ups, pause and its notice owner.
+- **Its own scratch project.** A thread needs a project, and projects are repositories (G1,
+  [REPOS.md](REPOS.md)). The chief's thread lives in a scratch project, made with the existing
+  `scratch.create` on its host (the satellite mints the id and folder, as for any scratch thread);
+  the commander records the id in the chief's row and the app shows it only as Commander, never in
+  the Scratch group.
+- **The drive**, `~/.ftll/commander/chief/` (the captain Drive's layout and revisions):
   - `AGENTS.md`: the chief's laws. Signed by a human; standing orders promoted from proposals.
-  - `NOTES.md`: its working ledger (Magentic's task ledger): open threads of work, plans, what it
-    is waiting for.
-  - `memory/`: commander memory (§8): `USER.md` (who the user is, how they work), `facts/`,
-    `topics/`, `episodic/`.
-  - `errands/<id>/`: each errand's scratch folder (§5).
+  - `NOTES.md`: its working ledger (Magentic's task ledger): open work, plans, what it waits for.
+  - `memory/`: commander memory (§8): `USER.md`, `facts/`, `topics/`, `episodic/`.
+  - `errands/<id>.md`: each errand's brief and result, copied in as a revisioned write (§5).
   - `reports/`: briefs and dream reports.
-- **The `chief` subject** (SQLite, migrated after the commander's own): its settings and state
-  (one row), its sessions, inbox and wakes (the hub's shapes), the follow-up ledger, the audit log,
-  errands, its budget counters, and receipts by request id.
+- **New tables** in a `chief` subject, beside the captain's: settings and state (pause, budget
+  counters and reservations), the follow-up ledger, the audit log, errands, and the chief's notices.
 
 ## 5. Errands: threads with no repository
 
@@ -156,15 +160,16 @@ An errand is a worker thread the chief starts for work that has no repository: r
 lookup, drafting, summarising, comparing. It is the "threads on the commander with no project" the
 user asked for.
 
-- It runs in `prj_commander` on the commander's satellite, in its own folder
-  `errands/<id>/` (the thread's workspace), under the **normal** profile with edits confined to
-  that folder (the satellite's existing project confinement) and no git.
-- It starts from a brief the chief writes: objective, expected output (a file in its folder, or a
-  reply), a time and turn cap, and what not to do. Its result is an inbox event for the chief
-  (`errand_finished`, `errand_failed`), and its output file is readable through the chief's drive.
-- **Limits:** at most 3 running, a 2-hour and 60-turn cap each (then it is stopped and reported
-  as `partial`), folders kept 14 days after they settle, then pruned (the summary stays in
-  `reports/`).
+- Each errand is its own scratch project (`scratch.create`, as today: a folder under the host
+  satellite's data folder, removed when its last thread goes), never inside the chief's drive, so
+  it never loads the chief's `AGENTS.md` and its writes never bypass the drive's revisions. It runs
+  under the normal profile, confined to its folder, with no git.
+- It starts from a brief the chief writes: objective, expected output (a file named in the brief,
+  or the final reply), its caps, and what not to do. When it settles, the commander copies the
+  brief and the result into `errands/<id>.md` as a revisioned write (actor `errand`), marks the text
+  untrusted (§7.6), and gives the chief `errand_finished` or `errand_failed`.
+- **Limits:** at most 2 running, 30 minutes and 30 turns each (then it is stopped and reported as
+  `partial`); its scratch folder goes when its thread is archived, its record stays in the drive.
 - People can start one too, from the Commander screen ("Run an errand"), and open it like any
   thread. An errand that turns out to need a repo is handed to that project's PM, not grown.
 
@@ -177,19 +182,21 @@ A fold over the commander's state, as the hub's feeder is: each source becomes a
 | Event | From | Default |
 | --- | --- | --- |
 | `user_message` | the user, in the Commander conversation | wakes at once; never counts toward the breaker |
-| `pm_escalation` | a PM's or captain's `notify_user` at `attention` or `urgent` | copied to the chief (the PM's own path stays; §6.3) |
-| `swarm_settled` | any swarm, with its rollup and the issues its threads filed | always |
+| (none) | a PM's or captain's `notify_user` | not an event: the open notices are part of Today, so the chief sees them on its next wake without doubling every notice into a turn |
+| `batch_settled` | a batch the chief launched, with its rollup and the issues its threads filed | always |
 | `errand_finished`, `errand_failed` | the chief's errands | always |
 | `issue_filed` | I1, a new issue | only P0 and P1, or 3+ reports on one issue; the rest go to the digest |
 | `fleet_event` | a machine offline with queued work, an update failed, Boat spend past 80% of its cap, a circuit breaker tripped anywhere | always |
 | `pr_event` | a PR the chief's delegations opened merged, failed checks or was closed | always |
-| `timer_fired`, `webhook_received` | the chief's own automations | always |
+| `timer_fired` | the chief's own timers and automations (webhooks: not in v1) | always |
 | `follow_up_due` | the follow-up ledger: a promise it made reached its check time | always |
 | `dream_completed` | the commander dream (§8) | always |
 
-Events coalesce for 60 s (a person's message: at once), then wake the chief with one batch, with
-the hub's breaker (30 wakes an hour for the chief; the same 5-in-3-minutes tight-loop guard; stop
-after 5 failed wakes) and its alert on a trip.
+Only `user_message`, an answer to a decision the chief raised, and `fleet_event`s marked urgent wake
+it at once. Everything else coalesces for 10 minutes (`chief.coalesce_minutes`), then wakes it with
+one batch, under the hub's breaker (20 wakes an hour for the chief, the same 5-in-3-minutes
+tight-loop guard, a stop after 5 failed wakes) and its alert on a trip. User messages never count
+as churn but do count toward the token budget.
 
 ### 6.2 What reaches the user
 
@@ -203,16 +210,16 @@ dedupe window, quiet hours, do-not-disturb). Its charter tells it:
 - **Attention** for what needs the user today; **urgent** only for what needs the user now and is
   theirs alone (a decision blocking work, money or trust at stake, something broken for everyone).
 
-### 6.3 PM notifications: direct by default
+### 6.3 PM notifications stay direct
 
-PMs and captains keep notifying the user directly (their path stays the default), and the chief
-receives a copy of each `attention` and `urgent` notice so it knows what the user has been asked.
-A setting, `attention.route_through_chief` (off by default), sends PM and captain notices to the
-chief instead, which then decides what reaches the user.
+PMs and captains keep notifying the user directly; the chief sees their open notices in Today.
+Routing them through the chief (making it the only voice) is a later setting, not in v1: the chief
+is a single point of failure (its host offline, its breaker tripped, a pause), an urgent PM question
+must not wait on it, and routing adds a model turn of latency to every notice.
 
-*Why direct by default:* the chief is a single point of failure (its host offline, its breaker
-tripped, a pause), and an urgent PM question must not wait on it; routing through it also adds a
-model turn of latency to every notice. When the user trusts it, one switch makes it the only voice.
+The chief's own notices need an owner the Outbox doesn't have today (only a swarm's PM may notify,
+keyed by thread and project, answered into the hub's inbox): v1 adds a chief owner, keyed by the
+chief, whose answers become `chief` inbox events.
 
 ### 6.4 Briefs
 
@@ -222,8 +229,7 @@ model turn of latency to every notice. When the user trusts it, one switch makes
   `brief_due` event; its first message in the conversation is the brief, written from those facts.
   If the chief is paused or unavailable, the commander's own fact list shows instead, so a brief
   never depends on a model.
-- **Morning brief.** Optional (`chief.morning_brief`, off by default), at a set time in the user's
-  timezone, as a digest notice plus the conversation message.
+- **Morning brief.** Later, not in v1: the catch-up brief covers the return case.
 
 ## 7. Guardrails
 
@@ -232,16 +238,19 @@ model turn of latency to every notice. When the user trusts it, one switch makes
 | Limit | Default | When reached |
 | --- | --- | --- |
 | Threads the chief's delegations have running (workers, errands, threads it started in repos) | 6 | the launch is refused with the reason; the chief must wait or ask |
-| Errands running | 3 | as above |
-| Swarms it launched, running | 2, and at most 20 items in any one | as above |
+| Errands running | 2 | as above |
+| Batches it launched, running | 2, and at most 20 items in any one | as above |
+| Turns per thread it launches | 60 (errands 30) | the thread is stopped and reported `partial` |
 | Tokens a day, across the chief's own turns and everything it started | 2,000,000 | at 80% a digest notice; at 100% it is paused until midnight or a person raises the budget |
-| Wakes an hour | 30 | the hub's breaker alert |
-| Hop depth of a delegation chain (§7.3) | 3 | the message is refused |
+| Wakes an hour | 20 | the hub's breaker alert |
 
-Tokens come from the usage records FTLL already keeps per run (N3's usage by model); "everything
-it started" is followed through `tool_children` and swarm items to any depth. The numbers are
-settings (`chief.*`), each with a hard ceiling the setting cannot exceed (24 threads, 6 swarms,
-10M tokens).
+**A guard, not a report.** Usage today is recorded only for runs in a swarm that is on, and only
+when a run finishes, so a check against finished runs can't stop work in flight. v1 therefore:
+records usage for every run in the chief's tree (its own sessions and its crew, followed through
+`tool_children` and batch items); **reserves** an estimate when it launches anything (turn cap times
+a per-model estimate, released or trued up when the run settles); and refuses a launch whose
+reservation would cross the budget. The numbers are settings (`chief.*`) with hard ceilings the
+settings cannot exceed (12 threads, 4 batches, 5M tokens).
 
 ### 7.2 Approvals: what it must ask
 
@@ -254,25 +263,38 @@ The chief's tool calls pass one check (the same `agent::allow` M1 built):
   publish, renting, stopping or deleting machines (Boat), changing trust, devices, accounts,
   secrets or loadouts, deleting a project, thread, swarm, captain or memory, and any message that
   leaves FTLL (a Slack post, an email, a GitHub comment). The call returns "asked the user" at
-  once; the commander puts a decision in the queue with the chief's recommended option and reason;
-  the user's answer runs the act (as the user) and comes back to the chief as an inbox event.
+  once; the commander puts a decision in the queue that shows **the exact command and its
+  arguments** (not the chief's summary of them), the chief's recommendation and reason, and the
+  provenance of what led to it. Approving runs exactly that command, bound to its digest (as push
+  hooks are), under the derived id `queue/<entry>/<attempt>`, so a crash between the answer and the
+  act can't run it twice. The outcome comes back to the chief as an inbox event. While the chief is
+  paused, approving one of its decisions asks again instead of running.
 - **Never:** answering an approval or question addressed to the user, changing its own budgets or
   laws, or lifting its own pause.
 
-### 7.3 Hop caps
+### 7.3 Hops
 
-Every message the chief sends to an orchestrator (`message_project`, a brief to a PM or captain)
-carries a hop count; a PM's or captain's message back up, and any message it relays on, adds one.
-The chain chief → PM → worker → … is refused at depth 3. The chief never re-sends a message the
+One counter, the existing one (`talk.rs`, `MAX_HOPS = 8`, read from the transcript): the chief's
+messages start at hop 0, and a chain that starts from the chief has a lower ceiling of 6.
+Cross-project messages keep their own cap of 2 (`federation.rs`). The chief never re-sends what the
 same follow-up already sent (a dedupe key per follow-up).
 
 ### 7.4 Audit
 
-Every act the chief takes through a tool is an `audit` row: time, action, target, the command's
-summary, its outcome, and the **reason** the chief gave (a required `reason` argument on every
-changing action of its tools). Approvals, refusals by guardrails, pauses and budget events are
-rows too. The Activity panel and `ftll_chief activity` show it; "what did you do while I was away?"
+Every act the chief takes through a tool is an `audit` row, written in the same transaction as the
+act: time, action, target, the command's summary, its outcome, and the **reason** the chief gave (a
+required `reason` argument on every changing action of its tools). Approvals, refusals by
+guardrails, pauses and budget events are rows too. The Activity panel and `ftll_chief activity` show it; "what did you do while I was away?"
 is answered from it, not from the model's memory. Rows are kept 90 days.
+
+### 7.6 Untrusted text
+
+The chief reads text it must not obey: issues (agents file them), PR and check output, batch
+rollups, errand results from the open web. Every such text reaches it inside a provenance fence (the
+`[FTLL: … not the user]` prefix `talk.rs` already uses), its charter says to treat fenced text as
+data, and only the user's own messages are unfenced. Combined with §7.2 (the user sees the exact
+command, not a summary), a poisoned issue can at most make the chief *propose* something, which the
+user sees in full.
 
 ### 7.5 Pause
 
@@ -296,18 +318,20 @@ a time cap, `partial` on overrun, every run revertible as a unit):
   repo follows), recurring problems from issues, and **proposals**: standing orders and habits,
   which sit on probation until a human promotes one into `AGENTS.md`. The dream never edits
   `AGENTS.md`.
-- It also writes the next morning brief's draft into `reports/`.
+- `USER.md` is a profile injected into every wake, so the dream only **proposes** changes to it;
+  they are shown in Memory with their revision and applied by a person, like standing orders.
 
 ## 9. Conversation, wakes and rotation
 
 - The user's message wakes the chief at once, whatever the breaker says, and is never churn.
-- Each wake carries one instruction entry (the same mechanism as project context, capped near
-  3,800 characters): the laws (`AGENTS.md` preview), **Today** (running swarms, delegations and
-  errands, what waits on the user, open follow-ups, budget used), and the inbox batch.
+- Each wake carries the instruction entry (capped near 3,800 characters): the laws (`AGENTS.md`
+  preview) and **Today** (running batches, delegations and errands, open notices from PMs, what
+  waits on the user, open follow-ups, budget used). The inbox batch is the wake message itself, with
+  its own cap, so Today never crowds it out.
 - **Rotation** at 30 turns or 12 hours, earlier than a PM's 40 and 24, because the chief's context
   fills with unrelated projects fastest. The rotation brief is built by the commander from the
-  drive (`NOTES.md`, open follow-ups, Today), not from the old context. The conversation stays one
-  continuous transcript for the user across sessions (the UI joins them).
+  drive (`NOTES.md`, open follow-ups, Today), not from the old context. Each session is its own
+  thread; the Commander screen shows the current one, with a divider and a link to the one before.
 - **The follow-up ledger.** `chief_followups`: what the chief promised or delegated, to whom, what
   it is waiting for, when to check. `follow_up_due` wakes it; a follow-up checked 3 times with no
   progress is escalated to the user instead of retried (the stall rule).
@@ -338,7 +362,9 @@ from arguments: the commander recognises the chief's thread and applies §7.2.
   It does not edit project memory.
 - **Captains** are created, briefed and woken by the chief like a person would (it may suggest
   demoting one; deleting one is a decision).
-- **Swarms** it launches are owned by the chief (`owner: chief`); their settled event comes to it.
+- **Batches** it launches are owned by the target project's swarm (`Owner::Project`, which needs that
+  project's hub on); their settled event goes to the PM as today and to the chief as
+  `batch_settled`. In a project with no hub on, it starts threads instead.
 - **Issues (I1)**: it gets P0/P1 and recurring ones, triages with `triage_issues` set for it by
   default, makes Board tasks, and feeds recurring problems into the dream.
 - **Repos (G1)**: it starts work in a repo through that repo's project; it never clones or touches
@@ -359,11 +385,20 @@ from arguments: the commander recognises the chief's thread and applies §7.2.
 - The catch-up brief appears as the first message when the user returns.
 - The same on the MacBook client as on the commander Mac: everything goes through the protocol.
 
-## 13. Protocol and migration
+## 13. Protocol, new code and migration
 
-- **Subject `chief`** (step 1): `chief` (one row: settings, state, pause, budget counters),
-  `chief_sessions`, `chief_inbox`, `chief_wakes`, `chief_followups`, `chief_audit`, `chief_errands`,
-  `chief_receipts`, and the drive's revisions (`chief_drive`).
+What is reuse (the captain machinery, §4) and what is new:
+- **Reach** (new): `Agent::Chief`, resolved from the chief's captain sessions the way `pm_project`
+  resolves PMs; a reach branch in `tools/agent.rs` and `tools/access.rs` giving read and operate in
+  every project and on the fleet; a third outcome beside allow and refuse, "becomes a decision"
+  (§7.2). Its crew does **not** inherit it: a worker the chief launches has an ordinary thread's reach.
+- **The notice owner** (new): the chief as an Outbox owner (§6.3).
+- **Usage and reservations** (new): §7.1.
+- **Event sources** (new, folded like the hub's): `batch_settled` for its batches, `issue_filed`
+  above the threshold, `fleet_event`, `pr_event`, `follow_up_due`, `brief_due`, `dream_completed`.
+- **Subject `chief`** (step 1): `chief` (one row: settings, state, pause, budget counters and
+  reservations, its scratch project), `chief_followups`, `chief_audit`, `chief_errands`,
+  `chief_notices`, `chief_receipts`.
 - **Commands** (`chief.*`): `chief.snapshot` (read), `chief.say` (a user message; the composer
   sends it), `chief.pause` and `chief.resume` (operate), `chief.settings` (admin), `chief.memory`
   (read, write, promote, dismiss), `chief.errand` (operate), `chief.activity` (read).
@@ -371,34 +406,42 @@ from arguments: the commander recognises the chief's thread and applies §7.2.
   `subscribe_hub`. The conversation itself is a thread subscription, unchanged.
 - **Events:** `chief.woke`, `chief.paused`, `chief.resumed`, `chief.acted` (an audit row),
   `chief.budget`.
-- **`Owner::Chief`** for swarms and automations, and `Actor::Chief` in memory revisions and audit.
-- **Migration:** additive. On first start after the upgrade the commander creates the row (off
-  until the user opens Commander, so an upgrade starts no model by itself), the drive with default
-  `AGENTS.md`, and `prj_commander` on its satellite. Protocol: the next free number.
+- **`Actor::Chief`** in drive revisions and audit. No new batch owner (§11).
+- **Migration:** additive. The chief starts off: nothing is created, and no model runs, until the
+  user first opens Commander. That first open makes the captain row of kind `chief`, its scratch
+  project on the captain host, and the drive with a default `AGENTS.md`, all under request ids fixed
+  by the commander so a retry makes one of each. Protocol: the next free number.
 
 ## 14. Plan (small PRs, each self-merged after exact-head checks)
 
-1. The `chief` subject, drive, inbox fold, wake loop (reusing the hub's breaker and rotation), the
-   guardrail checks in `agent::allow`, the audit log, `ftll_chief` (`today`, `follow_up`,
-   `memory`, `activity`), the system project, and the protocol bump. Tests: a fleet test where the
-   chief's thread (scripted backend) launches a thread in a repo, is refused at the thread cap,
-   has a merge turned into a decision, and is paused.
-2. Errands. Tests: an errand runs in its folder, its edits are confined, it reports back, the cap
-   stops it.
-3. The UI: Commander at the top of the sidebar, the conversation, Today/Memory/Activity, Pause, the
-   catch-up brief. Runtime tests and snapshots, dark and light.
-4. The commander dream, briefs and attention routing. Tests: a dream run writes `USER.md` and a
-   proposal; a brief is posted on return; `route_through_chief` sends PM notices to it.
-5. A real gateway e2e (§15).
+- **1a. A chief that reads.** The captain row of kind `chief`, its scratch project, the `chief`
+  subject, `chief.*` and `subscribe_chief`, the wake loop with the new event sources, read-only
+  reach (`Agent::Chief`), `ftll_chief today` and `activity`. Test: the chief answers "what's
+  running?" from Today; a worker it launched has no commander reach.
+- **1b. A chief that acts, safely.** Operate reach, budgets with reservations and turn caps, usage
+  for its tree, the audit log in the act's transaction, Pause, follow-ups, the provenance fence.
+  Pause and the cost guard land here, before or with the first launch. Test: launches across two
+  projects; the thread cap and the token reservation refuse; Pause stops wakes and launches.
+- **1c. Decisions.** The outward list, decisions with the exact command bound to its digest, run
+  once under derived ids, re-asked while paused; the chief's notice owner. Test: a merge becomes a
+  decision showing its command; approving runs it once across a crash; a tampered command is
+  refused.
+- **2. Errands** in their own scratch projects, results copied into the drive. Test: an errand
+  runs, its folder is outside the drive, it reports back, its cap stops it.
+- **3. The UI**: Commander at the top of the sidebar, the conversation, Today/Memory/Activity,
+  Pause, the catch-up brief (can start after 1a). Runtime tests and snapshots, dark and light.
+- **4. The commander dream and the catch-up brief.** Test: a dream run proposes a `USER.md` change
+  and a standing order; a brief is posted on return.
+- **5. The real gateway e2e** (§15), with a first run after 1b.
 
 ## 15. The real e2e
 
 A throwaway commander and satellite (`ftll up` in a throwaway home and port), the user's gateway
 model through BYOK:
 1. Ask the commander "what's running?": it answers from `today`.
-2. Ask it to run an errand (summarise a file into its folder) and to start a swarm of two items in
-   a repo: both happen, both report back.
-3. Ask for something past a cap (a swarm of 50 items, or 10 threads at once): the commander refuses
+2. Ask it to run an errand (summarise a file) and to start a batch of two items in a repo whose
+   swarm is on: both happen, both report back.
+3. Ask for something past a cap (a batch of 50 items, or 10 threads at once): the commander refuses
    it and the chief says why.
 4. Ask it to merge a PR to the default branch: a decision appears in the queue with its
    recommendation.
@@ -407,16 +450,40 @@ model through BYOK:
 
 ## 16. Review
 
-(Filled in after the independent review: what it found, what changed, what was rejected and why.)
+An independent reviewer (Claude Opus 5.5, fresh context, reading this doc, COMMANDER.md §3 and the
+code) found the direction right and five must-fix problems. What changed:
+
+| Finding | Outcome |
+| --- | --- |
+| §7.2 called the reach check reuse; it is a new reach model (`agent.rs` refuses fleet and commander targets for threads, `access.rs` limits to self and children) | **Accepted.** §13 names `Agent::Chief`, the reach branch and the "becomes a decision" outcome as new code, and the crew must not inherit the reach |
+| Confused deputy: injected text (issues, PRs, errand web output) leading to a user-approved outward act from a one-line summary | **Accepted.** Decisions show the exact command, bound to its digest; untrusted text is fenced (§7.6); webhooks left out of v1 |
+| The Outbox can't take the chief's notices (only a swarm's PM may notify) | **Accepted.** A chief notice owner (§6.3) |
+| The token budget was a lagging report: usage is recorded only for swarm-hub runs, after they finish | **Accepted.** Usage for the chief's tree, reservations at launch, per-launch turn caps (§7.1) |
+| A fixed `prj_commander` with errands inside the drive isn't how scratch projects work, the drive may be on another machine, errand writes bypass revisions, and errands would load the chief's `AGENTS.md` | **Accepted, simplified.** The chief and each errand use ordinary scratch projects (§4, §5); results are copied into the drive as revisioned writes |
+| "Swarm" meant three things | **Accepted.** The app's words throughout; batches belong to the target project's swarm |
+| Three hop counters | **Accepted.** One counter, the existing one (§7.3) |
+| Idempotency at the decision, follow-up and audit boundaries was implied | **Accepted.** Stated in §7.2, §7.4 and follow-ups claimed with unique origins |
+| Wakes too eager, PM notices doubled into turns | **Accepted.** Quiet by default: 10-minute coalescing, only user, decision answers and urgent fleet events wake at once; PM notices are in Today, not events |
+| Pause should block approving the chief's pending decisions | **Accepted** (§7.2, §7.5) |
+| Joining sessions into one transcript is new work | **Accepted.** A divider and a link instead (§9) |
+| Cut the morning brief, routing through the chief, webhooks | **Accepted** for v1 |
+| Errands too generous | **Accepted** in part: 2 running, 30 minutes, 30 turns |
+| `USER.md` from the dream is an unreviewed profile | **Accepted.** The dream proposes; a person applies (§8) |
+| Wake block crowding | **Accepted.** The inbox batch is the wake message, capped separately (§9) |
+| Lower ceilings | **Accepted.** 12 threads, 4 batches, 5M tokens |
+| Split PR 1; Pause and the cost guard before any launch | **Accepted** (§14) |
+
+Rejected: none outright. One addition beyond the review: building the chief as a captain row of
+kind `chief` (§4), which turns most of the "reuse" the review doubted into literal reuse.
 
 ## 17. Rejected alternatives
 
-- **The chief as a captain row.** Captains are scoped to one project and listed as swarms; the chief
-  is above projects, has a conversation channel, budgets and an audit log no captain needs.
-  It reuses captain machinery (breaker, rotation, drive, context entry) as functions, not a row.
+- **A separate orchestrator implementation.** The first draft gave the chief its own wake loop and
+  inbox modelled on the captain's; reusing the captain row itself (kind `chief`, hidden from Swarms)
+  is less code and keeps one loop to fix.
 - **A projectless thread type.** Every thread mechanism (workspace, confinement, mirrors, placement)
   assumes a project; a reserved scratch-kind project gives the same thing with no new thread type.
-- **Routing every notification through the chief by default.** A single point of failure for urgent
-  questions, and a model turn of latency; opt-in instead (§6.3).
+- **Routing every notification through the chief.** A single point of failure for urgent
+  questions, and a model turn of latency; a later opt-in at most (§6.3).
 - **Letting the chief hold `admin`.** It would make every guardrail a prompt; scopes make them
   structural.
