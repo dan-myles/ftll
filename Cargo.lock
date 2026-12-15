@@ -2322,6 +2322,7 @@ dependencies = [
  "aws-lc-rs",
  "ftll-backend",
  "ftll-client",
+ "ftll-commander",
  "ftll-keychain",
  "ftll-link",
  "ftll-mcp",
