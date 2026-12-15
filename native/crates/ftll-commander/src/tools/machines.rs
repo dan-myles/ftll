@@ -63,6 +63,7 @@ async fn list(act: &Act) -> Done {
             let host = act.commander.fleet().host(&machine.id, &values);
             Listed {
                 runs_threads: host.roles.threads,
+                draining: host.roles.cordon,
                 build_host: host.roles.build,
                 device_host: host.roles.devices,
                 labels: host.labels.iter().map(ToString::to_string).collect(),

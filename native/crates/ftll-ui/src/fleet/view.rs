@@ -111,6 +111,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         && !host.roles.build
         && !host.roles.devices
         && !host.roles.three_d
+        && !host.roles.cordon
         && host.labels.is_empty()
     {
         return None;
@@ -142,6 +143,16 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
     };
     for (kind, key, words, busy, off) in [
         ("threads", fleet::THREADS, threads, false, no_threads),
+        (
+            "cordon",
+            fleet::CORDON,
+            host.roles.cordon.then(|| {
+                th.tr("Draining: takes nothing new while what runs finishes")
+                    .to_owned()
+            }),
+            false,
+            th.tr("Takes new work"),
+        ),
         (
             "build",
             fleet::BUILD,
@@ -179,6 +190,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
                     .label(match kind {
                         "threads" => th.tr("Runs threads"),
+                        "cordon" => th.tr("Draining"),
                         "build" => th.tr("Build host"),
                         _ => th.tr("Device host"),
                     })

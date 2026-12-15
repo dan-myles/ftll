@@ -68,6 +68,9 @@ pub struct Listed {
     /// New threads can run here; a build and simulator machine runs none.
     #[serde(default = "on")]
     pub runs_threads: bool,
+    /// Draining: takes no new thread, build or lease.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draining: bool,
     /// It runs builds for agents on any machine (`ftll_build`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub build_host: bool,

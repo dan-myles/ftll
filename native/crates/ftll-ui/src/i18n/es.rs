@@ -47,6 +47,11 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "New threads can run here. A build and simulator machine turns this off; its threads stay where they are." => {
             "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están."
         }
+        "Draining" => "Vaciando",
+        "Draining: takes nothing new while what runs finishes" => {
+            "Vaciando: no acepta trabajo nuevo mientras termina lo que ejecuta"
+        }
+        "Takes new work" => "Acepta trabajo nuevo",
         "Runs no threads" => "No ejecuta hilos",
         "Runs no threads: a build and simulator machine" => {
             "No ejecuta hilos: es una máquina de compilación y simuladores"

@@ -83,6 +83,7 @@ pub fn with_fleet(s: &mut State) {
                     // Baku (B1)
                     three_d: true,
                     three_d_slots: 2,
+                    cordon: false,
                 },
                 labels: labels(&[
                     ("os", Some("macos"), true),
@@ -116,6 +117,7 @@ pub fn with_fleet(s: &mut State) {
                     devices: true,
                     three_d: false,
                     three_d_slots: 2,
+                    cordon: false,
                 },
                 labels: labels(&[
                     ("os", Some("linux"), true),

@@ -193,7 +193,12 @@ impl Core {
         }
         // Only machines that run threads take a new one (a build and simulator machine doesn't);
         // threads already on a machine stay when its role changes.
-        let runs = |machine: &MachineId| ftll_protocol::fleet::roles(&settings, machine).threads;
+        let roles = |machine: &MachineId| ftll_protocol::fleet::roles(&settings, machine);
+        // A draining machine takes nothing new either.
+        let runs = |machine: &MachineId| {
+            let roles = roles(machine);
+            roles.threads && !roles.cordon
+        };
         let name = |machine: &MachineId| {
             self.registry
                 .get(machine)
@@ -206,6 +211,12 @@ impl Core {
                         "{machine} needs a checkout of every repository in this project"
                     ))
                 })?;
+                if roles(machine).cordon {
+                    return Err(bad_request(format!(
+                        "{} is draining: it takes no new threads until it's turned back on, on the Machines screen.",
+                        name(machine)
+                    )));
+                }
                 if !runs(machine) {
                     return Err(bad_request(format!(
                         "{} doesn't run threads: it's set up for builds and simulators. Turn on Runs threads for it on the Machines screen, or pick another machine.",

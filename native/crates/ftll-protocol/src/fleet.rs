@@ -25,6 +25,8 @@ pub const MAX_BUILD_SLOTS: u32 = 16;
 /// machine. A machine that has none of them set yet takes its pairing's [`Duty`]s when it first
 /// registers.
 pub const THREADS: &str = "fleet.threads";
+/// Draining: no new thread, build or lease goes to the machine; what runs there finishes.
+pub const CORDON: &str = "fleet.cordon";
 pub const BUILD: &str = "fleet.build";
 pub const BUILD_SLOTS: &str = "fleet.build_slots";
 pub const DEVICES: &str = "fleet.devices";
@@ -67,6 +69,7 @@ pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
         three_d_slots: get(THREE_D_SLOTS)
             .as_u64()
             .map_or(2, |n| n.clamp(1, u64::from(MAX_THREE_D_SLOTS)) as u32),
+        cordon: get(CORDON).as_bool().unwrap_or(false),
     }
 }
 
@@ -156,6 +159,9 @@ pub struct Roles {
     /// How many scenes at once, 1 to [`MAX_THREE_D_SLOTS`].
     #[serde(default, rename = "3d_slots")]
     pub three_d_slots: u32,
+    /// Draining: takes no new thread, build or lease, while what runs there finishes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cordon: bool,
 }
 
 fn on() -> bool {
@@ -172,6 +178,7 @@ impl Default for Roles {
             // Baku (B1): as its derived default was.
             three_d: false,
             three_d_slots: 0,
+            cordon: false,
         }
     }
 }

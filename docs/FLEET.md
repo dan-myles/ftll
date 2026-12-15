@@ -60,6 +60,17 @@ ftll machines role mac-studio --devices off
 (`Roles::dedicated`). It takes no new thread; threads already on it stay. Placement skips it for
 a new thread, and a thread asked for there by name is refused with what to change.
 
+**Starting roles ride the pairing.** `ftll pair --as thread-satellite|build-machine` (or
+`--roles threads,builds,devices,3d`, and the Pair sheet's presets) store the roles with the
+one-time code, and redeem keeps them on the device. `ftll join --as`/`--roles` can only narrow
+them, through the satellite's registration. The commander writes the result as the machine's
+`fleet.*` settings in the same core turn as its first registration, before it is online, and only
+while it has no roles of its own; Devices turn on only where its labels show Xcode (macOS) or the
+Android SDK. `thread-satellite` is threads and 3D; `build-machine` is builds, devices and 3D.
+
+**Draining** (`fleet.cordon`, `ftll machines role M --cordon on`): a machine takes no new thread,
+build or lease, while what runs there finishes; its tile says Draining.
+
 **Offload by default.** A thread satellite keeps its compute for its agents: `ftll_build` and
 `ftll_device` go first to a dedicated build or simulator machine, then to any other machine with
 the role, and to the caller's own machine only when nothing else fits or has room. Every result
@@ -78,6 +89,7 @@ bundle the commander already pushes and survive a commander restart:
 | Setting | Type | Default |
 | --- | --- | --- |
 | `fleet.threads` | bool | on |
+| `fleet.cordon` | bool (Draining: nothing new goes there, running work finishes) | off |
 | `fleet.build` | bool | off |
 | `fleet.build_slots` | 1 to 16 | 1 |
 | `fleet.devices` | bool | off |
