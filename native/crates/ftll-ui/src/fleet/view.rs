@@ -168,14 +168,25 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         ),
     ] {
         let on = words.is_some();
-        if !on && !admin {
+        // Fleet roles (F1): a role this machine can't have reads greyed with why, and has no
+        // switch; it never hides.
+        let ruled_out = host
+            .capabilities
+            .iter()
+            .find(|c| c.key == kind && c.state == fleet::CapState::Unavailable)
+            .and_then(|c| c.reason.clone());
+        if !on && !admin && ruled_out.is_none() {
             continue;
         }
-        let line = text::caption(th, words.unwrap_or_else(|| off.to_owned()))
+        let words = match (&ruled_out, words) {
+            (Some(why), None) => Some(why.clone()),
+            (_, words) => words,
+        };
+        let line = text::caption(th, words.clone().unwrap_or_else(|| off.to_owned()))
             .key(format!("roles-{kind}-{machine}"))
             .color(if busy {
                 th.live
-            } else if on {
+            } else if on && ruled_out.is_none() {
                 th.ink2
             } else {
                 th.ink3
@@ -183,7 +194,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             .grow(1.0)
             .shrink();
         let mut fact = row().w_full().gap(space::X2).center_y().child(line);
-        if admin {
+        if admin && (ruled_out.is_none() || on) {
             let id = machine.clone();
             fact = fact.child(
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
@@ -197,6 +208,34 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             );
         }
         block = block.child(fact);
+    }
+    // What this kind of machine can't do, and why: one greyed line, so an agent's iOS build is
+    // never a surprise on a Linux box.
+    // Where devices are ruled out altogether their row says why, so iOS and Android don't repeat it.
+    let no_devices = host
+        .capabilities
+        .iter()
+        .any(|c| c.key == "devices" && c.state == fleet::CapState::Unavailable);
+    let cannot: Vec<String> = host
+        .capabilities
+        .iter()
+        .filter(|c| c.key == "xcode" || (!no_devices && (c.key == "ios" || c.key == "android")))
+        .filter(|c| c.state == fleet::CapState::Unavailable)
+        .filter_map(|c| c.reason.clone())
+        .collect();
+    // One line each, so none is cut off in a narrow tile.
+    if !cannot.is_empty() {
+        block = block.child(
+            col()
+                .key(format!("roles-cannot-{machine}"))
+                .w_full()
+                .gap(space::X1)
+                .children(cannot.iter().enumerate().map(|(n, why)| {
+                    text::caption(th, why.clone())
+                        .key(format!("roles-cannot-{machine}-{n}"))
+                        .color(th.ink3)
+                })),
+        );
     }
     for problem in &host.problems {
         block = block.child(

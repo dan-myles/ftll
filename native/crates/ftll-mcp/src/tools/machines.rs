@@ -19,7 +19,8 @@ pub const SPEC: ToolSpec = ToolSpec {
 name, whether it is online, how many runs it has going, whether it runs threads, whether it is a build or device host, and its labels \
 (os, arch, toolchains such as xcode=16.4 or android-sdk=35); pass an id to the thread tool's `launch` to run \
 there (only a machine that runs threads takes one). A build and simulator machine runs no threads: send it \
-builds with `ftll_build` and simulators with `ftll_device`. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
+builds with `ftll_build` and simulators with `ftll_device`. `unavailable` says what a machine can't do and why \
+(`ios: iOS simulators need macOS with Xcode`): don't ask a machine for it. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
 the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. \
 `diagnose` runs `ftll doctor` on a machine and gives every finding. `diagnose`, `rename` and `remirror` need \
 an admin device.",
@@ -80,6 +81,9 @@ pub struct Listed {
     /// What it has and offers: `os=macos`, `xcode=16.4`, `gpu`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// What it can't do, and why: `ios: iOS simulators need macOS with Xcode`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<String>,
 }
 
 fn on() -> bool {

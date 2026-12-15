@@ -67,6 +67,15 @@ async fn list(act: &Act) -> Done {
                 build_host: host.roles.build,
                 device_host: host.roles.devices,
                 labels: host.labels.iter().map(ToString::to_string).collect(),
+                unavailable: host
+                    .capabilities
+                    .iter()
+                    .filter(|c| c.state == ftll_protocol::fleet::CapState::Unavailable)
+                    .map(|c| match &c.reason {
+                        Some(why) => format!("{}: {why}", c.key),
+                        None => c.key.clone(),
+                    })
+                    .collect(),
                 yours: Some(&machine.id) == mine.as_ref(),
                 online: machine.status == MachineStatus::Online,
                 running_runs: machine.load.map(|load| load.running_runs).unwrap_or_default(),

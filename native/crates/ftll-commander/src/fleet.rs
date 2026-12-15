@@ -309,6 +309,72 @@ fn capabilities(
         reason: reason.map(str::to_owned),
         version,
     };
+    // Fleet roles (F1): threads, builds and devices, and what a platform or toolchain rules out.
+    let mac = value("os").as_deref() == Some("macos");
+    let (xcode, android) = (
+        value("xcode").is_some(),
+        labels.iter().any(|l| l.key == "android-sdk"),
+    );
+    let switch = |key: &str, on: bool| {
+        cap(
+            key,
+            if on { CapState::Available } else { CapState::Off },
+            None,
+            None,
+        )
+    };
+    let threads = switch("threads", roles.threads && !roles.cordon);
+    let builds = switch("builds", roles.build);
+    let xcode_builds = match (mac, xcode) {
+        (false, _) => cap(
+            "xcode",
+            CapState::Unavailable,
+            Some("Xcode builds need macOS"),
+            None,
+        ),
+        (true, false) => cap(
+            "xcode",
+            CapState::Unavailable,
+            Some("Xcode builds need Xcode"),
+            None,
+        ),
+        (true, true) => switch("xcode", roles.build),
+    };
+    let devices = if (mac && xcode) || android {
+        switch("devices", roles.devices)
+    } else {
+        cap(
+            "devices",
+            CapState::Unavailable,
+            Some("Devices need Xcode on macOS or the Android SDK"),
+            None,
+        )
+    };
+    let ios = match (mac, xcode) {
+        (false, _) => cap(
+            "ios",
+            CapState::Unavailable,
+            Some("iOS simulators need macOS with Xcode"),
+            None,
+        ),
+        (true, false) => cap(
+            "ios",
+            CapState::Unavailable,
+            Some("iOS simulators need Xcode"),
+            None,
+        ),
+        (true, true) => switch("ios", roles.devices),
+    };
+    let android = if android {
+        switch("android", roles.devices)
+    } else {
+        cap(
+            "android",
+            CapState::Unavailable,
+            Some("Android emulators need the Android SDK"),
+            None,
+        )
+    };
     let baku_platform = matches!(
         (value("os").as_deref(), value("arch").as_deref()),
         (Some("macos"), Some("arm64")) | (Some("linux"), Some("x86_64"))
@@ -361,7 +427,17 @@ fn capabilities(
             None,
         ),
     };
-    vec![three_d, baku, simlock]
+    vec![
+        threads,
+        builds,
+        xcode_builds,
+        devices,
+        ios,
+        android,
+        three_d,
+        baku,
+        simlock,
+    ]
 }
 
 #[cfg(test)]
@@ -382,7 +458,13 @@ mod capability_tests {
         let mac = labels(&[("os", "macos"), ("arch", "arm64")]);
         let state = |roles: &Roles, labels: &[Label], tools: &[ToolState]| {
             let caps = super::capabilities(roles, labels, tools);
-            (caps[0].state, caps[1].state, caps[0].reason.clone())
+            let of = |key: &str| {
+                caps.iter()
+                    .find(|c| c.key == key)
+                    .expect("every machine has it")
+                    .clone()
+            };
+            (of("3d").state, of("baku").state, of("3d").reason)
         };
         let mut installed = mac.clone();
         installed.push(Label::detected("baku", Some("0.6.1")));
@@ -421,5 +503,76 @@ mod capability_tests {
             super::capabilities(&on, &[], &[]).is_empty(),
             "nothing before the machine says"
         );
+    }
+
+    /// Fleet roles (F1): what each kind of machine can't do, and why, ahead of the tools. A Mac
+    /// with Xcode hosts iOS; a Linux box never does, and hosts Android only with its SDK; a
+    /// Boat-like Linux VM with no SDK can't host devices at all.
+    #[test]
+    fn roles_read_unavailable_with_a_reason_where_the_platform_rules_them_out() {
+        let on = Roles {
+            build: true,
+            devices: true,
+            ..Roles::default()
+        };
+        let read = |labels: &[Label]| -> Vec<(String, CapState, Option<String>)> {
+            super::capabilities(&on, labels, &[])
+                .into_iter()
+                .map(|c| (c.key, c.state, c.reason))
+                .collect()
+        };
+        let mac = read(&labels(&[("os", "macos"), ("arch", "arm64"), ("xcode", "16.4")]));
+        let keys: Vec<&str> = mac.iter().map(|(k, ..)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "threads", "builds", "xcode", "devices", "ios", "android", "3d", "baku", "simlock"
+            ],
+            "roles first, then tools"
+        );
+        let of = |caps: &[(String, CapState, Option<String>)], key: &str| {
+            caps.iter()
+                .find(|(k, ..)| k == key)
+                .map(|(_, state, reason)| (*state, reason.clone()))
+                .unwrap()
+        };
+        assert_eq!(of(&mac, "ios"), (CapState::Available, None));
+        assert_eq!(
+            of(&mac, "android"),
+            (
+                CapState::Unavailable,
+                Some("Android emulators need the Android SDK".into())
+            )
+        );
+        let linux = read(&labels(&[
+            ("os", "linux"),
+            ("arch", "x86_64"),
+            ("android-sdk", "35"),
+        ]));
+        assert_eq!(
+            of(&linux, "ios"),
+            (
+                CapState::Unavailable,
+                Some("iOS simulators need macOS with Xcode".into())
+            )
+        );
+        assert_eq!(
+            of(&linux, "xcode"),
+            (CapState::Unavailable, Some("Xcode builds need macOS".into()))
+        );
+        assert_eq!(of(&linux, "android"), (CapState::Available, None));
+        let boat = read(&labels(&[("os", "linux"), ("arch", "x86_64")]));
+        assert_eq!(
+            of(&boat, "devices"),
+            (
+                CapState::Unavailable,
+                Some("Devices need Xcode on macOS or the Android SDK".into())
+            )
+        );
+        assert_eq!(of(&boat, "builds"), (CapState::Available, None));
+        // A build machine runs no threads: off, which a switch can change, not unavailable.
+        let build_machine = Roles { threads: false, ..on };
+        let caps = super::capabilities(&build_machine, &labels(&[("os", "linux")]), &[]);
+        assert_eq!(caps[0].state, CapState::Off);
     }
 }

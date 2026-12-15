@@ -763,3 +763,53 @@ fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why(
         }))
     );
 }
+
+/// Fleet roles (F1): what a kind of machine can't do shows on its tile, greyed with the reason,
+/// never hidden. A Linux box says it can't do Xcode builds or iOS; a machine that can host no
+/// devices says why in place of the Devices switch.
+#[test]
+fn a_tile_greys_what_its_machine_cant_do_with_the_reason() {
+    let mut rt = runtime(scenes::machines);
+    let words = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
+    assert_eq!(
+        (
+            words(&rt, "roles-cannot-studio-0").as_deref(),
+            words(&rt, "roles-cannot-studio-1").as_deref()
+        ),
+        (
+            Some("Xcode builds need macOS"),
+            Some("iOS simulators need macOS with Xcode")
+        )
+    );
+    assert_eq!(
+        words(&rt, "roles-cannot-this-mac-0").as_deref(),
+        Some("Android emulators need the Android SDK")
+    );
+    rt.update(|s: &mut State, _| {
+        let fleet = s.store.fleet.as_mut().expect("the scene's fleet");
+        let host = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+            .and_then(|m| m.host.as_mut())
+            .unwrap();
+        host.roles.devices = false;
+        for cap in &mut host.capabilities {
+            if cap.key == "devices" {
+                cap.state = ftll_protocol::fleet::CapState::Unavailable;
+                cap.reason = Some("Devices need Xcode on macOS or the Android SDK".into());
+            }
+        }
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        words(&rt, "roles-devices-studio").as_deref(),
+        Some("Devices need Xcode on macOS or the Android SDK")
+    );
+    assert!(rt.find("role-devices-studio").is_none(), "nothing to switch on");
+}
