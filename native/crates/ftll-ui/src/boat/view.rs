@@ -234,35 +234,58 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
         ));
     }
 
+    let foot = match actions(s, th, m) {
+        Foot::Confirm(confirm) => confirm,
+        Foot::Buttons { lead, delete } => row()
+            .w_full()
+            .gap(space::X2)
+            .children(lead)
+            .child(el().grow(1.0))
+            .child(delete),
+    };
+    (facts, foot)
+}
+
+/// A rented machine's actions: its confirm while one shows, else the buttons that lead the
+/// row and Delete, which ends it.
+pub enum Foot {
+    Confirm(El),
+    Buttons { lead: Vec<El>, delete: El },
+}
+
+pub fn actions(s: &State, th: &Theme, m: &Rented) -> Foot {
+    let id = m.id.clone();
     let confirm = s
         .boat
         .confirm
         .as_ref()
         .filter(|(cid, _)| *cid == id)
         .map(|(_, act)| *act);
-    let foot = match confirm {
-        Some(act) => col()
-            .w_full()
-            .gap(space::X2)
-            .child(
-                text::para(th, consequence(th, act), text::UI)
-                    .key(format!("boat-confirm-{id}"))
-                    .color(th.ink),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .child(el().grow(1.0))
-                    .child(
-                        theme::button(th, &format!("boat-cancel-{id}"), th.tr("Cancel"), Tone::Quiet)
-                            .on_press(State::cancel_boat_confirm),
-                    )
-                    .child(
-                        theme::button(th, &format!("boat-do-{id}"), &act_label(th, act), Tone::Primary)
-                            .on_press(State::boat_act),
-                    ),
-            ),
+    match confirm {
+        Some(act) => Foot::Confirm(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(
+                    text::para(th, consequence(th, act), text::UI)
+                        .key(format!("boat-confirm-{id}"))
+                        .color(th.ink),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X2)
+                        .child(el().grow(1.0))
+                        .child(
+                            theme::button(th, &format!("boat-cancel-{id}"), th.tr("Cancel"), Tone::Quiet)
+                                .on_press(State::cancel_boat_confirm),
+                        )
+                        .child(
+                            theme::button(th, &format!("boat-do-{id}"), &act_label(th, act), Tone::Primary)
+                                .on_press(State::boat_act),
+                        ),
+                ),
+        ),
         None => {
             let running = m.provider_state == "running";
             let parked = matches!(m.provider_state.as_str(), "stopped" | "errored");
@@ -273,22 +296,23 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
             if parked && m.op.is_none() {
                 acts.push(Act::Resume);
             }
-            let mut foot = row().w_full().gap(space::X2);
-            for act in acts {
+            let mut lead = Vec::new();
+            // The first act is the one outlined; the rest are text, so the row fits a narrow tile.
+            for (i, act) in acts.into_iter().enumerate() {
                 let id = id.clone();
-                foot = foot.child(
+                lead.push(
                     theme::button(
                         th,
                         &format!("boat-{}-{}", act_key(act), m.id),
                         &act_label(th, act),
-                        Tone::Secondary,
+                        if i == 0 { Tone::Secondary } else { Tone::Quiet },
                     )
                     .on_press(move |s: &mut State| s.confirm_boat(id.clone(), act)),
                 );
             }
             if running && m.op.is_none() && m.error.is_some() && !m.ready {
                 let id = id.clone();
-                foot = foot.child(
+                lead.push(
                     theme::button(
                         th,
                         &format!("boat-retry-{}", m.id),
@@ -299,25 +323,25 @@ fn facts_and_foot(s: &State, th: &Theme, m: &Rented, now: i64) -> (El, El) {
                 );
             }
             let delete = id.clone();
-            foot.child(el().grow(1.0)).child(
-                theme::button(
+            Foot::Buttons {
+                lead,
+                delete: theme::button(
                     th,
                     &format!("boat-delete-{}", m.id),
                     &act_label(th, Act::Delete),
                     Tone::Quiet,
                 )
                 .on_press(move |s: &mut State| s.confirm_boat(delete.clone(), Act::Delete)),
-            )
+            }
         }
-    };
-
-    (facts, foot)
+    }
 }
 
 /// A rented machine's provider side inside its fleet tile: the provider readout beside the FTLL
-/// health the tile already shows, then cost, auto-stop and the actions.
+/// health the tile already shows, then cost and auto-stop. Its actions join the tile's own row
+/// ([`actions`]).
 pub fn in_fleet_tile(s: &State, th: &Theme, m: &Rented) -> El {
-    let (facts, foot) = facts_and_foot(s, th, m, s.sidebar.now());
+    let (facts, _) = facts_and_foot(s, th, m, s.sidebar.now());
     col()
         .key(format!("boat-block-{}", m.id))
         .w_full()
@@ -331,7 +355,6 @@ pub fn in_fleet_tile(s: &State, th: &Theme, m: &Rented) -> El {
             Some(&m.provider_status),
         ))
         .child(facts)
-        .child(foot)
 }
 
 fn tile(s: &State, th: &Theme, m: &Rented, now: i64) -> El {

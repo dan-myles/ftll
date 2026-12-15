@@ -503,7 +503,11 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let mut facts = col().w_full().gap(space::X1);
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
-        facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
+        // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
+        // tile doesn't hold the room that lines up plain tiles' feet.
+        if crate::boat::rented_as(s, &machine.id).is_none() {
+            facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
+        }
         let route = machine
             .route
             .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
@@ -629,10 +633,34 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     });
     let admin = fleet(s).is_some_and(|f| f.admin);
     // Self-update (U6): Update and an agent install can crowd it, so it wraps.
-    let mut foot = row().w_full().gap(space::X1).flex_wrap().center_y();
+    // Boat machines (V1): a rented machine's actions lead the one row, and Delete ends it in
+    // Revoke's place; while one of them asks, its confirm is the row. That row never wraps.
+    let rented = crate::boat::rented_as(s, &machine.id)
+        .filter(|_| admin)
+        .map(|rented| crate::boat::view::actions(s, th, rented));
+    let mut foot = row().w_full().gap(space::X1).center_y();
+    if rented.is_none() {
+        foot = foot.flex_wrap();
+    }
+    let is_rented = rented.is_some();
+    let (rented_delete, rented_confirm) = match rented {
+        Some(crate::boat::view::Foot::Buttons { lead, delete }) => {
+            foot = foot.children(lead);
+            (Some(delete), None)
+        }
+        Some(crate::boat::view::Foot::Confirm(confirm)) => (None, Some(confirm)),
+        None => (None, None),
+    };
     if admin && renaming.is_none() {
         foot = foot.child(
-            theme::button(th, &format!("rename-{id}"), th.tr("Rename"), Tone::Secondary).on_press({
+            // Text only beside a rented machine's actions, so the row fits a narrow tile.
+            theme::button(
+                th,
+                &format!("rename-{id}"),
+                th.tr("Rename"),
+                if is_rented { Tone::Quiet } else { Tone::Secondary },
+            )
+            .on_press({
                 let id = id.clone();
                 move |s: &mut State| s.start_machine_rename(id.clone())
             }),
@@ -669,13 +697,16 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                     .on_press(State::save_machine_rename),
             );
     }
-    if let Some(device) = device.filter(|_| admin) {
+    if let Some(delete) = rented_delete {
+        foot = foot.child(el().grow(1.0)).child(delete);
+    } else if let Some(device) = device.filter(|_| admin) {
         let device = device.id.clone();
         foot = foot.child(el().grow(1.0)).child(
             theme::button(th, &format!("revoke-{id}"), th.tr("Revoke"), Tone::Quiet)
                 .on_press(move |s: &mut State| s.ask_revoke(device.clone())),
         );
     }
+    let foot = rented_confirm.unwrap_or(foot);
     let card = col()
         .key(format!("machine-{id}"))
         .role("group")
