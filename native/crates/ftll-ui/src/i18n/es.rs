@@ -14,7 +14,9 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Lo que reciben los agentes en cada equipo. El interruptor de arriba es el valor por defecto para todos; una celda ajusta un equipo por su cuenta."
         }
         "Roles and tools" => "Funciones y herramientas",
-        "Simulators" => "Simuladores",
+        "Needs Xcode or Android SDK" => "Necesita Xcode o el SDK de Android",
+        "Needs Apple silicon or x86_64" => "Necesita Apple silicon o x86_64",
+        "Not enough disk" => "No hay disco suficiente",
         "Set here" => "Ajustado aquí",
         "Use default" => "Usar el valor por defecto",
         "Installing…" => "Instalando…",
