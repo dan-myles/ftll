@@ -63,8 +63,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .w_full()
         .max_w(max_width)
         .gap(space::X6)
-        .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
+        // The page's fact leads, as on every screen; this Mac's tile follows it.
         .child(head(s, th, home.is_some()))
+        .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
         // Build hosts and device mirrors (F1): Machines, Builds, Devices.
         .children(crate::fleet::view::switch(s, th))
         .children(s.machines.error.as_ref().map(|error| {

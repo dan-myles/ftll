@@ -284,6 +284,12 @@ lines in the same order as a turn's file changes.
 
 ### Unavailable content
 
+Every empty, error and recovery state keeps one form. A fault is a card: its mark (a cross,
+or a clock for a limit), a short heading, a next step and Show details. Empty is a heading,
+one sentence and one action, never a picture. A page's fact leads even when it is empty, so
+Machines with only this Mac reads "No other machines yet" above its tile. No state is amber
+unless the user must answer.
+
 Keep the transcript visible during a disconnect. Use the neutral offline ring
 when the commander or a machine goes away. Offer Try again for the connection
 while reconnecting. A refused message shows a short preview, Queue message and
