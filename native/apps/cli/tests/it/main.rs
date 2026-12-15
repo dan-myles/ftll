@@ -24,6 +24,8 @@ mod e2e_file_links;
 mod e2e_first_session;
 mod e2e_git;
 mod e2e_hub;
+// Issues agents file (I1)
+mod e2e_issues;
 // Memory (H2)
 mod e2e_memory;
 // Thread transfer (H9)

@@ -31,6 +31,8 @@ tracing-subscriber.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# Issues agents file (I1): the e2e reads the issue rows for the canary.
+rusqlite.workspace = true
 ftll-chart.workspace = true
 # Boat machines (V1): the e2e's stand-in provider, its key vault and hashes.
 ftll-provision.workspace = true
