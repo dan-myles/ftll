@@ -605,6 +605,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // Roles (O2): Escape is Cancel on Remove's confirm.
     } else if s.settings.this_mac.confirming && s.settings.page == Page::ThisMac {
         s.close_remove_confirm();
+    } else if s.settings.this_mac.changing && s.settings.page == Page::ThisMac {
+        if !s.settings.this_mac.switching {
+            s.settings.this_mac.changing = false;
+        }
     } else if !s.settings.query.text.is_empty() {
         s.settings.query = TextEdit::default();
     } else {

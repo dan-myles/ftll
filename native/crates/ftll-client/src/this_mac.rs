@@ -57,8 +57,18 @@ impl Places {
 /// A folder FTLL keeps, and how much it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
+    pub kind: FolderKind,
     pub path: PathBuf,
     pub bytes: u64,
+}
+
+/// Which of FTLL's folders it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderKind {
+    /// FTLL's data folder (`~/.ftll`): the commander's projects and threads, the app's pairing.
+    Data,
+    /// The app's preferences folder.
+    Preferences,
 }
 
 /// What FTLL has put on this Mac.
@@ -157,15 +167,19 @@ fn ftll_on(port: u16) -> Option<u32> {
 /// `ftll path status` and `lsof`.
 pub fn survey(places: &Places) -> Footprint {
     let role = role::read(&places.root).ok().flatten();
-    let folders = [Some(places.root.clone()), places.config.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|path| path.exists())
-        .map(|path| Folder {
-            bytes: size(&path),
-            path,
-        })
-        .collect();
+    let folders = [
+        Some((FolderKind::Data, places.root.clone())),
+        places.config.clone().map(|path| (FolderKind::Preferences, path)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, path)| path.exists())
+    .map(|(kind, path)| Folder {
+        kind,
+        bytes: size(&path),
+        path,
+    })
+    .collect();
     let mut services: Vec<(String, PathBuf)> = std::fs::read_dir(services_dir(&places.home))
         .map(|entries| {
             entries
@@ -213,8 +227,9 @@ fn run(ftll: &Path, args: &[&str]) -> Result<(), String> {
 /// Takes back everything [`survey`] found, and says what it did, a line each. Stops at the first
 /// step that fails, saying which; what was already undone stays undone, and running it again
 /// finishes the rest. Blocking.
-pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {
-    let mut done = Vec::new();
+/// Stops what runs FTLL here: the login services (uninstalled) and the FTLL listening on the
+/// port. Folders, keychain items and the command stay. Blocking.
+fn stop(places: &Places, found: &Footprint, done: &mut Vec<String>) -> Result<(), String> {
     for (label, _) in &found.services {
         run(&places.ftll, &["service", "uninstall", "--label", label])?;
         done.push(format!("Removed the login service {label}."));
@@ -238,6 +253,24 @@ pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String>
         }
         done.push(format!("Stopped FTLL on port {port}."));
     }
+    Ok(())
+}
+
+/// Changing role (O2): this Mac stops being the commander. Its login services are removed and
+/// its FTLL stops; its folder, with the projects and threads, stays, so it can be the commander
+/// again or be moved. Then it is a client, with no commander yet. Blocking.
+pub fn stop_commander(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    stop(places, found, &mut done)?;
+    role::choose(&places.root, Role::Client)
+        .map_err(|error| format!("Could not keep the new role: {error}"))?;
+    done.push("This Mac is a client now.".into());
+    Ok(done)
+}
+
+pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    stop(places, found, &mut done)?;
     if let Some(shim) = &found.command {
         run(&places.ftll, &["path", "uninstall"])?;
         done.push(format!("Removed the ftll command ({}).", shim.display()));
@@ -309,6 +342,32 @@ mod tests {
         assert_eq!(done.len(), 3, "{done:?}");
         assert!(survey(&places).is_empty());
         assert!(agents.join("com.other.app.plist").exists());
+    }
+
+    /// O2: a commander that becomes a client keeps its folder and keys, and is a client after.
+    #[test]
+    fn a_commander_becomes_a_client_and_keeps_its_data() {
+        let home = tempfile::tempdir().unwrap();
+        let places = places(home.path());
+        role::keep_service(&places.root, "dev.ftll.up").unwrap();
+        std::fs::create_dir_all(places.root.join("commander")).unwrap();
+        std::fs::write(places.root.join("commander/commander.sqlite"), "projects").unwrap();
+        places.keychain.set("provider.anthropic", "key").unwrap();
+        let found = survey(&places);
+        assert_eq!(found.role, Some(Role::Commander));
+        let done = stop_commander(&places, &found).unwrap();
+        assert_eq!(done, ["This Mac is a client now."], "nothing ran here to stop");
+        assert_eq!(role::read(&places.root).unwrap(), Some(Role::Client));
+        assert_eq!(
+            role::service(&places.root).unwrap(),
+            None,
+            "no service runs it now"
+        );
+        assert!(
+            places.root.join("commander/commander.sqlite").exists(),
+            "the data stays"
+        );
+        assert_eq!(places.keychain.accounts().unwrap(), ["provider.anthropic"]);
     }
 
     #[test]

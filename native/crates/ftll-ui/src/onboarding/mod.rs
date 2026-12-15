@@ -291,6 +291,33 @@ impl State {
         })
     }
 
+    /// Changing role (O2): setup opens on its Connect step for a Mac that just became a client;
+    /// whichever commander answers next is the one it joined.
+    pub fn onboard_as_client(&mut self) {
+        let ob = &mut self.onboarding;
+        ob.open = true;
+        ob.step = Step::Welcome;
+        ob.pick = Some(MacRole::Client);
+        ob.starting = None;
+        ob.join = true;
+        ob.joining_from = Some(String::new());
+        self.open_connect();
+    }
+
+    /// Changing role (O2): setup waits for the commander this Mac just started, then goes on as
+    /// the welcome's "This Mac is the commander" does.
+    pub fn onboard_starting_commander(&mut self) {
+        let ob = &mut self.onboarding;
+        ob.open = true;
+        ob.step = Step::Welcome;
+        ob.pick = Some(MacRole::Commander);
+        ob.join = false;
+        ob.joining_from = None;
+        ob.error = None;
+        ob.trouble = None;
+        ob.starting = Some(ob.now);
+    }
+
     /// Highlights `role` on the welcome.
     pub fn pick_role(&mut self, role: MacRole) {
         if !self.onboarding.running() {

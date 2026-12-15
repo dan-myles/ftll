@@ -908,16 +908,18 @@ pub fn slack_picker(s: &mut State) {
 
 // Roles (O2)
 fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint {
-    use ftll_client::this_mac::{Folder, Footprint};
+    use ftll_client::this_mac::{Folder, FolderKind, Footprint};
     let commander = role == ftll_client::role::Role::Commander;
     Footprint {
         role: Some(role),
         folders: vec![
             Folder {
+                kind: FolderKind::Data,
                 path: "/Users/you/.ftll".into(),
                 bytes: if commander { 412_800_000 } else { 9_400 },
             },
             Folder {
+                kind: FolderKind::Preferences,
                 path: "/Users/you/Library/Application Support/FTLL".into(),
                 bytes: 2_100,
             },
@@ -958,4 +960,12 @@ pub fn this_mac_confirm(s: &mut State) {
     s.settings.this_mac.confirming = true;
     s.settings.backups.status = Some(backups_status(false, None));
     s.settings.this_mac.typed = rune::TextEdit::new("this-m");
+}
+
+/// Changing role (O2): the commander's confirm, saying what stops and what stays.
+pub fn this_mac_change(s: &mut State) {
+    on(s, Page::ThisMac);
+    s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Commander));
+    s.settings.backups.status = Some(backups_status(false, None));
+    s.settings.this_mac.changing = true;
 }

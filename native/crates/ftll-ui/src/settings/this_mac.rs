@@ -24,9 +24,58 @@ pub struct ThisMac {
     pub removed: Option<Result<Vec<String>, String>>,
     /// On a commander, the machine's name typed to confirm.
     pub typed: rune::TextEdit,
+    // Changing role
+    /// The confirm under Change role is open.
+    pub changing: bool,
+    /// The change is under way.
+    pub switching: bool,
+    /// Why the change stopped.
+    pub switch_error: Option<String>,
 }
 
 impl State {
+    /// Changing role: the commander becomes a client (its FTLL and login service stop; its
+    /// folder stays), or a client becomes the commander (it forgets its commander and starts its
+    /// own, through setup's commander start).
+    pub fn change_role(&mut self) {
+        let mac = &mut self.settings.this_mac;
+        let (Some(footprint), Some(connector)) = (mac.footprint.clone(), self.machines.connector.clone())
+        else {
+            return;
+        };
+        if !mac.changing || mac.switching {
+            return;
+        }
+        mac.switch_error = None;
+        match footprint.role {
+            Some(Role::Commander) => {
+                mac.switching = true;
+                connector.become_client(footprint);
+            }
+            _ => {
+                mac.changing = false;
+                connector.go_local();
+                self.close_settings();
+                self.onboard_starting_commander();
+            }
+        }
+    }
+
+    /// The commander stopped and this Mac is a client: setup's Connect step finds its commander.
+    pub fn became_client(&mut self, outcome: Result<(), String>) {
+        let mac = &mut self.settings.this_mac;
+        mac.switching = false;
+        match outcome {
+            Ok(()) => {
+                mac.changing = false;
+                mac.footprint = None;
+                self.close_settings();
+                self.onboard_as_client();
+            }
+            Err(error) => mac.switch_error = Some(error),
+        }
+    }
+
     /// Asks what FTLL keeps on this Mac.
     pub fn survey_mac(&mut self) {
         let Some(connector) = self.machines.connector.clone() else {
@@ -175,7 +224,12 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
         out.push(line(
             th,
             &format!("this-mac-folder-{i}"),
-            localized!(th, "Folder", "Carpeta"),
+            match folder.kind {
+                ftll_client::this_mac::FolderKind::Data => localized!(th, "Data", "Datos"),
+                ftll_client::this_mac::FolderKind::Preferences => {
+                    localized!(th, "Preferences", "Preferencias")
+                }
+            },
             format!("{}  ({})", folder.path.display(), megabytes(folder.bytes)),
             true,
         ));
@@ -418,6 +472,105 @@ fn backup_line(s: &State, th: &Theme) -> El {
         )
 }
 
+/// Changing role: what moves and what stays, said before anything changes.
+fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
+    let mac = &s.settings.this_mac;
+    let commander = footprint.role == Some(Role::Commander);
+    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
+    let (offer, consequence, go) = if commander {
+        (
+            localized!(th, "Make this Mac a client…", "Convertir este Mac en cliente…"),
+            localized!(
+                th,
+                "This Mac's commander stops, and so does its login service. Its projects and threads stay in its folder, but nothing runs them, and the machines that joined it go offline. To keep using them, move them to the new commander first with a backup.",
+                "El coordinador de este Mac se detiene, y su servicio de inicio también. Sus proyectos e hilos se quedan en su carpeta, pero nada los ejecuta, y los equipos que se unieron se desconectan. Para seguir usándolos, muévelos antes al nuevo coordinador con una copia."
+            ),
+            localized!(
+                th,
+                "Stop the commander and connect",
+                "Detener el coordinador y conectar"
+            ),
+        )
+    } else {
+        let from = remote.unwrap_or_else(|| localized!(th, "its commander", "su coordinador"));
+        (
+            localized!(
+                th,
+                "Make this Mac the commander…",
+                "Convertir este Mac en coordinador…"
+            ),
+            localized!(
+                th,
+                "This Mac stops using {from}, whose projects and threads stay there. It starts its own commander, and setup checks OpenCode next.",
+                "Este Mac deja de usar {from}, cuyos proyectos e hilos se quedan allí. Inicia su propio coordinador, y la configuración revisa OpenCode a continuación."
+            ),
+            localized!(
+                th,
+                "Start this Mac's commander",
+                "Iniciar el coordinador de este Mac"
+            ),
+        )
+    };
+    let mut body = col()
+        .key("this-mac-change")
+        .w_full()
+        .px(space::X5)
+        .py(space::X4)
+        .gap(space::X3);
+    if !mac.changing {
+        return body.child(
+            row().child(
+                Button::new(offer)
+                    .tone(Tone::Secondary)
+                    .build(th)
+                    .key("this-mac-change-open")
+                    .on_press(|s: &mut State| {
+                        s.settings.this_mac.changing = true;
+                        s.settings.this_mac.switch_error = None;
+                    }),
+            ),
+        );
+    }
+    body = body
+        .child(text::para(th, consequence, text::UI).color(th.ink))
+        .children(commander.then(|| backup_line(s, th)))
+        .children(mac.switch_error.clone().map(|error| {
+            row()
+                .key("this-mac-change-error")
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, Status::Failed))
+                .child(text::para(th, error, text::UI).color(th.ink).grow(1.0).shrink())
+        }))
+        .child(
+            row()
+                .gap(space::X3)
+                .child(
+                    Button::new(th.tr("Cancel"))
+                        .tone(Tone::Quiet)
+                        .keys(parts::Keys::Text("esc"))
+                        .look(if mac.switching { Look::Disabled } else { Look::Rest })
+                        .build(th)
+                        .key("this-mac-change-cancel")
+                        .autofocus()
+                        .on_press(|s: &mut State| {
+                            if !s.settings.this_mac.switching {
+                                s.settings.this_mac.changing = false;
+                            }
+                        }),
+                )
+                .child(
+                    Button::new(go)
+                        .tone(Tone::Secondary)
+                        .look(if mac.switching { Look::Busy } else { Look::Rest })
+                        .build(th)
+                        .key("this-mac-change-confirm")
+                        .on_press(State::change_role),
+                ),
+        );
+    body
+}
+
 /// The page's cards.
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let mac = &s.settings.this_mac;
@@ -443,6 +596,11 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             th,
             &localized!(th, "What FTLL keeps here", "Lo que FTLL guarda aquí"),
             kept_lines(th, footprint),
+        ),
+        super::view::card(
+            th,
+            &localized!(th, "Change role", "Cambiar de función"),
+            vec![change_body(s, th, footprint)],
         ),
         super::view::card(
             th,
