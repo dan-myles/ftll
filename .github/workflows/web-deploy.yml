@@ -1,0 +1,80 @@
+name: Deploy the site
+
+# Production deploys of web/apps/site to Vercel, through Alchemy
+# (web/infra/release/index.ts). docs/web/DEPLOY.md explains the setup.
+#
+# No secret is stored for this workflow. The job swaps its GitHub OIDC token
+# for a short-lived Vercel CLI token, which Vercel issues only when the
+# token's claims match the `ftll-site` OIDC policy: this repository, the
+# `production` environment, main. Pull requests never run it, from forks or
+# not. DNS isn't touched here; the ftll.io cutover is a separate, approved
+# step.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/web-deploy.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# One production deploy at a time, never cancelled midway; a newer push
+# waits, and replaces any older one still waiting.
+concurrency:
+  group: web-deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'dan-myles/ftll' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Limited to main in the repository's settings; its claims are what
+    # the Vercel policy matches.
+    environment:
+      name: production
+      url: https://ftll-site.vercel.app
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Deploy
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        # The exchange is Vercel's documented one (docs/cli/oidc), done here
+        # rather than by an action so the token stays inside this step. Both
+        # tokens are masked and never echoed, and shell tracing stays off.
+        run: |
+          set -euo pipefail
+          oidc="$(curl -sS -f -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value')"
+          echo "::add-mask::$oidc"
+          VERCEL_TOKEN="$(curl -sS -f -X POST https://api.vercel.com/login/oauth/token \
+            --data "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+            --data "client_id=cl_HYyOPBNtFMfHhaUn9L4QPfTZz6TP47bp" \
+            --data "subject_token_type=urn:ietf:params:oauth:token-type:id_token" \
+            --data "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
+            --data-urlencode "team_id_or_slug=$VERCEL_ORG_ID" \
+            --data-urlencode "subject_token=$oidc" | jq -r '.access_token // empty')"
+          unset oidc
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "Vercel issued no token: check the ftll-site OIDC policy's claims (docs/web/DEPLOY.md)." >&2
+            exit 1
+          fi
+          echo "::add-mask::$VERCEL_TOKEN"
+          export VERCEL_TOKEN
+          bun run --cwd infra release

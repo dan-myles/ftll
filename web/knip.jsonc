@@ -13,7 +13,7 @@
     },
     "infra": {
       // Alchemy's CLI loads the stacks from `--config`.
-      "entry": ["site/index.ts", "domain/index.ts"],
+      "entry": ["site/index.ts", "release/index.ts", "domain/index.ts"],
       // The deploy runs its binary from node_modules/.bin.
       "ignoreDependencies": ["vercel"],
     },

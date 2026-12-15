@@ -4,7 +4,7 @@ import { Action } from "alchemy"
 import { Config, Effect, Redacted } from "effect"
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFile, rm } from "node:fs/promises"
+import { mkdir, open, readFile, rm } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -16,7 +16,7 @@ const run = promisify(command)
 const infra = fileURLToPath(new URL("..", import.meta.url))
 const web = path.join(infra, "..")
 const site = path.join(infra, SITE_DIR)
-const vercel = path.join(infra, "node_modules", ".bin", "vercel")
+const LOCK = path.join(site, ".vercel", "deploy.lock")
 const OUTPUT_LIMIT = 16 * 1024 * 1024
 const BUILD_TIMEOUT = 10 * 60 * 1000
 
@@ -30,10 +30,10 @@ const INPUTS = [
 ]
 
 interface Release {
-  /** The stage's project, `VERCEL_PROJECT_ID`. */
+  /** The project, `VERCEL_PROJECT_ID` (`prj_…`). */
   projectId: string
-  /** The project's account, `VERCEL_ORG_ID`. */
-  accountId: string
+  /** The team that owns it, `VERCEL_ORG_ID` (`team_…`). */
+  orgId: string
   /** Production target, or a preview deployment. */
   production: boolean
   /** {@link digest} when the stack was planned. */
@@ -87,6 +87,64 @@ export const digest = Effect.fn("deploy.digest")(function* () {
   return hash.digest("hex")
 })
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * One deploy at a time per checkout: the build writes one `.vercel/output`.
+ * The lock names its process, so a deploy that was killed leaves a lock the
+ * next one finds dead and takes over. CI also serializes per stage with a
+ * workflow `concurrency` group.
+ */
+/** Creates the lock file; `false` when it already exists. */
+const take = async () => {
+  try {
+    const handle = await open(LOCK, "wx")
+    await handle.writeFile(String(process.pid))
+    await handle.close()
+    return true
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+      return false
+    }
+    throw error
+  }
+}
+
+const lock = Effect.acquireRelease(
+  Effect.tryPromise({
+    try: async () => {
+      await mkdir(path.dirname(LOCK), { recursive: true })
+      if (await take()) {
+        return
+      }
+      const holder = Number(await readFile(LOCK, "utf-8").catch(() => "0"))
+      if (holder > 0 && alive(holder)) {
+        throw new Error(
+          `Another deploy (process ${holder}) is running in this checkout.`,
+        )
+      }
+      // The holder died mid-deploy: take its lock over, once.
+      await rm(LOCK, { force: true })
+      if (!(await take())) {
+        throw new Error(`Another deploy took ${LOCK} first.`)
+      }
+    },
+    catch: (error) =>
+      error instanceof Error ? error : new Error(String(error)),
+  }),
+  () =>
+    Effect.promise(async () => {
+      await rm(LOCK, { force: true })
+    }),
+)
+
 /**
  * Builds the site with Nitro's Vercel preset and uploads `.vercel/output`
  * with `vercel deploy --prebuilt`, the path Vercel documents for external
@@ -99,12 +157,17 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
         new Error("The site changed after planning; plan again."),
       )
     }
+    yield* lock
     const token = yield* Config.Redacted("VERCEL_TOKEN")
+    // Tests swap in a stand-in CLI; nothing else sets it.
+    const vercel = yield* Config.String("FTLL_VERCEL_CLI").pipe(
+      Config.withDefault(path.join(infra, "node_modules", ".bin", "vercel")),
+    )
     const env = {
       ...process.env,
       NITRO_PRESET: PRESET,
       VERCEL_TOKEN: Redacted.value(token),
-      VERCEL_ORG_ID: input.accountId,
+      VERCEL_ORG_ID: input.orgId,
       VERCEL_PROJECT_ID: input.projectId,
       VERCEL_TELEMETRY_DISABLED: "1",
     }
@@ -155,5 +218,5 @@ export const Deploy = Action("Vercel.Deploy", (input: Release) =>
       )
     }
     return { url }
-  }),
+  }).pipe(Effect.scoped),
 )

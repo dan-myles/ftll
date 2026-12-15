@@ -97,29 +97,21 @@ tasks:
   ##############################################################################
 
   plan:site:
-    desc: Show what deploying the site to STAGE would change (STAGE=prod for ftll-site)
+    desc: Show what deploying the site to STAGE (preview or personal) would change
     dir: web/infra
     cmds:
       - bun x alchemy plan --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
 
   deploy:site:
-    desc: Build the site and deploy it to STAGE's Vercel project (preview or personal; prod has deploy:prod)
+    desc: Build the site and deploy it to STAGE's Vercel project (preview or personal; production deploys from CI)
     dir: web/infra
     cmds:
-      - '[ "{{.STAGE}}" != "prod" ] || { echo "Use task deploy:prod" >&2; exit 1; }'
       - bun x alchemy deploy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
 
-  deploy:prod:
-    desc: Build the site and deploy it to production (ftll-site); never touches DNS
-    dir: web/infra
-    cmds:
-      - bun x alchemy deploy --config site/index.ts --stage prod {{.CLI_ARGS}}
-
   destroy:site:
-    desc: Remove STAGE's Vercel project and deployments (never prod, whose project is protected)
+    desc: Remove STAGE's Vercel project and deployments (preview or personal; never production)
     dir: web/infra
     cmds:
-      - '[ "{{.STAGE}}" != "prod" ] || { echo "Production is never destroyed from here" >&2; exit 1; }'
       - bun x alchemy destroy --config site/index.ts {{if .STAGE}}--stage {{.STAGE}}{{end}} {{.CLI_ARGS}}
 
   dns:export:

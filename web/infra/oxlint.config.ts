@@ -8,7 +8,7 @@ export default defineConfig({
   overrides: [
     {
       // Alchemy's CLI loads a stack from its config file's default export.
-      files: ["site/index.ts", "domain/index.ts"],
+      files: ["site/index.ts", "release/index.ts", "domain/index.ts"],
       rules: { "import/no-default-export": "off" },
     },
   ],

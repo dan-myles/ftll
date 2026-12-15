@@ -11,7 +11,6 @@
     "clean": "git clean -xdf node_modules .cache .turbo",
     "deploy": "alchemy deploy --config site/index.ts",
     "deploy:preview": "alchemy deploy --config site/index.ts --stage preview",
-    "deploy:prod": "alchemy deploy --config site/index.ts --stage prod",
     "destroy": "alchemy destroy --config site/index.ts",
     "destroy:preview": "alchemy destroy --config site/index.ts --stage preview",
     "dns:export": "bun --env-file=.env dns/zone.ts export",
@@ -25,7 +24,7 @@
     "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
     "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
     "plan": "alchemy plan --config site/index.ts",
-    "plan:prod": "alchemy plan --config site/index.ts --stage prod",
+    "release": "alchemy deploy --config release/index.ts --stage prod --yes",
     "test": "bun test",
     "typecheck": "tsrs --noEmit --emitDeclarationOnly false"
   },

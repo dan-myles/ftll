@@ -1,5 +1,4 @@
 import { Secrets, Stack } from "alchemy"
-import * as RemovalPolicy from "alchemy/RemovalPolicy"
 import { Effect } from "effect"
 
 import { Deploy, digest } from "#infra/actions/deploy.ts"
@@ -21,16 +20,20 @@ export default Stack(
     secrets: Secrets.DotEnv(),
   },
   Effect.gen(function* () {
-    const { project: projectName, production } = yield* deployment()
+    const { stage, project: projectName, production } = yield* deployment()
+    if (production) {
+      return yield* Effect.die(
+        new Error(
+          `Production deploys from CI (.github/workflows/web-deploy.yml, release/index.ts), not from ${stage} here.`,
+        ),
+      )
+    }
 
-    // The production project is protected: no plan may delete or replace it.
-    const project = yield* Vercel.Project("Site", { name: projectName }).pipe(
-      production ? RemovalPolicy.protect() : RemovalPolicy.destroy(),
-    )
+    const project = yield* Vercel.Project("Site", { name: projectName })
 
     const release = yield* Deploy({
       projectId: project.id,
-      accountId: project.accountId,
+      orgId: project.accountId,
       production,
       digest: yield* digest().pipe(Effect.orDie),
     })
@@ -38,7 +41,6 @@ export default Stack(
     return {
       project: projectName,
       deployment: release.url,
-      ...(production && { url: `https://${projectName}.vercel.app` }),
     }
   }),
 )
