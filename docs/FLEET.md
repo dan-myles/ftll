@@ -64,7 +64,7 @@ a new thread, and a thread asked for there by name is refused with what to chang
 `ftll_device` go first to a dedicated build or simulator machine, then to any other machine with
 the role, and to the caller's own machine only when nothing else fits or has room. Every result
 says where it ran and why (`ran_on`: "forge, the build machine", "laptop, this thread's own
-machine: no other build machine was free"). Each thread's per-turn context (`hub.context`) tells
+machine: no other build machine could take it"). Each thread's per-turn context (`hub.context`) tells
 its agent, whenever another online machine builds or hosts devices, to run builds, test suites and
 simulators through those tools rather than its own shell, keeping quick checks (formatting, lint,
 type checks, one focused test) local.

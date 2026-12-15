@@ -195,7 +195,7 @@ pub fn ran_on(name: &str, roles: &Roles, own: bool, work: Work) -> String {
         Work::Device => "simulator",
     };
     if own {
-        format!("{name}, this thread's own machine: no other {kind} machine was free")
+        format!("{name}, this thread's own machine: no other {kind} machine could take it")
     } else if roles.dedicated() {
         format!("{name}, the {kind} machine")
     } else {
