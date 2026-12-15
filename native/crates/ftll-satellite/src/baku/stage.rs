@@ -20,8 +20,8 @@ use super::scene::{self, Scene};
 
 /// Where the viewport camera starts: three quarters round, a little above.
 pub const START: (f32, f32) = (-0.9, 0.42);
-/// The frame size before the viewer says its own.
-const FIRST_VIEW: (u32, u32) = (960, 540);
+/// The frame size before the viewer says its own: square, as the 3D tab shows them.
+const FIRST_VIEW: (u32, u32) = (720, 720);
 
 /// Opens a stage lane for `thread`'s scene on `link` and pumps it once the viewer takes it.
 pub async fn watch(link: &Link, thread: &ThreadId) -> Result<LaneTicket, RpcError> {

@@ -604,7 +604,8 @@ const cam = D.objects.new('ftll-view', data);
 C.scene.collection.objects.link(cam);
 // The narrower of the two angles, so the whole scene fits either way.
 const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
-const far = radius / Math.sin(fov / 2) * 1.15;
+// The bounding sphere is generous for boxy scenes: a little inside it still leaves a margin.
+const far = radius / Math.sin(fov / 2) * 0.92;
 cam.location = [
   mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
   mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
@@ -884,6 +885,64 @@ mod tests {
         assert!(
             !text.contains("ftll-view") && !text.contains("ftll-sun"),
             "nothing left behind: {text}"
+        );
+        end(&home, &thread).await;
+    }
+
+    /// A low-poly lighthouse on a rock, one edit a take, with a viewport frame of each: the 3D
+    /// tab's stand-in frames come from here (`FTLL_BAKU_KEEP` names where to keep them).
+    #[tokio::test]
+    #[ignore = "needs a real Baku: FTLL_BAKU_BIN"]
+    async fn a_lighthouse_takes_shape_one_frame_a_take() {
+        assert!(std::env::var_os("FTLL_BAKU_BIN").is_some(), "set FTLL_BAKU_BIN");
+        let data = tempfile::tempdir().unwrap();
+        let checkout = tempfile::tempdir().unwrap();
+        let home = Home::new(data.path());
+        let thread = ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple()));
+        let act = |v: Value| ftll_mcp::tools::three_d::action(&v).unwrap();
+        call(
+            &home,
+            &thread,
+            checkout.path(),
+            act(json!({"action": "open", "width": 1280, "height": 720})),
+        )
+        .await
+        .unwrap();
+        let paint = "function paint(o, name, rgb, glow) { const m = D.materials.new(name); m.use_nodes = true;             const b = m.node_tree.nodes.get('Principled BSDF'); b.inputs.get('Base Color').default_value = [rgb[0], rgb[1], rgb[2], 1];             b.inputs.get('Roughness').default_value = 0.8;             if (glow) { b.inputs.get('Emission Color').default_value = [rgb[0], rgb[1], rgb[2], 1]; b.inputs.get('Emission Strength').default_value = glow; }             m.diffuse_color = [rgb[0], rgb[1], rgb[2], 1]; o.data.materials.append(m); return o; }";
+        let steps = [
+            "bpy.ops.mesh.primitive_ico_sphere_add({subdivisions: 1, radius: 1.7, location: [0, 0, -0.2]}); const r = C.active_object; r.name = 'Rock'; r.scale = [1.2, 1, 0.5]; paint(r, 'rock', [0.32, 0.29, 0.26]);",
+            "bpy.ops.mesh.primitive_cone_add({vertices: 8, radius1: 0.62, radius2: 0.42, depth: 2.6, location: [0, 0, 1.75]}); const t = C.active_object; t.name = 'Tower'; paint(t, 'white', [0.92, 0.9, 0.86]);",
+            "for (const [i, z] of [[0, 1.1], [1, 2.2]]) { bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.66 - (z - 0.45) / 2.6 * 0.2, depth: 0.3, location: [0, 0, z]}); const b = C.active_object; b.name = 'Band' + i; paint(b, 'red' + i, [0.72, 0.1, 0.08]); }",
+            "bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.36, depth: 0.5, location: [0, 0, 3.3]}); const l = C.active_object; l.name = 'Lamp'; paint(l, 'lamp', [1.0, 0.82, 0.35], 6); bpy.ops.mesh.primitive_cylinder_add({vertices: 8, radius: 0.56, depth: 0.08, location: [0, 0, 3.07]}); const g = C.active_object; g.name = 'Gallery'; paint(g, 'iron', [0.12, 0.12, 0.13]);",
+            "bpy.ops.mesh.primitive_cone_add({vertices: 8, radius1: 0.48, radius2: 0.0, depth: 0.6, location: [0, 0, 3.85]}); const c = C.active_object; c.name = 'Roof'; paint(c, 'roof', [0.62, 0.08, 0.06]);",
+            "bpy.ops.mesh.primitive_plane_add({size: 5.5, location: [0, 0, -0.35]}); const s = C.active_object; s.name = 'Sea'; paint(s, 'sea', [0.08, 0.22, 0.36]); const sun = D.objects.new('Sun', D.lights.new('Sun', 'SUN')); sun.data.energy = 3.5; sun.rotation_euler = [0.8, 0.15, -0.6]; C.scene.collection.objects.link(sun);",
+        ];
+        let keep = std::env::var_os("FTLL_BAKU_KEEP").map(std::path::PathBuf::from);
+        let scene = scenes().get(&thread).unwrap();
+        for (i, step) in steps.iter().enumerate() {
+            let code = format!("{paint}\n{step}");
+            let ran = call(
+                &home,
+                &thread,
+                checkout.path(),
+                act(json!({"action": "run", "code": code})),
+            )
+            .await;
+            assert!(ran.is_ok(), "step {i}: {ran:?}");
+            let path = data.path().join(format!("take-{i}.png"));
+            let started = std::time::Instant::now();
+            view(&home, &scene, &path, (720, 720), -0.9, 0.42, false)
+                .await
+                .unwrap();
+            println!("take {} framed in {} ms", i + 2, started.elapsed().as_millis());
+            if let Some(keep) = &keep {
+                std::fs::copy(&path, keep.join(format!("take-{}.png", i + 1))).unwrap();
+            }
+        }
+        assert_eq!(
+            scene.stage().borrow().takes.len(),
+            steps.len() + 1,
+            "open and each step"
         );
         end(&home, &thread).await;
     }

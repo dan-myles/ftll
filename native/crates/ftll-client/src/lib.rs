@@ -27,6 +27,8 @@ pub mod remote;
 pub mod role;
 // Build hosts and device mirrors (F1)
 pub mod screen;
+// Baku (B1)
+pub mod stage;
 pub mod store;
 pub mod terminal;
 // Roles (O2): Settings › This Mac.
@@ -39,6 +41,7 @@ pub use device::{Budget, Device, DeviceEvent, LocalDevice, LocalFile};
 pub use ftll_link::nearby::{self, Nearby, Seen};
 pub use local::LocalDaemon;
 pub use screen::{ScreenEvent, ScreenEvents, ScreenHandle};
+pub use stage::{StageEvent, StageEvents, StageHandle};
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
 pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};
 

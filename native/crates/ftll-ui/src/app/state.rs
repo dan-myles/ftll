@@ -52,6 +52,8 @@ pub struct State {
     pub boat: crate::boat::Boat,
     // Build hosts and device mirrors (F1)
     pub fleet: crate::fleet::Fleet,
+    // Baku (B1)
+    pub three_d: crate::three_d::ThreeD,
     // Self-update (U6)
     /// The app taking its commander's build.
     pub app_update: crate::app_update::AppUpdate,

@@ -47,6 +47,8 @@ pub fn tab_named(name: &str) -> Option<Tab> {
         Tab::Device,
         // Builds (F2)
         Tab::Builds,
+        // Baku (B1)
+        Tab::Scene,
     ]
     .into_iter()
     .find(|t| tab_name(*t) == name)
@@ -172,6 +174,12 @@ pub fn spec(tab: Tab) -> PanelTab {
             key: "builds",
             name: "Builds",
             icon: &icon::WRENCH,
+        },
+        // Baku (B1)
+        Tab::Scene => PanelTab {
+            key: "3d",
+            name: "3D",
+            icon: &icon::BOX,
         },
     }
 }

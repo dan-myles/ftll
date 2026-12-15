@@ -167,6 +167,8 @@ pub fn body(s: &State, th: &Theme) -> El {
         Tab::Device => crate::fleet::mirror::tab(s, th),
         // Builds (F2)
         Tab::Builds => crate::fleet::view::thread_builds(s, th),
+        // Baku (B1)
+        Tab::Scene => crate::three_d::view::tab(s, th),
     }
 }
 
@@ -187,6 +189,10 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     // Builds (F2): once the thread has run one.
     if s.thread_has_builds() {
         tabs.push(Tab::Builds);
+    }
+    // Baku (B1): once its agent built a scene with ftll_3d.
+    if s.thread_has_scene() {
+        tabs.push(Tab::Scene);
     }
     // Thread extras (U4)
     tabs.push(Tab::Details);
