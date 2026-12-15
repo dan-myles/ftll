@@ -469,6 +469,25 @@ fn chat_filter_shown(s: &State, project: &ProjectId) -> bool {
         && !artifacts_open(s, project)
 }
 
+/// What the swarm page keeps beside its chat in a window `window` wide: the overview, memory or
+/// artifact index column, or 0 on any other page. A docked side panel leaves the chat its room
+/// after this column.
+pub fn beside(s: &State, window: f32) -> f32 {
+    // Named swarms (H7) keep their overview at its own width.
+    if s.open_captain_page().is_some() {
+        return overview_width(window);
+    }
+    let Some(project) = &s.hub.open else { return 0.0 };
+    if artifacts_open(s, project) {
+        return if artifacts::view::index_shown(s, window) {
+            artifacts::view::INDEX
+        } else {
+            0.0
+        };
+    }
+    split_width(s, window)
+}
+
 /// The swarm page: the overview, then the orchestrator's chat filling the rest.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // Named swarms (H7): a named swarm's page on this frame.

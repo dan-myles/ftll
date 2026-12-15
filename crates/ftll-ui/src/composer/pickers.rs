@@ -308,7 +308,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         (None, Some(id)) => name_of(id),
         (None, None) => th.tr("Default model").into(),
     };
-    let width = s.composer.width;
+    let width = s.composer.width.get();
     // Two rows only when one can't hold the chips and the discs: narrower than a swarm's chat.
     let compact = width > 0.0 && width < TWO_ROWS;
     // A run adds the stop disc; the meter steps aside sooner.
@@ -468,7 +468,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     }
     row().gap(space::X1 + 2.0).center_y().child(send).child(
         // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
-        motion::enter(parts::stop(th, s.composer.width >= size::MEASURE_MIN))
+        motion::enter(parts::stop(th, s.composer.width.get() >= size::MEASURE_MIN))
             .key("stop")
             .help(th.tr("Stop the run"))
             .on_press(|s: &mut State| s.stop()),

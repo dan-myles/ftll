@@ -23,33 +23,79 @@ pub const DIFF: &str = "git-diff";
 
 /// The glass key of the panel when it floats over the main column.
 pub const OVERLAY_GLASS: &str = "side-overlay";
-/// The main column keeps this much beside a docked panel: the transcript's narrowest measure and
-/// its side padding. Below it the panel floats over the column instead of squeezing it.
-pub const MAIN_ROOM: f32 = size::MEASURE_MIN + 2.0 * space::X6;
+/// The main column keeps this much beside a docked panel: the narrowest it still reads at. The
+/// conversation narrows and reflows down to it (at 1180 pt the panel docks); below it the panel
+/// floats over a scrim instead of covering words.
+pub const MAIN_ROOM: f32 = size::MAIN_MIN;
 
 /// How wide the panel docks in a window `width` points wide beside a sidebar `side` points wide
 /// (0 while closed), at most `wanted` (the width the user dragged it to), or `None` when it
-/// must float.
-pub fn docked_width(width: f32, side: f32, wanted: f32) -> Option<f32> {
+/// must float. `beside` is what the page itself keeps beside its conversation (a swarm's
+/// overview), so the conversation still keeps [`MAIN_ROOM`].
+pub fn docked_width(width: f32, side: f32, wanted: f32, beside: f32) -> Option<f32> {
     let room = parts::room_with(width, side);
     let side = if room.sidebar { room.side } else { 0.0 };
-    let spare = width - side - MAIN_ROOM;
+    let spare = width - side - beside - MAIN_ROOM;
     (spare >= size::PANEL_MIN).then(|| spare.min(wanted.max(size::PANEL_MIN)))
 }
 
+/// How wide the panel docks for this page in a window `window` wide, or `None` when it floats.
+pub fn dock(s: &State, window: f32) -> Option<f32> {
+    docked_width(
+        window,
+        s.side_width(),
+        s.panel_wanted(),
+        crate::hub::beside(s, window),
+    )
+}
+
 /// The panel docked beside the main column, when open and there is room.
+///
+/// Motion (A1): it slides in from the trailing edge on GLIDE and back out (under Reduce Motion
+/// it fades). The conversation beside it takes its new width at once, as one deliberate cut
+/// ([`docking_changed`]): reflowing it a frame at a time would drop the text under every
+/// paragraph that wraps a line further, a line at a time, all the way down the transcript.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if !s.git.open || s.selected.is_none() {
         return None;
     }
-    let width = docked_width(window.0, s.side_width(), s.panel_wanted())?;
-    Some(parts::side_pane(th, width, inner(s, th, width)))
+    let width = dock(s, window.0)?;
+    let slide = if th.reduced_motion {
+        rune::Transition::opacity()
+    } else {
+        rune::Transition::move_edge(rune::Edge::Trailing)
+    };
+    Some(
+        parts::side_pane(th, width, inner(s, th, width))
+            .transition(slide)
+            .transition_motion(motion::GLIDE, motion::GLIDE),
+    )
+}
+
+/// Whether this build docks or undocks the panel: the build where the conversation reflows to
+/// its new width, which lands at once as a cut. Call once per window build.
+pub fn docking_changed(s: &State, window: f32) -> bool {
+    let dock_width = if s.git.open && s.selected.is_some() {
+        dock(s, window)
+    } else {
+        None
+    };
+    let docked = dock_width.is_some();
+    let changed = s.git.docked.replace(docked) != docked;
+    if changed && s.hub.open.is_none() {
+        // The composer gets the width it is about to have, so its toolbar folds in this frame.
+        let column = window - s.side_width() - dock_width.unwrap_or(0.0);
+        s.composer
+            .width
+            .set((column - 2.0 * space::X6).clamp(0.0, size::MEASURE));
+    }
+    changed
 }
 
 /// The panel floating over the main column, when open and there is no room to dock. Mounted
 /// while its glass leaves too.
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
-    if docked_width(window.0, s.side_width(), s.panel_wanted()).is_some() {
+    if dock(s, window.0).is_some() {
         return None;
     }
     let open = s.git.open && s.selected.is_some();

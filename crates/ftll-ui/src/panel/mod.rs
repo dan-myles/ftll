@@ -181,7 +181,7 @@ pub fn spec(tab: Tab) -> PanelTab {
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let pane = crate::git::panel::view(s, th, window)?;
     // Files panel: its left edge drags its width.
-    let width = crate::git::panel::docked_width(window.0, s.side_width(), s.panel_wanted())?;
+    let width = crate::git::panel::dock(s, window.0)?;
     let grip = rune::el()
         .key("panel-grip")
         .role("separator")

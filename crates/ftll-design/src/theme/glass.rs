@@ -145,6 +145,12 @@ pub const OVERLAP: f32 = super::space::X12 + super::space::X2;
 
 pub const SCROLL_GLASS: &str = "glass.scroll";
 
+/// Behind a side panel floating over the conversation: the ground, nearly opaque, so the words it
+/// covers read as background rather than half hidden.
+pub fn side_scrim(th: &Theme) -> rune::Color {
+    th.base.alpha(0.82)
+}
+
 pub fn scroll_tint(th: &Theme) -> rune::Color {
     th.raised.alpha(if th.dark { 0.42 } else { 0.46 })
 }

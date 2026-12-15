@@ -81,10 +81,13 @@ pub mod size {
     pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
     pub const PANEL_MIN: f32 = 360.0;
-    /// The main column never gets narrower: the approval actions and the composer's row fit.
-    pub const MAIN_MIN: f32 = 520.0;
-    /// The narrowest the transcript's measure gets beside a docked panel. Narrower, the panel
-    /// floats instead of squeezing the thread.
+    /// The main column never gets narrower: the narrowest the conversation still reads at (a
+    /// 432 pt measure inside its padding), with the approval actions and the composer's two rows.
+    /// A docked side panel may narrow the column to this, never further; below it the panel
+    /// floats over a scrim, so nothing reads half hidden under it.
+    pub const MAIN_MIN: f32 = 480.0;
+    /// A comfortable reading measure: below it the composer's Stop drops its word and a user
+    /// message stops widening. The column itself may go narrower, to [`MAIN_MIN`].
     pub const MEASURE_MIN: f32 = 560.0;
     /// The narrowest window that keeps the sidebar open.
     pub const SIDEBAR_FROM: f32 = 820.0;

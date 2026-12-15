@@ -124,7 +124,10 @@ pub struct Composer {
     pub editing: Option<QueuedId>,
     /// The card's width at the last layout (0 before the first): a narrow one (a swarm's chat
     /// beside a docked panel) lays its toolbar out on two rows.
-    pub width: f32,
+    /// The card's width as last laid out. A Cell so the build where the side panel docks can
+    /// hand it the width it is about to get (Motion, A1): the toolbar then folds or unfolds in
+    /// the same frame as the conversation reflows, not a frame after.
+    pub width: std::cell::Cell<f32>,
     /// Last measured draft height, including padding, up to the scrolling limit.
     draft_height: Option<rune::Live<f32>>,
     pub prefs: Prefs,
@@ -575,8 +578,8 @@ impl State {
 pub fn view(s: &State, th: &Theme, frost: bool) -> El {
     let base = col().key("composer").w_full().max_w(size::MEASURE).on_layout(
         |s: &mut State, [_, _, width, _]: [f32; 4]| {
-            if (s.composer.width - width).abs() >= 1.0 {
-                s.composer.width = width;
+            if (s.composer.width.get() - width).abs() >= 1.0 {
+                s.composer.width.set(width);
             }
         },
     );

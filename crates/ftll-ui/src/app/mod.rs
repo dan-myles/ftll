@@ -20,12 +20,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.onboarding.open {
         return crate::onboarding::view(s, &th, window);
     }
-    let column = col()
-        .key("main-column")
-        .grow(1.0)
-        .shrink()
-        .w(0.0)
-        .h_full()
+    let column = col().key("main-column").grow(1.0).shrink().w(0.0).h_full();
+    // Motion (A1): the build where the side panel docks or undocks reflows the conversation to
+    // its new width at once, a deliberate cut, while the panel slides (git::panel::view).
+    let column = if crate::git::panel::docking_changed(s, window.0) {
+        column
+            .instant_changes()
+            .motion_intent(rune::MotionIntent::STEP | rune::MotionIntent::CUT)
+    } else {
+        column
+    };
+    let column = column
         .children(banner(s, &th))
         // Approvals: a project's config waits for the user's trust choice.
         .children(approvals::trust_card(s, &th))

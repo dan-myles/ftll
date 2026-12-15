@@ -29,6 +29,19 @@ Scale through `Theme::text`, wrap long prose and keep the reading column at most
 
 ### Controls and motion
 
+The right panel (Diff, Terminal, Files, Device, Builds) docks whenever the conversation
+column keeps 480 pt (`size::MAIN_MIN`): at 1180 pt it docks and the conversation narrows and
+reflows. Narrower, it floats over `glass::side_scrim` (the ground at 82%), so the column
+behind reads as background. Words never sit cut off under a panel.
+
+Docking moves (A1): the panel slides in from the trailing edge on `GLIDE` and back out (under
+Reduce Motion it fades). The conversation takes its new width at once, in the one commit where
+the panel docks or undocks, a deliberate cut (`instant_changes`, `MotionIntent::STEP | CUT`),
+and the composer is handed its new width in that commit so its toolbar folds in the same frame.
+Reflowing the column a frame at a time was tried: every paragraph that wraps a line further drops
+the text under it a line in one frame, a cascade of pops down the transcript, so it was cut (the
+Rune ask is in RUNE-UPSTREAM).
+
 Join panels and tables on square 1 pt rules. A switch is a hardware slide: a square track (2 pt corner) and a square knob; off, a recess with a firm edge. Use square hairline keys for secondary
 actions, 2 pt corners on fields, and one filled primary action. The rail highlight moves
 behind the selected key. The focus ring stays outside the key. Use the short hand and
@@ -622,7 +635,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Read aloud (N2) | Read aloud and Stop cross-fade their glyph in place, as any icon button does when it changes what it does (`parts::icon_button_at`); a reading ending gives Stop back to Read aloud as motion, though no input caused it. Dictate has no state of its own: the system runs dictation | `speech` |
 | Quote (N2) | the toolbar over a settled selection floats in as a menu does (`FLOAT_IN`) and out when let go; the chip it leaves joins the composer's | `thread::quote` |
 | Diagrams and math (N2) | A Mermaid diagram draws with its message. While a display formula renders, its TeX and Copy share a row that reserves space for the notation. A sum with limits gets more room than an ordinary equation. If rendering fails, the source stays readable and selectable. | `thread::markdown::code_card`, `math_height` |
-| Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
+| Right panel | its tabs' pill slides as the swarm's does; docked, it slides in from the trailing edge on `GLIDE` while the conversation reflows once to its new width, a deliberate cut | `parts::panel_tabs`, `git::panel::view`, `git::panel::docking_changed` |
 | Edit project | The highlight follows the chosen icon. An invalid name shows a hint beside the label so the field and Save stay under the pointer. | `project-identity-edit`, `organize::identity` |
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |

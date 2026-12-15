@@ -619,7 +619,7 @@ pub fn side_overlay<S: 'static>(
     let scrim = inner.is_some().then(|| {
         el().key("side-overlay-scrim")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(th.scrim)
+            .fill(glass::side_scrim(th))
             .motion(motion::FLOAT_IN)
             .transition(Transition::opacity())
     });

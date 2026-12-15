@@ -211,6 +211,9 @@ pub struct GitState {
     intents_seen: usize,
     // Git actions
     pub actions: actions::Actions,
+    /// Motion (A1): whether the panel was docked when the window was last built, so the build
+    /// where it docks or undocks reflows the conversation as one deliberate cut.
+    pub docked: std::cell::Cell<bool>,
 }
 
 impl Default for GitState {
@@ -241,6 +244,7 @@ impl Default for GitState {
             reveal: None,
             intents_seen: 0,
             actions: actions::Actions::default(),
+            docked: std::cell::Cell::new(false),
         }
     }
 }
@@ -428,7 +432,7 @@ impl State {
         if !self.git.open || self.selected.is_none() {
             return 0.0;
         }
-        panel::docked_width(window.0, self.side_width(), self.panel_wanted()).unwrap_or(0.0)
+        panel::dock(self, window.0).unwrap_or(0.0)
     }
 
     pub fn set_split(&mut self, split: bool) {

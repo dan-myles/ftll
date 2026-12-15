@@ -1354,6 +1354,14 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::machines::scenes::pair(s);
             }
         }),
+        // Q2's #378: opening the palette dismisses an open popover, and a toast stays up under
+        // it, drawn solid, since the palette holds the window's one blur.
+        ("mode-picker", "palette-over-popover", |s, tx| {
+            s.toggle_palette(tx)
+        }),
+        ("sidebar-toast", "palette-over-toast", |s, tx| {
+            s.toggle_palette(tx)
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
