@@ -1,6 +1,6 @@
 import { defineConfig } from "oxlint"
 
-import baseConfig from "@ftll/oxlint-config/base"
+import baseConfig from "@ftll/oxlint-config/effect"
 
 export default defineConfig({
   extends: [baseConfig],

@@ -4,11 +4,23 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
-    "types": ["bun"],
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "bun"
+    ],
     "paths": {
-      "#infra/*": ["./*"]
+      "#infra/*": [
+        "./*"
+      ]
     }
   },
-  "include": ["."],
-  "exclude": ["node_modules", ".alchemy"]
+  "include": [
+    "."
+  ],
+  "exclude": [
+    "node_modules",
+    ".alchemy"
+  ]
 }

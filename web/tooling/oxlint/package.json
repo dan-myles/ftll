@@ -10,6 +10,7 @@
   "exports": {
     ".": "./oxlint.config.ts",
     "./base": "./presets/base.ts",
+    "./effect": "./presets/effect.ts",
     "./react": "./presets/react.ts",
     "./tanstack": "./presets/tanstack.ts"
   },
