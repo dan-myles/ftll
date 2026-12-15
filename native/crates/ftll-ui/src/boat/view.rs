@@ -698,14 +698,17 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
             .px(space::X1)
             .py(space::X3)
             .gap(space::X1)
-            .child(
+            // Motion (A1): connecting or disconnecting changes the line as words.
+            .child(row().key("boat-connection-line").w_full().child(theme::motion::words(
+                th,
                 row()
+                    .key(format!("boat-connection-line.{}", p.connected))
                     .w_full()
                     .gap(space::X2)
                     .center_y()
                     .child(parts::mark(th, if p.connected { Status::Online } else { Status::Offline }))
                     .child(text::line(th, state_line, text::UI_STRONG).color(th.ink)),
-            )
+            )))
             .children(p.reference.clone().map(|r| text::caption(th, r).key("boat-reference").color(th.ink3)))
             .children(p.vault.clone().map(|v| text::para(th, v, text::UI).key("boat-vault").color(th.ink)))
             .child(
@@ -716,9 +719,12 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
                 .color(th.ink3),
             ),
     );
+    // Motion (A1): the key's form unfolds (Replace key) and folds away once a key is in. Late: it
+    // is tall, so its words show once the rows it pushes are past, never under them.
     if !p.connected || s.boat.replacing {
-        rows.push(
+        rows.push(theme::motion::unfold_late(
             col()
+                .key("boat-key-form")
                 .w_full()
                 .px(space::X1)
                 .py(space::X2)
@@ -747,35 +753,42 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
                                 .on_edit(|s: &mut State| &mut s.boat.key)
                                 .on_submit(|s: &mut State, _| s.connect_boat()),
                         )
-                        .child(
-                            theme::button(
+                        .child({
+                            let label = if s.boat.connecting {
+                                localized!(th, "Checking", "Comprobando")
+                            } else if p.connected {
+                                localized!(th, "Replace key", "Cambiar clave")
+                            } else {
+                                localized!(th, "Connect", "Conectar")
+                            };
+                            // Motion (A1): Connect becoming Checking changes as words.
+                            row().key("boat-connect-holder").child(theme::motion::words(
                                 th,
-                                "boat-connect",
-                                &if s.boat.connecting {
-                                    localized!(th, "Checking", "Comprobando")
-                                } else if p.connected {
-                                    localized!(th, "Replace key", "Cambiar clave")
-                                } else {
-                                    localized!(th, "Connect", "Conectar")
-                                },
-                                Tone::Primary,
-                            )
-                            .on_press(State::connect_boat),
-                        ),
+                                row().key(format!("boat-connect-label.{label}")).child(
+                                    theme::button(th, "boat-connect", &label, Tone::Primary)
+                                        .on_press(State::connect_boat),
+                                ),
+                            ))
+                        }),
                 ),
-        );
+        ));
     }
+    // Motion (A1): what Boat refused, and what a disconnect left, unfold in and fold away.
     if let Some(error) = &s.boat.error {
-        rows.push(crate::settings::view::failure(th, "boat-settings-error", error));
+        rows.push(theme::motion::unfold(crate::settings::view::failure(
+            th,
+            "boat-settings-error",
+            error,
+        )));
     }
     if let Some(note) = &s.boat.note {
-        rows.push(
+        rows.push(theme::motion::unfold(
             text::para(th, note.clone(), text::UI)
                 .key("boat-note")
                 .color(th.ink)
                 .px(space::X1)
                 .py(space::X2),
-        );
+        ));
     }
     let g = &p.guard;
     let limits = [
@@ -819,7 +832,17 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
                 .py(space::X2)
                 .gap(space::X3)
                 .child(text::line(th, name, text::UI).color(th.ink2).grow(1.0))
-                .child(text::line(th, value, text::UI).color(th.ink)),
+                // Motion (A1): a limit's value (the month's spend) changes as words.
+                .child(
+                    row()
+                        .key(format!("boat-limit-{i}-value"))
+                        .child(theme::motion::words(
+                            th,
+                            text::line(th, value.clone(), text::UI)
+                                .key(format!("boat-limit-{i}-value.{value}"))
+                                .color(th.ink),
+                        )),
+                ),
         );
     }
     rows.push(
@@ -831,47 +854,54 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
                 "Cambia los límites con ftll providers boat guard"
             ),
         )
+        // Keyed, so it moves with the rows around it rather than landing through them.
+        .key("boat-limits-how")
         .color(th.ink3)
         .px(space::X1)
         .py(space::X2),
     );
+    // Motion (A1): Disconnect's confirm unfolds over the card's foot and folds back into it, its
+    // words gone before the buttons show again.
     if p.connected {
         let foot = if s.boat.disconnecting {
-            row()
+            theme::motion::unfold_over(row()
                 .key("boat-disconnect-confirm")
                 .w_full()
                 .gap(space::X2)
                 .center_y()
                 .child(text::para(th, localized!(th, "Disconnect? The key leaves the vault and automation stops. Machines stay at Boat, running or stopped as they are.", "¿Desconectar? La clave sale del almacén y la automatización se detiene. Las máquinas siguen en Boat como están."), text::UI).color(th.ink).grow(1.0).shrink())
                 .child(theme::button(th, "boat-disconnect-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::cancel_boat_disconnect))
-                .child(theme::button(th, "boat-disconnect-go", &localized!(th, "Disconnect", "Desconectar"), Tone::Primary).on_press(State::disconnect_boat))
+                .child(theme::button(th, "boat-disconnect-go", &localized!(th, "Disconnect", "Desconectar"), Tone::Primary).on_press(State::disconnect_boat)))
         } else {
-            row()
-                .w_full()
-                .gap(space::X2)
-                .child(el().grow(1.0))
-                .child(
-                    theme::button(
-                        th,
-                        "boat-replace",
-                        &if s.boat.replacing {
-                            th.tr("Cancel").to_owned()
-                        } else {
-                            localized!(th, "Replace key", "Cambiar clave")
-                        },
-                        Tone::Secondary,
+            theme::motion::folded(
+                row()
+                    .key("boat-card-foot")
+                    .w_full()
+                    .gap(space::X2)
+                    .child(el().grow(1.0))
+                    .child(
+                        theme::button(
+                            th,
+                            "boat-replace",
+                            &if s.boat.replacing {
+                                th.tr("Cancel").to_owned()
+                            } else {
+                                localized!(th, "Replace key", "Cambiar clave")
+                            },
+                            Tone::Secondary,
+                        )
+                        .on_press(State::toggle_boat_replace),
                     )
-                    .on_press(State::toggle_boat_replace),
-                )
-                .child(
-                    theme::button(
-                        th,
-                        "boat-disconnect",
-                        &localized!(th, "Disconnect", "Desconectar"),
-                        Tone::Quiet,
-                    )
-                    .on_press(State::ask_boat_disconnect),
-                )
+                    .child(
+                        theme::button(
+                            th,
+                            "boat-disconnect",
+                            &localized!(th, "Disconnect", "Desconectar"),
+                            Tone::Quiet,
+                        )
+                        .on_press(State::ask_boat_disconnect),
+                    ),
+            )
         };
         rows.push(foot.px(space::X1).py(space::X2));
     }

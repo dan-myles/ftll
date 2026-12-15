@@ -195,3 +195,58 @@ pub fn settings_unconnected(s: &mut State) {
     );
     s.open_settings_page(ftll_protocol::settings::Page::Machines);
 }
+
+// Motion (A1): what changes on Settings › Machines' Boat card, each a step that undoes itself
+// when taken again, and a scene that plays them in turn. The motion tests take the same steps.
+
+/// Replace key: the key's form opening, and closed.
+pub fn card_replace(s: &mut State) {
+    s.toggle_boat_replace();
+}
+
+/// The key being checked (Connect becoming Checking), and done.
+pub fn card_checking(s: &mut State) {
+    s.boat.connecting = !s.boat.connecting;
+}
+
+/// Disconnect's confirm, and cancelled.
+pub fn card_disconnect(s: &mut State) {
+    if s.boat.disconnecting {
+        s.cancel_boat_disconnect();
+    } else {
+        s.ask_boat_disconnect();
+    }
+}
+
+/// Something Boat refused, and gone.
+pub fn card_refused(s: &mut State) {
+    s.boat.error = match s.boat.error {
+        Some(_) => None,
+        None => Some("Boat said the key can't create sandboxes (sandbox.create is missing)".into()),
+    };
+}
+
+/// The month's spend going up, and back.
+pub fn card_spend(s: &mut State) {
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        crate::scenes::motion::machines::boat_spend(fleet);
+    }
+}
+
+/// The Boat card while things change: Replace key opening, the key checked, the form closing,
+/// the spend rising, Disconnect asked and cancelled, a refusal and its clearing.
+pub fn card_motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    settings(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(card_replace)),
+        (0.9, Step::Act(card_checking)),
+        (1.5, Step::Act(card_checking)),
+        (1.6, Step::Act(card_replace)),
+        (2.2, Step::Act(card_spend)),
+        (2.8, Step::Act(card_disconnect)),
+        (3.5, Step::Act(card_disconnect)),
+        (4.1, Step::Act(card_refused)),
+        (4.8, Step::Act(card_refused)),
+    ]));
+}
