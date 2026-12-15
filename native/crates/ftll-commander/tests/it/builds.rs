@@ -6,7 +6,8 @@
 //! - the build runs on the host its labels pick, with the checkout's uncommitted and untracked
 //!   files, its log readable while and after it runs, and its artifact copied back into the
 //!   checkout; the next build finds the first's ignored outputs in its slot;
-//! - two builds for a one-slot host queue, and cancelling the running one lets the next run.
+//! - two builds for a one-slot host queue, and cancelling the running one lets the next run;
+//! - a cancel whose stop never reached the host still stops the build there.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -24,6 +25,9 @@ use serde_json::{Value, json};
 use crate::routing::{HEARTBEAT, commander, local, online, prepared};
 
 const WAIT: Duration = Duration::from_secs(120);
+/// A label no machine has, for a build that must stay queued. Not `gpu`: a satellite on a
+/// machine with a GPU detects that one (Baku, B1), so it would be placed after all.
+const NO_HOST: &str = "no-host-has-this";
 
 fn git(dir: &Path, args: &[&str]) {
     let out = std::process::Command::new("git")
@@ -288,6 +292,22 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
     assert_eq!(list["builds"].as_array().unwrap().len(), 4, "{list}");
     assert_eq!(list["open"], 0);
 
+    // A cancel whose stop never reached the host (an overloaded or relinking one): the build's
+    // driver sees it cancelling and stops it on the host itself, rather than letting it run on.
+    let (lost, _) = build(
+        one,
+        &thread,
+        "c-lost-1",
+        json!({"action": "run", "command": "sleep 600", "labels": ["slow"]}),
+    )
+    .await;
+    let lost = lost["build"].as_str().unwrap().to_owned();
+    wait_state(&commander, &lost, "running").await;
+    ftll_commander::build::cancel_without_stop(&commander, &lost)
+        .await
+        .unwrap();
+    wait_state(&commander, &lost, "cancelled").await;
+
     // Archiving the thread cancels its builds, running and queued; deleting another thread
     // cancels its queued one.
     let (running, _) = build(
@@ -302,7 +322,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
         one,
         &thread,
         "c-arch-2",
-        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+        json!({"action": "run", "command": "true", "labels": [NO_HOST]}),
     )
     .await;
     let waiting = waiting["build"].as_str().unwrap().to_owned();
@@ -343,7 +363,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
         one,
         &other,
         "c-del-1",
-        json!({"action": "run", "command": "true", "labels": ["gpu"]}),
+        json!({"action": "run", "command": "true", "labels": [NO_HOST]}),
     )
     .await;
     assert!(!error, "{orphan}");
