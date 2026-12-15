@@ -128,9 +128,14 @@ fn frame(th: &Theme, watch: &Watch) -> El {
         Some(shown) => {
             // The take drawn before, solid under the new one while it fades in; one element a
             // take, so changing which take is under is a cut nobody sees.
+            // Between two framings (B1's `reframed`) the new take cuts in: two framings
+            // cross-faded read as a ghosted double.
+            let cut = watch
+                .behind
+                .is_some_and(|t| t != shown.take && !watch.same_framing(t, shown.take));
             if let Some(under) = watch
                 .behind
-                .filter(|t| *t != shown.take)
+                .filter(|t| *t != shown.take && !cut)
                 .and_then(|t| watch.frame_of(t))
             {
                 well = well.child(motion::replace(
@@ -142,6 +147,13 @@ fn frame(th: &Theme, watch: &Watch) -> El {
                 ));
             }
             well = well.child(picture(shown));
+            // Across framings the whole well lands at once: the old take leaves as the new one
+            // arrives, with nothing between. A deliberate cut, for the motion checks too.
+            if cut {
+                well = well
+                    .instant_changes()
+                    .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP);
+            }
             // A quiet hint, once: it fades the first time the camera turns.
             if !watch.orbited {
                 well = well.child(motion::appear(
@@ -172,6 +184,7 @@ fn frame(th: &Theme, watch: &Watch) -> El {
 }
 
 fn picture(shown: &Frame) -> El {
+    // A picture may leave by a cut (the next take reframed): the motion checks read that as one.
     motion::swap(
         "scene-picture",
         shown.take,
@@ -180,6 +193,7 @@ fn picture(shown: &Frame) -> El {
             .h_full()
             .pixels_fit(shown.image.pixels(), SurfaceFit::Fit), // design: the scene's own render, not texture
     )
+    .motion_intent(rune::MotionIntent::CUT)
 }
 
 /// What the shown take changed: "Take 7: added Tower, Lamp".

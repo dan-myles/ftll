@@ -144,6 +144,16 @@ impl Watch {
             .find(|f| f.image.is_ready() && f.image.error().is_none())
     }
 
+    /// Whether takes `a` and `b` share a framing: no take after the earlier, up to and including
+    /// the later, was reframed. A change of take between framings cuts rather than cross-fades.
+    pub fn same_framing(&self, a: u32, b: u32) -> bool {
+        let (lo, hi) = (a.min(b), a.max(b));
+        !self
+            .frames
+            .iter()
+            .any(|f| f.reframed && f.take > lo && f.take <= hi)
+    }
+
     /// Notes the take drawn now; true when it changed, keeping the last one behind it.
     pub fn settle(&mut self) -> bool {
         let now = self.display().map(|f| f.take);

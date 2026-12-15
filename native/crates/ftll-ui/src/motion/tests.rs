@@ -1449,6 +1449,9 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("thread-3d-building", "new-take", |s, _| {
             crate::three_d::scenes::next_take(s)
         }),
+        ("thread-3d-building", "reframed-take", |s, _| {
+            crate::three_d::scenes::next_take_reframed(s)
+        }),
         ("thread-3d", "step-back", |s, _| {
             let back = s.three_d.watch.as_ref().is_some_and(|w| w.picked.is_none());
             s.scene_step(if back { -1 } else { 9 });

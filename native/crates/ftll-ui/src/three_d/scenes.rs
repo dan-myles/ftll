@@ -103,7 +103,8 @@ pub fn motion(s: &mut State) {
         (2.8, Step::Act(|s| s.scene_step(9))),
         (3.4, Step::Act(|s| s.scene_orbit(0, 0.0, 0.0))),
         (3.5, Step::Act(|s| s.scene_orbit(2, 24.0, 0.0))),
-        (4.0, Step::Act(next_take)),
+        // The sea made the camera pull back: that take cuts in.
+        (4.0, Step::Act(next_take_reframed)),
         (4.6, Step::Act(next_take)),
         // The strip of tabs: 3D gone (the panel on Diff), then there the first time the agent
         // uses ftll_3d.
@@ -122,6 +123,15 @@ pub fn scene_tab(s: &mut State, has: bool) {
 
 /// The agent's next edit: its take, and the frame it rendered.
 pub fn next_take(s: &mut State) {
+    take_next(s, false);
+}
+
+/// The agent's next edit, which the camera had to reframe to fit.
+pub fn next_take_reframed(s: &mut State) {
+    take_next(s, true);
+}
+
+fn take_next(s: &mut State, reframed: bool) {
     let Some(watch) = s.three_d.watch.as_mut() else {
         return;
     };
@@ -139,6 +149,6 @@ pub fn next_take(s: &mut State) {
     // The lighthouse has six renders; later takes reuse the finished one.
     let png = TAKES[(n as usize - 2).min(TAKES.len() - 1)];
     if let Some(image) = image(png) {
-        watch.add(n, image, Quality::Final);
+        watch.add_framed(n, image, Quality::Final, reframed);
     }
 }
