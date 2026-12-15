@@ -136,7 +136,7 @@ pub fn host<'a>(s: &'a State, machine: &MachineId) -> Option<&'a Host> {
 
 // Fleet roles (F1)
 /// Where `thread`'s build or device is, and why, as the agent's result says it:
-/// "forge, the build machine", "laptop, this thread's own machine: no other build machine was free".
+/// "forge, the build machine", "laptop, this thread's own machine: no other build machine could take it".
 pub fn ran_on(
     s: &State,
     thread: &ftll_protocol::ThreadId,

@@ -279,7 +279,7 @@ pub enum Work {
 }
 
 /// Where a build ran or a device is leased, and why, as a person reads it: "forge, the build
-/// machine", "studio, a device host", "laptop, this thread's own machine: no other was free".
+/// machine", "studio, a device host", "laptop, this thread's own machine: no other could take it".
 pub fn ran_on(name: &str, roles: &Roles, own: bool, work: Work) -> String {
     let kind = match work {
         Work::Build => "build",

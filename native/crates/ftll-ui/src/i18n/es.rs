@@ -50,9 +50,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Draining" => "Vaciando",
         "Draining: takes nothing new" => "Vaciando: no acepta trabajo nuevo",
         "Not draining" => "Sin vaciar",
-        "New threads can run here. A build and simulator machine turns this off; its threads stay where they are." => {
-            "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están."
-        }
         "No new threads, builds or devices go here. What is running finishes." => {
             "Aquí no van hilos, compilaciones ni dispositivos nuevos. Lo que se ejecuta termina."
         }

@@ -48,6 +48,9 @@ pub struct Devices {
 /// A device's iroh key, when it links over iroh.
 pub type Key = [u8; 32];
 
+/// A pairing code's row: role, scopes, expiry, when it was used, and the roles it grants.
+type CodeRow = (String, String, Millis, Option<Millis>, Option<String>);
+
 /// Duties as stored: `threads,builds`.
 fn duty_text(duties: &[ftll_protocol::fleet::Duty]) -> String {
     duties.iter().map(|d| d.name()).collect::<Vec<_>>().join(",")
@@ -342,7 +345,7 @@ impl Devices {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
         let code_hash = pairing::hash(code);
-        let found: Option<(String, String, Millis, Option<Millis>, Option<String>)> = tx
+        let found: Option<CodeRow> = tx
             .query_row(
                 "SELECT role, scopes, expires, used_at, fleet FROM pairing_codes WHERE hash = ?1",
                 [code_hash.as_slice()],

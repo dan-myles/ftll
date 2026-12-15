@@ -500,6 +500,6 @@ async fn a_build_machine_takes_no_threads_and_takes_the_thread_satellites_builds
     assert_eq!(fallback["host"], "laptop", "{fallback:#}");
     assert_eq!(
         fallback["ran_on"],
-        "laptop, this thread's own machine: no other build machine was free"
+        "laptop, this thread's own machine: no other build machine could take it"
     );
 }
