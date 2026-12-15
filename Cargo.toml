@@ -81,6 +81,8 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 
 aws-lc-rs = "1"
+# K3: the FTLL Vault's cipher, XChaCha20-Poly1305 (RustCrypto, audited by NCC Group).
+chacha20poly1305 = "0.11"
 # Agents' visuals (ftll-visual, on the commander only): Blitz renders HTML and SVG with Stylo,
 # Taffy and Vello's CPU renderer. No JavaScript, no webview, no network provider.
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }

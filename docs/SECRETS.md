@@ -2,7 +2,9 @@
 
 Status: built (K2, 2026-12-14 and 15): the interface (#9), the operator vault and the opt-in
 Deadbolt adapter (#13), and the commander's wiring, protocol 99's `secret.*` and Settings › Secrets
-(#35). Delivering job-scoped values to workers (§5) is a proposal, not built.
+(#35). K3 (2026-12-15) replaces the keychain default with the **FTLL Vault** (§8): FTLL's own store,
+opened unattended, used by reference by any agent while the commander is up. Its threat model is
+§8.3.
 
 The user, 2026-12-14: "build a backend-neutral secret-reference interface with a supported
 user-owned vault path that survives a commander move", and later: "use a commander-owned vault as
@@ -251,3 +253,151 @@ and wiped before any answer; a stale answer never replaces a newer one; Remove t
   bracketed waiting card shows how many secrets it can't read and how to authorise it there. Each
   secret is listed with its state, and a secret kept elsewhere gets a caption saying where. Replace
   uses a secure field; Remove takes two presses.
+
+## 8. The FTLL Vault (K3)
+
+The user, 2026-12-15: "i dont like deadbolt, should be our own homegrown solution of securing
+secrets please that is very secure LIKE deadbolt but doesnt need reauthing etc, if commander is up
+we can store/use secrets on ANY agent!"
+
+The Vault is the commander's default store (`vault` scheme). It is FTLL's own, held by the
+commander, opened with no passphrase whenever the commander starts, and never prompts. Agents on any
+machine use its secrets by reference while the commander is up, and the model never sees a value.
+That is the user's decision, and it gives up two things the keychain and Deadbolt had: a passphrase
+or OS prompt before first use, and the keychain's per-app access list. Both are stated in the
+threat model below.
+
+### 8.1 At rest
+
+Everything the Vault keeps is in one folder, `<commander data>/vault/` (mode 0700):
+
+| File | Holds | Mode |
+| --- | --- | --- |
+| `key` | The vault's id (16 random bytes) and its master key (32 random bytes), hex | 0600 |
+| `vault.sqlite` | One row per secret: name, version, scope, created and updated times, nonce, ciphertext | 0600 |
+
+- **Cipher.** XChaCha20-Poly1305 from RustCrypto's `chacha20poly1305`. That crate was audited by
+  NCC Group (2020), and FTLL uses its `Aead` API as is. Each seal draws a fresh random 24-byte
+  nonce from the OS. XChaCha's 192-bit nonce means random nonces never repeat in practice, so
+  there's no counter to keep and no state to lose in a crash.
+- **Key separation.** The master key never seals anything itself. The sealing key is
+  HKDF-SHA256(master key, salt = vault id, info = `ftll vault v1 seal`), from `aws-lc-rs`, which
+  FTLL already uses.
+- **Binding.** The additional data of every seal is `ftll-vault/1`, the vault id, the secret's name,
+  its version and its scope. A row moved to another name, rolled back to an older version, or given
+  a wider scope on disk doesn't open. The vault fails closed and says the row was tampered with.
+- **The key file is written once,** to a temporary file opened exclusively, then synced and renamed
+  into place. The vault refuses to open a key file or folder that other users can read. It says so,
+  with the `chmod` that fixes it, and doesn't fall back.
+- **Kept out of backups.** The `vault` folder is never copied into `ftll export` or the nightly
+  backup. An export carries each value sealed again under the export's own passphrase (as it
+  already does for loadout secrets). On macOS the folder is excluded from Time Machine
+  (`tmutil addexclusion`). The database of references, which holds no value, travels as before.
+- **In memory.** Values are `SecretValue` (zeroed on drop, no `Debug`, `Display`, `Clone` or
+  `Serialize`). The master and sealing keys are zeroed on drop too.
+
+### 8.2 Why a key file, and not the keychain or the Secure Enclave
+
+| Option | Prompts | Survives an update | Unattended (SSH, headless, Linux) | Same-user processes |
+| --- | --- | --- | --- | --- |
+| Keychain, default access list (today's sealer and keychain store) | On first use by each build | **No:** FTLL is ad-hoc signed, so the list trusts the binary's code hash, and every update asks again | No: a locked login keychain refuses | Asks the user first |
+| Keychain, open to any app | Never | Yes | No: a locked login keychain refuses | Read freely |
+| Secure Enclave key (CryptoKit) | Never | Yes | Yes | Can ask the Enclave to unwrap |
+| **0600 key file** | **Never** | **Yes** | **Yes** | **Read freely** |
+
+The keychain with its default access list is what made FTLL ask again after each update, so it
+can't be the default. A keychain item open to any app protects nothing a 0600 file doesn't against
+another process running as the user. It adds encryption under the login password, at the cost of
+failing whenever the login keychain is locked (an SSH session, a headless Mac), which would be a
+prompt or an outage. The Secure Enclave's useful property is that a copied key blob is useless on
+another Mac. Reaching it from Rust needs Swift or Objective-C glue, and this workspace keeps its
+single `unsafe` exception for video. It's listed as later hardening (§8.6). The key file is the
+only option that meets all three of the user's conditions on macOS and Linux alike.
+
+What the key file relies on is disk encryption: **FileVault** on macOS, LUKS or similar on Linux.
+`ftll doctor` warns when FileVault is off on the commander.
+
+### 8.3 Threat model
+
+**What the Vault protects against**
+
+- **A lost or stolen disk** with FileVault or LUKS on. The key and the rows are in the encrypted
+  volume.
+- **Another user on the same machine.** Both files are 0600 in a 0700 folder.
+- **A leaked backup or export.** Exports and FTLL's backups never contain the vault folder. An
+  export's values are sealed under its passphrase. Time Machine is told to skip the folder.
+- **Leaks into transcripts, prompts, logs and issues.** Values are never returned to the model, put
+  in a prompt or logged. Every resolved value is scrubbed from command output before an agent or a
+  transcript sees it (§8.4), along with its base64, hex and URL-encoded forms.
+- **A satellite's disk.** A satellite never holds the vault or its key. It gets one value at a time,
+  over its end-to-end encrypted iroh link, only for the command that names it. It keeps the value in
+  memory for that child process and writes it nowhere (§8.4).
+- **The relay.** Values cross only inside the iroh link's encryption. The relay forwards ciphertext.
+- **A tampered vault file.** A row edited, moved, rolled back or rescoped doesn't open (§8.1).
+- **A revoked machine,** from then on. Revoking a satellite closes its link, so it gets nothing
+  new. Whatever it already received, it may have kept: rotate those secrets. Settings › Secrets
+  lists what each machine received (§8.5).
+
+**What it does not protect against**
+
+- **Code running as the commander's user on the commander's machine.** It can read the key file and
+  the vault, as it could read a keychain item open to any app, or Deadbolt while unlocked. On
+  `ftll up`, the commander's own agents run as that user. Their shell can read the key file
+  directly. FTLL's permission policy keeps agents out of the data folder, but that guards against
+  mistakes, not against an agent set on reading it. A commander whose agents mustn't reach the key
+  should run on its own host, or as its own OS user, with satellites elsewhere (`docs/HEADLESS.md`).
+- **An agent that means to leak a secret it may use.** Any agent may run a command with a secret
+  injected; that is the user's ask. Scrubbing catches the value and its common encodings in output.
+  A command can still transform it some other way, or send it over the network. Scopes (§8.4)
+  narrow which agents may use which secret. A secret used by an agent that went wrong must be
+  rotated.
+- **A disk without full-disk encryption.** With FileVault or LUKS off, whoever holds the disk holds
+  the key file next to the vault.
+- **Memory.** A value is in the commander's memory while it's used, and in the child process's
+  environment on the satellite while that child runs. A root user, or a debugger running as the
+  same user, can read it there.
+
+### 8.4 Use
+
+- **By reference, everywhere.** `secret:NAME` in loadouts, MCP server env, `ftll_build` and the
+  agent tool `ftll_secret` (`list`: names and scopes only; `run`: a command with the named secrets
+  in its environment).
+- **Just in time.** The commander resolves a value only when a command that names it starts. It
+  sends the value to that command's satellite on the satellite's own link, never queued in an
+  outbox, and never through a reply an agent sees. The satellite passes it to the child process as
+  an environment variable, scrubs the value and its encodings from the child's output, and drops it
+  when the child exits. Nothing is written to the satellite's disk, logs or transcripts.
+- **Fail closed.** When the commander is down, or the link is, nothing resolves, and the command
+  fails with "The commander isn't reachable, so FTLL can't use secret NAME." No cache.
+- **Scopes.** Fleet-wide by default, as the user asked. Each secret may be narrowed to projects,
+  machines, or kinds of agent (the commander, PMs, captains, workers). The commander checks the
+  scope against the caller it knows from the link, never from an argument.
+
+### 8.5 Lifecycle and audit
+
+- `ftll secret set NAME` (the value from stdin, or typed unseen) and Settings › Secrets add or
+  replace a secret. A replacement is a rotation: the version goes up and the reference stays.
+- **Revoke** removes a secret. The next use fails, saying it was removed.
+- **Move:** `ftll export` seals every value under the export's passphrase. `ftll import` on the new
+  commander opens them into its own vault.
+- **Audit:** every use is recorded on the commander: which secret, which machine, which thread or
+  agent, which command, and when. Never the value. Settings › Secrets shows the record, and lists
+  what each machine has received.
+
+### 8.6 Migration, and what goes
+
+- On the first start with the Vault, the commander copies every secret its keychain store holds into
+  the Vault, along with the loadout secrets the old sealer holds. It leaves the keychain entries in
+  place. Existing references keep working. Boat's key, for example, is `keychain:provider/boat/api-key`.
+  The Vault answers a `keychain` or `file` reference by name once it has copied that name
+  (`SecretStore::accepts`). New references are made as `vault`.
+- Secrets in Deadbolt or an operator vault aren't copied: FTLL can't read them without that vault.
+  Settings › Secrets asks to enter them again, or to import them through the helper while it's
+  unlocked.
+- **Deadbolt goes.** It's no longer offered in Settings or documented as an option. The operator
+  vault helper stays as an advanced choice, for those who want 1Password or similar to hold the
+  values.
+- **Later hardening, not built:**
+  - A Secure Enclave–wrapped master key on Macs, through a small signed helper, so a copied key file
+    is useless elsewhere.
+  - Agents run as their own OS user on the commander's machine, so their shells can't read the key.

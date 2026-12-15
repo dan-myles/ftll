@@ -134,12 +134,18 @@ fn a_shut_store_fails_closed_with_a_clear_message() {
 
 #[test]
 fn names_are_plain_and_cannot_climb() {
-    for good in ["boat/api-key", "a", "accounts/openai.v2", "x_1-2"] {
+    for good in [
+        "boat/api-key",
+        "a",
+        "accounts/openai.v2",
+        "x_1-2",
+        "Boat",
+        "GITHUB_TOKEN",
+    ] {
         SecretName::new(good).unwrap();
     }
     for bad in [
         "",
-        "Boat",
         "../x",
         "a/../b",
         "a//b",
