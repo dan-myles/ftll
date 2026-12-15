@@ -33,11 +33,38 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
 #[derive(Debug)]
 pub struct Updater {
     pub data_dir: PathBuf,
+    /// The binary this process runs, found as it starts. On Linux `current_exe` reads
+    /// `/proc/self/exe`, which names `<path> (deleted)` once an update has renamed the new build
+    /// over it, so it can't be asked again after the swap.
+    exe: Option<PathBuf>,
 }
 
 impl Updater {
     pub fn new(data_dir: PathBuf) -> Arc<Self> {
-        Arc::new(Self { data_dir })
+        let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+        if let Err(error) = &exe {
+            tracing::warn!(%error, "can't tell which binary this process runs; it won't update itself");
+        }
+        Arc::new(Self {
+            data_dir,
+            exe: exe.ok(),
+        })
+    }
+
+    /// An updater for the binary at `exe`, for tests.
+    #[cfg(test)]
+    fn with_exe(data_dir: PathBuf, exe: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            data_dir,
+            exe: Some(exe),
+        })
+    }
+
+    /// The binary this process started from.
+    fn exe(&self) -> Result<PathBuf, RpcError> {
+        self.exe
+            .clone()
+            .ok_or_else(|| internal("can't tell which binary this process runs"))
     }
 
     /// Marks this process as registered: a watchdog waiting on it is done.
@@ -51,6 +78,8 @@ impl Updater {
     /// Fetches and installs blob `blob` as this machine's binary. On success the caller answers,
     /// then [`Updater::restart`]s.
     pub async fn apply(&self, blobs: &Blobs, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+        // Refused before anything is downloaded.
+        let exe = self.exe()?;
         let ticket = match link
             .request_within::<_, Reply>(&Uplink::ConfigBlob { blob: blob.clone() }, FETCH)
             .await
@@ -71,7 +100,7 @@ impl Updater {
         };
         blobs.fetch(link, &ticket, blob, size).await?;
         let (from, expected) = (blobs.path(blob), blob.as_str().to_owned());
-        tokio::task::spawn_blocking(move || install(&from, &expected))
+        tokio::task::spawn_blocking(move || install_at(&exe, &from, &expected))
             .await
             .map_err(internal)?
             .map_err(|error| internal(format!("installing the new build: {error}")))
@@ -79,27 +108,37 @@ impl Updater {
 
     /// Starts the watchdog on the new build, then ends this process. The watchdog runs from the
     /// old binary, kept as `.prev`: the new one is what it may have to undo.
-    /// A failure is also written to [`LOG`], beside what a watchdog writes, so it can be read
-    /// where this process's own log can't.
+    ///
+    /// Called only after an install. If the watchdog doesn't start, the old binary goes back in
+    /// place: this process keeps running it, and a later update must not keep the new build as
+    /// `.prev` over it. Failures are also written to [`LOG`], beside what a watchdog writes, so
+    /// they can be read where this process's own log can't.
     pub fn restart(&self) -> Result<(), RpcError> {
         let started = self.start_watchdog();
         if let Err(error) = &started {
+            let mut said = format!("update: couldn't start the watchdog: {}", error.message);
+            match &self.exe {
+                Some(exe) => match std::fs::rename(prev_of(exe), exe) {
+                    Ok(()) => said.push_str("; the old build is back in place"),
+                    Err(undo) => said.push_str(&format!("; and couldn't put the old build back: {undo}")),
+                },
+                None => said.push_str("; and can't tell which binary to put back"),
+            }
+            tracing::error!("{said}");
             use std::io::Write;
             if let Ok(mut log) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(self.data_dir.join(LOG))
             {
-                let _ = writeln!(log, "update: couldn't start the watchdog: {}", error.message);
+                let _ = writeln!(log, "{said}");
             }
         }
         started
     }
 
     fn start_watchdog(&self) -> Result<(), RpcError> {
-        let exe = std::env::current_exe()
-            .and_then(|e| e.canonicalize())
-            .map_err(internal)?;
+        let exe = self.exe()?;
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -124,19 +163,13 @@ impl Updater {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // Its own session: it outlives this process and whatever started it.
+            // Its own process group: it outlives this process and whatever started it.
             watch.process_group(0);
         }
         watch.spawn().map_err(internal)?;
         tracing::info!("updating: the watchdog takes over; this build stops");
         Ok(())
     }
-}
-
-/// Puts `from` (whose SHA-256 must be `expected`) in place of the running binary, the old one
-/// kept beside it as `.prev`. Blocking.
-pub fn install(from: &Path, expected: &str) -> std::io::Result<()> {
-    install_at(&std::env::current_exe()?.canonicalize()?, from, expected)
 }
 
 /// Puts `from` (whose SHA-256 must be `expected`) in place of the binary at `exe`, the old one
@@ -175,4 +208,80 @@ pub fn prev_of(exe: &Path) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
     name.push(".prev");
     exe.with_file_name(name)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// A stand-in build at `path`: a script that writes its arguments to `ran`, and says `name`.
+    fn build(path: &Path, name: &str, ran: &Path) {
+        std::fs::write(
+            path,
+            format!(
+                "#!/bin/sh\n# {name}\nprintf '%s\\n' \"$@\" > '{}'\n",
+                ran.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn installed(root: &Path) -> (Arc<Updater>, PathBuf, PathBuf) {
+        let (bin, data) = (root.join("bin"), root.join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let (exe, new, ran) = (bin.join("ftll"), root.join("new"), root.join("ran"));
+        build(&exe, "old", &ran);
+        build(&new, "new", &ran);
+        let digest = ftll_link::build::file_digest(&new).unwrap();
+        install_at(&exe, &new, &digest).unwrap();
+        (Updater::with_exe(data, exe.clone()), exe, ran)
+    }
+
+    #[test]
+    fn the_watchdog_runs_the_old_build_on_the_binary_this_process_started_from() {
+        let root = tempfile::tempdir().unwrap();
+        let (updater, exe, ran) = installed(root.path());
+        // Not `current_exe`, which is this test binary, and on Linux names `<path> (deleted)`
+        // once an update renamed a new build over it.
+        updater.start_watchdog().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let args = loop {
+            if let Ok(args) = std::fs::read_to_string(&ran)
+                && args.ends_with('\n')
+            {
+                break args;
+            }
+            assert!(Instant::now() < deadline, "the watchdog never ran");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(args[0], "update-watch");
+        assert_eq!(args[1..3], ["--exe", exe.to_str().unwrap()]);
+        assert!(std::fs::read_to_string(prev_of(&exe)).unwrap().contains("# old"));
+    }
+
+    #[test]
+    fn a_watchdog_that_doesnt_start_puts_the_old_build_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (updater, exe, _) = installed(root.path());
+        // The old build can't run: no watchdog starts from it.
+        std::fs::set_permissions(prev_of(&exe), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(updater.restart().is_err());
+        assert!(
+            std::fs::read_to_string(&exe).unwrap().contains("# old"),
+            "the old build is back"
+        );
+        assert!(!prev_of(&exe).exists());
+        let log = std::fs::read_to_string(updater.data_dir.join(LOG)).unwrap();
+        assert!(
+            log.contains("couldn't start the watchdog") && log.contains("the old build is back in place"),
+            "{log}"
+        );
+    }
 }
