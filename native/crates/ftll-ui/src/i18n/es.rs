@@ -48,10 +48,14 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están."
         }
         "Draining" => "Vaciando",
-        "Draining: takes nothing new while what runs finishes" => {
-            "Vaciando: no acepta trabajo nuevo mientras termina lo que ejecuta"
+        "Draining: takes nothing new" => "Vaciando: no acepta trabajo nuevo",
+        "Not draining" => "Sin vaciar",
+        "New threads can run here. A build and simulator machine turns this off; its threads stay where they are." => {
+            "Aquí pueden ejecutarse hilos nuevos. Una máquina de compilación y simuladores lo desactiva; sus hilos siguen donde están."
         }
-        "Takes new work" => "Acepta trabajo nuevo",
+        "No new threads, builds or devices go here. What is running finishes." => {
+            "Aquí no van hilos, compilaciones ni dispositivos nuevos. Lo que se ejecuta termina."
+        }
         "Build & simulator" => "Compilación y simuladores",
         "Custom" => "Personalizado",
         "3D previews" => "Vistas previas 3D",
@@ -65,9 +69,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Empieza con los roles activados abajo. Los dispositivos solo se activan donde haya Xcode o el SDK de Android."
         }
         "Runs no threads" => "No ejecuta hilos",
-        "Runs no threads: a build and simulator machine" => {
-            "No ejecuta hilos: es una máquina de compilación y simuladores"
-        }
+        "No threads: a build machine" => "Sin hilos: máquina de compilación",
         "Not a device host" => "No aloja dispositivos",
         "No builds yet" => "Aún no hay compilaciones",
         "No device hosts" => "No hay equipos de dispositivos",

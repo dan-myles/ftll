@@ -137,7 +137,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
     });
     let threads = host.roles.threads.then(|| th.tr("Runs threads").to_owned());
     let no_threads = if host.roles.dedicated() {
-        th.tr("Runs no threads: a build and simulator machine")
+        th.tr("No threads: a build machine")
     } else {
         th.tr("Runs no threads")
     };
@@ -146,12 +146,11 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
         (
             "cordon",
             fleet::CORDON,
-            host.roles.cordon.then(|| {
-                th.tr("Draining: takes nothing new while what runs finishes")
-                    .to_owned()
-            }),
+            host.roles
+                .cordon
+                .then(|| th.tr("Draining: takes nothing new").to_owned()),
             false,
-            th.tr("Takes new work"),
+            th.tr("Not draining"),
         ),
         (
             "build",

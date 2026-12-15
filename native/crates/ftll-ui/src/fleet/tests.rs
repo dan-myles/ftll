@@ -100,7 +100,7 @@ fn a_tile_switch_sets_the_role_for_that_machine_alone() {
     };
     assert_eq!(
         words(&rt, "roles-threads-studio").as_deref(),
-        Some("Runs no threads: a build and simulator machine")
+        Some("No threads: a build machine")
     );
     assert_eq!(
         words(&rt, "roles-threads-this-mac").as_deref(),
