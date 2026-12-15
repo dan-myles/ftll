@@ -174,6 +174,8 @@ impl Core {
                 &crate::devices::DEVICES,
                 // Boat machines (V1)
                 &crate::provision::SUBJECT,
+                // Portable secrets (K2)
+                &crate::secrets::SECRETS,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

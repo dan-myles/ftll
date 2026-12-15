@@ -246,6 +246,8 @@ pub const ROWS: &[Row] = &[
     // account: names and states only (`list`, typed); the vault's names and states
     row("account", "vault", "account.list"),
     row("account", "local", "account.local"),
+    // Portable secrets (K2): the commander's store and its secrets' names and states, never values
+    row("account", "secrets", "secret.overview"),
     // loadout: agent setups, the MCP catalog and Executor (changes need `admin`)
     row("loadout", "list", "config.loadout_list"),
     row("loadout", "get", "config.loadout_get"),

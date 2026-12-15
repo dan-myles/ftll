@@ -1,0 +1,148 @@
+//! Settings › Secrets (K2, `docs/SECRETS.md`): which store the commander keeps its own secrets in
+//! (the Boat key, for one), whether it answers, and each secret's reference. No reply ever carries
+//! a value; the one command that does (`secret.set`) goes on a live link only.
+
+use serde::{Deserialize, Serialize};
+
+use crate::credential::Secret;
+
+/// The longest helper command line, in arguments.
+pub const MAX_ARGS: usize = 32;
+/// The longest argument or path.
+pub const MAX_ARG: usize = 1024;
+
+/// Where the commander keeps its secrets. Not secret: a program and its arguments, never a
+/// passphrase or token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Store {
+    /// This machine's OS keychain (or the 0600 file store under `FTLL_KEYCHAIN=file`). Doesn't
+    /// survive a move.
+    Keychain,
+    /// The operator's vault, through a helper program (`ftll-secret-helper/1`).
+    Helper { argv: Vec<String> },
+    /// Deadbolt (alpha), through its CLI, in the vault `vault`.
+    Deadbolt { program: String, vault: String },
+}
+
+impl Store {
+    pub fn validate(&self) -> Result<(), String> {
+        let long = |arg: &String| arg.is_empty() || arg.len() > MAX_ARG || arg.contains('\0');
+        match self {
+            Store::Keychain => Ok(()),
+            Store::Helper { argv } if argv.is_empty() || argv.len() > MAX_ARGS || argv.iter().any(long) => {
+                Err(format!(
+                    "a helper is 1 to {MAX_ARGS} arguments of 1 to {MAX_ARG} bytes"
+                ))
+            }
+            Store::Deadbolt { program, vault } if long(program) || long(vault) => {
+                Err("Deadbolt needs its program and a vault name".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether the store answers this commander.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    Ok,
+    Locked { hint: String },
+    Unavailable { reason: String },
+    NotAuthorized { hint: String },
+}
+
+/// Whether one secret resolves now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Readable {
+    Ok,
+    /// The store answers, but doesn't have it.
+    Missing,
+    /// Its reference points into another kind of store (a keychain secret after the commander
+    /// moved, or after the operator switched stores): set it again here.
+    Elsewhere,
+    /// The store won't answer (locked, unavailable, not authorised): `message` says why.
+    Blocked {
+        message: String,
+    },
+}
+
+/// One secret, by reference: never its value, nor anything derived from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Info {
+    pub scheme: String,
+    pub name: String,
+    pub version: u64,
+    pub label: String,
+    pub owner: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub readable: Readable,
+}
+
+/// The page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overview {
+    pub store: Store,
+    /// For people: "the macOS Keychain", "your vault (ftll-op-helper)".
+    pub describe: String,
+    pub status: Status,
+    /// Whether references in this store are still readable after a move.
+    pub portable: bool,
+    pub secrets: Vec<Info>,
+}
+
+impl Overview {
+    /// How many secrets this commander can't read now.
+    pub fn unreadable(&self) -> usize {
+        self.secrets
+            .iter()
+            .filter(|info| info.readable != Readable::Ok)
+            .count()
+    }
+}
+
+/// App to commander. Reading needs `read`, every change `admin`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Command {
+    /// Replies [`Reply::Overview`].
+    #[serde(rename = "secret.overview")]
+    Overview,
+    /// Keep secrets in `store` from now on. Secrets already kept elsewhere stay there and show as
+    /// [`Readable::Elsewhere`] until set again. Replies [`Reply::Overview`].
+    #[serde(rename = "secret.use_store")]
+    UseStore { store: Store },
+    /// Set `name`'s value in the active store: replaces it if there, files it if not. Live link
+    /// only. Replies [`Reply::Overview`].
+    #[serde(rename = "secret.set")]
+    Set { name: String, value: Secret },
+    /// Forget `name` in its store and drop its reference. Replies [`Reply::Overview`].
+    #[serde(rename = "secret.remove")]
+    Remove { name: String },
+}
+
+impl Command {
+    pub fn changes(&self) -> bool {
+        !matches!(self, Command::Overview)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Command::UseStore { store } => store.validate(),
+            Command::Set { value, .. } if value.is_empty() || value.len() > 64 * 1024 => {
+                Err("a secret is 1 byte to 64 KiB".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reply")]
+pub enum Reply {
+    #[serde(rename = "secret.overview")]
+    Overview(Overview),
+}

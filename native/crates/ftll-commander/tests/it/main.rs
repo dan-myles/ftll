@@ -25,6 +25,8 @@ mod routing;
 mod scheduler_simulation;
 // Thread extras (U4)
 mod search;
+// Portable secrets (K2)
+mod secrets;
 // Batches (H10)
 mod swarm_simulation;
 mod terminals;

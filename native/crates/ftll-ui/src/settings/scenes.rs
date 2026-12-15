@@ -962,6 +962,85 @@ pub fn this_mac_confirm(s: &mut State) {
     s.settings.this_mac.typed = rune::TextEdit::new("this-m");
 }
 
+// Portable secrets (K2)
+
+pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overview {
+    use ftll_protocol::secret::{Info, Overview, Readable, Status, Store};
+    let blocked = Readable::Blocked {
+        message: "this commander isn't authorised on the vault: create a service token for this machine"
+            .into(),
+    };
+    let info = |name: &str, label: &str, owner: &str, scheme: &str, version: u64, readable: Readable| Info {
+        scheme: scheme.into(),
+        name: name.into(),
+        version,
+        label: label.into(),
+        owner: owner.into(),
+        created_ms: 1_765_000_000_000,
+        updated_ms: 1_765_700_000_000,
+        readable,
+    };
+    Overview {
+        store: Store::Helper {
+            argv: vec!["ftll-op-helper".into(), "--vault".into(), "FTLL".into()],
+        },
+        describe: "your vault (ftll-op-helper)".into(),
+        status: if authorised {
+            Status::Ok
+        } else {
+            Status::NotAuthorized {
+                hint: "create a service token for this machine".into(),
+            }
+        },
+        portable: true,
+        secrets: vec![
+            info(
+                "local/webhook-signing",
+                "Webhook signing key",
+                "automations",
+                "keychain",
+                1,
+                Readable::Elsewhere,
+            ),
+            info(
+                "provider/boat/api-key",
+                "Boat API key",
+                "boat",
+                "helper",
+                3,
+                if authorised { Readable::Ok } else { blocked.clone() },
+            ),
+            info(
+                "provider/slack/bot-token",
+                "Slack bot token",
+                "slack",
+                "helper",
+                1,
+                if authorised { Readable::Ok } else { blocked },
+            ),
+        ],
+    }
+}
+
+/// Secrets in the operator's vault, one left behind in the old machine's keychain.
+pub fn secrets(s: &mut State) {
+    on(s, Page::Secrets);
+    s.settings.secrets.overview = Some(secrets_overview(true));
+}
+
+/// A moved commander the vault doesn't trust yet.
+pub fn secrets_moved(s: &mut State) {
+    on(s, Page::Secrets);
+    s.settings.secrets.overview = Some(secrets_overview(false));
+}
+
+/// Replacing the Boat key: the new value as dots.
+pub fn secrets_replace(s: &mut State) {
+    secrets(s);
+    s.settings.secrets.replacing = Some("provider/boat/api-key".into());
+    s.settings.secrets.value = TextEdit::new("boat-fake-0000".to_owned()).secure();
+}
+
 /// Changing role (O2): the commander's confirm, saying what stops and what stays.
 pub fn this_mac_change(s: &mut State) {
     on(s, Page::ThisMac);

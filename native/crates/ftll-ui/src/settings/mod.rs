@@ -21,6 +21,8 @@ pub mod accounts;
 pub mod accounts_view;
 // Export, import, backup (P3)
 pub mod backups;
+// Portable secrets (K2)
+pub mod secrets;
 // Diagnostics (N3/S5)
 pub mod diagnostics;
 // Roles (O2)
@@ -80,6 +82,8 @@ pub struct Settings {
     pub first_model: first_model::FirstModel,
     // Export, import, backup (P3)
     pub backups: backups::Backups,
+    // Portable secrets (K2)
+    pub secrets: secrets::Secrets,
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
@@ -280,6 +284,8 @@ impl State {
             Page::Machines => self.read_reach(),
             // Export, import, backup (P3)
             Page::Backups => self.read_backups(),
+            // Portable secrets (K2)
+            Page::Secrets => self.read_secrets(),
             // Diagnostics (N3/S5)
             Page::Diagnostics => self.diagnose_fleet(),
             // Roles (O2)
@@ -490,6 +496,8 @@ impl State {
         self.tools_update(update);
         // Export, import, backup (P3)
         self.backups_update(update);
+        // Portable secrets (K2)
+        self.secrets_update(update);
         // Diagnostics (N3/S5)
         self.diagnostics_update(update);
         self.usage_update(update);
