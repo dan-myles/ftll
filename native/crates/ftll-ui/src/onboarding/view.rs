@@ -540,7 +540,9 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
             ),
         ));
     let busy = ob.starting.is_some();
-    let action = Button::new(role_action(s))
+    let label = role_action(s);
+    let words = format!("onboarding-continue.{label}");
+    let action = Button::new(label)
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .large()
@@ -548,6 +550,9 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         .build(th)
         .key("onboarding-continue")
         .on_press(|s: &mut State| s.onboarding_continue());
+    // Motion (A1): the role picked names the action ("Connect", "Start the commander"): it
+    // changes as words.
+    let action = motion::words(th, row().key(words).child(action));
     // Roles (O2): a start that takes long says why, once the first tries are past.
     let trouble = ob
         .starting
@@ -788,16 +793,22 @@ fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
         } else {
             Look::Disabled
         };
-        r = r.child(
-            Button::new(label)
-                .tone(Tone::Primary)
-                .keys(Keys::Return)
-                .large()
-                .look(look)
-                .build(th)
-                .key("onboarding-continue")
-                .on_press(|s: &mut State| s.onboarding_continue()),
-        );
+        // Motion (A1): the action says what the step does next ("Continue", "Paste a link",
+        // "Open ftll"); when that changes, its words change: the old clear, the new land readable.
+        let words = format!("onboarding-continue.{label}");
+        r = r.child(motion::words(
+            th,
+            row().key(words).child(
+                Button::new(label)
+                    .tone(Tone::Primary)
+                    .keys(Keys::Return)
+                    .large()
+                    .look(look)
+                    .build(th)
+                    .key("onboarding-continue")
+                    .on_press(|s: &mut State| s.onboarding_continue()),
+            ),
+        ));
     }
     r = r.child(
         Button::new(th.tr("Back"))
