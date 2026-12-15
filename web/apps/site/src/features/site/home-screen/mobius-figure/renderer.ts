@@ -1,15 +1,18 @@
 import {
   DOTS,
+  EDGE_SAMPLES,
   REST_SPIN,
   ROWS,
-  STRANDS,
+  dotV,
+  edgeU,
   lens,
-  strandTurns,
+  rowU,
 } from "#site/lib/mobius.ts"
 
 /*
- * The live band, in raw WebGL2: hairline strands and a dot matrix that
- * flows around the loop while the band turns. The vertex shader projects
+ * The live band, in raw WebGL2: its one edge as a continuous line, and
+ * hairline rulings across its width, each with a row of dots, flowing
+ * around the loop while the band turns. The vertex shader projects
  * exactly as `project` in lib/mobius.ts does, so the first frame lands on
  * the server's still one. The loop runs only while the figure is on screen
  * and the tab is visible, and stops for good when the visitor asks for
@@ -76,31 +79,20 @@ const LEAN = 0.14
 const FOLLOW = 4
 /** Projected units across the drawing's shorter side, as the still's viewBox. */
 const SPAN = 2.5
-const SAMPLES = 360
+/** The edge, as one line strip around both turns. */
+const edgeVertices = () =>
+  Array.from({ length: EDGE_SAMPLES + 1 }, (_, i) => [edgeU(i), 1]).flat()
 
-const strandVertices = () => {
-  const lines: number[][] = []
-  for (const v of STRANDS) {
-    const count = SAMPLES * strandTurns(v)
-    const step = (2 * Math.PI * strandTurns(v)) / count
-    const line: number[] = []
-    for (let i = 0; i <= count; i += 1) {
-      line.push(i * step, v)
-    }
-    lines.push(line)
-  }
-  return lines
-}
+/** The rulings, as line pairs from one side of the band to the other. */
+const rulingVertices = () =>
+  Array.from({ length: ROWS }, (_, row) => [rowU(row), -1, rowU(row), 1]).flat()
 
-const dotVertices = () => {
-  const dots: number[] = []
-  for (let row = 0; row < ROWS; row += 1) {
-    for (let dot = 0; dot < DOTS; dot += 1) {
-      dots.push((row / ROWS) * 2 * Math.PI, (dot / (DOTS - 1)) * 2 - 1)
-    }
-  }
-  return dots
-}
+/** A row of dots on each ruling. */
+const dotVertices = () =>
+  Array.from({ length: ROWS * DOTS }, (_, i) => [
+    rowU(Math.floor(i / DOTS)),
+    dotV(i % DOTS),
+  ]).flat()
 
 const compile = (gl: WebGL2RenderingContext, type: number, source: string) => {
   const shader = gl.createShader(type)
@@ -175,7 +167,8 @@ export const mount = (canvas: HTMLCanvasElement, options: Options) => {
   if (!(gl && program)) {
     return null
   }
-  const strands = strandVertices().map((line) => upload(gl, program, line))
+  const edge = upload(gl, program, edgeVertices())
+  const rulings = upload(gl, program, rulingVertices())
   const dots = upload(gl, program, dotVertices())
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   const u = {
@@ -227,15 +220,17 @@ export const mount = (canvas: HTMLCanvasElement, options: Options) => {
     gl.uniform3f(u.color, ...ink)
     gl.uniform1f(u.point, 2.2 * dpr)
 
-    gl.uniform1f(u.flow, 0)
     gl.uniform1i(u.round, 0)
-    gl.uniform2f(u.alpha, 0.1, 0.55)
-    for (const strand of strands) {
-      gl.bindVertexArray(strand.vao)
-      gl.drawArrays(gl.LINE_STRIP, 0, strand.count)
-    }
+    gl.uniform1f(u.flow, 0)
+    gl.uniform2f(u.alpha, 0.3, 0.65)
+    gl.bindVertexArray(edge.vao)
+    gl.drawArrays(gl.LINE_STRIP, 0, edge.count)
 
     gl.uniform1f(u.flow, elapsed * FLOW_SPEED)
+    gl.uniform2f(u.alpha, 0.08, 0.4)
+    gl.bindVertexArray(rulings.vao)
+    gl.drawArrays(gl.LINES, 0, rulings.count)
+
     gl.uniform1i(u.round, 1)
     gl.uniform2f(u.alpha, 0.22, 0.78)
     gl.bindVertexArray(dots.vao)

@@ -105,7 +105,7 @@ const card = () => {
   <style>.mark{position:absolute;left:44px;top:44px;height:22px;width:auto}.mobius-still{position:absolute;right:0;top:20px;width:620px;height:560px;color:${INK}}</style>
   ${mark}${band}
   <h1 style="position:absolute;left:44px;bottom:84px;margin:0;font-weight:500;font-size:84px;line-height:1;letter-spacing:-0.03em;width:560px">Something is coming.</h1>
-  <p style="position:absolute;left:44px;bottom:42px;margin:0;font:11px/16px 'JetBrains Mono';letter-spacing:0.035em;color:${INK_3}">FTLL: a native client for coding agents</p>
+  <p style="position:absolute;left:44px;bottom:42px;margin:0;font:11px/16px 'JetBrains Mono';letter-spacing:0.035em;color:${INK_3}">The last harness.</p>
 </div>`
 }
 

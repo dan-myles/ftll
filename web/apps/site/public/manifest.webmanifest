@@ -1,7 +1,7 @@
 {
   "name": "FTLL",
   "short_name": "FTLL",
-  "description": "A native client for coding agents.",
+  "description": "The last harness.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#171816",

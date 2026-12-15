@@ -2,72 +2,74 @@ import type { Projected } from "#site/lib/mobius.ts"
 
 import {
   DOTS,
+  EDGE_SAMPLES,
   ROWS,
-  STRANDS,
+  dotV,
+  edgeU,
   project,
   restPose,
-  strandTurns,
+  rowU,
 } from "#site/lib/mobius.ts"
 
 /*
  * The band at rest, as SVG the server renders: the first paint, the frame
  * visitors who ask for reduced motion keep, and what a browser without
- * WebGL2 shows. Lines and dots are sorted into depth layers, each one path,
- * so the back of the band recedes without an element per segment.
+ * WebGL2 shows. It draws what the live band draws: the one edge as a
+ * continuous line, rulings across the width, and a row of dots on each.
+ * Everything is sorted into depth layers of one path each, so the back of
+ * the band recedes without an element per segment.
  */
 
 /** Depth layers, back to front. */
 const LAYERS = ["back", "far", "near", "front"] as const
 /** Projected units to viewBox units: the band's radius is 100. */
 const UNIT = 100
-const SAMPLES = 180
 
 const layerOf = (depth: number) =>
   Math.min(LAYERS.length - 1, Math.floor(depth * LAYERS.length))
 const at = (p: Projected) =>
   `${(p.x * UNIT).toFixed(1)} ${(p.y * UNIT).toFixed(1)}`
 
-/** Each strand as runs of segments, cut wherever it crosses into another layer. */
-const strandPaths = () => {
+/** Path data per layer, from a list of (depth, commands) pieces. */
+const layered = (pieces: [number, string][]) => {
   const layers = LAYERS.map(() => [] as string[])
-  for (const v of STRANDS) {
-    const count = SAMPLES * strandTurns(v)
-    const step = (2 * Math.PI * strandTurns(v)) / count
-    let previous = project(0, v, restPose)
-    for (let i = 1; i <= count; i += 1) {
-      const next = project(i * step, v, restPose)
-      layers[layerOf((previous.depth + next.depth) / 2)]?.push(
-        `M${at(previous)}L${at(next)}`,
-      )
-      previous = next
-    }
+  for (const [depth, commands] of pieces) {
+    layers[layerOf(depth)]?.push(commands)
   }
-  return layers.map((segments, layer) => ({
-    d: segments.join(""),
+  return layers.map((commands, layer) => ({
+    d: commands.join(""),
     layer,
     name: LAYERS[layer],
   }))
 }
+
+/** A straight piece from a to b, in the layer of its midpoint. */
+const segment = (a: Projected, b: Projected): [number, string] => [
+  (a.depth + b.depth) / 2,
+  `M${at(a)}L${at(b)}`,
+]
+
+/** The edge, followed around twice, segment by segment. */
+const edge = layered(
+  Array.from({ length: EDGE_SAMPLES }, (_, i) =>
+    segment(project(edgeU(i), 1, restPose), project(edgeU(i + 1), 1, restPose)),
+  ),
+)
+
+/** Each ruling from one side of the band to the other. */
+const rulings = layered(
+  Array.from({ length: ROWS }, (_, row) =>
+    segment(project(rowU(row), -1, restPose), project(rowU(row), 1, restPose)),
+  ),
+)
 
 /** Each dot as a zero-length line, drawn by its round cap. */
-const dotPaths = () => {
-  const layers = LAYERS.map(() => [] as string[])
-  for (let row = 0; row < ROWS; row += 1) {
-    const u = (row / ROWS) * 2 * Math.PI
-    for (let dot = 0; dot < DOTS; dot += 1) {
-      const p = project(u, (dot / (DOTS - 1)) * 2 - 1, restPose)
-      layers[layerOf(p.depth)]?.push(`M${at(p)}h0`)
-    }
-  }
-  return layers.map((points, layer) => ({
-    d: points.join(""),
-    layer,
-    name: LAYERS[layer],
-  }))
-}
-
-const strands = strandPaths()
-const dots = dotPaths()
+const dots = layered(
+  Array.from({ length: ROWS * DOTS }, (_, i): [number, string] => {
+    const p = project(rowU(Math.floor(i / DOTS)), dotV(i % DOTS), restPose)
+    return [p.depth, `M${at(p)}h0`]
+  }),
+)
 
 export function MobiusStill() {
   return (
@@ -80,12 +82,21 @@ export function MobiusStill() {
       strokeLinecap="round"
       viewBox="-125 -125 250 250"
     >
-      {strands.map(({ d, layer, name }) => (
+      {rulings.map(({ d, layer, name }) => (
         <path
           d={d}
-          key={`strand-${name}`}
-          opacity={0.14 + layer * 0.16}
-          strokeWidth={0.35}
+          key={`ruling-${name}`}
+          opacity={0.12 + layer * 0.12}
+          strokeWidth={0.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      {edge.map(({ d, layer, name }) => (
+        <path
+          d={d}
+          key={`edge-${name}`}
+          opacity={0.35 + layer * 0.2}
+          strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
       ))}
@@ -94,7 +105,7 @@ export function MobiusStill() {
           d={d}
           key={`dot-${name}`}
           opacity={0.25 + layer * 0.22}
-          strokeWidth={0.9 + layer * 0.35}
+          strokeWidth={1.1 + layer * 0.4}
         />
       ))}
     </svg>

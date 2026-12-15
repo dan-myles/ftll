@@ -9,8 +9,7 @@ import { getRequestUrl } from "@tanstack/react-start/server"
  */
 
 export const TITLE = "FTLL: something is coming"
-export const DESCRIPTION =
-  "FTLL is a native client for coding agents, built around one commander machine that keeps your projects, threads and fleet in one place."
+export const DESCRIPTION = "The last harness."
 
 const origin = createIsomorphicFn()
   .server(() => getRequestUrl().origin)
@@ -30,7 +29,8 @@ export const pageMeta = () => {
     { content: "1200", property: "og:image:width" },
     { content: "630", property: "og:image:height" },
     {
-      content: "FTLL's pixel wordmark beside a Möbius band drawn in fine lines",
+      content:
+        "FTLL's wordmark beside a Möbius band drawn in fine lines and dots",
       property: "og:image:alt",
     },
     { content: "summary_large_image", name: "twitter:card" },

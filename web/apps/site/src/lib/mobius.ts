@@ -14,23 +14,24 @@
 /** The radius of the loop's centre line. */
 const RADIUS = 1
 /** Half the band's width, as a fraction of the radius. */
-const HALF_WIDTH = 0.44
+const HALF_WIDTH = 0.46
 /** How far the camera sits from the band's centre. */
 const DISTANCE = 4.6
 /** The lens: the projected size of a unit at the band's centre. */
 const FOCAL = 3.3
-/** The band leans back so the loop reads as a loop and the twist shows. */
-const TILT = -1.12
+/** The band leans back until the camera sits about 21° above its plane, low
+ * enough that the half twist shows as the band turns over. */
+const TILT = -1.2
 /** A slight roll, so the pose is never square to the frame. */
-const ROLL = 0.18
+const ROLL = 0.1
 /** The still frame's turn about the band's axis. */
-export const REST_SPIN = 2.25
+export const REST_SPIN = 2.2
 
-/** Lines along the band, as v from the centre line out to the edge. */
-export const STRANDS = [0, 0.25, 0.5, 0.75, 1] as const
-/** Rows of dots across the band, and dots per row. */
-export const ROWS = 84
-export const DOTS = 11
+/** Rulings across the band, each carrying a row of dots, and dots per row. */
+export const ROWS = 64
+export const DOTS = 7
+/** Samples along the edge, which closes only after two turns. */
+export const EDGE_SAMPLES = 720
 
 export interface Pose {
   /** The band's turn about its own axis, in radians. */
@@ -94,5 +95,11 @@ export const project = (u: number, v: number, pose: Pose): Projected => {
   }
 }
 
-/** Samples along a strand: one turn for the centre line, two for the rest. */
-export const strandTurns = (v: number) => (v === 0 ? 1 : 2)
+/** The band's one edge: v = 1, followed around twice (u from 0 to 4π). */
+export const edgeU = (i: number) => (i / EDGE_SAMPLES) * 4 * Math.PI
+
+/** Where row `row` sits around the loop. */
+export const rowU = (row: number) => (row / ROWS) * 2 * Math.PI
+
+/** Where dot `dot` sits across the band, from -1 to 1. */
+export const dotV = (dot: number) => (dot / (DOTS - 1)) * 2 - 1
