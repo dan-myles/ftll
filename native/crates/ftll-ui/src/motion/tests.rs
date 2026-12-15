@@ -1432,6 +1432,20 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("fleet-machines", "join-request", |s, _| {
             machines::join_request(fleet(s))
         }),
+        // Settings › Worker tools: the default flipping (each following machine in turn), a
+        // machine set its own way and back, a figure, a cell becoming unavailable.
+        ("settings-worker-tools", "default-flip", |s, _| {
+            crate::settings::scenes::tools_default_flip(s)
+        }),
+        ("settings-worker-tools", "set-here", |s, _| {
+            crate::settings::scenes::tools_set_here(s)
+        }),
+        ("settings-worker-tools", "figure", |s, _| {
+            crate::settings::scenes::tools_figure(s)
+        }),
+        ("settings-worker-tools", "unavailable", |s, _| {
+            crate::settings::scenes::tools_unavailable(s)
+        }),
         // A tile's Details unfolding and folding, its chevron cross-fading.
         ("fleet-machines", "details", |s, _| {
             s.toggle_machine_details(&"studio".into())
