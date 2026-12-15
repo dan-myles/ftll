@@ -1171,16 +1171,21 @@ mod tests {
 
     #[test]
     fn a_port_a_commander_holds_on_every_address_is_not_free() {
+        // Every port is the system's pick (`:0`) and stays held by this test until its check is
+        // done, so no other test can take it in between.
         // As `--listen lan` binds: every address, which takes loopback connections too.
         let lan = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
-        let port = lan.local_addr().unwrap().port();
-        assert!(!free(port), "held on 0.0.0.0");
-        drop(lan);
+        assert!(!free(lan.local_addr().unwrap().port()), "held on 0.0.0.0");
         let loopback = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = loopback.local_addr().unwrap().port();
-        assert!(!free(port), "held on loopback");
-        drop(loopback);
-        assert!(free(port), "free once let go");
+        assert!(!free(loopback.local_addr().unwrap().port()), "held on loopback");
+        // Bound but not listening: reserved for this test, yet nothing takes a connection on it.
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        assert!(
+            free(reserved.local_addr().unwrap().port()),
+            "free: nothing listens"
+        );
+        drop((lan, loopback, reserved));
     }
 
     use super::*;
