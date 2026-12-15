@@ -50,6 +50,8 @@ mod trust;
 mod up;
 // Self-update (U6)
 mod update;
+// Auto-updates (U7)
+mod release;
 
 /// The entry `Launcher::this_test_binary("scripted_satellite")` starts in a child process: a
 /// satellite on the scripted backend. It must stay at the binary's root, where `--exact` finds it.

@@ -52,7 +52,9 @@ impl FakeGithub {
         let served = state.clone();
         let task = tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = listener.accept().await else { continue };
+                let Ok((stream, _)) = listener.accept().await else {
+                    continue;
+                };
                 let state = served.clone();
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |request| {
@@ -137,7 +139,11 @@ fn json_of(addr: SocketAddr, release: &Published) -> serde_json::Value {
     })
 }
 
-fn answer(state: &Mutex<State>, addr: SocketAddr, request: &Request<hyper::body::Incoming>) -> Response<Full<Bytes>> {
+fn answer(
+    state: &Mutex<State>,
+    addr: SocketAddr,
+    request: &Request<hyper::body::Incoming>,
+) -> Response<Full<Bytes>> {
     let respond = |status: StatusCode, body: Vec<u8>| {
         Response::builder()
             .status(status)
@@ -208,16 +214,31 @@ mod tests {
         github.tamper("v0.1.1", "ftll-x.tar.gz", b"evil".to_vec());
         let stable = source.release("v0.1.1").await.unwrap();
         let empty = tempfile::tempdir().unwrap();
-        let error = source.fetch(&stable, "ftll-x.tar.gz", empty.path()).await.unwrap_err();
+        let error = source
+            .fetch(&stable, "ftll-x.tar.gz", empty.path())
+            .await
+            .unwrap_err();
         assert!(matches!(error, Error::Tampered { .. }), "{error}");
         assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
 
         // So is a release signed by someone else, and one with no signature at all.
         github.publish(&Keys::generate(), "v0.1.2", "", vec![asset()]);
-        let error = source.fetch(&source.release("v0.1.2").await.unwrap(), "ftll-x.tar.gz", dir.path()).await;
+        let error = source
+            .fetch(
+                &source.release("v0.1.2").await.unwrap(),
+                "ftll-x.tar.gz",
+                dir.path(),
+            )
+            .await;
         assert!(matches!(error, Err(Error::BadSignature(_))), "{error:?}");
         github.publish_raw("v0.1.3", "", vec![asset()]);
-        let error = source.fetch(&source.release("v0.1.3").await.unwrap(), "ftll-x.tar.gz", dir.path()).await;
+        let error = source
+            .fetch(
+                &source.release("v0.1.3").await.unwrap(),
+                "ftll-x.tar.gz",
+                dir.path(),
+            )
+            .await;
         assert!(matches!(error, Err(Error::Unsigned(_))), "{error:?}");
         assert!(matches!(source.release("v9.9.9").await, Err(Error::NoRelease(_))));
     }

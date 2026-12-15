@@ -74,7 +74,11 @@ mod tests {
             std::fs::File::create(&archive).unwrap(),
             flate2::Compression::fast(),
         ));
-        for (path, body) in [("../evil", b"no".as_slice()), ("nested/ftll", b"no"), ("ftll", b"yes")] {
+        for (path, body) in [
+            ("../evil", b"no".as_slice()),
+            ("nested/ftll", b"no"),
+            ("ftll", b"yes"),
+        ] {
             let mut header = tar::Header::new_gnu();
             header.set_size(body.len() as u64);
             header.set_mode(0o644);
@@ -92,7 +96,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(
+                std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
         }
     }
 }

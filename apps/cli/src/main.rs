@@ -54,13 +54,13 @@ mod trust;
 mod up;
 // Self-update (U6)
 mod update;
+// Auto-updates (U7)
+mod release;
 
 use std::io::Write;
 use std::process::ExitCode;
 
 use tracing_subscriber::EnvFilter;
-
-const VERSION: &str = concat!("ftll ", env!("CARGO_PKG_VERSION"));
 
 const USAGE: &str = "\
 usage: ftll <command> [options]
@@ -112,6 +112,7 @@ ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see
 ftll export FILE [--move] [--data-dir PATH] | ftll import FILE [--data-dir PATH]
 ftll backup [list] | now | restore NAME [--port N] [--data-dir PATH] [--json]
 ftll up | commander … --override    start a commander that was exported with --move
+ftll update [--channel stable|nightly] [--check] [--label LABEL]   the channel's newest signed release
 ftll update --from BINARY|CHECKOUT [--label LABEL]   put another build in place of the service's";
 
 // Self-update (U6): bytes a test patches to make a second, different build of this binary.
@@ -128,7 +129,7 @@ fn main() -> ExitCode {
     match command.as_str() {
         "--watchdog" => std::process::exit(ftll_opencode::watchdog::run()),
         "--version" | "-V" | "version" => {
-            println!("{VERSION}");
+            println!("ftll {}", ftll_link::build::version());
             ExitCode::SUCCESS
         }
         "--help" | "-h" | "help" => {
@@ -193,7 +194,15 @@ fn main() -> ExitCode {
         // Self-update (U6): what a satellite hands over to once its new build is in place.
         "update-watch" => update::watch(rest),
         // Self-update (U6): the commander's own, from a binary or a checkout.
-        "update" => update::from(rest),
+        "update" if rest.iter().any(|arg| arg == "--from") => update::from(rest),
+        // Auto-updates (U7): from the channel's newest release on GitHub.
+        "update" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}\n{}", release::USAGE, update::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => release::run(rest),
+        },
         // Export, import, backup (P3)
         "export" => transfer::export(rest),
         "import" => transfer::import(rest),

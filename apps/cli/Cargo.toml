@@ -17,6 +17,7 @@ ftll-mcp.workspace = true
 ftll-opencode.workspace = true
 ftll-otlp.workspace = true
 ftll-protocol.workspace = true
+ftll-release.workspace = true
 ftll-satellite.workspace = true
 jiff.workspace = true
 qrcode.workspace = true
@@ -32,6 +33,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 ftll-chart.workspace = true
+ftll-release = { workspace = true, features = ["sign"] }
 reqwest.workspace = true
 ftll-backend.workspace = true
 ftll-client.workspace = true

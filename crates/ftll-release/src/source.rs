@@ -23,11 +23,11 @@ pub const MAX_ASSET: u64 = 1 << 30;
 /// nightly workflow keeps only its last seven.
 const PER_PAGE: u32 = 50;
 
-/// FTLL's releases, from one API base, checked against one public key.
+/// FTLL's releases, from one API base, checked against the keys it trusts.
 #[derive(Debug, Clone)]
 pub struct Source {
     api: String,
-    key: String,
+    keys: Vec<String>,
     client: reqwest::Client,
 }
 
@@ -83,7 +83,7 @@ impl GhRelease {
 }
 
 impl Source {
-    /// FTLL's own releases: [`crate::GITHUB_API`], or [`crate::SOURCE_ENV`]'s; [`crate::PUBLIC_KEY`],
+    /// FTLL's own releases: [`crate::GITHUB_API`], or [`crate::SOURCE_ENV`]'s; [`crate::PUBLIC_KEYS`],
     /// or in a debug build [`crate::KEY_ENV`]'s.
     pub fn github() -> Self {
         Self::at(&std::env::var(crate::SOURCE_ENV).unwrap_or_else(|_| crate::GITHUB_API.to_owned()))
@@ -92,12 +92,14 @@ impl Source {
     /// The releases at API base `api` (`https://api.github.com/repos/OWNER/NAME` or a stand-in),
     /// checked against FTLL's key.
     pub fn at(api: &str) -> Self {
-        let key = if cfg!(debug_assertions) {
-            std::env::var(crate::KEY_ENV).unwrap_or_else(|_| crate::PUBLIC_KEY.to_owned())
-        } else {
-            crate::PUBLIC_KEY.to_owned()
-        };
-        Self::with_key(api, &key)
+        let mut source = Self::with_key(api, crate::PUBLIC_KEY);
+        source.keys = crate::PUBLIC_KEYS.iter().map(|key| (*key).to_owned()).collect();
+        if cfg!(debug_assertions)
+            && let Ok(key) = std::env::var(crate::KEY_ENV)
+        {
+            source.keys = vec![key];
+        }
+        source
     }
 
     /// The releases at `api`, checked against `key` (minisign's base64).
@@ -109,7 +111,7 @@ impl Source {
             .expect("an HTTP client");
         Self {
             api: api.trim_end_matches('/').to_owned(),
-            key: key.to_owned(),
+            keys: vec![key.to_owned()],
             client,
         }
     }
@@ -189,18 +191,32 @@ impl Source {
 
     /// `release`'s checksums, once its signature verifies.
     pub async fn sums(&self, release: &Release) -> Result<Sums, Error> {
-        let (Some(sums), Some(signature)) = (release.asset(crate::SUMS), release.asset(crate::SIGNATURE)) else {
+        let (Some(sums), Some(signature)) = (release.asset(crate::SUMS), release.asset(crate::SIGNATURE))
+        else {
             return Err(Error::Unsigned(release.tag.clone()));
         };
         let body = self.get(&sums.url, MAX_SUMS, crate::SUMS).await?;
         let signature = self.get(&signature.url, MAX_SIGNATURE, crate::SIGNATURE).await?;
         let signature = String::from_utf8(signature).map_err(|_| Error::BadSignature("not text".into()))?;
-        crate::verify_sums(&body, &signature, &self.key, &release.tag)
+        let mut refusal = None;
+        for key in &self.keys {
+            match crate::verify_sums(&body, &signature, key, &release.tag) {
+                Ok(sums) => return Ok(sums),
+                Err(error) => refusal = refusal.or(Some(error)),
+            }
+        }
+        Err(refusal.unwrap_or_else(|| Error::BadSignature("no key to check it with".into())))
     }
 
     /// Downloads `release`'s asset `name` to `dest`, checked against `sums`. A file that isn't the
     /// one signed is removed and refused.
-    pub async fn download(&self, release: &Release, sums: &Sums, name: &str, dest: &Path) -> Result<(), Error> {
+    pub async fn download(
+        &self,
+        release: &Release,
+        sums: &Sums,
+        name: &str,
+        dest: &Path,
+    ) -> Result<(), Error> {
         let missing = || Error::NoAsset {
             tag: release.tag.clone(),
             asset: name.to_owned(),
@@ -224,7 +240,9 @@ impl Source {
         };
         if sum != expected {
             let _ = tokio::fs::remove_file(&partial).await;
-            return Err(Error::Tampered { asset: name.to_owned() });
+            return Err(Error::Tampered {
+                asset: name.to_owned(),
+            });
         }
         tokio::fs::rename(&partial, dest).await?;
         Ok(())
@@ -266,11 +284,7 @@ impl Source {
             file.write_all(&chunk).await?;
         }
         file.sync_all().await?;
-        Ok(hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect())
+        Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// Verifies `release` and downloads its asset `name` into `dir`, returning the file.

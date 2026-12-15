@@ -6,7 +6,7 @@
 //!   newest of those and the `vX.Y.Z-nightly.…` prereleases the nightly workflow publishes.
 //! - **Signatures.** Every release carries [`SUMS`] (sha256sum's format) and [`SIGNATURE`], a
 //!   minisign Ed25519 signature of it whose trusted comment is `ftll <tag>`. The public key is
-//!   compiled in ([`PUBLIC_KEY`]). Nothing is installed unless the signature verifies, the trusted
+//!   compiled in ([`PUBLIC_KEYS`]). Nothing is installed unless the signature verifies, the trusted
 //!   comment names the release it came with (so an old release's signed sums can't stand in for a
 //!   newer one's), and the asset's SHA-256 is the one signed.
 //! - **Transport.** The GitHub REST API for the list, and each asset's download URL. Every request
@@ -30,10 +30,12 @@ pub use unpack::{unpack_app, unpack_binary};
 pub const REPO: &str = "dan-myles/ftll";
 /// The GitHub REST API for [`REPO`].
 pub const GITHUB_API: &str = "https://api.github.com/repos/dan-myles/ftll";
-/// The minisign public key (Ed25519, key id `47BE98E5D6A2EE08`) every release's [`SIGNATURE`]
-/// must verify with. Its secret half is the `FTLL_UPDATE_KEY` Actions secret; rotating it is in
-/// `docs/RELEASING.md`.
+/// The minisign public key (Ed25519, key id `47BE98E5D6A2EE08`) releases are signed with. Its
+/// secret half is the `FTLL_UPDATE_KEY` Actions secret.
 pub const PUBLIC_KEY: &str = "RWQI7qLW5Zi+R61gczpq803Cay00EtXpn1ecRTtAjjPrufGSu65uBpoV";
+/// Every key a release's [`SIGNATURE`] may verify with. Two only while a key is rotated
+/// (`docs/UPDATES.md`): builds trusting both ship first, then the secret changes.
+pub const PUBLIC_KEYS: &[&str] = &[PUBLIC_KEY];
 /// Every release's checksums, `sha256sum`'s format.
 pub const SUMS: &str = "SHA256SUMS";
 /// The minisign signature of [`SUMS`].
@@ -46,11 +48,6 @@ pub const SOURCE_ENV: &str = "FTLL_UPDATE_SOURCE";
 /// Debug builds only: another public key, for tests that sign their own releases. Release builds
 /// ignore it.
 pub const KEY_ENV: &str = "FTLL_UPDATE_PUBKEY";
-
-/// This build's version.
-pub fn current() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("the workspace version is semver")
-}
 
 /// The version a link's `software` names (`ftll 0.1.0 (build 1a2b3c4d5e6f)`), if it names one.
 pub fn version_of(software: &str) -> Option<Version> {
@@ -170,8 +167,8 @@ impl Sums {
 pub fn verify_sums(sums: &[u8], signature: &str, key: &str, tag: &str) -> Result<Sums, Error> {
     let key = minisign_verify::PublicKey::from_base64(key)
         .map_err(|error| Error::BadSignature(format!("the public key: {error}")))?;
-    let signature =
-        minisign_verify::Signature::decode(signature).map_err(|error| Error::BadSignature(error.to_string()))?;
+    let signature = minisign_verify::Signature::decode(signature)
+        .map_err(|error| Error::BadSignature(error.to_string()))?;
     key.verify(sums, &signature, false)
         .map_err(|error| Error::BadSignature(error.to_string()))?;
     let wanted = trusted_comment(tag);
