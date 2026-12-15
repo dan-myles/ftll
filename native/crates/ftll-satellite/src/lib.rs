@@ -482,6 +482,17 @@ where
     settings::take(&orchestrator, &applier.settings().await, &default_prefix);
     // The first cleanup tick is immediate. Restore the saved rules before it runs.
     tokio::spawn(orchestrator.clone().keep_cleanup());
+    // Baku (B1): an install that ends puts Baku's skill in the agents' config.
+    {
+        let applier = Arc::downgrade(&applier);
+        let mut states = baku::auto::states();
+        tokio::spawn(async move {
+            while states.changed().await.is_ok() {
+                let Some(applier) = applier.upgrade() else { return };
+                applier.rewrite().await;
+            }
+        });
+    }
     applier.on_settings(settings::hook(
         Arc::downgrade(&orchestrator),
         default_prefix,
@@ -546,6 +557,11 @@ where
         server.uplink.clone(),
     ));
     tokio::spawn(mcp::serve(tools, endpoint.token, host.clone()));
+    // Baku (B1): scenes settle with their threads.
+    tokio::spawn(baku::settle::keep(
+        server.orchestrator.clone(),
+        server.uplink.clone(),
+    ));
     // Executor: the tunnel to the commander's, for this machine's agents.
     let (executor, executor_endpoint) = match setup.executor {
         Some(bound) => bound,

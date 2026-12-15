@@ -76,7 +76,7 @@ pub async fn handle_as(
         "ping" => result(id, json!({})),
         "tools/list" => result(
             id,
-            json!({ "tools": registry.tools().iter().map(|t| t.listing()).collect::<Vec<_>>() }),
+            json!({ "tools": registry.listed().iter().map(|t| t.listing()).collect::<Vec<_>>() }),
         ),
         "tools/call" => match call(registry, &params) {
             Ok(call) => result(id, rendered(host.call(call).await)),

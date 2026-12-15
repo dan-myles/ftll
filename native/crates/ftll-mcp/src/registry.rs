@@ -28,6 +28,18 @@ impl ToolSpec {
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
     tools: Vec<ToolSpec>,
+    // Baku (B1)
+    gates: Vec<(&'static str, Gate)>,
+}
+
+/// Whether a tool is listed now: a tool only some machines can run (`3d`, B1).
+#[derive(Clone)]
+pub struct Gate(pub std::sync::Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gate")
+    }
 }
 
 impl Registry {
@@ -66,6 +78,28 @@ impl Registry {
 
     pub fn tools(&self) -> &[ToolSpec] {
         &self.tools
+    }
+
+    // Baku (B1)
+    /// Adds `spec`, listed only while `open` says so.
+    pub fn add_gated(&mut self, spec: ToolSpec, open: Gate) -> &mut Self {
+        self.add(spec);
+        self.gates.push((spec.name, open));
+        self
+    }
+
+    /// The tools `tools/list` lists now: every one whose gate, if it has one, is open.
+    pub fn listed(&self) -> Vec<ToolSpec> {
+        self.tools
+            .iter()
+            .filter(|spec| {
+                self.gates
+                    .iter()
+                    .filter(|(name, _)| *name == spec.name)
+                    .all(|(_, gate)| (gate.0)())
+            })
+            .copied()
+            .collect()
     }
 }
 

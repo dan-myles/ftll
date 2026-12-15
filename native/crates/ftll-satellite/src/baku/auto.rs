@@ -20,6 +20,8 @@ use tokio::sync::{Mutex, watch};
 use super::setup;
 
 static STATE: OnceLock<watch::Sender<Vec<ToolState>>> = OnceLock::new();
+/// The `fleet.3d` setting for this machine as last applied: on by default.
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static INSTALL: Mutex<()> = Mutex::const_new(());
 
 fn sender() -> &'static watch::Sender<Vec<ToolState>> {
@@ -77,6 +79,7 @@ fn gigabytes(bytes: u64) -> String {
 /// The settings say whether 3D is `on` for this machine: install Baku in the background when it
 /// should be and isn't. Returns at once.
 pub fn want(data: &Path, on: bool) {
+    ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
     if !super::SUPPORTED {
         say(
             CapState::Unavailable,
@@ -94,6 +97,18 @@ pub fn want(data: &Path, on: bool) {
             tracing::warn!(%error, "Baku didn't install");
         }
     });
+}
+
+/// Whether agents here get `ftll_3d`: Baku has a build for this machine, 3D is on, and Baku is
+/// installed or installing (a call made meanwhile says to wait). Cheap: one look at a few files.
+pub fn usable() -> bool {
+    super::SUPPORTED
+        && ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+        && (super::program().is_some()
+            || sender()
+                .borrow()
+                .iter()
+                .any(|t| t.tool == Tool::Baku && t.state == CapState::Installing))
 }
 
 /// Installs the pinned Baku now unless it is there, saying so as it goes. Answers what it did.

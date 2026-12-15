@@ -384,13 +384,7 @@ pub fn baku_installing(s: &mut State) {
 
 /// A Linux machine whose Baku install failed, with Retry.
 pub fn baku_failed(s: &mut State) {
-    studio_baku(
-        s,
-        (
-            CapState::Failed,
-            Some("Couldn't install Baku: could not download the release (HTTP 503)"),
-        ),
-    );
+    studio_baku(s, (CapState::Failed, Some("the download failed (HTTP 503)")));
 }
 
 /// The same, asking to confirm.

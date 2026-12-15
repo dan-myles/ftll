@@ -210,6 +210,10 @@ impl<B: Backend> Host<B> {
                 return ToolResult::error(error.message);
             }
         }
+        // Baku (B1): `ftll_3d` runs here, on this machine's Baku, never on the commander.
+        if call.tool == ftll_mcp::tools::three_d::NAME {
+            return self.three_d(&caller, &call.arguments).await;
+        }
         // Artifacts (H5): a file to publish goes up first, and the call names its blob.
         let upload = match ftll_mcp::tools::artifact::upload_path(&call.tool, &call.arguments) {
             Some(path) => {
@@ -229,6 +233,63 @@ impl<B: Backend> Host<B> {
             upload,
         };
         forward(&self.uplink, call, CALL_TIMEOUT, RELINK).await
+    }
+}
+
+impl<B: Backend> Host<B> {
+    // Baku (B1)
+    async fn three_d(&self, caller: &ThreadId, arguments: &serde_json::Value) -> ToolResult {
+        let action = match ftll_mcp::tools::three_d::action(arguments) {
+            Ok(action) => action,
+            Err(result) => return result,
+        };
+        if !crate::baku::auto::usable() {
+            return ToolResult::error(
+                "3D isn't available on this machine: Baku isn't installed here, or 3D is off.",
+            );
+        }
+        let Some(home) = crate::baku::home() else {
+            return ToolResult::error("3D isn't available on this machine.");
+        };
+        if crate::baku::program().is_none() {
+            return ToolResult::error("Baku is still installing on this machine. Try again in a minute.");
+        }
+        let root = match self
+            .orchestrator
+            .files_root(&ftll_protocol::files::Scope::Thread(caller.clone()))
+            .await
+        {
+            Ok(root) => root,
+            Err(error) => {
+                return ToolResult::error(format!(
+                    "FTLL can't find this thread's checkout: {}",
+                    error.message
+                ));
+            }
+        };
+        let closing = match &action {
+            ftll_mcp::tools::three_d::Action::Close { path } => {
+                Some(path.clone().unwrap_or_else(|| "scene.blend".into()))
+            }
+            _ => None,
+        };
+        match crate::baku::scene::call(home, caller, &root, action).await {
+            Ok(mut value) => {
+                // A closed scene's .blend goes to the thread as an artifact, as a settled one's does.
+                if let Some(blend) = closing
+                    && let Err(why) =
+                        crate::baku::settle::publish(&self.orchestrator, &self.uplink, caller, &blend, None)
+                            .await
+                {
+                    value["artifact"] = format!(
+                        "The .blend is saved, but couldn't be added to the thread's artifacts: {why}"
+                    )
+                    .into();
+                }
+                ToolResult::json(&value)
+            }
+            Err(why) => ToolResult::error(why),
+        }
     }
 }
 
@@ -311,5 +372,11 @@ pub async fn serve<B: Backend>(
     token: String,
     host: Arc<Host<B>>,
 ) -> std::io::Result<()> {
-    ftll_mcp::http::serve(listener, token, Registry::with_defaults(), host).await
+    let mut registry = Registry::with_defaults();
+    // Baku (B1): listed only where Baku runs and 3D is on.
+    registry.add_gated(
+        ftll_mcp::tools::three_d::SPEC,
+        ftll_mcp::registry::Gate(Arc::new(crate::baku::auto::usable)),
+    );
+    ftll_mcp::http::serve(listener, token, registry, host).await
 }

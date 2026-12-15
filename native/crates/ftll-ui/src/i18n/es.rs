@@ -6,11 +6,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
         // Baku (B1)
-        "Installing Baku…" => "Instalando Baku…",
-        "3D is off" => "3D está desactivado",
-        "Baku didn't install" => "Baku no se instaló",
-        "scenes" => "escenas",
+        "3D" => "3D",
         "3D with Baku" => "3D con Baku",
+        "Installing Baku…" => "Instalando Baku…",
+        "scenes" => "escenas",
         "Agents on each Mac and Linux machine build and render 3D models with ftll_3d, through Baku, a headless Blender FTLL installs (about 780 MB)." => {
             "Los agentes de cada Mac y equipo Linux crean y renderizan modelos 3D con ftll_3d, mediante Baku, un Blender sin interfaz que FTLL instala (unos 780 MB)."
         }
