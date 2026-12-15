@@ -21,7 +21,7 @@ mod tests;
 use std::collections::HashMap;
 
 use ftll_client::Update;
-use ftll_protocol::fleet::{Activity, Build, Host, Lease};
+use ftll_protocol::fleet::{Activity, Build, Host, Lease, Tool};
 use ftll_protocol::{MachineId, RequestId, ThreadId};
 use serde_json::Value;
 
@@ -84,17 +84,17 @@ pub struct Fleet {
 /// Setting Simlock up on device hosts, from their tiles.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
-    /// The machine whose tile shows the confirmation.
-    pub confirm: Option<MachineId>,
-    /// Requests in flight, by the machine they set up.
-    pub asked: HashMap<ftll_protocol::RequestId, MachineId>,
-    /// What the last setup on each machine said: its steps, or why it failed.
-    pub said: HashMap<MachineId, Result<Vec<String>, String>>,
+    /// The machine whose tile shows the confirmation, and what it would install.
+    pub confirm: Option<(MachineId, Tool)>,
+    /// Requests in flight, by the machine and tool they set up.
+    pub asked: HashMap<ftll_protocol::RequestId, (MachineId, Tool)>,
+    /// What the last setup of each tool on each machine said: its steps, or why it failed.
+    pub said: HashMap<(MachineId, Tool), Result<Vec<String>, String>>,
 }
 
 impl Setup {
-    pub fn running(&self, machine: &MachineId) -> bool {
-        self.asked.values().any(|m| m == machine)
+    pub fn running(&self, machine: &MachineId, tool: Tool) -> bool {
+        self.asked.values().any(|(m, t)| m == machine && *t == tool)
     }
 }
 
@@ -179,25 +179,25 @@ impl State {
         }
     }
 
-    /// Asks to confirm setting Simlock up on `machine`, or stops asking.
-    pub fn confirm_setup(&mut self, machine: Option<MachineId>) {
-        self.fleet.setup.confirm = machine;
+    /// Asks to confirm setting `tool` up on a machine, or stops asking.
+    pub fn confirm_setup(&mut self, what: Option<(MachineId, Tool)>) {
+        self.fleet.setup.confirm = what;
     }
 
-    /// Sets Simlock up on `machine`, as its tile's confirmation said.
-    pub fn setup_simlock(&mut self, machine: MachineId) {
+    /// Sets `tool` (Simlock, or Baku for B1) up on `machine`, as its tile's confirmation said.
+    pub fn setup_tool(&mut self, machine: MachineId, tool: Tool) {
         self.fleet.setup.confirm = None;
-        if self.fleet.setup.running(&machine) {
+        if self.fleet.setup.running(&machine, tool) {
             return;
         }
         let command = ftll_protocol::Command::Fleet(ftll_protocol::fleet::Command::Setup {
             machine: machine.clone(),
-            tool: ftll_protocol::fleet::Tool::Simlock,
+            tool,
         });
         match self.send(command) {
             Some(id) => {
-                self.fleet.setup.said.remove(&machine);
-                self.fleet.setup.asked.insert(id, machine);
+                self.fleet.setup.said.remove(&(machine.clone(), tool));
+                self.fleet.setup.asked.insert(id, (machine, tool));
             }
             None => self.machines.error = self.notice.take(),
         }
@@ -210,7 +210,7 @@ impl State {
             Update::Failed { request, error, .. } => (request, Err(error)),
             _ => return,
         };
-        let Some(machine) = self.fleet.setup.asked.remove(request) else {
+        let Some(what) = self.fleet.setup.asked.remove(request) else {
             return;
         };
         let said = match outcome {
@@ -220,7 +220,7 @@ impl State {
             Ok(other) => Err(format!("{other:?}")),
             Err(error) => Err(error.message.clone()),
         };
-        self.fleet.setup.said.insert(machine, said);
+        self.fleet.setup.said.insert(what, said);
     }
 
     fn focused_device(&self) -> Option<&str> {

@@ -130,6 +130,8 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     uplink: Option<D>,
 ) -> std::io::Result<()> {
     config.settle_machine()?;
+    // Baku (B1): FTLL's own Baku lives in this data folder.
+    baku::init(&config.data_dir);
     // Self-update (U6): the build this satellite announces, found beside starting up (Q2).
     ftll_link::build::warm();
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.

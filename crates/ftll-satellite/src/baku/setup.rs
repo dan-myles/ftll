@@ -1,11 +1,10 @@
-//! Setting Baku up on this machine (B1, docs/FLEET.md §9.2), when an admin confirmed it on the
-//! machine's tile: Baku's own installer from the pinned release, checked against the SHA-256 FTLL
-//! carries, run with `--version`. The installer checks the release's signature and every
-//! archive's hash itself, and installs to Baku's defaults (`~/.local/share/baku`, linked from
-//! `~/.local/bin/ba`) unless `BAKU_PREFIX` and `BAKU_INSTALL` say otherwise, as they do in tests.
-//! Running it again with the pinned version current does nothing.
+//! Setting Baku up on this machine (B1, docs/FLEET.md §9.2): Baku's own installer from the pinned
+//! release, checked against the SHA-256 FTLL carries, run with `--version`, into FTLL's own
+//! [`super::Home`] (`BAKU_PREFIX` and `BAKU_INSTALL` under the data folder). The installer checks
+//! the release's signature and every archive's hash itself. Running it again with the pinned
+//! version current does nothing.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use ftll_protocol::fleet::{BAKU_INSTALLER, BAKU_INSTALLER_SHA256, BAKU_VERSION};
@@ -31,18 +30,18 @@ pub struct Tools {
     pub sha256: String,
     /// The version to install.
     pub version: String,
-    /// The `ba` to ask before and after; [`super::program`] when `None`.
-    pub ba: Option<PathBuf>,
+    /// Where it goes.
+    pub home: super::Home,
 }
 
-impl Default for Tools {
-    /// The pinned release.
-    fn default() -> Self {
+impl Tools {
+    /// The pinned release, into `data`'s Baku home.
+    pub fn pinned(data: &Path) -> Self {
         Self {
             installer: BAKU_INSTALLER.into(),
             sha256: BAKU_INSTALLER_SHA256.into(),
             version: BAKU_VERSION.into(),
-            ba: None,
+            home: super::Home::new(data),
         }
     }
 }
@@ -51,17 +50,15 @@ fn failed(what: &str, detail: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Unreachable, format!("Couldn't {what}: {detail}"))
 }
 
-/// The version `ba` says it is, or `None` when there is no `ba` or it doesn't answer.
-pub async fn installed(ba: Option<&Path>) -> Option<String> {
-    let program = match ba {
-        Some(ba) => ba.to_path_buf(),
-        None => tokio::task::spawn_blocking(super::program).await.ok()??,
-    };
-    let mut command = Command::new(program);
-    command
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
+/// The version FTLL's own `ba` in `home` says it is, or `None` when there is none or it doesn't
+/// answer.
+pub async fn installed(home: &super::Home) -> Option<String> {
+    let ba = home.ba();
+    if !ba.is_file() {
+        return None;
+    }
+    let mut command = home.command(&ba);
+    command.arg("--version");
     let out = tokio::time::timeout(VERSION_WAIT, command.output()).await.ok()?.ok()?;
     out.status
         .success()
@@ -72,7 +69,7 @@ pub async fn installed(ba: Option<&Path>) -> Option<String> {
 /// Sets Baku up and answers what each step did, in order. Notes in `data_dir` that FTLL did.
 pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError> {
     let mut done = Vec::new();
-    if installed(tools.ba.as_deref()).await.as_deref() == Some(tools.version.as_str()) {
+    if installed(&tools.home).await.as_deref() == Some(tools.version.as_str()) {
         done.push(format!("Baku {} is installed", tools.version));
     } else {
         let script = fetch(tools).await?;
@@ -84,6 +81,8 @@ pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError
         command
             .arg(&path)
             .args(["--version", &tools.version])
+            .env("BAKU_PREFIX", tools.home.prefix())
+            .env("BAKU_INSTALL", tools.home.bin())
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         let out = tokio::time::timeout(INSTALL_WAIT, command.output())
@@ -99,20 +98,12 @@ pub async fn run(tools: &Tools, data_dir: &Path) -> Result<Vec<String>, RpcError
                 .unwrap_or("it failed");
             return Err(failed("install Baku", said.trim()));
         }
-        match installed(tools.ba.as_deref()).await {
+        match installed(&tools.home).await {
             Some(v) if v == tools.version => {}
             Some(other) => {
-                return Err(failed(
-                    "find the Baku just installed",
-                    format!("`ba` says {other}; another `ba` comes first on the PATH"),
-                ));
+                return Err(failed("install Baku", format!("the installer left Baku {other}")));
             }
-            None => {
-                return Err(failed(
-                    "find the Baku just installed",
-                    "`ba` isn't on the PATH FTLL runs with, nor in ~/.local/bin",
-                ));
-            }
+            None => return Err(failed("install Baku", "the installer left no `ba` that answers")),
         }
         done.push(format!("Installed Baku {}", tools.version));
     }
@@ -193,16 +184,12 @@ mod tests {
     /// finds it and runs nothing; an installer with another hash is refused before it runs.
     #[tokio::test]
     async fn setup_runs_only_the_pinned_installer_and_only_once() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let ba = dir.path().join("bin/ba");
         let ran = dir.path().join("ran");
-        // A stand-in installer: makes `ba` and counts its runs.
+        // A stand-in installer: links `ba` where BAKU_INSTALL says and counts its runs.
         let script = format!(
-            "#!/bin/sh\nset -e\n[ \"$1\" = --version ] && [ \"$2\" = 9.9.9 ]\necho x >> {ran}\nmkdir -p {bin}\nprintf '#!/bin/sh\\necho \"ba 9.9.9 (abc 2026-12-13)\"\\n' > {ba}\nchmod +x {ba}\n",
+            "#!/bin/sh\nset -e\n[ \"$1\" = --version ] && [ \"$2\" = 9.9.9 ]\necho x >> {ran}\nmkdir -p \"$BAKU_INSTALL\" \"$BAKU_PREFIX\"\nprintf '#!/bin/sh\\necho \"ba 9.9.9 (abc 2026-12-13)\"\\n' > \"$BAKU_INSTALL/ba\"\nchmod +x \"$BAKU_INSTALL/ba\"\n",
             ran = ran.display(),
-            bin = ba.parent().unwrap().display(),
-            ba = ba.display(),
         )
         .into_bytes();
         let url = serve(script.clone()).await;
@@ -212,8 +199,9 @@ mod tests {
             installer: url.clone(),
             sha256: sha(&script),
             version: "9.9.9".into(),
-            ba: Some(ba.clone()),
+            home: super::super::Home::new(&data),
         };
+        let ba = tools.home.ba();
         let done = run(&tools, &data).await.unwrap();
         assert_eq!(done.last().unwrap(), "Installed Baku 9.9.9", "{done:?}");
         assert_eq!(std::fs::read_to_string(data.join(super::super::SET_UP_FILE)).unwrap(), "9.9.9");
@@ -223,7 +211,6 @@ mod tests {
 
         // Another installer at the same address: refused, never run.
         std::fs::remove_file(&ba).unwrap();
-        let _ = std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755));
         let tampered = Tools {
             sha256: sha(b"something else"),
             ..tools

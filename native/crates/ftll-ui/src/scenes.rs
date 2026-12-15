@@ -80,6 +80,9 @@ pub const SCENES: &[Scene] = &[
     ("fleet-devices-live", crate::fleet::scenes::devices_live),
     ("fleet-simlock-missing", crate::fleet::scenes::simlock_missing),
     ("fleet-simlock-confirm", crate::fleet::scenes::simlock_confirm),
+    // Baku (B1)
+    ("fleet-baku-installing", crate::fleet::scenes::baku_installing),
+    ("fleet-baku-failed", crate::fleet::scenes::baku_failed),
     ("fleet-thread-device", crate::fleet::scenes::thread_device),
     // Builds (F2)
     ("fleet-thread-builds", crate::fleet::scenes::thread_builds),

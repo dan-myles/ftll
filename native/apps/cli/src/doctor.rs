@@ -149,6 +149,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }));
     // Build hosts and device mirrors (F1): Simlock's own checks, on a machine that has it.
     findings.extend(simlock(&options.data_dir));
+    // Baku (B1)
+    findings.extend(baku(&options.data_dir));
     let failed = findings.iter().any(|finding| finding.verdict == Verdict::Fail);
     if options.json {
         // A list of plain structs always serializes.
@@ -210,6 +212,39 @@ fn simlock(data_dir: &Path) -> Vec<Finding> {
         )),
         Err(error) => vec![note(format!("Simlock's doctor didn't answer: {error}"))],
     }
+}
+
+// Baku (B1)
+/// FTLL's own Baku (docs/FLEET.md §9.2): which one this machine has, and a failure when FTLL
+/// installed it and its `ba` is gone or doesn't answer. Asking `ba --version` starts no scene.
+fn baku(data_dir: &Path) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for dir in [data_dir.join("satellite"), data_dir.to_path_buf()] {
+        let home = ftll_satellite::baku::Home::new(&dir);
+        let set_up = dir.join(ftll_satellite::baku::SET_UP_FILE).is_file();
+        let ba = home.ba();
+        if !ba.is_file() {
+            if set_up {
+                found.push(fail(
+                    "FTLL installed Baku on this machine, but its ba is gone. Retry on the machine's tile, or turn 3D off and on."
+                        .into(),
+                ));
+            }
+            continue;
+        }
+        let mut command = Command::new(&ba);
+        command.arg("--version");
+        found.push(match crate::service::output_within(command, Duration::from_secs(30)) {
+            Ok(out) if out.status.success() => {
+                match ftll_satellite::baku::version(&String::from_utf8_lossy(&out.stdout)) {
+                    Some(version) => ok(format!("Baku {version} is installed for 3D.")),
+                    None => fail("Baku's ba answered without a version.".into()),
+                }
+            }
+            Ok(_) | Err(_) => fail(format!("Baku's ba ({}) doesn't answer.", ba.display())),
+        });
+    }
+    found
 }
 
 /// `simlock doctor`'s report (its JSON on stdout) as findings.

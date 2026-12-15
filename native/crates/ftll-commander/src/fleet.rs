@@ -43,6 +43,9 @@ struct Seen {
     // Build hosts and device mirrors (F1)
     /// What it last said it found it has.
     labels: Vec<ftll_protocol::fleet::Label>,
+    // Baku (B1)
+    /// The tools it installs itself, as it last said.
+    tools: Vec<ftll_protocol::fleet::ToolState>,
 }
 
 fn step_of(now: Millis) -> u64 {
@@ -114,6 +117,21 @@ impl Live {
         }
     }
 
+    // Baku (B1)
+    /// `machine` said where the tools it installs itself stand.
+    pub fn tools(&self, machine: &MachineId, tools: Vec<ftll_protocol::fleet::ToolState>) {
+        let changed = {
+            let mut seen = self.lock();
+            let slot = &mut seen.entry(machine.clone()).or_default().tools;
+            let changed = *slot != tools;
+            *slot = tools;
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
     /// What `machine` offers by `values` (its roles and typed labels) beside what it detected.
     pub fn host(
         &self,
@@ -144,10 +162,18 @@ impl Live {
                 problems.push("Simlock isn't installed".to_owned());
             }
         }
+        // Baku (B1): roles first, then tools (F1 adds its own in the same order).
+        let tools = self
+            .lock()
+            .get(machine)
+            .map(|seen| seen.tools.clone())
+            .unwrap_or_default();
+        let capabilities = capabilities(&roles, &detected, &tools);
         fleet::Host {
             roles,
             labels: fleet::merge(&detected, &typed),
             problems,
+            capabilities,
             ..fleet::Host::default()
         }
     }
@@ -261,5 +287,103 @@ mod tests {
         assert_eq!(history.len(), HISTORY_LEN);
         assert!(history.iter().all(|runs| *runs == 4), "{history:?}");
         assert!(live.history(&"other".into(), start).is_empty());
+    }
+}
+
+// Baku (B1)
+/// The 3D role and the Baku and Simlock tools on a machine with `roles`, that detected `labels`
+/// and said `tools`. Nothing before the machine has said what it has.
+fn capabilities(
+    roles: &ftll_protocol::fleet::Roles,
+    labels: &[ftll_protocol::fleet::Label],
+    tools: &[ftll_protocol::fleet::ToolState],
+) -> Vec<ftll_protocol::fleet::Capability> {
+    use ftll_protocol::fleet::{CapState, Capability, Tool};
+    if labels.is_empty() {
+        return Vec::new();
+    }
+    let value = |key: &str| labels.iter().find(|l| l.key == key).and_then(|l| l.value.clone());
+    let cap = |key: &str, state: CapState, reason: Option<&str>, version: Option<String>| Capability {
+        key: key.to_owned(),
+        state,
+        reason: reason.map(str::to_owned),
+        version,
+    };
+    let baku_platform = matches!(
+        (value("os").as_deref(), value("arch").as_deref()),
+        (Some("macos"), Some("arm64")) | (Some("linux"), Some("x86_64"))
+    );
+    let said = tools.iter().find(|t| t.tool == Tool::Baku);
+    let baku = if !baku_platform {
+        cap("baku", CapState::Unavailable, Some("Baku needs macOS (Apple silicon) or Linux x86_64"), None)
+    } else if let Some(version) = value("baku") {
+        cap("baku", CapState::Available, None, Some(version))
+    } else if let Some(said) = said.filter(|t| t.state != CapState::Available) {
+        cap("baku", said.state, said.reason.as_deref(), said.version.clone())
+    } else if !roles.three_d {
+        cap("baku", CapState::Off, None, None)
+    } else {
+        cap("baku", CapState::Unavailable, Some("Baku isn't installed"), None)
+    };
+    let three_d = if !baku_platform {
+        cap("3d", CapState::Unavailable, Some("3D needs macOS (Apple silicon) or Linux x86_64"), None)
+    } else if !roles.three_d {
+        cap("3d", CapState::Off, None, None)
+    } else {
+        match baku.state {
+            CapState::Available => cap("3d", CapState::Available, None, None),
+            CapState::Installing => cap("3d", CapState::Unavailable, Some("Baku is installing"), None),
+            _ => cap(
+                "3d",
+                CapState::Unavailable,
+                Some(baku.reason.as_deref().unwrap_or("Baku isn't installed")),
+                None,
+            ),
+        }
+    };
+    let simlock = match value("simlock") {
+        Some(version) => cap("simlock", CapState::Available, None, Some(version)),
+        None if !roles.devices => cap("simlock", CapState::Off, None, None),
+        None => cap("simlock", CapState::Unavailable, Some("Simlock isn't installed"), None),
+    };
+    vec![three_d, baku, simlock]
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use ftll_protocol::fleet::{CapState, Label, Roles, Tool, ToolState};
+
+    fn labels(pairs: &[(&str, &str)]) -> Vec<Label> {
+        pairs.iter().map(|(k, v)| Label::detected(k, Some(v))).collect()
+    }
+
+    /// One table of what a machine reads as, by platform, role, install and what it said.
+    #[test]
+    fn three_d_reads_from_the_platform_the_role_and_bakus_install() {
+        let on = Roles { three_d: true, ..Roles::default() };
+        let mac = labels(&[("os", "macos"), ("arch", "arm64")]);
+        let state = |roles: &Roles, labels: &[Label], tools: &[ToolState]| {
+            let caps = super::capabilities(roles, labels, tools);
+            (caps[0].state, caps[1].state, caps[0].reason.clone())
+        };
+        let mut installed = mac.clone();
+        installed.push(Label::detected("baku", Some("0.6.1")));
+        assert_eq!(state(&on, &installed, &[]), (CapState::Available, CapState::Available, None));
+        assert_eq!(state(&Roles::default(), &mac, &[]).0, CapState::Off);
+        let installing = ToolState { tool: Tool::Baku, state: CapState::Installing, reason: None, version: None };
+        assert_eq!(
+            state(&on, &mac, &[installing]),
+            (CapState::Unavailable, CapState::Installing, Some("Baku is installing".into()))
+        );
+        let low = ToolState {
+            tool: Tool::Baku,
+            state: CapState::Unavailable,
+            reason: Some("Not enough disk for Baku: 3.1 GB free, needs 5 GB".into()),
+            version: None,
+        };
+        assert_eq!(state(&on, &mac, &[low]).2.as_deref(), Some("Not enough disk for Baku: 3.1 GB free, needs 5 GB"));
+        let intel = labels(&[("os", "macos"), ("arch", "x86_64")]);
+        assert_eq!(state(&on, &intel, &[]).0, CapState::Unavailable);
+        assert!(super::capabilities(&on, &[], &[]).is_empty(), "nothing before the machine says");
     }
 }

@@ -1,11 +1,11 @@
 //! `ftll machines role`: what a machine offers the fleet (docs/FLEET.md §2), set from a shell.
 //!
 //! ```text
-//! ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--labels "gpu fast"]
+//! ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--labels "gpu fast"]
 //! ```
 //!
 //! Each flag is one machine-level setting on the commander (`fleet.build`, `fleet.build_slots`,
-//! `fleet.devices`, `fleet.labels`); with no flag it shows what the machine has now.
+//! `fleet.devices`, `fleet.3d`, `fleet.labels`); with no flag it shows what the machine has now.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::loadout::{Args, Failure, connect, print_json, run_async};
 
 pub const USAGE: &str = "\
-ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--labels \"gpu fast\"]
+ftll machines role MACHINE [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--labels \"gpu fast\"]
 (takes --port N, --data-dir D and --json)";
 
 const QUICK: Duration = Duration::from_secs(60);
@@ -53,6 +53,10 @@ fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
     if let Some(text) = args.flag("--devices") {
         changes.push((fleet::DEVICES, on_off("--devices", text)?));
     }
+    // Baku (B1)
+    if let Some(text) = args.flag("--3d") {
+        changes.push((fleet::THREE_D, on_off("--3d", text)?));
+    }
     if let Some(text) = args.flag("--labels") {
         changes.push((fleet::LABELS, Value::from(text)));
     }
@@ -66,7 +70,7 @@ fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
 
 fn command(args: Vec<String>) -> Result<(), Failure> {
     let args = Args::parse(args)?;
-    args.only(&["--build", "--build-slots", "--devices", "--labels"])?;
+    args.only(&["--build", "--build-slots", "--devices", "--3d", "--labels"])?;
     let [role, machine] = args.words.as_slice() else {
         return Err(Failure::Usage("name one machine".into()));
     };
@@ -126,6 +130,7 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
             "build": roles.build,
             "build_slots": roles.build_slots,
             "devices": roles.devices,
+            "3d": roles.three_d,
             "labels": labels,
         }));
     }
@@ -133,6 +138,7 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
     println!("{machine}");
     println!("  builds   {} ({} at once)", word(roles.build), roles.build_slots);
     println!("  devices  {}", word(roles.devices));
+    println!("  3d       {}", word(roles.three_d));
     if !labels.is_empty() {
         println!("  labels   {labels}");
     }

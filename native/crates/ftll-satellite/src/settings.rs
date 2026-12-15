@@ -158,6 +158,15 @@ pub fn hook<B: Backend>(
 /// Takes `settings` on this machine: keeps them and sets the branch prefixes.
 pub fn take<B: Backend>(orchestrator: &Orchestrator<B>, settings: &MachineSettings, default_prefix: &str) {
     orchestrator.settings.set(settings.clone());
+    // Baku (B1): installed in the background where 3D is on (the default).
+    if let Some(home) = crate::baku::home() {
+        let on = settings
+            .values
+            .get(ftll_protocol::fleet::THREE_D)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        crate::baku::auto::want(&home.data, on);
+    }
     let mut git = orchestrator.git.config();
     git.prefix = settings
         .values

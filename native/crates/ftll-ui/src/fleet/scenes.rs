@@ -5,7 +5,7 @@
 //! [`frame`] draws a stand-in for a decoded screen frame: an app's screen as the device shows it,
 //! in the app's own colours, not FTLL's.
 
-use ftll_protocol::fleet::{Artifact, Build, BuildState, Host, Label, Lease, Platform, Roles};
+use ftll_protocol::fleet::{Artifact, Build, BuildState, CapState, Capability, Host, Label, Lease, Platform, Roles};
 use ftll_protocol::lane::BlobId;
 
 use super::Tab;
@@ -77,6 +77,9 @@ pub fn with_fleet(s: &mut State) {
                     build: true,
                     build_slots: 2,
                     devices: true,
+                    // Baku (B1)
+                    three_d: true,
+                    three_d_slots: 2,
                 },
                 labels: labels(&[
                     ("os", Some("macos"), true),
@@ -84,10 +87,18 @@ pub fn with_fleet(s: &mut State) {
                     ("xcode", Some("16.4"), true),
                     ("node", Some("22"), true),
                     ("simlock", Some("0.11.0"), true),
+                    ("baku", Some("0.6.1"), true),
+                    ("gpu", None, true),
                 ]),
                 builds_running: 1,
                 devices_leased: 1,
                 device_capacity: 4,
+                scenes_open: 1,
+                capabilities: caps(&[
+                    ("3d", CapState::Available, None, None),
+                    ("baku", CapState::Available, None, Some("0.6.1")),
+                    ("simlock", CapState::Available, None, Some("0.11.0")),
+                ]),
                 problems: Vec::new(),
             },
         ),
@@ -98,6 +109,8 @@ pub fn with_fleet(s: &mut State) {
                     build: true,
                     build_slots: 4,
                     devices: true,
+                    three_d: false,
+                    three_d_slots: 2,
                 },
                 labels: labels(&[
                     ("os", Some("linux"), true),
@@ -110,6 +123,12 @@ pub fn with_fleet(s: &mut State) {
                 builds_running: 1,
                 devices_leased: 1,
                 device_capacity: 6,
+                scenes_open: 0,
+                capabilities: caps(&[
+                    ("3d", CapState::Off, None, None),
+                    ("baku", CapState::Off, None, None),
+                    ("simlock", CapState::Available, None, Some("0.11.0")),
+                ]),
                 problems: Vec::new(),
             },
         ),
@@ -266,10 +285,74 @@ pub fn simlock_missing(s: &mut State) {
     }
 }
 
+// Baku (B1)
+fn caps(entries: &[(&str, CapState, Option<&str>, Option<&str>)]) -> Vec<Capability> {
+    entries
+        .iter()
+        .map(|(key, state, reason, version)| Capability {
+            key: (*key).into(),
+            state: *state,
+            reason: reason.map(Into::into),
+            version: version.map(Into::into),
+        })
+        .collect()
+}
+
+/// `studio`'s Baku as `baku` says, 3D on.
+fn studio_baku(s: &mut State, baku: (CapState, Option<&str>)) {
+    machines(s);
+    if let Some(fleet) = s.store.fleet.as_mut()
+        && let Some(host) = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+            .and_then(|m| m.host.as_mut())
+    {
+        host.roles.three_d = true;
+        let role_reason = match baku.0 {
+            CapState::Installing => Some("Baku is installing"),
+            _ => baku.1,
+        };
+        host.capabilities = caps(&[
+            ("3d", CapState::Unavailable, role_reason, None),
+            ("baku", baku.0, baku.1, None),
+            ("simlock", CapState::Available, None, Some("0.11.0")),
+        ]);
+    }
+    // A Raspberry Pi: no Baku build for Linux on arm64, greyed with the reason.
+    if let Some(fleet) = s.store.fleet.as_mut()
+        && let Some(m) = fleet.machines.iter_mut().find(|m| m.machine.id.as_str() == "pi")
+    {
+        m.machine.status = ftll_protocol::machine::MachineStatus::Online;
+        let mut host = m.host.clone().unwrap_or_default();
+        host.capabilities = caps(&[
+            ("3d", CapState::Unavailable, Some("3D needs macOS (Apple silicon) or Linux x86_64"), None),
+            ("baku", CapState::Unavailable, Some("Baku needs macOS (Apple silicon) or Linux x86_64"), None),
+        ]);
+        m.host = Some(host);
+    }
+}
+
+/// A Linux machine installing Baku by itself.
+pub fn baku_installing(s: &mut State) {
+    studio_baku(s, (CapState::Installing, Some("Installing Baku")));
+}
+
+/// A Linux machine whose Baku install failed, with Retry.
+pub fn baku_failed(s: &mut State) {
+    studio_baku(
+        s,
+        (
+            CapState::Failed,
+            Some("Couldn't install Baku: could not download the release (HTTP 503)"),
+        ),
+    );
+}
+
 /// The same, asking to confirm.
 pub fn simlock_confirm(s: &mut State) {
     simlock_missing(s);
-    s.fleet.setup.confirm = Some("studio".into());
+    s.fleet.setup.confirm = Some(("studio".into(), ftll_protocol::fleet::Tool::Simlock));
 }
 
 /// A frame of the recorded h264 screen, decoded by `ftll-video` into a surface as a live

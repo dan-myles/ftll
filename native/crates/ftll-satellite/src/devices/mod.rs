@@ -89,7 +89,7 @@ pub async fn command(
         let steps = match tool {
             Tool::Simlock => setup::run(&setup::Tools::from_env(), dir).await?,
             // Baku (B1)
-            Tool::Baku => crate::baku::setup::run(&crate::baku::setup::Tools::default(), dir).await?,
+            Tool::Baku => crate::baku::auto::install_now(dir).await?,
         };
         return Ok(Answer::Fleet(Reply::SetUp { steps }));
     }

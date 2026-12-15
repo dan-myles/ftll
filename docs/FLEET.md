@@ -468,93 +468,93 @@ exact rollback and snapshots, and isolated GPU render workers. Linux x86_64 and 
 - **No event stream.** Baku has no subscription to scene changes. Every edit is a tool call,
   though, and its result says whether it changed the scene (`changed`), which is all FTLL needs.
 
-### 9.2 Cost, and the 3D role
+### 9.2 Opinionated default: every capable satellite gets Baku
 
 Measured on this Mac (throwaway prefix):
 
 | What | Number |
 | --- | --- |
-| Install on disk | 778 MB (a 195 MB download on macOS, 336 MB on Linux) |
+| Install on disk | 778 MB (a 195 MB download on macOS, 336 MB on Linux), 10 s |
 | Idle, no scene open | nothing runs: Baku starts a daemon per scene on first use; `ba status` starts none |
 | One open scene | editor 130 to 250 MB, plus a renderer 260 to 330 MB once it renders |
 | First scene from a cold disk / warm | 9.6 s / 0.7 s |
 
-It bundles a whole Blender and spends half a gigabyte per open scene, so it isn't for every
-machine. **3D is a third role beside Builds and Devices**, off by default, which an admin turns
-on for one or two capable machines; every agent elsewhere uses them remotely.
+Big on disk, free at rest, about half a gigabyte per open scene. The user's call (2026-12-14):
+FTLL is an opinionated harness, so **every satellite that can run Baku gets it, and 3D work stays
+on the agent's own machine**: no network hop, files are local, nothing to route.
 
-| Setting | Type | Default |
-| --- | --- | --- |
-| `fleet.3d` | bool | off |
-| `fleet.3d_slots` | 1 to 8 open scenes at once | 2 |
+- **Platforms.** Satellites are macOS and Linux; Windows satellites aren't supported for now (a
+  coordinator decision, reversible). Baku has builds for macOS on Apple silicon and Linux x86_64;
+  any other satellite (an Intel Mac, Linux on arm64) reads "Baku needs macOS (Apple silicon) or
+  Linux x86_64" and its agents get no `ftll_3d`.
+- **The setting is the consent.** `fleet.3d` (default on, global with a per-machine override, on
+  Settings › Worker tools and each tile) and `fleet.3d_slots` (scenes at once, default 2). Where it
+  is on, the satellite installs the pinned Baku in the background and the tile shows it installing,
+  then its version, or why it failed with Retry. No per-machine confirmation. A client Mac (the
+  app with no satellite) installs nothing.
+- **Disk.** Nothing installs with less than 5 GB free; the tile says "Not enough disk for Baku:
+  3.1 GB free, needs 5 GB".
+- **FTLL's own Baku.** It installs into the satellite's data folder, not the user's home:
+  `<data>/tools/baku` (`BAKU_PREFIX`), `ba` linked from `<data>/tools/bin` (`BAKU_INSTALL`), and
+  every `ba` FTLL runs gets `BAKU_RUNTIME_DIR`, `BAKU_CACHE_DIR`, `XDG_CONFIG_HOME` and
+  `XDG_STATE_HOME` under `<data>/tools`. A throwaway data folder is a throwaway Baku; removing FTLL's
+  data removes it.
+- **Only real installs install by themselves**: the default data folder (`~/.ftll`) or
+  `FTLL_INSTALL_TOOLS=1`; `FTLL_INSTALL_TOOLS=0` stops it. Tests and e2e runs use throwaway data
+  folders, so none downloads Baku unless it asks. Retry on a tile always runs.
+- **The installer** is `install.sh` from the v0.6.1 GitHub release, checked against the SHA-256 FTLL
+  pins, run with `--version 0.6.1`; it checks the release's ed25519 signature and each archive's
+  hash itself. Retry is `fleet.setup { machine, tool: "baku" }` (admin).
+- **Labels.** `baku=0.6.1` from `ba --version`, and `gpu` where Baku renders on one (Apple silicon
+  always; Linux when `nvidia-smi -L` lists a card).
+- **Where it stands** goes up as `machine.tools` (installing, installed, failed, unavailable, with a
+  reason), and the commander folds it with the platform, labels and settings into each machine's
+  `capabilities` (§9.6), which the tile, Worker tools and `ftll_machine list` read.
+- **Doctor.** `ftll doctor` names FTLL's Baku, and fails when FTLL installed it and `ba` is gone.
 
-- **Labels.** `baku=0.6.1` from `ba --version` (on the PATH, `$BAKU_INSTALL` or `~/.local/bin`),
-  and `gpu` where Baku renders on one: Apple silicon (Metal) always, Linux when `nvidia-smi -L`
-  lists a card. A 3D host takes `ftll_3d` sessions by labels through F2's matcher (`gpu`,
-  `baku>=0.6`).
-- **Setup.** Turning 3D on for a machine without Baku shows "Baku isn't installed" and Set up
-  Baku, which says what it installs and waits for a confirmation (`fleet.setup { machine, tool:
-  "baku" }`, admin). It downloads `install.sh` from the v0.6.1 GitHub release, checks its SHA-256
-  against the one FTLL pins, and runs it with `--version 0.6.1`. Baku's installer checks the
-  release's ed25519 signature and each archive's hash itself and installs to its defaults
-  (`~/.local/share/baku`, `~/.local/bin/ba`). Nothing installs without the confirmation.
-- **Windows.** Baku ships Linux x86_64 and macOS arm64 builds. A Windows tile offers no setup and
-  says "Baku runs on Linux and macOS"; agents on Windows use `ftll_3d` like anyone else.
-- **Doctor.** `ftll doctor` names the machine's Baku, and fails when FTLL set Baku up there and
-  `ba` is gone.
+### 9.3 Agents: `ftll_3d`, on their own machine
 
-### 9.3 Every agent models: `ftll_3d`
-
-As with devices, FTLL is the gateway. One tool in FTLL's MCP, `ftll_3d`, for every agent on every
-machine, modelled on `ftll_device`:
+One tool in FTLL's MCP, `ftll_3d`, listed only where Baku is installed and 3D is on, so the
+description never offers what can't run. It runs on the satellite itself (not the commander): the
+satellite's `ftll` server answers it locally, with the caller from the link as for every FTLL tool.
 
 | Action | Does |
 | --- | --- |
-| `hosts` | The online 3D hosts with labels and free slots. |
-| `open` | Leases this thread a scene on a 3D host (`labels`, `host`), new or from a `.blend` in the thread's checkout. Opening again answers the same scene. |
-| `run` | One Psychoscript program (`code`, `params`, `post`), Baku's `script.run`; paths are names in the scene's folder on the host. |
-| `render` | `render.frame` (`preset`, `engine`, size, `samples`); `Cycles` asks prefer a `gpu` host at `open`. |
-| `inspect` | `scene.inspect`'s answer. |
-| `snapshot`, `restore` | `snapshot.save {name}`, `snapshot.restore {name}` or `{steps: -1}`. |
-| `put` | Sends a file from the thread's checkout (a reference image, a mesh) to the scene's folder. |
-| `export` | Brings files from the scene's folder (`.blend`, renders, `.glb`) into the thread's checkout. |
-| `close` | Saves, brings the `.blend` back, and gives the scene up. |
+| `open` | This thread's scene: new (`width`, `height`, `fps`) or from a `.blend` in the checkout. Opening again answers the same scene. |
+| `run` | One Psychoscript program (`code`, `params`, `post`): Baku's `script.run`, with the checkout as `root`. |
+| `render` | `render.frame` (`preset`, `engine`, size, `samples`, `path`). |
+| `inspect` | `scene.inspect`. |
+| `snapshot`, `restore` | `snapshot.save {name}`; `snapshot.restore {name}` or `{steps: -1}`. |
+| `describe` | `ba describe` and `ba guide` topics, for Baku's own reference. |
+| `close` | Saves the `.blend` into the checkout and gives the scene up. |
 
-- **Leases.** One scene per thread, id `ftll-<thread>-<n>`, written before the host is asked, so a
-  crash asks again under the same id; Baku's own session name is that id, so asking again opens
-  the same scene. The commander's look renews nothing (Baku has no TTL) but **settles**: a thread
-  settled, archived, deleted or idle for 30 minutes has its scene saved, its `.blend` and last
-  frame sent to the thread as artifacts, and the session shut down. This is F1's lease loop with
-  its own table (`subject: scenes`) and the same settle rule.
-- **The host** runs each call as one `ba --session <id> <command> @params.json`, with the scene's
-  folder (`<data>/baku/<id>/`) as `root`, every path confined to it. The CLI is stateless, so a
-  satellite restart loses nothing Baku holds; its sessions park after ten idle minutes by
-  themselves.
-- **Files cross over iroh lanes** as F2's build artifacts do: content-addressed blobs through the
-  commander, placed into the caller's checkout with `build.place`'s confinement. `put` goes the
-  other way.
-- **Baku's own MCP and skill** still go to agents that run on a 3D host: Baku's recommended pooled
-  entry (`ba mcp`, `pool: true`) and its `skills` folder in the satellite's OpenCode config. Those
-  agents may use either; `ftll_3d` is the one the 3D tab follows.
-- **Render workers.** Baku's own `ba worker join/host` lends a GPU machine's Cycles to a session
-  for sequences and contact sheets, paired with a pasted ticket. FTLL doesn't drive it: placement
-  already puts GPU-heavy scenes on a `gpu` host, and a second pairing system outside FTLL's trust
-  isn't worth it for stills. An admin can still pair workers by hand on a host.
+- **A lease per thread on the local Baku.** The session is `ftll-<thread>`, so asking again after a
+  crash reaches the same scene (Baku parks it, and wakes it by name). Baku itself is the record:
+  `ba session.list` lists FTLL's sessions after a restart. A thread that settles, is archived or
+  deleted, or does nothing for 30 minutes has its scene saved to `<data>/baku/<thread>/scene.blend`,
+  the `.blend` and the last frame added to the thread as artifacts, and the session shut down.
+- **Each call** is one `ba --session ftll-<thread> <command> @params.json`: stateless, so a
+  satellite restart loses nothing Baku holds.
+- **The skill.** Baku's own skill folder (`<data>/tools/baku/current/skills`) goes into the
+  satellite's OpenCode config for its Psychoscript reference; `ftll_3d`'s description tells agents to
+  use the tool, not the `ba` CLI, so the user can watch. Baku's own 42-tool MCP server isn't added:
+  `ftll_3d` covers it with one tool, bound to the thread.
+- **Render workers.** Baku's `ba worker join/host` lends a GPU machine's Cycles to a session for
+  sequences, paired by pasted tickets. Not used: 3D is local by decision.
 
 ### 9.4 The 3D tab
 
-A thread holding a scene gets a **3D** tab in its side panel, beside Device and Builds, wherever its
-agent runs.
+A thread whose agent opened a scene gets a **3D** tab in its side panel, beside Device and Builds.
 
 ```text
- app                      commander             3D host satellite
- ─ scene.watch(thread) ─▶ route to the host ──▶ lane (Stage): takes and frames
- ◀─ lane ─────────────── relay ◀────────────── render each take while watched
- ── orbit {yaw,pitch} ─▶ relay ─────────────▶ one orbit frame
+ app                       commander        the thread's satellite
+ ─ scene.watch(thread) ─▶  route ───────▶  lane (Stage): takes and frames
+ ◀─ lane ──────────────── relay ◀──────── render each take while watched
+ ── orbit {yaw,pitch} ──▶  relay ───────▶  one orbit frame
 ```
 
 - **A take** is one committed edit: an `ftll_3d` call whose result has `changed` (`run`, `open`,
-  `restore`). The host numbers the scene's takes.
+  `restore`). The satellite numbers the scene's takes.
 - **Frames only while watched.** `scene.watch { thread }` answers a `Stage` lane. While one is open,
   each new take is rendered once from FTLL's viewport camera with preset `eevee_fast` (Cycles at 4
   samples without a GPU) and sent down the lane as a PNG; a take the agent rendered itself uses the
@@ -562,20 +562,44 @@ agent runs.
 - **The viewport camera** is made inside a `script.run` that frames every visible object from the
   viewer's yaw and pitch, renders, then throws: Baku's atomic rollback removes it, and the agent's
   scene and undo history stay as they were (measured: the agent's camera comes back unmoved).
-- **Orbiting.** A drag sends `orbit {yaw, pitch}`; the host keeps the newest and renders it with
-  Workbench (6 ms), then EEVEE once the drag stops.
+- **Orbiting.** A drag sends `orbit {yaw, pitch}`; the satellite keeps the newest and renders it
+  with Workbench (6 ms), then EEVEE once the drag stops (30 to 57 ms a frame end to end).
 - **Newest frame only**, at most 8 MB, at the viewer's size up to 1280 × 720. A slow viewer skips.
 - **Filmstrip.** The frame cuts in with a short cross-fade (A1's motion tokens); under it, the
   takes seen while watching, with step back and forward (← →). Stepping only looks; it never
   restores the agent's scene. One line says what Baku is doing.
-- **Machines › 3D** lists every live scene across hosts with its newest frame, thread and host.
-- Hidden costs nothing: unmounting closes the lane and the host stops rendering.
+- Hidden costs nothing: unmounting closes the lane and the satellite stops rendering.
 
-### 9.5 Plan
+### 9.5 Settings › Worker tools
+
+One page, commander level, for the tools agents get on satellites: a machines × tools grid from
+each machine's `capabilities`, each cell available, off, installing, failed or unavailable (greyed,
+with its reason, never hidden). A row per tool: its switch (fleet-wide, a machine's tile overrides),
+what it installs and its size, and its current default:
+
+| Tool | Default | Installs |
+| --- | --- | --- |
+| Baku (3D) | on | 780 MB per machine, by itself |
+| Simlock (devices) | with the Devices role | `npm i -g simlock`, on confirm |
+| Executor | on | nothing (a tunnel to the commander's) |
+
+Turning a tool off takes it out of agents' MCP config fleet-wide at once (`ftll_3d` unlisted) and
+offers "Uninstall from workers", which removes FTLL's own copy on each machine.
+
+### 9.6 The capability matrix (shared with F1)
+
+`fleet::Host::capabilities`, one `Capability { key, state, reason, version }` per role and tool,
+roles first (`threads`, `builds`, `devices`, `ios`, `android`, `3d`) then tools (`baku`, `simlock`,
+`executor`). `state` is available, off, unavailable, installing or failed; `reason` is one sentence
+without a period naming what's missing. The commander computes it in `Fleet::host()` for every
+machine; B1 adds `3d`, `baku` and `simlock`, F1 the others.
+
+### 9.7 Plan
 
 | PR | What |
 | --- | --- |
-| B1.1 | This section; `fleet.3d` role and slots, `baku` and `gpu` labels, Baku setup with the pinned installer, tile, doctor; Baku's MCP and skill on 3D hosts. |
-| B1.2 | `ftll_3d`: scene leases, the host's `ba` runner, files both ways, settling with artifacts. |
-| B1.3 | Takes, the `Stage` lane, `scene.watch`, the 3D tab with filmstrip and orbit, Machines › 3D. |
-| B1.4 | End to end on the gateway: an agent on a satellite without Baku models "a low-poly lighthouse on a rock" on this Mac as the 3D host; 5+ frames live; `.blend` and render back. PARITY and E2E-AUDIT. |
+| B1.1 | This section; `fleet.3d` and slots; `baku` and `gpu` labels; capabilities; Baku installed by itself (protocol 97); the tile; doctor; `ftll machines role --3d`. |
+| B1.2 | `ftll_3d` on the satellite, the skill, settling with artifacts. |
+| B1.3 | Takes, the `Stage` lane, `scene.watch`, the 3D tab with filmstrip and orbit. |
+| B1.4 | Settings › Worker tools. |
+| B1.5 | End to end on the gateway: "model a low-poly lighthouse on a rock" with Baku in a throwaway data folder; 5+ frames live; `.blend` and render back as artifacts. PARITY and E2E-AUDIT. |

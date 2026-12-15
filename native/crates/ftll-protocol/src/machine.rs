@@ -294,6 +294,10 @@ pub enum UplinkNotice {
     /// The labels it detects changed (a toolchain installed or removed).
     #[serde(rename = "machine.labels")]
     Labels { labels: Vec<crate::fleet::Label> },
+    // Baku (B1)
+    /// The tools it installs itself (Baku) and where each stands, sent when that changes.
+    #[serde(rename = "machine.tools")]
+    Tools { tools: Vec<crate::fleet::ToolState> },
 }
 
 /// Machine commands a client sends its commander.

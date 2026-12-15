@@ -1,39 +1,113 @@
 //! Baku (B1, docs/FLEET.md §9): the headless Blender agents model with, on this machine.
 //!
-//! - [`setup`]: installing the pinned Baku, as an admin confirmed.
-//! - Finding `ba`: [`program`].
+//! FTLL keeps its own Baku in the satellite's data folder (`<data>/tools`), not in the user's
+//! home: the pinned release under `tools/baku`, `ba` linked from `tools/bin`, and Baku's runtime,
+//! cache, config and state beside them. So a throwaway data folder means a throwaway Baku, and
+//! removing FTLL's data removes it.
+//!
+//! - [`setup`]: installing the pinned Baku.
+//! - [`auto`]: installing it in the background where the `fleet.3d` setting wants it.
 
+pub mod auto;
 pub mod setup;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use tokio::process::Command;
 
 /// Where FTLL notes that it set Baku up here, in the satellite's data folder, so `ftll doctor`
 /// can say when it went missing.
 pub const SET_UP_FILE: &str = "baku.setup";
 
-/// The `ba` this machine runs: `FTLL_BAKU_BIN`, else `ba` on the PATH, else where Baku's
-/// installer links it (`$BAKU_INSTALL`, by default `~/.local/bin`), which a satellite started at
-/// login may not have on its PATH.
+/// FTLL's own Baku in a data folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    pub data: PathBuf,
+}
+
+impl Home {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            data: data.to_path_buf(),
+        }
+    }
+
+    fn tools(&self) -> PathBuf {
+        self.data.join("tools")
+    }
+
+    /// The installer's `BAKU_PREFIX`.
+    pub fn prefix(&self) -> PathBuf {
+        self.tools().join("baku")
+    }
+
+    /// The installer's `BAKU_INSTALL`, where it links `ba`.
+    pub fn bin(&self) -> PathBuf {
+        self.tools().join("bin")
+    }
+
+    /// FTLL's own `ba`, installed or not.
+    pub fn ba(&self) -> PathBuf {
+        self.bin().join("ba")
+    }
+
+    /// Baku's skill folder (`baku/SKILL.md` inside), for the agents' config.
+    pub fn skills(&self) -> PathBuf {
+        self.prefix().join("current").join("skills")
+    }
+
+    /// `ba` with Baku's runtime, cache, config and state kept under the data folder. The runtime
+    /// path stays short: session sockets live in it, and a socket path has at most 104 bytes.
+    pub fn command(&self, ba: &Path) -> Command {
+        let tools = self.tools();
+        let mut command = Command::new(ba);
+        command
+            .env("BAKU_RUNTIME_DIR", tools.join("run"))
+            .env("BAKU_CACHE_DIR", tools.join("cache"))
+            .env("XDG_CONFIG_HOME", tools.join("config"))
+            .env("XDG_STATE_HOME", tools.join("state"))
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+}
+
+/// This satellite's Baku home, once it started.
+static HOME: OnceLock<Home> = OnceLock::new();
+
+/// Names this satellite's data folder, once, at start.
+pub fn init(data: &Path) {
+    let _ = HOME.set(Home::new(data));
+}
+
+pub fn home() -> Option<&'static Home> {
+    HOME.get()
+}
+
+/// The `ba` this machine runs: `FTLL_BAKU_BIN`, else FTLL's own, else `ba` on the PATH, else
+/// Baku's default link (`~/.local/bin/ba`), which a satellite started at login may not have on
+/// its PATH.
 pub fn program() -> Option<PathBuf> {
     if let Some(bin) = std::env::var_os("FTLL_BAKU_BIN").filter(|b| !b.is_empty()) {
         return Some(PathBuf::from(bin));
     }
     let name = if cfg!(windows) { "ba.exe" } else { "ba" };
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .map(|dir| dir.join(name))
-        .chain(std::env::var_os("BAKU_INSTALL").map(|d| PathBuf::from(d).join(name)))
-        .chain(home().map(|h| h.join(".local/bin").join(name)))
-        .find(|p| is_program(p))
-}
-
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).filter(|h| !h.as_os_str().is_empty())
-}
-
-fn is_program(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+    home()
+        .map(Home::ba)
+        .into_iter()
+        .chain(
+            std::env::var_os("PATH")
+                .iter()
+                .flat_map(std::env::split_paths)
+                .map(|dir| dir.join(name)),
+        )
+        .chain(
+            std::env::var_os("HOME")
+                .filter(|h| !h.is_empty())
+                .map(|h| PathBuf::from(h).join(".local/bin").join(name)),
+        )
+        .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file()))
 }
 
 /// `ba 0.6.1 (6f66abc 2026-12-13)` → `0.6.1`.
@@ -44,6 +118,12 @@ pub fn version(text: &str) -> Option<String> {
         .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
         .map(str::to_owned)
 }
+
+/// Whether Baku has a build for this machine: macOS on Apple silicon, Linux on x86_64.
+pub const SUPPORTED: bool = cfg!(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+));
 
 /// Whether Baku renders on a GPU here: Metal on Apple silicon always; NVIDIA on Linux, when
 /// `nvidia-smi -L` lists a card. Blocking.
