@@ -3,12 +3,15 @@ name: Deploy the site
 # Production deploys of web/apps/site to Vercel, through Alchemy
 # (web/infra/release/index.ts). docs/web/DEPLOY.md explains the setup.
 #
+# It runs on every push to main that changes web/ or this file, and by hand
+# (Actions → Deploy the site → Run workflow, on main).
+#
 # No secret is stored for this workflow. The job swaps its GitHub OIDC token
 # for a short-lived Vercel CLI token, which Vercel issues only when the
-# token's claims match the `ftll-site` OIDC policy: this repository, the
-# `production` environment, main. Pull requests never run it, from forks or
-# not. DNS isn't touched here; the ftll.io cutover is a separate, approved
-# step.
+# token's claims match the `ftll-production-ci` OIDC policy on the `ftll`
+# project: this repository, the `production` environment, main and this
+# workflow file. Pull requests never run it, from forks or not. DNS isn't
+# touched here; the ftll.io cutover is a separate, approved step.
 
 on:
   push:
@@ -33,9 +36,7 @@ jobs:
     timeout-minutes: 20
     # Limited to main in the repository's settings; its claims are what
     # the Vercel policy matches.
-    environment:
-      name: production
-      url: https://ftll-site.vercel.app
+    environment: production
     permissions:
       contents: read
       id-token: write
@@ -92,7 +93,7 @@ jobs:
             --data-urlencode "subject_token=$oidc" | jq -r '.access_token // empty')"
           unset oidc
           if [ -z "$VERCEL_TOKEN" ]; then
-            echo "Vercel issued no token: check the ftll-site OIDC policy's claims (docs/web/DEPLOY.md)." >&2
+            echo "Vercel issued no token: check the ftll-production-ci OIDC policy's claims (docs/web/DEPLOY.md)." >&2
             exit 1
           fi
           echo "::add-mask::$VERCEL_TOKEN"

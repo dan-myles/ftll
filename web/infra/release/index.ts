@@ -7,7 +7,7 @@ import { name } from "#infra/release/stack.ts"
 
 /*
  * Production, as CI runs it (.github/workflows/web-deploy.yml). It owns no
- * cloud resource: the project `ftll-site` was made once by hand
+ * cloud resource: the project `ftll` was made once by hand
  * (docs/web/DEPLOY.md, "Bootstrap") and is named here by its id, so the
  * stack never creates, adopts, changes or deletes a project. All it does is
  * build the site and deploy it to production.
@@ -17,7 +17,7 @@ import { name } from "#infra/release/stack.ts"
  * deploying at once can't leave state that disagrees with Vercel. Each run
  * is one new deployment; Vercel moves production to the last one that
  * finishes, and the workflow's concurrency group makes that the newest
- * commit. The short-lived OIDC token only reaches `ftll-site` anyway.
+ * commit. The short-lived OIDC token only reaches `ftll` anyway.
  */
 export default Stack(
   name,

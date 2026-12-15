@@ -5,7 +5,7 @@
  */
 
 /** The landing page's Vercel project on the production stage. */
-export const PROJECT = "ftll-site"
+export const PROJECT = "ftll"
 
 /** The canonical origin's host; www redirects here. */
 export const APEX = "ftll.io"

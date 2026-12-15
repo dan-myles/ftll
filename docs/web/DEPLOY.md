@@ -9,9 +9,9 @@ Three stacks:
 
 | Stack | Config | Runs | What it owns |
 | --- | --- | --- | --- |
-| `ftll-release` | `web/infra/release/index.ts` | CI, on push to main | nothing durable: one production deployment to the pinned `ftll-site` project per run |
+| `ftll-release` | `web/infra/release/index.ts` | CI, on push to main and by hand | nothing durable: one production deployment to the pinned `ftll` project per run |
 | `ftll-site` | `web/infra/site/index.ts` | an operator's machine | one Vercel project per preview or personal stage, and its deployment |
-| `ftll-domain` | `web/infra/domain/index.ts` | by hand, once approved | ftll.io and www.ftll.io on `ftll-site`, and their two Cloudflare records |
+| `ftll-domain` | `web/infra/domain/index.ts` | by hand, once approved | ftll.io and www.ftll.io on `ftll`, and their two Cloudflare records |
 
 Production deploys only from GitHub Actions (`.github/workflows/web-deploy.yml`), with a
 short-lived token from Vercel's OIDC exchange and no stored secret. Deploying never touches DNS.
@@ -87,56 +87,61 @@ Checked on 2026-12-15 against the packages and docs below, not from memory.
 
 ## Bootstrap (once, by the owner)
 
-Nothing here is done by an agent or CI. It makes the project, without connecting Git (so
-Vercel never deploys on its own), and the OIDC policy that lets the deploy job in. The only
-credential is the owner's own `vercel login` session, ended with `vercel logout`.
+One-time setup in the browser, outside CI, done on 2026-12-15 with the owner's approval of the
+policy. Repeat it to rebuild the setup from nothing:
 
-In a terminal, from any directory:
+1. **The project.** Vercel → Dan's Projects → a blank project named `ftll`, with no Git
+   connection, so Vercel never builds or deploys on its own. Vercel assigned it the production
+   domain `https://project-2fo6b.vercel.app`, which serves nothing (`DEPLOYMENT_NOT_FOUND`)
+   until the first CI deploy succeeds. Don't connect Git
+   or install the Vercel GitHub app ("Add GitHub Scope"): CI is the only deploy path, and the
+   policy below binds by claims without the app.
+2. **The OIDC policy `ftll-production-ci`.** Dan's Projects → Settings → Build and Deployment →
+   OIDC Policies → Add Vercel CLI Policy:
 
-```sh
-bunx vercel@68.0.0 login                        # browser sign-in, Dan's Projects
-bunx vercel@68.0.0 project create ftll-site     # a blank project, no Git connection
-bunx vercel@68.0.0 project inspect ftll-site    # note its ID, prj_…
+   | Field | Value |
+   | --- | --- |
+   | Issuer | `https://token.actions.githubusercontent.com` |
+   | `aud` | `https://github.com/dan-myles` |
+   | `repository` | `dan-myles/ftll` |
+   | `repository_id` | `1497249625` (immutable; survives a rename) |
+   | `sub` | `repo:dan-myles/ftll:environment:production` |
+   | `ref` | `refs/heads/main` |
+   | `job_workflow_ref` | `dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main` |
+   | Commands | `deploy` only |
+   | Projects | `ftll` only |
 
-bunx vercel@68.0.0 oidc-policies create --name ftll-site-production \
-  --issuer https://token.actions.githubusercontent.com \
-  --claim aud=https://github.com/dan-myles \
-  --claim repository=dan-myles/ftll \
-  --claim repository_id=1497249625 \
-  --claim sub=repo:dan-myles/ftll:environment:production \
-  --claim ref=refs/heads/main \
-  --claim job_workflow_ref=dan-myles/ftll/.github/workflows/web-deploy.yml@refs/heads/main \
-  --command deploy \
-  --project ftll-site                           # prints the policy id, pol_…
+   Every claim must match, so only this workflow file, on main, in the `production`
+   environment, can get a token, and the token can only deploy to `ftll`. The form's "Scopes
+   enabled" list shows exactly what `deploy` implies; it should be deployment access on `ftll`
+   and nothing team-wide.
+3. **GitHub.** dan-myles/ftll → Settings → Environments → `production`, limited to the `main`
+   branch, with two environment variables (neither is secret): `VERCEL_ORG_ID` (the team id,
+   `team_…`, from Dan's Projects → Settings → General) and `VERCEL_PROJECT_ID` (`ftll`'s id,
+   `prj_…`, from its Settings → General). Optionally, a required reviewer approves each deploy.
 
-bunx vercel@68.0.0 oidc-policies inspect <pol_…> --json   # review the granted scopes
-bunx vercel@68.0.0 logout
-```
+No secret is stored anywhere for production deploys. The same policy can be made from the CLI:
+`vercel oidc-policies create` with one `--claim` per row, `--command deploy` and
+`--project ftll`; `vercel oidc-policies inspect <pol_…> --json` lists its scopes.
 
-What the policy pins, all at once: this repository, by name and by its immutable id; the
-`production` environment (only main may use it); the main branch; and this workflow file on
-main. Only `deploy` is allowed, only on `ftll-site`. `inspect` lists the exact scopes `deploy`
-implies; expect deployment read and write on that project and nothing team-wide. If they're
-broader, delete the policy (`oidc-policies delete`) and don't continue.
+## First deploy: validation
 
-The team id (`team_…`) is in Dan's Projects → Settings → General.
+The merge that lands `web-deploy.yml` changes `web/**` and the workflow, so it starts the first
+run. Check, in order:
 
-Then in GitHub, on dan-myles/ftll:
+1. Actions → Deploy the site: the run is on main, in the `production` environment.
+2. The Deploy step passes the exchange. A failure there prints only "Vercel issued no token" and
+   means a claim didn't match the policy; nothing was deployed.
+3. The log shows `[Vercel.Deploy]` succeeding and a `https://…vercel.app` deployment URL. No
+   token appears: both are masked, and the step never prints them.
+4. `https://project-2fo6b.vercel.app/` and the deployment URL serve the server-rendered page over
+   HTTPS (`<title>FTLL: something is coming</title>` in `curl -s` output), `/og.png` returns an
+   image, and an unknown path returns 404.
+5. Lighthouse (mobile) on the production URL.
 
-1. Settings → Environments → New environment → `production`.
-2. Deployment branches and tags → Selected branches and tags → Add rule → `main`.
-3. Optionally, Required reviewers → yourself, to approve each production deploy.
-4. Environment variables (not secrets; neither value is secret):
-   `VERCEL_ORG_ID` = the `team_…` id, `VERCEL_PROJECT_ID` = the `prj_…` id.
-
-No secret goes into GitHub. Don't install the Vercel GitHub app ("Add GitHub Scope" in the
-dashboard form): the CLI policy doesn't need it, and it would grant Vercel access to the
-repository.
-
-**First run, to validate.** Actions → Deploy the site → Run workflow (main). It should end with
-the deployment's URL, and `https://ftll-site.vercel.app` should serve the page. If the exchange
-fails with `Not authorized.`, a claim didn't match: compare the policy with the job's claims
-(the step never prints the token).
+To roll back: the project's Deployments → the previous good deployment → Instant Rollback (or
+Promote). The first deployment has no predecessor; if it's bad, fix forward, or remove it from
+the Deployments list so the domain shows nothing again.
 
 ## Production deploys
 
@@ -184,8 +189,8 @@ Need a token for the operator's own account in `web/infra/.env` (template:
 
 | Stage | Vercel project | Deployment |
 | --- | --- | --- |
-| `preview` | `ftll-site-preview` | preview, behind Vercel's login |
-| anything else, by default `live_$USER` | `ftll-site-<stage>` | preview, behind Vercel's login |
+| `preview` | `ftll-preview` | preview, behind Vercel's login |
+| anything else, by default `live_$USER` | `ftll-<stage>` | preview, behind Vercel's login |
 
 ```sh
 task plan:site                 # what a deploy to your personal stage would change
@@ -208,12 +213,13 @@ at the registrar and wait until `dig NS ftll.io +short` shows Cloudflare's. Only
 
 0. **Credentials, for this step only.** A Cloudflare API token (custom: Zone · Zone · Read and
    Zone · DNS · Edit, on the ftll.io zone only, with a short expiry), and a Vercel token that can
-   add domains to `ftll-site` (project-scoped to `ftll-site`). The owner puts them in
+   add domains to `ftll` (project-scoped to `ftll`). The owner puts them in
    `web/infra/.env` with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_ZONE_ID`, runs the steps, then
    revokes both tokens and deletes the file. Nothing stays in CI. Alternatively, steps 6 and 7
-   can be done in the dashboards: add the two domains under `ftll-site` → Settings → Domains,
+   can be done in the dashboards: add the two domains under `ftll` → Settings → Domains,
    then create the two records it shows in Cloudflare, DNS only.
-1. **Production is live** at `https://ftll-site.vercel.app`, deployed by CI.
+1. **Production is deployed** by CI, and `https://project-2fo6b.vercel.app/` serves the page
+   (see First deploy: validation).
 2. **Export the zone**: `task dns:export`. Keep the file; it's the rollback. Note the ids of any
    A, AAAA or CNAME records at ftll.io and www.ftll.io.
 3. **Lower their TTL** a day ahead if it's long (the dashboard, or leave it: proxied and "Auto"
@@ -224,7 +230,7 @@ at the registrar and wait until `dig NS ftll.io +short` shows Cloudflare's. Only
    `bun run --cwd web/infra dns:release ~/.ftll-coord/dns/<export>.json <record id>`. It deletes
    only an apex or www address record that's in the export and unchanged since. From here, the
    domain doesn't resolve until step 6 finishes, so run 5 and 6 back to back.
-6. **Apply**: `task domain:deploy`. It adds ftll.io and www.ftll.io to `ftll-site` (www
+6. **Apply**: `task domain:deploy`. It adds ftll.io and www.ftll.io to `ftll` (www
    redirecting to the apex with a 308), then creates the A and CNAME records Vercel recommends,
    DNS only.
 7. **Verification**: if the deploy's output shows `verified: false` with a TXT challenge, Vercel

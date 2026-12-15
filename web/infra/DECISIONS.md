@@ -23,7 +23,7 @@ code in `lib/`, hand-written providers in `providers/`, deploy steps in `actions
   changes, tracked or not; a change between plan and apply fails the deploy rather than shipping
   what wasn't planned.
 - `release/index.ts`: production deploys only from CI, and the stack owns no resource. The
-  project `ftll-site` is made once by hand and named by its id, so Alchemy never creates, adopts,
+  project `ftll` is made once by hand and named by its id, so Alchemy never creates, adopts,
   changes or deletes it, and the run's state is in memory. A clean runner has nothing to lose or
   reconcile, which is why no durable state backend (Cloudflare's store, a private repository)
   is needed (the owner, 2026-12-15: production from CI, state safe on clean runners, nothing
@@ -31,14 +31,14 @@ code in `lib/`, hand-written providers in `providers/`, deploy steps in `actions
   and killed midway.
 - `.github/workflows/web-deploy.yml`: the job swaps its GitHub OIDC token for a short-lived
   Vercel CLI token (Vercel's documented exchange), under a policy pinned to this repository,
-  the `production` environment, main and this workflow, allowing only `deploy` on `ftll-site`.
+  the `production` environment, main and this workflow, allowing only `deploy` on `ftll` (policy `ftll-production-ci`).
   No Vercel secret is stored. The exchange is inline rather than `vercel/authenticate-cli-action`
   (11 days old when this was written) so the token never leaves the step.
 - `actions/deploy.ts` (`lock`): one deploy per checkout, since the build writes one
   `.vercel/output`; the lock names its process so a killed deploy's lock is taken over. CI
   serializes per stage with its concurrency group.
 - `lib/stage.ts`: each preview or personal stage owns its own Vercel project
-  (`ftll-site-<stage>`), so destroying a stage deletes only what it made. They make preview
+  (`ftll-<stage>`), so destroying a stage deletes only what it made. They make preview
   deployments, which Standard Protection keeps behind the account's login, so no second public
   copy of the site exists. `site/index.ts` refuses `prod`.
 - `lib/state.ts`: preview and personal stages keep local state (`web/infra/.alchemy/`,

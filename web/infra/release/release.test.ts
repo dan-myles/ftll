@@ -233,7 +233,7 @@ test(
   "without a prj_ and team_ id it deploys nothing",
   async () => {
     await rm(log, { force: true })
-    const byName = await release({ VERCEL_PROJECT_ID: "ftll-site" }).done
+    const byName = await release({ VERCEL_PROJECT_ID: "ftll" }).done
     const noTeam = await release({ VERCEL_ORG_ID: "" }).done
     expect(byName.code).not.toBe(0)
     expect(noTeam.code).not.toBe(0)
