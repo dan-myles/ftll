@@ -165,7 +165,8 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
         rt.frame(1.0 / 60.0);
         *took.lock().unwrap()
     };
-    let open = timed(&mut rt, |s, tx| s.open_palette(tx));
+    // What ⌘K runs, guard included: a sheet that holds the screen keeps the palette shut.
+    let open = timed(&mut rt, |s, tx| s.toggle_palette(tx));
     assert!(
         rt.find("palette-query").is_some(),
         "drawn in the frame that opened it"
@@ -222,7 +223,7 @@ fn the_palette_opens_in_one_frame_over_fifty_thousand_threads_after_a_change() {
             rt.update(move |s, _| s.apply(change));
             rt.frame(1.0 / 60.0);
             let started = Instant::now();
-            rt.update(|s, tx| s.open_palette(tx));
+            rt.update(|s, tx| s.toggle_palette(tx));
             rt.frame(1.0 / 60.0);
             let took = started.elapsed();
             assert!(

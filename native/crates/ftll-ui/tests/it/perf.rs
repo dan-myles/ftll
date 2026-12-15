@@ -244,6 +244,22 @@ fn connected(state: &mut State) {
     });
 }
 
+/// Opens the palette as a person does, with ⌘K through the keymap, and draws the frame it opens
+/// in: a sheet that holds the screen keeps it shut, and a probe that would time a palette nobody
+/// can open there fails instead.
+fn command_k(rt: &mut Runtime<State>) {
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('k'),
+        mods: rune::Mods {
+            cmd: true,
+            ..rune::Mods::default()
+        },
+    });
+    // The keymap runs in the frame: the palette shows in this one.
+    rt.frame(FRAME);
+    assert!(rt.state.palette.open, "⌘K opened the palette");
+}
+
 fn runtime(state: State) -> Runtime<State> {
     let env = Env {
         system_dark: true,
@@ -402,8 +418,7 @@ fn report() {
     // The palette over 50,000 threads.
     let mut rt = opened(50_000, 10);
     let started = Instant::now();
-    rt.update(|s, tx| s.open_palette(tx));
-    rt.frame(FRAME);
+    command_k(&mut rt);
     emit("palette.open", 50_000, started.elapsed());
     palette_keys(&mut rt);
     waiting_keys();
@@ -453,8 +468,7 @@ fn open_over_thread() -> Duration {
     rt.update(move |s, _| s.apply(change));
     rt.frame(FRAME);
     let started = Instant::now();
-    rt.update(|s, tx| s.open_palette(tx));
-    rt.frame(FRAME);
+    command_k(&mut rt);
     let elapsed = started.elapsed();
     assert!(rt.find("palette-query").is_some());
     elapsed
@@ -483,10 +497,8 @@ fn status_during_search() {
     let best = (0..3)
         .map(|_| {
             let mut rt = opened(50_000, 10);
-            rt.update(|s, tx| {
-                s.open_palette(tx);
-                s.palette.query = rune::TextEdit::new("mig");
-            });
+            command_k(&mut rt);
+            rt.update(|s, _| s.palette.query = rune::TextEdit::new("mig"));
             rt.frame(FRAME);
             rt.settle_all();
             rt.frame(FRAME);
@@ -671,8 +683,7 @@ fn palette_keys(rt: &mut Runtime<State>) -> Duration {
 fn typing_over_fifty_thousand_threads() {
     let _alone = budget_alone();
     let mut rt = opened(50_000, 10);
-    rt.update(|s, tx| s.open_palette(tx));
-    rt.frame(FRAME);
+    command_k(&mut rt);
     let best = (0..3).map(|_| palette_keys(&mut rt)).min().unwrap();
     assert!(best < Duration::from_micros(8_333), "best p99 {best:?}");
 }
@@ -687,8 +698,7 @@ fn waiting_keys() -> Duration {
     }
     let mut rt = runtime(state);
     rt.frame(FRAME);
-    rt.update(|s, tx| s.open_palette(tx));
-    rt.frame(FRAME);
+    command_k(&mut rt);
     let mut keys = Vec::with_capacity(180);
     for _ in 0..180 {
         let started = Instant::now();
