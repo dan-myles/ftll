@@ -1,4 +1,4 @@
-//! Regressions from the re-review of #5: what the satellite does with messages admitted before a restart
+//! Regressions: what the satellite does with messages admitted before a restart
 //! that the backend may not have. Each case seeds the outbox as a crash would leave it, reopens,
 //! and races the user's next commands against the replay. A command for a thread with deliveries
 //! from before the restart recovers them first, under that thread's gate, whether or not the
@@ -375,7 +375,7 @@ async fn an_undelivered_message_can_be_discarded() {
     assert!(s.sent().is_empty());
 }
 
-/// Third review of #5: "Not delivered" only when the backend said no; a send that broke off is
+/// "Not delivered" only when the backend said no; a send that broke off is
 /// unconfirmed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refusal_and_a_broken_off_send_are_told_apart() {
@@ -401,7 +401,7 @@ async fn a_refusal_and_a_broken_off_send_are_told_apart() {
     );
 }
 
-/// Regression (sixth review of #5): a refusal of a replay marked the message Refused, though an
+/// Regression: a refusal of a replay marked the message Refused, though an
 /// earlier attempt may have arrived. Startup replay, Retry, drain and Send now share the rule:
 /// only a message never sent before can be refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -433,7 +433,7 @@ async fn a_refused_replay_stays_unconfirmed() {
     );
 }
 
-/// Regression (third review of #5): an accepted Retry reserved its run and receipt, but the row
+/// Regression: an accepted Retry reserved its run and receipt, but the row
 /// stayed failed until the send, so a crash in between lost the retry: the run was interrupted,
 /// the receipt said accepted, and nothing sent it. Now the row goes back to waiting in the same
 /// transaction, and recovery sends it, once.
@@ -485,7 +485,7 @@ async fn a_retry_accepted_before_a_crash_is_sent_once_after_it() {
     assert_eq!(s.backend.sent.lock().unwrap().len(), 1, "still once");
 }
 
-/// Regression (third review of #5): with no backend (`--no-opencode`), recovery reserved a run
+/// Regression: with no backend (`--no-opencode`), recovery reserved a run
 /// for each delivery and then had nothing to send it with, so the thread showed running forever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_a_backend_recovered_messages_wait_as_undelivered() {
@@ -793,7 +793,7 @@ async fn sent_within(s: &Setup, count: usize) -> bool {
     .is_ok()
 }
 
-/// Regression (fourth and fifth reviews of #5): a message admitted to start a run went out as a
+/// Regression: a message admitted to start a run went out as a
 /// steer and joined work the backend had started on its own. Now it goes as a start; a busy
 /// backend takes nothing, and the message goes back to the head of the queue, visible there. It
 /// goes when that work completes, with a new id, since the backend never had the first.
@@ -862,7 +862,7 @@ async fn returned_and_held() -> Setup {
     s
 }
 
-/// Regression (sixth review of #5): removing a message that may already have arrived erased it,
+/// Regression: removing a message that may already have arrived erased it,
 /// though OpenCode might be answering it. Now it stays in the transcript, discarded, in its own
 /// place and run, with its bytes, and isn't sent again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -961,7 +961,7 @@ fn returned_at_stop_with(outcome: RunOutcome, maybe_received: bool) -> Setup {
     restart(dir, threads, items)
 }
 
-/// Regression (sixth review of #5): a restart right after a message came back, its backend run
+/// Regression: a restart right after a message came back, its backend run
 /// already completed, left it in the queue with nothing to send it. Startup now drains a queue
 /// that's due, as the end of a run would; Stop and failure still hold.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -982,7 +982,7 @@ async fn a_queue_due_at_a_restart_still_sends() {
     assert_eq!(held.snapshot(0).await.queue.len(), 1);
 }
 
-/// Regression (fifth review of #5): the backend's run ended before the Busy answer came back, so
+/// Regression: the backend's run ended before the Busy answer came back, so
 /// nothing was left to send the message. Both orders now converge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_busy_answer_after_the_backends_run_ended_still_sends() {
@@ -1006,7 +1006,7 @@ async fn a_busy_answer_after_the_backends_run_ended_still_sends() {
     assert_eq!(s.intents(), [("must go".to_owned(), Intent::Start)]);
 }
 
-/// Regression (fifth review of #5): a replay that met a busy backend lost its uncertainty. It
+/// Regression: a replay that met a busy backend lost its uncertainty. It
 /// comes back marked as possibly received, still goes as a replay (so the backend reads back
 /// what it may have finished), and keeps its first id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1025,7 +1025,7 @@ async fn a_replay_the_backend_was_too_busy_for_stays_a_replay() {
     assert!(sent.replay, "it still owes a read-back");
 }
 
-/// Regression (fifth review of #5): when the backend's own work was stopped, a waiting replay
+/// Regression: when the backend's own work was stopped, a waiting replay
 /// was marked Refused, though it may have arrived before the restart. Now it waits in the queue,
 /// as queued messages do after Stop, still marked as possibly received; it can't be edited, and
 /// Send now sends it as a replay with its first id.
@@ -1188,7 +1188,7 @@ fn earlier_then_returned() -> (Setup, TurnItemId) {
     (restart(dir, threads, items), earlier)
 }
 
-/// Regression (seventh review of #5): rewinding to an earlier message deleted a returned message's
+/// Regression: rewinding to an earlier message deleted a returned message's
 /// item, row and bytes but left its queue entry, which then went as text alone. Now the entry
 /// becomes an ordinary queued message that keeps its bytes, and goes as a new message (the rewind
 /// took the old one out of the session).
@@ -1230,7 +1230,7 @@ async fn a_rewind_past_a_returned_message_keeps_its_attachments() {
     assert!(!sent.replay);
 }
 
-/// Seventh review of #5: a queued message whose link broke can't go without what it was sent
+/// A queued message whose link broke can't go without what it was sent
 /// with; it says so instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_broken_link_is_refused_not_sent_without_its_bytes() {
@@ -1250,7 +1250,7 @@ async fn a_broken_link_is_refused_not_sent_without_its_bytes() {
     assert!(s.sent().is_empty());
 }
 
-/// Regression (seventh review of #5): after `/clear`, a returned message went to the new session
+/// Regression: after `/clear`, a returned message went to the new session
 /// but stayed in its old place, before the clear, where it couldn't be rewound to. Now it goes as
 /// a new item of the new session, with its bytes; the original stays discarded if it may have
 /// reached the old session, and goes if it never did.

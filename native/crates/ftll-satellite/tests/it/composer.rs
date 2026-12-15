@@ -329,7 +329,7 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
         "what went, files in the order their bytes are kept, then folders"
     );
 
-    // Third review of #5: the transcript names attachments; their bytes come one at a time, on
+    // The transcript names attachments; their bytes come one at a time, on
     // request, for a preview.
     let snapshot = snapshot(daemon.addr, &thread).await;
     let line = serde_json::to_string(&snapshot).unwrap();

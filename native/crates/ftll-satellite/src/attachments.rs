@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(missing.unwrap_err().code, ErrorCode::BadRequest);
     }
 
-    /// Regression (review of #5): paths had to exist but could be anywhere.
+    /// Regression: paths had to exist but could be anywhere.
     #[test]
     fn paths_outside_the_project_are_refused_however_they_get_there() {
         let outside = tempfile::tempdir().unwrap();
@@ -320,7 +320,7 @@ mod tests {
         }
     }
 
-    /// Regression (re-review of #5): a project reached through a symlink, or spelled in another
+    /// Regression: a project reached through a symlink, or spelled in another
     /// case, was outside itself.
     #[cfg(unix)]
     #[test]
@@ -366,7 +366,7 @@ mod tests {
         assert!(prompt_files(&resolved.files).is_empty());
     }
 
-    /// Regression (review of #5): only each attachment's own size was limited.
+    /// Regression: only each attachment's own size was limited.
     #[test]
     fn counts_and_total_bytes_are_limited_too() {
         let file = |n: usize| Attachment::Inline {
@@ -387,7 +387,7 @@ mod tests {
         assert!(check("x", &[big]).is_err());
     }
 
-    /// Regression (re-review of #5): files were read whole before the total was checked.
+    /// Regression: files were read whole before the total was checked.
     #[test]
     fn reading_stops_at_the_messages_remaining_budget() {
         let root = tempfile::tempdir().unwrap();

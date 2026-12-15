@@ -127,7 +127,7 @@ fn random_histories_keep_every_invariant() {
 }
 
 /// Seeds of the 50k sweep that fail a strict check and are listed apart, by kind, until a unit
-/// fixes them. S4 fixed composer's 34 (PR #5; pinned in `scenarios`): keep it empty.
+/// fixes them. The composer's 34 are fixed and pinned in `scenarios`: keep it empty.
 const DEFERRED: &[(u64, &str)] = &[];
 
 // Thread transfer (H9)
