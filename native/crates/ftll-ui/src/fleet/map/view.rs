@@ -6,9 +6,9 @@
 
 use ftll_protocol::flows::{FlowKind, LinkFlow};
 use ftll_protocol::machine::Route;
-use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, col, el, row};
+use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, canvas_with_live, col, el, row};
 
-use super::{Kind, MAX_PARTICLES, Node, PULSE, Placed, link_of, placed, rate_words, visible_rates};
+use super::{Kind, MAX_PARTICLES, Node, PULSE, Placed, Pulse, link_of, placed, rate_words, visible_rates};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::Tone;
@@ -24,7 +24,8 @@ const SIDE: f32 = 340.0;
 const FIELD_MARGIN: f32 = 80.0;
 /// The dots' one speed along a link, in points a second, and the gap in a trail.
 const SPEED: f32 = 72.0;
-const TRAIL: [(f32, f32); 3] = [(5.0, 0.45), (10.0, 0.25), (15.0, 0.1)];
+/// A dot's trail: how far back it reaches, and its ink's alpha.
+const TRAIL: (f32, f32) = (14.0, 0.3);
 /// Points each curve is drawn through.
 const STEPS: usize = 32;
 
@@ -145,8 +146,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     let centre = nodes.first().map(place).unwrap_or([w / 2.0, h / 2.0]);
 
     let mut lines = Shape::new();
-    let mut traffic = Shape::new();
-    let mut count = 0usize;
+    let mut lanes: Vec<(Curve, LinkFlow, Vec<Pulse>)> = Vec::new();
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
         let to = place(p);
@@ -175,12 +175,21 @@ pub fn view(s: &State, th: &Theme) -> El {
         };
         lines = curve.stroke(lines, stroke, weight, ink);
         if let Some(l) = link.filter(|_| p.online) {
-            if !reduced && count < MAX_PARTICLES {
-                traffic = flow(s, th, traffic, &curve, l, &mut count);
-                traffic = pulses(s, th, traffic, &curve, &p.node);
-            }
             let (mid, _) = curve.at(curve.len() / 2.0);
             chips.push(chip(s, th, p, l, route, mid));
+            let pulses: Vec<Pulse> = s
+                .fleet
+                .map
+                .pulses
+                .iter()
+                .filter(|q| q.node == p.node)
+                .cloned()
+                .collect();
+            if !reduced && (rate > 0 || !pulses.is_empty()) {
+                let mut l = l.clone();
+                l.rates.retain(|r| !s.fleet.map.hidden.contains(&r.kind));
+                lanes.push((curve, l, pulses));
+            }
         }
     }
     let cards = nodes.iter().map(|p| card(s, th, p, place(p)));
@@ -212,7 +221,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .on_key(move |s: &mut State, k: &KeyEvent, _: &mut Tx| keys(s, k, &order))
         .child(field)
         .child(canvas(lines).key("map-links").absolute(0.0, 0.0).size(w, h))
-        .children((count > 0).then(|| canvas(traffic).key("map-traffic").absolute(0.0, 0.0).size(w, h)))
+        .children((!lanes.is_empty()).then(|| traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h)))
         .children(chips)
         .children(cards)
         .child(bar(s, th, h))
@@ -252,17 +261,43 @@ fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme) -> Shape {
     shape
 }
 
-/// A link's traffic: for each kind not filtered out, dots toward the side that receives, all at
-/// one speed, as many as the log of the rate, each with a short fading trail. The way out and the
-/// way back run 5 pt apart.
-fn flow(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, link: &LinkFlow, count: &mut usize) -> Shape {
-    let len = curve.len().max(1.0);
-    let clock = s.fleet.map.clock as f32;
-    for (k, r) in link.rates.iter().enumerate() {
-        if s.fleet.map.hidden.contains(&r.kind) {
-            continue;
+/// The traffic canvas: built with the view, painted at the map's ticker, so dots move without
+/// rebuilding the screen.
+fn traffic(s: &State, th: &Theme, lanes: Vec<(Curve, LinkFlow, Vec<Pulse>)>) -> El {
+    let ticker = s.fleet.map.ticker.clone();
+    let inks = th.flow;
+    let rev = ticker.rev().clone();
+    canvas_with_live(&rev, move |_, _, mut shape| {
+        let clock = ticker.get();
+        let mut count = 0usize;
+        for (curve, link, pulses) in &lanes {
+            shape = flow(&inks, clock as f32, shape, curve, link, &mut count);
+            shape = pulse(&inks, clock, shape, curve, pulses);
         }
-        let ink = kind_ink(th, r.kind);
+        shape
+    })
+    .key("map-traffic")
+}
+
+/// A traffic kind's colour, from the theme's flow inks.
+fn ink_of(inks: &[rune::Color; 6], kind: FlowKind) -> rune::Color {
+    inks[FlowKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)]
+}
+
+/// A link's traffic: for each kind shown, dots toward the side that receives, all at one speed,
+/// as many as the log of the rate, each with a short trail. The way out and the way back run
+/// 5 pt apart.
+fn flow(
+    inks: &[rune::Color; 6],
+    clock: f32,
+    mut shape: Shape,
+    curve: &Curve,
+    link: &LinkFlow,
+    count: &mut usize,
+) -> Shape {
+    let len = curve.len().max(1.0);
+    for (k, r) in link.rates.iter().enumerate() {
+        let ink = ink_of(inks, r.kind);
         for (bytes, out) in [(r.out_bytes, true), (r.in_bytes, false)] {
             if bytes == 0 {
                 continue;
@@ -281,10 +316,10 @@ fn flow(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, link: &LinkFlow,
                     let (p, nrm) = curve.at(d);
                     [p[0] + nrm[0] * side, p[1] + nrm[1] * side]
                 };
-                for (back, alpha) in TRAIL.iter().rev() {
-                    shape = dot(shape, along(*back), 1.6, ink.alpha(*alpha));
-                }
-                shape = dot(shape, along(0.0), 2.2, ink);
+                // One stroke for the trail, one dot for the head: two instances a dot.
+                let head = along(0.0);
+                shape = shape.line(along(TRAIL.0), head, 2.0, LineCap::Round, ink.alpha(TRAIL.1));
+                shape = dot(shape, head, 2.2, ink);
                 *count += 1;
             }
         }
@@ -293,14 +328,16 @@ fn flow(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, link: &LinkFlow,
 }
 
 /// Bursts on this link: a ring travelling it once.
-fn pulses(s: &State, th: &Theme, mut shape: Shape, curve: &Curve, node: &Node) -> Shape {
-    let clock = s.fleet.map.clock;
-    for p in s.fleet.map.pulses.iter().filter(|p| &p.node == node) {
-        let t = (((clock - p.start) / PULSE) as f32).clamp(0.0, 1.0);
+fn pulse(inks: &[rune::Color; 6], clock: f64, mut shape: Shape, curve: &Curve, pulses: &[Pulse]) -> Shape {
+    for p in pulses {
+        let t = ((clock - p.start) / PULSE) as f32;
+        if !(0.0..1.0).contains(&t) {
+            continue;
+        }
         let d = if p.out { t } else { 1.0 - t } * curve.len();
         let (c, _) = curve.at(d);
         let fade = 1.0 - t;
-        let ink = kind_ink(th, p.kind);
+        let ink = ink_of(inks, p.kind);
         let ring: Vec<[f32; 2]> = (0..=24)
             .map(|i| {
                 let a = i as f32 / 24.0 * std::f32::consts::TAU;
@@ -322,7 +359,7 @@ fn chip(s: &State, th: &Theme, p: &Placed, link: &LinkFlow, route: Option<Route>
     let figure = if rate > 0 {
         rate_words(rate)
     } else {
-        link.rtt_ms.map_or_else(|| "·".into(), |ms| format!("{ms} ms"))
+        route_chip(th, route, link.rtt_ms)
     };
     let w = rune::text::measure(&figure, &[], th.text(text::CAPTION), None).0 + 2.0 * space::X2;
     let h = 20.0;
@@ -342,6 +379,23 @@ fn chip(s: &State, th: &Theme, p: &Placed, link: &LinkFlow, route: Option<Route>
         .child(text::figure(th, figure).color(if rate > 0 { th.ink } else { th.ink3 }))
         .on_press(move |s: &mut State| s.map_open_link(Some(node.clone())));
     theme::motion::hover(e, th.hover)
+}
+
+/// A link's route in the connection lamp's words (O2): "LAN · 4 ms", "Relay · 38 ms", "This Mac";
+/// the route alone when its round trip isn't known.
+fn route_chip(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
+    let word = th.tr(match route {
+        Some(Route::Local) => return th.tr("This Mac").to_owned(),
+        Some(Route::Lan) => "LAN",
+        Some(Route::Direct) => "Direct",
+        Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0) => "Relay",
+        Some(Route::Ssh) => "SSH",
+        None => "Linked",
+    });
+    match rtt {
+        Some(ms) => format!("{word} · {ms} ms"),
+        None => word.to_owned(),
+    }
 }
 
 fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
@@ -402,7 +456,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
             ))
         });
     let lead: El = match p.kind {
-        Kind::You => you_mark(th),
+        _ if p.you => you_mark(th),
         Kind::Ghost => el().size(size::MARK, size::MARK),
         _ => parts::mark(th, if p.online { Status::Online } else { Status::Offline }),
     };
@@ -595,11 +649,11 @@ fn you_card(s: &State, th: &Theme) -> El {
         .w_full()
         .padding(space::X4)
         .gap(space::X2)
-        .child(text::line(th, th.tr("This app"), text::READ_STRONG).color(th.ink))
+        .child(text::line(th, super::you_name(s), text::READ_STRONG).color(th.ink))
         .child(text::caption(th, th.tr("You are here")))
         .child(text::caption(
             th,
-            route_words(th, link.and_then(|l| l.route), link.and_then(|l| l.rtt_ms)),
+            route_chip(th, link.and_then(|l| l.route), link.and_then(|l| l.rtt_ms)),
         ))
 }
 

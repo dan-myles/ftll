@@ -126,6 +126,31 @@ pub struct Map {
     sample_at: Option<i64>,
     /// Whether `fleet.flows` is followed now.
     watching: bool,
+    /// The clock the traffic canvas paints at: set each frame without rebuilding the view.
+    pub(crate) ticker: Ticker,
+}
+
+/// A clock a live canvas reads at paint time: setting it repaints that canvas alone.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Ticker {
+    rev: rune::LiveRev,
+    secs: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Ticker {
+    fn set(&self, secs: f64) {
+        self.secs
+            .store(secs.to_bits(), std::sync::atomic::Ordering::Release);
+        self.rev.bump();
+    }
+
+    pub(crate) fn get(&self) -> f64 {
+        f64::from_bits(self.secs.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    pub(crate) fn rev(&self) -> &rune::LiveRev {
+        &self.rev
+    }
 }
 
 impl Default for Map {
@@ -144,6 +169,7 @@ impl Default for Map {
             last: BTreeMap::new(),
             sample_at: None,
             watching: false,
+            ticker: Ticker::default(),
         }
     }
 }
@@ -180,12 +206,25 @@ pub struct Placed {
     pub node: Node,
     pub kind: Kind,
     pub name: String,
-    /// What it is: "Commander · runs threads", "Linux x86_64", "App".
+    /// What it is: "Your commander · runs threads", "Linux x86_64", "App".
     pub detail: String,
     pub online: bool,
     /// Its centre, in the map's own space (before pan and zoom), from the map's centre.
     pub at: [f32; 2],
     pub machine: Option<FleetMachine>,
+    /// Whether this is this app: "you are here".
+    pub you: bool,
+}
+
+/// This app's name on the map: this device's name in the fleet ("MacBook"), or "This app" when it
+/// runs on the commander's own machine.
+pub fn you_name(s: &State) -> String {
+    let viewer = s.store.flows.as_ref().and_then(|f| f.viewer.as_ref());
+    s.store
+        .fleet
+        .as_ref()
+        .and_then(|f| f.devices.iter().find(|d| Some(&d.id) == viewer))
+        .map_or_else(|| s.tr("This app").to_owned(), |d| d.name.clone())
 }
 
 /// Every node, placed. The commander sits at the centre; machines, apps and this app lie on an
@@ -197,16 +236,20 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
         return Vec::new();
     };
     let home = fleet.home.as_ref();
-    let viewer = s.store.flows.as_ref().and_then(|f| f.viewer.clone());
+    let flows = s.store.flows.as_ref();
+    let viewer = flows.and_then(|f| f.viewer.clone());
+    // This app is always its own node, linked to the commander: local, LAN or relayed.
+    let you = flows.and_then(|f| f.link(&Peer::Viewer)).is_some();
     let mut ring: Vec<Placed> = Vec::new();
     let mut commander = Placed {
         node: Node::Commander,
         kind: Kind::Commander,
         name: fleet.commander.clone(),
-        detail: s.tr("Commander").to_owned(),
+        detail: s.tr("Your commander").to_owned(),
         online: true,
         at: [0.0, 0.0],
         machine: None,
+        you: false,
     };
     let mut machines = 0;
     for m in &fleet.machines {
@@ -214,9 +257,9 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
             commander.name = m.machine.display_name().to_owned();
             let threads = m.host.as_ref().is_none_or(|h| h.roles.threads);
             commander.detail = if threads {
-                s.tr("Commander · runs threads").to_owned()
+                s.tr("Your commander · runs threads").to_owned()
             } else {
-                s.tr("Commander").to_owned()
+                s.tr("Your commander").to_owned()
             };
             commander.machine = Some(m.clone());
             continue;
@@ -235,6 +278,7 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
             online: m.machine.status == MachineStatus::Online,
             at: [0.0, 0.0],
             machine: Some(m.clone()),
+            you: false,
         });
     }
     for d in &fleet.devices {
@@ -249,17 +293,21 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
             online: d.links > 0,
             at: [0.0, 0.0],
             machine: None,
+            you: false,
         });
     }
-    ring.push(Placed {
-        node: Node::You,
-        kind: Kind::You,
-        name: s.tr("This app").to_owned(),
-        detail: s.tr("You are here").to_owned(),
-        online: true,
-        at: [0.0, 0.0],
-        machine: None,
-    });
+    if you {
+        ring.push(Placed {
+            node: Node::You,
+            kind: Kind::You,
+            name: you_name(s),
+            detail: s.tr("You are here").to_owned(),
+            online: true,
+            at: [0.0, 0.0],
+            machine: None,
+            you: true,
+        });
+    }
     if machines < 2 {
         ring.push(Placed {
             node: Node::Ghost,
@@ -269,6 +317,7 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
             online: false,
             at: [0.0, 0.0],
             machine: None,
+            you: false,
         });
     }
     let order = |k: Kind| match k {
@@ -393,16 +442,20 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         g.start = now;
     }
-    let moving = flowing || !map.pulses.is_empty() || map.gliding();
+    let gliding = map.gliding();
+    let moving = flowing || !map.pulses.is_empty() || gliding;
     if moving {
         map.clock = now;
+        // Dots and pulses repaint their canvas alone; only a moving camera rebuilds the view.
+        map.ticker.set(now);
         tx.wake_at(now + 1.0 / 60.0);
     } else if let Some(g) = map.glide.take() {
         // Settled: the glide's end is the camera now.
         map.pan = g.to.0;
         map.zoom = g.to.1;
+        return true;
     }
-    moving
+    gliding
 }
 
 impl State {

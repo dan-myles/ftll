@@ -167,6 +167,9 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         "{:?}",
         text(&rt, "machines-count")
     );
+    // The Map opens first; the tiles are on the Machines tab.
+    rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
+    rt.frame(1.0 / 60.0);
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
         Some("Relayed through the commander")
@@ -248,6 +251,9 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
         "{:?}",
         text(&rt, "machines-count")
     );
+    // The Map opens first; the tiles are on the Machines tab.
+    rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
+    rt.frame(1.0 / 60.0);
     assert!(rt.find("machine-this-mac").is_some());
     press(&mut rt, "pair-machine");
     // A machine starts as a thread satellite: threads and 3D.

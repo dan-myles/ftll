@@ -1,10 +1,10 @@
 //! The fleet map's scenes: the Boat fleet (this Mac the commander, studio a build and simulator
-//! machine, pi offline, Boat machines, the laptop app) with live traffic: a build offload to
+//! machine, pi offline, Boat machines, this MacBook) with live traffic: a build offload to
 //! studio, a device mirror from it, and a 3D scene from a Boat machine, all forwarded to the app.
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::flows::{FlowKind, Flows, LinkFlow, Peer, Rate};
-use ftll_protocol::machine::Route;
+use ftll_protocol::machine::{DeviceId, Route};
 use ftll_protocol::rpc::StreamItem;
 
 use crate::app::State;
@@ -54,17 +54,11 @@ pub fn flows() -> Flows {
                 rtt_ms: Some(112),
                 rates: vec![],
             },
-            LinkFlow {
-                peer: Peer::App(ftll_protocol::machine::DeviceId("dev_laptop".into())),
-                route: Some(Route::Lan),
-                rtt_ms: Some(4),
-                rates: vec![rate(FlowKind::Turns, 9_000, 1_200)],
-            },
-            // This Mac's own app, watching: the mirror and the 3D scene come to it.
+            // The MacBook, watching from across the room: the mirror and the 3D scene come to it.
             LinkFlow {
                 peer: Peer::Viewer,
-                route: Some(Route::Local),
-                rtt_ms: Some(1),
+                route: Some(Route::Lan),
+                rtt_ms: Some(4),
                 rates: vec![
                     rate(FlowKind::Turns, 14_000, 1_800),
                     rate(FlowKind::Devices, 1_600_000, 2_400),
@@ -72,7 +66,23 @@ pub fn flows() -> Flows {
                 ],
             },
         ],
-        viewer: None,
+        viewer: Some(laptop()),
+    }
+}
+
+fn laptop() -> DeviceId {
+    DeviceId("dev_laptop".into())
+}
+
+/// The laptop is this app: a MacBook, linked to its commander.
+fn macbook(s: &mut State) {
+    if let Some(fleet) = s.store.fleet.as_mut() {
+        for d in &mut fleet.devices {
+            if d.id == laptop() {
+                d.name = "MacBook".into();
+                d.links = 1;
+            }
+        }
     }
 }
 
@@ -80,14 +90,7 @@ pub fn flows() -> Flows {
 pub fn map(s: &mut State) {
     crate::boat::scenes::screen(s);
     s.fleet.tab = Tab::Map;
-    // The laptop is linked now: its traffic is the app's.
-    if let Some(fleet) = s.store.fleet.as_mut() {
-        for d in &mut fleet.devices {
-            if d.id.0 == "dev_laptop" {
-                d.links = 1;
-            }
-        }
-    }
+    macbook(s);
     s.apply(Update::Stream {
         topic: Topic::Flows,
         item: StreamItem::Flows(Box::new(flows())),
@@ -101,34 +104,33 @@ pub fn node(s: &mut State) {
     s.map_select(Some(super::Node::Machine("studio".into())));
 }
 
-/// The Map with the laptop's link open: its lanes and rates.
+/// The Map with this app's link open: its lanes and rates.
 pub fn link(s: &mut State) {
     map(s);
-    s.map_open_link(Some(super::Node::App(ftll_protocol::machine::DeviceId(
-        "laptop".into(),
-    ))));
+    s.map_open_link(Some(super::Node::You));
 }
 
-/// A fleet of one: the commander and this app, and the place for a second machine.
+/// A fleet of one: the commander, this MacBook linked to it, and the place for a second machine.
 pub fn one(s: &mut State) {
     crate::machines::scenes::screen(s);
     if let Some(fleet) = s.store.fleet.as_mut() {
         let home = fleet.home.clone();
         fleet.machines.retain(|m| Some(&m.machine.id) == home.as_ref());
-        fleet.devices.clear();
+        fleet.devices.retain(|d| d.id == laptop());
     }
     s.fleet.tab = Tab::Map;
+    macbook(s);
     s.apply(Update::Stream {
         topic: Topic::Flows,
         item: StreamItem::Flows(Box::new(Flows {
             at: 0,
             links: vec![LinkFlow {
                 peer: Peer::Viewer,
-                route: Some(Route::Local),
-                rtt_ms: Some(1),
+                route: Some(Route::Lan),
+                rtt_ms: Some(4),
                 rates: vec![rate(FlowKind::Turns, 18_000, 2_600)],
             }],
-            viewer: None,
+            viewer: Some(laptop()),
         })),
     });
     s.fleet.map.clock = 1.3;

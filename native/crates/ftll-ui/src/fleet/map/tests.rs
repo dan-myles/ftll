@@ -69,12 +69,11 @@ fn text(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     let (mut rt, watched) = runtime(scenes::map, false);
-    // Every node: the commander, its machines, the laptop, and this app; and the traffic drawn.
+    // Every node: the commander, its machines, and this MacBook; and the traffic drawn.
     for key in [
         "map-node-commander",
         "map-node-m-studio",
         "map-node-m-pi",
-        "map-node-a-dev_laptop",
         "map-node-you",
         "map-link-m-studio",
         "map-traffic",
@@ -86,6 +85,13 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
         [true],
         "it follows fleet.flows while it shows"
     );
+    let you = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("map-node-you"))
+        .and_then(|e| e.label)
+        .unwrap_or_default();
+    assert_eq!(you, "MacBook, You are here");
     // studio's build offload, mirror and logs, in one readout.
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
 
@@ -142,4 +148,6 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.find("map-node-ghost").is_some(),
         "a place for the next machine"
     );
+    // The commander and this app, linked: local, here.
+    assert!(rt.find("map-node-you").is_some(), "you are here");
 }
