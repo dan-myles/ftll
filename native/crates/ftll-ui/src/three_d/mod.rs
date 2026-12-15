@@ -37,6 +37,9 @@ pub struct Frame {
     pub draft: bool,
     /// A serial, so each new picture is a new element and cross-fades in.
     pub serial: u64,
+    /// The camera framed anew for it (the model outgrew the frames before it): a cut, not a
+    /// cross-fade between two framings (`ftll_protocol::scene::FrameHead::reframed`).
+    pub reframed: bool,
 }
 
 impl std::fmt::Debug for Frame {
@@ -45,6 +48,7 @@ impl std::fmt::Debug for Frame {
             .field("take", &self.take)
             .field("draft", &self.draft)
             .field("serial", &self.serial)
+            .field("reframed", &self.reframed)
             .finish()
     }
 }
@@ -161,12 +165,18 @@ impl Watch {
 
     /// Adds `image` as `take`'s frame: a newer picture of a take replaces its last one.
     pub fn add(&mut self, take: u32, image: rune::Image, quality: Quality) {
+        self.add_framed(take, image, quality, false);
+    }
+
+    /// [`Watch::add`], saying whether the camera framed anew for this picture.
+    pub fn add_framed(&mut self, take: u32, image: rune::Image, quality: Quality, reframed: bool) {
         self.serial += 1;
         let frame = Frame {
             take,
             image,
             draft: quality == Quality::Draft,
             serial: self.serial,
+            reframed,
         };
         match self.frames.iter().position(|f| f.take == take) {
             Some(i) => {
@@ -341,7 +351,7 @@ pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
             StageEvent::Stage(stage) => watch.stage = stage,
             StageEvent::Frame(head, png) => {
                 if let Some(images) = &images {
-                    watch.add(head.take, images.load(png), head.quality);
+                    watch.add_framed(head.take, images.load(png), head.quality, head.reframed);
                 }
             }
             StageEvent::Interrupted => watch.interrupted = true,

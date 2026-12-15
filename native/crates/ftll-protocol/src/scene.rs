@@ -65,6 +65,11 @@ pub struct FrameHead {
     pub quality: Quality,
     /// How long Baku took, in milliseconds.
     pub render_ms: u32,
+    /// The camera framed anew for this frame, because the model outgrew the framing the frames
+    /// before it shared: a viewer cuts to it rather than cross-fading two framings. Absent
+    /// (false) from a machine that keeps no framing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reframed: bool,
 }
 
 /// What comes down a stage lane.
@@ -189,6 +194,7 @@ mod tests {
                 pitch: 0.3,
                 quality: Quality::Final,
                 render_ms: 42,
+                reframed: true,
             },
             vec![1, 2, 3],
         );

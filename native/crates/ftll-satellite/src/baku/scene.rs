@@ -540,7 +540,7 @@ pub async fn call(home: &Home, thread: &ThreadId, root: &Path, action: Action) -
             .await
             {
                 Ok(_) => true,
-                Err(_) => render_view(home, &session, &image, (1024, 1024), -0.9, 0.42, false).await.is_ok(),
+                Err(_) => render_view(home, &session, &image, (1024, 1024), -0.9, 0.42, false, None).await.is_ok(),
             };
             let _ = ba(home, &session, "session.shutdown", &json!({}), wait).await;
             drop(_one);
@@ -635,8 +635,19 @@ const framed = standing.length ? standing : boxes;
 const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
 for (const x of framed) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], x.a[i]); hi[i] = Math.max(hi[i], x.b[i]); }
 const meshes = framed.length;
-const mid = meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
-const radius = meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2;
+// The framing a viewer already has (`params.keep`) stays while everything framed fits inside it,
+// so takes line up and cross-fade in place. Otherwise frame anew, with headroom so a growing
+// model doesn't reframe every take, and say so.
+const keep = params.keep;
+let fits = !!keep;
+if (keep) {
+  for (const x of framed) for (const cx of [x.a[0], x.b[0]]) for (const cy of [x.a[1], x.b[1]]) for (const cz of [x.a[2], x.b[2]]) {
+    if (Math.hypot(cx - keep.mid[0], cy - keep.mid[1], cz - keep.mid[2]) > keep.radius) fits = false;
+  }
+}
+const mid = fits ? keep.mid : meshes ? [0, 1, 2].map(i => (lo[i] + hi[i]) / 2) : [0, 0, 0];
+const radius = fits ? keep.radius : (meshes ? Math.max(0.5, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2) : 2) * 1.15;
+const reframed = !!keep && !fits;
 const data = D.cameras.new('ftll-view');
 data.lens = 50;
 const cam = D.objects.new('ftll-view', data);
@@ -644,7 +655,7 @@ C.scene.collection.objects.link(cam);
 // The narrower of the two angles, so the whole scene fits either way.
 const fov = 2 * Math.atan(18 / data.lens * Math.min(1, params.aspect));
 // The bounding sphere is generous for boxy scenes: a little inside it still leaves a margin.
-const far = radius / Math.sin(fov / 2) * 1.02;
+const far = radius / Math.sin(fov / 2) * 0.9;
 cam.location = [
   mid[0] + far * Math.cos(pitch) * Math.cos(yaw),
   mid[1] + far * Math.cos(pitch) * Math.sin(yaw),
@@ -660,12 +671,30 @@ if (!lights) {
   C.scene.collection.objects.link(sun);
 }
 const out = await ba.render.frame(params.render);
-throw new Error('ftll-view:' + Math.round(out.render_ms ?? 0));
+throw new Error('ftll-view:' + JSON.stringify({ ms: Math.round(out.render_ms ?? 0), mid, radius, reframed }) + ':ftll-end');
 "#;
 
+/// Where FTLL's viewport camera looks: the sphere it frames.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Framing {
+    pub mid: [f32; 3],
+    pub radius: f32,
+}
+
+/// A frame the viewport rendered: how long it took, the framing it used, and whether it had to
+/// frame anew because the model outgrew the framing it was given.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+pub struct Viewed {
+    pub ms: u32,
+    #[serde(flatten)]
+    pub framing: Framing,
+    pub reframed: bool,
+}
+
 /// Renders `thread`'s scene from FTLL's viewport camera at `size`, `yaw` and `pitch` into `path`,
-/// with Workbench (`draft`) or EEVEE, falling back to Cycles where Baku has no GPU. Answers how
-/// long the render took. Waits behind the agent's own call, if one runs.
+/// keeping `keep`'s framing while the model fits it, with Workbench (`draft`) or EEVEE, falling
+/// back to Cycles where Baku has no GPU. Waits behind the agent's own call, if one runs.
+#[allow(clippy::too_many_arguments)]
 pub async fn view(
     home: &Home,
     scene: &Scene,
@@ -674,12 +703,14 @@ pub async fn view(
     yaw: f32,
     pitch: f32,
     draft: bool,
-) -> Result<u32, String> {
+    keep: Option<Framing>,
+) -> Result<Viewed, String> {
     let _one = scene.lock.lock().await;
-    render_view(home, &scene.session, path, size, yaw, pitch, draft).await
+    render_view(home, &scene.session, path, size, yaw, pitch, draft, keep).await
 }
 
 /// [`view`], for a caller that already holds the scene's lock.
+#[allow(clippy::too_many_arguments)]
 async fn render_view(
     home: &Home,
     session: &str,
@@ -688,7 +719,8 @@ async fn render_view(
     yaw: f32,
     pitch: f32,
     draft: bool,
-) -> Result<u32, String> {
+    keep: Option<Framing>,
+) -> Result<Viewed, String> {
     let preset = if draft { "workbench" } else { "eevee_fast" };
     let attempts = [
         // Transparent film: draft and final frames sit on the panel's own colour, so a drag
@@ -699,7 +731,7 @@ async fn render_view(
     let mut last = String::new();
     for render in attempts {
         let aspect = size.1 as f32 / size.0.max(1) as f32;
-        let params = json!({ "yaw": yaw, "pitch": pitch, "aspect": aspect, "render": render });
+        let params = json!({ "yaw": yaw, "pitch": pitch, "aspect": aspect, "render": render, "keep": keep });
         let ran = ba(
             home,
             session,
@@ -709,20 +741,15 @@ async fn render_view(
         )
         .await;
         match ran {
-            // The script always throws once it rendered: that is its way back to the scene as it was.
+            // The script always throws once it rendered: that is its way back to the scene as it
+            // was. The message carries what it did, as JSON between its two markers.
             Err(why) if why.contains("ftll-view:") => {
-                let ms = why
+                let said = why
                     .split("ftll-view:")
                     .nth(1)
-                    .and_then(|rest| {
-                        rest.chars()
-                            .take_while(char::is_ascii_digit)
-                            .collect::<String>()
-                            .parse()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                return Ok(ms);
+                    .and_then(|rest| rest.split(":ftll-end").next())
+                    .unwrap_or_default();
+                return serde_json::from_str(said).map_err(|e| format!("the viewport said {said:?}: {e}"));
             }
             Err(why) => last = why,
             Ok(_) => last = "the viewport script didn't render".into(),
@@ -916,7 +943,7 @@ mod tests {
         for (i, (yaw, draft)) in [(0.0, false), (1.5, true), (1.5, false)].into_iter().enumerate() {
             let path = data.path().join(format!("v{i}.png"));
             let started = std::time::Instant::now();
-            view(&home, &scene, &path, (480, 270), yaw, 0.4, draft)
+            view(&home, &scene, &path, (480, 270), yaw, 0.4, draft, None)
                 .await
                 .unwrap();
             times.push(started.elapsed().as_millis());
@@ -979,6 +1006,9 @@ mod tests {
         ];
         let keep = std::env::var_os("FTLL_BAKU_KEEP").map(std::path::PathBuf::from);
         let scene = scenes().get(&thread).unwrap();
+        // The framing carries from take to take, as a watching viewer's does.
+        let mut framing: Option<Framing> = None;
+        let mut reframes = Vec::new();
         for (i, step) in steps.iter().enumerate() {
             let code = format!("{paint}\n{step}");
             let ran = call(
@@ -991,10 +1021,19 @@ mod tests {
             assert!(ran.is_ok(), "step {i}: {ran:?}");
             let path = data.path().join(format!("take-{i}.png"));
             let started = std::time::Instant::now();
-            view(&home, &scene, &path, (720, 720), -0.9, 0.42, false)
+            let viewed = view(&home, &scene, &path, (720, 720), -0.9, 0.42, false, framing)
                 .await
                 .unwrap();
-            println!("take {} framed in {} ms", i + 2, started.elapsed().as_millis());
+            if viewed.reframed {
+                reframes.push(i + 2);
+            }
+            framing = Some(viewed.framing);
+            println!(
+                "take {} framed in {} ms{}",
+                i + 2,
+                started.elapsed().as_millis(),
+                if viewed.reframed { ", reframed" } else { "" }
+            );
             if let Some(keep) = &keep {
                 std::fs::copy(&path, keep.join(format!("take-{}.png", i + 1))).unwrap();
             }
@@ -1004,6 +1043,8 @@ mod tests {
             steps.len() + 1,
             "open and each step"
         );
+        // A growing lighthouse keeps its framing for most takes: each new part appears in place.
+        assert!(reframes.len() <= 2, "reframed at takes {reframes:?}");
         end(&home, &thread).await;
         let _ = std::fs::remove_dir_all(home.runtime());
     }

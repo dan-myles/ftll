@@ -194,6 +194,7 @@ fn a_watched_scene_shows_frames_turns_on_a_drag_and_stops_when_hidden() {
         pitch: 0.42,
         quality: Quality::Final,
         render_ms: 80,
+        reframed: false,
     };
     stages.feed(StageEvent::Frame(head, png));
     settle(&mut rt, |s| {
