@@ -1639,6 +1639,18 @@ impl Client {
         self.request(Request::Command(command)).await
     }
 
+    /// As [`Client::command`], or `None` when the link closes before the answer: the other side
+    /// hung up, as a commander does when it restarts on an update.
+    pub async fn try_command(&mut self, command: Command) -> Option<std::result::Result<Reply, RpcError>> {
+        let id = self.id();
+        let payload = Payload::json(&ClientRequest::new(id, Request::Command(command))).unwrap();
+        match self.link.request_raw(payload, WAIT).await {
+            Ok(reply) => Some(Ok(reply.decode().expect("a readable reply"))),
+            Err(LinkError::Remote(error)) => Some(Err(error)),
+            Err(_) => None,
+        }
+    }
+
     pub async fn next_item(&mut self) -> StreamItem {
         self.next_item_within(WAIT).await
     }

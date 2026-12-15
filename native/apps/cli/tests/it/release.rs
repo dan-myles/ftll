@@ -220,18 +220,54 @@ where
 
 const FLEET_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-async fn status(addr: std::net::SocketAddr, token: &str) -> Option<ftll_protocol::update::Status> {
-    use ftll_protocol::{Command as Wire, Reply, machine, update};
-    let mut client = tokio::time::timeout(
+/// A link to the commander at `addr`, or `None` while it restarts.
+async fn linked(addr: std::net::SocketAddr, token: &str) -> Option<ftll_testkit::Client> {
+    use ftll_protocol::machine;
+    tokio::time::timeout(
         std::time::Duration::from_secs(5),
         ftll_testkit::Client::try_connect_as(addr, Some(machine::Credential::Local(token.into()).to_auth())),
     )
     .await
     .ok()?
-    .ok()?;
-    match client.command(Wire::Update(update::Command::Status)).await {
+    .ok()
+}
+
+/// The commander's updates, or `None` while it restarts (it may hang up mid-request).
+async fn status(addr: std::net::SocketAddr, token: &str) -> Option<ftll_protocol::update::Status> {
+    use ftll_protocol::{Command as Wire, Reply, update};
+    match linked(addr, token)
+        .await?
+        .try_command(Wire::Update(update::Command::Status))
+        .await?
+    {
         Ok(Reply::Release(update::Reply::Status { status })) => Some(status),
         _ => None,
+    }
+}
+
+/// Sends `command` to the commander at `addr`, linking again while it restarts. `None` when it
+/// hung up before answering: a commander told to check a release it then applies restarts on it,
+/// and may do so before the answer goes out.
+async fn tell(
+    addr: std::net::SocketAddr,
+    token: &str,
+    log: &Path,
+    command: ftll_protocol::Command,
+) -> Option<ftll_protocol::Reply> {
+    let deadline = std::time::Instant::now() + FLEET_WAIT;
+    loop {
+        if let Some(mut client) = linked(addr, token).await {
+            return client
+                .try_command(command)
+                .await
+                .map(|reply| reply.expect("the commander's answer"));
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the commander never linked for {command:?}\n{}",
+            std::fs::read_to_string(log).unwrap_or_default()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
 }
 
@@ -318,15 +354,14 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
     // Published again, whole: the commander downloads it, puts it in place and restarts on it,
     // and the satellite follows to exactly that version.
     github.publish(&keys, &format!("v{next}"), "Fixes.", released);
-    let mut client = ftll_testkit::Client::connect_as(
+    // It may restart on the release before it answers: then there is no answer.
+    let _ = tell(
         addr,
-        Some(ftll_protocol::machine::Credential::Local(token.clone()).to_auth()),
+        &token,
+        &log,
+        Wire::Update(ftll_protocol::update::Command::Check),
     )
     .await;
-    let _ = client
-        .command(Wire::Update(ftll_protocol::update::Command::Check))
-        .await;
-    drop(client);
     let on = |version: &'static str| {
         let token = token.clone();
         move || {
@@ -353,24 +388,24 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
 
     // Nightly: the channel switched, the nightly is taken, and the satellite follows again.
     github.publish(&keys, &format!("v{nightly}"), "Nightly.", assets(&root, nightly));
-    let mut client = ftll_testkit::Client::connect_as(
+    let set = Wire::Settings(settings::Command::Set {
+        key: "updates.channel".into(),
+        level: settings::Level::Global,
+        value: Some("nightly".into()),
+        expect: None,
+    });
+    // Nothing is due, so the commander doesn't restart before it answers this.
+    assert!(
+        tell(addr, &token, &log, set).await.is_some(),
+        "the channel is set"
+    );
+    let _ = tell(
         addr,
-        Some(ftll_protocol::machine::Credential::Local(token.clone()).to_auth()),
+        &token,
+        &log,
+        Wire::Update(ftll_protocol::update::Command::Check),
     )
     .await;
-    client
-        .command(Wire::Settings(settings::Command::Set {
-            key: "updates.channel".into(),
-            level: settings::Level::Global,
-            value: Some("nightly".into()),
-            expect: None,
-        }))
-        .await
-        .unwrap();
-    let _ = client
-        .command(Wire::Update(ftll_protocol::update::Command::Check))
-        .await;
-    drop(client);
     until(
         "the commander and its satellite on the nightly",
         &log,
