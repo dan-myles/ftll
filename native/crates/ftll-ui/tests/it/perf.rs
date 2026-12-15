@@ -716,7 +716,7 @@ fn moving_through_a_thousand_waiting_threads_costs_under_one_frame() {
 
 /// A tool call starting and finishing in a 5,000-turn thread costs its turn, not the thread
 /// (the timeline rebuilds from the turn it changed): p50 under 2 ms, docs/DESIGN.md §8's CPU
-/// budget, and p99 under one 120 Hz frame. It was 344 ms at p50 before (main 9d70ed0). The best
+/// budget, and p99 under one 120 Hz frame. It was 344 ms at p50 before (2026-12-10). The best
 /// of three runs is judged: the budget is the work, and one stall on a loaded machine is the
 /// slowest of 60 samples, while a regression to a whole-thread rebuild fails every run.
 #[test]
@@ -742,7 +742,7 @@ fn a_tool_call_in_a_five_thousand_turn_thread_paints_within_a_frame() {
 /// budget is 50 ms (docs/DESIGN.md §8.1), and quiet it is 14 to 16 ms. The guard here is twice the
 /// budget, best of three runs under the module's lock: a gate machine loaded by other builds read
 /// 49.5 ms for this work, and the rebuild this guards against (quadratic in the thread's items)
-/// cost 262 ms (main 9d70ed0).
+/// cost 262 ms (2026-12-10).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1022,7 +1022,7 @@ fn a_long_transcript_with_pictures_and_visuals_scrolls_within_a_frame() {
 
 /// A swarm's Artifacts tab at the most artifacts a swarm keeps (1,000): the index is virtual, so a
 /// rebuild of its page costs the rows in view, p99 under 1 ms (0.22 to 0.28 ms; it was 0.7 to
-/// 1.2 ms when every row was built, main 696e181).
+/// 1.2 ms when every row was built, 2026-12-11).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1040,7 +1040,7 @@ fn the_artifacts_tab_rebuilds_within_1_ms_at_a_thousand_artifacts() {
 
 /// A long-lived swarm's Threads tab with Settled open, 4,500 settled threads among 50,000: the rows
 /// are virtual, so a frame costs the rows in view, p99 under 2 ms (0.2 ms quiet). Every row built,
-/// it was 4.0 to 4.5 ms a frame, and 76 ms for a frame after a shell event (main c591b44).
+/// it was 4.0 to 4.5 ms a frame, and 76 ms for a frame after a shell event (2026-12-11).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1061,7 +1061,7 @@ fn a_swarm_with_thousands_of_settled_threads_shows_them_within_2_ms() {
 /// Threads changing under a long-lived swarm's page, 50,000 threads, most of the swarm's settled:
 /// a thread in the sidebar's closed Settled fold has no row, so the list is kept and no row's key
 /// changes, and the frame costs the page, p99 under one 120 Hz frame (1.0 ms at p50 on a loaded
-/// machine). Each one built the sidebar's list again before, 11 to 12 ms at p50 (main 3ce64cf).
+/// machine). Each one built the sidebar's list again before, 11 to 12 ms at p50 (2026-12-11).
 #[test]
 #[cfg_attr(
     debug_assertions,

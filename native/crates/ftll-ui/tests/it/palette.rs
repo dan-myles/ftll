@@ -183,7 +183,7 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
 
 /// Open over 50,000 threads after a status change, from the key to the frame that draws it.
 /// Keeping the index warm leaves room for the GPU in a 120 Hz frame. It was 10.5 to
-/// 17 ms (main b96795b): a scan of the projects twice per thread, a key made per item to check
+/// 17 ms (2026-12-10): a scan of the projects twice per thread, a key made per item to check
 /// the recents, every project name copied per thread, and folding case a character at a time.
 /// The best of three opens, each after a thread's status changed.
 #[test]
