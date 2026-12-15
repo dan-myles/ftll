@@ -229,6 +229,7 @@ pub async fn candidates(commander: &Arc<Commander>) -> Vec<queue::Candidate> {
                 name: machine.name.clone(),
                 slots: host.roles.build_slots,
                 labels: host.labels,
+                dedicated: host.roles.dedicated(),
             })
         })
         .collect()

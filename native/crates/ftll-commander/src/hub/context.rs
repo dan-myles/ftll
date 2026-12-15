@@ -28,7 +28,59 @@ const LISTED: usize = 20;
 pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Result<Option<Context>> {
     let hub = project_context(core, machine, thread)?;
     // Named swarms (H7): a captain's or crew thread's block goes first.
-    crate::captain::context::merge(core, machine, thread, hub)
+    let merged = crate::captain::context::merge(core, machine, thread, hub)?;
+    // Fleet roles (F1): every thread hears where builds and simulators go, ahead of the rest.
+    Ok(match (fleet_line(core, machine), merged) {
+        (None, merged) => merged,
+        (Some(line), Some(mut context)) => {
+            context.text = format!("{line}\n{}", context.text);
+            Some(context)
+        }
+        (Some(line), None) => Some(Context {
+            role: Role::Member,
+            text: line,
+        }),
+    })
+}
+
+/// Where this thread's builds and simulators go, when another online machine takes them: the
+/// thread satellite keeps its own compute for its agents. `None` when no other machine does.
+pub fn fleet_line(core: &Core, machine: &MachineId) -> Option<String> {
+    let values = crate::settings::store::load(core.conn()).ok()?;
+    let (mut builds, mut devices) = (Vec::new(), Vec::new());
+    for other in core.machines() {
+        if &other.id == machine || other.status != ftll_protocol::machine::MachineStatus::Online {
+            continue;
+        }
+        let roles = ftll_protocol::fleet::roles(&values, &other.id);
+        if roles.build {
+            builds.push(other.name.clone());
+        }
+        if roles.devices {
+            devices.push(other.name.clone());
+        }
+    }
+    if builds.is_empty() && devices.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if !builds.is_empty() {
+        parts.push(format!(
+            "builds and test suites with ftll_build (on {})",
+            builds.join(", ")
+        ));
+    }
+    if !devices.is_empty() {
+        parts.push(format!(
+            "simulators and emulators with ftll_device (on {})",
+            devices.join(", ")
+        ));
+    }
+    Some(format!(
+        "Fleet: run {} instead of in your own shell, so this machine keeps its compute for agents. \
+Quick checks stay local: formatting, lint, type checks, one focused test.",
+        parts.join(", and ")
+    ))
 }
 
 /// The project hub's block for `thread`: `None` for a thread of a project with no hub on, or one

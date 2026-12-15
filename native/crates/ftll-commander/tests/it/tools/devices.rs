@@ -5,8 +5,11 @@
 //!   Release gives it back, and the next lease takes a new id, as Simlock requires.
 //! - A thread that settles gives its device back on the next look; a lease Simlock ended on its
 //!   own (its TTL, a lost device) is dropped; a host that isn't a device host leases nothing.
+//! - Fleet roles: a build and simulator machine takes no new thread, and a thread satellite's
+//!   builds and simulators go to it rather than staying on the satellite.
 
 use ftll_protocol::fleet;
+use ftll_protocol::placement::{self, Place};
 use ftll_protocol::settings::{self, Level};
 use ftll_protocol::sidebar::Shelf;
 use ftll_testkit::simlock::Simlock;
@@ -285,4 +288,188 @@ async fn a_watched_device_streams_pictures_through_the_commander_and_takes_a_tap
         (simlock.open_streams() == 0).then_some(())
     })
     .await;
+}
+
+/// A new thread for `project` placed by `on`.
+async fn placed(app: &mut Client, project: &Project, on: Place) -> Result<Thread, String> {
+    let command = Command::Placement(placement::Command::ThreadCreate {
+        project: project.id.clone(),
+        title: None,
+        model: None,
+        workspace: Default::default(),
+        on,
+    });
+    match app.command(command).await {
+        Ok(Reply::Thread { thread }) => Ok(thread),
+        Err(error) => Err(error.message),
+        other => panic!("expected a thread or an error, got {other:?}"),
+    }
+}
+
+/// Fleet roles: a build and simulator machine (`forge`, Runs threads off) never gets a new
+/// thread, while the thread satellite (`laptop`) does, and placement follows a role change at
+/// once. The laptop can build and host devices itself, yet its agent's build and simulator go to
+/// forge, each result saying where it ran, and the agent is told where they go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_build_machine_takes_no_threads_and_takes_the_thread_satellites_builds_and_devices() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander")).await;
+    let (laptop_lock, forge_lock) = (Simlock::start().await, Simlock::start().await);
+    let mut laptop = Daemon::start(&prepared(root.path(), "laptop")).await;
+    laptop.use_simlock(&laptop_lock);
+    laptop.dial_commander("laptop", local(&commander, addr), HEARTBEAT);
+    let forge_dir = prepared(root.path(), "forge");
+    let mut forge = Daemon::start(&forge_dir).await;
+    forge.use_simlock(&forge_lock);
+    forge.dial_commander("forge", local(&commander, addr), HEARTBEAT);
+    online(&commander, "laptop").await;
+    online(&commander, "forge").await;
+    let mut app = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    for machine in ["laptop", "forge"] {
+        set(&mut app, fleet::BUILD, machine, json!(true)).await;
+        set(&mut app, fleet::DEVICES, machine, json!(true)).await;
+        set(&mut app, fleet::LABELS, machine, json!("os=macos xcode=16.4")).await;
+    }
+    set(&mut app, fleet::THREADS, "forge", json!(false)).await;
+
+    // The project has a checkout on both; a git one on the laptop, for builds.
+    let repo = folder(root.path(), "app");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    let project = add(&mut app, &repo, "laptop", None).await;
+    add(
+        &mut app,
+        &folder(root.path(), "app-forge"),
+        "forge",
+        Some(&project),
+    )
+    .await;
+
+    // Forge takes no new thread, named or not.
+    let refused = placed(
+        &mut app,
+        &project,
+        Place::Machine {
+            machine: "forge".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.contains("doesn't run threads"), "{refused}");
+    for _ in 0..3 {
+        let auto = placed(&mut app, &project, Place::Auto).await.unwrap();
+        assert_eq!(auto.machine.as_ref().map(|m| m.as_str()), Some("laptop"));
+    }
+    // A role change counts at once, and a thread placed meanwhile stays when it's turned off.
+    set(&mut app, fleet::THREADS, "forge", json!(true)).await;
+    let on_forge = placed(
+        &mut app,
+        &project,
+        Place::Machine {
+            machine: "forge".into(),
+        },
+    )
+    .await
+    .unwrap();
+    set(&mut app, fleet::THREADS, "forge", json!(false)).await;
+    assert!(
+        placed(
+            &mut app,
+            &project,
+            Place::Machine {
+                machine: "forge".into()
+            }
+        )
+        .await
+        .is_err()
+    );
+    let kept = commander
+        .read({
+            let id = on_forge.id.clone();
+            move |core| core.thread_machine(&id).ok()
+        })
+        .await;
+    assert_eq!(kept.as_ref().map(|m| m.as_str()), Some("forge"));
+
+    // The laptop's agent is told where builds and simulators go.
+    let line = commander
+        .read(|core| ftll_commander::hub::context::fleet_line(core, &"laptop".into()))
+        .await
+        .expect("a fleet line for the laptop's threads");
+    assert!(
+        line.contains("ftll_build (on forge)") && line.contains("ftll_device (on forge)"),
+        "{line}"
+    );
+
+    // Its build runs on forge, in forge's slot, though the laptop builds too.
+    let thread = create(&mut app, &project, "laptop").await;
+    let full = app
+        .command(Command::ThreadRuntimeModeSet {
+            thread: thread.id.clone(),
+            mode: ftll_protocol::RuntimeMode::FullAccess,
+        })
+        .await;
+    assert!(full.is_ok(), "{full:?}");
+    let (built, error) = agent(
+        &mut app,
+        &commander,
+        &thread,
+        "build",
+        json!({ "action": "run", "command": "pwd", "wait": 60 }),
+    )
+    .await;
+    assert!(!error, "{built}");
+    let built = json_of(&built);
+    assert_eq!(built["state"], "succeeded", "{built:#}");
+    assert_eq!(built["host"], "forge", "{built:#}");
+    assert_eq!(built["ran_on"], "forge, the build machine");
+    // `pwd` in the build: a slot under forge's own folder, which no laptop process touches.
+    let ran_in = built["log_tail"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with('/'))
+        .expect("pwd printed a path")
+        .trim()
+        .to_owned();
+    let forge_at = forge_dir.canonicalize().unwrap();
+    assert!(
+        std::path::Path::new(&ran_in).starts_with(&forge_at)
+            || std::path::Path::new(&ran_in).starts_with(&forge_dir),
+        "the build ran in {ran_in}, not under forge's {}",
+        forge_at.display()
+    );
+
+    // So does its simulator.
+    let (leased, error) = agent(
+        &mut app,
+        &commander,
+        &thread,
+        "device",
+        json!({ "action": "lease", "platform": "ios" }),
+    )
+    .await;
+    assert!(!error, "{leased}");
+    let leased = json_of(&leased);
+    assert_eq!(leased["lease"]["host"], "forge", "{leased:#}");
+    assert_eq!(leased["ran_on"], "forge, the simulator machine");
+    assert_eq!((laptop_lock.created(), forge_lock.created()), (0, 1));
 }

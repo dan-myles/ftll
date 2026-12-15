@@ -1,6 +1,8 @@
 //! Build hosts, device hosts, builds and device leases (unit F1, [docs/FLEET.md]).
 //!
-//! A machine offers **builds**, **devices**, both or neither. It advertises what it can do as
+//! A machine **runs threads** (on unless turned off), offers **builds**, **devices**, any mix of
+//! the three, or none. A build and simulator machine turns threads off, so agents' threads stay
+//! on thread satellites and send their builds and simulators to it. It advertises what it can do as
 //! labels (`os=macos`, `xcode=16.4`, `android-sdk=35`), some detected and some set by an admin; a
 //! build or a lease names the labels it needs and goes to a host that has them all, the rule
 //! GitHub's `runs-on` and Buildkite's agent tags use.
@@ -19,7 +21,9 @@ pub const MAX_LABEL_LEN: usize = 64;
 /// The most builds one host runs at once.
 pub const MAX_BUILD_SLOTS: u32 = 16;
 
-/// The settings that make a machine a build or device host, set per machine.
+/// The settings that make a machine a thread satellite, a build host or a device host, set per
+/// machine.
+pub const THREADS: &str = "fleet.threads";
 pub const BUILD: &str = "fleet.build";
 pub const BUILD_SLOTS: &str = "fleet.build_slots";
 pub const DEVICES: &str = "fleet.devices";
@@ -51,6 +55,7 @@ pub fn parse_labels(text: &str) -> Result<Vec<Label>, String> {
 pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
     let get = |key| values.resolve(key, Some(machine), None).value;
     Roles {
+        threads: get(THREADS).as_bool().unwrap_or(true),
         build: get(BUILD).as_bool().unwrap_or(false),
         build_slots: get(BUILD_SLOTS)
             .as_u64()
@@ -131,8 +136,12 @@ impl std::fmt::Display for Label {
 }
 
 /// What a machine offers the fleet, as an admin set it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roles {
+    /// New threads may be placed here. On unless turned off: a build and simulator machine
+    /// turns it off. Threads already here stay.
+    #[serde(default = "on")]
+    pub threads: bool,
     /// Runs builds for agents on any machine.
     pub build: bool,
     /// How many builds at once, 1 to [`MAX_BUILD_SLOTS`].
@@ -146,6 +155,55 @@ pub struct Roles {
     /// How many scenes at once, 1 to [`MAX_THREE_D_SLOTS`].
     #[serde(default, rename = "3d_slots")]
     pub three_d_slots: u32,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for Roles {
+    fn default() -> Self {
+        Self {
+            threads: true,
+            build: false,
+            build_slots: 1,
+            devices: false,
+        }
+    }
+}
+
+impl Roles {
+    /// A machine that does builds or devices and runs no threads: where agents' builds and
+    /// simulators go first, so thread satellites keep their own compute.
+    pub fn dedicated(&self) -> bool {
+        !self.threads && (self.build || self.devices)
+    }
+}
+
+/// Fleet work that leaves the thread's machine when it can.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    Build,
+    Device,
+}
+
+/// Where a build ran or a device is leased, and why, as a person reads it: "forge, the build
+/// machine", "studio, a device host", "laptop, this thread's own machine: no other was free".
+pub fn ran_on(name: &str, roles: &Roles, own: bool, work: Work) -> String {
+    let kind = match work {
+        Work::Build => "build",
+        Work::Device => "simulator",
+    };
+    if own {
+        format!("{name}, this thread's own machine: no other {kind} machine was free")
+    } else if roles.dedicated() {
+        format!("{name}, the {kind} machine")
+    } else {
+        match work {
+            Work::Build => format!("{name}, a build host"),
+            Work::Device => format!("{name}, a device host"),
+        }
+    }
 }
 
 /// What a host has and offers: its roles, labels, and how full it is.

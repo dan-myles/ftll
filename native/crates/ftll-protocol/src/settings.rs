@@ -503,6 +503,19 @@ pub static DEFS: &[Def] = &[
     },
     // Build hosts and device mirrors (F1): what a machine offers the fleet (docs/FLEET.md).
     Def {
+        key: crate::fleet::THREADS,
+        page: Page::Machines,
+        section: "Fleet roles",
+        title: "Runs threads",
+        about: "New threads can run here. A build and simulator machine turns this off; its threads stay where they are.",
+        control: Control::Toggle,
+        default: Default::Bool(true),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "threads agents satellite placement",
+    },
+    Def {
         key: crate::fleet::BUILD,
         page: Page::Machines,
         section: "Fleet roles",

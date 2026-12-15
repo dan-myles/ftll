@@ -191,27 +191,46 @@ impl Core {
         if held.is_empty() {
             return Err(not_found(format!("no machine holds project {project}")));
         }
+        // Only machines that run threads take a new one (a build and simulator machine doesn't);
+        // threads already on a machine stay when its role changes.
+        let runs = |machine: &MachineId| ftll_protocol::fleet::roles(&settings, machine).threads;
+        let name = |machine: &MachineId| {
+            self.registry
+                .get(machine)
+                .map_or_else(|| machine.to_string(), |m| m.name.clone())
+        };
         match on {
-            Place::Machine { machine } => held
-                .iter()
-                .find(|h| &h.machine == machine)
-                .map(|h| h.machine.clone())
-                .ok_or_else(|| {
+            Place::Machine { machine } => {
+                let found = held.iter().find(|h| &h.machine == machine).ok_or_else(|| {
                     bad_request(format!(
                         "{machine} needs a checkout of every repository in this project"
                     ))
-                }),
+                })?;
+                if !runs(machine) {
+                    return Err(bad_request(format!(
+                        "{} doesn't run threads: it's set up for builds and simulators. Turn on Runs threads for it on the Machines screen, or pick another machine.",
+                        name(machine)
+                    )));
+                }
+                Ok(found.machine.clone())
+            }
             Place::Auto => {
+                let held: Vec<&Held> = held.iter().filter(|h| runs(&h.machine)).collect();
+                let Some(first) = held.first() else {
+                    return Err(bad_request(
+                        "No machine holding this project runs threads. Turn on Runs threads for one on the Machines screen.",
+                    ));
+                };
                 // Home first (the list puts it first), else the least busy online machine, else
                 // whichever holds it, offline.
-                if let Some(home) = held.first().filter(|h| Some(&h.machine) == self.home.as_ref()) {
-                    return Ok(home.machine.clone());
+                if Some(&first.machine) == self.home.as_ref() {
+                    return Ok(first.machine.clone());
                 }
                 let online = held
                     .iter()
                     .filter(|h| h.online)
                     .min_by(|a, b| a.running.cmp(&b.running).then_with(|| a.machine.cmp(&b.machine)));
-                Ok(online.unwrap_or(&held[0]).machine.clone())
+                Ok(online.unwrap_or(first).machine.clone())
             }
         }
     }
