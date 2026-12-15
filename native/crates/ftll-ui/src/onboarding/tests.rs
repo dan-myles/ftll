@@ -1115,3 +1115,64 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("this-mac-quit").is_some());
 }
+
+/// O2: a commander's Remove is deliberate. Its key is disabled until the machine's name is typed,
+/// ↵ on the open confirm removes nothing (focus starts on Cancel), and esc cancels.
+#[test]
+fn a_commanders_removal_needs_its_name_typed_and_enter_never_removes() {
+    let starts = Arc::new(Starts::default());
+    let connector = starts.clone();
+    let (mut rt, _) = runtime(connected);
+    rt.update(move |s: &mut State, _| {
+        s.machines.connector = Some(connector);
+        s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
+        s.surveyed(ftll_client::this_mac::Footprint {
+            role: Some(ftll_client::role::Role::Commander),
+            keychain: vec!["commander".into()],
+            ..Default::default()
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    rt.click("this-mac-remove-open");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("this-mac-backup").is_some(),
+        "the way to Backups, before anything goes"
+    );
+    enter(&mut rt);
+    assert!(starts.removes.lock().unwrap().is_empty(), "↵ removes nothing");
+    assert!(
+        rt.state.settings.this_mac.confirming,
+        "and leaves the confirm as it was"
+    );
+    rt.click("this-mac-remove-confirm");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        starts.removes.lock().unwrap().is_empty(),
+        "disabled until the name is typed"
+    );
+    rt.update(|s: &mut State, _| s.settings.this_mac.typed = rune::TextEdit::new("forg"));
+    rt.frame(1.0 / 60.0);
+    rt.click("this-mac-remove-confirm");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        starts.removes.lock().unwrap().is_empty(),
+        "a near miss isn't the name"
+    );
+    rt.update(|s: &mut State, _| s.settings.this_mac.typed = rune::TextEdit::new("forge"));
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.settings.this_mac.confirming, "esc is Cancel");
+    assert!(starts.removes.lock().unwrap().is_empty());
+    rt.click("this-mac-remove-open");
+    rt.frame(1.0 / 60.0);
+    rt.update(|s: &mut State, _| s.settings.this_mac.typed = rune::TextEdit::new("forge"));
+    rt.frame(1.0 / 60.0);
+    rt.click("this-mac-remove-confirm");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        starts.removes.lock().unwrap().len(),
+        1,
+        "removed once the name matches"
+    );
+}

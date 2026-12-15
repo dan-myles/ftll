@@ -16,6 +16,9 @@ pub enum Tone {
     Secondary,
     /// Text only, `ink2`.
     Quiet,
+    /// An action that destroys data: a hairline key with its label in the muted `fail` red, never
+    /// filled, so it doesn't invite the click (O2).
+    Destructive,
 }
 
 /// The keys a button or cap shows: `Return`, `Shift Return`, or text such as `esc` or `⌘2`.
@@ -105,6 +108,7 @@ impl Button {
             Tone::Primary => (th.action, th.on_action),
             Tone::Secondary => (th.raised, th.ink),
             Tone::Quiet => (Color::TRANSPARENT, th.ink2),
+            Tone::Destructive => (th.raised, th.fail),
         };
         let busy = self.look == Look::Busy;
         let label_ink = if busy { Color::TRANSPARENT } else { ink };
@@ -125,6 +129,8 @@ impl Button {
         // never the border's width, which steps.
         b = if self.tone == Tone::Secondary {
             b.radius(radius::PIXEL).border(1.0, th.line_strong)
+        } else if self.tone == Tone::Destructive {
+            b.radius(radius::PIXEL).border(1.0, th.fail)
         } else {
             b.border(1.0, Color::TRANSPARENT)
         };

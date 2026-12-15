@@ -602,6 +602,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     } else if s.settings.slack.is_some() {
         s.settings.slack = None;
+    // Roles (O2): Escape is Cancel on Remove's confirm.
+    } else if s.settings.this_mac.confirming && s.settings.page == Page::ThisMac {
+        s.close_remove_confirm();
     } else if !s.settings.query.text.is_empty() {
         s.settings.query = TextEdit::default();
     } else {

@@ -956,4 +956,6 @@ pub fn this_mac_confirm(s: &mut State) {
     on(s, Page::ThisMac);
     s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Commander));
     s.settings.this_mac.confirming = true;
+    s.settings.backups.status = Some(backups_status(false, None));
+    s.settings.this_mac.typed = rune::TextEdit::new("this-m");
 }

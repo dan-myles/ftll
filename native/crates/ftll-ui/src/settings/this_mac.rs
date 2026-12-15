@@ -22,6 +22,8 @@ pub struct ThisMac {
     pub removing: bool,
     /// What the removal did, a line each, or why it stopped.
     pub removed: Option<Result<Vec<String>, String>>,
+    /// On a commander, the machine's name typed to confirm.
+    pub typed: rune::TextEdit,
 }
 
 impl State {
@@ -37,9 +39,26 @@ impl State {
     }
 
     pub fn surveyed(&mut self, footprint: Footprint) {
+        let commander = footprint.role == Some(Role::Commander);
         let mac = &mut self.settings.this_mac;
         mac.surveying = false;
         mac.footprint = Some(footprint);
+        // Its confirm says how old the last backup is.
+        if commander {
+            self.read_backups();
+        }
+    }
+
+    pub fn open_remove_confirm(&mut self) {
+        let mac = &mut self.settings.this_mac;
+        mac.confirming = true;
+        mac.typed = rune::TextEdit::default();
+    }
+
+    pub fn close_remove_confirm(&mut self) {
+        if !self.settings.this_mac.removing {
+            self.settings.this_mac.confirming = false;
+        }
     }
 
     /// Removes everything the last survey found, once confirmed.
@@ -52,6 +71,14 @@ impl State {
         if !mac.confirming || mac.removing {
             return;
         }
+        // A commander's data goes only once its name is typed.
+        if footprint.role == Some(Role::Commander) {
+            let name = crate::onboarding::machine(self);
+            if self.settings.this_mac.typed.text.trim() != name {
+                return;
+            }
+        }
+        let mac = &mut self.settings.this_mac;
         mac.removing = true;
         mac.removed = None;
         connector.remove_from_mac(footprint);
@@ -244,17 +271,19 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             );
         return body;
     }
-    let what = match footprint.role {
-        Some(Role::Commander) => localized!(
+    let commander = footprint.role == Some(Role::Commander);
+    let what = if commander {
+        localized!(
             th,
-            "This deletes this Mac's projects, threads, settings and keys, and the machines that joined it lose their commander. Back up first in Settings › Backups if you may want them.",
-            "Esto borra los proyectos, hilos, ajustes y claves de este Mac, y los equipos que se unieron pierden su coordinador. Haz una copia en Ajustes › Copias si puedes necesitarlos."
-        ),
-        _ => localized!(
+            "This deletes this Mac's projects, threads, settings and keys, and the machines that joined it lose their commander.",
+            "Esto borra los proyectos, hilos, ajustes y claves de este Mac, y los equipos que se unieron pierden su coordinador."
+        )
+    } else {
+        localized!(
             th,
             "Your commander keeps your projects and threads. This Mac forgets how to reach it.",
             "Tu coordinador conserva tus proyectos e hilos. Este Mac olvida cómo llegar a él."
-        ),
+        )
     };
     if !mac.confirming {
         return body.child(text::para(th, what, text::UI).color(th.ink2)).child(
@@ -264,7 +293,7 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                     "Remove FTLL from this Mac…",
                     "Quitar FTLL de este Mac…"
                 ))
-                .tone(Tone::Secondary)
+                .tone(Tone::Destructive)
                 .look(if footprint.is_empty() {
                     Look::Disabled
                 } else {
@@ -272,10 +301,13 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                 })
                 .build(th)
                 .key("this-mac-remove-open")
-                .on_press(|s: &mut State| s.settings.this_mac.confirming = true),
+                .on_press(|s: &mut State| s.open_remove_confirm()),
             ),
         );
     }
+    // A commander's removal destroys data: its name, typed, is the last step before the key.
+    let name = crate::onboarding::machine(s);
+    let matches = !commander || mac.typed.text.trim() == name;
     body = body
         .child(
             text::para(
@@ -289,6 +321,34 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
             )
             .color(th.ink),
         )
+        .children(commander.then(|| backup_line(s, th)))
+        .children(commander.then(|| {
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(
+                    text::para(
+                        th,
+                        localized!(th, "Type {name} to confirm.", "Escribe {name} para confirmar."),
+                        text::UI,
+                    )
+                    .color(th.ink2),
+                )
+                .child(
+                    rune::text_input(&mac.typed, th.text(text::CODE))
+                        .key("this-mac-typed")
+                        .label(localized!(th, "The machine's name", "El nombre del equipo"))
+                        .placeholder(name.clone(), th.ink3)
+                        .color(th.ink)
+                        .w_full()
+                        .px(space::X3)
+                        .py(space::X2)
+                        .radius(crate::theme::radius::CONTROL)
+                        .fill(th.well)
+                        .border(1.0, th.line_strong)
+                        .on_edit(|s: &mut State| &mut s.settings.this_mac.typed),
+                )
+        }))
         .children(mac.removed.as_ref().and_then(|r| r.as_ref().err()).map(|error| {
             row()
                 .key("this-mac-error")
@@ -303,21 +363,59 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                 .child(
                     Button::new(th.tr("Cancel"))
                         .tone(Tone::Quiet)
+                        .keys(parts::Keys::Text("esc"))
                         .look(if mac.removing { Look::Disabled } else { Look::Rest })
                         .build(th)
                         .key("this-mac-remove-cancel")
-                        .on_press(|s: &mut State| s.settings.this_mac.confirming = false),
+                        // Focus starts here, so ↵ cancels: nothing destroys data by default.
+                        .autofocus()
+                        .on_press(|s: &mut State| s.close_remove_confirm()),
                 )
                 .child(
                     Button::new(localized!(th, "Remove everything", "Quitarlo todo"))
-                        .tone(Tone::Primary)
-                        .look(if mac.removing { Look::Busy } else { Look::Rest })
+                        .tone(Tone::Destructive)
+                        .look(if mac.removing {
+                            Look::Busy
+                        } else if matches {
+                            Look::Rest
+                        } else {
+                            Look::Disabled
+                        })
                         .build(th)
                         .key("this-mac-remove-confirm")
                         .on_press(State::remove_from_mac),
                 ),
         );
     body
+}
+
+/// The last backup's age, and the way to Backups (a commander's removal deletes what it holds).
+fn backup_line(s: &State, th: &Theme) -> El {
+    let status = s.settings.backups.status.as_ref();
+    let said = match status.and_then(|status| status.last()) {
+        Some(last) => localized!(
+            th,
+            "Last backup: {}",
+            "Última copia: {}",
+            super::backups::when(s.language(), s.sidebar.clock, last.at)
+        ),
+        None if status.is_some() => localized!(th, "No backup yet", "Aún no hay copias"),
+        None => String::new(),
+    };
+    row()
+        .key("this-mac-backup")
+        .w_full()
+        .gap(space::X3)
+        .center_y()
+        .child(text::line(th, said, text::UI).color(th.ink2))
+        .child(el().grow(1.0))
+        .child(
+            Button::new(localized!(th, "Open Backups", "Abrir Copias"))
+                .tone(Tone::Secondary)
+                .build(th)
+                .key("this-mac-open-backups")
+                .on_press(|s: &mut State| s.open_settings_page(ftll_protocol::settings::Page::Backups)),
+        )
 }
 
 /// The page's cards.
