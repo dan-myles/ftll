@@ -227,7 +227,7 @@ impl State {
         self.fleet.focus.as_deref()
     }
 
-    /// Turns a role on or off for `machine`: `ftll_protocol::fleet::BUILD` or `DEVICES`.
+    /// Turns a role on or off for `machine`: `ftll_protocol::fleet::THREADS`, `BUILD` or `DEVICES`.
     pub fn set_role(&mut self, machine: MachineId, key: &'static str, on: bool) {
         self.set_machine_setting(machine, key, Value::Bool(on));
     }

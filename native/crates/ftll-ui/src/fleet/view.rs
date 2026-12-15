@@ -101,12 +101,18 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     }
 }
 
-/// The roles block on a machine's tile: builds and devices with how full each is, problems,
-/// labels, and for an admin a switch for each role.
+/// The roles block on a machine's tile: whether it runs threads, builds and devices with how full
+/// each is, problems, labels, and for an admin a switch for each role.
 pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    if !admin && !host.roles.build && !host.roles.devices && !host.roles.three_d && host.labels.is_empty() {
+    if !admin
+        && host.roles.threads
+        && !host.roles.build
+        && !host.roles.devices
+        && !host.roles.three_d
+        && host.labels.is_empty()
+    {
         return None;
     }
     let mut block = col().key(format!("roles-{machine}")).w_full().gap(space::X1);
@@ -128,7 +134,14 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             host.device_capacity
         )
     });
+    let threads = host.roles.threads.then(|| th.tr("Runs threads").to_owned());
+    let no_threads = if host.roles.dedicated() {
+        th.tr("Runs no threads: a build and simulator machine")
+    } else {
+        th.tr("Runs no threads")
+    };
     for (kind, key, words, busy, off) in [
+        ("threads", fleet::THREADS, threads, false, no_threads),
         (
             "build",
             fleet::BUILD,
@@ -165,6 +178,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             fact = fact.child(
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
                     .label(match kind {
+                        "threads" => th.tr("Runs threads"),
                         "build" => th.tr("Build host"),
                         _ => th.tr("Device host"),
                     })

@@ -231,6 +231,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
             ttl_secs: None,
             host: None,
             transport: None,
+            fleet: None,
         })
     );
     assert!(rt.find("pair-asking").is_some());

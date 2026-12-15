@@ -288,6 +288,7 @@ impl State {
                 ttl_secs: None,
                 host: None,
                 transport: None,
+                fleet: None,
             }),
             Asked::Pair,
         );

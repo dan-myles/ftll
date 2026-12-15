@@ -180,19 +180,34 @@ async fn register(
     // Build hosts and device mirrors (F1)
     commander.fleet().labels(&machine, registration.labels.clone());
     commander.fleet().load(&machine, runs, ftll_store::now());
+    // Fleet roles (F1): what its pairing granted, narrowed by what it joined for.
+    let granted = commander.trust().fleet_of(registration.machine.as_str());
+    let duties = ftll_protocol::fleet::settle(granted.as_deref(), registration.fleet.as_deref());
     let (linking, link) = (commander.clone(), link.clone());
-    commander
+    let (registered, roled) = commander
         .with(move |inner: &mut Inner| {
             let machine = registration.machine.clone();
+            // Before it is online: placement never sees it without the roles it joined with.
+            let roled = match &duties {
+                Some(duties) => {
+                    crate::settings::apply_duties(&mut inner.core, &machine, duties, &registration.labels)?
+                }
+                None => false,
+            };
             let registered = inner.core.register(registration, name, ftll_store::now())?;
             linking.add_link(&machine, registered.generation, link);
-            Ok::<_, crate::Error>(registered)
+            Ok::<_, crate::Error>((registered, roled))
         })
         .await
         .map_err(|error| {
             tracing::error!(%error, "could not register a satellite");
             RpcError::new(ErrorCode::Internal, error.to_string())
-        })
+        })?;
+    if roled {
+        commander.loadouts().changed();
+        commander.fleet().touch();
+    }
+    Ok(registered)
 }
 
 /// Subscribes to the satellite's log and mirrors it until the link ends, a newer link of the

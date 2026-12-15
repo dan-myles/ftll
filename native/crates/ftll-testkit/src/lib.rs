@@ -1327,6 +1327,8 @@ pub struct Daemon {
     // Build hosts and device mirrors (F1)
     /// The Simlock its uplink hands `device.*` to; none until a test sets one.
     pub simlock: Option<ftll_satellite::devices::Source>,
+    /// The roles its registration asks for, as `ftll join --as` saves them; none by default.
+    pub fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -1430,6 +1432,7 @@ impl Daemon {
             credentials,
             data: data.to_owned(),
             simlock: None,
+            fleet: None,
             tasks: vec![follow, serve, titles, serve_tools, serve_executor],
         }
     }
@@ -1481,7 +1484,8 @@ impl Daemon {
                     self.data.join(ftll_satellite::config::BLOBS),
                 )
                 // Build hosts and device mirrors (F1)
-                .with_simlock(self.simlock.clone()),
+                .with_simlock(self.simlock.clone())
+                .with_fleet(self.fleet.clone()),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

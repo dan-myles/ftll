@@ -140,6 +140,42 @@ async fn set(
     Ok(wrap(Reply::Values { values }))
 }
 
+// Fleet roles (F1)
+/// Gives `machine` the roles `duties` come to on it (labels say where devices can run), unless it
+/// has roles of its own already: a satellite's first registration after its pairing. True when
+/// it wrote anything. Runs in the same core turn as the registration, before the machine is
+/// online, so placement never sees it with the wrong roles.
+pub(crate) fn apply_duties(
+    core: &mut crate::core::Core,
+    machine: &MachineId,
+    duties: &[ftll_protocol::fleet::Duty],
+    labels: &[ftll_protocol::fleet::Label],
+) -> crate::Result<bool> {
+    use ftll_protocol::fleet;
+    let mut values = store::load(core.conn())?;
+    let level = Level::Machine {
+        machine: machine.clone(),
+    };
+    let own = [fleet::THREADS, fleet::BUILD, fleet::DEVICES]
+        .iter()
+        .any(|key| values.get(key, &level).is_some());
+    if own {
+        return Ok(false);
+    }
+    let next = values.rev + 1;
+    let changes = fleet::duty_settings(duties, labels);
+    for (key, on) in &changes {
+        values.put(key, level.clone(), Some(serde_json::Value::Bool(*on)));
+    }
+    core.write(Vec::new(), move |tx| {
+        for (key, on) in &changes {
+            store::put(tx, key, &level, Some(&serde_json::Value::Bool(*on)), next)?;
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
 // Diagnostics (N3/S5)
 const OTLP: &str = "diagnostics.otlp_endpoint";
 

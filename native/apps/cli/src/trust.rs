@@ -33,10 +33,10 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// How often a device waiting for approval asks again.
 const POLL: Duration = Duration::from_secs(1);
 
-pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
+pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--as thread-satellite|build-machine | --roles threads,builds,devices,3d] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
        ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]";
 pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]";
-pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
+pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--role satellite|client] [--as thread-satellite|build-machine | --roles threads,builds,devices,3d] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
 pub const DEVICES_USAGE: &str =
     "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]";
 
@@ -315,6 +315,8 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
     let mut local = Local::defaults()?;
     let (mut role, mut scopes, mut ttl, mut host) = (Role::Satellite, Vec::new(), None, None);
     let mut transport = None;
+    // Fleet roles (F1): what the satellite starts as.
+    let mut fleet = None;
     // MCP for everything: an agent outside FTLL, paired as a client.
     let (mut agent, mut remote, mut http) = (None, false, false);
     let mut args = args.into_iter();
@@ -331,6 +333,7 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
             "--scopes" => scopes = scopes_of(&value("--scopes")?)?,
             "--ttl" => ttl = Some(ttl_of(&value("--ttl")?)?),
             "--host" => host = Some(value("--host")?),
+            "--as" | "--roles" => fleet = Some(duties_of(&arg, &value(&arg)?)?),
             "--agent" => {
                 let name = value("--agent")?;
                 crate::agent::valid_name(&name)?;
@@ -363,6 +366,11 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
                 .into(),
         ));
     }
+    if fleet.is_some() && role != Role::Satellite {
+        return Err(Failure::Usage(
+            "--as and --roles are for a satellite's pairing".into(),
+        ));
+    }
     if role == Role::Satellite && !scopes.is_empty() {
         return Err(Failure::Usage(
             "--scopes is for clients; satellites have one fixed set of abilities".into(),
@@ -378,6 +386,7 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
                 ttl_secs: ttl,
                 host,
                 transport,
+                fleet: fleet.clone(),
             },
         )
         .await?
@@ -389,9 +398,10 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
     if let Some(name) = &agent {
         return paired_agent(name, &pairing, remote, http);
     }
-    let what = match pairing.role {
-        Role::Client => format!("a client with {}", names(&pairing.scopes)),
-        role => a(role).to_owned(),
+    let what = match (pairing.role, &fleet) {
+        (Role::Client, _) => format!("a client with {}", names(&pairing.scopes)),
+        (_, Some(duties)) => format!("a satellite that starts with {}", duty_words(duties)),
+        (role, None) => a(role).to_owned(),
     };
     println!(
         "Pairing link for {what}. It works once, and expires {}:\n",
@@ -644,8 +654,33 @@ fn default_dir(role: Role) -> Result<PathBuf, Failure> {
     })
 }
 
+/// `--as thread-satellite|build-machine` or `--roles threads,builds,devices,3d`.
+fn duties_of(flag: &str, text: &str) -> Result<Vec<ftll_protocol::fleet::Duty>, Failure> {
+    let preset = ftll_protocol::fleet::PRESETS
+        .iter()
+        .any(|(name, _)| *name == text);
+    if flag == "--as" && !preset {
+        return Err(Failure::Usage(
+            "--as takes thread-satellite or build-machine; --roles takes threads,builds,devices,3d".into(),
+        ));
+    }
+    ftll_protocol::fleet::parse_duties(text).map_err(Failure::Usage)
+}
+
+/// "threads and 3d", "no roles".
+fn duty_words(duties: &[ftll_protocol::fleet::Duty]) -> String {
+    let names: Vec<&str> = duties.iter().map(|d| d.name()).collect();
+    match names.as_slice() {
+        [] => "no roles".to_owned(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn run_join(args: Vec<String>) -> Result<(), Failure> {
     let (mut target, mut role, mut name, mut data_dir) = (None, Role::Satellite, None, None);
+    // Fleet roles (F1): what this satellite asks to be; the commander keeps what its pairing allows.
+    let mut fleet = None;
     // MCP for everything
     let mut agent = None;
     let mut args = args.into_iter();
@@ -659,6 +694,7 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
             "--name" => name = Some(value("--name")?),
             "--data-dir" => data_dir = Some(PathBuf::from(value("--data-dir")?)),
             "--agent" => agent = Some(value("--agent")?),
+            "--as" | "--roles" => fleet = Some(duties_of(&arg, &value(&arg)?)?),
             // T1: iroh moves between direct, LAN and relayed paths itself; TLS takes one address.
             "--fallback" => {
                 return Err(Failure::Usage(
@@ -690,6 +726,9 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
         Some(name) => name,
         None => default_name(role, &data_dir)?,
     };
+    if fleet.is_some() && role != Role::Satellite {
+        return Err(Failure::Usage("--as and --roles are for a satellite".into()));
+    }
     let keychain = Keychain::open(&data_dir);
     run(async {
         match join {
@@ -700,7 +739,20 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
             }
             Join::IrohAsk(target) => join_iroh(&target, None, role, &name, &data_dir, &keychain).await,
         }
-    })
+    })?;
+    // Its registration carries these; the commander applies them the first time it registers.
+    if let Some(duties) = fleet {
+        let saved = Joined::load(&data_dir).ok().flatten().map(|mut joined| {
+            joined.fleet = Some(duties.clone());
+            joined.save(&data_dir)
+        });
+        match saved {
+            Some(Ok(())) => println!("It asks to start with {}.", duty_words(&duties)),
+            Some(Err(error)) => return Err(failed(format!("joined, but could not keep its roles: {error}"))),
+            None => return Err(failed("joined, but its pairing record is missing")),
+        }
+    }
+    Ok(())
 }
 
 /// Dials the TLS routes for `endpoint` and presents `credential` as `name` in `role`.
@@ -757,6 +809,7 @@ fn joined(
         endpoint: None,
         relay: None,
         addrs: Vec::new(),
+        fleet: None,
     };
     let replaced = Joined::load(data_dir)
         .ok()
@@ -924,6 +977,7 @@ async fn join_iroh(
         endpoint: Some(target.id.to_string()),
         relay: Some(target.relay.to_string()),
         addrs: target.addrs.iter().map(ToString::to_string).collect(),
+        fleet: None,
     };
     let (account, key_account) = (record.account(), record.key_account());
     let token = match keychain.get(&account) {

@@ -91,19 +91,41 @@ fn the_switch_moves_between_machines_builds_and_devices() {
 #[test]
 fn a_tile_switch_sets_the_role_for_that_machine_alone() {
     let (mut rt, sent) = runtime_with(scenes::machines);
-    // studio hosts devices; turning that off is a setting for studio, nowhere else.
-    press(&mut rt, "role-devices-studio");
-    let sent = sent.0.lock().unwrap();
+    // studio is a build and simulator machine: its tile says it runs no threads, and why.
+    let words = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+    };
     assert_eq!(
-        sent.last(),
-        Some(&Command::Settings(settings::Command::Set {
-            key: ftll_protocol::fleet::DEVICES.into(),
+        words(&rt, "roles-threads-studio").as_deref(),
+        Some("Runs no threads: a build and simulator machine")
+    );
+    assert_eq!(
+        words(&rt, "roles-threads-this-mac").as_deref(),
+        Some("Runs threads")
+    );
+    let set = |key: &str, machine: &str, on: bool| {
+        Command::Settings(settings::Command::Set {
+            key: key.into(),
             level: Level::Machine {
-                machine: "studio".into()
+                machine: machine.into(),
             },
-            value: Some(serde_json::Value::Bool(false)),
+            value: Some(serde_json::Value::Bool(on)),
             expect: None,
-        }))
+        })
+    };
+    // Each switch is a setting for that machine, nowhere else.
+    press(&mut rt, "role-devices-studio");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&set(ftll_protocol::fleet::DEVICES, "studio", false))
+    );
+    press(&mut rt, "role-threads-studio");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&set(ftll_protocol::fleet::THREADS, "studio", true))
     );
 }
 

@@ -644,6 +644,10 @@ pub struct Joined {
     /// fallback addresses after `commander`, supplied locally at join time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addrs: Vec<String>,
+    // Fleet roles (F1)
+    /// A satellite's roles from `ftll join --as`/`--roles`, sent as it registers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
 }
 
 /// The joined record's file name.

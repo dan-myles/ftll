@@ -271,7 +271,9 @@ use serde::{Deserialize, Serialize};
 /// host's `scenes_open` and `capabilities`, and `machine.tools`.
 /// 99: K2, Settings › Secrets: `secret.overview`, `secret.use_store`, `secret.set` and
 /// `secret.remove`, with `secret::Reply::Overview`.
-pub const PROTOCOL_VERSION: u32 = 99;
+/// 100: F1, fleet roles: the `fleet` duties a pairing grants (`device.pair`) and a joining
+/// satellite asks for (`machine.register`), applied as it registers; `fleet.cordon`.
+pub const PROTOCOL_VERSION: u32 = 100;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -17,6 +17,7 @@ fn registration(log: &LogId) -> Registration {
         load: Load::default(),
         backend: None,
         labels: Vec::new(),
+        fleet: None,
     }
 }
 

@@ -118,6 +118,8 @@ impl<B: Backend> Session for Commander<B> {
                 self.labels = crate::fleet::cached();
                 self.labels.clone()
             },
+            // Fleet roles (F1)
+            fleet: self.server.fleet.clone(),
         };
         match link.request::<_, Reply>(&Uplink::Register(registration)).await? {
             Reply::Accepted => {

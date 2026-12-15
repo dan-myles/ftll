@@ -209,6 +209,7 @@ mod tests {
             endpoint: None,
             relay: None,
             addrs: Vec::new(),
+            fleet: None,
         };
         joined.save(dir.path()).unwrap();
         let missing = target(&config(dir.path(), None)).unwrap_err();
@@ -250,6 +251,7 @@ mod tests {
             endpoint: Some(commander.to_string()),
             relay: Some("https://192.168.1.4:7421".into()),
             addrs: vec!["192.168.1.4:7420".into()],
+            fleet: None,
         };
         joined.save(dir.path()).unwrap();
         let keychain = ftll_keychain::Keychain::file(dir.path());
