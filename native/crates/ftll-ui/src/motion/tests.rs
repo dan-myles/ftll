@@ -1432,6 +1432,29 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("fleet-machines", "join-request", |s, _| {
             machines::join_request(fleet(s))
         }),
+        // Settings › Updates: checking, a release found, its progress, the commander restarted
+        // and its machines following, a failed update, the channel.
+        ("settings-updates", "checking", |s, _| {
+            crate::settings::scenes::updates_checking(s)
+        }),
+        ("settings-updates", "found", |s, _| {
+            crate::settings::scenes::updates_found(s)
+        }),
+        ("settings-updates-ready", "progress", |s, _| {
+            crate::settings::scenes::updates_progress(s)
+        }),
+        ("settings-updates", "restarted", |s, _| {
+            crate::settings::scenes::updates_restarted(s)
+        }),
+        ("settings-updates-following", "followed", |s, _| {
+            crate::settings::scenes::updates_followed(s)
+        }),
+        ("settings-updates", "failed", |s, _| {
+            crate::settings::scenes::updates_failed(s)
+        }),
+        ("settings-updates", "channel", |s, _| {
+            crate::settings::scenes::updates_channel(s)
+        }),
         // The Issues screen: an issue arriving, another report of one, sorting and filtering,
         // an issue's page opened and back, triage, and Make a task.
         ("fleet-issues", "new-issue", |s, _| {

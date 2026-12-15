@@ -270,6 +270,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         // Secrets: the page read again (Check again), a value set or a secret removed.
         || (s.settings.secrets.overview.is_some() && s.settings.secrets.waits_on(request))
         || s.feedback_waits_on(request)
+        || s.settings.updates.waits_on(request)
         // Builds (F2): a page of the log the user opened, so the builds under it make room
         // on a spring rather than jumping.
         || s.fleet.reading.as_ref().is_some_and(|(r, _)| r == request)

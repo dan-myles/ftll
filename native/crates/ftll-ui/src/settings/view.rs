@@ -374,6 +374,47 @@ pub(crate) fn action_row(th: &Theme, name: &str, about: &str, control: El) -> El
     action_row_with(th, name, about, None, control)
 }
 
+/// [`action_row`] whose name and line change as words (a version, where an update is): the old
+/// clear and the new land readable. `key` names the row; its words are keyed under it.
+pub(crate) fn action_row_words(th: &Theme, key: &str, name: &str, about: &str, control: El) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(size::THREAD_TWO + space::X3)
+        .px(space::X1)
+        .py(space::X3)
+        .center_y()
+        .flex_wrap()
+        .gap(space::X3)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(180.0 * th.text_scale)
+                .gap(2.0)
+                .child(
+                    row().key(format!("{key}-name")).child(theme::motion::words(
+                        th,
+                        text::line(th, name, text::UI_STRONG)
+                            .key(format!("{key}-name.{name}"))
+                            .color(th.ink),
+                    )),
+                )
+                .child(
+                    col()
+                        .key(format!("{key}-line"))
+                        .w_full()
+                        .child(theme::motion::words(
+                            th,
+                            text::para(th, about, text::UI)
+                                .key(format!("{key}-line.{about}"))
+                                .color(th.ink3),
+                        )),
+                ),
+        )
+        .child(control)
+}
+
 fn action_row_with(th: &Theme, name: &str, about: &str, below: Option<El>, control: El) -> El {
     row()
         .w_full()

@@ -14,7 +14,7 @@ use ftll_protocol::update::{self as wire, MachineVersion, Phase, Status};
 use ftll_protocol::{Command, Reply, RequestId};
 use rune::{El, col, row};
 
-use super::view::{action_row, card};
+use super::view::card;
 use crate::app::State;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Status as Mark, Theme, motion, parts, space, text};
@@ -44,7 +44,18 @@ struct Asked {
     ask: Ask,
 }
 
+/// Motion (A1): how far behind the row above a machine's row follows the commander, and the most
+/// any row waits, so a long fleet still settles in a beat.
+const ROW_TURN: f32 = 0.04;
+const MOST_WAIT: f32 = 0.24;
+
 impl Updates {
+    /// Motion (A1): whether `request` is one of the page's own, still unanswered: its answer (a
+    /// check's result, an update's progress) is a beat the page moves to.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+
     /// A request of ours that does something waits on the commander.
     fn pending(&self, ask: Ask) -> bool {
         self.asked.values().any(|asked| asked.ask == ask)
@@ -272,7 +283,19 @@ fn control(th: &Theme, updates: &Updates) -> El {
 }
 
 /// One machine's version and whether it follows the commander's.
-fn machine_row(th: &Theme, current: &str, machine: &MachineVersion) -> El {
+///
+/// Motion (A1): as the machines follow the commander, each takes its turn down the list (`turn`
+/// seconds): its state and version change as words then, not all at once.
+fn machine_row(th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -> El {
+    let in_turn = |key: String, words: El| {
+        let words = motion::words(th, words);
+        if turn > 0.0 {
+            motion::screen(row().key(key).child(words)).enter_delay(turn)
+        } else {
+            words
+        }
+    };
+    let id = &machine.machine;
     let (mark, label) = if !machine.online {
         (Mark::Offline, th.tr("Offline").to_owned())
     } else if machine.error.is_some() {
@@ -304,14 +327,32 @@ fn machine_row(th: &Theme, current: &str, machine: &MachineVersion) -> El {
             .gap(space::X3)
             .center_y()
             .child(name)
-            .child(row().min_w(72.0).justify_end().child(
-                text::line(th, machine.version.as_deref().unwrap_or("?"), text::FIGURE).color(th.ink2),
-            ))
             .child(
                 row()
+                    .key(format!("update-machine-{id}-version"))
+                    .min_w(72.0)
+                    .justify_end()
+                    .child({
+                        let version = machine.version.as_deref().unwrap_or("?");
+                        in_turn(
+                            format!("update-machine-{id}-version.{version}"),
+                            text::line(th, version, text::FIGURE)
+                                .key(format!("update-machine-{id}-version.{version}.words"))
+                                .color(th.ink2),
+                        )
+                    }),
+            )
+            .child(
+                row()
+                    .key(format!("update-machine-{id}-state"))
                     .min_w(160.0)
                     .justify_end()
-                    .child(parts::state(th, mark, &label)),
+                    .child(in_turn(
+                        format!("update-machine-{id}-state.{label}"),
+                        row()
+                            .key(format!("update-machine-{id}-state.{label}.words"))
+                            .child(parts::state(th, mark, &label)),
+                    )),
             ),
     )
 }
@@ -321,13 +362,14 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
     let updates = &s.settings.updates;
     let status = updates.status.as_ref();
     let mut out = Vec::new();
+    // Motion (A1): a failure unfolds into the page and folds away once it's gone.
     if let Some(error) = &updates.error {
-        out.push(super::view::failure(th, "updates-error", error));
+        out.push(motion::unfold(super::view::failure(th, "updates-error", error)));
     }
     if let Some(Phase::Failed { error }) = status.map(|status| &status.phase)
         && updates.error.is_none()
     {
-        out.push(super::view::failure(
+        out.push(motion::unfold(super::view::failure(
             th,
             "updates-failed",
             &localized!(
@@ -335,27 +377,39 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                 "The last update failed: {error}.",
                 "La última actualización falló: {error}."
             ),
-        ));
+        )));
     }
     let (title, line, mark) = headline(s, th, status);
     let control = match mark {
-        Some((mark, label)) if !updates.pending(Ask::Now) && !updates.pending(Ask::Check) => row()
-            .key("update-control.state")
-            .h(32.0)
-            .center_y()
-            .child(parts::state(th, mark, &label)),
+        // Motion (A1): a phase's state (Checking, Downloading, Waiting for turns) changes as words.
+        Some((mark, label)) if !updates.pending(Ask::Now) && !updates.pending(Ask::Check) => motion::words(
+            th,
+            row()
+                .key(format!("update-control.state.{label}"))
+                .h(32.0)
+                .center_y()
+                .child(parts::state(th, mark, &label)),
+        ),
         _ => control(th, updates),
     };
-    let mut rows = vec![action_row(th, &title, &line, control).key("update-commander")];
+    // Motion (A1): its version and where its update is change as words: checking, up to date or a
+    // new version, downloading, ready, waiting for turns, applying, the new version.
+    let mut rows = vec![super::view::action_row_words(
+        th,
+        "update-commander",
+        &title,
+        &line,
+        control,
+    )];
     if let Some(reason) = status.and_then(|status| status.unsupported.as_ref()) {
-        rows.push(
+        rows.push(motion::unfold(
             col()
                 .key("update-unsupported")
                 .w_full()
                 .px(space::X5)
                 .pb(space::X4)
                 .child(text::para(th, reason, text::UI).color(th.ink3)),
-        );
+        ));
     }
     out.push(card(th, th.tr("This commander"), rows));
     if let Some(available) = status.and_then(|status| status.available.as_ref()) {
@@ -365,7 +419,8 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
         } else {
             crate::thread::markdown::view(th, &available.notes, false, None)
         };
-        out.push(card(
+        // Motion (A1): a newer release's notes unfold in as it's found, and fold away once in place.
+        out.push(motion::unfold(card(
             th,
             &heading,
             vec![
@@ -378,7 +433,7 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                     .child(text::line(th, &available.tag, text::CODE).color(th.ink3))
                     .child(notes),
             ],
-        ));
+        )));
     }
     out.extend(settings);
     if let Some(status) = status
@@ -390,7 +445,10 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
             status
                 .machines
                 .iter()
-                .map(|machine| machine_row(th, &status.current, machine))
+                .enumerate()
+                .map(|(n, machine)| {
+                    machine_row(th, &status.current, machine, (n as f32 * ROW_TURN).min(MOST_WAIT))
+                })
                 .collect(),
         ));
     }

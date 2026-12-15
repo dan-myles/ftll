@@ -679,6 +679,124 @@ pub fn updates_following(s: &mut State) {
     s.settings.updates.status = Some(status);
 }
 
+// Motion (A1): what changes on Updates, each a step, and a scene that plays an update through
+// from Check now to the fleet following. The motion tests take the same steps.
+
+fn update_status(s: &mut State) -> Option<&mut ftll_protocol::update::Status> {
+    s.settings.updates.status.as_mut()
+}
+
+/// Checking, and back to idle.
+pub fn updates_checking(s: &mut State) {
+    use ftll_protocol::update::Phase;
+    if let Some(status) = update_status(s) {
+        status.phase = if status.phase == Phase::Checking {
+            Phase::Idle
+        } else {
+            Phase::Checking
+        };
+    }
+}
+
+/// The check finding 0.1.1 out (its notes arriving), and gone again.
+pub fn updates_found(s: &mut State) {
+    use ftll_protocol::update::Phase;
+    if let Some(status) = update_status(s) {
+        status.phase = Phase::Idle;
+        status.available = match status.available {
+            Some(_) => None,
+            None => updates_status(Phase::Idle, true).available,
+        };
+    }
+}
+
+/// The release's next step: downloading, ready, waiting for turns, applying.
+pub fn updates_progress(s: &mut State) {
+    use ftll_protocol::update::Phase;
+    let version = "0.1.1".to_owned();
+    if let Some(status) = update_status(s) {
+        status.phase = match &status.phase {
+            Phase::Idle | Phase::Checking | Phase::Failed { .. } => Phase::Downloading { version },
+            Phase::Downloading { .. } => Phase::Ready { version },
+            Phase::Ready { .. } => Phase::Waiting { version, running: 2 },
+            Phase::Waiting { .. } => Phase::Applying { version },
+            Phase::Applying { .. } => Phase::Idle,
+        };
+    }
+}
+
+/// The commander back up on 0.1.1, its online machines starting to follow; and back on 0.1.0.
+pub fn updates_restarted(s: &mut State) {
+    use ftll_protocol::update::Phase;
+    if let Some(status) = update_status(s) {
+        let on_new = status.current == "0.1.1";
+        status.phase = Phase::Idle;
+        status.current = if on_new { "0.1.0" } else { "0.1.1" }.into();
+        status.available = None;
+        for machine in &mut status.machines {
+            machine.updating = !on_new && machine.online;
+        }
+    }
+}
+
+/// Each machine that was updating on the commander's version, and back to the last.
+pub fn updates_followed(s: &mut State) {
+    if let Some(status) = update_status(s) {
+        let current = status.current.clone();
+        let done = status
+            .machines
+            .iter()
+            .any(|m| m.version.as_deref() == Some("0.1.1") && m.online);
+        for machine in status.machines.iter_mut().filter(|m| m.online) {
+            machine.updating = done;
+            machine.version = Some(if done { "0.1.0".into() } else { current.clone() });
+        }
+    }
+}
+
+/// The last update failed, and cleared.
+pub fn updates_failed(s: &mut State) {
+    use ftll_protocol::update::Phase;
+    if let Some(status) = update_status(s) {
+        status.phase = match status.phase {
+            Phase::Failed { .. } => Phase::Idle,
+            _ => Phase::Failed {
+                error: "the download's checksum didn't match".into(),
+            },
+        };
+    }
+}
+
+/// Following Nightly, and back on Stable.
+pub fn updates_channel(s: &mut State) {
+    if let Some(status) = update_status(s) {
+        status.channel = if status.channel == "nightly" {
+            "stable"
+        } else {
+            "nightly"
+        }
+        .into();
+    }
+}
+
+/// Updates while an update goes through: Check now checking and finding 0.1.1, its download,
+/// ready, waiting for turns and applying, the commander back on 0.1.1, and its machines
+/// following, each in turn.
+pub fn updates_motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    updates(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(updates_checking)),
+        (0.9, Step::Act(updates_found)),
+        (1.5, Step::Act(updates_progress)),
+        (2.1, Step::Act(updates_progress)),
+        (2.7, Step::Act(updates_progress)),
+        (3.3, Step::Act(updates_progress)),
+        (3.9, Step::Act(updates_restarted)),
+        (4.6, Step::Act(updates_followed)),
+    ]));
+}
+
 pub fn keybindings(s: &mut State) {
     on(s, Page::Keybindings);
 }
