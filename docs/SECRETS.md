@@ -22,7 +22,7 @@ SecretRef { scheme, name, version, metadata { label, owner, created_ms, updated_
 - `metadata` is for lists and audits. It holds nothing derived from the value: no prefix, suffix,
   hash or length.
 
-## 2. The interface (`crates/ftll-secrets`)
+## 2. The interface (`native/crates/ftll-secrets`)
 
 `SecretStore` is a synchronous, object-safe trait with `resolve`, `put` (create only), `rotate`,
 `delete` (idempotent) and `status`. Every call may block, so async code calls it from

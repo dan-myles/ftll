@@ -404,7 +404,7 @@ async fn ftll_up_searches_this_repository() {
     use ftll_protocol::files::{self, GrepQuery, Scope};
     use ftll_protocol::placement;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     let data = tempfile::tempdir().unwrap();
@@ -444,7 +444,7 @@ async fn ftll_up_searches_this_repository() {
     for found in &matches {
         println!("  {}", found.path);
     }
-    assert_eq!(matches[0].path, "crates/ftll-satellite/src/files/index.rs");
+    assert_eq!(matches[0].path, "native/crates/ftll-satellite/src/files/index.rs");
     let mut times = Vec::new();
     for query in ["o", "or", "orc", "orch", "orche", "orchestrator"] {
         let start = Instant::now();
@@ -514,7 +514,7 @@ async fn ftll_up_searches_this_repository() {
     }
     assert!(
         hits.iter()
-            .any(|h| h.starts_with("crates/ftll-satellite/src/files/index.rs"))
+            .any(|h| h.starts_with("native/crates/ftll-satellite/src/files/index.rs"))
     );
     up.stop();
 }

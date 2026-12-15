@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 const FORBIDDEN: [&str; 3] = ["ftll-backend", "ftll-opencode", "ftll-satellite"];
 
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
 /// The `ftll-*` names under a manifest's `[dependencies]` table.
@@ -35,7 +35,7 @@ fn ours(manifest: &str) -> Vec<String> {
 /// Where a workspace crate's manifest is.
 fn manifest(name: &str) -> PathBuf {
     let root = workspace();
-    let path = root.join("crates").join(name).join("Cargo.toml");
+    let path = root.join("native/crates").join(name).join("Cargo.toml");
     assert!(path.exists(), "no manifest for {name} at {}", path.display());
     path
 }

@@ -92,7 +92,7 @@ results }`. All of these ride the existing commander-satellite link only.
 ## 4. Pieces
 
 ### 4.1 Commander
-- `crates/ftll-commander/src/credentials/` (new): vault store (migration subject `credentials`,
+- `native/crates/ftll-commander/src/credentials/` (new): vault store (migration subject `credentials`,
   step 1), seal via `loadout/seal.rs`, CAS on `version`, the push task per satellite link, the
   rotation acceptor, state machine (Ok, Expiring, NeedsSignIn, Rejected), Inbox alert through H4's
   queue (or H1's inbox event if H4 isn't on main yet: one function to point).
@@ -100,7 +100,7 @@ results }`. All of these ride the existing commander-satellite link only.
   project). Per-project choice reaches the satellite with `thread.create` like `providers.disabled`.
 
 ### 4.2 Satellite
-- `crates/ftll-satellite/src/credentials.rs` (new): apply (create, update, activate, delete `ftll-*`
+- `native/crates/ftll-satellite/src/credentials.rs` (new): apply (create, update, activate, delete `ftll-*`
   only), capture after sign-in, rotation watcher (poll `GET /api/credential` every 30 s while any
   OAuth account exists, and after each run; compare to last applied; never log values), forget-all
   on revoke, report `credential.applied`.
@@ -112,13 +112,13 @@ results }`. All of these ride the existing commander-satellite link only.
   or a custom endpoint for these isolated threads.
 - `doctor` reports accounts by name and state, never values.
 
-### 4.3 OpenCode adapter (`crates/ftll-opencode`)
+### 4.3 OpenCode adapter (`native/crates/ftll-opencode`)
 - Typed client calls for `credential.create/update/delete/activate/list` and `connect/key`, with the
   value type `Credential.Value` (`OAuth {methodID, refresh, access, expires}`, `Key {key}`,
   `External {methodID}`) kept in a zeroising wrapper with a redacting `Debug`.
 - Custom endpoint: `provider.<id>` config block written into FTLL's `opencode.json`.
 
-### 4.4 App (`crates/ftll-ui`)
+### 4.4 App (`native/crates/ftll-ui`)
 - Settings, **Accounts** page (replaces the "run `opencode auth login` on the machine" hints):
   providers with their accounts, active marker, per-machine state dots, Add account (sign in, paste
   a key, custom endpoint), Import from a machine, Rename, Make active, Limit to machines, Remove.
@@ -128,7 +128,7 @@ results }`. All of these ride the existing commander-satellite link only.
 - The composer's model picker shows the account when a provider has more than one.
 - Inbox: "Sign in to Anthropic again" with the account label, via H4's queue.
 
-### 4.5 CLI (`apps/cli`)
+### 4.5 CLI (`native/apps/cli`)
 - `ftll accounts list | add-key <integration> (key on stdin, never argv) | add-endpoint | sign-in
   <integration> | import --from <machine> | activate | remove`. Replaces the "Credentials stay in
   that machine's OpenCode" wording in `ftll providers`.
@@ -167,7 +167,7 @@ Code: `ftll-protocol/src/credential.rs`; `ftll-commander/src/credentials/` (`sto
 link); `ftll-satellite/src/credentials.rs`; `ftll-opencode/src/credentials.rs`; `ftll-backend`'s
 `CredentialOp` behind `Capabilities::credentials`; `ftll-ui/src/settings/accounts*.rs` (the
 settings page `Page::Accounts`, also in search and the palette) and the onboarding step
-(`setup::Step::Accounts`, resumable like the others); `apps/cli/src/accounts.rs`.
+(`setup::Step::Accounts`, resumable like the others); `native/apps/cli/src/accounts.rs`.
 
 **Measured on OpenCode 2.4.6** (an isolated `opencode serve`): `POST /api/credential` refuses an id
 it has (409) and `PATCH` changes only the label, so a value can't be replaced in place. The first
@@ -223,11 +223,11 @@ wasn't observed: no subscription was signed in on the test machine.
 12. Owed: a real OAuth sign-in captured on one machine and used on another needs a person at a
     browser.
 
-**Evidence.** `crates/ftll-commander/tests/it/tools/accounts.rs` (a key reaching two machines,
+**Evidence.** `native/crates/ftll-commander/tests/it/tools/accounts.rs` (a key reaching two machines,
 activation, limits, removal, a sign-in handed up, a refused key, nothing queued, and no value in any
 file, log line or reply; the refresh race; a crash before release; a revoked satellite).
 `credentials_simulation.rs` (the vault and three satellites, link losses, restarts, concurrent
 refreshes, broken logins, revokes; invariants above plus token lineage). `auth/tests.rs` (a `read`
-device lists but can't add or remove). `apps/cli/tests/it/e2e_two_satellites/accounts.rs` (a real
+device lists but can't add or remove). `native/apps/cli/tests/it/e2e_two_satellites/accounts.rs` (a real
 fleet: an endpoint added once with `ftll accounts add-endpoint`, a thread on the second satellite
 answering through it).

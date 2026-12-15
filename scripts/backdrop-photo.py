@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Makes the sidebar's backdrop photographs: crates/ftll-design/assets/backdrop/<name>.png.
+"""Makes the sidebar's backdrop photographs: native/crates/ftll-design/assets/backdrop/<name>.png.
 
 Each is cropped to the frame the user picked from the contact sheet and scaled to block
 resolution, 280 by 500 (one pixel for each 2 by 2 block of the dither; a block is a point).
 `theme::backdrop` dithers it at runtime with Monocode's colour Bayer dither and fades it with its
-Haze (MIT; see crates/ftll-design/assets/ATTRIBUTION.md for every photograph's source and
+Haze (MIT; see native/crates/ftll-design/assets/ATTRIBUTION.md for every photograph's source and
 licence). Needs curl and ffmpeg.
 
     scripts/backdrop-photo.py   # both
@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "crates/ftll-design/assets/backdrop")
+OUT = os.path.join(ROOT, "native/crates/ftll-design/assets/backdrop")
 W, H = 280, 500
 COMMONS = "https://thumb.wikimedia.org/wikipedia/commons/thumb/"
 

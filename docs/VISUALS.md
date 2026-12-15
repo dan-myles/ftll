@@ -95,7 +95,7 @@ scatters have a legend. Never both.
 FTLL injects its tokens, then its stylesheet, then the agent's own styles. Plain HTML already
 looks like FTLL: Space Grotesk and JetBrains Mono, the type scale, hairline tables, `raised` ground. The
 tokens are generated from `ftll-design` (`theme::visual::css_tokens`) into
-`crates/ftll-visual/assets/tokens-{dark,light}.css`; `ftll-design`'s tests fail when they
+`native/crates/ftll-visual/assets/tokens-{dark,light}.css`; `ftll-design`'s tests fail when they
 drift (`FTLL_BLESS=1` rewrites them).
 
 ### Classes
@@ -182,7 +182,7 @@ Measured on this Mac (Apple M5 Max), release:
 
 - A render takes 2 to 4 ms warm (the six samples), 30 ms for a 4,000 pt page, plus about 170 ms
   once per process for Stylo and the font database.
-- Build: `ftll-visual` sits behind the commander only (`ftll-ui` and `apps/desktop` don't link
+- Build: `ftll-visual` sits behind the commander only (`ftll-ui` and `native/apps/desktop` don't link
   it). See the PR for the clean and incremental build deltas.
 
 # The Artifact Studio (H1)
@@ -232,7 +232,7 @@ ftll-ui studio ◀──── inbox ◀──── bridge.js: window.ftll v1
 commander: artifact_kv (SQLite), Summary::kv moves ──▶ every client re-reads
 ```
 
-- **Crates.** `ftll-webview` (wry, macOS) is linked only by `apps/desktop`. `ftll-ui` reaches it
+- **Crates.** `ftll-webview` (wry, macOS) is linked only by `native/apps/desktop`. `ftll-ui` reaches it
   through `hub::artifacts::studio::Host`, given in `ftll_ui::Platform::studio`. With no host
   (another platform, headless, scenes) HTML stays the commander's static preview. The host is the
   studio's capability flag.
@@ -268,7 +268,7 @@ object-src 'none'; manifest-src 'none'; base-uri 'none'
   themes, keyed by `data-theme`) and the visuals stylesheet go into the document's head, so a page
   looks as its preview does.
 
-Proven in a real WKWebView by `scripts/e2e/studio-probe.sh` (`crates/ftll-webview/tests/it`): the
+Proven in a real WKWebView by `scripts/e2e/studio-probe.sh` (`native/crates/ftll-webview/tests/it`): the
 e2e page's probes report fetch, `file://`, XHR, WebSocket, a remote image, storage, cookies, a
 popup and navigation all blocked, with origin `null`. A control load under an open policy fetches
 the same remote image, so the probes can't pass by failing.

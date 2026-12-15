@@ -1,8 +1,8 @@
 # OpenCode 2.4.6 tools and FTLL's permission policy
 
-FTLL decides what an agent may do (see `crates/ftll-satellite/src/approvals`). That works only for tools
+FTLL decides what an agent may do (see `native/crates/ftll-satellite/src/approvals`). That works only for tools
 that raise a permission request before they act. Every session FTLL starts carries fixed rules
-(`crates/ftll-opencode/src/approvals.rs`, `fixed_rules`): `* ask`, so each request comes to FTLL,
+(`native/crates/ftll-opencode/src/approvals.rs`, `fixed_rules`): `* ask`, so each request comes to FTLL,
 then a deny for every tool that changes state without asking. A denied tool is hidden from the
 model as well as refused.
 
@@ -10,7 +10,7 @@ This audit is of OpenCode 2.4.6 (b774eac), `packages/core/src/tool`, and FTLL ru
 version (`http::OPENCODE_VERSION`, checked every time a server starts, restarts included): a
 later version could replace a hidden tool without changing any count FTLL can see. The live test
 `the_model_is_offered_only_tools_that_ask_ftll_or_only_read` in
-`crates/ftll-opencode/tests/it/live.rs` reads what a real `opencode serve` offers the model under
+`native/crates/ftll-opencode/tests/it/live.rs` reads what a real `opencode serve` offers the model under
 these rules. It fails on any direct tool, Code Mode namespace, larger namespace or named Code Mode
 tool that isn't listed here. The same check, run on a session without the denies, catches the
 denied tools, which shows the check can see them.
@@ -101,7 +101,7 @@ FTLL's rules govern the agent's tool actions. A project's own config can run cod
 plugins, MCP server processes, formatter commands, provider modules, and OpenCode reloads it as it
 changes. Rather than try to tell which config runs what, FTLL asks the user, as an editor asks
 before trusting a folder. If the project folder, or any folder above it, has OpenCode config at all
-(`opencode.json`, `opencode.jsonc` or a `.opencode/` folder; `crates/ftll-satellite/src/approvals/project_config.rs`),
+(`opencode.json`, `opencode.jsonc` or a `.opencode/` folder; `native/crates/ftll-satellite/src/approvals/project_config.rs`),
 no thread starts and no prompt goes until the user chooses, once per project:
 
 - **Trust this folder**: its config runs natively, later edits included. The card says it can run
@@ -127,7 +127,7 @@ agent still gets `AGENTS.md`.
 The project-config switch also turns off OpenCode's own project instruction discovery: `opencode
 serve` gives instruction discovery the same `project` setting, and no switch keeps one without the
 other. So on the second server FTLL gives agents the project's instructions itself
-(`crates/ftll-opencode/src/instructions.rs`), found as OpenCode finds them: in each folder from the
+(`native/crates/ftll-opencode/src/instructions.rs`), found as OpenCode finds them: in each folder from the
 session's folder up to the home folder when it's inside it, else up to the project root (the
 nearest folder with `.git` or `.hg`, or the session's folder), `AGENTS.md`, or `CLAUDE.md` when
 `AGENTS.md` can't be read, nearest first, at most 512 KB a file and 1 MB in all, cached by size and

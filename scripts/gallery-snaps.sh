@@ -56,15 +56,15 @@ strip() {
     || { echo "strip failed: $scene"; exit 1; }
 }
 for theme in dark light; do
-  strip motion/palette/open crates/ftll-design/gallery/open-palette.json "$out/strip-palette-open-$theme.png" "$theme"
-  strip motion/approval/arrive crates/ftll-design/gallery/dock-approval.json "$out/strip-approval-arrive-$theme.png" "$theme"
-  strip motion/ticks/move crates/ftll-design/gallery/move-ticks.json "$out/strip-ticks-move-$theme.png" "$theme"
-  strip motion/label/decode crates/ftll-design/gallery/decode-label.json "$out/strip-label-decode-$theme.png" "$theme"
-  strip motion/onboarding/next crates/ftll-design/gallery/onboarding-next.json "$out/strip-onboarding-next-$theme.png" "$theme"
+  strip motion/palette/open native/crates/ftll-design/gallery/open-palette.json "$out/strip-palette-open-$theme.png" "$theme"
+  strip motion/approval/arrive native/crates/ftll-design/gallery/dock-approval.json "$out/strip-approval-arrive-$theme.png" "$theme"
+  strip motion/ticks/move native/crates/ftll-design/gallery/move-ticks.json "$out/strip-ticks-move-$theme.png" "$theme"
+  strip motion/label/decode native/crates/ftll-design/gallery/decode-label.json "$out/strip-label-decode-$theme.png" "$theme"
+  strip motion/onboarding/next native/crates/ftll-design/gallery/onboarding-next.json "$out/strip-onboarding-next-$theme.png" "$theme"
 done
 # The hero's reveal, every 0.2 s for 1.6 s.
 for theme in dark light; do
-  "$g" --scene perf/hero-reveal --script crates/ftll-design/gallery/hero-reveal.json --size 1440x900 --scale 1 --theme "$theme" --fps 60 --frames 97 --every 12 --cols 3 --strip "$out/strip-hero-reveal-$theme.png" >/dev/null 2>&1 \
+  "$g" --scene perf/hero-reveal --script native/crates/ftll-design/gallery/hero-reveal.json --size 1440x900 --scale 1 --theme "$theme" --fps 60 --frames 97 --every 12 --cols 3 --strip "$out/strip-hero-reveal-$theme.png" >/dev/null 2>&1 \
     || { echo "strip failed: perf/hero-reveal"; exit 1; }
 done
 

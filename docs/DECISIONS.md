@@ -239,13 +239,13 @@ So:
 - **Version pin.** Exactly 2.4.6.
 
 ## D1 split (2026-12-09)
-- **D1 (started now, base origin/main)** builds the design system in a new crate, `crates/ftll-design`. It contains:
+- **D1 (started now, base origin/main)** builds the design system in a new crate, `native/crates/ftll-design`. It contains:
   - tokens, glass materials, motion and fonts
   - the rune-kit bridge and native window vibrancy
   - a gallery binary with every component state and the reference screens
   - the six automated design tests
   - the performance proof
-  It doesn't touch `crates/ftll-ui`, so it can't collide with the open wave 2 PRs. It uses capacity that would otherwise sit idle while the spine is rebuilt.
+  It doesn't touch `native/crates/ftll-ui`, so it can't collide with the open wave 2 PRs. It uses capacity that would otherwise sit idle while the spine is rebuilt.
 - **D1b (after wave 2 merges)** restyles every merged screen onto `ftll-design` and points the token-only source lint at `ftll-ui`.
 
 ## Spine merge gate: normal operation must be right, failure recovery gets a dedicated unit (2026-12-09, after the 8th spine review)
@@ -328,7 +328,7 @@ Two reviews (transcript and approvals) independently found that idle eviction (5
   - Rounded-corner clipping for dither.
   - Corner ticks that move between targets.
   - The motions not yet drawn.
-- **Split.** D1b-1 (now, base main) moves `crates/ftll-design` to v3. D1b-2 (after wave-2 merges and D1b-1) restyles every `ftll-ui` screen onto it.
+- **Split.** D1b-1 (now, base main) moves `native/crates/ftll-design` to v3. D1b-2 (after wave-2 merges and D1b-1) restyles every `ftll-ui` screen onto it.
 
 ## C2a `ftll-link` merged (2026-12-09, cf4fbe4)
 Accepted the worker's choices:
