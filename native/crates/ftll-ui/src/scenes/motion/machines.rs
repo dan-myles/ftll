@@ -166,6 +166,24 @@ pub fn boat_spend(f: &mut Fleet) {
     provider.spent_micro_dollars = if provider.warn { cap * 17 / 20 } else { cap * 3 / 5 };
 }
 
+/// A Boat machine's confirm for `act` opening, and cancelled.
+pub fn boat_confirm(s: &mut State, act: crate::boat::Act) {
+    if s.boat.confirm.is_some() {
+        s.cancel_boat_confirm();
+    } else {
+        let id = s
+            .store
+            .fleet
+            .as_ref()
+            .and_then(|f| f.rent.as_ref())
+            .and_then(|r| r.machines.iter().find(|m| m.provider_state == "running"))
+            .map(|m| m.id.clone());
+        if let Some(id) = id {
+            s.confirm_boat(id, act);
+        }
+    }
+}
+
 /// The fleet again with `change` made, as the commander streams it.
 fn again(s: &State, change: fn(&mut Fleet)) -> Option<Update> {
     let mut fleet = s.store.fleet.clone()?;
@@ -214,7 +232,8 @@ pub fn baku(s: &mut State) {
     ]));
 }
 
-/// Boat: a machine arriving, one stopping, the spend crossing 80%, the new machine joining (it leaves Boat's strip for the Machines grid), and
+/// Boat: a machine arriving, one stopping, the spend crossing 80%, a Stop confirm opened and
+/// cancelled, the new machine joining (it leaves Boat's strip for the Machines grid), and
 /// leaving.
 pub fn boat(s: &mut State) {
     crate::boat::scenes::screen(s);
@@ -222,6 +241,8 @@ pub fn boat(s: &mut State) {
         (0.3, Step::Answer(|s| again(s, boat_arrive))),
         (0.9, Step::Answer(|s| again(s, boat_readouts))),
         (1.5, Step::Answer(|s| again(s, boat_spend))),
+        (2.0, Step::Act(|s| boat_confirm(s, crate::boat::Act::Stop))),
+        (2.7, Step::Act(|s| boat_confirm(s, crate::boat::Act::Stop))),
         (3.2, Step::Answer(|s| again(s, boat_readouts))),
         (3.8, Step::Answer(|s| again(s, boat_join))),
         (4.8, Step::Answer(|s| again(s, boat_arrive))),

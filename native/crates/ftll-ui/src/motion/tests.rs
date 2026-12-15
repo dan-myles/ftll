@@ -1420,7 +1420,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // The Machines page (scripted in `scenes::motion`): a tile's switches flipping with the
         // caption under each changing, a capability moving between on, off and unavailable,
-        // Baku installing and retrying, Boat's machines, readouts, spend and a joining machine, and a
+        // Baku installing and retrying, Boat's machines, readouts, spend, confirms and a joining machine, and a
         // machine asking to join.
         ("fleet-machines", "drain", |s, _| machines::drain(fleet(s))),
         ("fleet-machines", "builds", |s, _| machines::builds(fleet(s))),
@@ -1441,6 +1441,12 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("boat", "arrive", |s, _| machines::boat_arrive(fleet(s))),
         ("boat", "readouts", |s, _| machines::boat_readouts(fleet(s))),
         ("boat", "spend", |s, _| machines::boat_spend(fleet(s))),
+        ("boat", "stop-confirm", |s, _| {
+            machines::boat_confirm(s, crate::boat::Act::Stop)
+        }),
+        ("boat", "delete-confirm", |s, _| {
+            machines::boat_confirm(s, crate::boat::Act::Delete)
+        }),
         ("boat-setting-up", "join", |s, _| machines::boat_join(fleet(s))),
     ]
 }
