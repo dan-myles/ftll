@@ -247,6 +247,7 @@ impl Live {
         Fleet {
             commander,
             home,
+            you: None, // The subscription supplies the receiving app's device.
             machines,
             devices: if admin { devices } else { Vec::new() },
             admin,

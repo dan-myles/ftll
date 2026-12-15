@@ -188,7 +188,7 @@ impl Identity {
         }
     }
 
-    fn device(&self) -> Option<&DeviceId> {
+    pub(crate) fn device(&self) -> Option<&DeviceId> {
         match self {
             Identity::Device { id, .. } => Some(id),
             Identity::Owner { .. } => None,

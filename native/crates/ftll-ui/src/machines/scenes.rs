@@ -331,6 +331,13 @@ pub fn client(s: &mut State) {
         .machines
         .retain(|m| Some(&m.machine.id) == fleet.home.as_ref());
     fleet.commander = "this-mac".into();
+    let mut laptop = device("dev_laptop", "laptop", Role::Client, DeviceStatus::Active);
+    laptop.scopes.push(Scope::Admin);
+    fleet.you = Some(laptop.id.clone());
+    fleet.devices = vec![
+        laptop,
+        device("dev_tablet", "tablet", Role::Client, DeviceStatus::Active),
+    ];
     with_fleet(s, fleet);
     s.machines.connector = Some(std::sync::Arc::new(ClientOf("this-mac".into())));
 }

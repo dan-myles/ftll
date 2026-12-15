@@ -969,10 +969,22 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                                 Status::Offline
                             },
                         ),
-                        text::clipped(th, device.name.clone(), text::UI_STRONG)
-                            .color(th.ink)
+                        row()
                             .grow(1.0)
-                            .shrink(),
+                            .shrink()
+                            .min_w(0.0)
+                            .center_y()
+                            .gap(space::X2)
+                            .child(
+                                text::clipped(th, device.name.clone(), text::UI_STRONG)
+                                    .color(th.ink)
+                                    .shrink(),
+                            )
+                            .children((f.you.as_ref() == Some(&device.id)).then(|| {
+                                text::figure(th, localized!(th, "this app (you)", "esta app (tú)"))
+                                    .key(format!("app-you-{}", device.id))
+                                    .color(th.ink2)
+                            })),
                         text::caption(th, scopes.join(", ")),
                         text::figure(th, seen).color(th.ink2),
                         theme::button(
