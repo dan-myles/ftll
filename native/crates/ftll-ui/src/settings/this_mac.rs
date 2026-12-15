@@ -343,7 +343,7 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     // that unfolds from its top as its room grows, so its buttons settle last, and folds shut
     // the same way on Cancel or Esc.
     if !mac.confirming {
-        return body.child(theme::motion::screen(
+        return body.child(theme::motion::folded(
             col()
                 .key("this-mac-remove-closed")
                 .w_full()
@@ -453,7 +453,7 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         .on_press(State::remove_from_mac),
                 ),
         );
-    body.child(theme::motion::unfold(confirm))
+    body.child(theme::motion::unfold_over(confirm))
 }
 
 /// The last backup's age, and the way to Backups (a commander's removal deletes what it holds).
@@ -533,7 +533,7 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     // Motion (A1): closed, Change role is one form; open, its confirm unfolds from its top as
     // its room grows, buttons last, and folds shut the same way on Cancel or Esc.
     if !mac.changing {
-        return body.child(theme::motion::screen(
+        return body.child(theme::motion::folded(
             col().key("this-mac-change-closed").w_full().child(
                 row().child(
                     Button::new(offer)
@@ -588,7 +588,7 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         .on_press(State::change_role),
                 ),
         );
-    body.child(theme::motion::unfold(confirm))
+    body.child(theme::motion::unfold_over(confirm))
 }
 
 /// The page's cards.

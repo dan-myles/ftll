@@ -210,6 +210,30 @@ pub fn unfold(e: El) -> El {
     .transition_motion(ENTER, EXIT)
 }
 
+/// A confirm that opens in place of a closed form and folds back into it (Change role's offer
+/// becoming its confirm). It unfolds like [`unfold`], but as it folds its words fade out over
+/// the first half of the fold, before the closed form shows where its top line was. Pair it
+/// with [`folded`].
+pub fn unfold_over(e: El) -> El {
+    let mut t = Transition::reveal(rune::Edge::Top)
+        .combined(Transition::opacity())
+        .hold_layout();
+    t.removal.opacity_window = (0.5, 1.0);
+    e.transition(t).transition_motion(ENTER, EXIT)
+}
+
+/// The closed form an [`unfold_over`] confirm folds back into. It is a [`screen`] whose fade
+/// waits for the second half of its entrance, so it shows only once the confirm's words have
+/// gone, never through them.
+pub fn folded(e: El) -> El {
+    let mut t = Transition::opacity();
+    t.insertion.opacity_window = (0.5, 1.0);
+    // The cut is the design, not a pop: motion checks read it as one.
+    e.transition(t)
+        .transition_motion(ENTER, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
+}
+
 /// Enter without travel: opacity in on [`ENTER`], out on [`EXIT`]. For what arrives where
 /// travel would fight the layout: a row prepended to a feed (the rows below it move down as it
 /// rises up), a strip that comes and goes in place.
