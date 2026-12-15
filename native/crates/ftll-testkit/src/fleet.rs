@@ -35,6 +35,9 @@ pub const UP_LISTENING: &str = "ftll up listening on ";
 
 /// The environment every process a fleet starts gets: the file keychain, never the real one.
 pub const KEYCHAIN: (&str, &str) = ("FTLL_KEYCHAIN", "file");
+/// Where the machines tests start look for releases unless a test says otherwise: a loopback port
+/// nothing listens on (the discard port), so a check fails at once and nothing is downloaded.
+pub const UPDATE_SOURCE: (&str, &str) = ("FTLL_UPDATE_SOURCE", "http://127.0.0.1:9/repos/none");
 
 /// How long a machine may take to start listening: long enough that only a real hang fails, on a
 /// machine loaded by parallel builds.
@@ -106,6 +109,14 @@ fn spawn_with(
         }
         None => Stdio::null(),
     };
+    // Auto-updates (U7): no machine a test starts asks the real GitHub for a release, downloads
+    // one, or follows one, unless the test serves its own (`ftll_release::fake`).
+    if !command
+        .get_envs()
+        .any(|(key, _)| key == std::ffi::OsStr::new(UPDATE_SOURCE.0))
+    {
+        command.env(UPDATE_SOURCE.0, UPDATE_SOURCE.1);
+    }
     let mut child = command
         .env(
             "RUST_LOG",

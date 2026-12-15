@@ -88,11 +88,16 @@ impl Drop for Stopping {
 }
 
 fn update(ftll: &Path, github: &FakeGithub, keys: &Keys, args: &[&str]) -> Output {
+    // A HOME of its own: `ftll update` never sees this machine's services or FTLL.
+    let home = ftll.parent().unwrap().join(".home");
+    std::fs::create_dir_all(&home).unwrap();
     Command::new(ftll)
         .arg("update")
         .args(args)
         .env(ftll_release::SOURCE_ENV, github.api())
         .env(ftll_release::KEY_ENV, keys.public())
+        .env("HOME", &home)
+        .env("FTLL_KEYCHAIN", "file")
         .output()
         .unwrap()
 }
