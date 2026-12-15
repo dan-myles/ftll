@@ -503,7 +503,11 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let mut facts = col().w_full().gap(space::X1);
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
-        facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
+        // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
+        // tile doesn't hold the room that lines up plain tiles' feet.
+        if crate::boat::rented_as(s, &machine.id).is_none() {
+            facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
+        }
         let route = machine
             .route
             .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
