@@ -171,6 +171,20 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | A long-lived swarm's Threads tab with Settled open, a frame | 4,500 settled threads | 4.0 to 5.7 ms, every row built (2026-12-11) | 0.14 to 0.21 ms, the rows virtual (budget p99 under 2 ms) |
 | A1's motion after those events (rows rising, words cross-fading, counts rolling), each frame | 10,000 / 50,000 threads | (A1, 7a941a0) | p50 0.13 to 0.15 ms, p99 about 0.6 ms |
 
+Pages added on 2026-12-15, each built 60 times and then left for 120 frames. A release test
+asserts every one at a best p99 of three runs under 2 ms and no draws at rest. Run them by filter:
+`cargo test --release -p ftll-ui --test it perf::the_new_settings` and
+`perf::the_issues_screen`. The page probe opens each page with a real ⌘K, so it goes through
+the same guard as a person and waits for a sheet to close first.
+
+| Page or path | Measured (2026-12-15, release) |
+| --- | --- |
+| Settings: Worker tools, This Mac, Secrets, Updates | p99 under 2 ms, 0 draws at rest |
+| Issues, the screen and a page of issues | p99 under 2 ms, 0 draws at rest |
+| A swarm's batch view, a frame (quiet machine) | p99 0.69 ms |
+| A live device mirror, a new picture of the same size | 0.16 to 0.31 ms, the picture repainted without building the view again |
+| The 3D tab: a frame arriving / orbiting / one step | p50 0.64 / 0.18 / 0.30 ms; 0 draws at rest, and closing it drops the lane |
+
 The daemons (`native/apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
 processes in throwaway data folders, the app's `ftll-client` linked to the commander, one JSON line
 per metric. `cargo test --release -p ftll-cli --test it perf:: -- --nocapture`. Its asserts are
