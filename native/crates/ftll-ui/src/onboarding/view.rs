@@ -37,7 +37,7 @@ const LINES: [(Step, &str, &str); 6] = [
     (Step::Agent, "Agent", "Checking OpenCode"),
     (Step::Import, "Your setup", "Choosing what to bring"),
     (Step::Tools, "Tools", "Choosing how tools run"),
-    (Step::Project, "First project", "Choosing a folder"),
+    (Step::Project, "First project", "Adding a repo"),
     (Step::Machines, "Other machines", "Adding one, if you want"),
 ];
 
@@ -323,7 +323,7 @@ fn running_words(ob: &super::Onboarding) -> &'static str {
         Step::Import if ob.applying.busy() => "Copying into a loadout",
         Step::Import => "Reading this Mac's setups",
         Step::Tools => "Installing Executor",
-        Step::Project => "Adding the folder",
+        Step::Project => "Cloning the repo",
         Step::Machines => "Making a pairing link",
         _ => "Working",
     }
@@ -371,7 +371,7 @@ pub fn lit_line(s: &State) -> String {
         Step::Tools => s.tr("Choosing how tools run").into(),
         Step::Project => match super::chosen_project(s) {
             Some(project) => localized!(s, "{} is chosen", "Selección: {}", project.name),
-            None => s.tr("Choosing a folder").into(),
+            None => s.tr("Adding a repo").into(),
         },
         Step::Machines if ob.waiting_for_machine() => s.tr("Waiting for a machine to join").into(),
         Step::Machines => ob
@@ -1645,18 +1645,6 @@ fn connect(s: &State, th: &Theme) -> Page {
     )
 }
 
-fn choose_folder(s: &State, tx: &mut Tx) {
-    let options = rune::FileDialogOptions {
-        title: s.tr("Choose a project folder").into(),
-        ..rune::FileDialogOptions::default()
-    };
-    tx.open_folder(options, |s: &mut State, picked, _| {
-        if let Ok(Some(path)) = picked {
-            s.onboarding_project(path.to_string_lossy().into_owned());
-        }
-    });
-}
-
 /// Where the first project's new threads work: the segmented control's choice.
 fn pick_workspace(s: &mut State, i: usize) {
     let Some(project) = super::chosen_project(s).map(|p| p.id) else {
@@ -1673,18 +1661,40 @@ fn pick_workspace(s: &mut State, i: usize) {
 
 fn project(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
-    let name = machine(s);
+    let name = s
+        .store
+        .fleet
+        .as_ref()
+        .and_then(|f| f.machine(f.home.as_ref()?))
+        .map_or_else(|| machine(s), |m| m.machine.name.clone());
     let chosen = super::chosen_project(s);
+    // Repos, not folders (G1): an address, added through the commander.
+    let field = crate::scripts::view::repo_field(th, &ob.repo)
+        .key("project-repo")
+        .on_edit(|s: &mut State| &mut s.onboarding.repo)
+        .on_submit(|s: &mut State, _| s.onboarding_repo());
     let choose = Button::new(if chosen.is_some() {
-        th.tr("Choose another")
+        th.tr("Add another")
     } else {
-        th.tr("Choose a folder")
+        th.tr("Add repo")
     })
     .tone(Tone::Secondary)
-    .look(if ob.adding.busy() { Look::Busy } else { Look::Rest })
+    .look(if ob.adding.busy() {
+        Look::Busy
+    } else if ob.repo.text.trim().is_empty() {
+        Look::Disabled
+    } else {
+        Look::Rest
+    })
     .build(th)
     .key("project-choose")
-    .on_press_tx(|s: &mut State, tx: &mut Tx| choose_folder(s, tx));
+    .on_press(|s: &mut State| s.onboarding_repo());
+    let add = row()
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(el().grow(1.0).child(field))
+        .child(choose);
     let content = match &chosen {
         Some(p) => {
             let worktree = matches!(
@@ -1698,14 +1708,17 @@ fn project(s: &State, th: &Theme) -> Page {
                     th,
                     "project-facts",
                     vec![
-                        (th.tr("Project"), value(th, p.name.clone())),
-                        (th.tr("Folder"), mono(th, p.path.clone())),
+                        (
+                            th.tr("Repository"),
+                            value(th, p.repo.as_ref().map_or(p.name.clone(), |k| k.short().to_owned())),
+                        ),
+                        (th.tr("Checkout"), mono(th, p.path.clone())),
                         (
                             th.tr("New threads"),
                             row().child(parts::segmented_on(
                                 th,
                                 "project-workspace",
-                                &[th.tr("In a worktree"), th.tr("In the folder")],
+                                &[th.tr("In a worktree"), th.tr("In the checkout")],
                                 if worktree { 0 } else { 1 },
                                 pick_workspace,
                             )),
@@ -1716,17 +1729,17 @@ fn project(s: &State, th: &Theme) -> Page {
                     text::para(
                         th,
                         if worktree {
-                            th.tr("Each thread works in its own worktree beside the folder, so your checkout is never touched.")
+                            th.tr("Each thread works in its own worktree beside the checkout, so the checkout is never touched.")
                         } else {
-                            th.tr("Threads work in the folder itself, on whatever is checked out.")
+                            th.tr("Threads work in the checkout itself, on whatever is checked out.")
                         },
                         text::UI,
                     )
                     .color(th.ink3),
                 )
-                .child(row().child(choose))
+                .child(add)
         }
-        None => col().w_full().gap(space::X4).child(row().child(choose)),
+        None => col().w_full().gap(space::X4).child(add),
     };
     let primary = match &chosen {
         Some(p) => localized!(th, "Use {}", "Usar {}", p.name),
@@ -1737,8 +1750,8 @@ fn project(s: &State, th: &Theme) -> Page {
         th.tr("Where is the code?").into(),
         localized!(
             th,
-            "Pick a folder on {name}. Its first thread opens when setup ends.",
-            "Elige una carpeta de {name}. El primer hilo se abrirá al terminar la configuración."
+            "A project is a git repository. {name} clones it from the commander's copy, and its first thread opens when setup ends.",
+            "Un proyecto es un repositorio git. {name} lo clona desde la copia del coordinador, y su primer hilo se abrirá al terminar la configuración."
         ),
         content,
         Some((primary, true)),

@@ -4,7 +4,7 @@
 
 use crate::i18n::Translate;
 use ftll_protocol::{Thread, ThreadStatus};
-use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use crate::app::State;
 use crate::sidebar::Glance;
@@ -231,7 +231,7 @@ fn start(th: &Theme) -> El {
         .child(
             text::para(
                 th,
-                language.tr("Choose a folder to start a thread. Its agent can work on this machine or another one you connect."),
+                language.tr("A project is a git repository. Add one by its address, and threads on any machine you connect can work in it."),
                 text::READ,
             )
             .key("detail")
@@ -239,19 +239,8 @@ fn start(th: &Theme) -> El {
         )
         .child(
             row().pt(space::X2).child(
-                theme::button(th, "empty-browse", language.tr("Choose folder…"), Tone::Primary).on_press_tx(
-                    move |_: &mut State, tx: &mut Tx| {
-                        let options = FileDialogOptions {
-                            title: language.tr("Add a project folder").into(),
-                            ..FileDialogOptions::default()
-                        };
-                        tx.open_folder(options, |s: &mut State, picked, _| {
-                            if let Ok(Some(path)) = picked {
-                                s.add_project(path.to_string_lossy().into_owned());
-                            }
-                        });
-                    },
-                ),
+                theme::button(th, "empty-browse", language.tr("Add a repo…"), Tone::Primary)
+                    .on_press(|s: &mut State| s.open_clone()),
             ),
         )
 }

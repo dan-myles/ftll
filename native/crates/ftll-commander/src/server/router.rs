@@ -198,6 +198,9 @@ async fn answer(
         Command::Placement(placement::Command::RepoAdd { url, machine }) => {
             crate::repos::add(commander, &url, machine).await
         }
+        Command::Placement(placement::Command::GitHubRepos) => {
+            Ok(crate::repos::github_repos(commander).await)
+        }
         Command::Placement(placement::Command::ThreadCreate {
             project,
             title,

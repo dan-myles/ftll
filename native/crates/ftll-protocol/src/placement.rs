@@ -93,6 +93,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineId>,
     },
+    /// The most recently pushed repositories visible to the commander. The picker filters
+    /// this list locally. Replies [`crate::repos::Reply::GitHub`].
+    #[serde(rename = "placement.github_repos")]
+    GitHubRepos,
     /// `thread.create` on the machine `on` picks. Replies [`crate::Reply::Thread`].
     #[serde(rename = "placement.thread_create")]
     ThreadCreate {

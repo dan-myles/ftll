@@ -228,6 +228,10 @@ Settings › Updates",
         Excluded("adds a folder; projects are added as git repositories with `project add`"),
     ),
     (
+        "placement.github_repos",
+        Excluded("the Add a repo picker's list; an agent adds a repository by address with `project add`"),
+    ),
+    (
         "scratch.create",
         Excluded("only the Commander makes scratch projects"),
     ),
@@ -375,14 +379,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
         Excluded("restarts the person's own app on a new build; an agent never restarts it"),
     ),
     ("thread.new", Action("thread", "launch")),
-    // Repos, not folders (G1): scratch projects are the Commander's alone.
-    (
-        "thread.newScratch",
-        Excluded("only the Commander makes scratch projects"),
-    ),
     ("project.add", Action("project", "add")),
     // Projects and scripts (U5)
-    ("project.clone", Action("project", "clone")),
     ("scripts.show", Action("project", "scripts")),
     ("git.pull", Action("git", "pull")),
     ("git.init", Action("project", "init")),

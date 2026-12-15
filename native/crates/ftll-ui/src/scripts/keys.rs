@@ -1,11 +1,10 @@
-//! Projects and scripts in the one action registry (`crate::keys::actions`): cloning a
-//! repository, the open thread's scripts, pulling, and starting a repository, in ⌘K, the app menu
+//! Projects and scripts in the one action registry (`crate::keys::actions`): the open thread's
+//! scripts, pulling, and starting a repository, in ⌘K, the app menu
 //! and the keybindings.
 
 use crate::app::State;
 use crate::keys::actions::{Action, Group};
 
-pub const CLONE: &str = "project.clone";
 pub const SCRIPTS: &str = "scripts.show";
 pub const PULL: &str = "git.pull";
 pub const INIT: &str = "git.init";
@@ -14,15 +13,6 @@ pub const UNDO_RESTORE: &str = "git.restore_undo";
 
 /// The projects and scripts slice of [`crate::keys::actions::AREAS`].
 pub const ACTIONS: &[Action] = &[
-    Action {
-        id: CLONE,
-        title: "Clone a repository",
-        group: Group::Threads,
-        keys: &[],
-        when: Some("connected"),
-        palette: true,
-        run: |s, _| s.open_clone(),
-    },
     Action {
         id: SCRIPTS,
         title: "Project scripts",

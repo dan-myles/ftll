@@ -127,7 +127,7 @@ fn the_rail_opens_every_swarm_and_new_swarm_asks_which_repo() {
 
 #[test]
 fn with_no_repo_the_next_step_is_adding_one() {
-    let (mut rt, _) = runtime(scenes::no_repo);
+    let (mut rt, sent) = runtime(scenes::no_repo);
     assert!(
         rt.find("swarms-empty").is_some(),
         "says what a swarm and a batch are"
@@ -137,8 +137,8 @@ fn with_no_repo_the_next_step_is_adding_one() {
         "no swarm can be made without a repo"
     );
     press(&mut rt, "swarms-add-repo");
-    assert!(
-        rt.state.scripts.clone.is_some(),
-        "adding a repo opens, on whichever machine"
-    );
+    assert!(rt.find("clone-url").is_some(), "the repo address field opens");
+    assert!(sent.0.lock().unwrap().contains(&Command::Placement(
+        ftll_protocol::placement::Command::GitHubRepos
+    )));
 }

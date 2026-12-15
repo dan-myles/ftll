@@ -222,12 +222,8 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                     ),
             )
         }
-        _ => h.child(
-            actions.child(
-                icon_button(th, "new-scratch".into(), th.tr("New scratch thread"), plus())
-                    .on_press(|s: &mut State| s.new_scratch_thread()),
-            ),
-        ),
+        // Scratch projects are the Commander's: nothing here starts one (G1).
+        _ => h,
     }
 }
 

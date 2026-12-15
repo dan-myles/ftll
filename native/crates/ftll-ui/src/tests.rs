@@ -148,16 +148,10 @@ fn a_project_without_threads_opens_its_first_one() {
 }
 
 #[test]
-fn a_chosen_folder_adds_a_project() {
-    let (mut rt, recorder) = runtime(scenes::empty);
-    rt.update(|s: &mut State, _| s.add_project(" /src/app ".into()));
-    rt.frame(1.0 / 60.0);
-    assert_eq!(
-        *recorder.sent.lock().unwrap(),
-        [Command::ProjectAdd {
-            path: "/src/app".into()
-        }]
-    );
+fn an_empty_app_adds_a_repo_not_a_folder() {
+    let (mut rt, _) = runtime(scenes::empty);
+    press(&mut rt, "empty-browse");
+    assert!(rt.state.scripts.clone.is_some(), "the start opens Add a repo");
 }
 
 #[test]
@@ -273,7 +267,7 @@ fn a_wiped_daemon_clears_the_selection() {
 
 #[test]
 fn the_sidebar_has_no_add_project_form() {
-    // The + beside Threads opens the folder chooser; the sidebar never shows a path field.
+    // The + beside Threads opens Add a repo; the sidebar never shows a path field.
     let (rt, _) = runtime(scenes::projects);
     assert!(rt.find("add-project").is_some());
     assert!(rt.find("project-path").is_none());

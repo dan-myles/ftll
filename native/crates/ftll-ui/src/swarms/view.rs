@@ -147,7 +147,7 @@ fn empty(s: &State, th: &Theme) -> El {
             .on_press(State::new_swarm_anywhere)
     } else {
         theme::button(th, "swarms-add-repo", th.tr("Add a repo"), Tone::Primary)
-            .on_press(|s: &mut State| s.open_clone())
+            .on_press(State::new_swarm_anywhere)
     };
     col()
         .key("swarms-empty")

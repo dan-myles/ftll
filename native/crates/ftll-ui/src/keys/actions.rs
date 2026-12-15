@@ -132,21 +132,15 @@ const THREADS: &[Action] = &[
         None,
         |s, _| s.new_thread_here(),
     ),
-    action(
-        "thread.newScratch",
-        "New scratch thread",
-        Group::Threads,
-        &["mod+alt+n"],
-        None,
-        |s, _| s.new_scratch_thread(),
-    ),
+    // Repos, not folders (G1): a project is a repository, added by its address. Scratch
+    // projects are the Commander's alone, so there is no new scratch thread.
     action(
         "project.add",
-        "Add project",
+        "Add a repo",
         Group::Threads,
         &[],
         Some("shellReady"),
-        crate::sidebar::choose_project,
+        |s, _| s.open_clone(),
     ),
     action(
         "thread.rename",

@@ -141,6 +141,11 @@ struct Seen {
 }
 
 async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
+    const REPOS: &str = r#"[{
+        "full_name": "org/app",
+        "clone_url": "https://github.com/org/app.git",
+        "private": true
+    }]"#;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(Mutex::new(Seen::default()));
@@ -180,7 +185,7 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                 "/user/repos" => reply
                                     .status(200)
                                     .header("etag", "\"v1\"")
-                                    .body(Full::new(Bytes::from(r#"[{"full_name":"org/app"}]"#))),
+                                    .body(Full::new(Bytes::from(REPOS))),
                                 _ => reply
                                     .status(429)
                                     .header("retry-after", "120")
@@ -200,15 +205,28 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_asking() {
+    use ftll_protocol::{Command, Reply, placement, repos};
+    use ftll_testkit::Client;
+
     let root = tempfile::tempdir().unwrap();
-    let (commander, _addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let (commander, addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let mut app = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
     let (base, seen) = fake_github().await;
     let github = &commander.repos().github;
     github.point_at(&base, Arc::new(|| Some("t0k".to_owned())));
 
-    let first = github.get("/user/repos").await.unwrap();
-    let again = github.get("/user/repos").await.unwrap();
+    let list = Command::Placement(placement::Command::GitHubRepos);
+    let first = app.command(list.clone()).await.unwrap();
+    let again = app.command(list.clone()).await.unwrap();
     assert_eq!(first, again, "the 304 answered from what was kept");
+    let Reply::Repos(repos::Reply::GitHub { repos, budget, why }) = first else {
+        panic!("expected a repository list");
+    };
+    assert_eq!(why, None);
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].name, "org/app");
+    assert_eq!(repos[0].url, "https://github.com/org/app.git");
+    assert!(repos[0].private);
     {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.requests.len(), 2);
@@ -219,7 +237,6 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
             "the second GET was conditional"
         );
     }
-    let budget = github.budget();
     assert_eq!((budget.remaining, budget.limit), (Some(4999), Some(5000)));
     assert!(budget.authenticated);
 
@@ -233,11 +250,13 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
         "waits retry-after: {until} from {before}"
     );
     let sent = github.sent();
-    assert_eq!(
-        github.get("/user/repos").await,
-        Err(Error::Limited { until }),
-        "every call waits"
-    );
+    let limited = app.command(list).await.unwrap();
+    let Reply::Repos(repos::Reply::GitHub { repos, budget, why }) = limited else {
+        panic!("expected a rate limit in the picker");
+    };
+    assert!(repos.is_empty());
+    assert_eq!(budget.waiting_until, Some(until));
+    assert!(why.unwrap().contains("Paste the address"));
     assert_eq!(github.sent(), sent, "and nothing was sent");
     assert_eq!(github.budget().waiting_until, Some(until));
 }

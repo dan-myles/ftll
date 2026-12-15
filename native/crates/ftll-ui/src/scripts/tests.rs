@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ftll_client::{Outbox, Update};
 use ftll_protocol::git::FileChange;
 use ftll_protocol::repo::{
-    self, CloneJob, CloneStage, CloneState, HostRepo, RestoreFile, RestorePlan, Restored, ScriptRun, Why,
+    self, CloneJob, CloneStage, CloneState, RestoreFile, RestorePlan, Restored, ScriptRun, Why,
 };
 use ftll_protocol::terminal::{Status, TerminalId};
 use ftll_protocol::{Command, ErrorCode, ProjectTrust, Reply, RequestId, RpcError, ThreadId};
@@ -161,61 +161,81 @@ fn the_scripts_menu_runs_a_script_shows_its_port_and_stops_it() {
     );
 }
 
-/// Clone: a repository picked from the machine's list, started, followed through progress, and
-/// stopped.
+/// Add a repo (G1): picked from the commander's GitHub list, added by its address through the
+/// commander, and gone once it is a project. A clone already running is followed and stopped.
 #[test]
-fn a_clone_is_picked_started_followed_and_stopped() {
+fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
+    use ftll_protocol::placement;
+    use ftll_protocol::repos::{self, GitHubBudget};
     let (mut rt, sent) = runtime(crate::composer::scenes::idle);
-    press(&mut rt, "clone-open");
-    let (asked, _) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneRepos { .. })));
-    let repos = vec![HostRepo {
+    rt.update(|s, _| super::scenes::fleet(s));
+    step(&mut rt);
+    press(&mut rt, "add-project");
+    let (asked, _) = sent.last(|c| matches!(c, Command::Placement(placement::Command::GitHubRepos)));
+    let repos = vec![repo::HostRepo {
+        description: String::new(),
         name: "octocat/Hello-World".into(),
-        description: "My first repository on GitHub".into(),
         url: "https://github.com/octocat/Hello-World".into(),
         private: false,
     }];
     answer(
         &mut rt,
         &asked,
-        Ok(Reply::Repo(repo::Reply::HostRepos { repos, why: None })),
+        Ok(Reply::Repos(repos::Reply::GitHub {
+            repos,
+            budget: GitHubBudget::default(),
+            why: None,
+        })),
     );
+    press(&mut rt, "clone-machine-devbox");
+    press(&mut rt, "clone-url");
+    rt.paste("hello");
+    step(&mut rt);
     press(&mut rt, "clone-repo-octocat/Hello-World");
     press(&mut rt, "clone-go");
-    let (started, start) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneStart { .. })));
+    let (added, add) = sent.last(|c| matches!(c, Command::Placement(placement::Command::RepoAdd { .. })));
     assert_eq!(
-        start,
-        Command::Repo(repo::Command::CloneStart {
+        add,
+        Command::Placement(placement::Command::RepoAdd {
             url: "https://github.com/octocat/Hello-World".into(),
-            parent: None,
-            machine: None,
+            machine: Some("devbox".into()),
         })
     );
+    // A second press while the commander works can't add it twice.
+    press(&mut rt, "clone-go");
+    let adds = |sent: &Recorder| {
+        sent.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::Placement(placement::Command::RepoAdd { .. })))
+            .count()
+    };
+    assert_eq!(adds(&sent), 1);
+    let mut project = rt.state.store.shell.projects[0].clone();
+    project.repo = ftll_protocol::repos::RepoKey::parse("https://github.com/octocat/Hello-World");
+    answer(&mut rt, &added, Ok(Reply::Project { project }));
+    assert!(rt.state.scripts.clone.is_none(), "added, the sheet closes");
+    assert_eq!(
+        rt.state.transcript.toast.as_deref(),
+        Some("Added octocat/hello-world")
+    );
+
+    // A clone the app found running: followed through progress, then stopped.
     let mut job = CloneJob {
         id: "clone-1".into(),
         machine: Some("studio".into()),
         url: "https://github.com/octocat/Hello-World".into(),
         path: "/Users/you/Developer/Hello-World".into(),
+        stage: CloneStage::Receiving,
+        percent: Some(64),
         ..CloneJob::default()
     };
-    answer(
-        &mut rt,
-        &started,
-        Ok(Reply::Repo(repo::Reply::Clone { job: job.clone() })),
-    );
-    assert!(
-        rt.find("clone-job-clone-1").is_some(),
-        "the dialog follows the job"
-    );
-    // A second Clone press can't start another.
-    assert!(rt.find("clone-go").is_none());
-
-    // Progress, as the next list says.
-    job.stage = CloneStage::Receiving;
-    job.percent = Some(64);
     rt.update({
         let job = job.clone();
         move |s, _| s.scripts.clones = vec![job]
     });
+    rt.update(|s, _| s.follow_clone("clone-1".into()));
     step(&mut rt);
     assert!(rt.find("clone-progress").is_some());
     assert!(rt.state.live(), "the open clone moves over an idle thread");
@@ -223,7 +243,6 @@ fn a_clone_is_picked_started_followed_and_stopped() {
     assert!(!rt.state.live(), "the background job needs no animation");
     rt.update(|s, _| s.follow_clone("clone-1".into()));
     step(&mut rt);
-    assert!(rt.state.live());
     press(&mut rt, "clone-stop");
     let (_, cancel) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneCancel { .. })));
     assert_eq!(

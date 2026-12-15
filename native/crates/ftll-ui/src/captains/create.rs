@@ -89,10 +89,10 @@ impl State {
     }
 
     // Swarms on the rail (B1)
-    /// Opens the sheet for a new swarm from the Swarms screen: in the first repo, with a choice of
-    /// every repo. With no repo yet there is nothing to choose; the screen offers to add one.
+    /// New swarm needs a repo. If none is available, open Add a repo first.
     pub fn new_swarm_anywhere(&mut self) {
         let Some(project) = self.store.shell.projects.first().map(|p| p.id.clone()) else {
+            self.open_clone();
             return;
         };
         self.new_named_swarm(project);
