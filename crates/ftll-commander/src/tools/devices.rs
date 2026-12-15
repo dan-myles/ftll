@@ -61,15 +61,31 @@ impl Handler for DeviceTool {
                     os,
                     host,
                     physical,
+                    labels,
                 } => {
+                    let wants = match labels
+                        .iter()
+                        .map(|l| fleet::Want::parse(l))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(wants) => wants,
+                        Err(error) => return failed(RpcError::new(ErrorCode::BadRequest, error)),
+                    };
                     let ask = DeviceAsk {
                         platform,
                         model,
                         os,
                         physical,
                     };
-                    match devices::lease(commander, thread, &ctx.caller.machine, ask, host.map(MachineId))
-                        .await
+                    match devices::lease(
+                        commander,
+                        thread,
+                        &ctx.caller.machine,
+                        ask,
+                        host.map(MachineId),
+                        &wants,
+                    )
+                    .await
                     {
                         Ok(lease) => Done::kept(ToolResult::json(&json!({
                             "lease": lease,

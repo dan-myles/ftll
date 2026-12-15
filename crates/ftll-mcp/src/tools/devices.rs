@@ -16,7 +16,8 @@ pub const SPEC: ToolSpec = ToolSpec {
     description: "Simulators, emulators and phones on the user's device hosts (Macs with Xcode, machines with \
 the Android SDK), one leased to this thread at a time, from any machine. `hosts` lists the device hosts with \
 what each can lease; call it first. `lease` (`platform` ios or android, optional exact `model` such as \
-\"iPhone 16 Pro\", `os` such as \"18.4\" or \">=18\", `host`, `physical` for an enrolled phone) waits while the \
+\"iPhone 16 Pro\", `os` such as \"18.4\" or \">=18\", `host`, `labels` the host must have such as \"xcode>=16\" or \"gpu\", `physical` for an enrolled \
+phone) waits while the \
 host boots one and answers the lease. The lease lasts while this thread works and is released when the thread \
 settles; `release` gives it back sooner. `status` says what this thread holds. `run` runs one `simctl`, `adb` or \
 `devicectl` command (`tool`, `args`) on the leased device, on its host: leave the device out, it is filled in. \
@@ -34,6 +35,7 @@ fn schema() -> Value {
             "os": { "type": "string" },
             "host": { "type": "string" },
             "physical": { "type": "boolean" },
+            "labels": { "type": "array", "items": { "type": "string" }, "maxItems": ftll_protocol::fleet::MAX_LABELS },
             "tool": { "type": "string", "enum": ["simctl", "adb", "devicectl"] },
             "args": { "type": "array", "items": { "type": "string" }, "maxItems": ftll_protocol::fleet::MAX_RUN_ARGS },
         },
@@ -57,6 +59,9 @@ pub enum Action {
         host: Option<String>,
         #[serde(default)]
         physical: bool,
+        /// Label requirements the host must meet: `key`, `key=value` or `key>=version`.
+        #[serde(default)]
+        labels: Vec<String>,
     },
     Status,
     Release,
@@ -84,7 +89,8 @@ mod tests {
                 model: Some("iPhone 16".into()),
                 os: None,
                 host: None,
-                physical: false
+                physical: false,
+                labels: Vec::new(),
             }
         );
         assert!(

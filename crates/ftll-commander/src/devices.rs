@@ -169,12 +169,17 @@ pub async fn lease(
     caller: &MachineId,
     ask_for: DeviceAsk,
     wanted: Option<MachineId>,
+    wants: &[fleet::Want],
 ) -> Result<Lease, RpcError> {
     let hosts = hosts(commander).await;
     let platform = ask_for.platform;
     let fitting: Vec<&MachineId> = hosts
         .iter()
-        .filter(|(id, host)| fits(host, platform) && wanted.as_ref().is_none_or(|w| w == id))
+        .filter(|(id, host)| {
+            fits(host, platform)
+                && fleet::matches(wants, &host.labels)
+                && wanted.as_ref().is_none_or(|w| w == id)
+        })
         .map(|(id, _)| id)
         .collect();
     let counts = commander.read(|core| rows(core.conn())).await.map_err(internal)?;
@@ -191,9 +196,13 @@ pub async fn lease(
                 };
                 RpcError::new(
                     ErrorCode::Unreachable,
-                    match wanted {
-                        Some(w) => format!("{w} isn't an online device host that can lease this"),
-                        None => format!(
+                    match (wanted, wants.is_empty()) {
+                        (Some(w), _) => format!("{w} isn't an online device host that can lease this"),
+                        (None, false) => {
+                            "No online device host has every label asked for; `hosts` lists each one's labels."
+                                .to_owned()
+                        }
+                        (None, true) => format!(
                             "No device host can lease this now. Turn on Devices for {what} on the Machines screen."
                         ),
                     },

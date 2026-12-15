@@ -63,13 +63,27 @@ async fn a_thread_leases_one_device_uses_it_and_gives_it_back_when_released_or_s
     )
     .await;
     assert_eq!(json_of(&hosts)["hosts"][0]["host"], "mac", "{hosts}");
+    // Label requirements pick hosts by F2's matcher: a newer Xcode than any host has leases nothing.
+    let (refused, error) = agent(
+        &mut app,
+        &commander,
+        &thread,
+        "device",
+        json!({ "action": "lease", "platform": "ios", "labels": ["xcode>=17"] }),
+    )
+    .await;
+    assert!(error && refused.contains("every label"), "{refused}");
+    assert_eq!(simlock.created(), 0);
 
     let (first, error) = agent(
         &mut app,
         &commander,
         &thread,
         "device",
-        json!({ "action": "lease", "platform": "ios", "model": "iPhone 16 Pro" }),
+        json!({
+            "action": "lease", "platform": "ios", "model": "iPhone 16 Pro",
+            "labels": ["xcode>=16", "os=macos"],
+        }),
     )
     .await;
     assert!(!error, "{first}");
