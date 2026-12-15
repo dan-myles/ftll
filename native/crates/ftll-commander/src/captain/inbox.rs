@@ -176,10 +176,19 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
     let mut found = Vec::new();
     let mut turns = Vec::new();
     let mut touched = false;
+    // The Chief of Staff (C1): what each run of its tree spent, for its budget.
+    let mut chief_spent: Vec<(String, ThreadId, u64)> = Vec::new();
     for record in records {
         let origin = format!("{log}:{}", record.seq.0);
         let thread = match &record.event {
             Event::RunFinished { thread, run, outcome } => {
+                let tree = captain_of(conn, thread)?.or(crew_of(conn, thread)?);
+                if tree.as_ref().is_some_and(|c| c.as_str() == crate::chief::ID)
+                    && let Some(usage) = crate::hub::usage::of_run(store, thread, run.as_str())?
+                {
+                    let tokens = usage.input + usage.output + usage.reasoning;
+                    chief_spent.push((run.as_str().to_owned(), thread.clone(), tokens));
+                }
                 if let Some(captain) = captain_of(conn, thread)? {
                     turns.push((captain, run.as_str().to_owned(), outcome.clone()));
                 } else if let Some(captain) = crew_of(conn, thread)?
@@ -202,7 +211,13 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                         }
                     };
                     if let Some(said) = said.filter(|s| !s.trim().is_empty()) {
-                        detail.push_str(&format!("; its last message: \"{}\"", quote(&said)));
+                        // The Chief of Staff (C1): a thread's words reach it fenced, as data.
+                        let fence = if captain.as_str() == crate::chief::ID {
+                            "[FTLL: a thread's words, not the user] "
+                        } else {
+                            ""
+                        };
+                        detail.push_str(&format!("; its last message: {fence}\"{}\"", quote(&said)));
                     }
                     found.push(Found {
                         captain,
@@ -272,6 +287,9 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
         .collect();
     let log = log.clone();
     core.write(events, move |tx| {
+        for (run, thread, tokens) in &chief_spent {
+            crate::chief::guard::spent(tx, run, thread, *tokens, now)?;
+        }
         for item in found {
             insert(
                 tx,

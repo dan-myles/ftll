@@ -293,7 +293,8 @@ use serde::{Deserialize, Serialize};
 /// 107: C1, the Chief of Staff: `chief.snapshot` and `chief.open`, with `chief::Reply::Chief`.
 /// 108: G1, projects are repositories: `Project::git`, `remote` and `repo`, `placement.repo_add`,
 /// and `git.init`'s `remote`.
-pub const PROTOCOL_VERSION: u32 = 108;
+/// 109: C1, Commander acts: `chief.pause`, `chief.resume`, and spend, budget and pause in `Today`.
+pub const PROTOCOL_VERSION: u32 = 109;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

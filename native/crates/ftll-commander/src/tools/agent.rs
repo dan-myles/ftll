@@ -210,18 +210,50 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
              its own project."
         ))
     };
-    // The Chief of Staff (C1): the chief's own sessions read across every project (1a: read only;
-    // its crew has an ordinary thread's reach).
-    if need == Scope::Read {
-        let thread = caller.id().clone();
-        let chief = act
+    // The Chief of Staff (C1): the chief's own sessions read across every project, and act in any
+    // project or on any thread, unless paused; each act is an audit row with its reason. Its crew
+    // has an ordinary thread's reach.
+    let thread = caller.id().clone();
+    let chief = act
+        .commander
+        .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+        .await
+        .unwrap_or(false);
+    if chief && need == Scope::Read {
+        return Ok(());
+    }
+    if chief {
+        let target = match command.target() {
+            Target::Thread(thread) => Some(thread.to_string()),
+            Target::Project(project) => Some(project.to_string()),
+            _ => None,
+        };
+        let (request, action) = (act.request.clone(), name.clone());
+        let outcome: Result<(), String> = act
             .commander
-            .read(move |core| crate::chief::is_chief(core.conn(), &thread))
-            .await
-            .unwrap_or(false);
-        if chief {
-            return Ok(());
-        }
+            .with(move |inner| {
+                let now = inner.core.now();
+                let verdict = match crate::chief::guard::paused(inner.core.conn()) {
+                    Ok(Some(why)) => Err(format!(
+                        "Commander is paused ({why}); it starts and changes nothing until a person resumes it."
+                    )),
+                    Ok(None) if target.is_none() => Err(format!(
+                        "`{action}` acts on the whole fleet; Commander asks the user for that instead."
+                    )),
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(format!("FTLL's commander failed: {error}")),
+                };
+                let outcome = match &verdict {
+                    Ok(()) => "allowed".to_owned(),
+                    Err(why) => format!("refused: {why}"),
+                };
+                let _ = inner.core.write(Vec::new(), |tx| {
+                    crate::chief::guard::audit(tx, &request, &action, target.as_deref(), &outcome, now)
+                });
+                verdict
+            })
+            .await;
+        return outcome.map_err(ToolResult::error);
     }
     match reach {
         Reach::Thread(thread) => {

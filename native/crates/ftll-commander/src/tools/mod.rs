@@ -491,7 +491,17 @@ impl Tools {
             Ok(caller) => caller,
             Err(result) => return Done::fresh(result),
         };
-        caller.run = call.run;
+        caller.run = call.run.clone();
+        // The Chief of Staff (C1): the reason it gives for a call, kept for the audit.
+        let mut call = call;
+        let thread = caller.id().clone();
+        if commander
+            .read(move |core| crate::chief::is_chief(core.conn(), &thread))
+            .await
+            .unwrap_or(false)
+        {
+            crate::chief::guard::take_reason(&call.request, &mut call.arguments);
+        }
         // MCP for everything: a tool any agent may call runs with the thread as its agent.
         let any = tools
             .registry

@@ -71,5 +71,84 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
                 Err(error) => failed(error),
             }
         }
+        Args::FollowUp {
+            what,
+            owner,
+            check_in_minutes,
+        } => {
+            if what.trim().is_empty() {
+                return Done::fresh(ToolResult::error("`what` is empty."));
+            }
+            let every = i64::from(check_in_minutes.unwrap_or(60).clamp(5, 10_080)) * 60_000;
+            let request = ctx.request.clone();
+            let added = ctx
+                .commander
+                .with(move |inner| {
+                    let now = inner.core.now();
+                    let mut id = 0;
+                    inner.core.write(Vec::new(), |tx| {
+                        tx.execute(
+                            "INSERT INTO chief_followups (what, owner, check_at, state, at, every) VALUES (?1, ?2, ?3, 'open', ?4, ?5)",
+                            params![what.trim(), owner, now + every, now, every],
+                        )?;
+                        id = tx.last_insert_rowid();
+                        super::guard::audit(tx, &request, "follow_up", None, &format!("follow-up {id} added"), now)
+                    })?;
+                    Ok::<_, crate::Error>(id)
+                })
+                .await;
+            match added {
+                Ok(id) => Done::kept(ToolResult::json(&json!({ "follow_up": id }))),
+                Err(error) => failed(error),
+            }
+        }
+        Args::FollowUps => {
+            let rows = ctx
+                .commander
+                .read(|core| {
+                    let mut statement = core.conn().prepare(
+                        "SELECT id, what, owner, check_at, checks FROM chief_followups WHERE state = 'open' ORDER BY check_at LIMIT 100",
+                    )?;
+                    let rows = statement.query_map([], |r| {
+                        Ok(json!({
+                            "id": r.get::<_, i64>(0)?,
+                            "what": r.get::<_, String>(1)?,
+                            "owner": r.get::<_, Option<String>>(2)?,
+                            "check_at": r.get::<_, i64>(3)?,
+                            "checks": r.get::<_, i64>(4)?,
+                        }))
+                    })?;
+                    rows.collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .await;
+            match rows {
+                Ok(rows) => Done::fresh(ToolResult::json(&json!({ "follow_ups": rows }))),
+                Err(error) => failed(error),
+            }
+        }
+        Args::CloseFollowUp { id } => {
+            let request = ctx.request.clone();
+            let closed = ctx
+                .commander
+                .with(move |inner| {
+                    let now = inner.core.now();
+                    inner.core.write(Vec::new(), |tx| {
+                        tx.execute("UPDATE chief_followups SET state = 'closed' WHERE id = ?1", [id])?;
+                        super::guard::audit(
+                            tx,
+                            &request,
+                            "close_follow_up",
+                            None,
+                            &format!("follow-up {id} closed"),
+                            now,
+                        )
+                    })
+                })
+                .await;
+            match closed {
+                Ok(_) => Done::kept(ToolResult::json(&json!({ "closed": id }))),
+                Err(error) => failed(error),
+            }
+        }
     }
 }

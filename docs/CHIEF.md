@@ -1,6 +1,6 @@
 # The Chief of Staff: talk to your commander
 
-Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads). In the app it is
+Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads) and 1b (a chief that acts, safely). In the app it is
 **Commander**; in the code and the protocol it is the **chief**.
 
 **Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
@@ -420,6 +420,12 @@ What is reuse (the captain machinery, §4) and what is new:
   running?" from Today; a worker it launched has no commander reach.
 - **1b. A chief that acts, safely.** Operate reach, budgets with reservations and turn caps, usage
   for its tree, the audit log in the act's transaction, Pause, follow-ups, the provenance fence.
+  *As built:* the caps are constants for now (6 threads, 2 batches of 20, 2M tokens a day, 100K
+  tokens held per launch until its first run reports); usage counts the chief's own turns and its
+  direct crew (threads its crew launch aren't counted yet); per-launch turn caps aren't enforced
+  yet; operate acts on the fleet as a whole are refused until 1c turns them into decisions; the
+  audit row is written when the act is allowed (and again when a launch lands), not in the act's
+  own transaction, because the act runs on a satellite.
   Pause and the cost guard land here, before or with the first launch. Test: launches across two
   projects; the thread cap and the token reservation refuse; Pause stops wakes and launches.
 - **1c. Decisions.** The outward list, decisions with the exact command bound to its digest, run
