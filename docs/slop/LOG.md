@@ -11,7 +11,18 @@ went to U7.
 an em dash in Markdown prose or in a Rust string. Allowed: a table cell holding only the dash, the
 dash in backticks, and `ftll loadout`'s output line.
 
-**Next.** P1 file by file (the `#N` comments), then its guard goes into the same script.
+**P1.** Comments that cited "review of #5", "(#363)" and the like now say what broke or what
+the test shows, in `ftll-client` (2 files), `ftll-satellite` (7) and `ftll-ui` (2). One pull request
+per crate. The check in `scripts/slop-check.sh` now fails on "review of #N", "PR #N" and "(#N)" in a
+Rust comment.
+
+**Skipped, for a later pass.** `ftll-commander/tests/it/perf.rs`: F1's local branch
+`feat/fleet-roles-ui` edits it. It is excluded from the check until that branch lands.
+
+**Found for later.** Comments and docs that cite old main SHAs ("(main 9d70ed0)") point at the
+rewritten private history: 10 in `ftll-ui`'s sidebar, palette and perf tests, 2 in the satellite
+simulation scenarios, and 12 in DESIGN.md §8's measurements. Those perf files are the perf units'
+(A1, Q2), so this waits for a window when they're quiet.
 
 ## 2026-12-15, run 1
 

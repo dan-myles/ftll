@@ -3,7 +3,7 @@
 Changes the sentinel found but did not make: they change behaviour, touch an area another unit is
 working in, or are too big for a cleanup pull request. Each has a status; the coordinator decides.
 
-## P1. Say the invariant, not which review found it (accepted, 2026-12-15)
+## P1. Say the invariant, not which review found it (done but one file, 2026-12-15)
 
 **What.** 35 doc comments open with "Regression (review of #5)", "Third review of #5" and the like,
 and about 200 comments carry a unit code (`// S4:`, `/// F3:`). Since the cutover, `#5` points at a
