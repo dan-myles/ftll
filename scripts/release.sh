@@ -5,9 +5,10 @@
 #
 #   scripts/release.sh vX.Y.Z
 #
-# The gate is the release's test run: cargo fmt --check, cargo lint, cargo test --workspace and
-# scripts/slop-check.sh, with FTLL_KEYCHAIN=file. release.yml refuses a tag whose message doesn't
-# record a gate passed at the tagged commit. FTLL_GATE, if set, is a command heavy runs go through.
+# The gate is the release's test run: cargo fmt --check, cargo lint, cargo test --workspace (with
+# FTLL_KEYCHAIN=file and a throwaway HOME) and scripts/slop-check.sh. release.yml refuses a tag
+# whose message doesn't record a gate passed at the tagged commit. FTLL_GATE, if set, is a command
+# heavy runs go through.
 set -euo pipefail
 
 die() { echo "release: $*" >&2; exit 1; }
@@ -34,8 +35,14 @@ log="$(mktemp "${TMPDIR:-/tmp}/ftll-release-gate.XXXXXX")"
 echo "local gate on $commit (log: $log)"
 cargo fmt --all --check || die "cargo fmt --check failed"
 ${gate[@]+"${gate[@]}"} cargo lint || die "cargo lint failed"
-FTLL_KEYCHAIN=file ${gate[@]+"${gate[@]}"} cargo test --workspace --no-fail-fast 2>&1 | tee "$log" ||
+# The tests get a throwaway HOME, as on the self-hosted runner: none of them may see this
+# machine's own FTLL (~/.ftll, its service, its tokens). Cargo and rustup keep their real homes.
+test_home="$(mktemp -d "${TMPDIR:-/tmp}/ftll-release-home.XXXXXX")"
+env -u FTLL_DATA_DIR HOME="$test_home" FTLL_KEYCHAIN=file \
+  CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+  ${gate[@]+"${gate[@]}"} cargo test --workspace --no-fail-fast 2>&1 | tee "$log" ||
   die "cargo test failed (log: $log)"
+rm -rf "$test_home"
 scripts/slop-check.sh >/dev/null || die "scripts/slop-check.sh failed"
 tally="$(awk '/^test result:/ { p += $4; f += $6; n++ } END { printf "%d test binaries, %d passed, %d failed", n, p, f }' "$log")"
 [ "$(git rev-parse HEAD)" = "$commit" ] && [ -z "$(git status --porcelain)" ] || die "the checkout changed during the gate"

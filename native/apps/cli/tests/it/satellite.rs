@@ -128,6 +128,9 @@ fn doctor(args: &[&str]) -> (bool, String) {
     let out = Command::new(FTLL)
         .arg("doctor")
         .args(args)
+        // A service label nothing installs: without it, doctor checks this machine's real FTLL
+        // services, and a developer's running dev.ftll.up changes what the report says.
+        .args(["--label", "dev.ftll.test-doctor-none"])
         .env(KEYCHAIN.0, KEYCHAIN.1)
         .output()
         .unwrap();

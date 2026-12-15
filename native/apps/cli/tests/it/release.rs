@@ -117,8 +117,8 @@ async fn ftll_update_takes_only_signed_releases_from_its_channel() {
     let github = FakeGithub::start().await;
     let keys = Keys::generate();
     let current = ftll_link::build::VERSION;
-    let next = "0.1.1";
-    let nightly = "0.2.0-nightly.202612150300.gabcdef0";
+    let (next, nightly) = ftll_release::fake::newer_versions();
+    let (next, nightly) = (next.as_str(), nightly.as_str());
     assert!(
         ftll_release::Version::parse(next).unwrap() > ftll_release::Version::parse(current).unwrap(),
         "bump the test's versions past the workspace's {current}"
@@ -240,9 +240,11 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
     let github = FakeGithub::start().await;
     let keys = Keys::generate();
     let current = ftll_link::build::VERSION;
-    let (next, nightly) = ("0.1.1", "0.2.0-nightly.202612150300.gabcdef0");
+    let (next, nightly) = ftll_release::fake::newer_versions();
+    // `on` below waits on a 'static version.
+    let (next, nightly): (&'static str, &'static str) = (next.leak(), nightly.leak());
 
-    // 0.1.1 is out, but its tarball was swapped after signing: the commander refuses it.
+    // The next patch is out, but its tarball was swapped after signing: the commander refuses it.
     let released = assets(&root, next);
     let tarball = ftll_release::binary_asset().unwrap();
     github.publish(&keys, &format!("v{next}"), "Fixes.", released.clone());
@@ -334,7 +336,12 @@ async fn a_commander_takes_its_channels_release_and_its_satellite_follows_to_the
             }
         }
     };
-    until("the commander and its satellite on 0.1.1", &log, on(next)).await;
+    until(
+        "the commander and its satellite on the next patch",
+        &log,
+        on(next),
+    )
+    .await;
     assert_eq!(says(&commander_bin), format!("ftll {next}"));
     assert_eq!(says(&root.join("c-bin/ftll.prev")), format!("ftll {current}"));
     assert_eq!(says(&satellite_bin), format!("ftll {next}"));

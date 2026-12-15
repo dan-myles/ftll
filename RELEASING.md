@@ -13,7 +13,7 @@ GitHub Actions builds and publishes every release. Nothing is built locally.
 
    It refuses a dirty tree, a commit that isn't `origin/main`, a tag that isn't the workspace
    version, missing notes, and a tag that already exists. Then it runs the local gate on that
-   commit (`cargo fmt --check`, `cargo lint`, `cargo test --workspace` with the file keychain,
+   commit (`cargo fmt --check`, `cargo lint`, `cargo test --workspace` with the file keychain and a throwaway HOME,
    `scripts/slop-check.sh`). If all pass, it tags `vX.Y.Z` with a message recording the pass at
    that commit, with the test tally, and pushes the tag.
 4. The tag starts [`release.yml`](.github/workflows/release.yml):
