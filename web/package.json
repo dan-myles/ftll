@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/monorepo",
+  "private": true,
+  "devDependencies": {
+    "jscpd": "catalog:",
+    "knip": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "turbo": "catalog:"
+  },
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*",
+      "tooling/*"
+    ],
+    "catalog": {
+      "@types/bun": "1.4.5",
+      "jscpd": "5.4.3",
+      "knip": "6.56.0",
+      "oxfmt": "0.81.0",
+      "oxlint": "1.98.0",
+      "oxlint-tsgolint": "7.0.2009",
+      "tsrs": "7.1.0-beta.tsrs7",
+      "turbo": "2.11.14",
+      "typescript": "6.0.3",
+      "ultracite": "8.3.2"
+    },
+    "catalogs": {
+      "react": {
+        "@types/react": "19.3.4",
+        "@types/react-dom": "19.3.0",
+        "react": "19.3.1",
+        "react-dom": "19.3.1"
+      },
+      "tailwind": {
+        "@tailwindcss/vite": "4.3.5",
+        "tailwindcss": "4.3.5"
+      },
+      "tanstack": {
+        "@tanstack/react-router": "1.171.0",
+        "@tanstack/react-start": "1.170.1"
+      },
+      "vite": {
+        "@vitejs/plugin-react": "6.3.1",
+        "vite": "8.4.3"
+      }
+    }
+  },
+  "type": "module",
+  "packageManager": "bun@1.4.5"
+}

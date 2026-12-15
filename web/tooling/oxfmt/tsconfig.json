@@ -1,0 +1,10 @@
+{
+  "extends": "@ftll/tsconfig/internal-package.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "*.ts",
+    "presets/*.ts"
+  ]
+}

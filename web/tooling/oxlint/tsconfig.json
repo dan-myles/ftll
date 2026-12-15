@@ -1,0 +1,10 @@
+{
+  "extends": "@ftll/tsconfig/internal-package.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "#oxlint/*": ["./presets/*"]
+    }
+  },
+  "include": ["*.ts", "presets/*.ts"]
+}
