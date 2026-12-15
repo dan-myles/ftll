@@ -552,6 +552,59 @@ pub fn restart(label: &str, patience: Duration) -> Result<bool, String> {
     }
 }
 
+// Auto-updates (U7)
+/// Restarts service `label` and waits up to `patience` for its new process to say it is up: the
+/// ready mark (`update-ready`, the pid of the process that wrote it) that a commander writes once it
+/// listens and a satellite once it registers, in the service's data folder or, for `ftll up`, its
+/// `commander/`. A process that only started, and may exit at once, doesn't count: launchd and
+/// systemd start a build that crashes again and again, so it has a pid now and then. True when the
+/// service's current process wrote the mark.
+pub fn restart_until_ready(label: &str, patience: Duration) -> Result<bool, String> {
+    let data_dir = status(label)?.spec.and_then(|spec| spec.data_dir);
+    let Some(data_dir) = data_dir else {
+        eprintln!("{label} names no data folder, so only whether it runs is checked");
+        return restart(label, patience);
+    };
+    let marks = ready_marks(&data_dir);
+    for mark in &marks {
+        let _ = std::fs::remove_file(mark);
+    }
+    let manager = manager()?;
+    let file = manager.file(label).map_err(|error| error.to_string())?;
+    manager.unload(label, &file)?;
+    manager.load(label, &file)?;
+    let deadline = Instant::now() + patience;
+    loop {
+        if let Some(pid) = query(&manager, label)?.pid
+            && ready_by(&marks, pid)
+        {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Where a service's process writes its ready mark: its data folder (`ftll commander`, `ftll
+/// satellite`), or its commander's (`ftll up`).
+fn ready_marks(data_dir: &Path) -> [PathBuf; 2] {
+    [
+        data_dir.join(crate::release::READY),
+        data_dir
+            .join(ftll_commander::config::FOLDER)
+            .join(crate::release::READY),
+    ]
+}
+
+/// Whether process `pid` wrote one of `marks`.
+fn ready_by(marks: &[PathBuf], pid: u32) -> bool {
+    marks
+        .iter()
+        .any(|mark| std::fs::read_to_string(mark).is_ok_and(|written| written.trim() == pid.to_string()))
+}
+
 fn install(options: Options) -> Result<(), String> {
     let manager = manager()?;
     let spec = spec(&options)?;
@@ -799,6 +852,21 @@ fn copy_from(file: &mut std::fs::File, start: u64, out: &mut impl Write) -> std:
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_service_is_up_once_its_current_process_wrote_the_ready_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let marks = ready_marks(dir.path());
+        // Started, but not up yet: no mark, or one an earlier process left.
+        assert!(!ready_by(&marks, 42));
+        std::fs::write(&marks[0], "41").unwrap();
+        assert!(!ready_by(&marks, 42));
+        // `ftll up`: its commander writes the mark in `commander/`.
+        std::fs::create_dir_all(marks[1].parent().unwrap()).unwrap();
+        std::fs::write(&marks[1], "42").unwrap();
+        assert!(ready_by(&marks, 42));
+    }
+
     use super::*;
 
     /// O2: `--replace` stops only what holds the role's own port: `--port N` when given, else

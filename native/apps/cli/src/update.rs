@@ -232,13 +232,13 @@ fn update_from(args: Vec<String>) -> Result<(), String> {
         target.display()
     );
     let patience = Duration::from_secs(ftll_protocol::update::ROLLBACK_SECS);
-    if crate::service::restart(&label, patience)? {
+    if crate::service::restart_until_ready(&label, patience)? {
         println!("{label} runs build {}.", &digest[..12]);
         return Ok(());
     }
     let prev = ftll_satellite::update::prev_of(&target);
     std::fs::rename(&prev, &target).map_err(|error| format!("putting the old build back: {error}"))?;
-    let back = crate::service::restart(&label, patience)?;
+    let back = crate::service::restart_until_ready(&label, patience)?;
     Err(format!(
         "the new build didn't start, so the old one is back{}",
         if back {
