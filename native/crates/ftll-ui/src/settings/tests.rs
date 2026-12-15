@@ -1527,3 +1527,57 @@ fn repository_layout_edits_stay_with_the_project_until_confirmed() {
     assert!(full.find("repo-search").is_none());
     assert!(full.find("repo-limit").is_some());
 }
+
+// Portable secrets (K2)
+
+#[test]
+fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop_stale_answers() {
+    use ftll_protocol::secret;
+    let overview = |authorised| {
+        Ok(Reply::Secret(secret::Reply::Overview(
+            super::scenes::secrets_overview(authorised),
+        )))
+    };
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1180.0, 1400.0));
+    rt.update(|s: &mut State, _| s.open_settings_page(Page::Secrets));
+    step(&mut rt);
+    let (first, _) = recorder.find(|c| matches!(c, Command::Secret(secret::Command::Overview)));
+    // A moved commander the vault doesn't trust: the page says how to authorise it.
+    answer(&mut rt, first, overview(false));
+    assert!(rt.find("secrets-authorise").is_some());
+    press(&mut rt, "secrets-check");
+    let (check, _) = recorder.last();
+
+    // Replace: a secure field, sent once, wiped before any answer.
+    press(&mut rt, "secret-replace-provider/boat/api-key");
+    rt.click("secret-value");
+    rt.paste("boat-fake-NEVERSHOWN");
+    step(&mut rt);
+    let value = &rt.state.settings.secrets.value;
+    assert!(value.is_secure() && !format!("{value:?}").contains("NEVERSHOWN"));
+    press(&mut rt, "secret-save");
+    let (set, command) = recorder.last();
+    let Command::Secret(secret::Command::Set { name, value }) = command else {
+        panic!("expected secret.set");
+    };
+    assert_eq!(
+        (name.as_str(), value.expose()),
+        ("provider/boat/api-key", "boat-fake-NEVERSHOWN")
+    );
+    assert!(rt.state.settings.secrets.value.text.is_empty() && rt.state.settings.secrets.replacing.is_none());
+
+    // The set's answer is newer than the check's: a late check answer doesn't replace it.
+    answer(&mut rt, set, overview(true));
+    answer(&mut rt, check, overview(false));
+    assert!(rt.find("secrets-authorise").is_none(), "the newer answer stays");
+
+    // Remove asks once, then removes.
+    let sent = recorder.count();
+    press(&mut rt, "secret-remove-provider/slack/bot-token");
+    assert_eq!(recorder.count(), sent, "the first press only asks");
+    press(&mut rt, "secret-remove-provider/slack/bot-token");
+    let (_, command) = recorder.last();
+    assert!(
+        matches!(command, Command::Secret(secret::Command::Remove { name }) if name == "provider/slack/bot-token")
+    );
+}
