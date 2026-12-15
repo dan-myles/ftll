@@ -250,6 +250,8 @@ fn command_scope(command: &Command) -> Scope {
         // Self-update (U6): replacing a machine's binary is the fleet's admin's; the apply is the
         // commander's own to its satellites.
         Command::Update(_) => Scope::Admin,
+        // Boat machines (V1): they spend the person's money and hold their key.
+        Command::Provision(_) => Scope::Admin,
     }
 }
 

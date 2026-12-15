@@ -65,6 +65,8 @@ pub mod model;
 pub mod placement;
 // Settings and providers
 pub mod provider;
+// Boat machines (V1)
+pub mod provision;
 // Pull requests (N3)
 pub mod pulls;
 // Issues (N3)
@@ -261,7 +263,9 @@ use serde::{Deserialize, Serialize};
 /// `fleet.setup` from apps, and leases in the fleet's `activity`.
 /// 96: F1, device mirrors: `Request::DeviceWatch`, the `Screen` lane, `fleet::Input` and
 /// `fleet::Reply::Watching`.
-pub const PROTOCOL_VERSION: u32 = 96;
+/// 97: V1, Boat machines: `provision.*` (status, connect, disconnect, guard, add, stop, resume,
+/// drain, delete, retry).
+pub const PROTOCOL_VERSION: u32 = 97;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

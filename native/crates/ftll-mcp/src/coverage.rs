@@ -32,6 +32,11 @@ const ACCOUNTS: Cover = Excluded(
     "changes the accounts agents run on; agents see accounts by name and state only, and the person manages \
 them in the app",
 );
+// Boat machines (V1)
+const RENT: Cover = Excluded(
+    "rents, stops or deletes machines that cost the person money at Boat; the person decides that at the \
+commander (`ftll machines boat`, the Machines screen). Agents see a rented machine once it joins, in `machine list`",
+);
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
 // Builds (F2)
 const BUILD_STEP: Cover = Excluded(
@@ -226,6 +231,17 @@ answers in the Inbox",
         "artifact.open",
         Excluded("opening an HTML artifact in the person's own browser"),
     ),
+    // Boat machines (V1)
+    ("provision.connect", SECRET),
+    ("provision.status", RENT),
+    ("provision.disconnect", RENT),
+    ("provision.guard", RENT),
+    ("provision.add", RENT),
+    ("provision.stop", RENT),
+    ("provision.resume", RENT),
+    ("provision.drain", RENT),
+    ("provision.delete", RENT),
+    ("provision.retry", RENT),
 ];
 
 /// Request kinds other than `command`.

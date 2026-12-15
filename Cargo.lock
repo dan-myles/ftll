@@ -2325,6 +2325,7 @@ dependencies = [
  "ftll-mcp",
  "ftll-otlp",
  "ftll-protocol",
+ "ftll-provision",
  "ftll-satellite",
  "ftll-secrets",
  "ftll-store",

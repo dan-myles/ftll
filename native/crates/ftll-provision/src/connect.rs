@@ -199,3 +199,86 @@ pub fn summary(connected: &Connected) -> BTreeMap<&'static str, String> {
     );
     out
 }
+
+/// The provider on whatever key is connected at the moment of each call: a replace takes effect
+/// at once, and after a disconnect every call fails with "not connected" before reaching the
+/// provider.
+pub struct LiveProvider {
+    pub connector: Arc<Connector>,
+}
+
+impl LiveProvider {
+    fn current(&self) -> Result<Arc<dyn MachineProvider>, ProviderError> {
+        match self.connector.provider() {
+            Ok(Some(provider)) => Ok(provider),
+            Ok(None) => Err(ProviderError::Vault(
+                "Boat isn't connected. Connect it in Settings › Machines › Providers › Boat.".into(),
+            )),
+            Err(error) => Err(ProviderError::Vault(error.to_string())),
+        }
+    }
+}
+
+macro_rules! live {
+    ($self:ident, |$p:ident| $call:expr) => {
+        Box::pin(async move {
+            let $p = $self.current()?;
+            $call.await
+        })
+    };
+}
+
+impl MachineProvider for LiveProvider {
+    fn name(&self) -> &'static str {
+        self.connector.provider
+    }
+    fn validate(&self) -> crate::provider::BoxFuture<'_, crate::provider::Result<crate::provider::KeyInfo>> {
+        live!(self, |p| p.validate())
+    }
+    fn create<'a>(
+        &'a self,
+        spec: &'a crate::provider::Spec,
+        key: &'a str,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<crate::provider::Vm>> {
+        live!(self, |p| p.create(spec, key))
+    }
+    fn get<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<crate::provider::Vm>> {
+        live!(self, |p| p.get(id))
+    }
+    fn list_owned<'a>(
+        &'a self,
+        commander: &'a str,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<Vec<crate::provider::Vm>>> {
+        live!(self, |p| p.list_owned(commander))
+    }
+    fn stop<'a>(&'a self, id: &'a str) -> crate::provider::BoxFuture<'a, crate::provider::Result<()>> {
+        live!(self, |p| p.stop(id))
+    }
+    fn resume<'a>(
+        &'a self,
+        id: &'a str,
+        ttl: u64,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<()>> {
+        live!(self, |p| p.resume(id, ttl))
+    }
+    fn delete<'a>(&'a self, id: &'a str) -> crate::provider::BoxFuture<'a, crate::provider::Result<()>> {
+        live!(self, |p| p.delete(id))
+    }
+    fn extend<'a>(
+        &'a self,
+        id: &'a str,
+        ttl: u64,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<()>> {
+        live!(self, |p| p.extend(id, ttl))
+    }
+    fn exec<'a>(
+        &'a self,
+        id: &'a str,
+        exec: crate::provider::Exec,
+    ) -> crate::provider::BoxFuture<'a, crate::provider::Result<crate::provider::ExecOutcome>> {
+        live!(self, |p| p.exec(id, exec))
+    }
+}

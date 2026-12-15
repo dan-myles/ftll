@@ -103,7 +103,7 @@ pub struct Driver {
     pub fleet: Arc<dyn Fleet>,
     pub pinner: Arc<dyn Pinner>,
     pub commander: String,
-    pub layout: Layout,
+    pub layout: Mutex<Layout>,
     pub patience: Patience,
     pub clock: Clock,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -127,7 +127,7 @@ impl Driver {
             fleet,
             pinner,
             commander,
-            layout: Layout::boat(),
+            layout: Mutex::new(Layout::boat()),
             patience: Patience::default(),
             clock: Arc::new(|| {
                 std::time::SystemTime::now()
@@ -338,7 +338,8 @@ impl Driver {
         self.ledger().set_op(&intent.id, Some(Op::Bootstrap), now)?;
         let pins = self.pinner.pins().await.map_err(DriveError::Failed)?;
         let link = self.fleet.pair(&intent).await.map_err(DriveError::Failed)?;
-        let script = bootstrap::script(&pins, &link, &intent.spec.name, &self.layout)
+        let layout = self.layout.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let script = bootstrap::script(&pins, &link, &intent.spec.name, &layout)
             .map_err(|e| DriveError::Failed(e.to_string()))?;
         drop(link);
         let provider_id = intent.provider_id.clone().unwrap_or_default();

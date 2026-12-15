@@ -309,6 +309,8 @@ async fn answer(
         Command::Update(command) => crate::update::command(commander, id, command).await,
         // Builds (F2)
         Command::Build(command) => crate::build::command(commander, command).await,
+        // Boat machines (V1)
+        Command::Provision(command) => crate::provision::command(commander, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

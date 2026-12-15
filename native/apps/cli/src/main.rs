@@ -31,6 +31,8 @@
 
 // BYOK (K1)
 mod accounts;
+// Boat machines (V1)
+mod boat;
 // MCP for everything: `ftll mcp serve`, `ftll call`, `ftll tools`.
 mod agent;
 mod doctor;
@@ -144,6 +146,8 @@ fn main() -> ExitCode {
         "devices" => trust::devices(rest),
         // Build hosts and device mirrors (F1)
         "machines" if rest.first().map(String::as_str) == Some("role") => fleet::run(rest),
+        // Boat machines (V1)
+        "machines" if rest.first().map(String::as_str) == Some("boat") => boat::machines(rest),
         "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
         "trace" => trace::run(rest),
@@ -177,6 +181,8 @@ fn main() -> ExitCode {
         "tools" => agent::tools(rest),
         // Settings and providers
         "providers" | "provider" => match rest.first().map(String::as_str) {
+            // Boat machines (V1)
+            Some("boat") => boat::providers(rest),
             Some("help" | "--help" | "-h") => {
                 println!("{}", providers::USAGE);
                 ExitCode::SUCCESS
