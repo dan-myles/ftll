@@ -378,7 +378,7 @@ async fn opencode_clear_forgets_and_a_fork_from_before_it_is_refused() {
     assert_eq!(refused.message, ftll_satellite::manage::BEFORE_CLEAR);
 }
 
-/// The review of 067b541 found a fork from the first reply after a failed send carried the next
+/// Regression: a fork from the first reply after a failed send carried the next
 /// turn too, because the cut was found by counting user messages. This builds that history on a
 /// real session (a user message whose send never reached OpenCode, then two real turns), forks at
 /// the first real reply, and forks the fork again.

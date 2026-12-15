@@ -1,4 +1,4 @@
-//! A database made by `main` before the role split (`bf34047`, schema 4 in one `user_version`)
+//! A database made by `main` before the role split (schema 4 in one `user_version`)
 //! opens in place under per-subject migrations, and nothing in it is lost.
 //!
 //! `fixtures/main-schema-4.sqlite` was written by that build's daemon on the scripted backend:
