@@ -14,7 +14,7 @@
 //! what a satellite answers `machine.diagnose` with, for the app's Diagnostics page.
 
 use std::io::Write;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
@@ -536,7 +536,7 @@ fn port(port: u16) -> Finding {
 /// `services` are the installed services that are running. A commander takes only links that
 /// carry its local token, which is in `data_dir` when it is this machine's.
 fn port_held(port: u16, data_dir: &Path, services: &[service::Status]) -> Finding {
-    if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+    if free(port) {
         return match services.first() {
             Some(service) => note(format!(
                 "Port {port} is free, though the service {} is running; it may still be starting, or listen elsewhere.",
@@ -582,6 +582,16 @@ fn port_held(port: u16, data_dir: &Path, services: &[service::Status]) -> Findin
             found.what
         )),
     }
+}
+
+/// Whether nothing listens on `port`: nothing takes a loopback connection on it, and `lsof` names
+/// no listener. Not a test bind of 127.0.0.1: a commander with `--listen lan` listens on 0.0.0.0,
+/// which takes loopback connections, yet a bind of 127.0.0.1 beside it succeeds (Unix binds with
+/// SO_REUSEADDR, and a more specific address may sit beside a wildcard one).
+fn free(port: u16) -> bool {
+    let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&loopback, PATIENCE.min(Duration::from_secs(2))).is_err()
+        && listener_pid(port).is_none()
 }
 
 /// The process listening on TCP `port` on this machine, from `lsof`.
@@ -1158,6 +1168,21 @@ fn versions(shown: &str, version: Option<String>, embedded: Option<String>) -> F
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_port_a_commander_holds_on_every_address_is_not_free() {
+        // As `--listen lan` binds: every address, which takes loopback connections too.
+        let lan = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = lan.local_addr().unwrap().port();
+        assert!(!free(port), "held on 0.0.0.0");
+        drop(lan);
+        let loopback = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = loopback.local_addr().unwrap().port();
+        assert!(!free(port), "held on loopback");
+        drop(loopback);
+        assert!(free(port), "free once let go");
+    }
+
     use super::*;
 
     // Build hosts and device mirrors (F1)
@@ -1364,7 +1389,7 @@ mod tests {
 
     #[test]
     fn a_port_held_by_something_else_fails() {
-        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = held.local_addr().unwrap().port();
         // Answers nothing FTLL would: accept and close.
         std::thread::spawn(move || {
