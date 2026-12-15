@@ -164,6 +164,7 @@ async fn a_webhook_with_the_wrong_secret_is_refused_and_the_right_one_starts_its
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_finishing_starts_a_templated_thread_on_the_chosen_satellite() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -259,6 +260,7 @@ async fn a_thread_finishing_starts_a_templated_thread_on_the_chosen_satellite() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agents_follow_up_fires_on_the_clock_and_one_waiting_on_an_event_is_cancelled_by_it() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

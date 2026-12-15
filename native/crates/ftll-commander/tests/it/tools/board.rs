@@ -88,6 +88,7 @@ fn status_of(page: &BoardPage, seq: u64) -> Option<TaskStatus> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_its_rules() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -337,6 +338,7 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mentions_between_workers_carry_hops_and_stop_at_the_last() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

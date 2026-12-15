@@ -54,6 +54,7 @@ fn on(item: &wire::Item, machine: &str) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_batch_over_two_satellites_holds_four_at_work_retries_a_lost_machines_items_and_settles_once() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

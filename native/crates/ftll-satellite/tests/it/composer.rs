@@ -120,7 +120,8 @@ async fn a_queued_message_is_sent_when_the_run_completes() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     client
         .command(send(&thread, "hang", Delivery::Queue))
@@ -154,7 +155,8 @@ async fn a_steered_message_reaches_the_agent_in_the_running_run() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     let run = match client.command(send(&thread, "hang", Delivery::Queue)).await {
         Ok(Reply::MessageSent { run, .. }) => run,
@@ -184,7 +186,8 @@ async fn the_queue_can_be_edited_reordered_emptied_and_sent_now() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     client
         .command(send(&thread, "hang", Delivery::Queue))
@@ -261,7 +264,7 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
         mut client,
         thread,
         folder,
-        ..
+        _data,
     } = setup().await;
     std::fs::write(folder.path().join("notes.txt"), "secret").unwrap();
     std::fs::create_dir(folder.path().join("docs")).unwrap();
@@ -372,7 +375,8 @@ async fn configuring_sets_the_model_and_variant() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     let configure = Command::ThreadConfigure {
         thread: thread.id.clone(),
@@ -429,7 +433,8 @@ async fn clear_starts_a_fresh_session_in_the_same_thread() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     let before = daemon.backend.last_session();
     assert_eq!(
@@ -466,7 +471,8 @@ async fn rewinding_drops_the_message_and_what_followed() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     let mut items: Vec<TurnItemId> = Vec::new();
     for text in ["first", "second"] {
@@ -507,7 +513,8 @@ async fn models_and_workspace_files_come_from_the_daemon() {
         mut client,
         thread,
         folder,
-        ..
+        daemon: _daemon,
+        _data,
     } = setup().await;
     std::fs::create_dir_all(folder.path().join("src")).unwrap();
     std::fs::write(folder.path().join("src/orchestrator.rs"), "").unwrap();
@@ -543,7 +550,8 @@ async fn next_prompt_replays_one_generation_and_skips_a_stale_turn() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     let Reply::MessageSent { run, .. } = client
         .command(send(&thread, "review", Delivery::Queue))
@@ -596,7 +604,8 @@ async fn usage_updates_replace_only_their_own_runs_total() {
         daemon,
         mut client,
         thread,
-        ..
+        folder: _folder,
+        _data,
     } = setup().await;
     for total in [11, 27] {
         let Reply::MessageSent { run, .. } = client

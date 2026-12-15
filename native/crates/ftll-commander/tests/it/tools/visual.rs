@@ -30,6 +30,7 @@ fn blob_of(reply: wire::Reply) -> (ftll_protocol::lane::BlobId, u32) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agents_visual_posts_to_its_thread_renders_once_and_opens_as_a_safe_page() {
     let Fleet {
+        _root,
         commander,
         addr,
         mut app,
