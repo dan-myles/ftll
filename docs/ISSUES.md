@@ -106,7 +106,7 @@ issues span every project and machine.
   events.
 - **Automations.** `issue_filed` is a trigger: a project's automation can start a thread or wake
   its swarm when an agent files an issue. It shares the Board triggers' guard of
-  20 fires an hour, and a thread an automation started never fires that automation again.
+  30 fires an hour, and a thread an automation started never fires that automation again.
 - **Swarm status.** `ftll_swarm status` lists each batch's `issues_filed`, and a batch's report
   ends with the issues its threads filed.
 - **Triage by a swarm.** A project hub's PM or a named swarm's captain whose settings say
