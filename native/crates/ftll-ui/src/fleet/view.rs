@@ -112,30 +112,32 @@ pub struct Roles {
     pub details: Vec<El>,
 }
 
-/// One channel: what it shows and what pressing it does.
-struct Channel {
-    kind: &'static str,
-    setting: &'static str,
-    name: String,
-    on: bool,
-    busy: bool,
+/// One role on one machine, as a channel shows it: the one model the Machines tile and Settings ›
+/// Worker tools both draw, so they never disagree. `kind` is `threads`, `build`, `devices`, `3d`
+/// or `cordon`; `setting` is the machine-level setting a press flips.
+pub struct Channel {
+    pub kind: &'static str,
+    pub setting: &'static str,
+    pub name: String,
+    pub on: bool,
+    pub busy: bool,
     /// Its lamp when it isn't simply on or off: installing, failed or unavailable.
-    mark: Option<Status>,
+    pub mark: Option<Status>,
     /// The figure under the lamp: "1/4", "on", "off", "n/a".
-    figure: String,
+    pub figure: String,
     /// Its whole state in words, the tooltip.
-    words: String,
+    pub words: String,
     /// Whether a person may switch it here.
-    switchable: bool,
+    pub switchable: bool,
 }
 
 /// The roles on a machine's tile as channels, like a mixer's: name, lamp, figure. Pressing one
 /// switches its role on that machine (an admin's). One that can't run here has a dotted lamp,
 /// muted words and no switch, and says why in its tooltip and in Details.
-pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
+/// The five channels for `machine`, from its host's roles and capabilities: on, off, busy,
+/// installing, failed, or unavailable with why. `admin` decides whether a person may switch them.
+pub fn channels(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: bool) -> Vec<Channel> {
     use fleet::CapState;
-    let host = m.host.as_ref()?;
-    let machine = &m.machine.id;
     let r = &host.roles;
     let cap = |key: &str| host.capabilities.iter().find(|c| c.key == key);
     let why = |key: &str| {
@@ -285,6 +287,36 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
             c.switchable = false;
         }
     }
+    channels
+}
+
+/// A channel's lamp, `size::MARK` square: filled when on (live while busy), an open square when
+/// off, and the status mark when it is installing, failed or unavailable. Shared with Settings ›
+/// Worker tools, so a cell there reads as the tile's channel.
+pub fn channel_lamp(th: &Theme, c: &Channel) -> El {
+    match c.mark {
+        Some(status) => parts::mark(th, status),
+        None if c.on => el()
+            .size(size::MARK, size::MARK)
+            .fill(if c.busy { th.live } else { th.ink }),
+        None => el().size(size::MARK, size::MARK).border(1.0, th.ink3),
+    }
+}
+
+pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
+    use fleet::CapState;
+    let host = m.host.as_ref()?;
+    let machine = &m.machine.id;
+    let r = &host.roles;
+    let channels = channels(s, th, machine, host, admin);
+    // What a person must act on: a failed 3D install, and whether Retry can help.
+    let baku = host.capabilities.iter().find(|c| c.key == "baku");
+    let retrying = s.fleet.setup.running(machine, Tool::Baku);
+    let failed = !retrying && baku.is_some_and(|b| b.state == CapState::Failed);
+    let baku_buildable = baku.is_none_or(|b| {
+        !(b.state == CapState::Unavailable
+            && b.reason.as_deref().is_some_and(|r| r.starts_with("Baku needs")))
+    });
     let n = channels.len();
     let strip = row()
         .key(format!("roles-{machine}"))
@@ -396,16 +428,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
     } else {
         th.ink2
     };
-    // The lamp, size::MARK square: filled on (live while busy), an open square off, the status
-    // mark when it is installing, failed or unavailable.
-    let lamp = match c.mark {
-        Some(status) => parts::mark(th, status),
-        None if c.on => el()
-            .size(size::MARK, size::MARK)
-            .fill(if c.busy { th.live } else { th.ink }),
-        None => el().size(size::MARK, size::MARK).border(1.0, th.ink3),
-    }
-    .key(format!("{key}-lamp"));
+    let lamp = channel_lamp(th, c).key(format!("{key}-lamp"));
     let mut e = col()
         .key(key.clone())
         // Its whole state, for a screen reader as for the pointer: "Threads: Off: a build machine".
