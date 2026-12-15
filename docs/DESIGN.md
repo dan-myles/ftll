@@ -269,6 +269,16 @@ Home puts Inbox, active agents, thread count and New thread in one recessed stri
 Home, the dock and Inbox share the waiting count. Give each visible group a sequential
 number, keep failures apart from decisions and show at most five threads per group.
 Machines uses the same numbered headings with a continuous band of meters.
+A machine's tile reads in layers. Under the meter, its roles run as one recessed strip of
+channels, like a mixer's: Threads, Builds, Devices, 3D and Drain, always all five, so tiles in a
+row line up. Each channel has its name, a lamp (filled when on, live while busy, open when off,
+the dotted mark when this machine can't have it) and a figure (1/4, on, off, n/a); its whole
+state is its label and tooltip. An admin presses a channel to switch its role; one the machine
+can't have takes no press and says why. Below, one status line (the route), then only what needs
+a person: a backend in trouble, a pending or failed loadout, an update, a problem, a tool to set
+up. A quiet Details holds the rest: the agent's version, a loadout in sync, what this kind of
+machine can't do, and its labels.
+
 A pairing phrase is a readout: six numbered cells, two rows of three, in a recessed strip
 (`parts::phrase`) that keeps its cells' width. The Machines row and the approve sheet use the
 same part, so the words sit in the same cells on both screens. Transfer sizes are figures.

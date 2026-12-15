@@ -501,13 +501,12 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         .child(el().grow(1.0))
         .children(online.then(|| text::caption(th, th.tr("last hour"))));
     let mut facts = col().w_full().gap(space::X1);
+    // What holds and needs nothing: behind the tile's Details.
+    let mut details: Vec<El> = Vec::new();
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
         // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
         // tile doesn't hold the room that lines up plain tiles' feet.
-        if crate::boat::rented_as(s, &machine.id).is_none() {
-            facts = facts.min_h(4.0 * th.text(text::CAPTION).line_height + 3.0 * space::X1);
-        }
         let route = machine
             .route
             .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
@@ -518,7 +517,11 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             route.to_owned(),
             th.ink2,
         ));
-        facts = facts.child(match &m.backend {
+        let quiet = m
+            .backend
+            .as_ref()
+            .is_some_and(|b| b.healthy && super::update::opencode_wanted(m).is_none());
+        let backend = match &m.backend {
             // Self-update (U6): a version FTLL doesn't support says so.
             Some(b) if b.healthy => match super::update::opencode_wanted(m) {
                 Some(wanted) => fact(
@@ -564,7 +567,12 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 th.tr("No agent backend").to_owned(),
                 th.ink3,
             ),
-        });
+        };
+        if quiet {
+            details.push(backend);
+        } else {
+            facts = facts.child(backend);
+        }
     }
     if let Some(config) = &m.config {
         let (status, words, ink) = match (&config.error, config.in_sync) {
@@ -604,7 +612,13 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 th.ink3,
             ),
         };
-        facts = facts.child(fact(th, format!("machine-config-{id}"), status, words, ink));
+        let line = fact(th, format!("machine-config-{id}"), status, words, ink);
+        // In sync, it waits in Details; pending or failed, it shows.
+        if config.error.is_none() && config.in_sync {
+            details.push(line);
+        } else {
+            facts = facts.child(line);
+        }
     }
     // Self-update (U6): what's out of date, on a card that's behind; nothing on one that's current.
     if let Some(words) = super::update::behind_words(s, machine) {
@@ -622,8 +636,55 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         ));
     }
     // Build hosts and device mirrors (F1): what it offers the fleet.
-    if online && let Some(roles) = crate::fleet::view::roles(s, th, m, fleet(s).is_some_and(|f| f.admin)) {
-        facts = facts.child(roles);
+    let roles = online
+        .then(|| crate::fleet::view::roles(s, th, m, fleet(s).is_some_and(|f| f.admin)))
+        .flatten();
+    let mut strip = None;
+    if let Some(r) = roles {
+        facts = facts.children(r.exceptions);
+        details.extend(r.details);
+        strip = Some(r.strip);
+    }
+    // Details: one quiet disclosure per tile.
+    if !details.is_empty() {
+        let open = s.machines.details.contains(&machine.id);
+        let toggle = {
+            let id = machine.id.clone();
+            theme::motion::hover(
+                row()
+                    .key(format!("machine-details-{id}"))
+                    .role("button")
+                    .label(th.tr("Details"))
+                    .checked(open)
+                    .focusable(true)
+                    .hit()
+                    .gap(space::X1)
+                    .center_y()
+                    .child(text::caption(th, th.tr("Details")))
+                    .child(parts::glyph_sized(
+                        if open {
+                            parts::Glyph::Down
+                        } else {
+                            parts::Glyph::Chevron
+                        },
+                        th.ink3,
+                        size::MARK,
+                    )),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| s.toggle_machine_details(&id))
+        };
+        facts = facts.child(toggle).children(open.then(|| {
+            theme::motion::unfold(
+                col()
+                    .key(format!("machine-details-body-{}", machine.id))
+                    .w_full()
+                    .gap(space::X1)
+                    .pl(space::X2)
+                    .border_sides(glass::LEFT, th.line)
+                    .children(details),
+            )
+        }));
     }
     // Revoking is for paired machines: the commander's own satellite has no device to revoke.
     let device = fleet(s).and_then(|f| {
@@ -739,6 +800,8 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 .fill(th.well)
                 .border_sides(glass::HORIZONTAL, th.line),
         )
+        // Fleet roles: the channel strip, edge to edge under the meter.
+        .children(strip)
         .child(facts.px(space::X4))
         // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.
         .children(

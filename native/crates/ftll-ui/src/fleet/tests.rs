@@ -68,7 +68,7 @@ fn the_switch_moves_between_machines_builds_and_devices() {
     let mut rt = runtime(scenes::machines);
     assert!(rt.find("machines-list").is_some(), "Machines lists the tiles");
     assert!(
-        rt.find("roles-build-this-mac").is_some(),
+        rt.find("role-this-mac-build").is_some(),
         "a build host says so on its tile"
     );
 
@@ -116,16 +116,23 @@ fn a_tile_switch_sets_the_role_for_that_machine_alone() {
             })
             .and_then(|e| e.text)
     };
-    // A fixed name; what the state means sits under it.
+    // A channel: a fixed name, its figure, and its whole state in its label.
+    let label = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.label)
+    };
+    assert_eq!(words(&rt, "role-studio-threads-name").as_deref(), Some("Threads"));
+    assert_eq!(words(&rt, "role-studio-threads-figure").as_deref(), Some("off"));
     assert_eq!(
-        words(&rt, "roles-threads-studio").as_deref(),
-        Some("Runs threads")
+        label(&rt, "role-studio-threads").as_deref(),
+        Some("Threads: Off: a build machine")
     );
     assert_eq!(
-        words(&rt, "roles-threads-why-studio").as_deref(),
-        Some("Off: a build machine")
+        label(&rt, "role-this-mac-threads").as_deref(),
+        Some("Threads: Runs threads")
     );
-    assert_eq!(words(&rt, "roles-threads-why-this-mac"), None);
     let set = |key: &str, machine: &str, on: bool| {
         Command::Settings(settings::Command::Set {
             key: key.into(),
@@ -137,12 +144,12 @@ fn a_tile_switch_sets_the_role_for_that_machine_alone() {
         })
     };
     // Each switch is a setting for that machine, nowhere else.
-    press(&mut rt, "role-devices-studio");
+    press(&mut rt, "role-studio-devices");
     assert_eq!(
         sent.0.lock().unwrap().last(),
         Some(&set(ftll_protocol::fleet::DEVICES, "studio", false))
     );
-    press(&mut rt, "role-threads-studio");
+    press(&mut rt, "role-studio-threads");
     assert_eq!(
         sent.0.lock().unwrap().last(),
         Some(&set(ftll_protocol::fleet::THREADS, "studio", true))
@@ -759,8 +766,24 @@ fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
 #[test]
 fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why() {
     let (mut rt, sent) = runtime_with(scenes::baku_failed);
-    assert!(rt.find("role-3d-pi").is_none(), "no switch where Baku can't run");
-    assert!(rt.find("roles-3d-pi").is_some(), "but the reason shows");
+    let pi = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("role-pi-3d"))
+        .expect("pi's 3D channel");
+    assert!(!pi.focusable, "no switch where Baku can't run");
+    assert!(
+        pi.label.is_some_and(|l| l.len() > "3D".len()),
+        "but the reason shows"
+    );
+    assert_eq!(
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("role-pi-3d-figure"))
+            .and_then(|e| e.text)
+            .as_deref(),
+        Some("n/a")
+    );
     press(&mut rt, "baku-retry-studio");
     assert_eq!(
         sent.0.lock().unwrap().last(),
@@ -771,7 +794,7 @@ fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why(
     );
     rt.frame(1.0 / 60.0);
     assert!(rt.find("baku-retry-studio").is_none(), "one retry at a time");
-    press(&mut rt, "role-3d-studio");
+    press(&mut rt, "role-studio-3d");
     assert_eq!(
         sent.0.lock().unwrap().last(),
         Some(&Command::Settings(settings::Command::Set {
@@ -803,6 +826,9 @@ fn a_tile_greys_what_its_machine_cant_do_with_the_reason() {
             })
             .and_then(|e| e.text)
     };
+    // What a machine can't do waits in its tile's Details.
+    press(&mut rt, "machine-details-studio");
+    press(&mut rt, "machine-details-this-mac");
     // Each line in its place, in order.
     let cannot = |rt: &Runtime<State>, machine: &str| -> Vec<String> {
         let prefix = format!("roles-cannot-{machine}-");
@@ -837,10 +863,16 @@ fn a_tile_greys_what_its_machine_cant_do_with_the_reason() {
         }
     });
     rt.frame(1.0 / 60.0);
-    assert_eq!(words(&rt, "roles-devices-studio").as_deref(), Some("Devices"));
+    assert_eq!(words(&rt, "role-studio-devices-name").as_deref(), Some("Devices"));
+    assert_eq!(words(&rt, "role-studio-devices-figure").as_deref(), Some("n/a"));
+    let devices = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("role-studio-devices"))
+        .expect("studio's Devices channel");
     assert_eq!(
-        words(&rt, "roles-devices-why-studio").as_deref(),
+        devices.label.as_deref(),
         Some("Devices need Xcode on macOS or the Android SDK")
     );
-    assert!(rt.find("role-devices-studio").is_none(), "nothing to switch on");
+    assert!(!devices.focusable, "nothing to switch on");
 }

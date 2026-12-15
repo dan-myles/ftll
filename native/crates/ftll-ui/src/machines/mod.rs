@@ -112,6 +112,8 @@ pub struct Machines {
     // SSH bootstrap (P2)
     /// The "Add a machine over SSH" sheet.
     pub ssh: Option<ssh::SshSheet>,
+    /// Tiles whose Details are open.
+    pub details: std::collections::HashSet<MachineId>,
     // Thread transfer (H9)
     /// "Move to which machine?", while it asks.
     pub mover: Option<transfer::Mover>,
@@ -242,6 +244,13 @@ impl Machines {
 
 impl State {
     // The screen
+
+    /// Opens or closes a machine tile's Details.
+    pub fn toggle_machine_details(&mut self, machine: &MachineId) {
+        if !self.machines.details.remove(machine) {
+            self.machines.details.insert(machine.clone());
+        }
+    }
 
     pub fn open_machines(&mut self) {
         self.machines.open = true;
