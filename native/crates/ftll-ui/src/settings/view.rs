@@ -157,6 +157,7 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
         Page::Diffs => &icon::FILE_DIFF,
         Page::Worktrees => &icon::GIT_BRANCH,
         Page::Machines => &icon::SERVER,
+        Page::ThisMac => &icon::LAPTOP,
         Page::Swarms => &icon::COLUMNS_2,
         Page::Backups => &icon::ARCHIVE,
         Page::Notifications => &icon::INBOX,
@@ -289,6 +290,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
         Page::Diagnostics => out.extend(super::diagnostics::page(s, th, schema_cards(s, th, page))),
         Page::Usage => out.extend(super::usage::page(s, th)),
+        // Roles (O2): what FTLL keeps on this Mac, and removing it.
+        Page::ThisMac => out.extend(super::this_mac::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
         // Outbox and the decision queue: keep Pause above the policy and integrations.

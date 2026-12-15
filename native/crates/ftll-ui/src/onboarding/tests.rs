@@ -827,6 +827,8 @@ struct Starts {
     remote: Option<String>,
     asks: Mutex<u32>,
     kept: Mutex<u32>,
+    surveys: Mutex<u32>,
+    removes: Mutex<Vec<ftll_client::this_mac::Footprint>>,
 }
 
 impl crate::machines::Connector for Starts {
@@ -852,6 +854,14 @@ impl crate::machines::Connector for Starts {
 
     fn keep_running(&self) {
         *self.kept.lock().unwrap() += 1;
+    }
+
+    fn survey(&self) {
+        *self.surveys.lock().unwrap() += 1;
+    }
+
+    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint) {
+        self.removes.lock().unwrap().push(found);
     }
 }
 
@@ -1050,4 +1060,58 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
         assert_eq!(*starts.kept.lock().unwrap(), 1, "not again");
         assert!(!rt.state.onboarding.open, "opened without the service");
     }
+}
+
+/// Settings › This Mac: opening it surveys this Mac; Remove needs its confirm, then removes
+/// exactly what the survey found; a failure keeps the confirm open with why; success offers Quit.
+#[test]
+fn this_mac_removes_what_it_found_only_after_a_confirm() {
+    let starts = Arc::new(Starts::default());
+    let connector = starts.clone();
+    let (mut rt, _) = runtime(|s| {
+        connected(s);
+        s.machines.connector = None;
+    });
+    rt.update(move |s: &mut State, _| {
+        s.machines.connector = Some(connector);
+        s.open_settings_page(ftll_protocol::settings::Page::ThisMac);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(*starts.surveys.lock().unwrap(), 1);
+    assert!(rt.find("this-mac-loading").is_some());
+    let mut found = ftll_client::this_mac::Footprint {
+        role: Some(ftll_client::role::Role::Client),
+        keychain: vec!["token".into()],
+        keychain_store: "a file only you can read",
+        ..Default::default()
+    };
+    found.folders.push(ftll_client::this_mac::Folder {
+        path: "/tmp/home/.ftll".into(),
+        bytes: 4096,
+    });
+    let answer = found.clone();
+    rt.update(move |s: &mut State, _| s.surveyed(answer));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("this-mac-keychain").is_some() && rt.find("this-mac-port").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No. Threads run on your commander's machines.")),
+        "a client says it runs no agents"
+    );
+    rt.click("this-mac-remove-open");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        starts.removes.lock().unwrap().is_empty(),
+        "nothing goes before the confirm"
+    );
+    rt.click("this-mac-remove-confirm");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(*starts.removes.lock().unwrap(), [found.clone()]);
+    rt.update(|s: &mut State, _| s.removed_from_mac(Err("Could not delete /tmp/home/.ftll".into())));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("this-mac-error").is_some() && rt.find("this-mac-remove-confirm").is_some());
+    rt.update(|s: &mut State, _| s.removed_from_mac(Ok(vec!["Deleted /tmp/home/.ftll.".into()])));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("this-mac-quit").is_some());
 }

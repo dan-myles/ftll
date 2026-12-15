@@ -905,3 +905,55 @@ pub fn slack_picker(s: &mut State) {
         error: None,
     });
 }
+
+// Roles (O2)
+fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint {
+    use ftll_client::this_mac::{Folder, Footprint};
+    let commander = role == ftll_client::role::Role::Commander;
+    Footprint {
+        role: Some(role),
+        folders: vec![
+            Folder {
+                path: "/Users/you/.ftll".into(),
+                bytes: if commander { 412_800_000 } else { 9_400 },
+            },
+            Folder {
+                path: "/Users/you/Library/Application Support/FTLL".into(),
+                bytes: 2_100,
+            },
+        ],
+        keychain: if commander {
+            vec![
+                "commander".into(),
+                "provider.anthropic".into(),
+                "provider.openai".into(),
+            ]
+        } else {
+            vec!["token".into(), "key".into()]
+        },
+        keychain_store: "the macOS Keychain",
+        services: if commander {
+            vec![(
+                "dev.ftll.up".into(),
+                "/Users/you/Library/LaunchAgents/dev.ftll.up.plist".into(),
+            )]
+        } else {
+            Vec::new()
+        },
+        command: commander.then(|| "/Users/you/.local/bin/ftll".into()),
+        listening: commander.then_some(7420),
+    }
+}
+
+/// Settings › This Mac on a MacBook that is a client.
+pub fn this_mac(s: &mut State) {
+    on(s, Page::ThisMac);
+    s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Client));
+}
+
+/// The commander's, with Remove's confirm open.
+pub fn this_mac_confirm(s: &mut State) {
+    on(s, Page::ThisMac);
+    s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Commander));
+    s.settings.this_mac.confirming = true;
+}

@@ -892,6 +892,11 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Los equipos vinculados se conectan por iroh, con cifrado: directamente cuando pueden y, si no, a través de un relé."
         }
         "Machines" => "Equipos",
+        // Roles (O2)
+        "This Mac" => "Este Mac",
+        "What FTLL keeps on this Mac, and taking all of it back." => {
+            "Lo que FTLL guarda en este Mac, y quitarlo todo."
+        }
         "Match theme" => "Según el tema",
         "Make active everywhere" => "Activar en todos los equipos",
         "Make active" => "Activar",

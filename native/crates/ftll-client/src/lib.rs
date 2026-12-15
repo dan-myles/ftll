@@ -9,6 +9,7 @@
 //! - [`device`]: the app's own machine off the UI thread: files to attach, and preferences.
 //! - [`remote`]: a commander on another machine: pairing with it from a link, dialing it pinned.
 //! - [`role`]: what this Mac is for, chosen before anything starts.
+//! - [`this_mac`]: what FTLL keeps on this Mac, and removing all of it.
 //! - [`userdata`]: the app's own small files: keybindings, and what the window remembers.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
@@ -28,6 +29,8 @@ pub mod role;
 pub mod screen;
 pub mod store;
 pub mod terminal;
+// Roles (O2): Settings › This Mac.
+pub mod this_mac;
 // Palette, keys and notifications
 pub mod userdata;
 

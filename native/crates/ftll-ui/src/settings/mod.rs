@@ -23,6 +23,8 @@ pub mod accounts_view;
 pub mod backups;
 // Diagnostics (N3/S5)
 pub mod diagnostics;
+// Roles (O2)
+pub mod this_mac;
 pub mod usage;
 // Dogfood follow-ups (F3)
 pub mod first_model;
@@ -81,6 +83,8 @@ pub struct Settings {
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
+    // Roles (O2)
+    pub this_mac: this_mac::ThisMac,
     slack: Option<slack::Picker>,
     repositories: Option<repositories::Draft>,
 }
@@ -278,6 +282,8 @@ impl State {
             Page::Backups => self.read_backups(),
             // Diagnostics (N3/S5)
             Page::Diagnostics => self.diagnose_fleet(),
+            // Roles (O2)
+            Page::ThisMac => self.survey_mac(),
             Page::Usage => self.open_usage(),
             _ => {}
         }

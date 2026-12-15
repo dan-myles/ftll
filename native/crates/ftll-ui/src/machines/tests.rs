@@ -59,6 +59,10 @@ impl super::Connector for Joins {
     fn stop_ask(&self) {}
 
     fn keep_running(&self) {}
+
+    fn survey(&self) {}
+
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
@@ -757,6 +761,10 @@ impl super::Connector for Lan {
     }
 
     fn keep_running(&self) {}
+
+    fn survey(&self) {}
+
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 }
 
 /// The connect dialog looks on the LAN while it is open: a commander found is one press from
