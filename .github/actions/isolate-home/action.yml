@@ -1,0 +1,34 @@
+name: Isolate HOME on a self-hosted Mac
+description: >-
+  The self-hosted release runner is a maintainer's own account. Every later step in the job gets a
+  fresh HOME under the runner's temp folder and FTLL's file keychain, so no build or test sees the
+  real ~/.ftll, login keychain or ~/.ssh. Cargo and rustup keep the account's real toolchain.
+  Fails the job if HOME is still the account's home.
+
+runs:
+  using: composite
+  steps:
+    - name: A fresh HOME, the file keychain, the real toolchain
+      shell: bash
+      run: |
+        real="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
+        [ -n "$real" ] || { echo "can't read this account's home directory"; exit 1; }
+        fresh="$RUNNER_TEMP/home"
+        rm -rf "$fresh"
+        mkdir -p "$fresh"
+        {
+          echo "CARGO_HOME=${CARGO_HOME:-$real/.cargo}"
+          echo "RUSTUP_HOME=${RUSTUP_HOME:-$real/.rustup}"
+          echo "HOME=$fresh"
+          echo "FTLL_KEYCHAIN=file"
+        } >> "$GITHUB_ENV"
+        echo "${CARGO_HOME:-$real/.cargo}/bin" >> "$GITHUB_PATH"
+    - name: HOME is not the account's home
+      shell: bash
+      run: |
+        real="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
+        if [ "$HOME" = "$real" ] || [ "$HOME" != "$RUNNER_TEMP/home" ] || [ "$FTLL_KEYCHAIN" != file ]; then
+          echo "HOME is $HOME and FTLL_KEYCHAIN is ${FTLL_KEYCHAIN:-unset}: this job would touch the account's own files"
+          exit 1
+        fi
+        echo "HOME is $HOME, FTLL_KEYCHAIN=file, cargo $(cargo --version)"
