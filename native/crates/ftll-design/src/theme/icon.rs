@@ -189,6 +189,12 @@ lucide!(
     "inbox",
     r#"<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>"#
 );
+// Roles (O2): Settings › This Mac.
+lucide!(
+    LAPTOP,
+    "laptop",
+    r#"<path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"/><path d="M20.054 15.987H3.946"/>"#
+);
 lucide!(
     SERVER,
     "server",
@@ -293,7 +299,7 @@ lucide!(
 );
 
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 52] {
+pub fn all() -> [&'static Icon; 53] {
     [
         // Build hosts and device mirrors (F1)
         &SMARTPHONE,
@@ -332,6 +338,7 @@ pub fn all() -> [&'static Icon; 52] {
         &PANEL_LEFT,
         &INBOX,
         &SERVER,
+        &LAPTOP,
         &BOT,
         &CHECK,
         &INFO,

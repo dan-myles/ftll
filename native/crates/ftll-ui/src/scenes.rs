@@ -505,6 +505,12 @@ pub const SCENES: &[Scene] = &[
     ("settings-slack", crate::settings::scenes::slack),
     ("settings-slack-picker", crate::settings::scenes::slack_picker),
     ("settings-diagnostics", crate::settings::scenes::diagnostics),
+    // Roles (O2)
+    ("settings-this-mac", crate::settings::scenes::this_mac),
+    (
+        "settings-this-mac-confirm",
+        crate::settings::scenes::this_mac_confirm,
+    ),
     ("settings-usage", crate::settings::scenes::usage),
     ("settings-prices", crate::settings::scenes::prices),
     // Dogfood follow-ups (F3)

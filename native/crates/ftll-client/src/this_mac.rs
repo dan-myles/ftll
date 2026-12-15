@@ -1,0 +1,324 @@
+//! What FTLL has put on this Mac, and taking all of it back (O2: Settings › This Mac).
+//!
+//! [`survey`] lists it: FTLL's folders and their sizes, its keychain items, the login services
+//! it installed, the `ftll` command it put on `PATH`, and the port its own FTLL listens on.
+//! [`remove`] undoes each, in an order that never leaves a running FTLL without its folder: stop
+//! the services, stop the FTLL the app started, take the command back, forget the keychain
+//! items, then delete the folders. It deletes what this Mac keeps, including a commander's
+//! projects and threads. A commander on another machine keeps its own.
+//!
+//! Everything reads from a [`Places`], so tests point it at throwaway folders: nothing here
+//! looks at the real home, keychain or launchd unless the app asks for [`Places::here`].
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use ftll_keychain::Keychain;
+
+use crate::role::{self, Role};
+
+/// Where FTLL keeps things on this Mac.
+#[derive(Debug, Clone)]
+pub struct Places {
+    /// FTLL's folder: `$FTLL_DATA_DIR`, else `~/.ftll`.
+    pub root: PathBuf,
+    /// The app's preferences folder (`$FTLL_CONFIG_DIR`, else the platform's).
+    pub config: Option<PathBuf>,
+    /// The home whose launch agents or user units are FTLL's services.
+    pub home: PathBuf,
+    /// The keychain FTLL's secrets are in.
+    pub keychain: Keychain,
+    /// The `ftll` binary that uninstalls services and the command shim.
+    pub ftll: PathBuf,
+    /// The port this Mac's own FTLL listens on, when it is the commander.
+    pub port: u16,
+}
+
+impl Places {
+    /// This Mac's, as the app sees them. `None` without a home folder.
+    pub fn here() -> Option<Self> {
+        let root = role::root()?;
+        let home = PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?);
+        let port = std::env::var("FTLL_PORT")
+            .ok()
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(crate::DEFAULT_PORT);
+        Some(Self {
+            keychain: Keychain::open(&root),
+            config: crate::device::prefs_path().and_then(|file| file.parent().map(Path::to_path_buf)),
+            root,
+            home,
+            ftll: crate::local::ftll_binary(),
+            port,
+        })
+    }
+}
+
+/// A folder FTLL keeps, and how much it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// What FTLL has put on this Mac.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Footprint {
+    pub role: Option<Role>,
+    pub folders: Vec<Folder>,
+    /// Keychain items, by account, and where they are ("the macOS Keychain").
+    pub keychain: Vec<String>,
+    pub keychain_store: &'static str,
+    /// FTLL's login service files (launch agents or systemd user units), by label.
+    pub services: Vec<(String, PathBuf)>,
+    /// The `ftll` command `ftll path install` put on `PATH`.
+    pub command: Option<PathBuf>,
+    /// The port FTLL listens on here, when it does.
+    pub listening: Option<u16>,
+}
+
+impl Footprint {
+    /// Whether FTLL left nothing on this Mac.
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty()
+            && self.keychain.is_empty()
+            && self.services.is_empty()
+            && self.command.is_none()
+            && self.listening.is_none()
+    }
+}
+
+/// Where a user's login services live on this platform.
+fn services_dir(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/LaunchAgents")
+    } else {
+        home.join(".config/systemd/user")
+    }
+}
+
+/// The label of an FTLL service file: `dev.ftll.up.plist` is `dev.ftll.up`.
+fn service_label(name: &str) -> Option<&str> {
+    let label = name
+        .strip_suffix(".plist")
+        .or_else(|| name.strip_suffix(".service"))?;
+    label.starts_with("dev.ftll.").then_some(label)
+}
+
+fn size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    std::fs::read_dir(path)
+        .map(|entries| entries.flatten().map(|entry| size(&entry.path())).sum())
+        .unwrap_or(0)
+}
+
+/// The `ftll` command shim, as `ftll path status --json` reports it.
+fn command_shim(ftll: &Path) -> Option<PathBuf> {
+    let output = Command::new(ftll)
+        .args(["path", "status", "--json"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    if report.get("installed")?.as_bool()? {
+        report.get("shim")?.as_str().map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
+/// The pid listening on `port`, when it is an `ftll`.
+fn ftll_on(port: u16) -> Option<u32> {
+    let output = Command::new("lsof")
+        .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let pid: u32 = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.trim().parse().ok())?;
+    let name = Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let name = String::from_utf8_lossy(&name.stdout).trim().to_owned();
+    (Path::new(&name).file_name()? == "ftll").then_some(pid)
+}
+
+/// Lists what FTLL has put on this Mac. Blocking: it reads folders and the keychain and asks
+/// `ftll path status` and `lsof`.
+pub fn survey(places: &Places) -> Footprint {
+    let role = role::read(&places.root).ok().flatten();
+    let folders = [Some(places.root.clone()), places.config.clone()]
+        .into_iter()
+        .flatten()
+        .filter(|path| path.exists())
+        .map(|path| Folder {
+            bytes: size(&path),
+            path,
+        })
+        .collect();
+    let mut services: Vec<(String, PathBuf)> = std::fs::read_dir(services_dir(&places.home))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    service_label(&name).map(|label| (label.to_owned(), entry.path()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    services.sort();
+    // A client starts no FTLL, so whatever listens on the port isn't this Mac's.
+    let listening = (role != Some(Role::Client))
+        .then(|| ftll_on(places.port).map(|_| places.port))
+        .flatten();
+    Footprint {
+        role,
+        folders,
+        keychain: places.keychain.accounts().unwrap_or_default(),
+        keychain_store: places.keychain.store().describe(),
+        services,
+        command: command_shim(&places.ftll),
+        listening,
+    }
+}
+
+fn run(ftll: &Path, args: &[&str]) -> Result<(), String> {
+    let output = Command::new(ftll)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("{}: {error}", ftll.display()))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "`ftll {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+/// Takes back everything [`survey`] found, and says what it did, a line each. Stops at the first
+/// step that fails, saying which; what was already undone stays undone, and running it again
+/// finishes the rest. Blocking.
+pub fn remove(places: &Places, found: &Footprint) -> Result<Vec<String>, String> {
+    let mut done = Vec::new();
+    for (label, _) in &found.services {
+        run(&places.ftll, &["service", "uninstall", "--label", label])?;
+        done.push(format!("Removed the login service {label}."));
+    }
+    if let Some(port) = found.listening
+        && let Some(pid) = ftll_on(port)
+    {
+        let stopped = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map_err(|error| format!("kill: {error}"))?;
+        if !stopped.success() {
+            return Err(format!("Could not stop FTLL (pid {pid})."));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while ftll_on(port) == Some(pid) {
+            if std::time::Instant::now() >= deadline {
+                return Err(format!("FTLL (pid {pid}) didn't stop within 30 s."));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        done.push(format!("Stopped FTLL on port {port}."));
+    }
+    if let Some(shim) = &found.command {
+        run(&places.ftll, &["path", "uninstall"])?;
+        done.push(format!("Removed the ftll command ({}).", shim.display()));
+    }
+    let forgotten = places
+        .keychain
+        .forget_all()
+        .map_err(|error| format!("Could not clear the keychain: {error}"))?;
+    if forgotten > 0 {
+        done.push(format!(
+            "Forgot {forgotten} item{} in {}.",
+            if forgotten == 1 { "" } else { "s" },
+            found.keychain_store
+        ));
+    }
+    for folder in &found.folders {
+        match std::fs::remove_dir_all(&folder.path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("Could not delete {}: {error}", folder.path.display()));
+            }
+            _ => done.push(format!("Deleted {}.", folder.path.display())),
+        }
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn places(home: &Path) -> Places {
+        let root = home.join(".ftll");
+        Places {
+            keychain: Keychain::file(&root.join("client")),
+            config: Some(home.join("Library/Application Support/FTLL")),
+            root,
+            home: home.to_path_buf(),
+            // No such binary: no command shim to find or take back.
+            ftll: home.join("no-ftll"),
+            port: 1,
+        }
+    }
+
+    /// A client's footprint is its folder and its keychain items; removing it leaves nothing,
+    /// and a second survey finds nothing. Other files in the home are untouched.
+    #[test]
+    fn a_client_is_surveyed_and_removed_without_a_trace() {
+        let home = tempfile::tempdir().unwrap();
+        let places = places(home.path());
+        assert!(survey(&places).is_empty(), "a fresh Mac has nothing of FTLL's");
+
+        role::choose(&places.root, Role::Client).unwrap();
+        places.keychain.set("token.client.laptop", "secret").unwrap();
+        std::fs::create_dir_all(places.config.as_ref().unwrap()).unwrap();
+        std::fs::write(places.config.as_ref().unwrap().join("prefs.json"), "{}").unwrap();
+        let agents = home.path().join("Library/LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("com.other.app.plist"), "theirs").unwrap();
+
+        let found = survey(&places);
+        assert_eq!(found.role, Some(Role::Client));
+        assert_eq!(found.keychain, ["token.client.laptop"]);
+        assert_eq!(found.folders.len(), 2);
+        assert!(found.folders.iter().all(|folder| folder.bytes > 0));
+        assert!(found.services.is_empty(), "another app's agent isn't FTLL's");
+        assert_eq!(found.listening, None, "a client listens on nothing");
+
+        let done = remove(&places, &found).unwrap();
+        assert_eq!(done.len(), 3, "{done:?}");
+        assert!(survey(&places).is_empty());
+        assert!(agents.join("com.other.app.plist").exists());
+    }
+
+    #[test]
+    fn only_ftlls_service_files_are_its_services() {
+        assert_eq!(service_label("dev.ftll.up.plist"), Some("dev.ftll.up"));
+        assert_eq!(
+            service_label("dev.ftll.satellite.service"),
+            Some("dev.ftll.satellite")
+        );
+        assert_eq!(service_label("com.apple.thing.plist"), None);
+        assert_eq!(service_label("dev.ftll.up.plist.bak"), None);
+    }
+}

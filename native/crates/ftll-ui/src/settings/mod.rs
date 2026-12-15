@@ -23,6 +23,8 @@ pub mod accounts_view;
 pub mod backups;
 // Diagnostics (N3/S5)
 pub mod diagnostics;
+// Roles (O2)
+pub mod this_mac;
 pub mod usage;
 // Dogfood follow-ups (F3)
 pub mod first_model;
@@ -81,6 +83,8 @@ pub struct Settings {
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
+    // Roles (O2)
+    pub this_mac: this_mac::ThisMac,
     slack: Option<slack::Picker>,
     repositories: Option<repositories::Draft>,
 }
@@ -278,6 +282,8 @@ impl State {
             Page::Backups => self.read_backups(),
             // Diagnostics (N3/S5)
             Page::Diagnostics => self.diagnose_fleet(),
+            // Roles (O2)
+            Page::ThisMac => self.survey_mac(),
             Page::Usage => self.open_usage(),
             _ => {}
         }
@@ -596,6 +602,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     } else if s.settings.slack.is_some() {
         s.settings.slack = None;
+    // Roles (O2): Escape is Cancel on Remove's confirm.
+    } else if s.settings.this_mac.confirming && s.settings.page == Page::ThisMac {
+        s.close_remove_confirm();
     } else if !s.settings.query.text.is_empty() {
         s.settings.query = TextEdit::default();
     } else {

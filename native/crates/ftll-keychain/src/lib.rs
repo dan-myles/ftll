@@ -143,6 +143,48 @@ impl Keychain {
         }
     }
 
+    // Roles (O2)
+    /// Every FTLL item this keychain holds: the native store's accounts under [`SERVICE`], and
+    /// the file store's items (by file name, which keeps an account's safe characters).
+    pub fn accounts(&self) -> io::Result<Vec<String>> {
+        let mut accounts = if self.store == Store::File {
+            Vec::new()
+        } else {
+            native_accounts(self.store)?
+        };
+        match std::fs::read_dir(&self.dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    let name = entry?.file_name().to_string_lossy().into_owned();
+                    if let Some(account) = name.strip_suffix(".secret") {
+                        accounts.push(account.to_owned());
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        accounts.sort();
+        accounts.dedup();
+        Ok(accounts)
+    }
+
+    /// Forgets every FTLL item: each native account under [`SERVICE`], and the file store's
+    /// folder. Returns how many items there were.
+    pub fn forget_all(&self) -> io::Result<usize> {
+        let accounts = self.accounts()?;
+        if self.store != Store::File {
+            for account in native_accounts(self.store)? {
+                native_delete(self.store, &account)?;
+            }
+        }
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        Ok(accounts.len())
+    }
+
     /// The file for `account`: its name with anything but `[A-Za-z0-9._-]` replaced.
     fn path(&self, account: &str) -> PathBuf {
         let name: String = account
@@ -244,6 +286,25 @@ mod mac {
             _ => Ok(()),
         }
     }
+
+    /// Roles (O2): the accounts of every generic password filed under FTLL's service.
+    pub fn accounts() -> io::Result<Vec<String>> {
+        use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+        let found = ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(super::SERVICE)
+            .load_attributes(true)
+            .limit(Limit::All)
+            .search();
+        match found {
+            Ok(results) => Ok(results
+                .iter()
+                .filter_map(|result| result.simplify_dict()?.get("acct").cloned())
+                .collect()),
+            Err(error) if error.code() == NOT_FOUND => Ok(Vec::new()),
+            Err(error) => Err(io::Error::other(error)),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -298,6 +359,22 @@ mod secret_tool {
             .status()?;
         Ok(())
     }
+
+    /// Roles (O2): the accounts of every item filed under FTLL's service. `search` prints each
+    /// item's attributes (and its secret, which is read past and dropped).
+    pub fn accounts() -> io::Result<Vec<String>> {
+        let output = Command::new("secret-tool")
+            .args(["search", "--all", "service", super::SERVICE])
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()?;
+        let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        Ok(text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("attribute.account = "))
+            .map(str::to_owned)
+            .collect())
+    }
 }
 
 #[allow(unused_variables)]
@@ -322,6 +399,16 @@ fn native_get(store: Store, account: &str) -> io::Result<Option<String>> {
     }
 }
 
+fn native_accounts(store: Store) -> io::Result<Vec<String>> {
+    match store {
+        #[cfg(target_os = "macos")]
+        Store::MacKeychain => mac::accounts(),
+        #[cfg(target_os = "linux")]
+        Store::SecretService => secret_tool::accounts(),
+        _ => Ok(Vec::new()),
+    }
+}
+
 #[allow(unused_variables)]
 fn native_delete(store: Store, account: &str) -> io::Result<()> {
     match store {
@@ -336,6 +423,23 @@ fn native_delete(store: Store, account: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O2: the file store lists what it holds, and forgetting all of it leaves no folder.
+    #[test]
+    fn the_file_store_lists_and_forgets_everything() {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = Keychain::file(dir.path());
+        assert!(keychain.accounts().unwrap().is_empty());
+        keychain.set("a.client.laptop", "one").unwrap();
+        keychain.set("b.client.laptop.iroh", "two").unwrap();
+        assert_eq!(
+            keychain.accounts().unwrap(),
+            ["a.client.laptop", "b.client.laptop.iroh"]
+        );
+        assert_eq!(keychain.forget_all().unwrap(), 2);
+        assert!(!dir.path().join(FOLDER).exists());
+        assert_eq!(keychain.forget_all().unwrap(), 0, "again is fine");
+    }
 
     #[test]
     fn the_file_store_keeps_secrets_private_and_forgets_them() {

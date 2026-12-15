@@ -54,6 +54,8 @@ pub enum Page {
     Diffs,
     Worktrees,
     Machines,
+    // Roles (O2): what FTLL keeps on this Mac, and removing it.
+    ThisMac,
     // Hub finish (H11): each project's swarm.
     Swarms,
     // Export, import, backup (P3)
@@ -67,7 +69,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 18] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -80,6 +82,8 @@ impl Page {
         Page::Diffs,
         Page::Worktrees,
         Page::Machines,
+        // Roles (O2)
+        Page::ThisMac,
         // Hub finish (H11)
         Page::Swarms,
         // Export, import, backup (P3)
@@ -106,6 +110,7 @@ impl Page {
             Page::Diffs => "Diffs",
             Page::Worktrees => "Worktrees",
             Page::Machines => "Machines",
+            Page::ThisMac => "This Mac",
             // Hub finish (H11)
             Page::Swarms => "Swarms",
             // Export, import, backup (P3)
@@ -134,6 +139,7 @@ impl Page {
             Page::Diffs => "diffs",
             Page::Worktrees => "worktrees",
             Page::Machines => "machines",
+            Page::ThisMac => "this-mac",
             // Hub finish (H11)
             Page::Swarms => "swarms",
             // Export, import, backup (P3)
@@ -170,6 +176,7 @@ impl Page {
             Page::Diffs => "How the diff panel lays changes out.",
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
+            Page::ThisMac => "What FTLL keeps on this Mac, and taking all of it back.",
             // Hub finish (H11)
             Page::Swarms => {
                 "Each project's swarm: start, open or stop it, and whether other projects may message it."

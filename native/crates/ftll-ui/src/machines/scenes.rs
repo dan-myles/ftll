@@ -286,6 +286,10 @@ impl super::Connector for Quiet {
     fn stop_ask(&self) {}
 
     fn keep_running(&self) {}
+
+    fn survey(&self) {}
+
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
 }
 
 /// S5: a machine restored from an older backup: what it said, and Mirror again; then its

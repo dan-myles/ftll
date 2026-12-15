@@ -70,6 +70,11 @@ pub trait Connector {
     /// Makes this Mac's FTLL a login service and hands the running `ftll up` over to it; the
     /// outcome comes back through [`State::kept_running`].
     fn keep_running(&self);
+    /// Lists what FTLL keeps on this Mac; the answer comes back through [`State::surveyed`].
+    fn survey(&self);
+    /// Removes everything `found` lists from this Mac; the outcome comes back through
+    /// [`State::removed_from_mac`].
+    fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint);
 }
 
 /// What the Machines screen and its dialogs hold.

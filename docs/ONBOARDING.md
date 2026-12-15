@@ -327,6 +327,14 @@ the `ftll up` the app started (the install stops it), `role.json` notes the serv
 on the app connects to the service's FTLL and never starts one itself. Turning it off opens the
 app without it. A failed install says why and keeps setup open.
 
+Settings › This Mac shows the role, whether this Mac runs agents, and everything FTLL keeps on it:
+its folders and their sizes, its keychain items (every item under the `dev.ftll` service), its
+login services, the `ftll` command on `PATH`, and the port it listens on. "Remove FTLL from this
+Mac" asks once, saying what the role means for it (a commander's projects and threads go with
+it; a client's commander keeps everything). Then it stops and removes the services, stops the
+running FTLL, takes back the command and the keychain items, deletes the folders, and offers
+Quit. A failed step says which; running it again finishes the rest (`ftll_client::this_mac`).
+
 The welcome has two roles, not three. A satellite is set up headless (`ftll join <link>`, then
 `ftll service install`), and a Mac with the app that should also run threads is a client that turns
 on "Also run threads on this Mac" later. Both are still owed: O2's later PRs build and test them.
