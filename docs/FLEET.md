@@ -258,8 +258,9 @@ simlock token create --role operator --label ftll   # skipped while FTLL's token
 
 The token is kept in the satellite's data folder (`simlock.token`, mode 0600), and Simlock's
 address beside it when it isn't the default (`simlock.url`). Simlock 0.11.0 is pinned; running
-setup again installs the pinned version. Still to come: `simlock doctor`'s findings among
-`ftll doctor`'s.
+setup again installs the pinned version. `ftll doctor` runs `simlock doctor` on a
+machine that has Simlock and shows its findings among FTLL's (a broken login service fails; the
+rest are notes), and fails when FTLL set Simlock up there and it is gone.
 
 ### 4.3 Leases
 

@@ -147,6 +147,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Ok(sentence) => ok(sentence),
         Err(sentence) => note(sentence),
     }));
+    // Build hosts and device mirrors (F1): Simlock's own checks, on a machine that has it.
+    findings.extend(simlock(&options.data_dir));
     let failed = findings.iter().any(|finding| finding.verdict == Verdict::Fail);
     if options.json {
         // A list of plain structs always serializes.
@@ -165,6 +167,114 @@ pub fn run(args: Vec<String>) -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+// Build hosts and device mirrors (F1)
+/// How long `simlock doctor` may take: it asks its daemon to check every driver.
+const SIMLOCK_PATIENCE: Duration = Duration::from_secs(30);
+
+/// Simlock's own checks, as FTLL findings: none on a machine that never had Simlock; a failure
+/// when FTLL set it up here and it is gone; else what `simlock doctor` reports.
+fn simlock(data_dir: &Path) -> Vec<Finding> {
+    let binary = match std::env::var_os("FTLL_SIMLOCK_BIN") {
+        Some(bin) => Some(PathBuf::from(bin)).filter(|p| p.is_file()),
+        None => on_path("simlock"),
+    };
+    let set_up = [
+        data_dir
+            .join("satellite")
+            .join(ftll_satellite::devices::TOKEN_FILE),
+        data_dir.join(ftll_satellite::devices::TOKEN_FILE),
+    ]
+    .iter()
+    .any(|token| token.is_file());
+    let Some(binary) = binary else {
+        return if set_up {
+            vec![fail(
+                "FTLL set Simlock up on this machine, but simlock isn't on PATH. Set it up again from the machine's tile."
+                    .into(),
+            )]
+        } else {
+            Vec::new()
+        };
+    };
+    let mut command = Command::new(binary);
+    command.arg("doctor");
+    match crate::service::output_within(command, SIMLOCK_PATIENCE) {
+        // Its report goes to stdout; a refusal (`{"error": …}`) to stderr, with a failing exit.
+        Ok(out) => simlock_findings(&format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )),
+        Err(error) => vec![note(format!("Simlock's doctor didn't answer: {error}"))],
+    }
+}
+
+/// `simlock doctor`'s report (its JSON on stdout) as findings.
+fn simlock_findings(stdout: &str) -> Vec<Finding> {
+    // The whole output, or its last JSON line when warnings printed around it.
+    let report = serde_json::from_str::<serde_json::Value>(stdout.trim())
+        .ok()
+        .or_else(|| {
+            stdout
+                .lines()
+                .rev()
+                .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
+        })
+        .unwrap_or_default();
+    if report.get("findings").is_none() && report.get("error").is_none() {
+        return vec![note("Simlock's doctor answered nothing FTLL can read.".into())];
+    }
+    if let Some(error) = report.get("error") {
+        return vec![note(format!(
+            "Simlock can't check this machine: {}",
+            error["message"].as_str().unwrap_or("it gave no reason")
+        ))];
+    }
+    let text = |value: &serde_json::Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    let findings: Vec<Finding> = report["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|finding| {
+            let platform = text(finding, "platform");
+            let on = if platform.is_empty() {
+                String::new()
+            } else {
+                format!(" ({platform})")
+            };
+            Some(match finding["kind"].as_str()? {
+                "prerequisite-missing" => note(format!(
+                    "Simlock{on}: {} is missing. {} {}",
+                    text(finding, "prerequisite"),
+                    text(finding, "message"),
+                    text(finding, "remedy")
+                )),
+                "driver-unavailable" => note(format!(
+                    "Simlock{on} can't lease devices: {}",
+                    text(finding, "detail")
+                )),
+                "driver-advisory" => note(format!("Simlock{on}: {}", text(finding, "message"))),
+                "service-broken" => fail(format!(
+                    "Simlock's login service is broken. {}",
+                    text(finding, "remedy")
+                )),
+                kind => note(format!("Simlock{on}: {kind}. {}", text(finding, "message"))),
+            })
+        })
+        .map(|mut finding| {
+            finding.sentence = finding.sentence.trim().to_owned();
+            finding
+        })
+        .collect();
+    if findings.is_empty() {
+        vec![ok(
+            "Simlock found nothing wrong with this machine's devices.".into()
+        )]
+    } else {
+        findings
     }
 }
 
@@ -1001,6 +1111,44 @@ fn versions(shown: &str, version: Option<String>, embedded: Option<String>) -> F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Build hosts and device mirrors (F1)
+    #[test]
+    fn simlocks_report_reads_as_ftll_findings() {
+        assert_eq!(
+            simlock_findings("")[0].verdict,
+            Verdict::Note,
+            "silence isn't health"
+        );
+        let clean = simlock_findings(r#"{"findings":[]}"#);
+        assert_eq!(clean.len(), 1);
+        assert_eq!(clean[0].verdict, Verdict::Ok);
+        // As this Mac answers, with Command Line Tools and no Xcode.
+        // Empty stdout, the refusal on stderr: how `simlock doctor` fails.
+        let refused = simlock_findings(
+            "\nWarning [ios] something\n{\"error\":{\"code\":\"INTERNAL\",\"message\":\"simctl list -j devices exited with code 72\"}}",
+        );
+        assert_eq!(refused[0].verdict, Verdict::Note);
+        assert!(
+            refused[0].sentence.contains("simctl list"),
+            "{}",
+            refused[0].sentence
+        );
+        let report = r#"{"findings":[
+            {"kind":"prerequisite-missing","platform":"android","prerequisite":"Android SDK","message":"No SDK found.","remedy":"Install Android Studio."},
+            {"kind":"service-broken","name":"com.callstack.simlock.worker","manager":"launchd","missing":["node"],"remedy":"Run simlock daemon install again."}
+        ]}"#;
+        let found = simlock_findings(report);
+        assert_eq!(found[0].verdict, Verdict::Note);
+        assert!(
+            found[0]
+                .sentence
+                .starts_with("Simlock (android): Android SDK is missing."),
+            "{}",
+            found[0].sentence
+        );
+        assert_eq!(found[1].verdict, Verdict::Fail);
+    }
 
     // Git actions
     #[test]
