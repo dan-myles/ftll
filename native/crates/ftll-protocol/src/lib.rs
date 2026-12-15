@@ -49,6 +49,8 @@ pub mod composer;
 pub mod config;
 // BYOK (K1)
 pub mod credential;
+// The Chief of Staff (C1)
+pub mod chief;
 // Portable secrets (K2)
 pub mod event;
 pub mod executor;
@@ -288,7 +290,8 @@ use serde::{Deserialize, Serialize};
 /// 105: I1, issues in swarms: `feedback.task`, `TaskLink::done`, the `issue_filed` trigger and
 /// inbox kind, and the swarm setting `triage_issues`.
 /// 106: G1, repos: the commander's `repos.heads`, `repos.receive` and `repos.send` to its machines.
-pub const PROTOCOL_VERSION: u32 = 106;
+/// 107: C1, the Chief of Staff: `chief.snapshot` and `chief.open`, with `chief::Reply::Chief`.
+pub const PROTOCOL_VERSION: u32 = 107;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

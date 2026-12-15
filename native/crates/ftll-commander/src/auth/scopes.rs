@@ -223,6 +223,9 @@ fn command_scope(command: &Command) -> Scope {
         // Issues agents file (I1): reading is reading; triage and comments act for the user.
         Command::Feedback(command) if command.changes() => Scope::Operate,
         Command::Feedback(_) => Scope::Read,
+        // The Chief of Staff (C1): reading is reading; turning it on acts for the user.
+        Command::Chief(command) if command.changes() => Scope::Operate,
+        Command::Chief(_) => Scope::Read,
         // Build hosts and device mirrors (F1): releasing a device acts for the user; only a
         // commander sends `device.*`.
         // Setting Simlock up installs software on a machine: the admin's.

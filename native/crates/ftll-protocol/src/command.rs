@@ -416,6 +416,9 @@ pub enum Command {
     // Issues agents file (I1)
     #[serde(untagged)]
     Feedback(crate::feedback::Command),
+    // The Chief of Staff (C1)
+    #[serde(untagged)]
+    Chief(crate::chief::Command),
     // Self-update (U6)
     #[serde(untagged)]
     Update(crate::update::Command),
@@ -498,6 +501,8 @@ impl Command {
                 | Command::Secret(_)
                 // Issues agents file (I1): the commander keeps them.
                 | Command::Feedback(_)
+                // The Chief of Staff (C1): the commander keeps it.
+                | Command::Chief(_)
                 // Agents' visuals (V1): the commander renders them.
                 | Command::Visual(_)
                 // Artifacts (H5)
@@ -747,6 +752,9 @@ pub enum Reply {
     // Issues agents file (I1)
     #[serde(untagged)]
     Feedback(crate::feedback::Reply),
+    // The Chief of Staff (C1)
+    #[serde(untagged)]
+    Chief(crate::chief::Reply),
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Reply),

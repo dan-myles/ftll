@@ -22,6 +22,8 @@ pub mod federation;
 pub mod board;
 // Automations: `project_hub` and its follow-up timers.
 pub mod hub;
+// The Chief of Staff (C1): `ftll_chief`.
+pub mod chief;
 // Issues agents file (I1): `ftll_issue`.
 pub mod issue;
 pub mod machines;
@@ -64,6 +66,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         devices::SPEC,
         // Issues agents file (I1)
         issue::SPEC,
+        // The Chief of Staff (C1): listed to every thread, answered only for the chief's.
+        chief::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -94,6 +98,8 @@ pub const THREADS_ONLY: &[&str] = &[
     devices::NAME,
     // Issues agents file (I1): a report carries the calling thread's context.
     issue::NAME,
+    // The Chief of Staff (C1)
+    chief::NAME,
 ];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).

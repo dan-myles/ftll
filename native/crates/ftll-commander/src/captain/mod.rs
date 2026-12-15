@@ -425,6 +425,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Captai
 pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Vec<Captain>> {
     rows(core.conn())?
         .iter()
+        // The Chief of Staff (C1) is a named swarm underneath, shown as Commander, not among them.
+        .filter(|row| row.id.as_str() != crate::chief::ID)
         .map(|row| snapshot_one(core, row, now))
         .collect()
 }

@@ -79,6 +79,11 @@ async fn handle(
     }
     let started = match request {
         Request::Command(command) => {
+            // The Chief of Staff (C1): what only the commander itself may send.
+            if let Some(refusal) = crate::chief::outside_refusal(&command) {
+                let _ = incoming.fail(refusal);
+                return;
+            }
             // Trust: the `device.*` commands.
             if let Command::Machine(machine) = &command
                 && let Some(outcome) = auth::command(commander.trust(), identity, machine).await

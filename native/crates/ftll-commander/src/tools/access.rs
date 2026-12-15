@@ -55,7 +55,13 @@ pub fn target(core: &Core, caller: &Caller, thread: &ThreadId, need: Need) -> Re
         .as_ref()
         == Some(caller.id());
     let allowed = match need {
-        Need::Read => child || found.id == *caller.id() || found.project == *caller.project(),
+        // The Chief of Staff (C1): its own sessions read every thread.
+        Need::Read => {
+            child
+                || found.id == *caller.id()
+                || found.project == *caller.project()
+                || crate::chief::is_chief(core.conn(), caller.id()).unwrap_or(false)
+        }
         Need::Operate => child || found.id == *caller.id(),
     };
     if !allowed {

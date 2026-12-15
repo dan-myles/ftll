@@ -66,7 +66,12 @@ pub fn merge(
             let Some(row) = load(conn, &id)? else {
                 return Ok(hub);
             };
-            (Role::Captain, captain_block(core, &row, thread)?)
+            // The Chief of Staff (C1): its own block.
+            if row.id.as_str() == crate::chief::ID {
+                (Role::Captain, crate::chief::block(core, &row)?)
+            } else {
+                (Role::Captain, captain_block(core, &row, thread)?)
+            }
         }
         Part::Crew(id) => {
             let Some(row) = load(conn, &id)? else {

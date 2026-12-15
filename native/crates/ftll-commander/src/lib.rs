@@ -92,6 +92,8 @@ pub mod swarm;
 pub mod secrets;
 // Issues agents file (I1)
 pub mod feedback;
+// The Chief of Staff (C1)
+pub mod chief;
 pub mod tools;
 // Thread transfer (H9)
 pub mod transfer;

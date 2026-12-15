@@ -270,6 +270,8 @@ impl MachineCommand {
             C::Secret(_) => Target::Commander,
             // Issues agents file (I1)
             C::Feedback(_) => Target::Commander,
+            // The Chief of Staff (C1)
+            C::Chief(_) => Target::Commander,
             // Build hosts and device mirrors (F1)
             C::Fleet(_) | C::Device(_) => Target::Commander,
             // Agents' visuals (V1)
