@@ -130,6 +130,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.push(github_cli());
     findings.extend(services.findings.iter().map(Finding::clone));
     findings.push(data_dir(&options.data_dir));
+    // Auto-updates (U7): a failed update this machine couldn't undo.
+    findings.extend(update_broken(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
     if let Some(summary) = crate::trace::finding(&options.data_dir) {
         findings.push(note(summary));
@@ -502,6 +504,15 @@ fn data_dir(dir: &Path) -> Finding {
     } else {
         fail(format!("FTLL can't write to its data folder {}.", dir.display()))
     }
+}
+
+/// A failed update's mark, in this data folder or its satellite's (`ftll up`): updates stop until a
+/// person checks the binary and deletes it.
+fn update_broken(dir: &Path) -> Option<Finding> {
+    [dir.to_owned(), dir.join(ftll_satellite::layout::SATELLITE)]
+        .iter()
+        .find_map(|dir| ftll_satellite::update::broken(dir))
+        .map(fail)
 }
 
 /// Whether a file can be made in `dir`. Tried for real: permissions alone don't tell.
