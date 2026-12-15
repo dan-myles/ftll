@@ -4,11 +4,13 @@
 //! unless a script does.
 
 use std::collections::{BTreeSet, HashMap};
+#[cfg(not(target_os = "linux"))]
 use std::time::Duration;
 
 use ftll_protocol::repo::MAX_PORTS;
 
 /// The longest one `ps` or `lsof` may take.
+#[cfg(not(target_os = "linux"))]
 const DEADLINE: Duration = Duration::from_secs(5);
 /// The most processes a tree may hold before the scan stops counting.
 const MAX_TREE: usize = 4096;
