@@ -322,6 +322,38 @@ pub fn screen(s: &mut State) {
     s.open_machines();
 }
 
+/// O2: Machines on a MacBook that is a client of the commander `this-mac`, which is its own
+/// satellite: one machine, the commander's own, running threads.
+pub fn client(s: &mut State) {
+    screen(s);
+    let mut fleet = fleet();
+    fleet
+        .machines
+        .retain(|m| Some(&m.machine.id) == fleet.home.as_ref());
+    fleet.commander = "this-mac".into();
+    with_fleet(s, fleet);
+    s.machines.connector = Some(std::sync::Arc::new(ClientOf("this-mac".into())));
+}
+
+/// A connector paired with a commander on another machine.
+pub(crate) struct ClientOf(pub String);
+
+impl super::Connector for ClientOf {
+    fn join(&self, _: String, _: u64) {}
+    fn go_local(&self) {}
+    fn remote(&self) -> Option<String> {
+        Some(self.0.clone())
+    }
+    fn commander(&self) {}
+    fn browse(&self, _: bool) {}
+    fn ask(&self, _: ftll_client::Nearby, _: u64) {}
+    fn stop_ask(&self) {}
+    fn keep_running(&self) {}
+    fn survey(&self) {}
+    fn remove_from_mac(&self, _: ftll_client::this_mac::Footprint) {}
+    fn become_client(&self, _: ftll_client::this_mac::Footprint) {}
+}
+
 // Self-update (U6)
 /// The commander on a new build, this Mac on it too, studio and pi still on the last one.
 pub fn update(s: &mut State) {

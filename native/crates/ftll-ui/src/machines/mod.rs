@@ -203,6 +203,11 @@ pub fn fleet(s: &State) -> Option<&Fleet> {
     s.store.fleet.as_ref()
 }
 
+/// The commander this app is a client of, when it isn't this machine's own (O2).
+pub fn remote_commander(s: &State) -> Option<String> {
+    s.machines.connector.as_ref().and_then(|c| c.remote())
+}
+
 /// The machine `id` as the fleet last said, if it knows it.
 pub fn machine<'a>(s: &'a State, id: &MachineId) -> Option<&'a FleetMachine> {
     fleet(s)?.machine(id)

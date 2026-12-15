@@ -35,7 +35,8 @@ fn runtime(scene: fn(&mut State)) -> Runtime<State> {
 }
 
 fn runtime_with(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
-    runtime_sized(scene, (1180.0, 760.0))
+    // Machines leads with the connection (O2), so the tabs' rows start lower.
+    runtime_sized(scene, (1180.0, 900.0))
 }
 
 fn runtime_sized(scene: fn(&mut State), size: (f32, f32)) -> (Runtime<State>, Arc<Recorder>) {

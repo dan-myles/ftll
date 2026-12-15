@@ -65,6 +65,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .gap(space::X6)
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .child(head(s, th, home.is_some()))
+        .children(no_runner(s, th))
         .children(home.map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))))
         // Build hosts and device mirrors (F1): Machines, Builds, Devices.
         .children(crate::fleet::view::switch(s, th))
@@ -148,63 +149,98 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
 }
 
 fn head(s: &State, th: &Theme, home_only: bool) -> El {
-    let (fact, line) = match fleet(s) {
-        None => (th.tr("Loading machines…").to_owned(), String::new()),
+    // O2: the page leads with the connection, not a count. On a client the commander's own
+    // machine is one more machine that runs threads, never "no other machines": this app is on
+    // another Mac. A fleet of one reads as complete.
+    let client = super::remote_commander(s).is_some();
+    let home_only = home_only && !client;
+    let (fact, line, count) = match fleet(s) {
+        None => (
+            th.tr("Loading machines…").to_owned(),
+            String::new(),
+            String::new(),
+        ),
         Some(f) => {
+            let name = &f.commander;
+            let fact = if client {
+                localized!(th, "Connected to {name}", "Conectado a {name}")
+            } else {
+                localized!(th, "This Mac is your commander", "Este Mac es tu coordinador")
+            };
+            let runs =
+                |m: &&ftll_protocol::machine::FleetMachine| m.host.as_ref().is_none_or(|h| h.roles.threads);
+            let home = f
+                .home
+                .as_ref()
+                .and_then(|id| f.machines.iter().find(|m| &m.machine.id == id));
+            let itself = match home {
+                Some(m) if runs(&m) => localized!(th, "It also runs threads.", "También ejecuta hilos."),
+                Some(_) => localized!(th, "It doesn't run threads now.", "Ahora no ejecuta hilos."),
+                None => localized!(th, "It runs no threads itself.", "No ejecuta hilos por sí mismo."),
+            };
+            let who = if client {
+                localized!(
+                    th,
+                    "{name} is your commander. {itself}",
+                    "{name} es tu coordinador. {itself}"
+                )
+            } else {
+                localized!(
+                    th,
+                    "It keeps your projects and threads. {itself}",
+                    "Guarda tus proyectos e hilos. {itself}"
+                )
+            };
+            let n = f.machines.len();
             let online = f
                 .machines
                 .iter()
                 .filter(|m| m.machine.status == MachineStatus::Online)
                 .count();
-            let fact = match f.machines.len() {
-                0 => th.tr("No machines to run threads").to_owned(),
-                1 if home_only => th.tr("No other machines yet").to_owned(),
-                1 if online == 1 => "1 machine, online".to_owned(),
-                n if online == n => {
-                    localized!(th, "{n} machines, all online", "{n} equipos, todos conectados")
-                }
-                n => localized!(
-                    th,
-                    "{online} of {n} machines online",
-                    "{online} de {n} equipos conectados"
-                ),
-            };
-            let waiting = f
-                .devices
+            let runners: Vec<&ftll_protocol::machine::FleetMachine> = f
+                .machines
                 .iter()
-                .filter(|d| d.status == DeviceStatus::Pending)
-                .count();
-            let line = match waiting {
-                0 if f.machines.is_empty() => {
-                    let name = &f.commander;
-                    if f.admin {
-                        localized!(
-                            th,
-                            "{name} manages your projects but can’t run threads on its own. Pair a machine to get started.",
-                            "{name} gestiona tus proyectos, pero no puede ejecutar hilos por sí solo. Vincula un equipo para empezar."
-                        )
-                    } else {
-                        localized!(
-                            th,
-                            "{name} can’t run threads on its own. Ask its owner to pair a machine.",
-                            "{name} no puede ejecutar hilos por sí solo. Pide a su propietario que vincule un equipo."
-                        )
-                    }
-                }
-                0 if home_only && !f.admin => String::new(),
-                0 => th
-                    .tr("Pair a machine to run threads on it. Its agents, files and git stay on it.")
-                    .to_owned(),
-                1 => th
-                    .tr("One device is asking to join. Compare its phrase before you let it in.")
-                    .to_owned(),
-                n => localized!(
-                    th,
-                    "{n} devices are asking to join. Compare each phrase before you let it in.",
-                    "{n} dispositivos solicitan acceso. Compara cada frase antes de autorizarlos."
-                ),
+                .filter(|m| m.machine.status == MachineStatus::Online)
+                .filter(runs)
+                .collect();
+            let machines = match n {
+                1 => localized!(th, "1 machine", "1 equipo"),
+                n => localized!(th, "{n} machines", "{n} equipos"),
             };
-            (fact, line)
+            let running = match runners.as_slice() {
+                [] => localized!(th, "nothing can run threads yet", "nada puede ejecutar hilos aún"),
+                [one] => localized!(
+                    th,
+                    "{} runs your threads",
+                    "{} ejecuta tus hilos",
+                    one.machine.display_name()
+                ),
+                more => localized!(th, "{} run threads", "{} ejecutan hilos", more.len()),
+            };
+            let count = if n == 0 {
+                running
+            } else if online == n {
+                format!("{machines} · {running}")
+            } else {
+                localized!(
+                    th,
+                    "{machines}, {online} online · {running}",
+                    "{machines}, {online} conectados · {running}"
+                )
+            };
+            let invite = f.admin.then(|| {
+                localized!(
+                    th,
+                    "Add machines to run more threads in parallel.",
+                    "Añade equipos para ejecutar más hilos en paralelo."
+                )
+            });
+            // A join request has its own section below; the head says who and what runs.
+            let line = match invite {
+                Some(invite) => format!("{who} {invite}"),
+                None => who,
+            };
+            (fact, line, count)
         }
     };
     let admin = fleet(s).is_some_and(|f| f.admin);
@@ -250,12 +286,25 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
     // Build hosts and device mirrors (F1): Builds and Devices say how busy they are instead.
     let line = crate::fleet::view::tab_line(s, th).unwrap_or(line);
     let detail = (!line.is_empty()).then(|| {
-        col().key("machines-line").w_full().child(theme::motion::words(
-            th,
-            text::para(th, line.clone(), text::READ)
-                .key(format!("machines-line.{line}"))
-                .color(th.ink2),
-        ))
+        col()
+            .key("machines-line")
+            .w_full()
+            .gap(space::X2)
+            .child(theme::motion::words(
+                th,
+                text::para(th, line.clone(), text::READ)
+                    .key(format!("machines-line.{line}"))
+                    .color(th.ink2),
+            ))
+            // O2: what runs threads, as an instrument reads it.
+            .children((!count.is_empty()).then(|| {
+                theme::motion::words(
+                    th,
+                    text::caption(th, count.clone())
+                        .key(format!("machines-count.{count}"))
+                        .color(th.ink3),
+                )
+            }))
     });
     if empty || home_only {
         return col()
@@ -295,6 +344,47 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
                 .children(detail),
         )
         .child(actions)
+}
+
+/// O2: when no machine can run threads and the commander's own machine is one with threads
+/// turned off, say why nothing can run, and offer to turn them on (admins only).
+fn no_runner(s: &State, th: &Theme) -> Option<El> {
+    let f = fleet(s)?;
+    if !f.admin {
+        return None;
+    }
+    let runs = |m: &ftll_protocol::machine::FleetMachine| m.host.as_ref().is_none_or(|h| h.roles.threads);
+    if f.machines.iter().any(runs) {
+        return None;
+    }
+    let home = f.home.clone()?;
+    let name = super::name_of(s, &home);
+    Some(
+        row()
+            .key("machines-no-runner")
+            .w_full()
+            .max_w(size::MEASURE)
+            .gap(space::X4)
+            .center_y()
+            .child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "Nothing can run a thread until a machine runs threads. {name} has threads turned off.",
+                        "Nada puede ejecutar un hilo hasta que un equipo ejecute hilos. {name} tiene los hilos desactivados."
+                    ),
+                    text::UI,
+                )
+                .color(th.ink)
+                .grow(1.0)
+                .shrink(),
+            )
+            .child(
+                theme::button(th, "turn-on-threads", localized!(th, "Turn on threads", "Activar hilos").as_str(), Tone::Primary)
+                    .on_press(move |s: &mut State| s.set_role(home.clone(), ftll_protocol::fleet::THREADS, true)),
+            ),
+    )
 }
 
 /// Devices that asked to join without a code, each with the phrase to compare.
@@ -460,7 +550,6 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             if online { Status::Online } else { Status::Offline },
         ))
         .child(name)
-        .children(home.then(|| parts::chip(th, "home", false, Look::Rest)))
         // Boat machines (V1): a rented machine is a satellite like any other; the chip says its
         // provider side is in the Boat section below.
         .children(
@@ -507,9 +596,22 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         // Route, backend, configuration, and (for a paired device) who approved it.
         // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
         // tile doesn't hold the room that lines up plain tiles' feet.
-        let route = machine
-            .route
-            .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
+        // O2: on a client, "local" is the commander's machine, not this one.
+        let route = match machine.route {
+            Some(Route::Local) if home && super::remote_commander(s).is_none() => {
+                localized!(th, "This Mac · the commander", "Este Mac · el coordinador")
+            }
+            Some(Route::Local) if super::remote_commander(s).is_some() => {
+                localized!(
+                    th,
+                    "The commander's own machine",
+                    "El equipo del propio coordinador"
+                )
+            }
+            route => route
+                .map_or(th.tr("Linked"), |route| th.tr(route_words(route)))
+                .to_owned(),
+        };
         facts = facts.child(fact(
             th,
             format!("machine-route-{id}"),

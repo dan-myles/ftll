@@ -157,9 +157,15 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     assert!(rt.find("machines").is_none());
     press(&mut rt, "rail-machines");
     assert!(rt.find("machines").is_some(), "the screen takes the main column");
+    // O2: the page leads with the connection; the count follows it.
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
-        Some("2 of 3 machines online")
+        Some("This Mac is your commander")
+    );
+    assert!(
+        text(&rt, "machines-count").is_some_and(|count| count.contains("3 machines, 2 online")),
+        "{:?}",
+        text(&rt, "machines-count")
     );
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
@@ -225,15 +231,22 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     rt.settle_all();
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
-        Some("No machines to run threads")
+        Some("This Mac is your commander")
+    );
+    assert!(
+        text(&rt, "machines-line").is_some_and(|line| line.contains("It runs no threads itself.")),
+        "{:?}",
+        text(&rt, "machines-line")
     );
     assert!(rt.find("machine-tiles").is_none());
     rt.update(|s, _| crate::scenes::states::home_machine(s));
     rt.frame(0.);
     rt.settle_all();
-    assert_eq!(
-        text(&rt, "machines-fact").as_deref(),
-        Some("No other machines yet")
+    assert!(
+        text(&rt, "machines-count")
+            .is_some_and(|count| count.contains("1 machine · this-mac runs your threads")),
+        "{:?}",
+        text(&rt, "machines-count")
     );
     assert!(rt.find("machine-this-mac").is_some());
     press(&mut rt, "pair-machine");
@@ -870,4 +883,60 @@ fn the_pair_sheet_offers_presets_and_custom_roles_each_with_its_own_link() {
     rt.frame(1.0 / 60.0);
     assert_eq!(fleet(&recorder), None);
     assert!(rt.find("pair-roles").is_none());
+}
+
+/// O2: on a client, the commander's own machine is a machine that runs threads: Machines counts
+/// it, says the commander runs threads itself, and never calls it "this machine".
+#[test]
+fn a_client_sees_the_commanders_own_machine_as_one_that_runs_threads() {
+    let (rt, _) = runtime(scenes::client);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    for said in [
+        "Connected to this-mac",
+        "this-mac is your commander. It also runs threads.",
+        "1 machine · this-mac runs your threads",
+        "The commander's own machine",
+        "commander",
+    ] {
+        assert!(texts.iter().any(|t| t.contains(said)), "{said:?} in {texts:?}");
+    }
+    for never in [
+        "No other machines yet",
+        "No machines to run threads",
+        "On this machine",
+    ] {
+        assert!(!texts.iter().any(|t| t == never), "{never:?} on a client");
+    }
+}
+
+/// O2: when the only machine has threads turned off, Machines says nothing can run and turns
+/// them back on in one press, on that machine.
+#[test]
+fn a_fleet_with_no_runner_offers_to_turn_threads_on() {
+    let (mut rt, recorder) = runtime(|s| {
+        scenes::client(s);
+        let mut fleet = s.store.fleet.clone().unwrap();
+        fleet.admin = true;
+        for m in &mut fleet.machines {
+            if let Some(host) = &mut m.host {
+                host.roles.threads = false;
+            }
+        }
+        scenes::with_fleet(s, fleet);
+    });
+    assert!(
+        text(&rt, "machines-count").is_some_and(|c| c.contains("nothing can run threads yet")),
+        "{:?}",
+        text(&rt, "machines-count")
+    );
+    press(&mut rt, "turn-on-threads");
+    let sent = recorder.sent.lock().unwrap();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            Command::Settings(ftll_protocol::settings::Command::Set { key, level: ftll_protocol::settings::Level::Machine { machine }, value: Some(serde_json::Value::Bool(true)), .. })
+                if key == ftll_protocol::fleet::THREADS && machine.as_str() == "this-mac"
+        )),
+        "{sent:?}"
+    );
 }
