@@ -702,6 +702,12 @@ mod iroh_links {
     /// code, shows the same six words the commander does, and gets in only once approved.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_client_finds_the_commander_on_the_lan_and_joins_once_approved() {
+        // GitHub's hosted runners don't deliver LAN multicast between processes, so mDNS discovery
+        // can't be tested there; ci.yml sets this on hosted runners only. Real Macs run it.
+        if std::env::var_os("FTLL_TEST_NO_LAN_MULTICAST").is_some_and(|value| !value.is_empty()) {
+            eprintln!("skipped: no LAN multicast on this runner (FTLL_TEST_NO_LAN_MULTICAST)");
+            return;
+        }
         use ftll_link::nearby::{Browser, Seen};
         let hq = hq(Settings {
             mdns: Some(true),
