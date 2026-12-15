@@ -42,6 +42,14 @@ The one secret is `FTLL_UPDATE_KEY`, the minisign key that signs `SHA256SUMS`; o
 reads it. The macOS app is ad-hoc signed and not notarized, and `install.sh` installs it without
 Gatekeeper's quarantine.
 
+**The self-hosted release Mac** (labels `self-hosted, macOS, ARM64, ftll-release`) runs only
+`release.yml`'s macOS check and build, for tags, nightlies and maintainers; pull requests never
+reach it. It is a maintainer's own account, so its jobs may write only inside the runner's folder:
+`.github/actions/isolate-home` gives them a fresh `HOME` in the runner's temp folder, the file
+keychain, and a `CARGO_HOME` of the runner's own, and fails the job if `HOME` or `CARGO_HOME` is
+the account's. They use the account's `~/.rustup` toolchain and `~/.cargo/bin` rustup proxies
+without changing them, and nothing that caches or cleans `CARGO_HOME` (rust-cache) runs there.
+
 ## Check an install
 
 `install.sh --from DIR` installs from assets in DIR instead of downloading them. Try it in a
