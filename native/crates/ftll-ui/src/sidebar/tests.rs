@@ -731,9 +731,9 @@ fn frames_over_a_huge_sidebar_stay_under_2_ms() {
 ///
 /// At 10,000 threads all four fit one 120 Hz frame. At 50,000 the first two keep their
 /// keys and have the same budget. A move still gives Rune all 50,000 keys again, so the
-/// last two have one 60 Hz frame. All were 97 ms at 10,000 threads and 4.1 s at 50,000 (main
-/// 10156ed); the third was 19 ms at 50,000 (main 40e69e8); the second and fourth built the list
-/// again, 14 to 21 ms (main 5008761).
+/// last two have one 60 Hz frame. All were 97 ms at 10,000 threads and 4.1 s at 50,000
+/// (2026-12-10); the third was 19 ms at 50,000 (2026-12-11); the second and fourth built the list
+/// again, 14 to 21 ms (2026-12-11).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -865,7 +865,7 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
 /// A1's motion over a huge sidebar: after a shell event (the top thread starting to wait, or a
 /// thread far down starting a run), the frames that draw its rows rising in, its words
 /// cross-fading and its counts rolling, until the window rests. Each is under DESIGN §7.1's 2 ms
-/// CPU p99 at 10,000 and 50,000 threads (0.6 ms at p99 when A1 landed, 7a941a0).
+/// CPU p99 at 10,000 and 50,000 threads (0.6 ms at p99 when A1 landed).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -1150,7 +1150,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
     );
 }
 
-// Regressions from the review of bfd6358.
+// Regressions: each failed before its fix.
 
 #[test]
 fn an_undo_asked_for_in_time_still_happens_when_the_change_replies_after_the_toast_left() {
