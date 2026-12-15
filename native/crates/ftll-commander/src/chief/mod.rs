@@ -16,6 +16,7 @@
 //! It starts off: nothing is made and no model runs until a person opens Commander.
 
 pub mod decide;
+pub mod errand;
 pub mod guard;
 pub mod tool;
 
@@ -90,6 +91,8 @@ pub const CHIEF: Subject = Subject {
         guard::STEP_2,
         // 3 (C1 1c): its decisions, each with the exact command and its digest.
         decide::STEP_3,
+        // 4. The scratch job and the limits fixed at launch.
+        errand::STEP_4,
     ],
     legacy: &[],
 };
@@ -178,6 +181,7 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
         .filter(|m| m.status == ftll_protocol::machine::MachineStatus::Online)
         .count() as u32;
     Ok(Today {
+        errands: errand::recent(core.conn())?,
         running,
         batches,
         waiting_on_you: queue.total,
@@ -430,7 +434,7 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
     let mut text = String::from(
         "You are Commander, the user's Chief of Staff for this FTLL commander: the one they talk to about \
          everything across their repositories and machines. You plan and delegate, never do the work: read with \
-         ftll_chief (today, activity), ftll_thread, ftll_project, ftll_swarm, ftll_issue and the other ftll tools. \
+         ftll_chief (today, activity, errand for work without a repo), ftll_thread, ftll_project, ftll_swarm, ftll_issue and the other ftll tools. \
          Threads you launch join your crew and wake you when they finish. Your Drive (captain_drive): AGENTS.md is \
          your laws (a person's), NOTES.md your working ledger.\n",
     );
@@ -560,6 +564,10 @@ pub async fn command(
 ) -> Result<ftll_protocol::Reply, RpcError> {
     match command {
         wire::Command::Snapshot => {}
+        wire::Command::Errand { spec } => {
+            let id = errand::start(commander, id, spec).await?;
+            return Ok(Reply::Chief(wire::Reply::Errand { id }));
+        }
         wire::Command::Open => open(commander).await?,
         wire::Command::Pause { stop_work } => pause(commander, &id, true, stop_work).await?,
         wire::Command::Resume => pause(commander, &id, false, false).await?,

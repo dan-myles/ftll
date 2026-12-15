@@ -271,6 +271,11 @@ fn decide(
     let bad = |m: String| RpcError::new(ErrorCode::BadRequest, m);
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     wire::check_path(path).map_err(bad)?;
+    if path.starts_with("errands/")
+        && (signed.actor != Actor::Errand || signed.captain.as_str() != crate::chief::ID)
+    {
+        return Err(bad("Only Commander can record an errand result.".into()));
+    }
     let conn = core.conn();
     if super::load(conn, &signed.captain).map_err(internal)?.is_none() {
         return Err(RpcError::new(

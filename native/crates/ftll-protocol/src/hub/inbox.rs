@@ -19,6 +19,9 @@ pub enum InboxKind {
     ThreadFailed,
     /// A person asked the PM to look now (`hub.wake`).
     ManualWake,
+    // Commander errands (C1)
+    ErrandFinished,
+    ErrandFailed,
     // Automations
     /// An automation that wakes the swarm fired: a schedule, a webhook, an agent's follow-up.
     AutomationFired,
@@ -81,6 +84,8 @@ impl InboxKind {
             InboxKind::ThreadCompleted => "thread_completed",
             InboxKind::ThreadFailed => "thread_failed",
             InboxKind::ManualWake => "manual_wake",
+            InboxKind::ErrandFinished => "errand_finished",
+            InboxKind::ErrandFailed => "errand_failed",
             // Automations
             InboxKind::AutomationFired => "automation_fired",
             // Outbox and the decision queue
@@ -115,6 +120,8 @@ impl InboxKind {
             InboxKind::ThreadCompleted,
             InboxKind::ThreadFailed,
             InboxKind::ManualWake,
+            InboxKind::ErrandFinished,
+            InboxKind::ErrandFailed,
             InboxKind::AutomationFired,
             InboxKind::OutboxAnswered,
             InboxKind::TaskReady,

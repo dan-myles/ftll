@@ -45,6 +45,12 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
             Ok(today) => Done::fresh(ToolResult::json(&today)),
             Err(error) => failed(error),
         },
+        Args::Errand(spec) => match super::errand::start(&ctx.commander, ctx.request.clone(), spec).await {
+            Ok(id) => Done::kept(ToolResult::json(
+                &json!({ "id": id, "result": format!("errands/{id}.md") }),
+            )),
+            Err(error) => Done::kept(ToolResult::error(error.message)),
+        },
         Args::Activity { limit } => {
             let limit = i64::from(limit.unwrap_or(20).clamp(1, 100));
             let rows = ctx

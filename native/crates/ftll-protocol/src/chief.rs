@@ -28,9 +28,71 @@ pub enum State {
     NoHost,
 }
 
+/// The brief and optional text file to collect. By default the final reply is
+/// the deliverable. A caller may lower either limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrandSpec {
+    pub brief: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default = "limit")]
+    pub minutes: u32,
+    #[serde(default = "limit")]
+    pub turns: u32,
+}
+
+fn limit() -> u32 {
+    30
+}
+
+impl ErrandSpec {
+    pub fn check(&self) -> Result<(), String> {
+        if self.brief.trim().is_empty() || self.brief.len() > 8192 {
+            return Err("Give the errand a brief of 1 to 8192 bytes.".into());
+        }
+        if !(1..=limit()).contains(&self.minutes) || !(1..=limit()).contains(&self.turns) {
+            return Err("An errand takes 1 to 30 minutes and 1 to 30 turns.".into());
+        }
+        if let Some(file) = &self.output
+            && (file.is_empty()
+                || file.len() > 120
+                || file.starts_with('.')
+                || !file
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+        {
+            return Err("Use a plain file name in the scratch folder, such as report.md.".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrandState {
+    Starting,
+    Running,
+    Finished,
+    Failed,
+    Partial,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Errand {
+    pub id: String,
+    pub thread: Option<ThreadId>,
+    pub state: ErrandState,
+    pub at: Millis,
+    pub deadline: Millis,
+}
+
 /// What is going on across the commander, as the chief and its screen see it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Today {
+    /// Active errands first, then the newest results. At most 20.
+    #[serde(default)]
+    pub errands: Vec<Errand>,
     /// Threads in a turn now, per project: `(project name, count)`, busiest first.
     pub running: Vec<(String, u32)>,
     /// Batches still running.
@@ -80,6 +142,9 @@ pub enum Command {
     /// the captain host. Again later, it changes nothing. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.open")]
     Open,
+    /// Run a job in its own scratch folder. Needs operate.
+    #[serde(rename = "chief.errand")]
+    Errand { spec: ErrandSpec },
     /// Stops its wakes and new delegation until [`Command::Resume`]; with `stop_work`, also stops
     /// every thread of its crew that is in a turn. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.pause")]
@@ -101,6 +166,9 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    /// The accepted job. Follow it by id in Today.
+    #[serde(rename = "chief.errand")]
+    Errand { id: String },
     #[serde(rename = "chief.chief")]
     Chief(Box<Chief>),
 }

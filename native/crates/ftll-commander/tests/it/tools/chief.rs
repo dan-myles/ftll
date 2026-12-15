@@ -24,6 +24,7 @@ struct World {
     app: Client,
     project: Project,
     other: Thread,
+    addr: SocketAddr,
     _sat: Daemon,
     _serve: JoinHandle<()>,
 }
@@ -69,6 +70,7 @@ async fn world() -> World {
         app,
         project,
         other,
+        addr,
         _sat: sat,
         _serve: serve,
     }
@@ -474,4 +476,234 @@ async fn commander_asks_the_user_before_outward_acts() {
         )
         .unwrap();
     assert_eq!(ran, 1);
+}
+
+/// A real scratch job over the tool link, then a pair of busy jobs from the app.
+/// Redeliver the same request, race a third claim, and expire the two workers
+/// while they are waiting. No wall clock has to pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
+    use wire::ErrandState;
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let commander = &world.commander;
+    let app = &mut world.app;
+    let db = || rusqlite::Connection::open(world_db(&world.root)).unwrap();
+    let (text, error) = agent(
+        app,
+        commander,
+        &chief,
+        "chief",
+        json!({"action":"errand", "brief":"say a complete draft", "reason":"the user asked for a draft"}),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let id = json_of(&text)["id"].as_str().unwrap().to_owned();
+    let finished = until("the errand result in Today", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        today
+            .errands
+            .into_iter()
+            .find(|e| e.id == id && e.state == ErrandState::Finished)
+    })
+    .await;
+    let shell = commander.read(|core| core.shell_snapshot().unwrap()).await;
+    let thread = shell
+        .threads
+        .iter()
+        .find(|t| Some(&t.id) == finished.thread.as_ref())
+        .unwrap();
+    let project = shell.projects.iter().find(|p| p.id == thread.project).unwrap();
+    assert!(project.sidebar.scratch && project.id != chief.project);
+    let folder = Path::new(&project.path);
+    assert!(folder.starts_with(world.root.path().join("one/scratch").canonicalize().unwrap()));
+    assert!(!folder.join("AGENTS.md").exists());
+    let path = format!("errands/{id}.md");
+    let (text, error) = agent(
+        app,
+        commander,
+        &chief,
+        "captain_drive",
+        json!({"action":"read","path":path}),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let result = json_of(&text);
+    let body = result["text"].as_str().unwrap();
+    assert!(
+        body.contains("not the user")
+            && body.contains("say a complete draft")
+            && body.contains("## Result\n\na complete draft"),
+        "{body}"
+    );
+    assert_eq!(result["revision"], 1);
+    let events: Vec<String> = db()
+        .prepare("SELECT kind FROM captain_inbox WHERE thread = ?1")
+        .unwrap()
+        .query_map([thread.id.as_str()], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(events, ["errand_finished"]);
+
+    // The satellite reads the named file inside this worker's scratch folder.
+    let spec = wire::ErrandSpec {
+        brief: "hang until the file is ready".into(),
+        output: Some("report.md".into()),
+        minutes: 30,
+        turns: 30,
+    };
+    let Ok(Reply::Chief(wire::Reply::Errand { id })) =
+        app.command(Command::Chief(wire::Command::Errand { spec })).await
+    else {
+        panic!("expected the file errand")
+    };
+    let directory = until("the file worker to start", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        let worker = today.errands.iter().find(|e| e.id == id)?.thread.as_ref()?;
+        let shell = commander.read(|core| core.shell_snapshot().unwrap()).await;
+        let thread = shell
+            .threads
+            .iter()
+            .find(|t| t.id == *worker && t.status == ftll_protocol::ThreadStatus::Running)?;
+        shell
+            .projects
+            .into_iter()
+            .find(|p| p.id == thread.project)
+            .map(|p| p.path)
+    })
+    .await;
+    assert_ne!(Path::new(&directory), folder);
+    std::fs::write(Path::new(&directory).join("report.md"), "the answer in the file").unwrap();
+    world._sat.backend.complete(&world._sat.backend.last_session());
+    until("the file in the Drive", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        let job = today.errands.iter().find(|e| e.id == id)?;
+        assert_ne!(job.state, ErrandState::Failed);
+        (job.state == ErrandState::Finished).then_some(())
+    })
+    .await;
+    let file: String = db()
+        .query_row(
+            "SELECT text FROM captain_drive WHERE path = ?1",
+            [format!("errands/{id}.md")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(file.ends_with("the answer in the file"), "{file}");
+
+    let hang = |what: &str| {
+        Command::Chief(wire::Command::Errand {
+            spec: wire::ErrandSpec {
+                brief: format!("hang {what}"),
+                minutes: 30,
+                turns: 30,
+                output: None,
+            },
+        })
+    };
+    let request = RequestId("one-errand".into());
+    let first = app
+        .command_with(request.clone(), hang("first"), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.command_with(request, hang("first"), Default::default())
+            .await
+            .unwrap(),
+        first
+    );
+    assert!(matches!(first, Reply::Chief(wire::Reply::Errand { .. })));
+    let mut other = Client::connect_as(world.addr, Some(commander.trust().local_credential())).await;
+    assert_eq!(app.command(hang("first")).await.unwrap(), first);
+    let (a, b) = tokio::join!(
+        app.command_with("second".into(), hang("second"), Default::default()),
+        other.command_with("third".into(), hang("third"), Default::default())
+    );
+    let (lost, refused) = match (a, b) {
+        (Ok(_), Err(e)) => ("third", e),
+        (Err(e), Ok(_)) => ("second", e),
+        outcomes => panic!("only one slot remained: {outcomes:?}"),
+    };
+    assert!(refused.message.contains("two errands"), "{refused}");
+    until("both workers running", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        let mirrored = commander.read(|core| core.shell_snapshot().unwrap()).await;
+        (today
+            .errands
+            .iter()
+            .filter(|e| {
+                e.state == ErrandState::Running
+                    && mirrored.threads.iter().any(|t| {
+                        Some(&t.id) == e.thread.as_ref() && t.status == ftll_protocol::ThreadStatus::Running
+                    })
+            })
+            .count()
+            == 2)
+            .then_some(())
+    })
+    .await;
+    db().execute("UPDATE chief_errands SET deadline = 0 WHERE settled IS NULL", [])
+        .unwrap();
+    commander.hub_signal().bump();
+    until("both stops confirmed by the mirror", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        (today
+            .errands
+            .iter()
+            .filter(|e| e.state == ErrandState::Partial)
+            .count()
+            == 2
+            && today.reserved == 0)
+            .then_some(())
+    })
+    .await;
+    assert_eq!(world._sat.backend.interrupts.load(Ordering::SeqCst), 2);
+    let count: usize = db()
+        .query_row(
+            "SELECT count(*) FROM captain_drive WHERE actor = 'errand'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(
+        app.command_with(lost.into(), hang(lost), Default::default())
+            .await
+            .unwrap_err(),
+        refused
+    );
+
+    // Crash after scratch creation with no send receipt. After the deadline
+    // the driver can ask again, but the satellite must not start a late run.
+    db().execute(
+        "INSERT INTO chief_errands (id, machine, parent, thread, brief, state, at, deadline, turns)
+         VALUES ('late', 'sat-1', ?1, ?2, 'hang forever', 'sending', 0, 1, 1)",
+        rusqlite::params![chief.id.as_str(), world.other.id.as_str()],
+    )
+    .unwrap();
+    commander.hub_signal().bump();
+    until("the satellite to confirm the missed deadline", async || {
+        let today = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await).today;
+        today
+            .errands
+            .into_iter()
+            .find(|e| e.id == "late" && e.state == ErrandState::Partial)
+    })
+    .await;
+    let worker = world.other.id.clone();
+    assert_eq!(
+        commander
+            .read(move |core| ftll_commander::hub::turns(core, &worker).unwrap())
+            .await,
+        0
+    );
+    let saved: String = db()
+        .query_row(
+            "SELECT text FROM captain_drive WHERE path = 'errands/late.md'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(saved.contains("after its deadline"), "{saved}");
 }

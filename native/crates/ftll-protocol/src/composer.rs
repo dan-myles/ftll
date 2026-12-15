@@ -108,8 +108,7 @@ pub struct AttachmentMeta {
     pub mime: Option<String>,
 }
 
-/// What happens to a message sent while the thread's run is going. An idle thread starts a run
-/// either way.
+/// When to admit a message and what to do if the thread is busy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
@@ -118,6 +117,10 @@ pub enum Delivery {
     Queue,
     /// Handed to the agent now, before its next model call.
     Steer,
+    // Commander errands (C1)
+    /// Start only the thread's first run, before this deadline. After a lost reply
+    /// a retry can recover the receipt without starting a late run.
+    FirstBefore { deadline: crate::Millis },
 }
 
 /// A message the daemon holds until the thread's run completes.

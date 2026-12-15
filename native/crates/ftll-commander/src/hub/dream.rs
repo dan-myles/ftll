@@ -1483,6 +1483,7 @@ pub fn revert(
             Actor::User => "you",
             Actor::Pm | Actor::Captain => "the orchestrator",
             Actor::Worker => "an agent",
+            Actor::Errand => "an errand",
             Actor::Dream => "a later dream",
             Actor::System => "FTLL",
         });

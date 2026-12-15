@@ -14,7 +14,7 @@ pub const SPEC: ToolSpec = ToolSpec {
     description: "Your named swarm's Drive, Markdown files FTLL keeps with every change a revision. \
 Files: AGENTS.md (the orchestrator's own rules), CREW.md (rules every one of the swarm's threads gets \
 each turn), NOTES.md (plan and working notes), and skills/<name>.md, reports/<name>.md, handoffs/<name>.md. \
-The orchestrator may do everything; its threads may only `list`, `read` and `history` CREW.md and skills/. \
+Commander also reads its errand results at errands/<id>.md. The orchestrator may edit its own notes; its threads may only `list`, `read` and `history` CREW.md and skills/. \
 Actions: `list`; `read` (optionally at a `revision`); `history`; `write` (whole file) and `append`, each \
 with the `expected_revision` you last read (0 for a new file; optional for `append`).",
     schema,

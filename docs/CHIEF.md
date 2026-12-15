@@ -1,7 +1,7 @@
 # The Chief of Staff: talk to your commander
 
-Status: being built (C1, 2026-12-15); designed and revised after an independent review (§16). Built: 1a (a chief that reads), 1b (a chief that acts, safely) and 1c (decisions). In the app it is
-**Commander**; in the code and the protocol it is the **chief**.
+C1 is in progress. After an independent review (§16), we built the read and action tools,
+decisions and errands. The app calls it **Commander**. The code and protocol call it the **chief**.
 
 **Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
 swarm** is a captain, and a **batch** is a declared fan-out (`swarm.launch`, the `swarm` module).
@@ -145,7 +145,7 @@ interrupting only for what is both urgent and the user's; prepared briefs; owned
   `scratch.create` on its host (the satellite mints the id and folder, as for any scratch thread);
   the commander records the id in the chief's row and the app shows it only as Commander, never in
   the Scratch group.
-- **The drive**, `~/.ftll/commander/chief/` (the captain Drive's layout and revisions):
+- **The drive**, `~/.ftll/commander/captains/chief/` (the captain Drive's layout and revisions):
   - `AGENTS.md`: the chief's laws. Signed by a human; standing orders promoted from proposals.
   - `NOTES.md`: its working ledger (Magentic's task ledger): open work, plans, what it waits for.
   - `memory/`: commander memory (§8): `USER.md`, `facts/`, `topics/`, `episodic/`.
@@ -161,17 +161,28 @@ lookup, drafting, summarising, comparing. It is the "threads on the commander wi
 user asked for.
 
 - Each errand is its own scratch project (`scratch.create`, as today: a folder under the host
-  satellite's data folder, removed when its last thread goes), never inside the chief's drive, so
+  satellite's data folder), never inside the chief's drive, so
   it never loads the chief's `AGENTS.md` and its writes never bypass the drive's revisions. It runs
-  under the normal profile, confined to its folder, with no git.
+  under the normal worker profile with its scratch folder as its working directory. FTLL does
+  not create a Git repository or a worktree for it.
 - It starts from a brief the chief writes: objective, expected output (a file named in the brief,
   or the final reply), its caps, and what not to do. When it settles, the commander copies the
   brief and the result into `errands/<id>.md` as a revisioned write (actor `errand`), marks the text
   untrusted (§7.6), and gives the chief `errand_finished` or `errand_failed`.
-- **Limits:** at most 2 running, 30 minutes and 30 turns each (then it is stopped and reported as
-  `partial`); its scratch folder goes when its thread is archived, its record stays in the drive.
-- People can start one too, from the Commander screen ("Run an errand"), and open it like any
-  thread. An errand that turns out to need a repo is handed to that project's PM, not grown.
+- Commander accepts up to two active errands. Each gets up to 30 minutes and 30 turns.
+  The driver interrupts work past either limit and waits for the mirror to confirm the stop.
+  It records the result as `partial`. The limits include time waiting for the host or an answer.
+  The satellite checks the deadline as it accepts the first message. If the link drops during
+  that send, Commander keeps the slot until it recovers the receipt or confirms expiry.
+- The command `chief.errand` and Commander's `ftll_chief errand` action take the same brief.
+  The optional `output` is a text file name in the scratch folder. Omit it to collect the final
+  reply. Use `minutes` and `turns` to lower the limits. Today lists up to 20 errands, active first.
+  The returned id names the result in the Drive. An identical request while the job is active
+  returns the same id. Once the job ends, a fresh request can run the same brief again.
+- The Drive keeps the result when you delete the thread. The satellite removes an empty scratch
+  folder when you delete its last thread. It leaves any files the worker made in place.
+  Each report counts toward the Drive's 300 files. Commander refuses a new errand if the
+  Drive has no room for its report. The Commander screen comes in part 3.
 
 ## 6. Inbox, attention and briefs
 
@@ -435,8 +446,10 @@ What is reuse (the captain machinery, §4) and what is new:
   chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is.
   The test asks to delete a thread, checks the queue, and verifies that approval runs it once.
   It also checks that the driver refuses a changed command even after approval.
-- **2. Errands** in their own scratch projects, results copied into the drive. Test: an errand
-  runs, its folder is outside the drive, it reports back, its cap stops it.
+- **2. Errands.** The captain driver retries scratch creation, the brief and interrupts with
+  stable request ids. The Drive receipt prevents duplicate revisions. See the two-client race in
+  `tests/it/tools/chief.rs` and the crash and restart test in `tests/it/captain_simulation.rs` in
+  `ftll-commander`.
 - **3. The UI**: Commander at the top of the sidebar, the conversation, Today/Memory/Activity,
   Pause, the catch-up brief (can start after 1a). Runtime tests and snapshots, dark and light.
 - **4. The commander dream and the catch-up brief.** Test: a dream run proposes a `USER.md` change

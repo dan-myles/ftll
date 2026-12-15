@@ -59,6 +59,8 @@ pub enum Actor {
     Captain,
     /// Any other thread of the project.
     Worker,
+    /// Commander collected the result of a scratch job.
+    Errand,
     Dream,
     /// The commander itself: the open requests section of `MEMORY.md`.
     System,
@@ -71,6 +73,7 @@ impl Actor {
             Actor::Pm => "pm",
             Actor::Captain => "captain",
             Actor::Worker => "worker",
+            Actor::Errand => "errand",
             Actor::Dream => "dream",
             Actor::System => "system",
         }
@@ -82,6 +85,7 @@ impl Actor {
             "pm" => Actor::Pm,
             "captain" => Actor::Captain,
             "worker" => Actor::Worker,
+            "errand" => Actor::Errand,
             "dream" => Actor::Dream,
             "system" => Actor::System,
             _ => return None,
