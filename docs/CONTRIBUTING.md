@@ -172,10 +172,15 @@ ftll/
 ├─ native/        Rust: the FTLL product
 │  ├─ apps/       binaries: cli (ftll), desktop (FTLL.app)
 │  └─ crates/     libraries: ftll-*
-├─ web/           Bun: websites (TypeScript), once it lands
+├─ web/           Bun: websites (TypeScript)
+│  ├─ apps/site/  the landing page (TanStack Start)
+│  ├─ packages/   shared TypeScript, once two apps need it
+│  └─ tooling/    tsconfig, oxlint and oxfmt presets
 ├─ docs/  scripts/  .github/
 ├─ Cargo.toml     the Cargo workspace, kept at the root
-└─ rust-toolchain.toml  rustfmt.toml  .cargo/
+├─ rust-toolchain.toml  rustfmt.toml  .cargo/
+├─ mise.toml      Task's pin (Bun's is web/package.json, Rust's rust-toolchain.toml)
+└─ Taskfile.yml   one front door: task check, task dev:desktop, task dev:site
 ```
 
 - **Why `native/`.** Rust and TypeScript don't share an `apps/` folder: each stack's tools glob
@@ -191,7 +196,7 @@ ftll/
 | --- | --- |
 | `native/apps/desktop` | `ftll-desktop`, the app: a thin Rune host |
 | `native/apps/cli` | `ftll`, the headless binary: up, satellite, commander, pair, join, service, doctor and more |
-| `native/apps/web`, `native/apps/mobile`, `native/apps/www` | Planned hosts |
+| `native/apps/web`, `native/apps/mobile` | Planned hosts |
 | `native/crates/ftll-ui` | Views, state and scenes shared by every host |
 | `native/crates/ftll-design` | The design system: tokens, type, parts, motion, dither, the gallery |
 | `native/crates/ftll-client` | An app's connection to a commander and the state it folds |
@@ -211,6 +216,7 @@ ftll/
 | `native/crates/ftll-video` | Device mirror decoding |
 | `native/crates/ftll-otlp` | OpenTelemetry to a receiver on this machine, only when the user sets one |
 | `native/crates/ftll-testkit` | Test helpers: a scripted backend, a test client, a fleet in a process |
+| `web/` | The websites, in their own Bun workspace; see [web/AGENTS.md](../web/AGENTS.md) |
 | `scripts` | Bundling, end-to-end checks, snapshots and perf runs |
 | `docs` | Everything else; see [the index](README.md) |
 

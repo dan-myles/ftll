@@ -20,6 +20,9 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 
 ## Rules
 
+- `web/` is a separate Bun workspace with its own rules in [web/AGENTS.md](web/AGENTS.md). Nothing in
+  `native/` depends on it.
+
 - Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `native/apps/cli` → roles
   (`ftll-satellite`, `ftll-commander`) → `ftll-store`, `ftll-mcp`; `ftll-satellite` → backends →
   `ftll-backend`.
