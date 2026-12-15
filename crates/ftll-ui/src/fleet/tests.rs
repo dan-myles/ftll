@@ -580,7 +580,7 @@ fn a_mirror_picture_repaints_without_building_the_view_again() {
     rt.poll = Some(crate::app::poll);
     rt.frame(0.0);
     let picture = |rt: &Runtime<State>| match super::mirror::picture(&rt.state, "ftll-t-stream-1") {
-        super::mirror::Picture::Live { pixels, .. } => Some(pixels.signature()),
+        super::mirror::Picture::Live { surface, .. } => Some(surface.revision()),
         _ => None,
     };
     let (mut seen, mut pictures, mut quiet) = (None, 0, 0);

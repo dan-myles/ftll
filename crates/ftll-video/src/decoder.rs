@@ -5,6 +5,8 @@ use crate::frame::{Codec, Ended, Frame, Meta, Tag};
 use crate::{Error, MAX_FRAME_BYTES};
 
 /// A decoded picture: straight (not premultiplied) RGBA8, row-major, `width * 4` bytes a row.
+/// From a decoder made with `Decoder::for_surface` (the `surface` feature) `rgba` is empty: the
+/// picture is already in the surface, and only its size comes back.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Picture {
     pub width: u32,
@@ -28,6 +30,9 @@ pub struct Decoder {
     /// joiner or a restarted encoder never decodes a picture against a missing reference.
     awaiting_keyframe: bool,
     ended: Option<String>,
+    /// Where pictures go instead of coming back as RGBA.
+    #[cfg(feature = "surface")]
+    surface: Option<rune::NativeSurface>,
 }
 
 impl Default for Decoder {
@@ -44,7 +49,24 @@ impl Decoder {
             nal_length_size: 4,
             awaiting_keyframe: true,
             ended: None,
+            #[cfg(feature = "surface")]
+            surface: None,
         }
+    }
+
+    /// A decoder that shows each picture in `surface` instead of handing back its pixels; `push`
+    /// still says when a picture came, and its size. On macOS the surface gets VideoToolbox's
+    /// own buffers, so a picture is never copied on the CPU.
+    #[cfg(feature = "surface")]
+    pub fn for_surface(surface: rune::NativeSurface) -> Decoder {
+        Decoder {
+            surface: Some(surface),
+            ..Decoder::new()
+        }
+    }
+
+    fn target(&self) -> crate::Target<'_> {
+        target(self)
     }
 
     /// Whether this build decodes `codec` at all.
@@ -123,19 +145,33 @@ impl Decoder {
     fn describe(&mut self, avcc: &Avcc) -> Result<(), Error> {
         // Drop the old session first: it may hold decoder hardware the new one needs.
         self.session = None;
-        self.session = Some(crate::backend::Session::new(avcc)?);
+        self.session = Some(crate::backend::Session::new(avcc, self.target())?);
         self.nal_length_size = avcc.nal_length_size;
         Ok(())
     }
 
     fn decode(&mut self, unit: &[u8]) -> Result<Option<Picture>, Error> {
+        #[cfg(feature = "surface")]
+        let target = self.surface.as_ref();
+        #[cfg(not(feature = "surface"))]
+        let target = None;
         let session = self.session.as_mut().ok_or(Error::Missing("description frame"))?;
         check_access_unit(unit, self.nal_length_size)?;
-        let Some(picture) = session.decode(unit)? else {
+        let Some(picture) = session.decode(unit, target)? else {
             return Ok(None);
         };
         crate::frame::check_size(picture.width, picture.height)?;
         Ok(Some(picture))
+    }
+}
+
+fn target(decoder: &Decoder) -> crate::Target<'_> {
+    #[cfg(feature = "surface")]
+    return decoder.surface.as_ref();
+    #[cfg(not(feature = "surface"))]
+    {
+        let _ = decoder;
+        None
     }
 }
 

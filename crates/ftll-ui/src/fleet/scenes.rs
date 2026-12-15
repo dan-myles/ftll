@@ -272,9 +272,9 @@ pub fn simlock_confirm(s: &mut State) {
     s.fleet.setup.confirm = Some("studio".into());
 }
 
-/// A frame of the recorded h264 screen, decoded by `ftll-video` as a live mirror's are: the
-/// first picture, or the `n`th.
-fn decoded_h264(n: usize) -> Option<rune::Pixels> {
+/// A frame of the recorded h264 screen, decoded by `ftll-video` into a surface as a live
+/// mirror's are: the first picture, or the `n`th.
+fn decoded_h264(n: usize) -> Option<rune::NativeSurface> {
     let stream = ftll_video::simlock_frames_from_annexb(
         include_bytes!("../../../ftll-video/tests/fixtures/screen.h264"),
         360,
@@ -282,26 +282,23 @@ fn decoded_h264(n: usize) -> Option<rune::Pixels> {
         10,
     );
     let frames = ftll_video::FrameSplitter::new().push(&stream).ok()?;
-    let mut decoder = ftll_video::Decoder::new();
-    let picture = frames
+    let surface = rune::NativeSurface::new();
+    let mut decoder = ftll_video::Decoder::for_surface(surface.clone());
+    frames
         .iter()
         .filter_map(|f| decoder.push(f).ok().flatten())
         .nth(n)?;
-    Some(rune::Pixels::from_rgba(
-        picture.width,
-        picture.height,
-        picture.rgba,
-    ))
+    Some(surface)
 }
 
 /// The thread's Device tab drawing a decoded h264 frame, as a live mirror does.
 pub fn thread_device_live(s: &mut State) {
     thread_device(s);
-    if let Some(pixels) = decoded_h264(12) {
+    if let Some(surface) = decoded_h264(12) {
         s.fleet.pictures.insert(
             "ftll-t-stream-1".into(),
             Picture::Live {
-                pixels,
+                surface,
                 interrupted: false,
             },
         );
@@ -311,11 +308,11 @@ pub fn thread_device_live(s: &mut State) {
 /// The same after a bad picture: the last good one, marked, until a keyframe comes.
 pub fn thread_device_interrupted(s: &mut State) {
     thread_device(s);
-    if let Some(pixels) = decoded_h264(12) {
+    if let Some(surface) = decoded_h264(12) {
         s.fleet.pictures.insert(
             "ftll-t-stream-1".into(),
             Picture::Live {
-                pixels,
+                surface,
                 interrupted: true,
             },
         );
@@ -326,11 +323,11 @@ pub fn thread_device_interrupted(s: &mut State) {
 pub fn devices_live(s: &mut State) {
     devices(s);
     for (lease, n) in [("ftll-t-stream-1", 3), ("ftll-t-copy-1", 20)] {
-        if let Some(pixels) = decoded_h264(n) {
+        if let Some(surface) = decoded_h264(n) {
             s.fleet.pictures.insert(
                 lease.into(),
                 Picture::Live {
-                    pixels,
+                    surface,
                     interrupted: false,
                 },
             );

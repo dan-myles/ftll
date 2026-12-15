@@ -34,6 +34,13 @@ pub fn live_sessions() -> usize {
     backend::live()
 }
 
+/// Where a session's pictures go: back to the caller as RGBA (`None`), or into a surface that
+/// draws them. Without the `surface` feature there is no surface to name.
+#[cfg(feature = "surface")]
+pub(crate) type Target<'a> = Option<&'a rune::NativeSurface>;
+#[cfg(not(feature = "surface"))]
+pub(crate) type Target<'a> = Option<&'a std::convert::Infallible>;
+
 /// The largest frame Simlock sends: its length field (tag and payload) at most this many bytes.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 /// The widest or tallest picture this crate decodes, in pixels.

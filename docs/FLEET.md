@@ -361,11 +361,17 @@ The mirror always shows the whole screen: the picture is scaled to fit the room 
 thread's panel, everything between the keys and the lease footer, at any panel size), never
 cropped, and a touch maps back onto the device through the same fit.
 
-In the app each watched mirror has its own decode thread ([`ftll_ui::fleet::watch`]). It keeps only
-the newest picture and wakes the window; the frame's poll moves it into the mirror's
-`rune::Pixels`, which is all a new picture costs the UI thread. An ALIVE frame redraws nothing,
-so a still screen draws zero frames. Next: decoding straight into `rune::NativeSurface`
-(IOSurface-backed `CVPixelBuffer`s, no copy).
+In the app each watched mirror has its own decode thread ([`ftll_ui::fleet::watch`]), which
+decodes straight into the mirror's `rune::NativeSurface` (`Decoder::for_surface`, ftll-video's
+`surface` feature) and wakes the window. On macOS VideoToolbox decodes into IOSurface-backed
+420v `CVPixelBuffer`s that the surface hands to Metal as they are: no CPU copy and no colour
+conversion (`PixelBuffer::from_raw` is the one new unsafe call, in `vt.rs`). OpenH264 writes NV12
+bytes, which the GPU converts (BGRA when a side is odd). The UI thread does nothing for a new
+picture but draw it: only a new size, "interrupted" or a failure reaches its poll and rebuilds
+the view. An ALIVE frame redraws nothing, so a still screen draws zero frames. Decode-thread cost
+per 360 × 780 picture in release: VideoToolbox 0.42 ms into the surface against 0.75 ms to RGBA,
+OpenH264 0.21 ms against 0.46 ms (`surface::a_picture_reaches_the_surface_in_under_4_ms`); the
+UI thread no longer uploads 1.1 MB of RGBA a picture.
 
 ### 5.3 Input
 

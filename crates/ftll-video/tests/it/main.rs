@@ -4,6 +4,8 @@ mod annexb;
 mod decode;
 mod hostile;
 mod splitter;
+#[cfg(feature = "surface")]
+mod surface;
 
 /// The fixture: 3 s of ffmpeg's testsrc2 at 10 fps, 360x780, baseline h264, a keyframe every 10
 /// frames, SPS and PPS repeated before each (see the crate's tests/fixtures).

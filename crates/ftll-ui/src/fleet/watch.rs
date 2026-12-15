@@ -1,9 +1,11 @@
 //! Live mirrors (F1, docs/FLEET.md §5.2): a leased device's screen while it is on screen. Each
 //! mirror the view shows gets a [`Watch`]: the commander streams Simlock's frames to it
-//! ([`ftll_client::Outbox::screen`]), a thread of its own decodes them (`ftll-video`), keeps only
-//! the newest picture and wakes the window. [`poll`] moves that picture into the mirror's
-//! `rune::Pixels`, which is all a new frame costs the UI thread. A mirror that leaves the screen
-//! drops its watch, which ends the stream and the host's capture.
+//! ([`ftll_client::Outbox::screen`]), and a thread of its own decodes them (`ftll-video`) straight
+//! into the mirror's `rune::NativeSurface` and wakes the window. On macOS the surface takes
+//! VideoToolbox's own buffers, so a picture is never copied on the CPU; elsewhere it gets NV12
+//! the GPU converts. The UI thread does nothing for a new picture but draw it: only a new size,
+//! "interrupted" or a failure reaches [`poll`]. A mirror that leaves the screen drops its watch,
+//! which ends the stream and the host's capture.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,10 +16,10 @@ use ftll_protocol::fleet::{Input, Touch};
 
 use crate::app::State;
 
-/// The newest decoded picture, or why there will be none.
+/// What the view needs to know of the stream: the picture's size, and why there will be none.
 #[derive(Default)]
 struct Latest {
-    picture: Option<ftll_video::Picture>,
+    size: Option<(u32, u32)>,
     /// A picture failed to decode and the next good keyframe hasn't come yet.
     interrupted: bool,
     failed: Option<String>,
@@ -29,8 +31,10 @@ pub struct Watch {
     latest: Arc<Mutex<Latest>>,
     fed: Arc<AtomicU64>,
     seen: u64,
-    /// What the mirror draws; replaced in place as frames come.
-    pub pixels: Option<rune::Pixels>,
+    /// What the mirror draws: the decode thread puts each picture in it.
+    pub surface: rune::NativeSurface,
+    /// A picture has come, so the mirror draws the surface instead of "Opening the screen…".
+    pub shown: bool,
     /// The picture's size in device pixels, for mapping a pointer onto the device.
     pub size: (u32, u32),
     pub failed: Option<String>,
@@ -63,30 +67,32 @@ fn publish(
 /// The watch's own thread: frames in, the newest picture out.
 fn decode(
     mut events: ScreenEvents,
+    surface: rune::NativeSurface,
     latest: Arc<Mutex<Latest>>,
     fed: Arc<AtomicU64>,
     wake: Option<rune::Waker>,
 ) {
     let mut splitter = ftll_video::FrameSplitter::new();
-    let mut decoder = ftll_video::Decoder::new();
+    let mut decoder = ftll_video::Decoder::for_surface(surface.clone());
     let fail = |why: String| publish(&latest, &fed, wake.as_ref(), |l| l.failed = Some(why));
-    let mut interrupted = false;
+    let (mut interrupted, mut size) = (false, None);
     while let Some(event) = events.blocking_recv() {
         match event {
             ScreenEvent::Watching => {
                 splitter = ftll_video::FrameSplitter::new();
-                decoder = ftll_video::Decoder::new();
+                decoder = ftll_video::Decoder::for_surface(surface.clone());
             }
             ScreenEvent::Bytes(bytes) => {
                 let frames = match splitter.push(&bytes) {
                     Ok(frames) => frames,
                     Err(error) => return fail(format!("The device's screen couldn't be read: {error}")),
                 };
-                let (mut newest, was) = (None, interrupted);
+                let (mut drew, was, before) = (false, interrupted, size);
                 for frame in &frames {
                     match decoder.push(frame) {
                         Ok(Some(picture)) => {
-                            newest = Some(picture);
+                            drew = true;
+                            size = Some((picture.width, picture.height));
                             interrupted = false;
                         }
                         Ok(None) => {}
@@ -101,13 +107,14 @@ fn decode(
                         }
                     }
                 }
-                if newest.is_some() || interrupted != was {
+                if size != before || interrupted != was {
                     publish(&latest, &fed, wake.as_ref(), |l| {
-                        if let Some(picture) = newest {
-                            l.picture = Some(picture);
-                        }
+                        l.size = size;
                         l.interrupted = interrupted;
                     });
+                } else if drew && let Some(wake) = &wake {
+                    // The picture is in the surface already: the window only draws it.
+                    wake();
                 }
             }
             ScreenEvent::Interrupted => {}
@@ -235,10 +242,12 @@ pub fn poll(s: &mut State) -> bool {
         };
         let latest = Arc::new(Mutex::new(Latest::default()));
         let fed = Arc::new(AtomicU64::new(0));
+        let surface = rune::NativeSurface::new();
         let (thread_latest, thread_fed, wake) = (latest.clone(), fed.clone(), s.fleet.waker.clone());
+        let thread_surface = surface.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("mirror {lease}"))
-            .spawn(move || decode(events, thread_latest, thread_fed, wake));
+            .spawn(move || decode(events, thread_surface, thread_latest, thread_fed, wake));
         if spawned.is_err() {
             continue;
         }
@@ -249,7 +258,8 @@ pub fn poll(s: &mut State) -> bool {
                 latest,
                 fed,
                 seen: 0,
-                pixels: None,
+                surface,
+                shown: false,
                 size: (0, 0),
                 failed: None,
                 interrupted: false,
@@ -268,24 +278,12 @@ pub fn poll(s: &mut State) -> bool {
             .latest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A new picture of the same size is only new pixels: `Pixels::set` wakes the window and
-        // its next frame uploads them, so the view isn't built again for it. Only what the view
-        // reads (the first picture, its size, interrupted, failed) rebuilds it (Q2).
-        if let Some(picture) = latest.picture.take() {
-            let size = (picture.width, picture.height);
-            changed |= watch.size != size;
+        // New pictures of the same size never come here: they are in the surface already (Q2).
+        // Only what the view reads (the first picture, its size, interrupted, failed) rebuilds it.
+        if let Some(size) = latest.size {
+            changed |= watch.size != size || !watch.shown;
             watch.size = size;
-            match &watch.pixels {
-                Some(pixels) => pixels.set(picture.width, picture.height, picture.rgba),
-                None => {
-                    watch.pixels = Some(rune::Pixels::from_rgba(
-                        picture.width,
-                        picture.height,
-                        picture.rgba,
-                    ));
-                    changed = true;
-                }
-            }
+            watch.shown = true;
         }
         changed |= watch.interrupted != latest.interrupted;
         watch.interrupted = latest.interrupted;

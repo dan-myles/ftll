@@ -2568,6 +2568,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-video-toolbox",
  "openh264",
+ "rune",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

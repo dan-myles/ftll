@@ -25,10 +25,13 @@ pub(crate) struct Session {
     nal_length_size: usize,
     /// One access unit as Annex B, reused between pictures.
     annexb: Vec<u8>,
+    /// Pictures shown in a surface so far, each one's frame id.
+    #[cfg_attr(not(feature = "surface"), allow(dead_code))]
+    shown: u64,
 }
 
 impl Session {
-    pub fn new(avcc: &Avcc) -> Result<Session, Error> {
+    pub fn new(avcc: &Avcc, _target: crate::Target<'_>) -> Result<Session, Error> {
         let mut decoder = openh264::decoder::Decoder::new().map_err(|_| Error::Platform {
             what: "open an OpenH264 decoder",
             status: -1,
@@ -47,12 +50,13 @@ impl Session {
             decoder,
             nal_length_size: avcc.nal_length_size,
             annexb: Vec::new(),
+            shown: 0,
         })
     }
 
     /// One access unit of length-prefixed NAL units (already checked whole) into a picture, or
     /// none while the decoder still waits on what it needs.
-    pub fn decode(&mut self, unit: &[u8]) -> Result<Option<Picture>, Error> {
+    pub fn decode(&mut self, unit: &[u8], target: crate::Target<'_>) -> Result<Option<Picture>, Error> {
         self.annexb.clear();
         let mut rest = unit;
         while !rest.is_empty() {
@@ -75,9 +79,74 @@ impl Session {
             u32::try_from(height).map_err(|_| Error::BadAccessUnit("picture too tall"))?,
         );
         crate::frame::check_size(width, height)?;
+        if let Some(surface) = target {
+            #[cfg(feature = "surface")]
+            {
+                self.shown += 1;
+                surface
+                    .push_bytes(surface_frame(&yuv, width, height), self.shown)
+                    .map_err(|_| Error::Platform {
+                        what: "show a picture",
+                        status: -1,
+                    })?;
+                return Ok(Some(Picture {
+                    width,
+                    height,
+                    rgba: Vec::new(),
+                }));
+            }
+            #[cfg(not(feature = "surface"))]
+            match *surface {}
+        }
         let mut rgba = vec![0; yuv.rgba8_len()];
         yuv.write_rgba8(&mut rgba);
         Ok(Some(Picture { width, height, rgba }))
+    }
+}
+
+/// The picture as the surface takes it: NV12 (the GPU turns it into colour), or BGRA when a side
+/// is odd, which 4:2:0 can't carry.
+#[cfg(feature = "surface")]
+fn surface_frame(
+    yuv: &openh264::decoder::DecodedYUV<'_>,
+    width: u32,
+    height: u32,
+) -> rune::native_surface::ByteFrame {
+    use rune::native_surface::{ByteFrame, ColorInfo, Format};
+    let (w, h) = (width as usize, height as usize);
+    if w % 2 == 1 || h % 2 == 1 {
+        let mut bgra = vec![0; yuv.rgba8_len()];
+        yuv.write_rgba8(&mut bgra);
+        for px in bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        return ByteFrame {
+            width,
+            height,
+            format: Format::Bgra,
+            color: ColorInfo::default(),
+            planes: [bgra, Vec::new()],
+        };
+    }
+    let (y_stride, u_stride, v_stride) = yuv.strides();
+    let mut luma = Vec::with_capacity(w * h);
+    for row in yuv.y().chunks(y_stride).take(h) {
+        luma.extend_from_slice(&row[..w]);
+    }
+    let mut chroma = Vec::with_capacity(w * h / 2);
+    let rows = yuv.u().chunks(u_stride).zip(yuv.v().chunks(v_stride));
+    for (u, v) in rows.take(h / 2) {
+        for (u, v) in u[..w / 2].iter().zip(&v[..w / 2]) {
+            chroma.extend_from_slice(&[*u, *v]);
+        }
+    }
+    ByteFrame {
+        width,
+        height,
+        // h264's usual video range; the stream's colour description isn't read.
+        format: Format::Nv12Video,
+        color: ColorInfo::default(),
+        planes: [luma, chroma],
     }
 }
 

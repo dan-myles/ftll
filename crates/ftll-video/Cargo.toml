@@ -10,8 +10,12 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 openh264 = { workspace = true, optional = true }
+rune = { workspace = true, optional = true }
 
 [features]
+# Pictures straight into a `rune::NativeSurface` (`Decoder::for_surface`): on macOS VideoToolbox's
+# own IOSurface-backed buffers, no copy; elsewhere NV12 bytes the GPU converts.
+surface = ["dep:rune"]
 # OpenH264 instead of VideoToolbox on macOS, so its path runs in tests there too. Every other
 # platform always uses it.
 openh264 = ["dep:openh264"]
@@ -24,6 +28,9 @@ objc2-core-foundation.workspace = true
 objc2-core-media.workspace = true
 objc2-core-video.workspace = true
 objc2-video-toolbox.workspace = true
+
+[dev-dependencies]
+rune.workspace = true
 
 [lints.rust]
 # VideoToolbox is a C API: only `vt.rs` allows unsafe code (the workspace forbids it, and a forbid

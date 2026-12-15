@@ -20,9 +20,12 @@ pub enum Picture {
     Waiting,
     /// A scene's stand-in frame ([`super::scenes::frame`]).
     StandIn(u8),
-    /// The device's screen as it is now ([`super::watch`]); `interrupted` while a bad picture
-    /// keeps the next ones from decoding, until a keyframe comes.
-    Live { pixels: rune::Pixels, interrupted: bool },
+    /// The device's screen as it is now, drawn by the decoder ([`super::watch`]); `interrupted`
+    /// while a bad picture keeps the next ones from decoding, until a keyframe comes.
+    Live {
+        surface: rune::NativeSurface,
+        interrupted: bool,
+    },
     /// The screen can't be shown, and why.
     Failed(String),
 }
@@ -33,13 +36,13 @@ pub fn picture(s: &State, lease: &str) -> Picture {
         return stand_in.clone();
     }
     match s.fleet.watches.get(lease) {
-        Some(watch) => match (&watch.failed, &watch.pixels) {
+        Some(watch) => match (&watch.failed, watch.shown) {
             (Some(why), _) => Picture::Failed(why.clone()),
-            (None, Some(pixels)) => Picture::Live {
-                pixels: pixels.clone(),
+            (None, true) => Picture::Live {
+                surface: watch.surface.clone(),
                 interrupted: watch.interrupted,
             },
-            (None, None) => Picture::Waiting,
+            (None, false) => Picture::Waiting,
         },
         None => Picture::Waiting,
     }
@@ -107,7 +110,7 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
             &super::scenes::frame(n, lease.platform, 0.0, 0.0),
             rune::SurfaceFit::Fit,
         ), // design: a device's own screen, not texture
-        Picture::Live { pixels, interrupted } => {
+        Picture::Live { surface, interrupted } => {
             let id = lease.id.clone();
             let (typing, scrolling) = (id.clone(), id.clone());
             frame
@@ -119,7 +122,7 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
                 .on_wheel(move |s: &mut State, wheel: rune::WheelEvent, _| {
                     s.mirror_scroll(&scrolling, &wheel)
                 })
-                .pixels_fit(&pixels, rune::SurfaceFit::Fit) // design: a device's own screen, not texture
+                .native_surface(&surface, rune::SurfaceFit::Fit) // design: a device's own screen, not texture
                 .children(interrupted.then(|| {
                     row()
                         .key(format!("{key}-interrupted"))

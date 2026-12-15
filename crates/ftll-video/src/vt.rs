@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime,
     CMVideoFormatDescriptionCreateFromH264ParameterSets, kCMBlockBufferAssureMemoryNowFlag,
@@ -15,8 +15,9 @@ use objc2_core_media::{
 use objc2_core_video::{
     CVImageBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
-    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelBufferPixelFormatTypeKey,
-    kCVPixelFormatType_32BGRA,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
+    kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
 };
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord, VTDecompressionSession,
@@ -37,6 +38,9 @@ pub(crate) struct Session {
     format: CFRetained<CMFormatDescription>,
     /// Boxed so its address, the callback's refcon, stays put while the session lives.
     output: Box<Mutex<Output>>,
+    /// Pictures shown in a surface so far, each one's frame id.
+    #[cfg_attr(not(feature = "surface"), allow(dead_code))]
+    shown: u64,
 }
 
 // SAFETY: the session and format description are CF objects, safe to use from any thread one at
@@ -59,7 +63,7 @@ fn check(what: &'static str, status: i32) -> Result<(), Error> {
 }
 
 impl Session {
-    pub fn new(avcc: &Avcc) -> Result<Session, Error> {
+    pub fn new(avcc: &Avcc, target: crate::Target<'_>) -> Result<Session, Error> {
         let sets = avcc.sps.iter().chain(&avcc.pps).collect::<Vec<_>>();
         let mut pointers = sets
             .iter()
@@ -87,12 +91,26 @@ impl Session {
         // SAFETY: a Create function returned it at +1, and we take that reference.
         let format = unsafe { CFRetained::from_raw(format) };
 
-        let key: &CFString = unsafe {
-            // SAFETY: a CoreVideo constant, valid for the process's life.
-            kCVPixelBufferPixelFormatTypeKey
+        // SAFETY: CoreVideo constants, valid for the process's life.
+        let (format_key, iosurface_key, metal_key) = unsafe {
+            (
+                kCVPixelBufferPixelFormatTypeKey,
+                kCVPixelBufferIOSurfacePropertiesKey,
+                kCVPixelBufferMetalCompatibilityKey,
+            )
         };
-        let bgra = CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32);
-        let attributes = CFDictionary::<CFString, CFNumber>::from_slices(&[key], &[&bgra]);
+        let attributes = if target.is_some() {
+            // For a surface: the decoder's own 4:2:0, in IOSurfaces Metal reads without a copy.
+            let nv12 = CFNumber::new_i32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange as i32);
+            let iosurface = CFDictionary::<CFString, CFType>::empty();
+            CFDictionary::<CFString, CFType>::from_slices(
+                &[format_key, iosurface_key, metal_key],
+                &[&nv12, &iosurface, CFBoolean::new(true)],
+            )
+        } else {
+            let bgra = CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32);
+            CFDictionary::<CFString, CFType>::from_slices(&[format_key], &[&bgra])
+        };
 
         let output = Box::new(Mutex::new(Output::default()));
         let callback = VTDecompressionOutputCallbackRecord {
@@ -124,11 +142,12 @@ impl Session {
             session,
             format,
             output,
+            shown: 0,
         })
     }
 
     /// Decodes one access unit (length-prefixed NAL units, already checked) and waits for it.
-    pub fn decode(&mut self, unit: &[u8]) -> Result<Option<Picture>, Error> {
+    pub fn decode(&mut self, unit: &[u8], target: crate::Target<'_>) -> Result<Option<Picture>, Error> {
         *self.output.lock().expect("output slot") = Output::default();
 
         let mut block: *mut CMBlockBuffer = ptr::null_mut();
@@ -203,10 +222,45 @@ impl Session {
 
         let output = std::mem::take(&mut *self.output.lock().expect("output slot"));
         check("decode output", output.status)?;
-        match output.image {
-            Some(image) => to_rgba(&image).map(Some),
-            // A frame the decoder dropped: no picture, and no error.
-            None => Ok(None),
+        // A frame the decoder dropped: no picture, and no error.
+        let Some(image) = output.image else {
+            return Ok(None);
+        };
+        match target {
+            None => to_rgba(&image).map(Some),
+            #[cfg(feature = "surface")]
+            Some(surface) => {
+                let (width, height) = (
+                    CVPixelBufferGetWidth(&image) as u32,
+                    CVPixelBufferGetHeight(&image) as u32,
+                );
+                crate::frame::check_size(width, height)?;
+                // SAFETY: a live pixel buffer the decoder has finished writing (the decode
+                // above waited for it). VideoToolbox never writes a buffer again while it is
+                // retained, and nothing here writes to it: the surface's retain keeps it
+                // unchanged until the GPU is done with it.
+                let buffer = unsafe {
+                    rune::native_surface::macos::PixelBuffer::from_raw(
+                        CFRetained::as_ptr(&image).as_ptr().cast(),
+                    )
+                }
+                .map_err(|_| Error::Platform {
+                    what: "pixel buffer for the surface",
+                    status: 0,
+                })?;
+                self.shown += 1;
+                surface.push(buffer, self.shown).map_err(|_| Error::Platform {
+                    what: "show a picture",
+                    status: 0,
+                })?;
+                Ok(Some(Picture {
+                    width,
+                    height,
+                    rgba: Vec::new(),
+                }))
+            }
+            #[cfg(not(feature = "surface"))]
+            Some(never) => match *never {},
         }
     }
 }
