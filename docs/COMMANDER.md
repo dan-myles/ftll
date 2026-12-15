@@ -964,6 +964,7 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 | `project_hub` | `status`, timers, `notify_user`, `trigger_dream`, `update_config`, `list_hubs`, `message_project`, `bootstrap_project` | PM, captain; some for the user's outside agents |
 | `captain_drive` | `list`, `read`, `write`, `append`, `history` | the captain and, read-only for `CREW.md` and `skills/`, its crew |
 | `ask_user` | one question with options | any thread |
+| `ftll_issue` | `report`, `search`, `comment`, `workaround` ([ISSUES.md](ISSUES.md)) | any thread |
 | `request_secret` | ask an admin to add a named secret to the configuration vault | any thread |
 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one

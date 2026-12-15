@@ -144,6 +144,7 @@ pub async fn publish<B: Backend>(
             "note": "The Blender file this thread's agent built with Baku.",
         }),
         upload: None,
+        checkout: None,
     };
     said(crate::mcp::forward(uplink, model, PUBLISH_WAIT, PUBLISH_WAIT).await)?;
     if let Some(render) = render {
@@ -161,6 +162,7 @@ pub async fn publish<B: Backend>(
                 "path": render,
             }),
             upload: Some(upload),
+            checkout: None,
         };
         said(crate::mcp::forward(uplink, image, PUBLISH_WAIT, PUBLISH_WAIT).await)?;
     }

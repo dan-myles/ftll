@@ -203,6 +203,27 @@ impl Secrets {
         })
     }
 
+    // Issues agents file (I1)
+    /// The value of every secret recorded in the active store, to take out of what agents
+    /// report. An error when there are some and the store won't answer.
+    pub fn values(&self) -> Result<Vec<SecretValue>, SecretError> {
+        let store = self.active().1;
+        let held: Vec<SecretRef> = self
+            .run(references)?
+            .into_iter()
+            .filter(|reference| reference.scheme == store.scheme())
+            .collect();
+        let mut out = Vec::new();
+        for reference in &held {
+            match store.resolve(reference) {
+                Ok(value) => out.push(value),
+                Err(SecretError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(out)
+    }
+
     /// Keeps secrets in `choice` from now on, durably.
     pub fn use_store(&self, choice: Store) -> Result<(), SecretError> {
         self.run(|conn| choose(conn, &choice))?;

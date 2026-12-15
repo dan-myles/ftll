@@ -73,6 +73,8 @@ pub mod provision;
 pub mod pulls;
 // Issues (N3)
 pub mod issues;
+// Issues agents file (I1)
+pub mod feedback;
 // Outbox and the decision queue
 pub mod queue;
 // Projects and scripts
@@ -280,7 +282,8 @@ use serde::{Deserialize, Serialize};
 /// 103: U7, auto-updates: `update.status`, `update.check`, `update.now` and `update.release`,
 /// `update::Reply::Status`, the settings page `updates` and its `updates.*` settings, and a
 /// version refusal's `software`.
-pub const PROTOCOL_VERSION: u32 = 103;
+/// 104: I1, issues agents file: `feedback.*` commands and replies, and `ToolCall::checkout`.
+pub const PROTOCOL_VERSION: u32 = 104;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

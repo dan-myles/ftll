@@ -378,3 +378,10 @@ The user said: "yeah go with auto as default". This replaces the brief's default
   - Tests use a local `iroh-relay` standing in for n0 (`FTLL_N0_RELAY`), so they never touch the internet. With the commander unreachable, setup goes through the stand-in and ends up direct.
   - With the commander reachable, the endpoint has only its own relay and no address lookup, and no DNS query is sent.
   - A lane forced through a relay arrives intact.
+
+## Issues agents file (I1, 2026-12-15)
+- **Wire name.** `issue.*` was already N3's GitHub issues, so the people's commands are `feedback.*`. The agent tool stays `ftll_issue`, as the brief names it; its description says it's FTLL's own list, not GitHub's.
+- **Context from the satellite.** The git revision exists only on the satellite, so the satellite reads the checkout when it forwards an `ftll_issue` call (`ToolCall::checkout`, beside `upload`). Arguments can't set it.
+- **Dedup by title words.** A report joins an open issue when their titles share at least 60% of their words. That's simple, deterministic and explainable; nothing semantic.
+- **Fail closed on a shut vault.** If K2's store holds references but won't answer, a report is refused rather than stored without its known-values scrub.
+- **Merged duplicates leave the lists.** They are closed and carry `merged_into`; their number still opens them.

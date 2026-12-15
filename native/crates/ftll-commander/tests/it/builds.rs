@@ -73,6 +73,7 @@ async fn build(sat: &Daemon, thread: &Thread, request: &str, arguments: Value) -
         tool: "build".into(),
         arguments,
         upload: None,
+        checkout: None,
     };
     let result = ftll_satellite::mcp::forward(&sat.uplink, call, WAIT, WAIT).await;
     let value = serde_json::from_str(&result.text).unwrap_or(Value::String(result.text.clone()));
@@ -157,6 +158,7 @@ async fn an_agent_builds_its_dirty_tree_on_a_host_and_gets_logs_artifacts_and_a_
                 tool: "build".into(),
                 arguments: json!({"action": "run", "command": command, "labels": ["fast"], "artifacts": ["out.bin"], "wait": 100}),
                 upload: None,
+                checkout: None,
             };
             ftll_satellite::mcp::forward(&one_uplink, call, WAIT, WAIT).await
         })

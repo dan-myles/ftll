@@ -206,7 +206,7 @@ impl Live {
         self.health(machine)
     }
 
-    fn health(&self, machine: &MachineId) -> Option<BackendHealth> {
+    pub(crate) fn health(&self, machine: &MachineId) -> Option<BackendHealth> {
         self.lock().get(machine).and_then(|seen| seen.backend.clone())
     }
 

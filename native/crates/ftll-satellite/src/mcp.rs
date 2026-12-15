@@ -224,6 +224,12 @@ impl<B: Backend> Host<B> {
             }
             None => None,
         };
+        // Issues agents file (I1): a report carries the caller's checkout, read here.
+        let checkout = if call.tool == ftll_mcp::tools::issue::NAME {
+            self.checkout(&caller).await
+        } else {
+            None
+        };
         let call = ToolCall {
             request: self.request(),
             caller,
@@ -231,12 +237,35 @@ impl<B: Backend> Host<B> {
             tool: call.tool,
             arguments: call.arguments,
             upload,
+            checkout,
         };
         forward(&self.uplink, call, CALL_TIMEOUT, RELINK).await
     }
 }
 
 impl<B: Backend> Host<B> {
+    // Issues agents file (I1)
+    /// The caller's checkout: its folder, branch and revision. Best effort: a report without it
+    /// is still a report.
+    async fn checkout(&self, caller: &ThreadId) -> Option<ftll_protocol::feedback::Checkout> {
+        let root = self
+            .orchestrator
+            .files_root(&ftll_protocol::files::Scope::Thread(caller.clone()))
+            .await
+            .ok()?;
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::git::ops::status(&root, false),
+        )
+        .await
+        .ok()?;
+        Some(ftll_protocol::feedback::Checkout {
+            workspace: root.to_string_lossy().into_owned(),
+            branch: status.branch,
+            revision: status.head,
+        })
+    }
+
     // Baku (B1)
     async fn three_d(&self, caller: &ThreadId, arguments: &serde_json::Value) -> ToolResult {
         let action = match ftll_mcp::tools::three_d::action(arguments) {

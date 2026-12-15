@@ -2343,6 +2343,7 @@ dependencies = [
  "iroh-relay",
  "jiff",
  "png",
+ "regex",
  "reqwest",
  "rusqlite",
  "rustls",

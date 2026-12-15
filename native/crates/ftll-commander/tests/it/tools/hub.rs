@@ -194,8 +194,11 @@ async fn a_swarm_makes_its_pm_where_it_should_and_a_worker_finishing_elsewhere_w
     let busy_session = session_of(&two, &busy.id).await;
     let busy_contexts = contexts_of(&two, &busy_session);
     assert!(
-        !busy_contexts.is_empty() && busy_contexts.iter().all(Option::is_none),
-        "a thread with no hub carries no entry: {busy_contexts:?}"
+        !busy_contexts.is_empty()
+            && busy_contexts.iter().all(|c| c
+                .as_ref()
+                .is_some_and(|c| c.text == ftll_commander::hub::context::ISSUE_LINE)),
+        "a thread with no hub carries only the issues line (I1): {busy_contexts:?}"
     );
 
     // Off keeps the PM; on again picks it up.

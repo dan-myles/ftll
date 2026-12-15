@@ -15,6 +15,7 @@
 - [BOAT.md](BOAT.md): Linux machines rented from Boat, joined as satellites
 - [BYOK.md](BYOK.md): accounts and keys on the commander, for every machine
 - [SECRETS.md](SECRETS.md): secrets by reference, the operator's vault, and moving a commander
+- [ISSUES.md](ISSUES.md): issues agents file about friction they hit, and how people triage them
 - [MCP.md](MCP.md): FTLL's own tools for agents
 - [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat
 - [opencode-tools.md](opencode-tools.md): OpenCode's tools and FTLL's permission policy

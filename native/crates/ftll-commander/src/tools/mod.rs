@@ -176,6 +176,9 @@ pub struct Ctx {
     // Artifacts (H5)
     /// The file the caller's satellite uploaded for this call, if it did.
     pub upload: Option<ftll_protocol::tool::Upload>,
+    // Issues agents file (I1)
+    /// The caller's checkout, as its satellite read it for this call.
+    pub checkout: Option<ftll_protocol::feedback::Checkout>,
 }
 
 impl Ctx {
@@ -263,7 +266,9 @@ impl Registry {
             // Builds (F2): `ftll_build`.
             .add(Arc::new(crate::build::tool::BuildTool))
             // Build hosts and device mirrors (F1)
-            .add(Arc::new(devices::DeviceTool));
+            .add(Arc::new(devices::DeviceTool))
+            // Issues agents file (I1): `ftll_issue`.
+            .add(Arc::new(crate::feedback::tool::IssueTool));
         registry
     }
 
@@ -518,6 +523,7 @@ impl Tools {
             request: call.request,
             // Artifacts (H5)
             upload: call.upload,
+            checkout: call.checkout,
         };
         handler.run(&ctx, call.arguments).await
     }

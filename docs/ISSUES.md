@@ -1,0 +1,103 @@
+# Issues agents file
+
+Status: PR 1 of 3 built (I1, 2026-12-15): the `issues` subject, `feedback.*`, `ftll_issue` with
+scrubbing and dedup, and the per-turn nudge. The Issues page (PR 2) and the swarm, hub, automation
+and Board links (PR 3) come next.
+
+The user, 2026-12-15: "we want this in our swarm implementation! a way to file issues!"
+
+## 1. What it is
+
+Agents hit friction all day: a tool that fails, a missing permission, a stale shim, a flaky
+command, config that fights other config, an FTLL bug. Without somewhere to put it, that friction
+is lost when the turn ends. An issue is the agent saying "this got in my way, here's what I did
+about it". It's written once, deduplicated, and triaged by a person or a captain. Across a fleet,
+the issues become the to-do list for the harness and the machines.
+
+Issues are not Board tasks. A task is project work an orchestrator assigns; an issue is friction a
+worker reports. They link: an issue can become a Board task (PR 3). They are not GitHub issues
+either (`ftll_protocol::issues`, N3): these stay on the commander.
+
+## 2. The agent's side: `ftll_issue`
+
+Every thread agent on every satellite gets it, listed with the other `ftll_*` tools.
+
+| Action | Takes | Does |
+| --- | --- | --- |
+| `report` | `title` (≤ 200), `intent` (≤ 1000), `details` (≤ 8000), `workaround` (≤ 4000, optional), `priority` 0 to 3, `tags` | Files an issue, or joins an open one like it |
+| `search` | `query` | Open issues like it, best first |
+| `comment` | `issue`, `body` | Adds a comment |
+| `workaround` | `issue`, `body` | Adds a comment marked as a workaround |
+
+The fields and limits follow the `submit_feedback` tool the user pointed at. The tool's
+description says what a triager sees (the machine's health, the workspace, the revision and the
+thread ids, never the conversation) and asks the agent to redact only secrets.
+
+**Context comes from FTLL, never from the agent.**
+- The caller's thread, project and machine come from the link.
+- The satellite reads the checkout (folder, branch and abbreviated revision) when it forwards an
+  `ftll_issue` call (`ToolCall::checkout`). Arguments can't set it.
+- The commander adds the backend and model, the named swarm if any, and the machine's health at
+  that moment (its status and its backend's last health line).
+- The conversation is never attached.
+
+**Dedup.** A report whose title shares at least 60% of its words with an open issue's (word
+overlap, after dropping short and common words) is added to that issue as another report, and the
+reply names it. Its workaround becomes a comment marked as one. The duplicate check and the write
+run in one transaction under the commander's lock, so two agents reporting at once end on one issue.
+
+**Rate.** A thread files at most 6 reports and comments in 10 minutes. Past that, the tool says so
+and tells the agent to carry on with its task.
+
+**The nudge.** Every thread's per-turn context, next to F1's fleet line, carries one line: report
+friction outside your task once with `ftll_issue`, with the workaround if you found one, then
+carry on.
+
+## 3. Secrets out, traces in
+
+Before anything is stored, every text field of a report or comment is scrubbed:
+1. **Known values.** Every secret the commander holds: those kept by reference (K2's store), the
+   accounts' keys and tokens (BYOK), and the loadouts' secrets, each replaced by `[redacted]`
+   wherever it appears. If the secret store holds references but won't answer (locked,
+   unavailable, not authorised), the report is refused rather than stored unchecked. The agent is
+   told to try again once the vault answers.
+2. **Token shapes.** Provider keys (`sk-…`, `ghp_…`, `github_pat_…`, `glpat-…`, `xox?-…`, `AKIA…`,
+   `AIza…`), JWTs, private key blocks, `Bearer` and `Basic` credentials, passwords in URLs (the
+   scheme, user and host stay), and `password=`, `token:` and `api_key=` style values.
+
+Internal names, hosts and paths stay: they make a failure traceable.
+
+## 4. The people's side: `feedback.*`
+
+`issue.*` on the wire is already N3's GitHub issues, so these commands are `feedback.*`.
+- `feedback.list {query}` and `feedback.get {seq}` need `read`. A page carries the counts beside
+  the list (open, closed, per status) and the side panel's figures: reports by model and by
+  machine, how many open issues have a workaround, priority counts and tags.
+- `feedback.triage {seq, status, priority, tags}`, `feedback.comment` and `feedback.merge {seq,
+  into}` need `operate`. A merge moves the duplicate's reports and comments onto the other issue
+  and closes it. Merged duplicates leave the lists, but their number still opens them.
+- Every change runs once per request id: a resend replays its first outcome.
+
+Statuses are triage, todo, in progress, blocked and closed. Priorities go from 0 (urgent) to 3
+(low).
+
+## 5. Not built (on purpose)
+
+- **Exporting an issue to GitHub.** It's outward-facing, so it would happen only when a person
+  presses it, only to the project's own repository, and never automatically.
+- **Sharing issues across commanders.** One commander's issues stay on that commander.
+
+## 6. Tests
+
+- `cargo test -p ftll-commander --test it tools::issues::`, with two satellites on the scripted
+  backend calling `ftll_issue` over their satellites' MCP endpoints:
+  - a report is filed with FTLL's context, including the satellite's branch and revision;
+  - the same problem from another machine joins it, a different one opens another, and `search`
+    finds the first;
+  - the app lists and reads them;
+  - a person triages and merges;
+  - a looping agent is cut off;
+  - a locked vault refuses a report;
+  - a canary secret and a bearer token appear in no reply and no issue row, while hosts and paths
+    stay.
+- `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.

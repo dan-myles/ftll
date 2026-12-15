@@ -37,6 +37,10 @@ const RENT: Cover = Excluded(
     "rents, stops or deletes machines that cost the person money at Boat; the person decides that at the \
 commander (`ftll machines boat`, the Machines screen). Agents see a rented machine once it joins, in `machine list`",
 );
+// Issues agents file (I1)
+const TRIAGE: Cover = Excluded(
+    "triage (status, priority, tags, merging duplicates) is the person's, at the Issues page; agents report and comment",
+);
 // Portable secrets (K2)
 const VAULT: Cover = Excluded(
     "changes where the commander keeps its own secrets, or forgets one; the person does that in the app",
@@ -219,6 +223,12 @@ Settings › Updates",
     ("build.status", BUILD_STEP),
     ("build.stop", BUILD_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
+    // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
+    ("feedback.list", Action("issue", "search")),
+    ("feedback.get", Action("issue", "search")),
+    ("feedback.comment", Action("issue", "comment")),
+    ("feedback.triage", TRIAGE),
+    ("feedback.merge", TRIAGE),
     ("board.task_create", Action("project_board", "create_task")),
     ("board.task_set_status", Action("project_board", "update_task")),
     ("board.post", Action("project_board", "post")),

@@ -33,6 +33,7 @@ if-addrs.workspace = true
 iroh-relay = { workspace = true, features = ["server"] }
 jiff.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
+regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_norway.workspace = true
