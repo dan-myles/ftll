@@ -185,32 +185,54 @@ fn entry(s: &State, th: &Theme, swarm: &Orchestrator) -> El {
     } else {
         Status::Idle
     };
-    let repo = repo_of(s, swarm);
-    let goal = if repo.is_empty() {
-        swarm.goal.clone()
-    } else if swarm.goal.is_empty() {
-        repo
-    } else {
-        localized!(th, "{repo}: {}", "{repo}: {}", swarm.goal)
-    };
+    // Under its name: what it is for, then its repo and how busy it is.
+    let mut meta = vec![repo_of(s, swarm)];
+    meta.push(match swarm.agents {
+        1 => th.tr("1 agent").to_owned(),
+        n => localized!(th, "{n} agents", "{n} agentes"),
+    });
+    if swarm.paused {
+        meta.push(th.tr("paused").to_owned());
+    } else if swarm.waiting > 0 {
+        meta.push(localized!(
+            th,
+            "{} waiting on you",
+            "{} pendientes",
+            swarm.waiting
+        ));
+    }
+    meta.retain(|m| !m.is_empty());
     let opens = swarm.clone();
     let row = motion::hover(
-        parts::orchestrator_row(
-            th,
-            parts::OrchestratorRow {
-                key: &format!("swarms-row-{}", swarm.id),
-                status,
-                name: &swarm.name,
-                goal: &goal,
-                agents: swarm.agents,
-                waiting: swarm.waiting,
-                paused: swarm.paused,
-                unread: swarm.unread,
-            },
-        )
-        .role("button")
-        .focusable(true)
-        .hit(),
+        row()
+            .key(format!("swarms-row-{}", swarm.id))
+            .role("button")
+            .label(swarm.name.clone())
+            .focusable(true)
+            .hit()
+            .w_full()
+            .px(space::X3)
+            .py(space::X2)
+            .gap(space::X3)
+            .radius(theme::radius::CONTROL)
+            .child(parts::mark(th, status))
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .gap(space::X1)
+                    .child(text::clipped(th, swarm.name.clone(), text::UI_STRONG).color(th.ink))
+                    .children((!swarm.goal.is_empty()).then(|| {
+                        text::clipped(th, swarm.goal.clone(), text::UI)
+                            .key(format!("swarms-goal-{}", swarm.id))
+                            .color(th.ink2)
+                    }))
+                    .child(
+                        text::clipped(th, meta.join(", "), text::UI)
+                            .key(format!("swarms-meta-{}", swarm.id))
+                            .color(th.ink3),
+                    ),
+            ),
         th.hover,
     )
     .on_press(move |s: &mut State| s.open_swarm_from_list(&opens));
