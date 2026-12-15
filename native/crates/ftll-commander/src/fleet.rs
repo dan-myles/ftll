@@ -258,6 +258,8 @@ impl Live {
             software: Some(ftll_link::build::software().to_owned()),
             // Builds (F2): filled by the fleet snapshot, from the queue.
             activity: Default::default(),
+            // Boat machines (V1): filled by the fleet snapshot for an admin.
+            rent: None,
         }
     }
 }

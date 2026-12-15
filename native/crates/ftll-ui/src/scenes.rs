@@ -317,6 +317,16 @@ pub const SCENES: &[Scene] = &[
     ("offline", crate::offline::scene),
     // Fleet UI
     ("machines", crate::machines::scenes::screen),
+    // Boat machines (V1)
+    ("boat", crate::boat::scenes::screen),
+    ("boat-add", crate::boat::scenes::add),
+    ("boat-confirm", crate::boat::scenes::confirm),
+    ("boat-setting-up", crate::boat::scenes::setting_up),
+    ("boat-settings", crate::boat::scenes::settings),
+    (
+        "boat-settings-unconnected",
+        crate::boat::scenes::settings_unconnected,
+    ),
     ("machines-pair", crate::machines::scenes::pair),
     ("machines-approve", crate::machines::scenes::approve),
     ("machines-connect", crate::machines::scenes::connect),

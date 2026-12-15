@@ -83,6 +83,14 @@ pub struct Rented {
     pub ready: bool,
 }
 
+/// Boat in the fleet snapshot (`machine::Fleet::rent`), for an admin: its connection and every
+/// rented machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rent {
+    pub provider: Provider,
+    pub machines: Vec<Rented>,
+}
+
 /// What a drain ends with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -283,6 +283,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             ],
         )]
         .into_iter()
+        // Boat machines (V1): the key, the limits and the spend.
+        .chain(crate::boat::view::settings_card(s, th))
         // Whatever else the page's schema holds.
         .chain(schema_cards(s, th, page))),
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
@@ -313,7 +315,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     out
 }
 
-pub(super) fn failure(th: &Theme, key: &str, message: &str) -> El {
+pub(crate) fn failure(th: &Theme, key: &str, message: &str) -> El {
     row()
         .key(key.to_owned())
         .w_full()

@@ -42,7 +42,9 @@ pub mod prompt_links;
 // Self-update (U6)
 pub mod app_update;
 pub mod appearance;
+// Boat machines (V1)
 pub mod approvals;
+pub mod boat;
 pub mod chrome;
 pub mod composer;
 pub mod copy;

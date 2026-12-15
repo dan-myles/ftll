@@ -48,6 +48,8 @@ pub struct State {
     pub approvals: crate::approvals::Ui,
     // Fleet UI
     pub machines: crate::machines::Machines,
+    // Boat machines (V1)
+    pub boat: crate::boat::Boat,
     // Build hosts and device mirrors (F1)
     pub fleet: crate::fleet::Fleet,
     // Self-update (U6)
@@ -112,6 +114,8 @@ impl State {
             if self.offline.unsent.as_ref().is_some_and(|m| &m.request == request));
         // Fleet UI: answers to pairing, approval, revocation and renames.
         self.machines_update(&update);
+        // Boat machines (V1)
+        self.boat_update(&update);
         // Builds (F2): the open build log's pages.
         self.fleet_update(&update);
         // Build hosts and device mirrors (F1): setting Simlock up.

@@ -273,7 +273,8 @@ use serde::{Deserialize, Serialize};
 /// `secret.remove`, with `secret::Reply::Overview`.
 /// 100: F1, fleet roles: the `fleet` duties a pairing grants (`device.pair`) and a joining
 /// satellite asks for (`machine.register`), applied as it registers; `fleet.cordon`.
-pub const PROTOCOL_VERSION: u32 = 100;
+/// 101: V1, Boat machines in the fleet snapshot: `machine::Fleet::rent`.
+pub const PROTOCOL_VERSION: u32 = 101;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
