@@ -1,8 +1,10 @@
 # FTLL
 
 A native coding-agent client in Rust on Rune, built around a commander machine. Read
-[README.md](README.md) for the layout, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/COMMANDER.md](docs/COMMANDER.md) before structural changes.
+[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for the layout and commands,
+[docs/STYLE.md](docs/STYLE.md) for the code and writing style, and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md) before
+structural changes. [docs/README.md](docs/README.md) indexes every doc.
 
 ## Commands
 

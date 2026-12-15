@@ -1,0 +1,31 @@
+# Docs
+
+## Start here
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, run, test, the repository layout, how a change lands
+- [STYLE.md](STYLE.md): how the code and the words are written
+- [HEADLESS.md](HEADLESS.md): a commander or satellite without a screen, and a Mac that only connects to one
+- [THIRD-PARTY.md](THIRD-PARTY.md): fonts, images and code FTLL ships under their own licences
+
+## How it works
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): the app, the commander, satellites and the links between them
+- [COMMANDER.md](COMMANDER.md): the commander machine: projects, swarms, memory, loadouts, updates
+- [FLEET.md](FLEET.md): build hosts, simulator hosts and device mirrors
+- [BYOK.md](BYOK.md): accounts and keys on the commander, for every machine
+- [MCP.md](MCP.md): FTLL's own tools for agents
+- [VISUALS.md](VISUALS.md): charts, pictures and artifacts in chat
+- [opencode-tools.md](opencode-tools.md): OpenCode's tools and FTLL's permission policy
+
+## Design
+
+- [DESIGN.md](DESIGN.md): the design system: colour, type, layout, motion and performance budgets
+- [ONBOARDING.md](ONBOARDING.md): the setup flow
+- [design/v2-glass.md](design/v2-glass.md): an earlier direction, kept for reference
+
+## Records
+
+- [PLAN.md](PLAN.md): the plan and its phases
+- [DECISIONS.md](DECISIONS.md): decisions taken along the way
+- [PARITY.md](PARITY.md): feature parity with T3 Code, row by row
+- [E2E-AUDIT.md](E2E-AUDIT.md): end-to-end evidence for each feature

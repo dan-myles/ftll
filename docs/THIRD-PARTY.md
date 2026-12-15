@@ -1,0 +1,41 @@
+# Third-party notices
+
+FTLL's own code has no licence: all rights reserved. The third-party work it ships or builds
+on keeps its own licence, listed here.
+
+## Fonts
+
+Both fonts ship unmodified under the [SIL Open Font License 1.1](https://openfontlicense.org).
+Their licence files sit beside them, in the design crate's `assets/fonts/`, and ship with every
+build.
+
+| Font | Copyright | Licence file |
+| --- | --- | --- |
+| [Space Grotesk](https://github.com/google/fonts/tree/main/ofl/spacegrotesk) | 2020 The Space Grotesk Project Authors | `spacegrotesk-OFL.txt` |
+| [JetBrains Mono](https://github.com/google/fonts/tree/main/ofl/jetbrainsmono) | 2020 The JetBrains Mono Project Authors | `jetbrainsmono-OFL.txt` |
+
+## Photographs
+
+The optional backdrop photographs are cropped, scaled and printed in colour dots at runtime.
+
+| File | Credit | Source | Licence |
+| --- | --- | --- | --- |
+| `backdrop/pillars.png` | The Pillars of Creation, NIRCam (2022): NASA, ESA, CSA, STScI; image processing Joseph DePasquale, Anton M. Koekemoer, Alyssa Pagan (STScI) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Pillars_of_Creation_(NIRCam_Image).jpg) | Public domain (NASA) |
+| `backdrop/sounion-sunset.png` | "Sunion Sunset" by [rumer279](https://www.flickr.com/photos/7960713@N05) | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Sunion_Sunset.jpg) | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+
+## Code
+
+- **The backdrop dither** ports Monocode's colour Bayer dither and its fade
+  ([github.com/hardbeat920/monocode](https://github.com/hardbeat920/monocode)), MIT licence.
+- **OpenCode's API description** (`openapi/opencode-2.4.6.json` in the OpenCode backend crate) is
+  [OpenCode](https://github.com/anomalyco/opencode)'s, MIT licence.
+- **Rust dependencies** are built from crates.io and git under their own licences; `Cargo.lock`
+  pins every one, and `cargo metadata` lists each crate's licence.
+
+The design crate's `assets/ATTRIBUTION.md` keeps the same credits next to the files.
+
+## Tools FTLL can install for you
+
+FTLL never installs these on its own. When you ask it to, it fetches them from their publishers
+under their own terms: [OpenCode](https://github.com/anomalyco/opencode),
+[Executor](https://github.com/anomalyco/executor) and [Simlock](https://www.npmjs.com/package/simlock).
