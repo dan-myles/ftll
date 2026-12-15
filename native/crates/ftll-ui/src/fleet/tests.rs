@@ -779,7 +779,11 @@ fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why(
     assert_eq!(
         rt.elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some("role-pi-3d-figure"))
+            .filter(|e| e.text.is_some())
+            .find(|e| e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("role-pi-3d-figure.")))
             .and_then(|e| e.text)
             .as_deref(),
         Some("n/a")

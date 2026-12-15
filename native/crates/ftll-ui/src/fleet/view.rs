@@ -303,6 +303,29 @@ pub fn channel_lamp(th: &Theme, c: &Channel) -> El {
     }
 }
 
+/// Motion (A1): a channel's lamp that moves between its states rather than being redrawn. The
+/// square is one shape whose fill and edge settle as it turns on or off (filling, emptying), and
+/// a status mark (installing, failed, unavailable's dotted square) cross-fades with it in place.
+/// `key` is the lamp's own (`role-<machine>-<kind>-lamp`).
+fn channel_lamp_moving(th: &Theme, c: &Channel, key: &str) -> El {
+    let lamp = row().key(key.to_owned()).size(size::MARK, size::MARK);
+    match c.mark {
+        Some(status) => lamp.child(theme::motion::appear(
+            parts::mark(th, status).key(format!("{key}.mark-{}", status as u8)),
+        )),
+        None => lamp.child(theme::motion::appear(theme::motion::settle(
+            el().key(format!("{key}.square"))
+                .size(size::MARK, size::MARK)
+                .fill(match (c.on, c.busy) {
+                    (true, true) => th.live,
+                    (true, false) => th.ink,
+                    (false, _) => rune::Color::TRANSPARENT,
+                })
+                .border(1.0, if c.on { th.ink } else { th.ink3 }),
+        ))),
+    }
+}
+
 pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
     use fleet::CapState;
     let host = m.host.as_ref()?;
@@ -428,7 +451,7 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
     } else {
         th.ink2
     };
-    let lamp = channel_lamp(th, c).key(format!("{key}-lamp"));
+    let lamp = channel_lamp_moving(th, c, &format!("{key}-lamp"));
     let mut e = col()
         .key(key.clone())
         // Its whole state, for a screen reader as for the pointer: "Threads: Off: a build machine".
@@ -444,16 +467,21 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
         .py(space::X2)
         .gap(space::X1 + 2.0)
         .items_center()
-        .child(
+        // Motion (A1): the name's ink settles as the channel turns on, off or unavailable.
+        .child(theme::motion::settle(
             text::caption(th, c.name.clone())
                 .key(format!("{key}-name"))
                 .color(ink),
-        )
+        ))
         .child(lamp)
+        // Motion (A1): the figure ("1/4", "off", "n/a") changes as words.
         .child(
-            text::figure(th, c.figure.clone())
-                .key(format!("{key}-figure"))
-                .color(if c.busy && !unavailable { th.live } else { th.ink3 }),
+            row().key(format!("{key}-figure")).child(theme::motion::words(
+                th,
+                text::figure(th, c.figure.clone())
+                    .key(format!("{key}-figure.{}", c.figure))
+                    .color(if c.busy && !unavailable { th.live } else { th.ink3 }),
+            )),
         );
     if rule {
         e = e.border_sides(glass::RIGHT, th.line);
