@@ -10,6 +10,8 @@ use crate::app::State;
 const NOW: i64 = 1_765_800_000_000;
 const MINUTE: i64 = 60_000;
 
+/// One made-up issue: scenes only.
+#[allow(clippy::too_many_arguments)]
 fn summary(
     seq: u64,
     title: &str,
@@ -29,7 +31,7 @@ fn summary(
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         reporter: who.into(),
         reports,
-        comments: u32::from(seq % 3 == 0),
+        comments: u32::from(seq.is_multiple_of(3)),
         has_workaround: workaround,
         created: NOW - ago * MINUTE - 3 * 60 * MINUTE,
         updated: NOW - ago * MINUTE,

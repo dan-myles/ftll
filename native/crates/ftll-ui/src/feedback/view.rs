@@ -438,11 +438,7 @@ fn meter_row(th: &Theme, key: String, name: &str, n: u32, total: u32) -> El {
 
 fn side(th: &Theme, stats: &Stats) -> El {
     let machines = stats.by_machine.len();
-    let share = if stats.open == 0 {
-        0
-    } else {
-        stats.with_workaround * 100 / stats.open
-    };
+    let share = (stats.with_workaround * 100).checked_div(stats.open).unwrap_or(0);
     let reports =
         section(
             th,
