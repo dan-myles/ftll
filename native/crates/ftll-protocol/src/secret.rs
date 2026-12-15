@@ -16,6 +16,10 @@ pub const MAX_ARG: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Store {
+    // The FTLL Vault (K3)
+    /// The FTLL Vault: FTLL's own, opened unattended with a key file on this machine. The default
+    /// (`docs/SECRETS.md` §8).
+    Vault,
     /// This machine's OS keychain (or the 0600 file store under `FTLL_KEYCHAIN=file`). Doesn't
     /// survive a move.
     Keychain,
@@ -29,7 +33,7 @@ impl Store {
     pub fn validate(&self) -> Result<(), String> {
         let long = |arg: &String| arg.is_empty() || arg.len() > MAX_ARG || arg.contains('\0');
         match self {
-            Store::Keychain => Ok(()),
+            Store::Keychain | Store::Vault => Ok(()),
             Store::Helper { argv } if argv.is_empty() || argv.len() > MAX_ARGS || argv.iter().any(long) => {
                 Err(format!(
                     "a helper is 1 to {MAX_ARGS} arguments of 1 to {MAX_ARG} bytes"

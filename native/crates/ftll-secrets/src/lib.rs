@@ -23,6 +23,9 @@ pub mod helper;
 pub mod keychain;
 pub mod memory;
 mod process;
+// The FTLL Vault (K3)
+#[cfg(unix)]
+pub mod vault;
 
 use std::fmt;
 
@@ -49,6 +52,8 @@ pub enum Scheme {
     Deadbolt,
     /// In memory, for tests.
     Memory,
+    /// The FTLL Vault (K3): FTLL's own, opened unattended, the commander's default.
+    Vault,
 }
 
 impl Scheme {
@@ -59,6 +64,7 @@ impl Scheme {
             Scheme::Helper => "helper",
             Scheme::Deadbolt => "deadbolt",
             Scheme::Memory => "memory",
+            Scheme::Vault => "vault",
         }
     }
 
@@ -75,7 +81,8 @@ impl fmt::Display for Scheme {
     }
 }
 
-/// A secret's name in its store: `boat/api-key`. ASCII lowercase letters, digits and `._-/`,
+/// A secret's name in its store: `boat/api-key`, or a loadout's `GITHUB_TOKEN`. ASCII letters,
+/// digits and `._-/`,
 /// starting with a letter or digit, no empty or dot-only segments, at most [`MAX_NAME`] bytes. The
 /// same rule holds in every store, so a name can be a file name, a keychain account or a helper's
 /// argument without quoting.
@@ -88,9 +95,9 @@ impl SecretName {
         let name = name.into();
         let valid = !name.is_empty()
             && name.len() <= MAX_NAME
-            && name.bytes().all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-' | b'/')
-            })
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
             && name
                 .split('/')
                 .all(|segment| !segment.is_empty() && segment.bytes().any(|b| b != b'.'))
@@ -293,11 +300,18 @@ pub trait SecretStore: Send + Sync {
 
     /// Forgets the secret. Forgetting one that isn't there is fine.
     fn delete(&self, reference: &SecretRef) -> Result<(), SecretError>;
+
+    /// Whether this store answers `reference`. Its own scheme; the Vault also answers the
+    /// keychain and file references it copied in (`docs/SECRETS.md` §8.6). Every check of whether
+    /// a reference belongs here goes through this, never a comparison of schemes.
+    fn accepts(&self, reference: &SecretRef) -> bool {
+        reference.scheme == self.scheme()
+    }
 }
 
 /// Checks that `reference` belongs in `store`.
 pub fn check_scheme(store: &dyn SecretStore, reference: &SecretRef) -> Result<(), SecretError> {
-    if reference.scheme == store.scheme() {
+    if store.accepts(reference) {
         Ok(())
     } else {
         Err(SecretError::WrongStore {

@@ -345,6 +345,11 @@ fn authorise_steps(th: &Theme, store: &Store) -> Vec<String> {
                 .into(),
         ],
         Store::Keychain => vec![th.tr("Keychain secrets stay on the machine that made them: replace each one here.").into()],
+        // The FTLL Vault (K3)
+        Store::Vault => vec![
+            th.tr("Vault secrets move sealed in an export: import it on the new commander, or set each one again here.")
+                .into(),
+        ],
     }
 }
 
