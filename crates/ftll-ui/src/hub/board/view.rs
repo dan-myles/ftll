@@ -14,7 +14,7 @@ use rune::{El, ScrollSpec, col, el, row};
 use crate::app::State;
 use crate::hub::overview::{ago, heading, quiet};
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// A Board row: the sidebar's two-line anatomy, aligned as a family of its own.
 fn board_row(th: &Theme, key: &str, title: &str, mark: Option<Status>, meta: El, tail: Option<String>) -> El {
@@ -90,7 +90,8 @@ fn kind_word(kind: PostKind) -> &'static str {
 
 /// A filter pill: its name and count, filled when on.
 fn pill(th: &Theme, key: String, name: &str, count: Option<u32>, on: bool) -> El {
-    let p = row()
+    // A filter is a hairline key; one that is on stays down.
+    let p = parts::hairline_key(th, row())
         .key(key)
         .role("checkbox")
         .label(name.to_owned())
@@ -100,12 +101,11 @@ fn pill(th: &Theme, key: String, name: &str, count: Option<u32>, on: bool) -> El
         .h(size::CONTROL)
         .px(space::X3)
         .gap(space::X2)
-        .center()
-        .radius(radius::CHIP);
+        .center();
     let p = if on {
-        p.fill(th.select).border(1.0, th.line_strong)
+        parts::key_open(th, p, true)
     } else {
-        motion::hover(p.fill(th.panel), th.hover)
+        motion::hover(p, th.hover)
     };
     p.child(
         text::line(th, name, if on { text::UI_STRONG } else { text::UI }).color(if on {
@@ -114,7 +114,7 @@ fn pill(th: &Theme, key: String, name: &str, count: Option<u32>, on: bool) -> El
             th.ink2
         }),
     )
-    .children(count.map(|n| text::line(th, fmt_count(n), text::FIGURE).color(th.ink3)))
+    .children(count.map(|n| text::figure(th, fmt_count(n)).color(th.ink3)))
 }
 
 fn toolbar(s: &State, th: &Theme) -> El {
@@ -219,11 +219,7 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
             .gap(space::X2)
             .flex_wrap()
             .center_y()
-            .child(
-                text::line(th, th.tr("Labels"), text::FIGURE)
-                    .color(th.ink3)
-                    .mr(space::X1),
-            )
+            .child(text::figure(th, th.tr("Labels")).color(th.ink3).mr(space::X1))
             .children(page.labels.iter().take(FACETS).map(|facet| {
                 let on = b.labels.contains(&facet.label);
                 let label = facet.label.clone();
@@ -299,7 +295,7 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
             Some(status),
             motion::words(
                 th,
-                text::clipped(th, meta.join(" · "), text::FIGURE)
+                text::caption(th, meta.join(" · "))
                     .key(format!("board-task-{seq}-meta.{word}"))
                     .color(if status == Status::Waiting {
                         th.ink2
@@ -335,7 +331,7 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
         &format!("board-post-{}", post.id),
         &first,
         post.waiting.then_some(Status::Waiting),
-        text::clipped(th, meta.join(" · "), text::FIGURE).color(if post.waiting { th.ink2 } else { th.ink3 }),
+        text::caption(th, meta.join(" · ")).color(if post.waiting { th.ink2 } else { th.ink3 }),
         Some(ago(now, post.at)),
     )
     .label(format!("{}: {first}", post.author))
@@ -358,7 +354,7 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
         .gap(space::X2)
         .center_y()
         .child(
-            text::line(
+            text::figure(
                 th,
                 localized!(
                     th,
@@ -366,7 +362,6 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
                     "{from}–{to} de {} {what}",
                     fmt_count(page.total)
                 ),
-                text::FIGURE,
             )
             .key("board-range")
             .color(th.ink3),
@@ -383,7 +378,7 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
 }
 
 /// `n` with thousands separated: 10,412.
-fn fmt_count(n: u32) -> String {
+pub(crate) fn fmt_count(n: u32) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -413,7 +408,7 @@ fn related(th: &Theme, key: &str, tasks: &[TaskRef]) -> Vec<El> {
                     &format!("{key}-{seq}"),
                     &title,
                     Some(status),
-                    text::clipped(th, th.tr(status_word(t.status)), text::FIGURE).color(th.ink3),
+                    text::caption(th, th.tr(status_word(t.status))).color(th.ink3),
                     None,
                 )
                 .role("button")
@@ -438,7 +433,7 @@ fn linked_artifact(th: &Theme, a: &LinkedArtifact) -> El {
                     &key,
                     title,
                     None,
-                    text::clipped(th, a.slug.clone(), text::FIGURE).color(th.ink3),
+                    text::caption(th, a.slug.clone()).color(th.ink3),
                     None,
                 )
                 .role("button")
@@ -456,15 +451,36 @@ fn linked_artifact(th: &Theme, a: &LinkedArtifact) -> El {
     }
 }
 
-fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
-    board_row(
-        th,
-        key,
-        title,
-        None,
-        text::clipped(th, meta, text::FIGURE).color(th.ink3),
-        None,
+/// A review's pull request: "#61" with its repository, opening the link on press. A link that
+/// isn't a pull request URL shows as it is.
+fn pr_row(th: &Theme, url: &str) -> El {
+    let (title, place) = pr_parts(url).map_or_else(
+        || (th.tr("Pull request").to_owned(), url.to_owned()),
+        |(repo, number)| (format!("#{number}"), repo),
+    );
+    let link = url.to_owned();
+    motion::hover(
+        fact(th, "board-review-pr", &title, place)
+            .role("link")
+            .focusable(true)
+            .hit(),
+        th.hover,
     )
+    .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.open_link(&link, tx))
+}
+
+/// `owner/repo` and the number of a `…/owner/repo/pull/N` URL.
+fn pr_parts(url: &str) -> Option<(String, u64)> {
+    let path = url.split("://").nth(1)?.split_once('/')?.1;
+    let mut parts = path.trim_end_matches('/').split('/');
+    let (owner, repo, pull, number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (pull == "pull" && parts.next().is_none())
+        .then(|| number.parse().ok().map(|n| (format!("{owner}/{repo}"), n)))
+        .flatten()
+}
+
+fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
+    board_row(th, key, title, None, text::caption(th, meta).color(th.ink3), None)
 }
 
 /// One task's detail, in place of the list.
@@ -500,23 +516,12 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .center_y()
             // Not started draws no mark, as in the rows (`parts::two_line_row`).
             .children((status != Status::Idle).then(|| parts::mark(th, status)))
-            .child(
-                text::clipped(th, facts.join(" · "), text::FIGURE)
-                    .color(th.ink2)
-                    .shrink(),
-            ),
+            .child(text::caption(th, facts.join(" · ")).color(th.ink2).shrink()),
     ];
     if let Some(review) = task.review.as_ref().filter(|r| r.waiting) {
         body.push(
-            glass::waiting(
-                th,
-                col()
-                    .key("board-grant-card")
-                    .w_full()
-                    .padding(space::X3)
-                    .gap(space::X2)
-                    .radius(radius::CONTROL),
-            )
+            // Waiting on you looks the same everywhere: the approval's bracketed card.
+            crate::approvals::waiting_request(th, "board-grant-card".into())
             .child(
                 text::para(
                     th,
@@ -597,7 +602,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .join(" · "),
         ));
         if let Some(pr) = &review.pr {
-            sections.push(fact(th, "board-review-pr", th.tr("Pull request"), pr.clone()));
+            sections.push(pr_row(th, pr));
         }
     }
     sections.push(heading(
@@ -755,4 +760,20 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
                 .gap(space::X4)
                 .children(content),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_pull_request_link_reads_as_its_number_and_repository() {
+        assert_eq!(
+            super::pr_parts("https://github.com/dan-myles/ftll/pull/61"),
+            Some(("dan-myles/ftll".into(), 61))
+        );
+        assert_eq!(
+            super::pr_parts("https://github.com/dan-myles/ftll/issues/61"),
+            None
+        );
+        assert_eq!(super::pr_parts("not a link"), None);
+    }
 }

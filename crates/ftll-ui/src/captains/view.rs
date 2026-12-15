@@ -13,7 +13,7 @@ use super::Tab;
 use crate::app::State;
 use crate::hub::overview::{ago, quiet};
 use crate::theme::parts::{PanelTab, Tone};
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// Agents and wakes listed before the rest are counted.
 const LISTED: usize = 8;
@@ -243,16 +243,21 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             ("hub-dismiss", th.tr("Dismiss"), Tone::Quiet)
         };
         sections.push(
-            glass::waiting(
-                th,
-                col()
-                    .key("hub-alert")
-                    .w_full()
-                    .mt(space::X2)
-                    .padding(space::X3)
-                    .gap(space::X2)
-                    .radius(radius::CONTROL),
-            )
+            // Stopped until you resume it, the swarm waits on you: the approval's bracketed
+            // card. A note that only informs is a plain card.
+            if alert.kind.stops() {
+                crate::approvals::waiting_request(th, "hub-alert".into()).mt(space::X2)
+            } else {
+                glass::card(
+                    th,
+                    col()
+                        .key("hub-alert")
+                        .w_full()
+                        .mt(space::X2)
+                        .padding(space::X3)
+                        .gap(space::X2),
+                )
+            }
             .child(text::para(th, alert.message.clone(), text::UI).color(th.ink))
             .child(
                 row().child(

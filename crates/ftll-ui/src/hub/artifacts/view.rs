@@ -69,7 +69,7 @@ fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
         &format!("artifact-row-{}", artifact.slug),
         &artifact.title,
         None,
-        text::clipped(th, meta, text::FIGURE).color(th.ink3),
+        text::caption(th, meta).color(th.ink3),
         Some(ago(s.sidebar.now(), artifact.updated)),
     )
     .role("button")
@@ -421,11 +421,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
             .gap(space::X1)
             .center_y()
             .wrap()
-            .child(
-                text::line(th, th.tr("Tasks"), text::FIGURE)
-                    .color(th.ink3)
-                    .pr(space::X1),
-            )
+            .child(text::figure(th, th.tr("Tasks")).color(th.ink3).pr(space::X1))
             .children(open.tasks.iter().map(|task| {
                 let seq = task.seq;
                 let words = format!("#{seq} {}", task.title);
@@ -467,11 +463,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         .min_w(0.0)
                         .gap(space::X1)
                         .child(title)
-                        .child(
-                            text::clipped(th, meta, text::FIGURE)
-                                .key("artifact-meta")
-                                .color(th.ink3),
-                        ),
+                        .child(text::caption(th, meta).key("artifact-meta").color(th.ink3)),
                 )
                 .child(tools),
         )
@@ -492,11 +484,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         )
                     }),
                 )
-                .children(state.map(|w| {
-                    text::line(th, w, text::FIGURE)
-                        .key("artifact-state")
-                        .color(th.ink3)
-                })),
+                .children(state.map(|w| text::figure(th, w).key("artifact-state").color(th.ink3))),
         )
         .children(
             s.hub
@@ -581,7 +569,7 @@ fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
         words.push_str(th.tr("keeps its own store"));
     }
     out.push(
-        text::clipped(th, words, text::FIGURE)
+        text::caption(th, words)
             .key("artifact-studio-live")
             .color(th.ink3),
     );
@@ -990,7 +978,7 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
         let mut q = row().w_full().gap(space::X2).items_start().child(passage);
         if root.outdated {
             q = q.child(
-                text::line(th, th.tr("Outdated"), text::FIGURE)
+                text::figure(th, th.tr("Outdated"))
                     .key(format!("artifact-comment-{id}-outdated"))
                     .color(th.ink3),
             );
@@ -1017,14 +1005,13 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
                 .center_y()
                 .children(asks.then(|| parts::mark(th, Status::Waiting)))
                 .child(
-                    text::clipped(
+                    text::caption(
                         th,
                         if asks {
                             localized!(th, "Asks you · {}", "Te pregunta · {}", who(root))
                         } else {
                             who(root)
                         },
-                        text::FIGURE,
                     )
                     .color(if asks { th.signal } else { th.ink3 }),
                 ),
@@ -1038,7 +1025,7 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
                 .pl(space::X4)
                 .pt(space::X1)
                 .gap(space::X1)
-                .child(text::clipped(th, who(reply), text::FIGURE).color(th.ink3))
+                .child(text::caption(th, who(reply)).color(th.ink3))
                 .child(text::para(th, reply.text.clone(), text::UI).color(th.ink)),
         );
     }

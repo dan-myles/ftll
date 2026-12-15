@@ -266,7 +266,12 @@ Use two lines for agents and wakes, with the result or machine on the second lin
 Show the agent’s reply in the same column used by threads. An empty swarm offers one
 Start swarm action and no Wake or Stop.
 
-Board keeps the task and post switch next to the sort order. Wrap the compact filters
+Anything that waits on you (an approval, a question, a review grant, a swarm stopped until
+you resume it) uses the one bracketed card, `approvals::waiting_request`; nothing else is
+tinted amber. A pull request reads as its number and repository, and opens on press.
+Board filters are hairline keys with their counts as figures; one that is on stays down.
+Task and post meta, artifact meta and comment bylines are captions; linked task titles stay
+in the sans. Board keeps the task and post switch next to the sort order. Wrap the compact filters
 and counts before the list. Keep state and time at the right of each row.
 Empty Board and Artifacts tabs share a heading, one line and Open the chat.
 Keep the tab name in the tab strip.

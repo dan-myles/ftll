@@ -9,7 +9,7 @@ use rune::{El, ScrollSpec, col, row};
 
 use crate::app::State;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 /// Agents and wakes listed before the rest are counted.
 const LISTED: usize = 8;
@@ -130,7 +130,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .color(th.ink3),
         })
         .children((!standing.is_empty()).then(|| {
-            text::line(th, standing.join(" · "), text::FIGURE)
+            text::figure(th, standing.join(" · "))
                 .key("hub-state")
                 .color(th.ink2)
         }));
@@ -147,16 +147,21 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             ("hub-dismiss", th.tr("Dismiss"), Tone::Quiet)
         };
         sections.push(
-            glass::waiting(
-                th,
-                col()
-                    .key("hub-alert")
-                    .w_full()
-                    .mt(space::X2)
-                    .padding(space::X3)
-                    .gap(space::X2)
-                    .radius(radius::CONTROL),
-            )
+            // Stopped until you resume it, the swarm waits on you: the approval's bracketed
+            // card. A note that only informs is a plain card.
+            if stops {
+                crate::approvals::waiting_request(th, "hub-alert".into()).mt(space::X2)
+            } else {
+                glass::card(
+                    th,
+                    col()
+                        .key("hub-alert")
+                        .w_full()
+                        .mt(space::X2)
+                        .padding(space::X3)
+                        .gap(space::X2),
+                )
+            }
             .child(text::para(th, alert.message.clone(), text::UI).color(th.ink))
             .child(
                 row().child(
@@ -196,13 +201,12 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         let (status, word) = status_of(worker.status);
         let word = th.tr(word);
         let thread = worker.thread.clone();
-        let meta = text::clipped(
+        let meta = text::caption(
             th,
             match &worker.machine {
                 Some(m) => format!("{word} · {m}"),
                 None => word.to_owned(),
             },
-            text::FIGURE,
         )
         .color(if status == Status::Waiting {
             th.ink2
@@ -258,7 +262,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             "hub-pending",
             &what,
             None,
-            text::clipped(th, th.tr("wakes it next"), text::FIGURE).color(th.ink3),
+            text::caption(th, th.tr("wakes it next")).color(th.ink3),
             Some(th.tr("queued").into()),
         ));
     }
@@ -301,7 +305,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             &key,
             &title,
             Some(state),
-            text::clipped(th, meta, text::FIGURE).color(th.ink3),
+            text::caption(th, meta).color(th.ink3),
             Some(ago(now, wake.at)),
         );
         if many {
@@ -395,7 +399,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         "hub-session-row",
         &turn,
         None,
-        text::clipped(th, place, text::FIGURE).color(th.ink3),
+        text::caption(th, place).color(th.ink3),
         None,
     ));
     // Hub finish (H11): its model, picked as the chat's composer picks it.
@@ -415,7 +419,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                     "hub-model",
                     &model,
                     None,
-                    text::clipped(th, th.tr("Orchestrator model · change"), text::FIGURE).color(th.ink3),
+                    text::caption(th, th.tr("Orchestrator model · change")).color(th.ink3),
                     None,
                 )
                 .role("button")
@@ -509,7 +513,7 @@ fn outbox(s: &State, th: &Theme, project: &ProjectId) -> Vec<El> {
                     &format!("hub-outbox-{}", entry.key),
                     &entry.title,
                     Some(Status::Waiting),
-                    text::clipped(th, meta.clone(), text::FIGURE).color(th.ink2),
+                    text::caption(th, meta.clone()).color(th.ink2),
                     Some(ago(now, entry.at)),
                 )
                 .role("button")
@@ -549,7 +553,7 @@ fn today(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
             "hub-today-runs",
             &runs.join(" · "),
             None,
-            text::clipped(th, th.tr("in the last 24 hours"), text::FIGURE).color(th.ink3),
+            text::caption(th, th.tr("in the last 24 hours")).color(th.ink3),
             None,
         ),
         parts::two_line_row(
@@ -559,11 +563,11 @@ fn today(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
                 th,
                 "{} open · {} done",
                 "{} abiertas · {} completadas",
-                m.tasks_open,
-                m.tasks_done
+                super::board::view::fmt_count(m.tasks_open),
+                super::board::view::fmt_count(m.tasks_done)
             ),
             None,
-            text::clipped(th, th.tr("tasks on its Board"), text::FIGURE).color(th.ink3),
+            text::caption(th, th.tr("tasks on its Board")).color(th.ink3),
             None,
         ),
     ]
@@ -614,7 +618,7 @@ fn spend(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
             &format!("hub-spend-{}", role.name()),
             name,
             None,
-            text::clipped(th, meta, text::FIGURE).color(th.ink3),
+            text::caption(th, meta).color(th.ink3),
             cost,
         ));
     }

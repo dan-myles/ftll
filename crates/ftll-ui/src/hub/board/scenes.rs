@@ -216,6 +216,21 @@ fn show(s: &mut State, page: BoardPage) {
     if page.waiting > 0 {
         summarize(s);
     }
+    // The overview beside the Board counts the same tasks the Board does.
+    if !page.counts.is_empty()
+        && let Some(hub) = s.store.hubs.hubs.first_mut()
+    {
+        let count = |want: &[TaskStatus]| -> u64 {
+            page.counts
+                .iter()
+                .filter(|(k, _)| want.contains(k))
+                .map(|(_, n)| u64::from(*n))
+                .sum()
+        };
+        hub.metrics.tasks_open =
+            count(&[TaskStatus::Todo, TaskStatus::InProgress, TaskStatus::InReview]) as _;
+        hub.metrics.tasks_done = count(&[TaskStatus::Done]) as _;
+    }
     s.apply(Update::Stream {
         topic: Topic::Board,
         item: StreamItem::Board(Box::new(page)),
