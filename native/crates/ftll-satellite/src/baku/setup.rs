@@ -66,8 +66,13 @@ pub async fn installed(home: &super::Home) -> Option<String> {
     if !ba.is_file() {
         return None;
     }
-    let mut command = home.command(&ba);
-    command.arg("--version");
+    // `--version` touches no runtime, so it runs without Baku's environment and makes no runtime
+    // folder (a deep data folder's is in /tmp, and a check shouldn't leave one behind).
+    let mut command = Command::new(&ba);
+    command
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     let out = tokio::time::timeout(VERSION_WAIT, command.output())
         .await
         .ok()?
