@@ -75,8 +75,8 @@ impl Updater {
         }
     }
 
-    /// Fetches and installs blob `blob` as this machine's binary. On success the caller answers,
-    /// then [`Updater::restart`]s.
+    /// Fetches and installs blob `blob` as this machine's binary. On success the caller
+    /// [`Updater::restart`]s, then answers.
     pub async fn apply(&self, blobs: &Blobs, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
         // Refused before anything is downloaded.
         let exe = self.exe()?;
@@ -106,8 +106,8 @@ impl Updater {
             .map_err(|error| internal(format!("installing the new build: {error}")))
     }
 
-    /// Starts the watchdog on the new build, then ends this process. The watchdog runs from the
-    /// old binary, kept as `.prev`: the new one is what it may have to undo.
+    /// Starts the watchdog on the new build; the caller answers, then ends this process. The
+    /// watchdog runs from the old binary, kept as `.prev`: the new one is what it may have to undo.
     ///
     /// Called only after an install. If the watchdog doesn't start, the old binary goes back in
     /// place: this process keeps running it, and a later update must not keep the new build as
