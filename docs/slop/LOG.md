@@ -2,6 +2,17 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-15, run 1 follow-up (coordinator decisions)
+
+**Fixed.** Prose em dashes in COMMANDER.md (31 lines) and DECISIONS.md (1). P2's watchdog fallback
+went to U7.
+
+**Guards added.** `scripts/slop-check.sh`, run by the CI job `slop` and `task lint:slop`: it fails on
+an em dash in Markdown prose or in a Rust string. Allowed: a table cell holding only the dash, the
+dash in backticks, and `ftll loadout`'s output line.
+
+**Next.** P1 file by file (the `#N` comments), then its guard goes into the same script.
+
 ## 2026-12-15, run 1
 
 **Scope.** First run: the whole workspace once at `f28f03a1d`, for dependencies and stale names.

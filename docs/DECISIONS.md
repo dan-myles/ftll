@@ -13,7 +13,7 @@ Both documents are adopted as written, except for the overrides below. All of th
 - Git, terminal, palette/keybindings/notifications and settings/accounts run alongside from wave 4. Git can start right after C1, because it doesn't need lanes. The terminal needs C2's lanes.
 
 ## Onboarding (user, 2026-12-09: "make sure onboarding is fucking beautiful")
-Unit **O1 — Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (design foundation). It runs in wave 4 next to C5.
+Unit **O1: Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (design foundation). It runs in wave 4 next to C5.
 - **First launch:** the app starts its embedded `ftll up` with no prompt.
 - **Steps:** the user picks "This Mac is the commander" or "Connect to a commander…", which takes a pairing link or QR. The app then checks for OpenCode and offers to install or update it, without root. Then providers:
   - the free OpenCode models work right away

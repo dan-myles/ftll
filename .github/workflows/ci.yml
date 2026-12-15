@@ -85,3 +85,11 @@ jobs:
           tool: cargo-machete@0.10.1
       - name: Unused dependencies
         run: cargo machete
+
+  # S1: text checks for slop that kept coming back (scripts/slop-check.sh says which).
+  slop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Text checks
+        run: scripts/slop-check.sh
