@@ -472,4 +472,34 @@ async fn a_build_machine_takes_no_threads_and_takes_the_thread_satellites_builds
     assert_eq!(leased["lease"]["host"], "forge", "{leased:#}");
     assert_eq!(leased["ran_on"], "forge, the simulator machine");
     assert_eq!((laptop_lock.created(), forge_lock.created()), (0, 1));
+
+    // Draining forge: it takes no thread even with threads on, and the next build has only the
+    // laptop left, which says so.
+    set(&mut app, fleet::THREADS, "forge", json!(true)).await;
+    set(&mut app, fleet::CORDON, "forge", json!(true)).await;
+    let draining = placed(
+        &mut app,
+        &project,
+        Place::Machine {
+            machine: "forge".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(draining.contains("is draining"), "{draining}");
+    let (fallback, error) = agent(
+        &mut app,
+        &commander,
+        &thread,
+        "build",
+        json!({ "action": "run", "command": "true", "wait": 60 }),
+    )
+    .await;
+    assert!(!error, "{fallback}");
+    let fallback = json_of(&fallback);
+    assert_eq!(fallback["host"], "laptop", "{fallback:#}");
+    assert_eq!(
+        fallback["ran_on"],
+        "laptop, this thread's own machine: no other build machine could take it"
+    );
 }

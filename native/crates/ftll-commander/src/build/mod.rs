@@ -224,7 +224,8 @@ pub async fn candidates(commander: &Arc<Commander>) -> Vec<queue::Candidate> {
         .filter(|machine| commander.is_online(&machine.id))
         .filter_map(|machine| {
             let host = commander.fleet().host(&machine.id, &values);
-            host.roles.build.then(|| queue::Candidate {
+            // A draining machine takes no new build.
+            (host.roles.build && !host.roles.cordon).then(|| queue::Candidate {
                 machine: machine.id.clone(),
                 name: machine.name.clone(),
                 slots: host.roles.build_slots,

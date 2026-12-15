@@ -134,6 +134,32 @@ pub fn host<'a>(s: &'a State, machine: &MachineId) -> Option<&'a Host> {
     crate::machines::fleet(s)?.machine(machine)?.host.as_ref()
 }
 
+// Fleet roles (F1)
+/// Where `thread`'s build or device is, and why, as the agent's result says it:
+/// "forge, the build machine", "laptop, this thread's own machine: no other build machine could take it".
+pub fn ran_on(
+    s: &State,
+    thread: &ftll_protocol::ThreadId,
+    machine: &MachineId,
+    work: ftll_protocol::fleet::Work,
+) -> String {
+    let found = crate::machines::fleet(s).and_then(|f| f.machine(machine));
+    let name = found.map_or_else(|| machine.to_string(), |m| m.machine.name.clone());
+    let roles = found
+        .and_then(|m| m.host.as_ref())
+        .map(|h| h.roles)
+        .unwrap_or_default();
+    let own = s
+        .store
+        .shell
+        .threads
+        .iter()
+        .find(|t| &t.id == thread)
+        .and_then(|t| t.machine.as_ref())
+        == Some(machine);
+    ftll_protocol::fleet::ran_on(&name, &roles, own, work)
+}
+
 /// Every device leased now, as the commander's fleet says.
 pub fn leases(s: &State) -> &[Lease] {
     crate::machines::fleet(s).map_or(&[], |f| f.activity.leases.as_slice())
@@ -227,7 +253,7 @@ impl State {
         self.fleet.focus.as_deref()
     }
 
-    /// Turns a role on or off for `machine`: `ftll_protocol::fleet::BUILD` or `DEVICES`.
+    /// Turns a role on or off for `machine`: `ftll_protocol::fleet::THREADS`, `BUILD` or `DEVICES`.
     pub fn set_role(&mut self, machine: MachineId, key: &'static str, on: bool) {
         self.set_machine_setting(machine, key, Value::Bool(on));
     }

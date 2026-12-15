@@ -61,6 +61,58 @@ fn title(th: &Theme, words: impl Into<String>) -> El {
     text::para(th, words, text::TITLE).color(th.ink)
 }
 
+// Fleet roles (F1)
+/// What a machine is paired as: a thread satellite, a build and simulator machine, or its roles
+/// one by one; and in words what it starts with. The link carries it.
+fn pair_roles(th: &Theme, pair: &super::Pair) -> El {
+    use ftll_protocol::fleet::Duty;
+    let picker = parts::segmented_on(
+        th,
+        "pair-preset",
+        &[th.tr("Runs threads"), th.tr("Build & simulator"), th.tr("Custom")],
+        pair.preset,
+        |s: &mut State, i| s.pair_preset(i),
+    );
+    let has = |duty| pair.duties.contains(&duty);
+    let words = match pair.preset {
+        0 => th.tr("Runs agents' threads. Its builds and simulators go to a build and simulator machine when one is online."),
+        1 => th.tr("Runs no threads. Takes builds, and devices where Xcode or the Android SDK is found."),
+        _ => th.tr("Starts with the roles switched on below. Devices turn on only where Xcode or the Android SDK is found."),
+    };
+    let mut block = col()
+        .key("pair-roles")
+        .w_full()
+        .gap(space::X3)
+        .child(picker)
+        .child(
+            text::para(th, words, text::UI)
+                .key("pair-roles-words")
+                .color(th.ink2),
+        );
+    if pair.preset == 2 {
+        for (duty, key, label) in [
+            (Duty::Threads, "pair-duty-threads", th.tr("Runs threads")),
+            (Duty::Builds, "pair-duty-builds", th.tr("Build host")),
+            (Duty::Devices, "pair-duty-devices", th.tr("Device host")),
+            (Duty::ThreeD, "pair-duty-3d", th.tr("3D previews")),
+        ] {
+            block = block.child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(text::caption(th, label).color(th.ink).grow(1.0))
+                    .child(
+                        parts::switch(th, key, has(duty))
+                            .label(label)
+                            .on_press(move |s: &mut State| s.pair_duty(duty)),
+                    ),
+            );
+        }
+    }
+    block
+}
+
 fn pair(s: &State, th: &Theme) -> Option<El> {
     let pair = s.machines.pair.as_ref()?;
     let app = pair.role == Role::Client;
@@ -198,6 +250,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
                     )
                     .child(picker),
             )
+            .children((!app).then(|| pair_roles(th, pair)))
             .child(body),
     )
 }

@@ -371,6 +371,7 @@ impl Sim {
             load: Load::default(),
             backend: None,
             labels: Vec::new(),
+            fleet: None,
         }
     }
 

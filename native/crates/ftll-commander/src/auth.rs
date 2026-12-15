@@ -93,6 +93,12 @@ pub const TRUST: Subject = Subject {
         // 3 (N3/S5): who let a device in when no person did. Nothing writes it since T1 removed
         // Tailscale vouching; the step stays, as every step on main does.
         "ALTER TABLE devices ADD COLUMN approved_by TEXT;",
+        // 4 (F1, fleet roles): the roles a satellite's pairing grants (`threads,builds`), carried
+        // from its code to its device and applied as it first registers.
+        "
+    ALTER TABLE pairing_codes ADD COLUMN fleet TEXT;
+    ALTER TABLE devices ADD COLUMN fleet TEXT;
+    ",
     ],
     legacy: &[],
 };
@@ -533,6 +539,12 @@ impl Trust {
         Ok(devices)
     }
 
+    /// The roles the pairing of satellite `name` granted (fleet roles), if any. Unknown or
+    /// unreadable reads as none.
+    pub fn fleet_of(&self, name: &str) -> Option<Vec<ftll_protocol::fleet::Duty>> {
+        lock(&self.state).devices.fleet_of(name).ok().flatten()
+    }
+
     /// A one-time pairing link. `issuer` can't hand out scopes it doesn't have.
     pub fn pair(
         &self,
@@ -555,6 +567,24 @@ impl Trust {
         host: Option<String>,
         transport: Option<&str>,
     ) -> Result<Pairing, RpcError> {
+        self.pair_with(issuer, role, scopes, ttl_secs, host, transport, None)
+    }
+
+    /// As [`Trust::pair_over`], for a satellite that starts with `fleet`'s roles (fleet roles).
+    #[allow(clippy::too_many_arguments)]
+    pub fn pair_with(
+        &self,
+        issuer: &Identity,
+        role: Role,
+        scopes: Vec<Scope>,
+        ttl_secs: Option<u32>,
+        host: Option<String>,
+        transport: Option<&str>,
+        fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
+    ) -> Result<Pairing, RpcError> {
+        if fleet.is_some() && role != Role::Satellite {
+            return Err(bad("roles are for a satellite's pairing, not a client's"));
+        }
         let iroh = match transport {
             None => {
                 self.prefer_iroh.load(std::sync::atomic::Ordering::SeqCst) && self.iroh_advertised().is_some()
@@ -646,7 +676,7 @@ impl Trust {
             let mut state = lock(&self.state);
             state
                 .devices
-                .issue(role, &scopes, now, expires)
+                .issue(role, &scopes, now, expires, fleet.as_deref())
                 .map_err(|error| match error {
                     devices::Error::Refused(message) => RpcError::new(ErrorCode::Conflict, message),
                     other => internal(other),
@@ -864,9 +894,10 @@ pub async fn command(
             ttl_secs,
             host,
             transport,
+            fleet,
         } => Some(
             trust
-                .pair_over(&identity, role, scopes, ttl_secs, host, transport.as_deref())
+                .pair_with(&identity, role, scopes, ttl_secs, host, transport.as_deref(), fleet)
                 .map(|pairing| Reply::Pairing { pairing }),
         ),
         machine::Command::DeviceApprove { device, scopes } => Some(

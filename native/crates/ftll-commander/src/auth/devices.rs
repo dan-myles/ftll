@@ -48,6 +48,14 @@ pub struct Devices {
 /// A device's iroh key, when it links over iroh.
 pub type Key = [u8; 32];
 
+/// A pairing code's row: role, scopes, expiry, when it was used, and the roles it grants.
+type CodeRow = (String, String, Millis, Option<Millis>, Option<String>);
+
+/// Duties as stored: `threads,builds`.
+fn duty_text(duties: &[ftll_protocol::fleet::Duty]) -> String {
+    duties.iter().map(|d| d.name()).collect::<Vec<_>>().join(",")
+}
+
 fn role_name(role: Role) -> &'static str {
     match role {
         Role::Client => "client",
@@ -337,15 +345,15 @@ impl Devices {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
         let code_hash = pairing::hash(code);
-        let found: Option<(String, String, Millis, Option<Millis>)> = tx
+        let found: Option<CodeRow> = tx
             .query_row(
-                "SELECT role, scopes, expires, used_at FROM pairing_codes WHERE hash = ?1",
+                "SELECT role, scopes, expires, used_at, fleet FROM pairing_codes WHERE hash = ?1",
                 [code_hash.as_slice()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()
             .map_err(unavailable)?;
-        let Some((code_role, code_scopes, expires, used_at)) = found else {
+        let Some((code_role, code_scopes, expires, used_at, fleet)) = found else {
             return Err(refused(
                 RefusalCode::Auth,
                 "this pairing code isn't one this commander issued; copy the whole link again, or ask for a \
@@ -392,6 +400,12 @@ impl Devices {
         tx.execute(
             "UPDATE pairing_codes SET used_at = ?1, device = ?2 WHERE hash = ?3",
             params![now, device.id.as_str(), code_hash.as_slice()],
+        )
+        .map_err(unavailable)?;
+        // Fleet roles (F1): what the pairing granted, kept until the machine registers.
+        tx.execute(
+            "UPDATE devices SET fleet = ?1 WHERE id = ?2",
+            params![fleet, device.id.as_str()],
         )
         .map_err(unavailable)?;
         tx.commit().map_err(unavailable)?;
@@ -486,7 +500,14 @@ impl Devices {
     }
 
     /// A new one-time code for `role` with `scopes`, valid until `expires`.
-    pub fn issue(&mut self, role: Role, scopes: &[Scope], now: Millis, expires: Millis) -> Result<String> {
+    pub fn issue(
+        &mut self,
+        role: Role,
+        scopes: &[Scope],
+        now: Millis,
+        expires: Millis,
+        fleet: Option<&[ftll_protocol::fleet::Duty]>,
+    ) -> Result<String> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -506,17 +527,34 @@ impl Devices {
         }
         let code = pairing::new_code();
         tx.execute(
-            "INSERT INTO pairing_codes (hash, role, scopes, created, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO pairing_codes (hash, role, scopes, created, expires, fleet) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 pairing::hash(&code).as_slice(),
                 role_name(role),
                 scope_text(scopes),
                 now,
-                expires
+                expires,
+                fleet.map(duty_text)
             ],
         )?;
         tx.commit()?;
         Ok(code)
+    }
+
+    /// The roles the pairing of the active satellite named `name` granted, if it named any.
+    pub fn fleet_of(&self, name: &str) -> Result<Option<Vec<ftll_protocol::fleet::Duty>>> {
+        let text: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT fleet FROM devices WHERE name = ?1 AND role = 'satellite' AND status = 'active'
+                 ORDER BY created DESC LIMIT 1",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(text
+            .flatten()
+            .and_then(|text| ftll_protocol::fleet::parse_duties(&text).ok()))
     }
 
     /// The device `wanted` names: its id, or a name only one device has.

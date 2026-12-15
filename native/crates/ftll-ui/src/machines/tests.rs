@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use ftll_client::{Outbox, Update};
+use ftll_protocol::fleet::Duty;
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Place};
@@ -223,6 +224,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     );
     assert!(rt.find("machine-this-mac").is_some());
     press(&mut rt, "pair-machine");
+    // A machine starts as a thread satellite: threads and 3D.
     assert_eq!(
         last(&recorder),
         Command::Machine(machine::Command::DevicePair {
@@ -231,6 +233,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
             ttl_secs: None,
             host: None,
             transport: None,
+            fleet: Some(vec![Duty::Threads, Duty::ThreeD]),
         })
     );
     assert!(rt.find("pair-asking").is_some());
@@ -808,4 +811,50 @@ fn a_commander_on_the_lan_is_one_press_from_asking() {
         *lan.0.lock().unwrap(),
         ["browse true", "ask mini 1", "browse false", "stop"]
     );
+}
+
+/// Fleet roles (F1): the Pair sheet's presets. A build and simulator machine's link asks for
+/// builds, devices and 3D and no threads; Custom shows a switch per role, and each switch asks for
+/// a new link with that role turned over.
+#[test]
+fn the_pair_sheet_offers_presets_and_custom_roles_each_with_its_own_link() {
+    let (mut rt, recorder) = runtime(crate::scenes::states::machines_loading);
+    rt.update(|s, _| crate::scenes::states::home_machine(s));
+    rt.frame(0.);
+    rt.settle_all();
+    press(&mut rt, "pair-machine");
+    let fleet = |recorder: &Recorder| match last(recorder) {
+        Command::Machine(machine::Command::DevicePair { fleet, .. }) => fleet,
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        rt.find("pair-duty-threads").is_none(),
+        "presets hide the switches"
+    );
+    press(&mut rt, "pair-preset-Build & simulator");
+    assert_eq!(
+        fleet(&recorder),
+        Some(vec![Duty::Builds, Duty::Devices, Duty::ThreeD])
+    );
+    assert!(
+        text(&rt, "pair-roles-words").is_some_and(|w| w.starts_with("Runs no threads")),
+        "{:?}",
+        text(&rt, "pair-roles-words")
+    );
+    press(&mut rt, "pair-preset-Custom");
+    press(&mut rt, "pair-duty-threads");
+    assert_eq!(
+        fleet(&recorder),
+        Some(vec![Duty::Threads, Duty::Builds, Duty::Devices, Duty::ThreeD])
+    );
+    press(&mut rt, "pair-duty-devices");
+    assert_eq!(
+        fleet(&recorder),
+        Some(vec![Duty::Threads, Duty::Builds, Duty::ThreeD])
+    );
+    // An app's link carries no roles, and the sheet shows none.
+    rt.update(|s: &mut State, _| s.pair(Role::Client));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(fleet(&recorder), None);
+    assert!(rt.find("pair-roles").is_none());
 }

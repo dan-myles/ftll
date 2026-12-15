@@ -295,6 +295,7 @@ pub async fn join_in(
                 endpoint: None,
                 relay: None,
                 addrs: Vec::new(),
+                fleet: None,
             };
             record
                 .save(dir)
@@ -320,6 +321,7 @@ pub async fn join_in(
                 endpoint: Some(target.id.to_string()),
                 relay: Some(target.relay.to_string()),
                 addrs: target.addrs.iter().map(ToString::to_string).collect(),
+                fleet: None,
             };
             let (account, key_account) = (record.account(), record.key_account());
             let token = match keychain.get(&account) {
@@ -413,6 +415,7 @@ pub async fn ask_in(
         endpoint: Some(target.id.to_string()),
         relay: Some(target.relay.to_string()),
         addrs: target.addrs.iter().map(ToString::to_string).collect(),
+        fleet: None,
     };
     let token = pairing::new_token();
     let secret = SecretKey::generate();
@@ -590,6 +593,7 @@ mod tests {
             endpoint: None,
             relay: None,
             addrs: Vec::new(),
+            fleet: None,
         };
         record.save(dir.path()).unwrap();
         assert!(load_in(dir.path(), &keychain).is_err(), "no token: connect again");

@@ -101,12 +101,19 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     }
 }
 
-/// The roles block on a machine's tile: builds and devices with how full each is, problems,
-/// labels, and for an admin a switch for each role.
+/// The roles block on a machine's tile: whether it runs threads, builds and devices with how full
+/// each is, problems, labels, and for an admin a switch for each role.
 pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El> {
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    if !admin && !host.roles.build && !host.roles.devices && !host.roles.three_d && host.labels.is_empty() {
+    if !admin
+        && host.roles.threads
+        && !host.roles.build
+        && !host.roles.devices
+        && !host.roles.three_d
+        && !host.roles.cordon
+        && host.labels.is_empty()
+    {
         return None;
     }
     let mut block = col().key(format!("roles-{machine}")).w_full().gap(space::X1);
@@ -128,7 +135,23 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             host.device_capacity
         )
     });
+    let threads = host.roles.threads.then(|| th.tr("Runs threads").to_owned());
+    let no_threads = if host.roles.dedicated() {
+        th.tr("No threads: a build machine")
+    } else {
+        th.tr("Runs no threads")
+    };
     for (kind, key, words, busy, off) in [
+        ("threads", fleet::THREADS, threads, false, no_threads),
+        (
+            "cordon",
+            fleet::CORDON,
+            host.roles
+                .cordon
+                .then(|| th.tr("Draining: takes nothing new").to_owned()),
+            false,
+            th.tr("Not draining"),
+        ),
         (
             "build",
             fleet::BUILD,
@@ -165,6 +188,8 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<El>
             fact = fact.child(
                 parts::switch(th, &format!("role-{kind}-{machine}"), on)
                     .label(match kind {
+                        "threads" => th.tr("Runs threads"),
+                        "cordon" => th.tr("Draining"),
                         "build" => th.tr("Build host"),
                         _ => th.tr("Device host"),
                     })
@@ -441,7 +466,8 @@ fn build_row(s: &State, th: &Theme, build: &Build, log: Option<&[String]>, compa
         second.push(thread_title(s, &build.thread));
     }
     if let Some(host) = &build.host {
-        second.push(host.to_string());
+        let on = super::ran_on(s, &build.thread, host, ftll_protocol::fleet::Work::Build);
+        second.push(localized!(th, "on {on}", "en {on}"));
     }
     let commit = &build.commit[..7.min(build.commit.len())];
     second.push(if build.dirty {

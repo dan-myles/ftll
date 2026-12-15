@@ -22,8 +22,11 @@ pub const MAX_LABEL_LEN: usize = 64;
 pub const MAX_BUILD_SLOTS: u32 = 16;
 
 /// The settings that make a machine a thread satellite, a build host or a device host, set per
-/// machine.
+/// machine. A machine that has none of them set yet takes its pairing's [`Duty`]s when it first
+/// registers.
 pub const THREADS: &str = "fleet.threads";
+/// Draining: no new thread, build or lease goes to the machine; what runs there finishes.
+pub const CORDON: &str = "fleet.cordon";
 pub const BUILD: &str = "fleet.build";
 pub const BUILD_SLOTS: &str = "fleet.build_slots";
 pub const DEVICES: &str = "fleet.devices";
@@ -66,6 +69,7 @@ pub fn roles(values: &crate::settings::Values, machine: &MachineId) -> Roles {
         three_d_slots: get(THREE_D_SLOTS)
             .as_u64()
             .map_or(2, |n| n.clamp(1, u64::from(MAX_THREE_D_SLOTS)) as u32),
+        cordon: get(CORDON).as_bool().unwrap_or(false),
     }
 }
 
@@ -155,6 +159,9 @@ pub struct Roles {
     /// How many scenes at once, 1 to [`MAX_THREE_D_SLOTS`].
     #[serde(default, rename = "3d_slots")]
     pub three_d_slots: u32,
+    /// Draining: takes no new thread, build or lease, while what runs there finishes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cordon: bool,
 }
 
 fn on() -> bool {
@@ -171,6 +178,7 @@ impl Default for Roles {
             // Baku (B1): as its derived default was.
             three_d: false,
             three_d_slots: 0,
+            cordon: false,
         }
     }
 }
@@ -183,6 +191,86 @@ impl Roles {
     }
 }
 
+/// What a machine is paired or joins for: the roles to turn on when it first registers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Duty {
+    #[serde(rename = "threads")]
+    Threads,
+    #[serde(rename = "builds")]
+    Builds,
+    #[serde(rename = "devices")]
+    Devices,
+    /// Baku's live 3D previews (B1).
+    #[serde(rename = "3d")]
+    ThreeD,
+}
+
+impl Duty {
+    pub const ALL: [Duty; 4] = [Duty::Threads, Duty::Builds, Duty::Devices, Duty::ThreeD];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Duty::Threads => "threads",
+            Duty::Builds => "builds",
+            Duty::Devices => "devices",
+            Duty::ThreeD => "3d",
+        }
+    }
+}
+
+/// The presets a machine is paired or joins as: `thread-satellite` runs threads and sends its
+/// builds and simulators elsewhere; `build-machine` builds, hosts devices and 3D where it can, and
+/// runs no threads.
+pub const PRESETS: [(&str, &[Duty]); 2] = [
+    ("thread-satellite", &[Duty::Threads, Duty::ThreeD]),
+    ("build-machine", &[Duty::Builds, Duty::Devices, Duty::ThreeD]),
+];
+
+/// `thread-satellite`, `build-machine`, or duties by name: `threads,builds,devices,3d`.
+pub fn parse_duties(text: &str) -> Result<Vec<Duty>, String> {
+    if let Some((_, duties)) = PRESETS.iter().find(|(name, _)| *name == text) {
+        return Ok(duties.to_vec());
+    }
+    let mut duties = Vec::new();
+    for word in text.split([',', ' ']).filter(|w| !w.is_empty()) {
+        let duty = Duty::ALL
+            .into_iter()
+            .find(|d| d.name() == word)
+            .ok_or_else(|| format!("{word} isn't a role: use threads, builds, devices or 3d"))?;
+        if !duties.contains(&duty) {
+            duties.push(duty);
+        }
+    }
+    duties.sort();
+    Ok(duties)
+}
+
+/// The duties a machine starts with: what its pairing granted, narrowed by what it asked for when
+/// it joined. `None` when neither said, so its roles stay at their defaults.
+pub fn settle(granted: Option<&[Duty]>, asked: Option<&[Duty]>) -> Option<Vec<Duty>> {
+    match (granted, asked) {
+        (Some(granted), Some(asked)) => Some(granted.iter().copied().filter(|d| asked.contains(d)).collect()),
+        (Some(one), None) | (None, Some(one)) => Some(one.to_vec()),
+        (None, None) => None,
+    }
+}
+
+/// The role settings `duties` come to on a machine with `labels`: threads, builds and devices on
+/// or off, devices only where Xcode or the Android SDK is. 3D is Baku's own (B1) and on by default
+/// where it can run, so it writes nothing here.
+pub fn duty_settings(duties: &[Duty], labels: &[Label]) -> Vec<(&'static str, bool)> {
+    let has = |key: &str| labels.iter().any(|l| l.key == key);
+    let mac = labels
+        .iter()
+        .any(|l| l.key == "os" && l.value.as_deref() == Some("macos"));
+    let can_host = (mac && has("xcode")) || has("android-sdk");
+    vec![
+        (THREADS, duties.contains(&Duty::Threads)),
+        (BUILD, duties.contains(&Duty::Builds)),
+        (DEVICES, duties.contains(&Duty::Devices) && can_host),
+    ]
+}
+
 /// Fleet work that leaves the thread's machine when it can.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
@@ -191,7 +279,7 @@ pub enum Work {
 }
 
 /// Where a build ran or a device is leased, and why, as a person reads it: "forge, the build
-/// machine", "studio, a device host", "laptop, this thread's own machine: no other was free".
+/// machine", "studio, a device host", "laptop, this thread's own machine: no other could take it".
 pub fn ran_on(name: &str, roles: &Roles, own: bool, work: Work) -> String {
     let kind = match work {
         Work::Build => "build",

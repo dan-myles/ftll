@@ -735,6 +735,7 @@ async fn the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_co
             ttl_secs: None,
             host: None,
             transport: None,
+            fleet: None,
         }))
         .await
     else {

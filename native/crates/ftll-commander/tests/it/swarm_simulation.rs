@@ -221,6 +221,7 @@ impl World {
             load: Load::default(),
             backend: None,
             labels: Vec::new(),
+            fleet: None,
         };
         let (now, name) = (self.now, self.sats[at].id.to_string());
         let registered = self.core().register(registration, name, now).unwrap();

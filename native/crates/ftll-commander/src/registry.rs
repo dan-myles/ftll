@@ -59,6 +59,8 @@ impl Registry {
             backend: _,
             // Build hosts and device mirrors (F1): so are labels.
             labels: _,
+            // Fleet roles (F1): applied as settings before this, never logged.
+            fleet: _,
         } = registration;
         let same = self.machines.get(&machine).is_some_and(|known| {
             known.name == name
@@ -173,6 +175,7 @@ mod tests {
             load: Load { running_runs: 1 },
             backend: None,
             labels: Vec::new(),
+            fleet: None,
         }
     }
 

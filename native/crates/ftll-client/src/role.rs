@@ -178,6 +178,7 @@ mod tests {
             endpoint: None,
             relay: None,
             addrs: Vec::new(),
+            fleet: None,
         }
         .save(&client)
         .unwrap();

@@ -273,6 +273,7 @@ async fn a_read_client_follows_but_is_refused_message_send() {
             ttl_secs: None,
             host: None,
             transport: None,
+            fleet: None,
         }))
         .await
         .unwrap_err();
@@ -597,4 +598,50 @@ async fn an_app_pairs_from_a_pasted_link_and_connects_pinned() {
         !fleet.admin && fleet.devices.is_empty(),
         "read and operate, not admin"
     );
+}
+
+/// Fleet roles: a pairing made `--as build-machine` starts its satellite with no threads, and
+/// `ftll join --roles` narrows what the pairing granted. The roles are on the commander by the
+/// time the machine shows online: it registers with them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_build_machine_pairing_starts_with_no_threads_and_a_join_narrows_it() {
+    let trial = Trial::new();
+    let link = trial.pair(&["--as", "build-machine"]);
+    let joined = trial.join(&link.to_string(), "forge", &["--roles", "threads,builds"]);
+    assert!(joined.status.success(), "{}", text(&joined.stderr));
+    assert!(
+        text(&joined.stdout).contains("It asks to start with threads and builds"),
+        "{}",
+        text(&joined.stdout)
+    );
+    let _satellite = trial.satellite("forge");
+    trial.machine("forge", MachineStatus::Online).await;
+    let (port, data) = (
+        trial.addr().port().to_string(),
+        trial.fleet.commander().data_dir.display().to_string(),
+    );
+    let roles = ftll(&[
+        "machines",
+        "role",
+        "forge",
+        "--json",
+        "--port",
+        &port,
+        "--data-dir",
+        &data,
+    ]);
+    assert!(roles.status.success(), "{}", text(&roles.stderr));
+    let roles: serde_json::Value = serde_json::from_slice(&roles.stdout).unwrap();
+    // The pairing granted builds, devices and 3D; the join asked for threads and builds: only
+    // builds is in both. No Xcode or Android SDK is asked of this machine, so devices stay off.
+    assert_eq!(
+        (&roles["threads"], &roles["build"], &roles["devices"]),
+        (
+            &serde_json::json!(false),
+            &serde_json::json!(true),
+            &serde_json::json!(false)
+        ),
+        "{roles}"
+    );
+    trial.fleet.stop().unwrap();
 }

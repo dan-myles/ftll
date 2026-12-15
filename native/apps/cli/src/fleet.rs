@@ -1,7 +1,7 @@
 //! `ftll machines role`: what a machine offers the fleet (docs/FLEET.md §2), set from a shell.
 //!
 //! ```text
-//! ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--labels "gpu fast"]
+//! ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels "gpu fast"]
 //! ```
 //!
 //! Each flag is one machine-level setting on the commander (`fleet.threads`, `fleet.build`,
@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::loadout::{Args, Failure, connect, print_json, run_async};
 
 pub const USAGE: &str = "\
-ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--labels \"gpu fast\"]
+ftll machines role MACHINE [--threads on|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels \"gpu fast\"]
 (takes --port N, --data-dir D and --json)";
 
 const QUICK: Duration = Duration::from_secs(60);
@@ -61,6 +61,9 @@ fn changes(args: &Args) -> Result<Vec<(&'static str, Value)>, Failure> {
     if let Some(text) = args.flag("--3d") {
         changes.push((fleet::THREE_D, on_off("--3d", text)?));
     }
+    if let Some(text) = args.flag("--cordon") {
+        changes.push((fleet::CORDON, on_off("--cordon", text)?));
+    }
     if let Some(text) = args.flag("--labels") {
         changes.push((fleet::LABELS, Value::from(text)));
     }
@@ -80,6 +83,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
         "--build-slots",
         "--devices",
         "--3d",
+        "--cordon",
         "--labels",
     ])?;
     let [role, machine] = args.words.as_slice() else {
@@ -143,6 +147,7 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
             "build_slots": roles.build_slots,
             "devices": roles.devices,
             "3d": roles.three_d,
+            "cordon": roles.cordon,
             "labels": labels,
         }));
     }
@@ -152,6 +157,9 @@ fn show(args: &Args, machine: &MachineId, values: &Values) -> Result<(), Failure
     println!("  builds   {} ({} at once)", word(roles.build), roles.build_slots);
     println!("  devices  {}", word(roles.devices));
     println!("  3d       {}", word(roles.three_d));
+    if roles.cordon {
+        println!("  draining: no new threads, builds or devices; what runs finishes");
+    }
     if !labels.is_empty() {
         println!("  labels   {labels}");
     }

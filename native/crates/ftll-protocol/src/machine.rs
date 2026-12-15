@@ -223,6 +223,11 @@ pub struct Registration {
     /// What it found it has: OS, arch, toolchains (`xcode=16.4`, `android-sdk=35`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<crate::fleet::Label>,
+    // Fleet roles (F1)
+    /// The roles it joined for (`ftll join --as`/`--roles`), which narrow its pairing's. Applied
+    /// as it registers while it has no roles of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet: Option<Vec<crate::fleet::Duty>>,
 }
 
 /// A request a satellite sends its commander, as the payload of a link request.
@@ -332,6 +337,11 @@ pub enum Command {
         /// `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transport: Option<String>,
+        // Fleet roles (F1)
+        /// For a satellite: the roles it starts with (a preset's, or chosen), applied as it first
+        /// registers. Its defaults when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fleet: Option<Vec<crate::fleet::Duty>>,
     },
     /// Admit a pending device, a client with `scopes` (`read` and `operate` when `None`).
     /// Replies [`crate::Reply::Device`]. Needs `admin`.
@@ -946,6 +956,7 @@ mod tests {
             load: Load { running_runs: 2 },
             backend: None,
             labels: Vec::new(),
+            fleet: None,
         });
         let json = serde_json::to_string(&register).unwrap();
         assert_eq!(
@@ -998,6 +1009,7 @@ mod tests {
             ttl_secs: None,
             host: None,
             transport: None,
+            fleet: None,
         });
         let json = serde_json::to_string(&pair).unwrap();
         assert_eq!(

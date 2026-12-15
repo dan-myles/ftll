@@ -67,6 +67,8 @@ pub struct Server<B> {
     // Build hosts and device mirrors (F1)
     /// This machine's Simlock, for the commander's `device.*`; `None` refuses them.
     pub simlock: Option<crate::devices::Source>,
+    /// The roles it joined for, sent as it registers (fleet roles).
+    pub fleet: Option<Vec<ftll_protocol::fleet::Duty>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -86,7 +88,14 @@ impl<B: Backend> Server<B> {
             builds: None,
             // Build hosts and device mirrors (F1)
             simlock: None,
+            fleet: None,
         }
+    }
+
+    /// The roles it joined for (`ftll join --as`), which its registration carries.
+    pub fn with_fleet(mut self, fleet: Option<Vec<ftll_protocol::fleet::Duty>>) -> Self {
+        self.fleet = fleet;
+        self
     }
 
     // Build hosts and device mirrors (F1)

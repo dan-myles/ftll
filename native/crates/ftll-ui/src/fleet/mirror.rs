@@ -215,6 +215,8 @@ pub fn tab(s: &State, th: &Theme) -> El {
     let picture = picture(s, &lease.id);
     let now = s.sidebar.now();
     let held = crate::machines::ago(th.language, now, lease.since);
+    // Fleet roles (F1): which machine the device is on, and why.
+    let on = super::ran_on(s, &lease.thread, &lease.host, ftll_protocol::fleet::Work::Device);
     let body = col()
         .key("device-tab")
         .w_full()
@@ -252,8 +254,8 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 th,
                 localized!(
                     th,
-                    "Leased to this thread for {held}. Released when the thread settles.",
-                    "Asignado a este hilo desde hace {held}. Se libera cuando el hilo termina."
+                    "On {on}. Leased to this thread for {held}. Released when the thread settles.",
+                    "En {on}. Asignado a este hilo desde hace {held}. Se libera cuando el hilo termina."
                 ),
                 text::UI,
             )

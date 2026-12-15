@@ -160,6 +160,7 @@ impl World {
             load: Load::default(),
             backend: None,
             labels: Vec::new(),
+            fleet: None,
         };
         let now = self.now;
         let registered = self.core().register(registration, "sat-1".into(), now).unwrap();

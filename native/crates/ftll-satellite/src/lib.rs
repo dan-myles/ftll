@@ -525,7 +525,14 @@ where
             // Self-update (U6)
             .with_update(update::Updater::new(config.data_dir.clone()))
             // Build hosts and device mirrors (F1)
-            .with_simlock(Some(devices::Source::Data(config.data_dir.clone()))),
+            .with_simlock(Some(devices::Source::Data(config.data_dir.clone())))
+            // Fleet roles (F1): what it joined for, which its registration carries.
+            .with_fleet(
+                ftll_link::pairing::Joined::load(&config.data_dir)
+                    .ok()
+                    .flatten()
+                    .and_then(|joined| joined.fleet),
+            ),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

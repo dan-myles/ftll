@@ -192,7 +192,9 @@ pub async fn lease(
     let fitting: Vec<(&MachineId, bool)> = hosts
         .iter()
         .filter(|(id, host)| {
-            fits(host, platform)
+            // A draining machine takes no new lease.
+            !host.roles.cordon
+                && fits(host, platform)
                 && fleet::matches(wants, &host.labels)
                 && wanted.as_ref().is_none_or(|w| w == id)
         })

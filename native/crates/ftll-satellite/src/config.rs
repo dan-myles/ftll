@@ -223,6 +223,7 @@ mod tests {
             endpoint: None,
             relay: None,
             addrs: Vec::new(),
+            fleet: None,
         }
         .save(&dir)
         .unwrap();
