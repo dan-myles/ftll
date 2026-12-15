@@ -407,12 +407,16 @@ impl Inner {
                 let mut config = ftll_client::local_config(&self.name);
                 config.remote(remote);
                 self.start(config);
-                self.handle
-                    .update(move |s: &mut State, _| s.joined(attempt, Ok(commander)));
+                self.handle.update(move |s: &mut State, tx| {
+                    // Motion (A1): joined is an answer the person waits on.
+                    s.joined(attempt, Ok(commander));
+                    tx.animated();
+                });
             }
-            Err(error) => self
-                .handle
-                .update(move |s: &mut State, _| s.joined(attempt, Err(error))),
+            Err(error) => self.handle.update(move |s: &mut State, tx| {
+                s.joined(attempt, Err(error));
+                tx.animated();
+            }),
         }
     }
 
@@ -516,7 +520,13 @@ impl machines::Connector for Host {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let handle = self.0.handle.clone();
-        let seen = move |change| handle.update(move |s: &mut State, _| s.nearby_seen(change));
+        // Motion (A1): a commander found or gone on this network moves the list as a beat.
+        let seen = move |change| {
+            handle.update(move |s: &mut State, tx| {
+                s.nearby_seen(change);
+                tx.animated();
+            })
+        };
         match ftll_client::remote::watch_nearby(seen, stop.clone()) {
             Ok(()) => *slot = Some(stop),
             Err(error) => {
@@ -537,7 +547,11 @@ impl machines::Connector for Host {
         std::thread::spawn(move || {
             let phrase_to = inner.handle.clone();
             let phrase = move |words: String| {
-                phrase_to.update(move |s: &mut State, _| s.asked_phrase(attempt, words));
+                // Motion (A1): the six words arriving to compare is an answer the person waits on.
+                phrase_to.update(move |s: &mut State, tx| {
+                    s.asked_phrase(attempt, words);
+                    tx.animated();
+                });
             };
             let outcome = match ftll_client::remote::data_dir() {
                 Some(dir) => ftll_client::remote::ask_blocking(&nearby, &inner.name, &dir, phrase, &cancel),

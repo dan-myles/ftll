@@ -429,23 +429,39 @@ fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
                 .on_press(State::ask_again),
         );
     }
+    // Motion (A1): the title and the lead change with the ask (reaching, the words arrived,
+    // refused) as words: the old clear before the new settle.
+    let form = match (&asking.failed, &asking.words) {
+        (Some(_), _) => "refused",
+        (None, Some(_)) => "words",
+        (None, None) => "reaching",
+    };
     vec![
-        title(
+        theme::motion::words(
             th,
-            match asking.failed {
-                Some(_) => localized!(
-                    th,
-                    "{name} didn't let this Mac in",
-                    "{name} no dejó entrar a este Mac"
-                ),
-                None => localized!(
-                    th,
-                    "Asking {name} to let this Mac in",
-                    "Pidiendo a {name} que deje entrar a este Mac"
-                ),
-            },
+            title(
+                th,
+                match asking.failed {
+                    Some(_) => localized!(
+                        th,
+                        "{name} didn't let this Mac in",
+                        "{name} no dejó entrar a este Mac"
+                    ),
+                    None => localized!(
+                        th,
+                        "Asking {name} to let this Mac in",
+                        "Pidiendo a {name} que deje entrar a este Mac"
+                    ),
+                },
+            )
+            .key(format!("connect-ask-title.{}", asking.failed.is_some())),
         ),
-        text::para(th, lead, text::READ).color(th.ink2),
+        theme::motion::words(
+            th,
+            text::para(th, lead, text::READ)
+                .key(format!("connect-ask-lead.{form}"))
+                .color(th.ink2),
+        ),
     ]
     .into_iter()
     .chain(
@@ -519,9 +535,23 @@ fn nearby(s: &State, th: &Theme, found: &[ftll_client::Nearby]) -> El {
 /// What connecting to a commander shows, whether in the dialog (from Machines) or in setup's
 /// own frame (Roles, O2): the commanders on this network, the link field, or an ask under way.
 pub(crate) fn connect_body(s: &State, th: &Theme) -> Option<Vec<El>> {
+    // Motion (A1): picking a commander and asking one are two forms of the sheet, each a screen
+    // of its own: the new one fades in and the old goes at once, so their titles and leads never
+    // swap in place.
+    let (form, body) = connect_form(s, th)?;
+    Some(vec![theme::motion::screen(
+        col()
+            .key(format!("connect-form.{form}"))
+            .w_full()
+            .gap(space::X4)
+            .children(body),
+    )])
+}
+
+fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
     let connect = s.machines.connect.as_ref()?;
     if let Some(ask) = &connect.asking {
-        return Some(asking(s, th, ask));
+        return Some(("asking", asking(s, th, ask)));
     }
     let busy = connect.busy.is_some();
     let field = text_input(&connect.link, th.text(text::CODE))
@@ -630,7 +660,7 @@ pub(crate) fn connect_body(s: &State, th: &Theme) -> Option<Vec<El>> {
             .on_press(State::close_connect),
         connect_button,
     ]));
-    Some(out)
+    Some(("pick", out))
 }
 
 fn connect(s: &State, th: &Theme) -> Option<El> {

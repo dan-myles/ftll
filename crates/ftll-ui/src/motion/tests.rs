@@ -1362,6 +1362,23 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("sidebar-toast", "palette-over-toast", |s, tx| {
             s.toggle_palette(tx)
         }),
+        // O2's join (#386): asking a commander on this network, its six words arriving, and
+        // stopping.
+        ("machines-connect-asking", "words", |s, _| {
+            if let Some(asking) = s.machines.connect.as_mut().and_then(|c| c.asking.as_mut()) {
+                asking.words = match asking.words {
+                    Some(_) => None,
+                    None => Some("amber orbit canvas delta ember fjord".into()),
+                };
+            }
+        }),
+        ("machines-connect-asking", "stop-asking", |s, _| {
+            if s.machines.connect.as_ref().is_some_and(|c| c.asking.is_some()) {
+                s.stop_asking();
+            } else {
+                crate::machines::scenes::connect_asking(s);
+            }
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
