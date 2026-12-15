@@ -1,32 +1,374 @@
 //! The commander's secret store (K2, `docs/SECRETS.md`): where secrets kept by reference live.
-//! Callers keep a [`ftll_secrets::SecretRef`] in their own state and resolve it here, from a
-//! blocking thread, only for as long as one use needs it.
+//!
+//! - The operator's choice of store (keychain, their vault through a helper, or Deadbolt) is a row
+//!   in the `secrets` subject, so it moves with the commander's database.
+//! - Every reference made through [`Commander::secrets`] is recorded there too (never a value), so
+//!   Settings › Secrets can list them and a moved commander can say which it can't read.
+//!
+//! Callers keep a [`SecretRef`] in their own state and resolve it from a blocking thread, only for
+//! as long as one use needs it, and **never while holding the commander's lock**: the recording
+//! takes it.
 
-use std::path::Path;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use ftll_secrets::SecretStore;
+use ftll_protocol::placement::Delivery;
+use ftll_protocol::secret::{Command, Info, Overview, Readable, Reply, Status, Store};
+use ftll_protocol::{ErrorCode, RpcError};
+use ftll_secrets::deadbolt::{DeadboltConfig, DeadboltStore};
+use ftll_secrets::helper::{HelperConfig, HelperStore};
 use ftll_secrets::keychain::KeychainStore;
+use ftll_secrets::{Metadata, SecretError, SecretName, SecretRef, SecretStore, SecretValue};
+use ftll_store::Subject;
+use rusqlite::{Connection, OptionalExtension, params};
 
-/// The active store. The OS keychain unless something else is set.
+use crate::Commander;
+use crate::server::Inner;
+
+/// The secrets subject. A step on main never changes.
+pub const SECRETS: Subject = Subject {
+    name: "secrets",
+    steps: &[
+        // 1: the store the operator chose (one row; none is the keychain), and every reference.
+        "
+    CREATE TABLE secret_store (id INTEGER PRIMARY KEY CHECK (id = 1), store TEXT NOT NULL);
+    CREATE TABLE secret_refs (
+        scheme TEXT NOT NULL,
+        name TEXT NOT NULL,
+        reference TEXT NOT NULL,
+        PRIMARY KEY (scheme, name)
+    );
+    ",
+    ],
+    legacy: &[],
+};
+
+/// The store the operator chose, from the database.
+pub fn chosen(conn: &Connection) -> rusqlite::Result<Store> {
+    let text: Option<String> = conn
+        .query_row("SELECT store FROM secret_store WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(text
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Store::Keychain))
+}
+
+fn choose(conn: &Connection, store: &Store) -> rusqlite::Result<()> {
+    let text = serde_json::to_string(store).expect("a store serializes");
+    conn.execute(
+        "INSERT INTO secret_store (id, store) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET store = ?1",
+        params![text],
+    )?;
+    Ok(())
+}
+
+fn references(conn: &Connection) -> rusqlite::Result<Vec<SecretRef>> {
+    let mut statement = conn.prepare("SELECT reference FROM secret_refs ORDER BY name, scheme")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        // A row this build can't read (a newer scheme) is left alone, not dropped.
+        if let Ok(reference) = serde_json::from_str(&row?) {
+            out.push(reference);
+        }
+    }
+    Ok(out)
+}
+
+fn record(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO secret_refs (scheme, name, reference) VALUES (?1, ?2, ?3)
+         ON CONFLICT (scheme, name) DO UPDATE SET reference = ?3",
+        params![
+            reference.scheme.as_str(),
+            reference.name.as_str(),
+            serde_json::to_string(reference).expect("a reference serializes")
+        ],
+    )?;
+    Ok(())
+}
+
+fn forget(conn: &Connection, reference: &SecretRef) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM secret_refs WHERE scheme = ?1 AND name = ?2",
+        params![reference.scheme.as_str(), reference.name.as_str()],
+    )?;
+    Ok(())
+}
+
+/// The store `choice` names, with the keychain's file store under `dir`.
+pub fn open(choice: &Store, dir: &Path) -> Arc<dyn SecretStore> {
+    match choice {
+        Store::Keychain => Arc::new(KeychainStore::open(dir)),
+        Store::Helper { argv } => Arc::new(HelperStore::new(HelperConfig { argv: argv.clone() })),
+        Store::Deadbolt { program, vault } => Arc::new(DeadboltStore::new(DeadboltConfig {
+            program: PathBuf::from(program),
+            vault: vault.clone(),
+            env: Vec::new(),
+        })),
+    }
+}
+
+/// The active store, and the lock the recording takes.
 pub struct Secrets {
-    store: RwLock<Arc<dyn SecretStore>>,
+    dir: PathBuf,
+    store: RwLock<(Store, Arc<dyn SecretStore>)>,
+    inner: Arc<Mutex<Inner>>,
 }
 
 impl Secrets {
-    /// The OS keychain, or the file store in `dir` under `FTLL_KEYCHAIN=file`.
-    pub fn new(dir: &Path) -> Self {
+    pub(crate) fn new(dir: &Path, choice: Store, inner: Arc<Mutex<Inner>>) -> Self {
+        let store = open(&choice, dir);
         Self {
-            store: RwLock::new(Arc::new(KeychainStore::open(dir))),
+            dir: dir.to_owned(),
+            store: RwLock::new((choice, store)),
+            inner,
         }
     }
 
-    pub fn store(&self) -> Arc<dyn SecretStore> {
+    fn active(&self) -> (Store, Arc<dyn SecretStore>) {
         self.store.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Makes `store` the active one: tests, and the operator choosing a vault.
-    pub fn set(&self, store: Arc<dyn SecretStore>) {
-        *self.store.write().unwrap_or_else(PoisonError::into_inner) = store;
+    /// The active store, recording every reference it makes, rotates or forgets.
+    pub fn store(&self) -> Arc<dyn SecretStore> {
+        Arc::new(Recorded {
+            store: self.active().1,
+            inner: self.inner.clone(),
+        })
     }
+
+    /// Makes `store` the active one, as `choice` (tests use a memory store).
+    pub fn set(&self, choice: Store, store: Arc<dyn SecretStore>) {
+        *self.store.write().unwrap_or_else(PoisonError::into_inner) = (choice, store);
+    }
+
+    fn run<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T, SecretError> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        f(inner.core.conn()).map_err(|error| SecretError::Failed {
+            reason: format!("the commander's database: {error}"),
+        })
+    }
+
+    /// The page: the store, its status and every secret's state. Blocking: it asks the store
+    /// about each secret (each value is dropped at once).
+    pub fn overview(&self) -> Result<Overview, SecretError> {
+        let (choice, store) = self.active();
+        let status = store.status();
+        let blocked = SecretError::from_status(status.clone()).map(|error| error.to_string());
+        let secrets = self
+            .run(references)?
+            .into_iter()
+            .map(|reference| {
+                let readable = if reference.scheme != store.scheme() {
+                    Readable::Elsewhere
+                } else if let Some(message) = &blocked {
+                    Readable::Blocked {
+                        message: message.clone(),
+                    }
+                } else {
+                    match store.resolve(&reference) {
+                        Ok(_) => Readable::Ok,
+                        Err(SecretError::NotFound { .. }) => Readable::Missing,
+                        Err(error) => Readable::Blocked {
+                            message: error.to_string(),
+                        },
+                    }
+                };
+                Info {
+                    scheme: reference.scheme.to_string(),
+                    name: reference.name.to_string(),
+                    version: reference.version,
+                    label: reference.metadata.label,
+                    owner: reference.metadata.owner,
+                    created_ms: reference.metadata.created_ms,
+                    updated_ms: reference.metadata.updated_ms,
+                    readable,
+                }
+            })
+            .collect();
+        Ok(Overview {
+            portable: store.scheme().survives_a_move(),
+            store: choice,
+            describe: store.describe(),
+            status: match status {
+                ftll_secrets::Status::Ok => Status::Ok,
+                ftll_secrets::Status::Locked { hint } => Status::Locked { hint },
+                ftll_secrets::Status::Unavailable { reason } => Status::Unavailable { reason },
+                ftll_secrets::Status::NotAuthorized { hint } => Status::NotAuthorized { hint },
+            },
+            secrets,
+        })
+    }
+
+    /// Keeps secrets in `choice` from now on, durably.
+    pub fn use_store(&self, choice: Store) -> Result<(), SecretError> {
+        self.run(|conn| choose(conn, &choice))?;
+        let store = open(&choice, &self.dir);
+        self.set(choice, store);
+        Ok(())
+    }
+
+    /// Sets `name` in the active store: rotates it if it's there, files it if not (keeping the
+    /// label and owner of a reference kept elsewhere).
+    pub fn set_value(&self, name: &SecretName, value: &SecretValue) -> Result<(), SecretError> {
+        let store = self.store();
+        let known = self.run(references)?;
+        let here = known
+            .iter()
+            .find(|reference| reference.name == *name && reference.scheme == store.scheme());
+        if let Some(reference) = here {
+            match store.rotate(reference, value) {
+                Err(SecretError::NotFound { .. }) => {}
+                done => return done.map(drop),
+            }
+        }
+        let metadata = known
+            .iter()
+            .find(|reference| reference.name == *name)
+            .map(|reference| Metadata {
+                label: reference.metadata.label.clone(),
+                owner: reference.metadata.owner.clone(),
+                ..Metadata::default()
+            })
+            .unwrap_or_default();
+        match store.put(name, value, metadata.clone()) {
+            // Filed by someone without a reference here (a crash before the row): replace it.
+            Err(SecretError::Exists { .. }) => store
+                .rotate(
+                    &SecretRef {
+                        scheme: store.scheme(),
+                        name: name.clone(),
+                        version: 1,
+                        metadata,
+                    },
+                    value,
+                )
+                .map(drop),
+            done => done.map(drop),
+        }
+    }
+
+    /// Forgets every secret named `name`, wherever its reference points that this commander can
+    /// reach, and drops the references.
+    pub fn remove(&self, name: &SecretName) -> Result<(), SecretError> {
+        let store = self.store();
+        for reference in self.run(references)? {
+            if reference.name != *name {
+                continue;
+            }
+            if reference.scheme == store.scheme() {
+                store.delete(&reference)?;
+            } else {
+                // Its store isn't this one: drop only the reference.
+                self.run(|conn| forget(conn, &reference))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A store that records the references it makes in the commander's database.
+struct Recorded {
+    store: Arc<dyn SecretStore>,
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl Recorded {
+    fn write(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<()>) -> Result<(), SecretError> {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        f(inner.core.conn()).map_err(|error| SecretError::Failed {
+            reason: format!("the commander's database: {error}"),
+        })
+    }
+}
+
+impl SecretStore for Recorded {
+    fn scheme(&self) -> ftll_secrets::Scheme {
+        self.store.scheme()
+    }
+
+    fn describe(&self) -> String {
+        self.store.describe()
+    }
+
+    fn status(&self) -> ftll_secrets::Status {
+        self.store.status()
+    }
+
+    fn resolve(&self, reference: &SecretRef) -> Result<SecretValue, SecretError> {
+        self.store.resolve(reference)
+    }
+
+    fn put(
+        &self,
+        name: &SecretName,
+        value: &SecretValue,
+        metadata: Metadata,
+    ) -> Result<SecretRef, SecretError> {
+        let reference = self.store.put(name, value, metadata)?;
+        self.write(|conn| record(conn, &reference))?;
+        Ok(reference)
+    }
+
+    fn rotate(&self, reference: &SecretRef, value: &SecretValue) -> Result<SecretRef, SecretError> {
+        let next = self.store.rotate(reference, value)?;
+        self.write(|conn| record(conn, &next))?;
+        Ok(next)
+    }
+
+    fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        self.store.delete(reference)?;
+        self.write(|conn| forget(conn, reference))
+    }
+}
+
+fn refused(error: SecretError) -> RpcError {
+    let code = if error.is_access() {
+        ErrorCode::Conflict
+    } else {
+        ErrorCode::BadRequest
+    };
+    RpcError::new(code, error.to_string())
+}
+
+/// Answers one `secret.*` command from an app.
+pub async fn command(
+    commander: &Arc<Commander>,
+    command: Command,
+    delivery: Delivery,
+) -> Result<ftll_protocol::Reply, RpcError> {
+    if !delivery.is_now() {
+        return Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "secrets change only while the commander is reachable; this is never queued",
+        ));
+    }
+    command
+        .validate()
+        .map_err(|error| RpcError::new(ErrorCode::BadRequest, error))?;
+    let commander = commander.clone();
+    tokio::task::spawn_blocking(move || {
+        let secrets = commander.secrets_state();
+        let name = |name: &str| SecretName::new(name).map_err(refused);
+        match command {
+            Command::Overview => {}
+            Command::UseStore { store } => secrets.use_store(store).map_err(refused)?,
+            Command::Set { name: which, value } => {
+                let secret = SecretValue::new(value.expose());
+                // The protocol's copy zeroes itself as it goes.
+                drop(value);
+                secrets.set_value(&name(&which)?, &secret).map_err(refused)?;
+            }
+            Command::Remove { name: which } => secrets.remove(&name(&which)?).map_err(refused)?,
+        }
+        secrets
+            .overview()
+            .map(|overview| ftll_protocol::Reply::Secret(Reply::Overview(overview)))
+            .map_err(refused)
+    })
+    .await
+    .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?
 }

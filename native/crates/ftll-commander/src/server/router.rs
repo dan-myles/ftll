@@ -278,6 +278,8 @@ async fn answer(
         Command::Memory(command) => crate::hub::memory::tool::command(commander, id, command).await,
         // BYOK (K1)
         Command::Account(command) => crate::credentials::command(commander, id, command, delivery).await,
+        // Portable secrets (K2)
+        Command::Secret(command) => crate::secrets::command(commander, command, delivery).await,
         Command::Credentials(_) => Err(RpcError::new(
             ErrorCode::BadRequest,
             "only a commander sends credentials.*, to its own satellites",
