@@ -1,15 +1,16 @@
 name: Isolate HOME on a self-hosted Mac
 description: >-
   The self-hosted release runner is a maintainer's own account. Every later step in the job gets a
-  fresh HOME under the runner's temp folder and FTLL's file keychain, so no build or test sees the
-  real ~/.ftll, login keychain or ~/.ssh. Cargo and rustup keep the account's real toolchain, so
-  no step may clean or cache CARGO_HOME (rust-cache runs on hosted runners only).
-  Fails the job if HOME is still the account's home.
+  fresh HOME under the runner's temp folder, FTLL's file keychain, and a CARGO_HOME of the runner's
+  own (kept between runs in its work folder), so no build or test sees or writes the real ~/.ftll,
+  login keychain, ~/.ssh or ~/.cargo. The account's rustup proxies (~/.cargo/bin) stay on PATH and
+  RUSTUP_HOME stays the account's ~/.rustup, read only: the pinned toolchain is already there.
+  Fails the job if HOME or CARGO_HOME is still the account's.
 
 runs:
   using: composite
   steps:
-    - name: A fresh HOME, the file keychain, the real toolchain
+    - name: A fresh HOME, the file keychain, the runner's own CARGO_HOME
       shell: bash
       run: |
         real="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
@@ -17,19 +18,25 @@ runs:
         fresh="$RUNNER_TEMP/home"
         rm -rf "$fresh"
         mkdir -p "$fresh"
+        # Beside the runner's _temp and repository folders, so the registry cache survives runs.
+        cargo_home="$(cd "$RUNNER_WORKSPACE/.." && pwd)/cargo-home"
+        mkdir -p "$cargo_home"
         {
-          echo "CARGO_HOME=${CARGO_HOME:-$real/.cargo}"
-          echo "RUSTUP_HOME=${RUSTUP_HOME:-$real/.rustup}"
+          echo "CARGO_HOME=$cargo_home"
+          echo "RUSTUP_HOME=$real/.rustup"
           echo "HOME=$fresh"
           echo "FTLL_KEYCHAIN=file"
         } >> "$GITHUB_ENV"
-        echo "${CARGO_HOME:-$real/.cargo}/bin" >> "$GITHUB_PATH"
-    - name: HOME is not the account's home
+        # The rustup proxies (cargo, rustc, rustfmt, clippy) only; nothing is installed there.
+        echo "$real/.cargo/bin" >> "$GITHUB_PATH"
+    - name: Nothing points at the account's own files
       shell: bash
       run: |
         real="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
-        if [ "$HOME" = "$real" ] || [ "$HOME" != "$RUNNER_TEMP/home" ] || [ "$FTLL_KEYCHAIN" != file ]; then
-          echo "HOME is $HOME and FTLL_KEYCHAIN is ${FTLL_KEYCHAIN:-unset}: this job would touch the account's own files"
-          exit 1
-        fi
-        echo "HOME is $HOME, FTLL_KEYCHAIN=file, cargo $(cargo --version)"
+        fail() { echo "$1: this job would touch the account's own files"; exit 1; }
+        [ "$HOME" != "$real" ] && [ "$HOME" = "$RUNNER_TEMP/home" ] || fail "HOME is $HOME"
+        [ "${FTLL_KEYCHAIN:-}" = file ] || fail "FTLL_KEYCHAIN is ${FTLL_KEYCHAIN:-unset}"
+        case "${CARGO_HOME:-}" in
+          "" | "$real" | "$real/.cargo" | "$real/.cargo/"*) fail "CARGO_HOME is ${CARGO_HOME:-unset}" ;;
+        esac
+        echo "HOME=$HOME, CARGO_HOME=$CARGO_HOME, FTLL_KEYCHAIN=file, $(cargo --version)"
