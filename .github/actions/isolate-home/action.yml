@@ -2,7 +2,8 @@ name: Isolate HOME on a self-hosted Mac
 description: >-
   The self-hosted release runner is a maintainer's own account. Every later step in the job gets a
   fresh HOME under the runner's temp folder and FTLL's file keychain, so no build or test sees the
-  real ~/.ftll, login keychain or ~/.ssh. Cargo and rustup keep the account's real toolchain.
+  real ~/.ftll, login keychain or ~/.ssh. Cargo and rustup keep the account's real toolchain, so
+  no step may clean or cache CARGO_HOME (rust-cache runs on hosted runners only).
   Fails the job if HOME is still the account's home.
 
 runs:

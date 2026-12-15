@@ -64,7 +64,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Hosted runners only. On the self-hosted Mac, CARGO_HOME is the account's own ~/.cargo, and
+      # rust-cache's post-job cleanup prunes $CARGO_HOME/bin: on 2026-12-15 it deleted that Mac's
+      # rustup (and with it cargo) and its cargo-installed tools. The Mac keeps its target/ anyway.
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: check
           save-if: ${{ github.ref == 'refs/heads/main' }}
