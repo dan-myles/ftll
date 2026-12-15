@@ -686,7 +686,7 @@ impl Store {
     }
 
     /// Keeps the row of a message the backend admitted until the run it went in ends: the backend
-    /// may yet not take it ([`ftll_backend::BackendEventKind::NotTaken`]), and if ftlld stops
+    /// may yet not take it ([`ftll_backend::BackendEventKind::NotTaken`]), and if the satellite stops
     /// first, it is sent again, with its id, to find where it went.
     pub fn sent(&self, item: &TurnItemId) -> Result<()> {
         self.conn()

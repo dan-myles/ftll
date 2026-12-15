@@ -1753,7 +1753,7 @@ fn a_restart_during_approval_keeps_the_thread_resumable() {
         report
             .trace
             .iter()
-            .take_while(|line| !line.contains("ftlld restarts"))
+            .take_while(|line| !line.contains("satellite restarts"))
             .any(|line| line.contains("Running ApprovalRequest")),
         "no pending card: {:?}",
         report.trace
@@ -1791,10 +1791,10 @@ fn a_dead_period_without_visible_work_still_fails() {
     clean(report);
 }
 
-/// A message OpenCode admitted but hadn't taken when ftlld restarted (taking OpenCode's server
+/// A message OpenCode admitted but hadn't taken when the satellite restarted (taking OpenCode's server
 /// with it) is sent again after the restart, with its id: it reaches OpenCode once.
 #[test]
-fn a_message_admitted_when_ftlld_restarted_is_sent_again() {
+fn a_message_admitted_when_the_satellite_restarted_is_sent_again() {
     clean(scripted(
         20,
         |w| w.fixed_tools = Some(2),
@@ -1842,15 +1842,15 @@ fn seed_3051_a_period_after_a_server_death_is_not_the_dead_ones_run() {
 
 // S4: composer's fault-history seeds, one per kind (PR #5's `DEFERRED`).
 
-/// After an ftlld restart, a period OpenCode ran while no daemon listened (a child's report woke
+/// After a satellite restart, a period OpenCode ran while no daemon listened (a child's report woke
 /// the session) never showed: the new daemon took everything stored as history. Each session's
 /// read checkpoint now lives with the thread, so the new daemon reads on from there.
 #[test]
-fn seed_9223_work_done_while_ftlld_was_down_is_told() {
+fn seed_9223_work_done_while_the_satellite_was_down_is_told() {
     clean(crate::simulation::random(9223));
 }
 
-/// A session FTLL starts holds nothing told yet, kept so from its first row: when ftlld died
+/// A session FTLL starts holds nothing told yet, kept so from its first row: when the satellite died
 /// before its first checkpoint was stored, a child's work after the restart, for a call of a
 /// period from before it, never showed.
 #[test]

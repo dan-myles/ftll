@@ -24,7 +24,7 @@ fn message() -> ftll_backend::MessageRef {
 
 const FAKE_PORT: &str = "FTLL_FAKE_OPENCODE_PORT";
 
-/// Not a test: this test binary plays `ftlld --watchdog` when started as one.
+/// Not a test: this test binary plays `ftll --watchdog` when started as one.
 #[test]
 fn watchdog_entry() {
     if std::env::var_os(ftll_opencode::watchdog::SPEC_ENV).is_some() {

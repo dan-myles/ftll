@@ -174,10 +174,10 @@ pub struct Execution {
     /// What it took first wasn't a user's prompt: OpenCode's own work, which may take one of
     /// FTLL's later.
     pub self_started: bool,
-    /// Composer: killed when ftlld restarted, taking its server with it. The daemon that heard
+    /// Composer: killed when the satellite restarted, taking its server with it. The daemon that heard
     /// of it is gone, so how it ended is known only if a replay finds it.
     pub restart_killed: bool,
-    /// Composer: it existed when ftlld restarted, so the new daemon learns of it only from a replay
+    /// Composer: it existed when the satellite restarted, so the new daemon learns of it only from a replay
     /// of its message that went out.
     pub before_restart: bool,
     /// Transcript: a child session's period.
@@ -296,7 +296,7 @@ pub struct World {
     outbox: VecDeque<Value>,
     frames: mpsc::UnboundedSender<Frame>,
     /// Interrupts sent and not yet answered, by session and the server they went to: one to a
-    /// server that died (with ftlld, say) is moot.
+    /// server that died (with the satellite, say) is moot.
     interrupts_out: BTreeMap<(String, u64), u32>,
     hold_interrupts: watch::Sender<bool>,
     hold_messages: watch::Sender<bool>,

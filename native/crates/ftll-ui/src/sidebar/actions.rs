@@ -305,7 +305,7 @@ impl State {
             return;
         };
         let title = std::mem::take(&mut self.sidebar.rename).text.trim().to_owned();
-        // As in ftlld: the same text with the backend still owning the title is a rename, since it
+        // As in the satellite: the same text with the backend still owning the title is a rename, since it
         // makes the title the user's.
         let unchanged = self
             .sidebar_thread(&thread)

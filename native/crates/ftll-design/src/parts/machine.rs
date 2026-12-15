@@ -150,7 +150,7 @@ pub enum MachineState {
     Online,
     Busy,
     Offline,
-    /// Its ftlld speaks another protocol version.
+    /// Its satellite speaks another protocol version.
     Mismatch,
     /// Joining: the code on both screens must match.
     Pairing,

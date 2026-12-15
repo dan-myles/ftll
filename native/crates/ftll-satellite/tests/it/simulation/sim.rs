@@ -47,7 +47,7 @@ pub enum Action {
     Retry(usize),
     /// Composer: gives up on session n's first undelivered message.
     Discard(usize),
-    /// Composer: ftlld dies and starts again on its store (OpenCode's server dies with it), and the
+    /// Composer: the satellite dies and starts again on its store (OpenCode's server dies with it), and the
     /// client sends again what was unanswered, with the same ids.
     Restart,
     Stop(usize, Target),
@@ -364,10 +364,10 @@ impl Sim {
         });
     }
 
-    /// Composer: ftlld dies and starts again on its store. OpenCode's server goes with it (its
+    /// Composer: the satellite dies and starts again on its store. OpenCode's server goes with it (its
     /// watchdog). The client sends again, with the same ids, what the dead daemon never answered.
     async fn restart(&mut self) {
-        self.check.trace.push("  ftlld restarts".into());
+        self.check.trace.push("  satellite restarts".into());
         self.orchestrator.halt();
         {
             let mut w = lock(&self.world);
@@ -2014,7 +2014,7 @@ impl Sim {
                 .as_ref()
                 .and_then(|run| last_of.get(run))
                 .is_some_and(|last| *last > index);
-            // Composer: ftlld restarted with its run going. What the dead daemon hadn't heard is
+            // Composer: the satellite restarted with its run going. What the dead daemon hadn't heard is
             // lost with it, unless a replay after the restart found it in OpenCode: then it went to
             // the replay's run, which is checked as any other.
             let end_of = |run: &Option<RunId>| {
@@ -2343,7 +2343,7 @@ impl Sim {
 }
 
 /// What must hold after every step, checked on the daemon's log as it grows.
-/// How a run going when ftlld stopped ends once it starts again.
+/// How a run going when the satellite stopped ends once it starts again.
 const RESTARTED: &str = "ftlld restarted";
 /// How a run ends when a Stop came before its message went out.
 const UNSENT: &str = "stopped before the prompt was sent";

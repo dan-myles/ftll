@@ -33,7 +33,7 @@ pub struct ServerConfig {
     pub pidfile: Option<PathBuf>,
     pub ready_timeout: Duration,
     pub deadlines: Deadlines,
-    /// How to start the watchdog; `ftlld --watchdog` unless a test says otherwise.
+    /// How to start the watchdog; `ftll --watchdog` unless a test says otherwise.
     pub watchdog: Launch,
     /// Extra environment for `opencode serve`, such as where it keeps its config and data.
     pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
@@ -168,7 +168,7 @@ pub fn reap(pidfile: &Path) {
     }
     tracing::warn!(
         pid = record.pid,
-        "stopping an opencode serve a previous ftlld left running"
+        "stopping an opencode serve a previous satellite left running"
     );
     // The group id can't name another group while this one still has members, so a group that
     // stays non-empty from the TERM on is still the one verified above.

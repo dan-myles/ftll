@@ -1,4 +1,4 @@
-//! Regressions from the re-review of #5: what ftlld does with messages admitted before a restart
+//! Regressions from the re-review of #5: what the satellite does with messages admitted before a restart
 //! that the backend may not have. Each case seeds the outbox as a crash would leave it, reopens,
 //! and races the user's next commands against the replay. A command for a thread with deliveries
 //! from before the restart recovers them first, under that thread's gate, whether or not the
@@ -234,7 +234,7 @@ fn crashed(count: usize) -> (tempfile::TempDir, Vec<ThreadId>, Vec<TurnItemId>) 
     (dir, threads, items)
 }
 
-/// ftlld starting again on the database `crashed` left.
+/// The satellite starting again on the database `crashed` left.
 fn restart(dir: tempfile::TempDir, threads: Vec<ThreadId>, items: Vec<TurnItemId>) -> Setup {
     let backend = Arc::new(Mock::default());
     let store = Store::open(&dir.path().join("db")).unwrap();
@@ -445,7 +445,7 @@ async fn a_retry_accepted_before_a_crash_is_sent_once_after_it() {
     assert_eq!(s.snapshot(0).await.undelivered.len(), 1);
     s.backend.fail.store(false, Ordering::SeqCst);
 
-    // The retry commits, then ftlld dies inside the send, before the backend has it.
+    // The retry commits, then the satellite dies inside the send, before the backend has it.
     s.backend.hold_next.store(true, Ordering::SeqCst);
     let retry = Command::DeliveryRetry {
         thread: s.threads[0].clone(),
@@ -465,7 +465,7 @@ async fn a_retry_accepted_before_a_crash_is_sent_once_after_it() {
     } = s;
     assert!(
         dead.sent.lock().unwrap().is_empty(),
-        "the first ftlld never sent it"
+        "the first satellite never sent it"
     );
 
     let s = restart(dir, threads, items);
@@ -920,7 +920,7 @@ async fn removing_a_message_never_sent_takes_it_out() {
     assert!(!after.items.iter().any(|i| Some(&i.id) == queued.item.as_ref()));
 }
 
-/// The database ftlld leaves if it stops right after a message came back to the queue: the
+/// The database the satellite leaves if it stops right after a message came back to the queue: the
 /// message (possibly received) at the head, linked to its item and row, and the backend's run
 /// ended with `outcome`.
 fn returned_at_stop(outcome: RunOutcome) -> Setup {

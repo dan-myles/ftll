@@ -1,6 +1,6 @@
 //! What OpenCode is told about permissions, answering its requests, and reading back what waits.
 //!
-//! FTLL decides every permission itself (`ftlld`'s `approvals`): every session it starts carries
+//! FTLL decides every permission itself (the satellite's `approvals`): every session it starts carries
 //! one fixed rule that asks FTLL before any action, and subagent sessions copy it when they start.
 //! OpenCode's own rules can't be kept equal to what FTLL shows (a child copies its parent's rules
 //! before it is listed, and saved grants turn `ask` into `allow`), so they never change. FTLL never

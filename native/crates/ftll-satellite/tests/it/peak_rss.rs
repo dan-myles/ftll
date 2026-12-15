@@ -1,4 +1,4 @@
-//! One 50 MB message through ftlld, for measuring peak memory: run it alone under
+//! One 50 MB message through the satellite, for measuring peak memory: run it alone under
 //! `/usr/bin/time -l` (macOS) or `-v` (Linux), with `FTLL_RSS_SEND=0` for the baseline.
 //! `cargo test --release -p ftll-satellite --test it peak_rss:: -- --ignored`
 

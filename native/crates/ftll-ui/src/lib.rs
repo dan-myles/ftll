@@ -1,8 +1,8 @@
 //! FTLL's interface: state, views and scenes, with no platform code.
 //!
-//! The hosts in `apps/` (desktop now; web and mobile later) only call [`run`]. Anything the UI needs
-//! from a machine (files, git, terminals, agents) comes from `ftlld` through `ftll-client`, never
-//! from the local filesystem, so a remote machine looks the same as this one.
+//! The hosts in `native/apps/` (desktop now; web and mobile later) only call [`run`]. Anything the
+//! UI needs from a machine (files, git, terminals, agents) comes from the commander through
+//! `ftll-client`, never from the local filesystem, so a remote machine looks the same as this one.
 //!
 //! One folder per area, so work on one area stays out of the others:
 //!

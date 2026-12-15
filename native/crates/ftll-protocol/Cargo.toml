@@ -1,6 +1,6 @@
 [package]
 name = "ftll-protocol"
-description = "Wire types between FTLL clients and the ftlld daemon"
+description = "Messages between FTLL apps and machines"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
