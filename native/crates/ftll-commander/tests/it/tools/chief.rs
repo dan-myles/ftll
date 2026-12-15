@@ -616,9 +616,13 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
     assert!(matches!(first, Reply::Chief(wire::Reply::Errand { .. })));
     let mut other = Client::connect_as(world.addr, Some(commander.trust().local_credential())).await;
     assert_eq!(app.command(hang("first")).await.unwrap(), first);
-    let (a, b) = tokio::join!(app.command(hang("second")), other.command(hang("third")));
-    let refused = match (a, b) {
-        (Ok(_), Err(e)) | (Err(e), Ok(_)) => e,
+    let (a, b) = tokio::join!(
+        app.command_with("second".into(), hang("second"), Default::default()),
+        other.command_with("third".into(), hang("third"), Default::default())
+    );
+    let (lost, refused) = match (a, b) {
+        (Ok(_), Err(e)) => ("third", e),
+        (Err(e), Ok(_)) => ("second", e),
         outcomes => panic!("only one slot remained: {outcomes:?}"),
     };
     assert!(refused.message.contains("two errands"), "{refused}");
@@ -663,6 +667,12 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
         )
         .unwrap();
     assert_eq!(count, 4);
+    assert_eq!(
+        app.command_with(lost.into(), hang(lost), Default::default())
+            .await
+            .unwrap_err(),
+        refused
+    );
 
     // Crash after scratch creation with no send receipt. After the deadline
     // the driver can ask again, but the satellite must not start a late run.

@@ -24,7 +24,10 @@ pub const STEP_4: &str = "
     ALTER TABLE chief_errands ADD COLUMN deadline INTEGER;
     ALTER TABLE chief_errands ADD COLUMN turns INTEGER;
     ALTER TABLE chief_errands ADD COLUMN result TEXT;
-    CREATE TABLE chief_errand_requests (request TEXT PRIMARY KEY, errand TEXT NOT NULL);
+    CREATE TABLE chief_errand_requests (
+        request TEXT PRIMARY KEY, errand TEXT, refusal TEXT,
+        CHECK ((errand IS NULL) != (refusal IS NULL))
+    );
     CREATE INDEX chief_errands_active ON chief_errands (settled, at);
     CREATE INDEX chief_errands_recent ON chief_errands ((settled IS NULL) DESC, at DESC);
     CREATE UNIQUE INDEX chief_errands_thread ON chief_errands (thread);
@@ -60,14 +63,17 @@ pub async fn start(
             let conn = core.conn();
             if let Some(existing) = conn
                 .query_row(
-                    "SELECT errand FROM chief_errand_requests WHERE request = ?1",
+                    "SELECT errand, refusal FROM chief_errand_requests WHERE request = ?1",
                     [request.as_str()],
-                    |r| r.get::<_, String>(0),
+                    |r| match r.get::<_, Option<String>>(0)? {
+                        Some(id) => Ok(Ok(id)),
+                        None => Ok(Err(RpcError::new(ErrorCode::Conflict, r.get::<_, String>(1)?))),
+                    },
                 )
                 .optional()
                 .map_err(internal)?
             {
-                return Ok(existing);
+                return existing;
             }
             spec.check()
                 .map_err(|why| RpcError::new(ErrorCode::BadRequest, why))?;
@@ -89,7 +95,7 @@ pub async fn start(
                 .map_err(internal)?
             {
                 conn.execute(
-                    "INSERT INTO chief_errand_requests VALUES (?1, ?2)",
+                    "INSERT INTO chief_errand_requests (request, errand) VALUES (?1, ?2)",
                     params![request.as_str(), existing],
                 )
                 .map_err(internal)?;
@@ -124,6 +130,11 @@ pub async fn start(
             };
             if let Err(why) = check {
                 core.write(Vec::new(), |tx| {
+                    // A lost refusal must not become a launch when a slot frees up.
+                    tx.execute(
+                        "INSERT INTO chief_errand_requests (request, refusal) VALUES (?1, ?2)",
+                        params![request.as_str(), why],
+                    )?;
                     guard::audit(
                         tx,
                         &request,
@@ -146,7 +157,7 @@ pub async fn start(
                     ],
                 )?;
                 tx.execute(
-                    "INSERT INTO chief_errand_requests VALUES (?1, ?2)",
+                    "INSERT INTO chief_errand_requests (request, errand) VALUES (?1, ?2)",
                     params![request.as_str(), id],
                 )?;
                 guard::reserve(tx, &key(&id, "reserve"), launch, now)?;
