@@ -1264,7 +1264,7 @@ async fn an_execution_opencode_starts_itself_is_a_run_with_its_items() {
     assert_eq!(ends(&got), [&RunOutcome::Completed], "and it ends: {got:?}");
 }
 
-// Regressions from the review of 7842ac9: each failed there.
+// Regressions: each failed before its fix.
 
 fn run(id: &str) -> RunId {
     RunId::from(id)
