@@ -77,7 +77,8 @@ it routes each command to the satellite that owns the thread or project, and ser
 from its mirror, also while that satellite is offline. `ftll up`, the default install, runs the
 commander and this machine's satellite in one process over an in-memory link; `ftll commander` runs
 a commander alone, for satellites started with `--commander ADDR` or paired with `ftll join`. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md). To set up a headless commander or satellite and connect a MacBook to it, see
+[docs/HEADLESS.md](docs/HEADLESS.md).
 
 ## Repository
 
