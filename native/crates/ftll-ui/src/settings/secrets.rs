@@ -23,7 +23,7 @@ use rune::{El, TextEdit, col, row, text_input};
 use super::view::{action_row, card, failure};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status as Mark, Theme, radius, space, text};
+use crate::theme::{self, Status as Mark, Theme, glass, radius, space, text};
 
 /// What the Secrets page holds.
 pub struct Secrets {
@@ -187,6 +187,16 @@ fn status_line(th: &Theme, overview: &Overview) -> String {
     }
 }
 
+/// Where a secret whose reference points into another kind of store is.
+fn elsewhere<'a>(th: &'a Theme, scheme: &str) -> &'a str {
+    match scheme {
+        "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the old commander. Replace it to keep it here."),
+        "helper" => th.tr("In your vault, which this commander isn't using now."),
+        "deadbolt" => th.tr("In Deadbolt, which this commander isn't using now."),
+        _ => th.tr("In a store this commander isn't using now."),
+    }
+}
+
 /// `text` with its first letter capitalised: hints come from vaults in any case.
 fn sentence(text: &str) -> String {
     let mut chars = text.chars();
@@ -238,7 +248,7 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
                 } else {
                     th.tr("Remove")
                 },
-                if removing { Tone::Primary } else { Tone::Secondary },
+                if removing { Tone::Primary } else { Tone::Quiet },
             )
             .on_press(move |s: &mut State| s.remove_secret(remove_name.clone())),
         );
@@ -246,9 +256,17 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
         .key(format!("secret-{}", info.name))
         .w_full()
         .child(action_row(th, &info.name, &about, controls));
-    if let Readable::Blocked { message } = &info.readable {
+    // Under the row: where a secret kept elsewhere is, or a secret's own reason when the store
+    // as a whole answers (when it doesn't, the card at the top already says why).
+    let store_ok = secrets.overview.as_ref().is_some_and(|o| o.status == Status::Ok);
+    let caption = match &info.readable {
+        Readable::Elsewhere => Some(elsewhere(th, &info.scheme).to_owned()),
+        Readable::Blocked { message } if store_ok => Some(sentence(message)),
+        _ => None,
+    };
+    if let Some(caption) = caption {
         out = out.child(
-            text::para(th, message, text::UI)
+            text::para(th, caption, text::UI)
                 .color(th.ink3)
                 .px(space::X1)
                 .pb(space::X2),
@@ -411,7 +429,21 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
                 .on_press(|s: &mut State| s.read_secrets()),
         ));
-        out.push(card(th, th.tr("Authorise this commander"), rows));
+        // The one thing on this page waiting on the user: the approvals' bracketed card.
+        let panel = col()
+            .key("secrets-waiting")
+            .w_full()
+            .px(space::X4 + 2.0)
+            .pt(space::X3 + 2.0)
+            .pb(space::X4)
+            .gap(space::X1)
+            .child(text::line(th, th.tr("Authorise this commander"), text::READ_STRONG).color(th.ink))
+            .children(rows);
+        out.push(parts::ticks(
+            glass::approval(th, panel),
+            th.signal,
+            "secrets-authorise-card",
+        ));
     }
 
     out.push(card(
