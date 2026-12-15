@@ -143,6 +143,8 @@ fails with `Not authorized.`, a claim didn't match: compare the policy with the 
 `.github/workflows/web-deploy.yml` runs on every push to main that changes `web/` or the
 workflow, and on Run workflow. Pull requests never run it.
 
+- Until `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` are both set on the `production` environment,
+  the job skips every step with a "Deploy skipped" notice instead of failing.
 - Permissions: `{}` for the workflow; the job alone gets `contents: read` and `id-token: write`.
 - `concurrency: web-deploy-production`, never cancelled midway. A newer push waits and
   replaces any older one still waiting, so production ends on the newest commit.
