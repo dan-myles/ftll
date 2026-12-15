@@ -222,8 +222,13 @@ pub fn poll(s: &mut State) -> bool {
             .latest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A new picture of the same size is only new pixels: `Pixels::set` wakes the window and
+        // its next frame uploads them, so the view isn't built again for it. Only what the view
+        // reads (the first picture, its size, interrupted, failed) rebuilds it (Q2).
         if let Some(picture) = latest.picture.take() {
-            watch.size = (picture.width, picture.height);
+            let size = (picture.width, picture.height);
+            changed |= watch.size != size;
+            watch.size = size;
             match &watch.pixels {
                 Some(pixels) => pixels.set(picture.width, picture.height, picture.rgba),
                 None => {
@@ -231,15 +236,17 @@ pub fn poll(s: &mut State) -> bool {
                         picture.width,
                         picture.height,
                         picture.rgba,
-                    ))
+                    ));
+                    changed = true;
                 }
             }
         }
+        changed |= watch.interrupted != latest.interrupted;
         watch.interrupted = latest.interrupted;
         if let Some(failed) = latest.failed.take() {
             watch.failed = Some(failed);
+            changed = true;
         }
-        changed = true;
     }
     changed
 }

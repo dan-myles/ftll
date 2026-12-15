@@ -479,3 +479,85 @@ fn a_threads_builds_open_in_its_panel_with_artifacts_and_cancel() {
     );
     assert_eq!(super::view::size_words(18_400_000), "17.5 MB");
 }
+
+/// An outbox serving the recorded screen twenty times over, as a device left on would.
+struct LongScreen;
+
+impl Outbox for LongScreen {
+    fn send(&self, _: Command) -> RequestId {
+        RequestId("r".into())
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+
+    fn screen(&self, _: String) -> Option<(ftll_client::ScreenHandle, ftll_client::ScreenEvents)> {
+        let (handle, mut input) = ftll_client::ScreenHandle::channel();
+        let (events, rx) = tokio::sync::mpsc::channel(ftll_client::screen::EVENTS);
+        let clip = include_bytes!("../../../ftll-video/tests/fixtures/screen.h264");
+        let long: Vec<u8> = clip.iter().copied().cycle().take(clip.len() * 20).collect();
+        let stream = ftll_video::simlock_frames_from_annexb(&long, 360, 780, 60);
+        std::thread::spawn(move || {
+            let _ = events.blocking_send(ftll_client::ScreenEvent::Watching);
+            for chunk in stream.chunks(2 * 1024) {
+                if events
+                    .blocking_send(ftll_client::ScreenEvent::Bytes(chunk.to_vec()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            while input.blocking_recv().is_some() {}
+        });
+        Some((handle, rx))
+    }
+}
+
+/// A new picture of the same size is only new pixels: it reaches the screen through
+/// `Pixels::set`, without building the view again (Q2). Every picture rebuilt the whole app view
+/// before, 0.84 ms a picture against 0.34.
+#[test]
+fn a_mirror_picture_repaints_without_building_the_view_again() {
+    if !ftll_video::Decoder::supports(ftll_video::Codec::H264) {
+        return;
+    }
+    let mut state = State::default();
+    scenes::thread_device(&mut state);
+    state.fleet.pictures.clear();
+    state.outbox = Some(Arc::new(LongScreen));
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1440.0, 904.0), env);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    let picture = |rt: &Runtime<State>| match super::mirror::picture(&rt.state, "ftll-t-stream-1") {
+        super::mirror::Picture::Live { pixels, .. } => Some(pixels.signature()),
+        _ => None,
+    };
+    let (mut seen, mut pictures, mut quiet) = (None, 0, 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while pictures < 8 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{pictures} pictures arrived"
+        );
+        let rebuilds = rt.stats.rebuilds;
+        rt.frame(1.0 / 60.0);
+        let now = picture(&rt);
+        if now.is_some() && now != seen {
+            // The first picture makes the mirror's pixels, which the view must place.
+            if seen.is_some() {
+                pictures += 1;
+                quiet += usize::from(rt.stats.rebuilds == rebuilds);
+            }
+            seen = now;
+        }
+        std::thread::yield_now();
+    }
+    assert!(quiet > 0, "every one of {pictures} pictures built the view again");
+}
