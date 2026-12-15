@@ -76,12 +76,14 @@ echo "PASS 2: forge joined with ftll join and is online ($forge)"
 
 # 3. The gateway, the default model, a project on forge.
 bash -c "$API_KEY_CMD" | on_hq accounts add-endpoint gateway --base-url "$BASE_URL" --models "$MODEL" >/dev/null
-on_hq settings set models.default "\"gateway/$MODEL\"" >/dev/null
 app_dir=$sat/site
 mkdir -p "$app_dir" && git -C "$app_dir" init -q -b main && echo '# site' >"$app_dir/README.md"
 git -C "$app_dir" -c user.name=e2e -c user.email=e2e@e2e add -A && git -C "$app_dir" -c user.name=e2e -c user.email=e2e@e2e commit -qm one
 project=$(call project "{\"action\":\"add\",\"path\":\"$app_dir\",\"machine\":\"$forge\"}" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["project"]["id"])')
+# The project's default: the commander pins it on every new thread there. (A global default
+# reaches a satellite with its settings bundle, which a thread made at once can beat.)
+on_hq settings set models.default "gateway/$MODEL" --project "$project" >/dev/null
 echo "PASS 3: gateway/$MODEL is the default; project $project is on forge"
 
 # 4. The client: the real app in a fresh home, by keys.
@@ -126,18 +128,21 @@ echo "PASS 5a: the client runs no ftll up, no child process (no OpenCode) and li
 until_ok "the reply" 120 bash -c "grep -q 'rune-mark end' '$out/app.log'"
 wait "$app_pid" || fail "ftll-desktop exited with $?"
 app_pid=
-threads=$(call thread '{"action":"list"}')
+threads=$(call thread '{"action":"list","scope":"all"}')
 thread=$(echo "$threads" | python3 -c "
 import json, sys
 ts = [t for t in json.load(sys.stdin)['threads'] if t.get('project') == '$project']
-print(ts[0]['id'] if ts else '')")
+print(ts[0]['thread'] if ts else '')")
 [[ -n $thread ]] || fail "no thread in the project: $threads"
 text=$(call thread "{\"action\":\"read\",\"thread\":\"$thread\",\"last\":20}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["text"])')
 echo "$text" | tail -6
 echo "$text" | grep -qi "pong" || fail "no pong in the thread"
+# The model the thread ran on, as the commander's mirror of forge's log records it.
+grep -rqa "gateway/$MODEL" "$hq/data/mirrors" || fail "the thread's log never names gateway/$MODEL"
+grep -rqa "big-pickle" "$hq/data/mirrors" && fail "the thread fell back to opencode/big-pickle"
 machine=$(echo "$threads" | python3 -c "
 import json, sys
-print([t for t in json.load(sys.stdin)['threads'] if t['id'] == '$thread'][0].get('machine', ''))")
+print([t for t in json.load(sys.stdin)['threads'] if t['thread'] == '$thread'][0].get('machine', ''))")
 [[ $machine == "$forge" ]] || fail "the thread ran on '$machine', not forge"
 echo "PASS 4b: the client's thread ran on forge on gateway/$MODEL and answered pong"
 
