@@ -8,6 +8,8 @@ use ftll_protocol::{
     Event, ItemStatus, Placement, RunOutcome, Shelf, StreamItem, ThreadStatus, TurnItemBody,
 };
 
+pub mod machines;
+
 use crate::app::State;
 use crate::motion::{Feed, Step, event};
 

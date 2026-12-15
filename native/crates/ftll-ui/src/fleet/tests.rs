@@ -104,10 +104,16 @@ fn the_switch_moves_between_machines_builds_and_devices() {
 fn a_tile_switch_sets_the_role_for_that_machine_alone() {
     let (mut rt, sent) = runtime_with(scenes::machines);
     // studio is a build and simulator machine: its tile says it runs no threads, and why.
+    // A caption's key, or its key and its words (`key.words`, as motion keys them).
     let words = |rt: &Runtime<State>, key: &str| {
         rt.elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some(key))
+            .filter(|e| e.text.is_some())
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k == key || k.starts_with(&format!("{key}.")))
+            })
             .and_then(|e| e.text)
     };
     // A fixed name; what the state means sits under it.
@@ -777,25 +783,34 @@ fn a_failed_baku_install_retries_from_the_tile_and_unsupported_machines_say_why(
 #[test]
 fn a_tile_greys_what_its_machine_cant_do_with_the_reason() {
     let mut rt = runtime(scenes::machines);
+    // A caption's key, or its key and its words (`key.words`, as motion keys them).
     let words = |rt: &Runtime<State>, key: &str| {
         rt.elements()
             .into_iter()
-            .find(|e| e.key.as_deref() == Some(key))
+            .filter(|e| e.text.is_some())
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k == key || k.starts_with(&format!("{key}.")))
+            })
             .and_then(|e| e.text)
     };
+    // Each line in its place, in order.
+    let cannot = |rt: &Runtime<State>, machine: &str| -> Vec<String> {
+        let prefix = format!("roles-cannot-{machine}-");
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with(&prefix)))
+            .filter_map(|e| e.text)
+            .collect()
+    };
     assert_eq!(
-        (
-            words(&rt, "roles-cannot-studio-0").as_deref(),
-            words(&rt, "roles-cannot-studio-1").as_deref()
-        ),
-        (
-            Some("Xcode builds need macOS"),
-            Some("iOS simulators need macOS with Xcode")
-        )
+        cannot(&rt, "studio"),
+        ["Xcode builds need macOS", "iOS simulators need macOS with Xcode"]
     );
     assert_eq!(
-        words(&rt, "roles-cannot-this-mac-0").as_deref(),
-        Some("Android emulators need the Android SDK")
+        cannot(&rt, "this-mac"),
+        ["Android emulators need the Android SDK"]
     );
     rt.update(|s: &mut State, _| {
         let fleet = s.store.fleet.as_mut().expect("the scene's fleet");

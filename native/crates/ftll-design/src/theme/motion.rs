@@ -210,6 +210,19 @@ pub fn unfold(e: El) -> El {
     .transition_motion(ENTER, EXIT)
 }
 
+/// An [`unfold`] for a tall block (a machine's tile joining the grid) whose arrival sends what is
+/// under it a long way: it shows over the second half of its entrance, once what it pushes is
+/// mostly past its edge, so the two never read through each other. In on [`GLIDE`], out on
+/// [`EXIT`].
+pub fn unfold_late(e: El) -> El {
+    let mut t = Transition::reveal(rune::Edge::Top)
+        .combined(Transition::opacity())
+        .hold_layout();
+    t.insertion.opacity_window = (0.5, 1.0);
+    // On the glide, so its edge trails the room it opens rather than leading it.
+    e.transition(t).transition_motion(GLIDE, EXIT)
+}
+
 /// A confirm that opens in place of a closed form and folds back into it (Change role's offer
 /// becoming its confirm). It unfolds like [`unfold`], but as it folds its words fade out over
 /// the first half of the fold, before the closed form shows where its top line was. Pair it
@@ -232,6 +245,15 @@ pub fn folded(e: El) -> El {
     e.transition(t)
         .transition_motion(ENTER, Anim::INSTANT)
         .motion_intent(rune::MotionIntent::CUT)
+}
+
+/// A mark that leads a line and pushes its words along (a role becoming unavailable): it shows
+/// once the words have moved out of its way, and clears before they move back over its place.
+pub fn lead_mark(e: El) -> El {
+    let mut t = Transition::opacity();
+    t.insertion.opacity_window = (0.7, 1.0);
+    t.removal.opacity_window = (0.5, 1.0);
+    e.transition(t).transition_motion(ENTER, EXIT)
 }
 
 /// Enter without travel: opacity in on [`ENTER`], out on [`EXIT`]. For what arrives where

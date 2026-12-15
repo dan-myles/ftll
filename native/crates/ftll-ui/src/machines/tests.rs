@@ -113,8 +113,16 @@ fn element(rt: &Runtime<State>, key: &str) -> Option<rune::ElementInfo> {
 }
 
 /// What the element keyed `key` reads, as Rune's tree says.
+/// The words under `key`, or under `key.words` as motion keys words that change.
 fn text(rt: &Runtime<State>, key: &str) -> Option<String> {
-    element(rt, key).and_then(|e| e.text)
+    element(rt, key).and_then(|e| e.text).or_else(|| {
+        let words = format!("{key}.");
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting)
+            .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with(&words)))
+            .and_then(|e| e.text)
+    })
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> Option<String> {

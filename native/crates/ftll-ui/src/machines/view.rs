@@ -101,16 +101,24 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .flatten()
                 .enumerate()
                 .map(|(i, (key, name, body))| {
-                    col()
+                    // Motion (A1): a section that comes and goes (a join request) unfolds into
+                    // its room and folds out of it, and the numbers after it change as words.
+                    let section = col()
                         .key(key)
                         .w_full()
-                        .child(theme::instrument::heading(
+                        .child(theme::instrument::heading_numbered(
                             th,
+                            &format!("{key}-index"),
                             i + 1,
                             name,
                             key == "machines-waiting",
                         ))
-                        .child(body)
+                        .child(body);
+                    if key == "machines-waiting" {
+                        theme::motion::unfold(section)
+                    } else {
+                        section
+                    }
                 }),
         );
     // Build hosts and device mirrors (F1): the Builds and Devices tabs take the place of the list.
@@ -231,10 +239,24 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         .gap(space::X2)
         .center_y()
         .flex_wrap();
-    let title = text::display(th, fact).key("machines-fact").color(th.ink);
+    // Motion (A1): the page's fact and line change as words (a machine coming online, a join
+    // request arriving): the old clear, the new land readable.
+    let title = col().key("machines-fact").child(theme::motion::words(
+        th,
+        text::display(th, fact.clone())
+            .key(format!("machines-fact.{fact}"))
+            .color(th.ink),
+    ));
     // Build hosts and device mirrors (F1): Builds and Devices say how busy they are instead.
     let line = crate::fleet::view::tab_line(s, th).unwrap_or(line);
-    let detail = (!line.is_empty()).then(|| text::para(th, line, text::READ).color(th.ink2));
+    let detail = (!line.is_empty()).then(|| {
+        col().key("machines-line").w_full().child(theme::motion::words(
+            th,
+            text::para(th, line.clone(), text::READ)
+                .key(format!("machines-line.{line}"))
+                .color(th.ink2),
+        ))
+    });
     if empty || home_only {
         return col()
             .key("machines-head")
@@ -337,7 +359,7 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
                         ),
                 )
                 .children(device.phrase.as_ref().map(|phrase| parts::phrase(th, phrase)));
-            card.fill(th.panel).border_sides(glass::BOTTOM, th.line)
+            theme::motion::unfold(card.fill(th.panel).border_sides(glass::BOTTOM, th.line))
         }));
     Some(cards)
 }
@@ -687,7 +709,14 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 .map(|rented| crate::boat::view::in_fleet_tile(s, th, rented).px(space::X4)),
         )
         .child(foot.px(space::X4).pb(space::X3));
-    card.border_sides(glass::BOTTOM, th.line_strong)
+    let card = card.border_sides(glass::BOTTOM, th.line_strong);
+    // Motion (A1): a rented machine that just registered unfolds into the grid as its tile in
+    // Boat's strip folds away (`boat::view`).
+    if crate::boat::rented_as(s, &machine.id).is_some() {
+        theme::motion::unfold_late(card)
+    } else {
+        card
+    }
 }
 
 /// Paired apps, one hairline row each.

@@ -60,10 +60,16 @@ fn shown(rt: &Runtime<State>, key: &str) -> bool {
         .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
 }
 
+/// The words under `key`, or under `key.words` as motion keys words that change.
 fn text(rt: &Runtime<State>, key: &str) -> Option<String> {
     rt.elements()
         .into_iter()
-        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .filter(|e| e.text.is_some() && !e.exiting)
+        .find(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k == key || k.starts_with(&format!("{key}.")))
+        })
         .and_then(|e| e.text)
 }
 
