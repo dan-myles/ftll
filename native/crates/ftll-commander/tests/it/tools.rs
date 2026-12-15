@@ -165,6 +165,7 @@ fn json_of(text: &str) -> Value {
 }
 
 struct Fleet {
+    // Bind this when destructuring fleet().await. Dropping it deletes both satellites' live files.
     _root: tempfile::TempDir,
     commander: Arc<Commander>,
     addr: SocketAddr,
@@ -218,6 +219,7 @@ async fn offline(commander: &Commander, id: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agents_follow_up_waits_for_an_offline_machine_but_a_launch_there_does_not() {
     let Fleet {
+        _root,
         commander,
         addr,
         mut app,
@@ -342,6 +344,7 @@ async fn an_agents_follow_up_waits_for_an_offline_machine_but_a_launch_there_doe
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_wait_hears_of_a_follow_up_recorded_after_its_run_finished() {
     let Fleet {
+        _root,
         commander,
         addr,
         mut app,
@@ -426,6 +429,7 @@ async fn a_wait_hears_of_a_follow_up_recorded_after_its_run_finished() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_thread_launches_a_child_on_another_machine_waits_for_it_and_reads_it() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -657,6 +661,7 @@ async fn a_forged_thread_argument_reaches_nothing_outside_the_callers_project() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refused() {
     let Fleet {
+        _root,
         commander: _,
         mut app,
         project,
@@ -693,6 +698,7 @@ async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refus
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ask_user_waits_for_the_users_answer() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -987,6 +993,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_resends_of_a_call_join_it() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

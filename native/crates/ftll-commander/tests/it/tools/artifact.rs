@@ -547,6 +547,7 @@ fn set(key: &str, value: Value) -> Option<wire::KvSet> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_artifacts_store_takes_one_write_at_a_time_and_is_seen_moving() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

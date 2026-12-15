@@ -270,6 +270,18 @@ fn loadout(name: &str, items: Vec<Item>) -> Loadout {
     }
 }
 
+#[tokio::test]
+async fn the_first_push_creates_a_missing_config_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("hq")).await;
+    let mut sat = Daemon::start(&super::prepared(root.path(), "sat")).await;
+    // The applier normally creates this at startup. Remove it before any push can arrive.
+    std::fs::remove_dir(sat.loadout.dir()).unwrap();
+    sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
+    until("the first config push", async || sat.loadout.applied().await).await;
+    assert!(sat.loadout.dir().join("opencode.json").is_file());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_loadout_reaches_every_satellite_and_leaves_exactly_its_files() {
     let mut world = World::new().await;

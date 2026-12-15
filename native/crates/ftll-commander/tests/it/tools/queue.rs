@@ -66,6 +66,7 @@ async fn queue_until(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_each_answer_lands_once() {
     let Fleet {
+        _root,
         commander,
         addr,
         mut app,

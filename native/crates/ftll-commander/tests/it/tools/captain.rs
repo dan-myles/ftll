@@ -69,6 +69,7 @@ async fn session_context(daemon: &Daemon, thread: &ThreadId) -> Option<ftll_prot
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_its_rules() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,

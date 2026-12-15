@@ -56,6 +56,7 @@ fn calling(tool: &str, arguments: Value) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_threads_on_two_machines_talk_and_a_runaway_conversation_is_stopped() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -155,6 +156,7 @@ async fn two_threads_on_two_machines_talk_and_a_runaway_conversation_is_stopped(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn delegate_returns_a_result_checked_against_its_schema() {
     let Fleet {
+        _root,
         commander,
         mut app,
         project,
@@ -353,6 +355,7 @@ async fn post_mcp(addr: SocketAddr, token: &str, message: Value) -> (u16, String
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_outside_agent_launches_a_thread_and_hears_back_and_a_read_only_one_cannot_act() {
     let Fleet {
+        _root,
         commander,
         addr,
         project,
@@ -481,6 +484,7 @@ async fn an_outside_agent_launches_a_thread_and_hears_back_and_a_read_only_one_c
 async fn sixty_threads_an_agent_started_are_all_agents_in_the_shell() {
     use ftll_protocol::{Event, Request, StreamItem};
     let Fleet {
+        _root,
         commander,
         addr,
         mut app,
