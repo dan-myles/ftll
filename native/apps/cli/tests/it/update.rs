@@ -131,11 +131,14 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
 
     // The commander offers whatever is at `offer`; the satellite runs from a folder of its own.
     let offer = root.join("offer");
+    std::fs::create_dir_all(root.join("home")).unwrap();
     let mut commander = Process::new(FTLL);
     commander
         .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
         .arg(root.join("commander"))
-        .env("FTLL_UPDATE_OFFER", &offer);
+        .env("FTLL_UPDATE_OFFER", &offer)
+        // Its auto-updater never sees this machine's services (`spawn` keeps it off GitHub).
+        .env("HOME", root.join("home"));
     let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
     let _commander = Stopping(commander);
     let installed: PathBuf = root.join("sat-bin/ftll");
@@ -156,7 +159,8 @@ async fn a_satellite_takes_its_commanders_build_and_back_and_a_bad_one_rolls_bac
         .arg("--data-dir")
         .arg(root.join("sat"))
         // The broken build's rollback, without the minute a real one gets.
-        .env("FTLL_UPDATE_ROLLBACK_SECS", "15");
+        .env("FTLL_UPDATE_ROLLBACK_SECS", "15")
+        .env("HOME", root.join("home"));
     let (satellite, _) = spawn(satellite, LISTENING, "ftll satellite").unwrap();
     let _satellite = Stopping(satellite);
     let token =
