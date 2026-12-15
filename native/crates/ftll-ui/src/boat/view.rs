@@ -262,8 +262,11 @@ pub fn actions(s: &State, th: &Theme, m: &Rented) -> Foot {
         .filter(|(cid, _)| *cid == id)
         .map(|(_, act)| *act);
     match confirm {
-        Some(act) => Foot::Confirm(
+        // Motion (A1): the confirm unfolds over the tile's foot row and folds back into it, its
+        // words gone before the row shows again (`machines::view::tile` folds the row in).
+        Some(act) => Foot::Confirm(theme::motion::unfold_over(
             col()
+                .key(format!("boat-confirming-{id}"))
                 .w_full()
                 .gap(space::X2)
                 .child(
@@ -285,7 +288,7 @@ pub fn actions(s: &State, th: &Theme, m: &Rented) -> Foot {
                                 .on_press(State::boat_act),
                         ),
                 ),
-        ),
+        )),
         None => {
             let running = m.provider_state == "running";
             let parked = matches!(m.provider_state.as_str(), "stopped" | "errored");

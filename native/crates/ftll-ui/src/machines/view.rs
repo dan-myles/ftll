@@ -706,7 +706,13 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 .on_press(move |s: &mut State| s.ask_revoke(device.clone())),
         );
     }
-    let foot = rented_confirm.unwrap_or(foot);
+    // Motion (A1): a rented machine's row is the closed form its confirm folds back into,
+    // whatever buttons it holds; it shows once the confirm's words have gone.
+    let foot = match rented_confirm {
+        Some(confirm) => confirm,
+        None if is_rented => theme::motion::folded(foot.key(format!("machine-foot-{id}"))),
+        None => foot,
+    };
     let card = col()
         .key(format!("machine-{id}"))
         .role("group")
