@@ -56,6 +56,8 @@ pub enum Page {
     Diffs,
     Worktrees,
     Machines,
+    // Worker tools (B1.6): every machine's roles and tools in one grid.
+    WorkerTools,
     // Roles (O2): what FTLL keeps on this Mac, and removing it.
     ThisMac,
     // Hub finish (H11): each project's swarm.
@@ -71,7 +73,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 19] = [
+    pub const ALL: [Page; 20] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -86,6 +88,8 @@ impl Page {
         Page::Diffs,
         Page::Worktrees,
         Page::Machines,
+        // Worker tools (B1.6)
+        Page::WorkerTools,
         // Roles (O2)
         Page::ThisMac,
         // Hub finish (H11)
@@ -116,6 +120,8 @@ impl Page {
             Page::Diffs => "Diffs",
             Page::Worktrees => "Worktrees",
             Page::Machines => "Machines",
+            // Worker tools (B1.6)
+            Page::WorkerTools => "Worker tools",
             Page::ThisMac => "This Mac",
             // Hub finish (H11)
             Page::Swarms => "Swarms",
@@ -147,6 +153,8 @@ impl Page {
             Page::Diffs => "diffs",
             Page::Worktrees => "worktrees",
             Page::Machines => "machines",
+            // Worker tools (B1.6)
+            Page::WorkerTools => "worker-tools",
             Page::ThisMac => "this-mac",
             // Hub finish (H11)
             Page::Swarms => "swarms",
@@ -188,6 +196,10 @@ impl Page {
             Page::Diffs => "How the diff panel lays changes out.",
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
+            // Worker tools (B1.6)
+            Page::WorkerTools => {
+                "What agents get on each machine. A tool's switch at the top is the default for every machine; a cell sets one machine its own way."
+            }
             Page::ThisMac => "What FTLL keeps on this Mac, and taking all of it back.",
             // Hub finish (H11)
             Page::Swarms => {

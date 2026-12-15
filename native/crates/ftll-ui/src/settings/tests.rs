@@ -1581,3 +1581,60 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
         matches!(command, Command::Secret(secret::Command::Remove { name }) if name == "provider/slack/bot-token")
     );
 }
+
+// Worker tools (B1.6)
+/// The grid writes the same machine settings the Machines tile does: a column's switch sets the
+/// default everywhere, a cell sets one machine, "Use default" takes that back, and a machine that
+/// can't have a tool says why and has no switch.
+#[test]
+fn worker_tools_set_defaults_and_overrides_and_rule_out_what_cant_run() {
+    let (mut rt, sent, _) = runtime(super::scenes::worker_tools);
+    let set = |sent: &Recorder| match sent.last().1 {
+        Command::Settings(settings::Command::Set {
+            key, level, value, ..
+        }) => (key, level, value),
+        other => panic!("{other:?}"),
+    };
+    press(&mut rt, "tools-default-3d");
+    assert_eq!(
+        set(&sent),
+        ("fleet.3d".to_owned(), Level::Global, Some(json!(false))),
+        "the column's switch is the default for every machine"
+    );
+    press(&mut rt, "tools-builds-studio-switch");
+    assert_eq!(
+        set(&sent),
+        (
+            "fleet.build".to_owned(),
+            Level::Machine {
+                machine: "studio".into()
+            },
+            Some(json!(false))
+        ),
+        "a cell is that machine alone"
+    );
+    press(&mut rt, "tools-3d-studio-reset");
+    assert_eq!(
+        set(&sent),
+        (
+            "fleet.3d".to_owned(),
+            Level::Machine {
+                machine: "studio".into()
+            },
+            None
+        ),
+        "Use default takes the machine's own value away"
+    );
+    assert!(
+        rt.find("tools-3d-pi-why").is_some(),
+        "the Pi says why it has no 3D"
+    );
+    assert!(
+        rt.find("tools-3d-pi-switch").is_none(),
+        "and has nothing to switch"
+    );
+    assert!(
+        rt.find("tools-3d-this-mac-reset").is_none(),
+        "this Mac follows the default"
+    );
+}

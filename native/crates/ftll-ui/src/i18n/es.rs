@@ -5,6 +5,25 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         // Build hosts and device mirrors (F1)
         "Stream interrupted" => "Transmisión interrumpida",
         "Setting Simlock up…" => "Configurando Simlock…",
+        // Worker tools (B1.6)
+        "Worker tools" => "Herramientas de los equipos",
+        "What agents get on each machine. A tool’s switch at the top is the default for every machine; a cell sets one machine its own way." => {
+            "Lo que reciben los agentes en cada equipo. El interruptor de arriba es el valor por defecto para todos; una celda ajusta un equipo por su cuenta."
+        }
+        "What agents get on each machine. A tool's switch at the top is the default for every machine; a cell sets one machine its own way." => {
+            "Lo que reciben los agentes en cada equipo. El interruptor de arriba es el valor por defecto para todos; una celda ajusta un equipo por su cuenta."
+        }
+        "Roles and tools" => "Funciones y herramientas",
+        "Simulators" => "Simuladores",
+        "Set here" => "Ajustado aquí",
+        "Use default" => "Usar el valor por defecto",
+        "Installing…" => "Instalando…",
+        "Didn't install" => "No se instaló",
+        "Not on this machine" => "No en este equipo",
+        "No machines yet. Pair one on the Machines screen." => {
+            "Aún no hay equipos. Empareja uno en la pantalla Equipos."
+        }
+        "Waiting for the commander's settings…" => "Esperando los ajustes del commander…",
         // Baku (B1)
         "3D" => "3D",
         "Drag to orbit" => "Arrastra para girar",

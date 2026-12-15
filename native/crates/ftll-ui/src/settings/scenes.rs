@@ -1048,3 +1048,56 @@ pub fn this_mac_change(s: &mut State) {
     s.settings.backups.status = Some(backups_status(false, None));
     s.settings.this_mac.changing = true;
 }
+
+// Worker tools (B1.6)
+/// Settings › Worker tools: three machines' roles and tools in one grid. Builds and simulators
+/// are on everywhere by default, studio has 3D switched off for itself, the Pi can't run Baku or
+/// simulators, and this Mac's Baku is installed.
+pub fn worker_tools(s: &mut State) {
+    crate::fleet::scenes::with_fleet(s);
+    s.open_settings_page(Page::WorkerTools);
+    let mut values = values();
+    values.put(ftll_protocol::fleet::BUILD, Level::Global, Some(json!(true)));
+    values.put(ftll_protocol::fleet::DEVICES, Level::Global, Some(json!(true)));
+    values.put(
+        ftll_protocol::fleet::THREE_D,
+        Level::Machine {
+            machine: "studio".into(),
+        },
+        Some(json!(false)),
+    );
+    s.settings.commander = Some(values);
+    // The Pi: Linux on arm64, so no simulators and no Baku, each with its reason.
+    if let Some(fleet) = s.store.fleet.as_mut()
+        && let Some(pi) = fleet.machines.iter_mut().find(|m| m.machine.id.as_str() == "pi")
+    {
+        use ftll_protocol::fleet::{CapState, Capability};
+        let cap = |key: &str, state, reason: Option<&str>| Capability {
+            key: key.into(),
+            state,
+            reason: reason.map(Into::into),
+            version: None,
+        };
+        let mut host = pi.host.clone().unwrap_or_default();
+        host.capabilities = vec![
+            cap("threads", CapState::Available, None),
+            cap("builds", CapState::Available, None),
+            cap(
+                "devices",
+                CapState::Unavailable,
+                Some("Simulators need macOS with Xcode or the Android SDK"),
+            ),
+            cap(
+                "3d",
+                CapState::Unavailable,
+                Some("3D needs macOS (Apple silicon) or Linux x86_64"),
+            ),
+            cap(
+                "baku",
+                CapState::Unavailable,
+                Some("Baku needs macOS (Apple silicon) or Linux x86_64"),
+            ),
+        ];
+        pi.host = Some(host);
+    }
+}

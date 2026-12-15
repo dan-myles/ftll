@@ -159,6 +159,8 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
         Page::Diffs => &icon::FILE_DIFF,
         Page::Worktrees => &icon::GIT_BRANCH,
         Page::Machines => &icon::SERVER,
+        // Worker tools (B1.6)
+        Page::WorkerTools => &icon::WRENCH,
         Page::ThisMac => &icon::LAPTOP,
         Page::Swarms => &icon::COLUMNS_2,
         Page::Backups => &icon::ARCHIVE,
@@ -296,6 +298,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Usage => out.extend(super::usage::page(s, th)),
         // Roles (O2): what FTLL keeps on this Mac, and removing it.
         Page::ThisMac => out.extend(super::this_mac::page(s, th)),
+        // Worker tools (B1.6): the machines × tools grid.
+        Page::WorkerTools => out.extend(super::worker_tools::page(s, th)),
         // Portable secrets (K2)
         Page::Secrets => out.extend(super::secrets::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
