@@ -45,7 +45,7 @@ async fn the_key_stays_in_the_vault() {
     let rig = Rig::with(
         MockProvider::new(),
         Arc::new(Mutex::new(Ledger::open(&db).unwrap())),
-        Arc::new(MemoryStore::default()),
+        Arc::new(MemoryStore::new()),
     );
     rig.connect().await;
     let mut debug = String::new();

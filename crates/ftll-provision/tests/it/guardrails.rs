@@ -25,7 +25,7 @@ async fn creates_above_a_limit_are_refused() {
     let rig = Rig::with(
         MockProvider::new(),
         Arc::new(Mutex::new(Ledger::open(&db).unwrap())),
-        Arc::new(MemoryStore::default()),
+        Arc::new(MemoryStore::new()),
     );
     // Not connected: nothing can be created.
     assert!(matches!(
@@ -101,7 +101,7 @@ async fn disconnect_removes_the_key_and_leaves_the_machines() {
     });
     let error = connector.connect(SecretValue::new(CANARY)).await.unwrap_err();
     assert!(error.to_string().contains("refused"), "{error}");
-    assert!(rig.store.is_empty());
+    assert!(rig.store.names().is_empty());
     rig.provider.set_faults(Faults::default());
     assert!(connector.connect(SecretValue::new("not a key")).await.is_err());
 
@@ -115,7 +115,7 @@ async fn disconnect_removes_the_key_and_leaves_the_machines() {
     let second = rig.ledger.lock().unwrap().connected("boat").unwrap().unwrap();
     assert_eq!(first.secret.name, second.secret.name);
     assert_eq!(second.secret.version, first.secret.version + 1);
-    assert_eq!(rig.store.len(), 1);
+    assert_eq!(rig.store.names().len(), 1);
 
     let a = rig.driver.record(&request(Size::Small)).unwrap();
     rig.driver.run(&a.id).await.unwrap();
@@ -139,7 +139,7 @@ async fn disconnect_removes_the_key_and_leaves_the_machines() {
         "{}",
         gone.message()
     );
-    assert!(rig.store.is_empty(), "the key is gone from the vault");
+    assert!(rig.store.names().is_empty(), "the key is gone from the vault");
     assert!(rig.ledger.lock().unwrap().connected("boat").unwrap().is_none());
     assert_eq!(rig.provider.vms(), vms_before, "no VM was stopped or deleted");
     assert!(connector.provider().unwrap().is_none(), "automation has no key");

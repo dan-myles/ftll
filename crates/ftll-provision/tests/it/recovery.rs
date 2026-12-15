@@ -28,7 +28,7 @@ async fn a_crash_between_create_and_saving_the_id_adopts_the_vm() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("commander.db");
     let provider = MockProvider::new();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(MemoryStore::new());
 
     // First life: the intent is recorded and the create reaches the provider, then the commander
     // dies before it saves the id. The create here even used another idempotency key, as if
@@ -67,7 +67,7 @@ async fn a_crash_before_the_create_was_sent_creates_once() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("commander.db");
     let provider = MockProvider::new();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(MemoryStore::new());
     let intent = {
         let rig = Rig::with(
             provider.clone(),

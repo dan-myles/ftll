@@ -149,7 +149,7 @@ impl Rig {
         Self::with(
             provider,
             Arc::new(Mutex::new(ledger)),
-            Arc::new(MemoryStore::default()),
+            Arc::new(MemoryStore::new()),
         )
     }
 
