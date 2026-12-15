@@ -45,6 +45,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # The self-hosted release Mac is a maintainer's account: nothing after this sees its real HOME.
+      - name: Isolate HOME
+        if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/isolate-home
       - name: Linux libraries and Mesa's software Vulkan (lavapipe)
         if: runner.os == 'Linux'
         run: |
@@ -64,9 +68,6 @@ jobs:
       # The e2e tests need OpenCode and a hosted model, so they're #[ignore]d and don't run here.
       # --no-fail-fast: one run shows every failing test binary, not just the first.
       - name: Test
-        env:
-          # A self-hosted Mac is someone's machine: its tests never touch the login keychain.
-          FTLL_KEYCHAIN: ${{ runner.environment == 'self-hosted' && 'file' || '' }}
         run: cargo test --workspace --no-fail-fast
 
   # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change

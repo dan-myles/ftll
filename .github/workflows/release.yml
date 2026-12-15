@@ -52,6 +52,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # The self-hosted release Mac is a maintainer's account: nothing after this sees its real HOME.
+      - name: Isolate HOME
+        if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/isolate-home
       - name: The tag is the workspace version
         if: ${{ !inputs.tag }}
         run: |
