@@ -70,6 +70,15 @@ pub fn issues_filtered(s: &mut State) {
     s.pulls.issues.query = rune::TextEdit::new(&s.pulls.issues.searched);
 }
 
+pub fn model_none(s: &mut State) {
+    crate::composer::scenes::models(s);
+    s.settings.accounts.list = Some(Vec::new());
+    for catalog in s.composer.models.values_mut() {
+        catalog.models.clear();
+        catalog.default = None;
+    }
+}
+
 pub fn model_empty(s: &mut State) {
     crate::composer::scenes::models(s);
     if let Some(crate::composer::Picker::Model { search, .. }) = &mut s.composer.picker {
@@ -240,8 +249,43 @@ pub fn resuming(s: &mut State) {
     });
 }
 
+pub fn signing_in(s: &mut State) {
+    failed(s, "Sign in to ChatGPT again: your session has expired.", true);
+}
+
+pub fn continuing(s: &mut State) {
+    Script::default()
+        .run("r1", RunStatus::Failed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Keep the cursor in view when the diff changes."),
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("Both panes now follow the same line. I’ll check the behavior at narrow widths."),
+        )
+        .item(
+            "e1",
+            ItemStatus::Failed,
+            TurnItemBody::Error {
+                message: "HTTP 429: Too Many Requests".into(),
+            },
+        )
+        .run("r2", RunStatus::Running)
+        .item("u2", ItemStatus::Completed, user("continue"))
+        .apply_folded(s, "Port the diff view");
+}
+
 pub fn details(s: &mut State) {
-    unauthorized(s);
+    failed(
+        s,
+        "OpenCode stopped before the turn finished.
+Exit status 1 · studio
+Connection closed before a final response.",
+        true,
+    );
     s.toggle("error-details-e1");
 }
 

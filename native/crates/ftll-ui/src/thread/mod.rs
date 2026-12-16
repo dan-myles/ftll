@@ -618,6 +618,28 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
         )
 }
 
+/// Both a project’s first thread and an unavailable transcript have a single action.
+pub(crate) fn thread_placeholder(th: &Theme, title: String, detail: String, action: El) -> El {
+    use ftll_design::theme::brand;
+    col()
+        .grow(1.)
+        .w_full()
+        .max_w(size::MEASURE)
+        .center()
+        .pb(40.)
+        .gap(16.)
+        .child(rune::icon(&icon::GIT_BRANCH, icon::RAIL).color(th.ink2))
+        .child(text::para(th, title, text::CONTACT).color(th.ink).wrap_anywhere())
+        .child(
+            text::para(th, detail, brand::geist(15., 400., 23.))
+                .max_w(505.)
+                .color(th.ink2)
+                .wrap_anywhere()
+                .selectable(true),
+        )
+        .child(row().pt(10.).child(action))
+}
+
 fn transcript(s: &State, th: &Theme, from: usize) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
     // The extra scroll extent and the overlap cancel at the tail. The
@@ -670,33 +692,42 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
         .focus_ring_radius(theme::radius::CARD)
         .child(focus_anchor(th));
     let Some(view) = s.thread() else {
-        // Composer: a thread that couldn't be loaded says why, and can be asked for again.
         let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
         let Some(error) = unavailable else {
+            let description = match s.current_thread().map(|t| t.title.trim()) {
+                Some(title) if !title.is_empty() => localized!(th, "Loading {title}…", "Cargando {title}…"),
+                _ => localized!(th, "Loading thread…", "Cargando el hilo…"),
+            };
             return scroller.child(theme::motion::screen(
-                col()
+                row()
                     .key("transcript-empty")
+                    .role("status")
                     .w_full()
-                    .max_w(size::MEASURE)
-                    .child(parts::running(
-                        th,
-                        dither::id::HOST,
-                        s.appearance.pacer.tick(),
-                        th.tr("Loading"),
-                    )),
+                    .max_w(770.)
+                    .pt(16.)
+                    .center_y()
+                    .gap(8.)
+                    .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                    .child(
+                        text::para(th, description, ftll_design::theme::brand::geist(13., 400., 20.))
+                            .color(th.ink2)
+                            .shrink()
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
+                            .role("presentation"),
+                    ),
             ));
         };
-        let title = th.tr("Couldn’t load this thread");
-        let status = if error.code == ftll_protocol::ErrorCode::NotFound {
-            crate::widgets::recovery(
-                th,
-                title,
-                &error.message,
+        let (title, action) = if error.code == ftll_protocol::ErrorCode::NotFound {
+            (
+                localized!(th, "Thread missing", "No se encuentra el hilo"),
                 theme::button(
                     th,
                     "back-to-threads",
-                    th.tr("Back to threads"),
-                    parts::Tone::Primary,
+                    &localized!(th, "Back to project", "Volver al proyecto"),
+                    Tone::Primary,
                 )
                 .on_press_tx(|s: &mut State, tx| {
                     s.sidebar.closed = false;
@@ -705,10 +736,21 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
                 }),
             )
         } else {
-            crate::widgets::retry(th, "retry-load", title, &error.message, State::retry_load)
+            (
+                localized!(th, "Thread unavailable", "Hilo no disponible"),
+                theme::button(
+                    th,
+                    "retry-load",
+                    &localized!(th, "Retry", "Reintentar"),
+                    Tone::Primary,
+                )
+                .on_press(State::retry_load),
+            )
         };
         return scroller.child(theme::motion::screen(
-            status.key("transcript-status").max_w(size::MEASURE),
+            thread_placeholder(th, title, text::sentence(&error.message), action)
+                .key("transcript-status")
+                .role("status"),
         ));
     };
     let running = working(view);
@@ -805,6 +847,7 @@ fn live(s: &State, th: &Theme) -> El {
     let last = s.thread().and_then(|view| view.items.last());
     let writing =
         last.is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+    let resuming = recovery::resuming(s);
     let starting = s
         .thread()
         .filter(|_| last.is_none_or(|i| matches!(i.body, TurnItemBody::UserMessage { .. })))
@@ -825,44 +868,50 @@ fn live(s: &State, th: &Theme) -> El {
         .h(LIVE_HEIGHT)
         .center_y()
         .gap(space::X2)
-        .child(memo("live-action", (theme::key(th), writing, &starting), || {
-            if let Some((name, host)) = &starting {
-                let label = if let Some(host) = host {
-                    localized!(th, "Starting {name} on {host}…", "Iniciando {name} en {host}…")
+        .child(memo(
+            "live-action",
+            (theme::key(th), writing, &starting, resuming),
+            || {
+                if let Some((name, host)) = &starting {
+                    let label = if resuming {
+                        localized!(th, "Resuming the last turn…", "Reanudando el último turno…")
+                    } else if let Some(host) = host {
+                        localized!(th, "Starting {name} on {host}…", "Iniciando {name} en {host}…")
+                    } else {
+                        localized!(th, "Starting {name}…", "Iniciando {name}…")
+                    };
+                    return row()
+                        .shrink()
+                        .min_w(0.)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
+                        .child(
+                            text::clipped(th, label, text::TURN_DETAIL)
+                                .key(if resuming { "live-resuming" } else { "live-verb" })
+                                .color(th.ink3)
+                                .shrink(),
+                        );
+                }
+                let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
+                let label = if writing {
+                    th.tr("Writing")
                 } else {
-                    localized!(th, "Starting {name}…", "Iniciando {name}…")
+                    th.tr("Working")
                 };
-                return row()
-                    .shrink()
-                    .min_w(0.)
-                    .gap(space::X2)
+                row()
                     .center_y()
+                    .gap(space::X2)
                     .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
                     .child(
-                        text::clipped(th, label, text::TURN_DETAIL)
+                        text::line(th, label, text::UI_STRONG)
                             .key("live-verb")
-                            .color(th.ink3)
-                            .shrink(),
-                    );
-            }
-            let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
-            let label = if writing {
-                th.tr("Writing")
-            } else {
-                th.tr("Working")
-            };
-            row()
-                .center_y()
-                .gap(space::X2)
-                .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
-                .child(
-                    text::line(th, label, text::UI_STRONG)
-                        .key("live-verb")
-                        .w(width(th.tr("Writing")).max(width(th.tr("Working"))).ceil())
-                        .color(th.live)
-                        .motion_intent(rune::MotionIntent::CUT),
-                )
-        }))
+                            .w(width(th.tr("Writing")).max(width(th.tr("Working"))).ceil())
+                            .color(th.live)
+                            .motion_intent(rune::MotionIntent::CUT),
+                    )
+            },
+        ))
         .child(parts::thinking(
             th,
             dither::id::HOST,

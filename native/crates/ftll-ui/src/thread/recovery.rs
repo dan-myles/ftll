@@ -8,7 +8,7 @@ use rune::{El, Tx, col, row};
 use crate::app::State;
 use crate::sidebar::threads::{clock, resumes_at};
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, space, text};
+use crate::theme::{self, Theme, motion, parts, space, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Current {
@@ -42,6 +42,25 @@ pub(crate) fn limit_card(s: &State) -> bool {
         return false;
     };
     current(s, view, index).is_some()
+}
+
+/// A reset time is only a schedule. Wait for a running continuation
+/// after the limit, and hand back to the normal verb on its first response.
+pub(super) fn resuming(s: &State) -> bool {
+    use ftll_protocol::TurnItemBody;
+    let Some(view) = s.thread() else { return false };
+    let [.., previous, active] = view.runs.as_slice() else {
+        return false;
+    };
+    let [.., error, prompt] = view.items.as_slice() else {
+        return false;
+    };
+    active.status == RunStatus::Running
+        && previous.status == RunStatus::Failed
+        && error.run.as_ref() == Some(&previous.id)
+        && prompt.run.as_ref() == Some(&active.id)
+        && s.transcript.timeline.last_error == Some((view.items.len() - 2, true))
+        && matches!(&prompt.body, TurnItemBody::UserMessage {text, attachments} if text == "continue" && attachments.is_empty())
 }
 
 enum Failure {
@@ -91,96 +110,173 @@ fn failure(message: &str) -> Option<Failure> {
     }
 }
 
-pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, current: Current) -> Option<El> {
-    let kind = failure(message)?;
-    let action = |label| theme::button(th, &format!("recover-{}", item.id), label, Tone::Secondary);
+pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, current: Current) -> El {
+    use ftll_design::theme::brand;
+    let kind = failure(message);
+    let action = |label: &str| theme::button(th, &format!("recover-{}", item.id), label, Tone::Secondary);
+    let key = format!("error-details-{}", item.id);
+    let expanded = s.transcript.is_expanded(&key);
     let (heading, hint, next) = match kind {
-        Failure::Stopped => (
-            th.tr("OpenCode stopped before it finished"),
-            th.tr("FTLL restarts OpenCode automatically. Check the work so far, then ask the agent to continue.")
-                .into(),
-            Some(
-                action(th.tr("Write a follow-up"))
-                    .on_press_tx(|_: &mut State, tx: &mut Tx| tx.focus("composer-input", false)),
+        Some(Failure::Stopped) => (
+            localized!(th, "OpenCode stopped", "OpenCode se detuvo"),
+            localized!(
+                th,
+                "The agent exited unexpectedly. FTLL restarts it automatically.",
+                "El agente se cerró inesperadamente. FTLL lo reinicia automáticamente."
             ),
+            action(th.tr("Write a follow-up"))
+                .on_press_tx(|_: &mut State, tx: &mut Tx| tx.focus("composer-input", false)),
         ),
-        Failure::Login | Failure::Key => (
-            th.tr("The provider refused access"),
-            if matches!(kind, Failure::Login) {
-                th.tr("Sign in again in Accounts.")
-            } else {
-                th.tr("Check the provider’s API key in Accounts.")
-            }
-            .into(),
-            Some(action(th.tr("Open Accounts")).on_press(State::open_accounts_page)),
+        Some(Failure::Login) => (
+            localized!(th, "Sign-in required", "Inicia sesión"),
+            localized!(
+                th,
+                "Sign in again to resume this thread.",
+                "Vuelve a iniciar sesión para reanudar este hilo."
+            ),
+            action(&localized!(th, "Sign in", "Iniciar sesión")).on_press(State::open_accounts_page),
         ),
-        Failure::Limit => {
+        Some(Failure::Key) => (
+            th.tr("The provider refused access").to_owned(),
+            th.tr("Check the provider’s API key in Accounts.").to_owned(),
+            action(th.tr("Open Accounts")).on_press(State::open_accounts_page),
+        ),
+        Some(Failure::Limit) => {
             let schedule = |label: &str| {
                 theme::button(th, "resume-at-reset", label, Tone::Secondary)
                     .on_press(State::toggle_resume_at_reset)
             };
-            let (hint, next) = if let Some(at) = current.resume {
+            if let Some(at) = current.resume {
                 (
-                    localized!(th,"Resumes at {} when the limit resets.", "Se reanuda a las {} cuando se restablezca el límite.", clock(at)),
-                    Some(schedule(th.tr("Cancel resume"))),
+                    localized!(th, "Waiting for capacity", "Esperando disponibilidad"),
+                    localized!(
+                        th,
+                        "Resumes at {} when the limit resets.",
+                        "Se reanuda a las {} cuando se restablezca el límite.",
+                        clock(at)
+                    ),
+                    schedule(th.tr("Cancel resume")),
                 )
             } else if let Some(at) = current.reset {
                 (
-                    th.tr("Your agent can continue when the limit resets.").into(),
-                    Some(schedule(&localized!(th, "Resume at {}", "Reanudar a las {}", clock(at)))),
+                    localized!(th, "Waiting for capacity", "Esperando disponibilidad"),
+                    localized!(
+                        th,
+                        "The next allowance resets at {}.",
+                        "La cuota se restablece a las {}.",
+                        clock(at)
+                    ),
+                    schedule(&localized!(th, "Resume then", "Reanudar entonces")),
                 )
             } else {
                 (
-                    th.tr("Try again later or choose a model from another provider.").into(),
-                    Some(action(th.tr("Choose model")).on_press(State::open_model_picker)),
+                    th.tr("Usage limit reached").to_owned(),
+                    localized!(
+                        th,
+                        "The provider hasn’t reported a reset time.",
+                        "El proveedor no ha indicado cuándo se restablecerá la cuota."
+                    ),
+                    action(&localized!(th, "Change model", "Cambiar modelo"))
+                        .on_press(State::open_model_picker),
                 )
-            };
-            (th.tr("Usage limit reached"), hint, next)
+            }
+        }
+        None => {
+            let thread = item.thread.clone();
+            let run = item.run.clone();
+            (
+                localized!(th, "Run failed", "Falló la ejecución"),
+                text::sentence(message.lines().next().unwrap_or_default()),
+                action(&localized!(th, "Retry", "Reintentar")).on_press(move |s: &mut State| {
+                    if s.selected.as_ref() == Some(&thread)
+                        && s.thread().and_then(|v| v.runs.last()).is_some_and(|last| {
+                            last.status == RunStatus::Failed && Some(&last.id) == run.as_ref()
+                        })
+                    {
+                        s.resume(thread.clone());
+                    }
+                }),
+            )
         }
     };
-    let key = format!("error-details-{}", item.id);
-    let expanded = s.transcript.is_expanded(&key);
     let details =
         super::items::details_button(th, &key, expanded).on_press(move |s: &mut State| s.toggle(&key));
-    Some(
-        glass::card(
-            th,
-            col()
-                .key(format!("item-{}", item.id))
+    col()
+        .key(format!("item-{}", item.id))
+        .w_full()
+        .py(18.)
+        .gap(12.)
+        .border_sides([1., 0., 1., 0.], th.line)
+        .child(
+            row()
                 .w_full()
-                .padding(space::X4)
-                .gap(space::X2),
-        )
-        .child(
-            row()
                 .center_y()
-                .gap(space::X2)
-                .child(if matches!(kind, Failure::Limit) {
-                    icon::icon(&icon::CLOCK, th.ink2)
-                } else {
-                    parts::mark(th, Status::Failed)
-                })
-                .child(text::para(th, heading, text::READ_STRONG).color(th.ink).shrink()),
-        )
-        .child(text::para(th, hint, text::UI).color(th.ink2))
-        .child(
-            row()
+                .gap(14.)
                 .flex_wrap()
-                .center_y()
-                .gap(space::X2)
-                .children(next)
+                .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(160.)
+                        .gap(3.)
+                        .child(text::para(th, heading, brand::geist(15., 510., 23.)).color(th.ink))
+                        .child(
+                            text::para(th, hint, brand::geist(14., 400., 21.))
+                                .color(th.ink2)
+                                .wrap_anywhere(),
+                        ),
+                )
+                .child(next)
                 .child(details),
         )
         .children(expanded.then(|| {
+            let copy = message.to_owned();
             motion::unfold(
-                text::para(th, message, text::CODE)
-                    .key(format!("error-message-{}", item.id))
-                    .wrap_anywhere()
-                    .color(th.ink2)
-                    .selectable(true),
+                col()
+                    .w_full()
+                    .gap(space::X3)
+                    .child(
+                        text::para(
+                            th,
+                            if kind.is_none() {
+                                message.split_once('\n').map_or(message, |(_, details)| details)
+                            } else {
+                                message
+                            },
+                            brand::CODE,
+                        )
+                        .key(format!("error-message-{}", item.id))
+                        .wrap_anywhere()
+                        .color(th.ink2)
+                        .selectable(true),
+                    )
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(space::X2)
+                            .child(
+                                theme::button(
+                                    th,
+                                    &format!("copy-error-{}", item.id),
+                                    &localized!(th, "Copy details", "Copiar detalles"),
+                                    Tone::Secondary,
+                                )
+                                .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
+                            )
+                            .child(
+                                theme::button(
+                                    th,
+                                    &format!("diagnose-error-{}", item.id),
+                                    &localized!(th, "Open diagnostics", "Abrir diagnóstico"),
+                                    Tone::Secondary,
+                                )
+                                .on_press(|s: &mut State| {
+                                    s.open_settings_page(ftll_protocol::settings::Page::Diagnostics)
+                                }),
+                            ),
+                    ),
             )
-        })),
-    )
+        }))
 }
 
 /// The shell carries the outcome even for a thread we aren't watching. A

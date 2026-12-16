@@ -296,6 +296,20 @@ fn slash_lists_commands_and_return_runs_one() {
 }
 
 #[test]
+fn an_empty_catalog_is_distinct_from_a_filter_and_a_pending_request() {
+    let (mut rt, _) = runtime(crate::scenes::states::model_none);
+    rt.update(|s, _| s.open_model_picker());
+    rt.frame(1. / 60.);
+    assert!(rt.find("model-providers-empty").is_some());
+    rt.click("model-search");
+    typed(&mut rt, "xyz");
+    assert!(rt.find("model-search-empty").is_some());
+    rt.update(|s: &mut State, _| s.composer.models.clear());
+    rt.frame(1. / 60.);
+    assert!(rt.find("model-search-empty").is_none() && rt.find("model-providers-empty").is_none());
+}
+
+#[test]
 fn mod_shift_m_opens_the_model_picker_and_return_picks() {
     let (mut rt, recorder) = runtime(scenes::idle);
     let shift_cmd = Mods {

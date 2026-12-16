@@ -181,6 +181,18 @@ fn a_lost_connection_keeps_the_thread_open_while_retrying() {
 }
 
 #[test]
+fn retry_continues_only_the_failed_turn_and_keeps_the_draft() {
+    let (mut rt, recorder) = runtime(scenes::states::details);
+    rt.update(|s, _| s.composer.set_draft("Leave this draft alone"));
+    rt.frame(0.);
+    assert!(recorder.sent.lock().unwrap().is_empty());
+    press(&mut rt, "recover-e1");
+    assert!(matches!(&recorder.sent.lock().unwrap()[..],
+        [Command::ThreadResume { thread, after: 1 }] if thread.as_str() == "t-stream"));
+    assert_eq!(rt.state.composer.draft.text, "Leave this draft alone");
+}
+
+#[test]
 fn a_project_without_threads_opens_its_first_one() {
     let (mut rt, recorder) = runtime(scenes::states::no_threads);
     assert!(rt.find("first-thread").is_some() && rt.find("home-headline").is_none());
