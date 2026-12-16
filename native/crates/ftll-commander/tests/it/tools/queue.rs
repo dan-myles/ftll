@@ -132,7 +132,7 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
     let mut decision = json!({
         "context":"The staging build passed 12 checks.",
         "why_human":"Only you can choose whether to skip review.",
-        "links":[{"kind":"source","label":"12 checks"},{"kind":"web","url":"https://github.com/example/site/pull/5","label":"PR #5"}],
+        "links":[{"kind":"source","label":"12 checks"},{"kind":"web","label":"PR #5","url":"https://github.com/example/site/pull/5"}],
         "options":[{"label":"Deploy","consequence":"Users get the new login page today.",
                     "diagram":{"action":"mermaid","source":"flowchart LR\nStaging --> Production"}},
                    {"label":"Wait for review","consequence":""}]
