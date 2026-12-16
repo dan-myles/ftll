@@ -257,3 +257,92 @@ async fn desktop_creates_a_named_swarm_and_reads_the_rules_it_saved() {
     );
     fleet.stop().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/swarm-memory.sh"]
+async fn desktop_saves_a_rule_reads_its_history_and_keeps_a_habit() {
+    use ftll_protocol::{
+        Reply,
+        hub::{self, memory},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (project, _) = thread_on(&mut client, repo.path(), "sat-0").await;
+    client
+        .command(Command::Hub(hub::Command::Enable {
+            project: project.id.clone(),
+            machine: Some("sat-0".into()),
+            goal: None,
+        }))
+        .await
+        .unwrap();
+    let rule = "Review the release notes before changing build flags.";
+    let habit = "Check narrow layouts in both themes.";
+    let script = json!([
+        {"t":0.1,"key":format!("orchestrator-{}", project.id),"wait_s":60},
+        {"t":0.4,"key":"panel-tab-swarm-memory","wait_s":60},
+        {"t":0.7,"key":"memory-edit","wait_s":60},
+        {"t":1.0,"key":"memory-editor","wait_s":60},
+        {"t":1.1,"paste":rule},
+        {"t":1.3,"key":"memory-save","wait_s":60},
+        {"t":1.6,"key":"memory-open-history","wait_s":60},
+        {"t":1.9,"key":"memory-revision-1","wait_s":60},
+        {"t":2.2,"type":"move","key":"memory-diff-1","wait_s":60},
+        {"t":2.6,"type":"mark","name":"before"},
+        {"t":2.9,"key":"memory-habits","wait_s":60},
+        {"t":3.2,"key":"memory-habit-new","wait_s":60},
+        {"t":3.5,"key":"memory-habit-draft","wait_s":60},
+        {"t":3.6,"paste":habit},
+        {"t":3.9,"key":"memory-habit-save","wait_s":60},
+        {"t":4.3,"key":"memory-habit-1-keep","wait_s":60},
+        {"t":4.6,"key":"memory-habit-1-edit","wait_s":60},
+        {"t":4.9,"key":"memory-habit-draft","wait_s":60},
+        {"t":5.0,"type":"key","name":"a","cmd":true},
+        {"t":5.1,"paste":format!("{habit} Also check zoom.")},
+        {"t":5.3,"key":"memory-habit-save","wait_s":60},
+        {"t":5.8,"key":"memory-dreams","wait_s":60},
+        {"t":6.1,"type":"move","key":"dream-now","wait_s":60},
+        {"t":6.5,"type":"mark","name":"after"}
+    ]);
+    let (history, dreams) =
+        run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    assert!(
+        history
+            .iter()
+            .any(|e| e["key"] == "memory-diff-1" && e["exiting"] != true)
+    );
+    assert!(
+        dreams
+            .iter()
+            .any(|e| e["key"] == "dream-now" && e["exiting"] != true)
+    );
+    let rules = client
+        .command(Command::Memory(memory::Command::Read {
+            project: project.id.clone(),
+            path: memory::RULES.into(),
+            revision: None,
+        }))
+        .await
+        .unwrap();
+    assert!(
+        matches!(rules, Reply::Memory(memory::Reply::File { text, revision: 1, .. }) if text.trim()==rule)
+    );
+    let listed = client
+        .command(Command::Memory(memory::Command::List { project: project.id }))
+        .await
+        .unwrap();
+    let Reply::Memory(memory::Reply::Listing { habits, .. }) = listed else {
+        panic!("project memory")
+    };
+    assert_eq!(habits.len(), 1);
+    assert_eq!(habits[0].text, format!("{habit} Also check zoom."));
+    assert_eq!(habits[0].state, memory::HabitState::Kept);
+    println!(
+        "Desktop saved revision 1, opened its diff, created, kept and edited a habit, then opened Dreams. The Construct returned the saved rule and kept habit."
+    );
+    fleet.stop().unwrap();
+}

@@ -24,6 +24,7 @@ use crate::app::State;
 use crate::theme::parts::{self, Dream, DreamStep, Tone};
 use crate::theme::{self, Status, Theme, glass, space, text};
 
+mod progress;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ mod tests;
 enum Asked {
     Start(ProjectId),
     Revert(ProjectId, u64),
+    Stop(ProjectId),
     Configure(ProjectId),
 }
 
@@ -43,6 +45,8 @@ pub struct DreamsUi {
     band_hidden: std::rc::Rc<std::cell::Cell<bool>>,
     /// Per swarm, the ended dream whose card shows on this visit to the Memory tab.
     pub card: HashMap<ProjectId, u64>,
+    /// Past dream expanded in the history, separate from this visit's live card.
+    expanded: Option<(ProjectId, u64)>,
     /// Per swarm, the newest ended dream a visit has shown.
     pub seen: HashMap<ProjectId, u64>,
     asked: HashMap<RequestId, Asked>,
@@ -109,6 +113,11 @@ impl State {
     fn dream_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Dream(command)) {
             self.hub.dreams.asked.insert(id, asked);
+        } else {
+            if !matches!(asked, Asked::Configure(_)) {
+                self.hub.dreams.busy = None;
+            }
+            self.hub.dreams.error = self.notice.take();
         }
     }
 
@@ -120,6 +129,7 @@ impl State {
             .map(|run| (run.id, run.state));
         let dreams = &mut self.hub.dreams;
         dreams.error = None;
+        dreams.expanded = None;
         match newest {
             // A dream running, or one ended that no visit showed yet.
             Some((id, state)) if state.live() || dreams.seen.get(project) != Some(&id) => {
@@ -159,6 +169,24 @@ impl State {
                 project: project.clone(),
             },
             Asked::Start(project),
+        );
+    }
+
+    fn dream_stop(&mut self, project: ProjectId, run: u64) {
+        if self.hub.dreams.busy.is_some()
+            || self.hub.memory.project.as_ref() != Some(&project)
+            || self.hub_of(&project).and_then(|h| h.dream.live()).map(|r| r.id) != Some(run)
+        {
+            return;
+        }
+        self.hub.dreams.busy = Some(format!("stop-{run}"));
+        self.hub.dreams.error = None;
+        self.dream_ask(
+            wire::Command::Stop {
+                project: project.clone(),
+                run,
+            },
+            Asked::Stop(project),
         );
     }
 
@@ -214,11 +242,11 @@ impl State {
             return;
         };
         let dreams = &mut self.hub.dreams;
-        if matches!(asked, Asked::Start(_) | Asked::Revert(..)) {
+        if matches!(asked, Asked::Start(_) | Asked::Stop(_) | Asked::Revert(..)) {
             dreams.busy = None;
         }
         let project = match &asked {
-            Asked::Start(p) | Asked::Revert(p, _) | Asked::Configure(p) => p,
+            Asked::Start(p) | Asked::Stop(p) | Asked::Revert(p, _) | Asked::Configure(p) => p,
         };
         if self.hub.memory.project.as_ref() != Some(project) {
             return;
@@ -330,6 +358,9 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     let project = s.hub.memory.project.as_ref()?;
     let dreams = &s.hub_of(project)?.dream;
     let run = shown(s, project, dreams)?;
+    if s.hub.memory.pick == super::memory::Pick::Dreams {
+        return Some(progress::view(s, th, run));
+    }
     let live = run.state.live();
     let words: Vec<(String, String)> = run.steps.iter().map(|step| step_words(th, run, step)).collect();
     let steps: Vec<DreamStep> = run
@@ -388,38 +419,62 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// What starts this swarm's dreams, in words.
-fn when_words(th: &Theme, config: &Config) -> String {
-    let mut parts = Vec::new();
-    if config.nightly {
-        parts.push(localized!(
-            th,
-            "Nightly at {}",
-            "Cada noche a las {}",
-            config.nightly_at
-        ));
+/// A schedule switch affects future runs. Stop belongs to the live dream.
+fn schedule(s: &State, th: &Theme, project: &ProjectId, config: &Config) -> El {
+    let mut nightly = localized!(th, "Nightly at {}", "Cada noche a las {}", config.nightly_at);
+    if let Some(zone) = &config.timezone {
+        nightly.push_str(&format!(" · {zone}"));
     }
-    if config.idle {
-        parts.push(localized!(
-            th,
-            "after {} minutes quiet with {}",
-            "tras {} minutos de inactividad con {}",
-            config.idle_minutes,
-            plural(
-                config.min_events as usize,
-                th.tr("new entry"),
-                th.tr("new entries")
-            )
-        ));
+    let idle = localized!(
+        th,
+        "After {} minutes quiet with {}",
+        "Tras {} minutos sin actividad con {}",
+        config.idle_minutes,
+        plural(
+            config.min_events as usize,
+            th.tr("new entry"),
+            th.tr("new entries")
+        )
+    );
+    let busy = s
+        .hub
+        .dreams
+        .asked
+        .values()
+        .any(|a| matches!(a, Asked::Configure(p) if p == project));
+    let mut rows = col().key("dream-config").w_full().pb(space::X3);
+    for (key, title, enabled, nightly) in [
+        ("dream-nightly", nightly, config.nightly, true),
+        ("dream-idle", idle, config.idle, false),
+    ] {
+        let target = project.clone();
+        let switch = parts::switch(th, key, enabled)
+            .label(title.clone())
+            .checked(enabled)
+            .disabled(busy)
+            .on_press(move |s: &mut State| {
+                if s.hub.memory.project.as_ref() == Some(&target) {
+                    s.dream_toggle(nightly);
+                }
+            });
+        rows = rows.child(
+            row()
+                .w_full()
+                .min_h(47.)
+                .center_y()
+                .gap(12.)
+                .border_sides(glass::TOP, th.line)
+                .child(
+                    text::para(th, title, text::UI)
+                        .color(th.ink2)
+                        .grow(1.)
+                        .min_w(0.)
+                        .shrink(),
+                )
+                .child(switch),
+        );
     }
-    if parts.is_empty() {
-        return th.tr("Only when you ask").into();
-    }
-    let mut words = parts.join(th.tr(", and "));
-    if let Some(first) = words.get(..1) {
-        words = first.to_uppercase() + &words[1..];
-    }
-    words
+    rows
 }
 
 fn trigger_word(trigger: Trigger) -> &'static str {
@@ -430,102 +485,67 @@ fn trigger_word(trigger: Trigger) -> &'static str {
     }
 }
 
-/// One dream in the list: what it did, its files, and Revert.
+/// Keep earlier runs compact until the user asks to see the revisions and proposals.
 fn run_row(s: &State, th: &Theme, run: &Run) -> El {
-    let now = s.sidebar.now();
+    use ftll_design::theme::brand;
     let id = run.id;
-    let mark = match run.state {
-        RunState::Starting | RunState::Running => Status::Running,
-        RunState::Failed => Status::Failed,
-        RunState::Reverted => Status::Offline,
-        RunState::Finished | RunState::Partial => Status::Done,
-    };
-    let mut meta = vec![th.tr(trigger_word(run.trigger)).to_owned()];
-    if !run.state.live() && run.state != RunState::Failed {
-        meta.push(outcome(th, run));
-    }
-    let revertable = matches!(run.state, RunState::Finished | RunState::Partial) && run.revised().count() > 0;
-    let waiting = s.hub.dreams.busy.as_deref() == Some(&format!("revert-{id}"));
-    let action = revertable.then(|| {
-        theme::button(
-            th,
-            &format!("dream-{id}-revert"),
-            if waiting {
-                th.tr("Reverting")
+    let target = (run.project.clone(), id);
+    let open = s.hub.dreams.expanded.as_ref() == Some(&target);
+    let title = crate::chief::view::date(run.started, "%b %-d, %H:%M");
+    let summary = match run.state {
+        RunState::Reverted => {
+            let n = run.revised().count();
+            if n == 1 {
+                localized!(th, "You reverted one revision", "Revertiste una revisión")
             } else {
-                th.tr("Revert this run")
-            },
-            Tone::Quiet,
-        )
-        .on_press(move |s: &mut State| s.dream_revert(id))
-    });
-    let said = match (run.state, &run.summary, &run.message) {
-        (RunState::Finished | RunState::Reverted, Some(summary), _) => Some(summary.clone()),
-        (_, _, Some(message)) => Some(message.clone()),
-        (_, Some(summary), None) => Some(summary.clone()),
-        _ => None,
+                localized!(th, "You reverted {n} revisions", "Revertiste {n} revisiones")
+            }
+        }
+        RunState::Failed | RunState::Partial => run
+            .message
+            .clone()
+            .unwrap_or_else(|| head(th, run, s.sidebar.now())),
+        _ => format!("{} · {}", th.tr(trigger_word(run.trigger)), outcome(th, run)),
     };
-    let files = run.revised().map(|step| {
-        let change = if step.before == 0 {
-            localized!(th, "new, revision {}", "nuevo, revisión {}", step.after)
-        } else {
-            localized!(
-                th,
-                "revision {} to {}",
-                "de la revisión {} a la {}",
-                step.before,
-                step.after
-            )
-        };
-        row()
-            .key(format!("dream-{id}-file-{}", step.path))
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(
-                text::clipped(th, step.path.clone(), text::CODE)
-                    .color(th.ink2)
-                    .shrink(),
-            )
-            .child(rune::el().grow(1.0))
-            .child(text::line(th, change, text::FIGURE).color(th.ink3))
-    });
-    let proposals = run
-        .tasks
-        .iter()
-        .map(|t| localized!(th, "Task #{}: {}", "Tarea #{}: {}", t.seq, t.title))
-        .chain(
-            run.habits
-                .iter()
-                .map(|h| localized!(th, "Habit: {}", "Hábito: {}", h.text)),
-        )
-        .map(|words| text::para(th, words, text::UI).color(th.ink2));
-    col()
+    let label = if open {
+        th.tr("Close")
+    } else if run.state == RunState::Reverted {
+        th.tr("Reverted")
+    } else if run.revised().next().is_some() || !run.tasks.is_empty() || !run.habits.is_empty() {
+        th.tr("Review")
+    } else {
+        th.tr("Open")
+    };
+    let action = theme::button(th, &format!("dream-{id}-open"), label, Tone::Secondary)
+        .expanded(open)
+        .on_press(move |s: &mut State| {
+            s.hub.dreams.expanded = (!open).then(|| target.clone());
+        });
+    let line = row()
         .key(format!("dream-{id}"))
         .w_full()
-        .py(space::X4)
-        .gap(space::X2)
-        .border_sides(glass::BOTTOM, th.line)
+        .min_h(68.)
+        .gap(13.)
+        .center_y()
+        .border_sides(glass::TOP, th.line)
         .child(
-            row()
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(parts::mark(th, mark))
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .shrink()
+                .gap(3.)
+                .child(text::line(th, title, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(space::X1)
-                        .child(text::line(th, head(th, run, now), text::UI_STRONG).color(th.ink))
-                        .child(text::line(th, meta.join(" · "), text::FIGURE).color(th.ink3)),
-                )
-                .children(action),
+                    text::clipped(th, summary.clone(), brand::geist(13., 400., 20.))
+                        .color(th.ink3)
+                        .help(summary),
+                ),
         )
-        .children(said.map(|said| text::para(th, said, text::READ).color(th.ink2)))
-        .children(files)
-        .children(proposals)
+        .child(action);
+    col()
+        .w_full()
+        .child(line)
+        .children(open.then(|| progress::view(s, th, run)))
 }
 
 /// The Dreams reader: what starts them, "Dream now", and every run.
@@ -546,56 +566,22 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             if starting {
                 th.tr("Starting")
             } else {
-                th.tr("Dream now")
+                th.tr("Run now")
             },
             Tone::Secondary,
         )
         .on_press(move |s: &mut State| s.dream_now(project.clone()))
     });
-    let mut meta = when_words(th, &dreams.config);
-    if dreams.waiting > 0 {
-        meta.push_str(&localized!(
+    let mut out = vec![super::memory::reader_head(
+        th,
+        th.tr("Dreams"),
+        localized!(
             th,
-            " · {} waiting",
-            " · {} pendientes",
-            plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
-        ));
-    }
-    let mut out = vec![super::memory::reader_head(th, th.tr("Dreams"), meta, now_button)];
-    let config = &dreams.config;
-    out.push(
-        row()
-            .key("dream-config")
-            .w_full()
-            .gap(space::X2)
-            .pb(space::X3)
-            .child(
-                theme::button(
-                    th,
-                    "dream-nightly",
-                    if config.nightly {
-                        th.tr("Stop nightly dreams")
-                    } else {
-                        th.tr("Dream nightly")
-                    },
-                    Tone::Quiet,
-                )
-                .on_press(|s: &mut State| s.dream_toggle(true)),
-            )
-            .child(
-                theme::button(
-                    th,
-                    "dream-idle",
-                    if config.idle {
-                        th.tr("Stop dreams when quiet")
-                    } else {
-                        th.tr("Dream when quiet")
-                    },
-                    Tone::Quiet,
-                )
-                .on_press(|s: &mut State| s.dream_toggle(false)),
-            ),
-    );
+            "Shared with agents in this swarm.",
+            "Compartido con los agentes de este enjambre."
+        ),
+        now_button,
+    )];
     if let Some(error) = &s.hub.dreams.error {
         out.push(
             text::para(th, error.clone(), text::UI)
@@ -604,6 +590,24 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
                 .pb(space::X3),
         );
     }
+    let featured = shown(s, &project, dreams).map(|r| r.id);
+    out.extend(
+        dreams
+            .runs
+            .iter()
+            .filter(|run| Some(run.id) != featured)
+            .map(|run| run_row(s, th, run)),
+    );
+    if dreams.waiting > 0 {
+        let waiting = localized!(
+            th,
+            "{} waiting",
+            "{} pendientes",
+            plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
+        );
+        out.push(text::para(th, waiting, text::UI).color(th.ink3).py(space::X3));
+    }
+    out.push(schedule(s, th, &project, &dreams.config));
     if dreams.runs.is_empty() {
         out.push(super::memory::quiet(
             th,
@@ -614,6 +618,5 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             ),
         ));
     }
-    out.extend(dreams.runs.iter().map(|run| run_row(s, th, run)));
     out
 }

@@ -92,8 +92,8 @@ fn finished() -> Run {
         title: "Pin the cargo toolchain".into(),
     }];
     run.habits = vec![ProposedHabit {
-        id: 4,
-        text: "Read facts/build.md before starting a build.".into(),
+        id: 2,
+        text: "Read facts/build.md before starting a build. It lists the flags this machine needs.".into(),
     }];
     run
 }
@@ -148,6 +148,7 @@ fn memory(s: &mut State, runs: Vec<Run>) {
     s.apply(update);
     // The visit begins once the dreams are known, as the tab opening does.
     s.dreams_visit(&PROJECT.into());
+    s.hub.memory.pick = Pick::Dreams;
 }
 
 /// A dream running: its inputs read, two files revised, the third being rewritten.
@@ -164,6 +165,7 @@ pub fn motion(s: &mut State) {
     start[0].inputs = 0;
     start.extend(older());
     memory(s, start);
+    s.hub.memory.pick = Pick::default();
     let at = |done: usize, reading: bool| {
         let mut runs = vec![moment(done, reading)];
         runs.extend(older());
@@ -192,11 +194,13 @@ pub fn settled(s: &mut State) {
 
 /// A dream cut short at its cap: what it wrote is kept.
 pub fn partial(s: &mut State) {
-    let mut cut = moment(2, false);
+    let mut cut = moment(2, true);
     cut.state = RunState::Partial;
     cut.trigger = Trigger::Idle;
+    cut.started = SCENE_EPOCH - 20 * MINUTE;
+    cut.cap_at = SCENE_EPOCH;
     cut.ended = Some(SCENE_EPOCH);
-    cut.message = Some("It ran past its 20-minute cap. What it wrote is kept.".into());
+    cut.message = Some("Two revisions were saved before the run stopped.".into());
     let mut runs = vec![cut];
     runs.extend(older());
     memory(s, runs);
@@ -207,9 +211,10 @@ pub fn reverted(s: &mut State) {
     let mut back = finished();
     back.state = RunState::Reverted;
     back.reverted = Some(SCENE_EPOCH - 2 * MINUTE);
+    back.started = SCENE_EPOCH - 43 * MINUTE;
+    back.cap_at = back.started + 20 * MINUTE;
     back.ended = Some(SCENE_EPOCH - 40 * MINUTE);
     let mut runs = vec![back];
     runs.extend(older());
     memory(s, runs);
-    s.hub.memory.pick = Pick::Dreams;
 }

@@ -83,12 +83,24 @@ fn refuse(rt: &mut Runtime<State>, request: RequestId, message: &str) {
 #[test]
 fn a_dream_drifts_settles_in_place_and_its_list_starts_and_reverts_dreams() {
     // Running: the card drifts on the live pacer, the index marks Dreams as running.
-    let (mut rt, _) = runtime(super::scenes::dreaming);
+    let (mut settings, sent) = runtime(super::scenes::reverted);
+    press(&mut settings, "dream-nightly");
+    let (request, command) = last_dream(&sent);
+    assert!(matches!(command, wire::Command::Configure { config, .. } if !config.nightly && config.idle));
+    refuse(&mut settings, request, "Try again.");
+    press(&mut settings, "dream-idle");
+    assert!(
+        matches!(last_dream(&sent).1, wire::Command::Configure { config, .. } if config.nightly && !config.idle)
+    );
+    let (mut rt, recorder) = runtime(super::scenes::dreaming);
     assert!(
         rt.find("dream-card-7").is_some(),
         "the running dream leads the tab"
     );
     assert!(rt.state.live(), "its band steps on the live pacer");
+    press(&mut rt, "dream-7-stop");
+    let (_, stop) = last_dream(&recorder);
+    assert!(matches!(stop, wire::Command::Stop { project, run: 7 } if project.as_str() == "p-ftll"));
     // It ends: the card settles where it is and the band stops.
     let update = {
         let mut ended = rt.state.store.hubs.hubs[0].clone();
@@ -150,4 +162,9 @@ fn a_dream_drifts_settles_in_place_and_its_list_starts_and_reverts_dreams() {
     press(&mut rt, "panel-tab-swarm-chat");
     press(&mut rt, "panel-tab-swarm-memory");
     assert!(rt.find("dream-card-7").is_none(), "seen once, it leaves");
+    press(&mut rt, "dream-7-open");
+    assert!(rt.find("dream-7-revert").is_some());
+    press(&mut rt, "dream-7-step-facts/build.md");
+    assert!(rt.state.hub.memory.history);
+    assert_eq!(rt.state.hub.memory.revision, Some(4));
 }

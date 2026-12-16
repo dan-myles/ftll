@@ -54,7 +54,7 @@ fn listing() -> Listing {
             habit(1, "Run cargo fmt before every commit.", HabitState::Promoted, 300),
             habit(
                 2,
-                "Read facts/build.md before starting a build; it lists the flags this machine needs.",
+                "Read facts/build.md before starting a build. It lists the flags this machine needs.",
                 HabitState::Probation,
                 20,
             ),
@@ -146,6 +146,6 @@ pub fn edit(s: &mut State) {
         base: 2,
         saving: false,
         conflict: true,
-        theirs: false,
+        full: false,
     });
 }

@@ -508,7 +508,7 @@ fn chat_filter_shown(s: &State, project: &ProjectId) -> bool {
         && !artifacts_open(s, project)
 }
 
-/// What the swarm page keeps beside its chat in a window `window` wide: the overview, memory or
+/// What the swarm page keeps beside its chat in a window `window` wide: the overview or
 /// artifact index column, or 0 on any other page. A docked side panel leaves the chat its room
 /// after this column.
 pub fn beside(s: &State, window: f32) -> f32 {
@@ -516,7 +516,7 @@ pub fn beside(s: &State, window: f32) -> f32 {
         return crate::captains::view::beside(s, c, window);
     }
     let Some(project) = &s.hub.open else { return 0.0 };
-    if s.viewing_project_overview() || s.hub.threads.shown {
+    if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
         return 0.;
     }
     if artifacts_open(s, project) {
@@ -546,8 +546,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         if !hub.enabled {
             return start(s, th, project);
         }
-        if s.viewing_project_overview() || s.hub.threads.shown {
-            let body = if s.hub.threads.shown {
+        if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
+            let body = if memory_open(s, project) {
+                memory::view(s, th)
+            } else if s.hub.threads.shown {
                 threads::view(s, th, project)
             } else {
                 workspace::view(s, th, hub)
@@ -570,11 +572,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         && s.batch_shown(project, &ftll_protocol::swarm::Owner::Project)
             .is_none();
     let panel = (!artifacts_open(s, project) || artifacts::view::index_shown(s, window.0)).then(|| {
-        // Memory (H2): while its tab is open, the memory's index takes the overview's place.
         let (column, width) = if artifacts_open(s, project) {
             (artifacts::view::list(s, th), artifacts::view::INDEX)
-        } else if memory_open(s, project) {
-            (memory::list(s, th), split_width(s, window.0))
         } else {
             (overview::view(s, th, project), split_width(s, window.0))
         };
@@ -609,8 +608,6 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             } else if artifacts_open(s, project) {
                 // Artifacts (H5)
                 artifacts::view::view(s, th, window.0)
-            } else if memory_open(s, project) {
-                memory::view(s, th)
             } else if s.selected.is_some() {
                 crate::thread::view(s, th, window)
             } else {

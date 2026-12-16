@@ -293,8 +293,15 @@ fn the_user_edits_the_rules_and_a_conflict_never_overwrites_without_their_choice
         theirs,
         file(wire::RULES, 3, "# Rules\n\n- Ship on Fridays.\n"),
     );
-    press(&mut rt, "memory-see-theirs");
+    assert!(rt.find("memory-mine").is_some());
     assert!(rt.find("memory-theirs").is_some());
+    let both = super::sheets::changed_lines("π\nmine\nend", "π\ntheirs\nend");
+    assert_eq!(both, ("mine\n", "theirs\n"));
+    let (mut preview, _) = runtime();
+    preview.update(|s: &mut State, _| super::scenes::edit(s));
+    preview.frame(1. / 60.);
+    press(&mut preview, "memory-compare-full");
+    assert!(preview.state.hub.memory.editing.as_ref().unwrap().full);
     press(&mut rt, "memory-keep-mine");
     let (kept, command) = sent(&recorder).last().cloned().unwrap();
     assert!(
@@ -311,4 +318,54 @@ fn the_user_edits_the_rules_and_a_conflict_never_overwrites_without_their_choice
         },
     );
     assert!(rt.find("memory-editor").is_none() && rt.state.hub.memory.editing.is_none());
+}
+
+#[test]
+fn a_new_habit_and_a_kept_habit_use_different_saves_and_keep_stale_edits_for_review() {
+    let (mut rt, recorder) = runtime();
+    press(&mut rt, "panel-tab-swarm-memory");
+    press(&mut rt, "memory-habits");
+    press(&mut rt, "memory-habit-new");
+    press(&mut rt, "memory-habit-draft");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("Check the narrow layout.".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "memory-habit-save");
+    let save = id_of(
+        &recorder,
+        |c| matches!(c, wire::Command::HabitAdd { text, .. } if text == "Check the narrow layout."),
+    );
+    let mut listed = listing();
+    if let wire::Reply::Listing { habits, .. } = &mut listed {
+        habits[0].state = wire::HabitState::Kept;
+    }
+    reply(&mut rt, save, listed);
+    press(&mut rt, "memory-habit-2-edit");
+    press(&mut rt, "memory-habit-draft");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("Always ".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "memory-habit-save");
+    let request = id_of(&recorder, |c| {
+        matches!(c, wire::Command::HabitEdit { habit: 2, expected_text, text, .. }
+        if expected_text == "Ask before deleting a worktree." && text.contains("Always"))
+    });
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: ftll_protocol::RpcError::new(
+                ftll_protocol::ErrorCode::Conflict,
+                "Changed on another device.",
+            ),
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("memory-habit-draft").is_some());
+    press(&mut rt, "memory-sheet-cancel");
+    assert!(rt.state.hub.memory.habit.is_none());
 }
