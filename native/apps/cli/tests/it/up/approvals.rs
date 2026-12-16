@@ -193,7 +193,7 @@ async fn review_project_and_private_input() {
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("opencode.json"), "{}").unwrap();
     let garden = project(&mut app, &folder).await;
-    let mut desktop = Desktop::open_at(&root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", "home-new-thread").await;
     capture(&mut desktop, "trust-card", "project-trust").await;
     desktop.click("main", "trust-without").await;
