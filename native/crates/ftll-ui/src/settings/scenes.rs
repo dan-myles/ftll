@@ -923,23 +923,20 @@ pub fn accounts(s: &mut State) {
 /// accounts whose providers did not report usage.
 pub fn account_usage(s: &mut State) {
     accounts(s);
-    show_limits(s);
+    show_limits(s, "acc_work", "acc_chatgpt");
 }
 
 pub fn onboarding_usage(s: &mut State) {
-    crate::onboarding::scenes::accounts(s);
-    let mut list = accounts_list();
-    list.retain(|a| matches!(a.id.as_str(), "acc_work" | "acc_chatgpt"));
-    s.settings.accounts.list = Some(list);
-    show_limits(s);
+    crate::onboarding::scenes::accounts_choose(s);
+    show_limits(s, "personal", "work");
 }
 
-fn show_limits(s: &mut State) {
+fn show_limits(s: &mut State, near: &str, limited: &str) {
     use credential::{Meter, Usage, Window};
     let at = s.sidebar.now() + 86 * 60_000;
     for (id, window, percent) in [
-        ("acc_work", Window::Requests, 86),
-        ("acc_chatgpt", Window::Weekly, 100),
+        (near, Window::Requests, 86),
+        (limited, Window::Weekly, 100),
     ] {
         let id = AccountId(id.into());
         s.settings.accounts.usage.insert(
