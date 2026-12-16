@@ -93,6 +93,7 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
                     .map(|(i, link)| evidence(th, entry, i, link)),
             ),
         );
+    body = body.children(super::candidate::view(s, th, entry));
     for (i, option) in card.options.iter().enumerate() {
         let mut choice = row()
             .w_full()
@@ -121,18 +122,22 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
             ),
         );
     }
-    let recommendation = card.recommendation.clone().or_else(|| {
-        let label = entry.options.get(entry.recommended? as usize)?;
-        Some(if super::from_chief(s, entry) {
-            localized!(
-                th,
-                "Your construct recommends “{label}”.",
-                "Tu constructo recomienda «{label}»."
-            )
-        } else {
-            localized!(th, "I recommend “{label}”.", "Recomiendo «{label}».")
-        })
-    });
+    let recommendation = card
+        .recommendation
+        .clone()
+        .filter(|label| !entry.key.starts_with("autopilot:") || !entry.options.contains(label))
+        .or_else(|| {
+            let label = entry.options.get(entry.recommended? as usize)?;
+            Some(if super::from_chief(s, entry) {
+                localized!(
+                    th,
+                    "Your construct recommends “{label}”.",
+                    "Tu constructo recomienda «{label}»."
+                )
+            } else {
+                localized!(th, "I recommend “{label}”.", "Recomiendo «{label}».")
+            })
+        });
     Some(
         body.child(
             col()

@@ -17,6 +17,8 @@ pub mod actions_scenes;
 #[cfg(test)]
 mod actions_tests;
 pub mod actions_view;
+// Autopilot (AP1)
+pub mod autopilot;
 pub mod panel;
 pub mod scenes;
 pub mod workspace;
@@ -494,6 +496,9 @@ impl State {
     fn git_follow_selection(&mut self) {
         if self.git.thread == self.selected {
             return;
+        }
+        if self.git.thread.is_some() {
+            self.git.actions.autopilot = Default::default();
         }
         self.git.thread = self.selected.clone();
         self.git.generation += 1;

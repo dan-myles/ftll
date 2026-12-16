@@ -331,7 +331,11 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
             None => notice(s, th, e),
         }
     };
-    let detail = (e.kind == Kind::Notice && !e.detail.is_empty()).then(|| {
+    // Autopilot supplies the same explanation in plain text for the audit log.
+    let detail = (e.kind == Kind::Notice
+        && !e.detail.is_empty()
+        && !(e.key.starts_with("autopilot:") && e.decision_card.is_some()))
+    .then(|| {
         motion::screen(
             crate::thread::markdown::view(th, &e.detail, false, None).key(format!("queue-detail-{key}")),
         )

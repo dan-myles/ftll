@@ -58,9 +58,12 @@ pub fn nav(s: &State, th: &Theme) -> El {
         wire::State::Starting => th.tr("Starting…").into(),
         _ if running > 0 => localized!(th, "{running} running", "{running} en curso"),
         wire::State::Working => th.tr("Working").into(),
+        _ if waiting > 0 => String::new(),
         _ => th.tr("Ready").into(),
     });
-    if waiting > 0 {
+    if waiting > 0 && line.is_empty() {
+        line = localized!(th, "{waiting} waiting on you", "{waiting} pendientes");
+    } else if waiting > 0 {
         line.push_str(&localized!(
             th,
             " · {waiting} waiting on you",

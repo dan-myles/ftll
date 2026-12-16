@@ -480,6 +480,10 @@ fn version(s: &State, th: &Theme) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     crate::chief::view::nav_version(s).hash(&mut h);
+    // The Construct can update Autopilot without advancing the shell cursor.
+    for v in &s.store.hubs.autopilot {
+        (&v.thread, v.number, v.state as u8).hash(&mut h);
+    }
     s.keys.keymap.generation.hash(&mut h);
     let shell = &s.store.shell;
     (

@@ -12,6 +12,7 @@
 //! the catch-up brief at the Inbox's top.
 
 use crate::i18n::Translate;
+mod candidate;
 mod decision;
 mod private;
 pub mod scenes;
@@ -36,6 +37,7 @@ const NOTE_PREFIX: &str = "queue-";
 
 #[derive(Default)]
 pub struct QueueUi {
+    candidate: candidate::Preview,
     pub private: private::Input,
     pub remember_hooks: bool,
     /// The entry open in the main column, by key, or [`BRIEF`].
@@ -70,6 +72,7 @@ pub fn entry<'a>(s: &'a State, key: &str) -> Option<&'a Entry> {
 /// Both approval requests and Outbox notices can come from Commander.
 pub(crate) fn from_chief(s: &State, e: &Entry) -> bool {
     e.key.starts_with("chief:")
+        || e.key.starts_with("autopilot:")
         || e.key.starts_with("cleanup:")
         || e.key.starts_with("idea:")
         || (e.swarm
@@ -260,6 +263,7 @@ impl State {
 
     /// The open entry's request, as [`QueueUi::item`] holds it.
     fn sync_item(&mut self) {
+        candidate::sync(self);
         let open = self.queue.open.as_deref().filter(|k| *k != BRIEF);
         self.queue.item = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
             Some(item) => Some((**item).clone()),
@@ -302,6 +306,7 @@ impl State {
     pub fn close_entry(&mut self) {
         self.queue.private = Default::default();
         self.queue.open = None;
+        self.queue.candidate = Default::default();
         self.queue.error = None;
     }
 
@@ -313,6 +318,16 @@ impl State {
         if self.queue.sent.iter().any(|(k, _)| k == key) {
             return;
         }
+        let answer = if key.starts_with("autopilot:")
+            && matches!(&answer, Answer::Text { text } if text == ftll_protocol::autopilot::ALLOW)
+        {
+            let Some(oid) = self.queue.candidate.oid(key) else {
+                return;
+            };
+            ftll_protocol::autopilot::allow(oid)
+        } else {
+            answer
+        };
         let command = Command::Queue(queue::Command::Answer {
             entry: key.to_owned(),
             answer,
@@ -385,6 +400,7 @@ impl State {
 
     /// A reply or failure for one of this module's commands.
     pub(crate) fn queue_reply(&mut self, update: &Update) {
+        candidate::reply(self, update);
         let Update::Failed { request, error, .. } = update else {
             return;
         };
@@ -445,6 +461,11 @@ fn synthetic(s: &State, e: &Entry) -> Option<ftll_protocol::TurnItem> {
         .options
         .iter()
         .enumerate()
+        .filter(|(_, label)| {
+            !e.key.starts_with("autopilot:")
+                || label.as_str() != ftll_protocol::autopilot::ALLOW
+                || s.queue.candidate.oid(&e.key).is_some()
+        })
         .map(|(i, label)| QuestionOption {
             value: label.clone(),
             label: label.clone(),

@@ -149,7 +149,15 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
     // git: an open right panel takes from the bar's room.
-    let wide = window.0 - s.side_width() - s.git_panel_width(window) >= BAR_FULL;
+    let room = window.0 - s.side_width() - s.git_panel_width(window);
+    let wide = room >= BAR_FULL;
+    let actions = s.actions_bar();
+    // Keep the thread title and the switch label readable in the narrow bar.
+    let project = project.filter(|_| {
+        s.sidebar.closed
+            || room >= size::MEASURE_MIN
+            || actions.as_ref().is_none_or(|a| a.autopilot.is_none())
+    });
     // Agent questions (U6): while a question or approval waits on the user, the agent is held,
     // so the bar says only that, not "Working" beside it.
     let waiting = crate::approvals::waiting_label(s);
@@ -208,7 +216,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         // Resume at reset (U6)
         resumes: resuming,
         // Git actions
-        actions: s.actions_bar().map(|mut a| {
+        actions: actions.map(|mut a| {
             a.compact = !wide;
             a
         }),
@@ -698,6 +706,7 @@ fn transcript(s: &State, th: &Theme, from: usize) -> El {
                             .w_full()
                             .fold_glide(theme::motion::SNAP)
                             .child(row)
+                            .children(last.then(|| crate::git::autopilot::activity(s, &theme)).flatten())
                             .children((running && last).then(|| live(s, &theme)))
                     },
                 )

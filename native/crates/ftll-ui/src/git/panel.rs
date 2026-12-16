@@ -178,8 +178,8 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     if latest_plan(s).is_some() {
         tabs.push(Tab::Plan);
     }
-    // Git actions: once the thread has a pull request, or its machine can open one.
-    if s.thread_pr().is_some() || s.thread_forge().ready() {
+    // A missing CLI or sign-in has a recovery action in the same tab.
+    if s.thread_pr().is_some() || !matches!(s.thread_forge(), ftll_protocol::git::Forge::Unknown) {
         tabs.push(Tab::Pr);
     }
     // Build hosts and device mirrors (F1): while the thread holds a device.

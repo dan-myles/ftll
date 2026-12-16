@@ -13,7 +13,7 @@ use crate::scenes::SCENE_EPOCH;
 /// The scenes' now: what `crate::scenes::connected` sets the sidebar's clock to.
 const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
 
-fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
+pub(crate) fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
     Entry {
         key: key.into(),
         kind,
@@ -208,7 +208,7 @@ pub fn cleanup(s: &mut State) {
     s.open_entry("cleanup:activate:1".into());
 }
 
-fn with_queue(s: &mut State, queue: Queue) {
+pub(crate) fn with_queue(s: &mut State, queue: Queue) {
     s.apply(Update::Stream {
         topic: Topic::Queue,
         item: StreamItem::Queue(Box::new(queue)),
@@ -368,4 +368,21 @@ pub fn secret_request(s: &mut State) {
 pub fn secret_reference(s: &mut State) {
     secret_request(s);
     s.queue.private.reference = true;
+}
+
+pub(crate) fn workflow_diff(s: &mut State) {
+    s.queue.candidate.display(
+        "9c05477a0cca35381987ec93fca6609f0d2dd304",
+        "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -9,4 +9,4 @@ jobs:
+   test:
+-    runs-on: ubuntu-22.04
++    runs-on: ubuntu-24.04
+     steps:
+       - uses: actions/checkout@v4
+",
+    );
+    s.sync_item();
 }

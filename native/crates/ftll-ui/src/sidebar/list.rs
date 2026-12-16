@@ -1065,6 +1065,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             let version = (
                 s.store.shell.seq,
                 s.sidebar.limit_revision,
+                crate::git::autopilot::status(s, &thread.id).map(|v| (v.number, v.state as u8)),
                 selected,
                 renaming.then(|| s.sidebar.rename.clone()),
                 s.sidebar.drag.as_ref().map(threads::Dragging::position),

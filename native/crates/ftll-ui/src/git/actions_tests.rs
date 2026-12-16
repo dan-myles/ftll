@@ -455,3 +455,213 @@ fn push_hooks_need_an_explicit_press_and_keep_the_edited_message() {
             .any(|(_, c)| matches!(c, Command::GitAction { .. }))
     );
 }
+
+#[test]
+fn autopilot_uses_confirmed_state_and_saves_the_controls_for_one_pr() {
+    use super::autopilot::scenes;
+    use ftll_protocol::autopilot::{Command as Ap, State as Phase};
+    let (mut rt, sent) = runtime(scenes::off);
+    let last = || sent.last(|c| matches!(c, Command::Autopilot(_))).1;
+    press(&mut rt, "ap-header");
+    assert!(matches!(last(),Command::Autopilot(Ap::On{thread}) if thread.as_str()=="t-stream"));
+    assert!(rt.find("ap-pause").is_none());
+    rt.update(|s, _| scenes::working(s));
+    rt.frame(1. / 60.);
+    assert!(rt.find("pr-watch").is_none());
+    press(&mut rt, "ap-pause");
+    assert!(matches!(last(), Command::Autopilot(Ap::Pause { .. })));
+    rt.update(|s, _| {
+        let v = &mut s.store.hubs.autopilot[0];
+        v.paused = true;
+        v.state = Phase::Paused;
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "ap-pause");
+    assert!(matches!(last(), Command::Autopilot(Ap::On { .. })));
+    press(&mut rt, "ap-settings");
+    for key in [
+        "ap-attempts-more",
+        "ap-attempts-less",
+        "ap-attempts-less",
+        "ap-budget-more",
+        "ap-budget-less",
+        "ap-budget-more",
+        "ap-personal",
+        "ap-merge",
+        "ap-save",
+    ] {
+        press(&mut rt, key);
+    }
+    assert!(
+        matches!(last(),Command::Autopilot(Ap::Configure{limits,merge_when_ready:true,personal:false,..}) if limits.tokens==350_000&&limits.attempts==2)
+    );
+    press(&mut rt, "ap-settings");
+    press(&mut rt, "ap-global");
+    assert!(matches!(
+        last(),
+        Command::Autopilot(Ap::PauseAll { paused: true })
+    ));
+    press(&mut rt, "ap-switch");
+    assert!(matches!(last(), Command::Autopilot(Ap::Off { .. })));
+}
+
+#[test]
+fn the_inspector_rechecks_sign_in_opens_the_create_sheet_and_routes_to_the_linked_diff() {
+    use ftll_protocol::git::Forge;
+    let (mut rt, sent) = runtime(actions_scenes::pr_unavailable);
+    let (first, _) = sent.last(|c| matches!(c, Command::GitForge { .. }));
+    reply(
+        &mut rt,
+        &first,
+        Reply::Forge {
+            forge: Forge::SignedOut,
+        },
+    );
+    press(&mut rt, "pr-recheck");
+    let (second, _) = sent.last(|c| matches!(c, Command::GitForge { .. }));
+    assert_ne!(first, second);
+    reply(
+        &mut rt,
+        &second,
+        Reply::Forge {
+            forge: Forge::Ready {
+                login: Some("ana".into()),
+            },
+        },
+    );
+    rt.update(|s, _| s.store.git.get_mut(&ThreadId::from("t-stream")).unwrap().unstaged = 0);
+    rt.frame(1. / 60.);
+    press(&mut rt, "pr-create");
+    let (write, _) = sent.last(|c| {
+        matches!(
+            c,
+            Command::GitMessage {
+                action: GitAction::CreatePr,
+                ..
+            }
+        )
+    });
+    reply(&mut rt, &write, drafted("Restore the diff"));
+    assert!(rt.find("git-sheet-branch").is_some());
+    press(&mut rt, "git-pr-bases");
+    let (refs, _) = sent.last(|c| matches!(c, Command::GitRefs { .. }));
+    let release = ftll_protocol::git::GitRef {
+        name: "origin/release/v2".into(),
+        remote: Some("origin".into()),
+        current: false,
+        worktree: None,
+        upstream: None,
+        at: 0,
+    };
+    reply(
+        &mut rt,
+        &refs,
+        Reply::GitRefs {
+            refs: vec![release],
+            truncated: false,
+        },
+    );
+    press(&mut rt, "git-pr-base-1");
+    press(&mut rt, "git-pr-draft");
+    press(&mut rt, "git-sheet-run");
+    let (_, run) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+    assert!(
+        matches!(run, Command::GitAction { pr: Some(p), .. } if p.draft && p.title == "Deliver answers" && p.base.as_deref() == Some("release/v2"))
+    );
+
+    let (mut rt, sent) = runtime(actions_scenes::pr_details);
+    assert!(rt.find("pr-check-2").is_some());
+    press(&mut rt, "pr-files");
+    assert_eq!(rt.state.pulls.tab, crate::pulls::Tab::Files);
+    sent.last(|c| {
+        matches!(
+            c,
+            Command::Pulls(ftll_protocol::pulls::Command::View { number: 92, .. })
+        )
+    });
+}
+
+#[test]
+fn autopilot_drops_settings_for_a_different_link_and_expands_a_fix() {
+    use super::autopilot::scenes;
+    use ftll_protocol::autopilot::{Command as Ap, Reply as Answer};
+    let (mut rt, sent) = runtime(scenes::off);
+    press(&mut rt, "ap-settings");
+    let (request, _) = sent.last(|c| matches!(c, Command::Autopilot(Ap::Status { .. })));
+    rt.update(|s, _| scenes::working(s));
+    let old = rt.state.store.hubs.autopilot[0].clone();
+    rt.update(|s, _| actions_scenes::pr_details(s));
+    reply(&mut rt, &request, Reply::Autopilot(Answer::Status(Box::new(old))));
+    assert!(rt.find("ap-save").is_none());
+    let (mut rt, _) = runtime(scenes::needs_you);
+    assert!(rt.find("rail-inbox-badge").is_some());
+    assert_eq!(crate::chief::view::nav_version(&rt.state).3, 1);
+    press(&mut rt, "ap-decision");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("autopilot:workflow"));
+    assert!(rt.find("decision-summary").is_some());
+    press(&mut rt, "decision-link-0");
+    assert!(rt.state.queue.open.is_none());
+    rt.update(|s, _| actions_scenes::pr_details(s));
+    rt.frame(1. / 60.);
+    assert!(rt.find("ap-decision").is_none());
+
+    let (mut rt, _) = runtime(scenes::working);
+    let key = "ap-activity-1791821880000";
+    press(&mut rt, key);
+    assert!(rt.find("ap-commit").is_some());
+    press(&mut rt, key);
+    assert!(rt.find("ap-commit").is_none());
+}
+
+#[test]
+fn allow_submits_only_the_commit_displayed_for_the_open_decision() {
+    use super::autopilot::scenes;
+    use ftll_protocol::{autopilot as ap, queue};
+    let (mut rt, sent) = runtime(scenes::needs_you);
+    rt.set_viewport((1440., 1680.), 2.);
+    rt.frame(0.);
+    press(&mut rt, "ap-decision");
+    let request = || sent.last(|c| matches!(c, Command::Autopilot(ap::Command::Candidate { .. })));
+    let (old, _) = request();
+    assert!(rt.find("option-autopilot:workflow-0-2").is_none());
+    press(&mut rt, "decision-link-0");
+    press(&mut rt, "ap-decision");
+    let (new, command) = request();
+    assert_ne!(new, old);
+    let key = "autopilot:workflow";
+    assert!(
+        matches!(command, Command::Autopilot(ap::Command::Candidate { thread, entry })
+        if thread.as_str() == "t-stream" && entry == key)
+    );
+    let patch = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1 +1 @@\n-runs-on: ubuntu-22.04\n+runs-on: ubuntu-24.04\n";
+    let preview = |oid: &str, diff: &str| {
+        Reply::Autopilot(ap::Reply::Candidate {
+            entry: key.into(),
+            oid: oid.into(),
+            diff: diff.into(),
+        })
+    };
+    reply(&mut rt, &old, preview(&"a".repeat(40), patch));
+    assert!(rt.find("candidate-review").is_none());
+    let truncated = patch.split_once("+runs-on:").unwrap().0;
+    reply(&mut rt, &new, preview(&"b".repeat(40), truncated));
+    assert!(rt.find("option-autopilot:workflow-0-2").is_none());
+    press(&mut rt, "decision-link-0");
+    press(&mut rt, "ap-decision");
+    let (latest, _) = request();
+    let oid = "c".repeat(40);
+    reply(&mut rt, &latest, preview(&oid, patch));
+    assert!(rt.find("candidate-review").is_some());
+    press(&mut rt, "option-autopilot:workflow-0-2");
+    press(&mut rt, "submit-autopilot:workflow");
+    press(&mut rt, "submit-autopilot:workflow");
+    let sent = sent.sent.lock().unwrap();
+    let answers: Vec<_> = sent
+        .iter()
+        .filter_map(|(_, c)| match c {
+            Command::Queue(queue::Command::Answer { entry, answer }) => Some((entry.as_str(), answer)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, [(key, &ap::allow(&oid))]);
+}
