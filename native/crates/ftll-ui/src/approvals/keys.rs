@@ -62,6 +62,13 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     match item.body.clone() {
         TurnItemBody::ApprovalRequest { approval, always, .. } => {
+            if let Some(entry) = s.queue_request(&approval) {
+                if ev.key != Key::Enter || ev.mods.shift {
+                    return false;
+                }
+                s.confirm_permission(&entry, &approval);
+                return true;
+            }
             let decision = match (&ev.key, ev.mods.shift) {
                 (Key::Enter, false) => ApprovalDecision::Once,
                 (Key::Enter, true) if !always.is_empty() => ApprovalDecision::Always,

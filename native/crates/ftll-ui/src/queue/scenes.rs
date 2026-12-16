@@ -345,8 +345,7 @@ pub fn catch_up(s: &mut State) {
     s.open_brief();
 }
 
-/// Quiet hours: the Inbox says notifications are held, and keeps everything; the swarm's
-/// question open beside it.
+/// Quiet hours hold notifications. Every request is still available.
 pub fn held(s: &mut State) {
     base(s);
     let mut queue = queue(entries());
@@ -357,7 +356,7 @@ pub fn held(s: &mut State) {
         e.notify = e.urgent;
     }
     with_queue(s, queue);
-    s.open_entry("notice:n:merge".into());
+    s.open_entry(super::HELD.into());
 }
 
 /// The Notifications settings page: the attention policy, and do-not-disturb on.

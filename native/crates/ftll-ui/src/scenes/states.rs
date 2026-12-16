@@ -304,6 +304,8 @@ pub fn disconnected(s: &mut State) {
 pub fn inbox_clear(s: &mut State) {
     projects(s);
     s.sidebar.view = crate::sidebar::View::Inbox;
+    s.store.queue = Some(Default::default());
+    s.enter_inbox();
 }
 
 pub fn thread_loading(s: &mut State) {

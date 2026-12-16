@@ -10,6 +10,7 @@ use crate::i18n::Translate;
 mod card;
 // Agent questions (U6)
 mod files;
+mod inbox;
 mod keys;
 mod mode;
 pub mod scenes;

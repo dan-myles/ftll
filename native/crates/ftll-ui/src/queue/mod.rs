@@ -14,6 +14,7 @@
 use crate::i18n::Translate;
 mod candidate;
 mod decision;
+mod overview;
 mod private;
 pub mod scenes;
 #[cfg(test)]
@@ -31,6 +32,21 @@ use crate::notify::{Kind as NoteKind, Note};
 
 /// What [`QueueUi::open`] holds while the catch-up brief is open.
 pub const BRIEF: &str = "brief";
+const HELD: &str = "held";
+const CLEAR: &str = "clear";
+
+fn first_page(q: &Queue) -> String {
+    if let Some(entry) = q.entries.first() {
+        entry.key.clone()
+    } else if q.brief.is_some() {
+        BRIEF.into()
+    } else if q.held.is_some() {
+        HELD.into()
+    } else {
+        CLEAR.into()
+    }
+}
+
 /// How often coming back to the app tells the commander, at most, in seconds.
 const PRESENCE_EVERY: f64 = 60.0;
 const NOTE_PREFIX: &str = "queue-";
@@ -40,6 +56,8 @@ pub struct QueueUi {
     candidate: candidate::Preview,
     pub private: private::Input,
     pub remember_hooks: bool,
+    /// Applies only to this open entry. New snapshots can replace a request in place.
+    pub(super) permission: Option<ApprovalDecision>,
     /// The entry open in the main column, by key, or [`BRIEF`].
     pub open: Option<String>,
     /// The open entry as a thread's request: its own item for an approval or the harness's
@@ -149,17 +167,24 @@ impl State {
         let present: HashSet<&str> = queue.entries.iter().map(|e| e.key.as_str()).collect();
         self.queue.sent.retain(|(key, _)| present.contains(key.as_str()));
         if let Some(open) = self.queue.open.clone()
-            && open != BRIEF
-            && !present.contains(open.as_str())
+            && match open.as_str() {
+                BRIEF => queue.brief.is_none(),
+                HELD => queue.held.is_none(),
+                CLEAR => !queue.entries.is_empty() || queue.brief.is_some() || queue.held.is_some(),
+                _ => !present.contains(open.as_str()),
+            }
         {
             // Answered, here or elsewhere: the next decision, or back to where you were.
             self.queue.remember_hooks = false;
             self.queue.private = Default::default();
-            self.queue.open = queue.entries.first().map(|e| e.key.clone());
+            self.queue.permission = None;
+            self.git.actions.hook_preview = None;
+            self.queue.open = if self.sidebar.view == crate::sidebar::View::Inbox {
+                Some(first_page(queue))
+            } else {
+                queue.entries.first().map(|e| e.key.clone())
+            };
             self.queue.error = None;
-        }
-        if self.queue.open.as_deref() == Some(BRIEF) && queue.brief.is_none() {
-            self.queue.open = None;
         }
         self.sync_item();
         self.notify_queue();
@@ -241,15 +266,43 @@ impl State {
         self.sync_badge();
     }
 
+    pub(crate) fn enter_inbox(&mut self) {
+        if let Some(queue) = self.store.queue.as_ref() {
+            self.open_entry(first_page(queue));
+        }
+    }
+
+    pub(crate) fn next_request(&mut self) {
+        let Some(queue) = &self.store.queue else { return };
+        let at = queue
+            .entries
+            .iter()
+            .position(|e| Some(&e.key) == self.queue.open.as_ref());
+        let next = match at {
+            Some(i) if queue.entries.len() > 1 => queue.entries.get((i + 1) % queue.entries.len()),
+            Some(_) => None,
+            None => queue.entries.first(),
+        };
+        if let Some(e) = next {
+            self.open_entry(e.key.clone());
+        } else {
+            self.close_entry();
+        }
+    }
+
     /// Opens entry `key` in the main column.
     pub fn open_entry(&mut self, key: String) {
         if self.queue.open.as_ref() != Some(&key) {
+            self.queue.permission = None;
             self.queue.remember_hooks = false;
             self.queue.private = Default::default();
             self.git.actions.hook_preview = None;
             self.queue.error = None;
         }
         self.machines.open = false;
+        self.swarms.open = false;
+        self.feedback.open = false;
+        self.hub.automations.open = false;
         self.sidebar.settings = false;
         self.hub.open = None;
         // Pull requests (N3)
@@ -265,11 +318,15 @@ impl State {
     fn sync_item(&mut self) {
         candidate::sync(self);
         let open = self.queue.open.as_deref().filter(|k| *k != BRIEF);
-        self.queue.item = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
+        let next = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
             Some(item) => Some((**item).clone()),
             None if e.push_hooks.is_some() || e.secret_name.is_some() => None,
             None => synthetic(self, e),
         });
+        if self.queue.item != next {
+            self.queue.permission = None;
+        }
+        self.queue.item = next;
     }
 
     /// The open entry's key, when `request` is its request and the Inbox's page shows it.
@@ -307,6 +364,8 @@ impl State {
         self.queue.private = Default::default();
         self.queue.open = None;
         self.queue.candidate = Default::default();
+        self.queue.permission = None;
+        self.queue.item = None;
         self.queue.error = None;
     }
 
@@ -375,11 +434,7 @@ impl State {
 
     /// Puts the catch-up brief away, everywhere.
     pub fn dismiss_brief(&mut self) {
-        if self.send(Command::Queue(queue::Command::BriefDismiss)).is_some()
-            && self.queue.open.as_deref() == Some(BRIEF)
-        {
-            self.queue.open = None;
-        }
+        self.send(Command::Queue(queue::Command::BriefDismiss));
     }
 
     /// The app is in front and in use: tells the commander, at most once a minute.
@@ -435,11 +490,32 @@ impl State {
 }
 
 /// The decision page's keys the card didn't take: esc leaves.
-pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+pub fn on_key(s: &mut State, key: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
     if !view::showing(s) || key.mods.cmd || key.mods.ctrl || key.mods.alt {
         return false;
     }
     match &key.key {
+        rune::Key::Enter
+            if !key.mods.shift
+                && tx.focused().is_none()
+                && s.queue.open.as_deref() == Some(HELD)
+                && matches!(
+                    s.store.queue.as_ref().and_then(|q| q.held),
+                    Some(ftll_protocol::hub::outbox::Held::Dnd { .. })
+                ) =>
+        {
+            s.pause_notifications(None);
+            true
+        }
+        rune::Key::Enter
+            if !key.mods.shift
+                && tx.focused().is_none()
+                && s.queue.open.as_deref() == Some(BRIEF)
+                && s.store.queue.as_ref().is_some_and(|q| !q.entries.is_empty()) =>
+        {
+            s.next_request();
+            true
+        }
         rune::Key::Escape => {
             s.close_entry();
             true
@@ -457,6 +533,7 @@ fn synthetic(s: &State, e: &Entry) -> Option<ftll_protocol::TurnItem> {
     if e.options.is_empty() && !e.other {
         return None;
     }
+    let details = decision::inline_choices(e);
     let options = e
         .options
         .iter()
@@ -469,7 +546,19 @@ fn synthetic(s: &State, e: &Entry) -> Option<ftll_protocol::TurnItem> {
         .map(|(i, label)| QuestionOption {
             value: label.clone(),
             label: label.clone(),
-            description: (e.recommended == Some(i as u32)).then(|| s.tr("Recommended").to_owned()),
+            description: {
+                let consequence = details
+                    .and_then(|changes| changes.get(i))
+                    .map(|change| change.consequence.clone());
+                if e.recommended == Some(i as u32) {
+                    Some(match consequence {
+                        Some(detail) => format!("{}. {detail}", s.tr("Recommended")),
+                        None => s.tr("Recommended").to_owned(),
+                    })
+                } else {
+                    consequence
+                }
+            },
         })
         .collect();
     Some(TurnItem {

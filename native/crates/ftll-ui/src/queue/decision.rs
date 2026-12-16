@@ -69,8 +69,21 @@ fn diagram(th: &Theme, index: usize, diagram: &Diagram) -> El {
     }
 }
 
+/// Share the same label and index check between the summary and the form.
+pub(super) fn inline_choices(entry: &Entry) -> Option<&[ftll_protocol::queue::OptionChange]> {
+    let card = entry.decision_card.as_ref()?;
+    let same_options = entry.item.is_none()
+        && !entry.options.is_empty()
+        && entry.options.iter().eq(card.options.iter().map(|o| &o.label));
+    let permission = entry.kind == ftll_protocol::queue::Kind::Approval && entry.item.is_some();
+    ((permission || same_options) && card.options.iter().all(|o| o.diagram.is_none()))
+        .then_some(&card.options)
+}
+
 pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
     let card = entry.decision_card.as_ref()?;
+    let brief = s.queue.open.as_deref() == Some(super::BRIEF);
+    let inline = !brief && inline_choices(entry).is_some();
     let mut body = col()
         .key("decision-summary")
         .w_full()
@@ -83,8 +96,11 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
                 .child(parts::mark(th, Status::Waiting))
                 .child(text::line(th, th.tr("Needs your call"), brand::CODE).color(palette(th).signal)),
         )
-        .child(text::para(th, &card.question, brand::TITLE).color(palette(th).foreground))
-        .child(text::para(th, &card.context, brand::BODY).color(palette(th).muted_foreground))
+        .children(brief.then(|| text::para(th, &card.question, brand::TITLE).color(palette(th).foreground)))
+        .children(
+            (brief || (card.context != card.question && entry.kind != ftll_protocol::queue::Kind::Approval))
+                .then(|| text::para(th, &card.context, brand::BODY).color(palette(th).muted_foreground)),
+        )
         .child(
             row().w_full().wrap().gap(space::X3).children(
                 card.links
@@ -94,7 +110,7 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
             ),
         );
     body = body.children(super::candidate::view(s, th, entry));
-    for (i, option) in card.options.iter().enumerate() {
+    for (i, option) in card.options.iter().enumerate().filter(|_| !inline) {
         let mut choice = row()
             .w_full()
             .gap(space::X5)

@@ -372,6 +372,8 @@ mod git;
 mod home;
 #[cfg(unix)]
 mod hubs;
+#[cfg(target_os = "macos")]
+mod inbox;
 #[cfg(unix)]
 mod links;
 #[cfg(target_os = "macos")]
