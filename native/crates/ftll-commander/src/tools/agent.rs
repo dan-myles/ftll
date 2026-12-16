@@ -156,10 +156,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
             "Only a person can answer an Autopilot decision or change its policy.",
         ));
     }
-    if matches!(
-        command,
-        Command::Captain(ftll_protocol::captain::Command::Repositories { .. })
-    ) {
+    if matches!(command, Command::Captain(c) if c.changes_repositories()) {
         return Err(ToolResult::error(
             "Only a person can change a swarm’s repositories.",
         ));

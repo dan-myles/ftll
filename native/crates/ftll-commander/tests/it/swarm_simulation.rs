@@ -161,6 +161,7 @@ impl World {
         }
         let now = world.now;
         let create = named::Command::Create {
+            repositories: Vec::new(),
             captain: "fanout".into(),
             project: PROJECT.into(),
             name: "Fan-out".into(),
@@ -589,6 +590,17 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
     swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
     swarm::launch(world.core(), launch, "user", now).unwrap();
     assert!(captain::apply(world.core(), &"busy".into(), config(vec![], 1), now).is_err());
+    assert!(
+        captain::apply(
+            world.core(),
+            &"archive".into(),
+            named::Command::Archive {
+                captain: "fanout".into()
+            },
+            now
+        )
+        .is_err()
+    );
     let initial = swarm::plan::plan(world.core(), now).unwrap().jobs;
     assert_eq!(initial.len(), 2);
     world.act(initial[1].clone(), true);
@@ -660,6 +672,35 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
             .repositories
             .is_empty()
     );
+    // Creating a swarm with an unavailable target must leave no partial swarm behind.
+    let create = |repositories| named::Command::Create {
+        captain: "release".into(),
+        project: PROJECT.into(),
+        name: "Release".into(),
+        settings: Box::default(),
+        runs_on: RunsOn::Any,
+        repositories,
+    };
+    assert!(
+        captain::apply(
+            world.core(),
+            &"missing".into(),
+            create(vec!["unknown".into()]),
+            now
+        )
+        .is_err()
+    );
+    let request = create(vec![docs.id.clone()]);
+    captain::apply(world.core(), &"create-release".into(), request.clone(), now).unwrap();
+    world.restart();
+    captain::apply(world.core(), &"create-release".into(), request, now).unwrap();
+    let release = captain::snapshot(world.core(), now)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id.as_str() == "release")
+        .unwrap();
+    assert_eq!(release.repository_revision, 1);
+    assert_eq!(release.repositories, [docs.id]);
 }
 
 /// What a seed went through, so the run can show its faults were reached.
@@ -948,6 +989,7 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         world.core(),
         &"chief".into(),
         named::Command::Create {
+            repositories: Vec::new(),
             captain: chief::ID.into(),
             project: PROJECT.into(),
             name: "Commander".into(),

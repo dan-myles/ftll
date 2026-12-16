@@ -69,6 +69,7 @@ async fn a_batch_over_two_satellites_holds_four_at_work_retries_a_lost_machines_
     let fanout = CaptainId("fanout".into());
     let made = app
         .command(Command::Captain(named::Command::Create {
+            repositories: Vec::new(),
             captain: fanout.clone(),
             project: project.id.clone(),
             name: "Fan-out".into(),

@@ -591,6 +591,7 @@ pub fn apply(
     let write: Write = match command.clone() {
         wire::Command::Create {
             project,
+            repositories,
             name,
             settings,
             runs_on,
@@ -613,6 +614,16 @@ pub fn apply(
                 name: name.clone(),
                 thread: None,
             });
+            let projects = repositories::checked(core, &project, repositories)?;
+            let revision = u64::from(!projects.is_empty());
+            let json = serde_json::to_string(&projects).map_err(RpcError::internal)?;
+            if revision > 0 {
+                events.push(wire::Event::RepositoriesChanged {
+                    captain: id.clone(),
+                    projects,
+                    revision,
+                });
+            }
             let ends = first_cursors(core).map_err(RpcError::internal)?;
             let (settings, runs_on) = (
                 serde_json::to_string(&settings).map_err(RpcError::internal)?,
@@ -621,9 +632,9 @@ pub fn apply(
             let id = id.clone();
             Box::new(move |tx| {
                 tx.execute(
-                    "INSERT INTO captains (id, project, name, settings, runs_on, spec, created, updated)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
-                    params![id.as_str(), project.as_str(), name, settings, runs_on, spec, now],
+                    "INSERT INTO captains (id, project, name, settings, runs_on, spec, created, updated, repositories, repository_revision)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
+                    params![id.as_str(), project.as_str(), name, settings, runs_on, spec, now, json, revision],
                 )?;
                 inbox::start_cursors(tx, &ends)?;
                 Ok(())
@@ -779,6 +790,9 @@ pub fn apply(
             let archive = matches!(command, wire::Command::Archive { .. });
             if row.archived == archive {
                 return Ok(());
+            }
+            if archive {
+                repositories::check_detach(core, &row, &[])?;
             }
             let ends = if archive {
                 Vec::new()

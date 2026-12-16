@@ -84,6 +84,7 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
     );
     let parity = CaptainId("parity".into());
     let make = captain(wire::Command::Create {
+        repositories: Vec::new(),
         captain: parity.clone(),
         project: project.id.clone(),
         name: "Parity".into(),
@@ -103,6 +104,7 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
     assert_eq!(app.command(make).await, Ok(Reply::Accepted));
     let other = app
         .command(captain(wire::Command::Create {
+            repositories: Vec::new(),
             captain: parity.clone(),
             project: project.id.clone(),
             name: "Something else".into(),

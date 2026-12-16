@@ -179,6 +179,7 @@ async fn crew(app: &mut Client, watch: &mut Client, thread: &Thread) {
     accepted(
         app,
         Command::Captain(captain::Command::Create {
+            repositories: Vec::new(),
             captain: id.clone(),
             project: project.clone(),
             name: "Release".into(),

@@ -768,6 +768,7 @@ fn apply_inner(
             if row.paused == paused {
                 return core
                     .write(Vec::new(), |tx| remember_pause(tx, &request, now))
+                    .map(|_| ())
                     .map_err(internal);
             }
             if row.pause_revision != expected_revision {
@@ -811,7 +812,8 @@ fn apply_inner(
                     [project.as_str()],
                 )?;
                 tx.execute(
-                    "UPDATE hubs SET enabled = 0, updated = ?2 WHERE project = ?1",
+                    "UPDATE hubs SET enabled = 0, paused = 0, pause_revision = pause_revision + 1,
+                     updated = ?2 WHERE project = ?1",
                     params![project.as_str(), now],
                 )?;
                 Ok(())

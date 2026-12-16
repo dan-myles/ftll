@@ -93,6 +93,7 @@ async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
     );
     let swarm = CaptainId("keys".into());
     let create = Command::Captain(named::Command::Create {
+        repositories: Vec::new(),
         captain: swarm.clone(),
         project: project.id.clone(),
         name: "Keys".into(),
@@ -296,6 +297,7 @@ async fn two_real_named_swarms_find_read_and_message_each_other() {
     let leads = [CaptainId("planning".into()), CaptainId("checking".into())];
     for captain in &leads {
         let create = Command::Captain(named::Command::Create {
+            repositories: Vec::new(),
             captain: captain.clone(),
             project: fleet.project.id.clone(),
             name: captain.as_str().to_owned(),
@@ -365,6 +367,7 @@ async fn a_real_webhook_launches_a_batch_from_its_body() {
     );
     let swarm = CaptainId("hooks".into());
     let create = Command::Captain(named::Command::Create {
+        repositories: Vec::new(),
         captain: swarm.clone(),
         project: project.id.clone(),
         name: "Hooks".into(),
@@ -542,6 +545,7 @@ async fn a_real_batch_reviews_one_result_and_reports_both_answers() {
     );
     let captain = CaptainId("check".into());
     let create = Command::Captain(named::Command::Create {
+        repositories: Vec::new(),
         captain: captain.clone(),
         project: fleet.project.id.clone(),
         name: "Check".into(),

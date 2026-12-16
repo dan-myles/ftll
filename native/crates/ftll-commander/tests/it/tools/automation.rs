@@ -371,6 +371,7 @@ async fn a_webhook_launches_a_named_swarms_batch_from_its_body_and_automations_w
     let triage: named::CaptainId = "triage".into();
     let made = app
         .command(Command::Captain(named::Command::Create {
+            repositories: Vec::new(),
             captain: triage.clone(),
             project: project.id.clone(),
             name: "Triage".into(),

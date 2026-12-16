@@ -241,6 +241,9 @@ pub enum Command {
     Create {
         captain: CaptainId,
         project: ProjectId,
+        /// Additional batch targets, authorized in the same transaction as creation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repositories: Vec<ProjectId>,
         name: String,
         #[serde(default)]
         settings: Box<Settings>,
@@ -327,6 +330,12 @@ pub enum Command {
 }
 
 impl Command {
+    /// Only a person with admin access may grant a swarm access to other repositories.
+    pub fn changes_repositories(&self) -> bool {
+        matches!(self, Self::Repositories { .. })
+            || matches!(self, Self::Create { repositories, .. } if !repositories.is_empty())
+    }
+
     pub fn captain(&self) -> &CaptainId {
         match self {
             Command::Create { captain, .. }
@@ -458,6 +467,7 @@ mod tests {
     #[test]
     fn captain_commands_ride_the_top_level_command_and_paths_stay_in_the_drive() {
         let command = crate::Command::Captain(Command::Create {
+            repositories: Vec::new(),
             captain: "c1".into(),
             project: "p1".into(),
             name: "Parity".into(),

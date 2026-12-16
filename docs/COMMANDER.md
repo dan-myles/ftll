@@ -955,7 +955,9 @@ function, used by every spawn.
 
 A named swarm can own work that spans repositories. Its home project owns the batch,
 the report and the single inbox event. A person with admin access can attach other
-repositories to that swarm. The home project stays attached. The list has a revision
+repositories at creation or later. Creation checks and saves every attachment in the
+same transaction, so an unavailable target leaves no partial swarm. The home project
+stays attached. The list has a revision
 so one device cannot silently overwrite a newer edit. Finish or cancel an active batch
 before removing a repository it uses.
 

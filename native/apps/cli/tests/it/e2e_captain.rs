@@ -340,6 +340,7 @@ async fn a_real_named_swarm_starts_a_thread_and_reports_what_it_said() {
     );
     let id = CaptainId("pong-check".into());
     let create = Command::Captain(wire::Command::Create {
+        repositories: Vec::new(),
         captain: id.clone(),
         project: project.id.clone(),
         name: "Pong check".into(),
