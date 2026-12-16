@@ -180,7 +180,10 @@ impl Fleet {
 
 /// What to do now: every running batch's next steps, and runs left behind to stop.
 pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        changed: crate::feedback::cleanup::plan(core, now)?,
+        ..Plan::default()
+    };
     let batches = super::running(core.conn())?;
     if !batches.is_empty() {
         let mut fleet = Fleet::read(core)?;
@@ -199,6 +202,10 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
         .filter(|i| i.state.at_work())
     {
         plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
+    }
+    if !crate::feedback::cleanup::may_start(core.conn(), &batch.id)? {
+        plan.changed |= settle(core, &batch.id, now)?;
+        return Ok(());
     }
     // Room under max_parallel goes to the queued items, in order.
     let mut rows = items(core.conn(), &batch.id)?;
@@ -779,6 +786,7 @@ pub fn record(
                              VALUES (?1, ?2, ?3, ?4, ?5)",
                             params![id.as_str(), batch.as_str(), idx, attempt, now],
                         )?;
+                        crate::feedback::cleanup::created(tx, batch, &id, now)?;
                         // Its threads join its named swarm's.
                         if let Some(captain) = &captain {
                             tx.execute(

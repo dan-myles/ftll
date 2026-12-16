@@ -310,7 +310,8 @@ use serde::{Deserialize, Serialize};
 /// 119: K3, `secret.create` with initial scope, and revision checks on scope, rotation and removal.
 /// 120: C1, Construct dream proposals, return briefs and structured decisions.
 /// 121: AP1, `autopilot.*` controls and status for a linked PR on the Construct.
-pub const PROTOCOL_VERSION: u32 = 121;
+/// 122: I2, repository cleanup settings, issue routes and Today counts.
+pub const PROTOCOL_VERSION: u32 = 122;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

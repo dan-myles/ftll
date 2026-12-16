@@ -15,6 +15,7 @@
 //!   thread, project, swarm, backend and model come from the link and the commander's state,
 //!   never from the agent. The conversation is never attached.
 
+pub(crate) mod cleanup;
 pub mod command;
 pub mod scrub;
 pub mod tool;
@@ -87,6 +88,7 @@ pub const ISSUES: Subject = Subject {
     CREATE TABLE issue_receipts (request TEXT PRIMARY KEY, outcome TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX issue_receipts_by_age ON issue_receipts (at);
     ",
+        cleanup::STEP_2,
     ],
     legacy: &[],
 };
@@ -105,6 +107,9 @@ pub struct Filed {
     pub title: String,
     pub intent: String,
     pub details: String,
+    pub cause: Option<String>,
+    pub decision: Option<String>,
+    pub regression: bool,
     pub workaround: Option<String>,
     pub priority: Option<Priority>,
     pub tags: Vec<String>,
@@ -151,18 +156,13 @@ pub enum Op {
         seq: u64,
         into: u64,
     },
-    /// The Board task `seq` was made into.
-    Link {
-        seq: u64,
-        project: ProjectId,
-        task: u64,
-    },
 }
 
 /// What a change came to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
+    Configured,
     /// A new issue.
     Filed {
         seq: u64,
@@ -172,6 +172,10 @@ pub enum Outcome {
         seq: u64,
         title: String,
         reports: u32,
+    },
+    Fixed {
+        seq: u64,
+        pr: String,
     },
     Changed {
         seq: u64,
@@ -184,8 +188,11 @@ pub enum Outcome {
 impl Outcome {
     pub fn seq(&self) -> Option<u64> {
         match self {
-            Outcome::Filed { seq } | Outcome::Joined { seq, .. } | Outcome::Changed { seq } => Some(*seq),
-            Outcome::Refused { .. } => None,
+            Outcome::Filed { seq }
+            | Outcome::Fixed { seq, .. }
+            | Outcome::Joined { seq, .. }
+            | Outcome::Changed { seq } => Some(*seq),
+            Outcome::Configured | Outcome::Refused { .. } => None,
         }
     }
 }
@@ -197,72 +204,115 @@ fn db(error: impl std::fmt::Display) -> RpcError {
 /// Runs `op` once for `request`, under the core's lock, in one transaction.
 pub async fn apply(commander: &Commander, request: RequestId, op: Op) -> Result<Outcome, RpcError> {
     commander
-        .with(move |inner| {
-            let now = inner.core.now();
-            let mut answer: Option<(Outcome, bool)> = None;
-            let mut fired = crate::scheduler::fire::BoardFires::default();
-            inner
-                .core
-                .write(Vec::new(), |tx| {
-                    if let Some(kept) = receipt(tx, &request)? {
-                        answer = Some((kept, false));
-                        return Ok(());
-                    }
-                    let outcome = decide(tx, &op, now).unwrap_or_else(|message| Outcome::Refused { message });
-                    // A new issue tells its project's swarm (when its hub is on) and fires the
-                    // project's `issue_filed` automations, in this transaction.
-                    if let (Op::Report { filed, report }, Outcome::Filed { seq }) = (&op, &outcome) {
-                        let on = crate::hub::load(tx, &report.project)?.is_some_and(|hub| hub.enabled);
-                        if on {
-                            crate::hub::inbox::insert(
-                                tx,
-                                &report.project,
-                                ftll_protocol::hub::InboxKind::IssueFiled,
-                                Some(&report.thread),
-                                Some(&report.machine),
-                                &format!("Issue #{seq} filed: {}", filed.title),
-                                &format!("{} hit it. {}", report.who(), filed.intent),
-                                &format!("issue:{seq}"),
-                                now,
-                            )?;
-                        }
-                        fired = crate::scheduler::fire::issue(
-                            tx,
-                            &report.project,
-                            &report.thread,
-                            *seq,
-                            &filed.title,
-                            &request,
-                            now,
-                        )?;
-                        let inserts = std::mem::take(&mut fired.inserts);
-                        let claimed = !inserts.is_empty();
-                        crate::scheduler::fire::insert_board(tx, inserts, now)?;
-                        answer = Some((outcome.clone(), on || claimed));
-                    } else {
-                        answer = Some((outcome.clone(), false));
-                    }
-                    tx.execute(
-                        "INSERT INTO issue_receipts (request, outcome, at) VALUES (?1, ?2, ?3)",
-                        params![request.as_str(), serde_json::to_string(&outcome)?, now],
-                    )?;
-                    tx.execute("DELETE FROM issue_receipts WHERE at < ?1", [now - KEEP])?;
-                    Ok(())
-                })
-                .map_err(db)?;
-            let (outcome, woke) = answer.ok_or_else(|| db("nothing was decided"))?;
-            if woke {
-                // The fires' own events (the automation feed) ride after the rows they describe.
-                if !fired.events.is_empty() {
-                    inner.core.write(fired.events, |_| Ok(())).map_err(db)?;
-                }
-                inner.core.hub_signal().bump();
-                inner.core.queue_signal().bump();
-                inner.core.scheduler_signal().bump();
-            }
-            Ok(outcome)
-        })
+        .with(move |inner| apply_in(&mut inner.core, request, op))
         .await
+}
+
+/// The same locked operation with a deterministic clock for the swarm simulation.
+pub fn apply_in(core: &mut Core, request: RequestId, op: Op) -> Result<Outcome, RpcError> {
+    let now = core.now();
+    let repo = match &op {
+        Op::Report { report, .. } => cleanup::repo(core, &report.project).map_err(db)?,
+        Op::Triage { seq, .. } | Op::Merge { into: seq, .. } => {
+            // Old issue rows have an owner but no repository until a fresh report or triage.
+            let legacy = core
+                .conn()
+                .query_row(
+                    "SELECT owner FROM issues WHERE seq = ?1 AND repo IS NULL",
+                    [seq],
+                    |r| Ok(ProjectId(r.get(0)?)),
+                )
+                .optional()
+                .map_err(db)?;
+            legacy
+                .map(|owner| cleanup::repo(core, &owner))
+                .transpose()
+                .map_err(db)?
+                .unwrap_or_default()
+        }
+        Op::Comment { .. } => String::new(),
+    };
+    let mut answer: Option<(Outcome, bool)> = None;
+    let mut fired = crate::scheduler::fire::BoardFires::default();
+    core.write(Vec::new(), |tx| {
+        if let Some(kept) = receipt(tx, &request)? {
+            answer = Some((kept, false));
+            return Ok(());
+        }
+        tx.execute_batch("SAVEPOINT filing")?;
+        let outcome = match decide(tx, &op, &repo, now) {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                tx.execute_batch("ROLLBACK TO filing")?;
+                Outcome::Refused { message }
+            }
+        };
+        tx.execute_batch("RELEASE filing")?;
+        if let Some(seq) = outcome.seq()
+            && !matches!(outcome, Outcome::Fixed { .. })
+        {
+            if !repo.is_empty() && !matches!(op, Op::Report { .. }) {
+                tx.execute(
+                    "UPDATE issues SET repo = ?2 WHERE seq = ?1 AND repo IS NULL",
+                    params![seq, repo],
+                )?;
+            }
+            cleanup::consider(tx, seq, &op, now)?;
+        }
+        // A new issue tells its project's swarm (when its hub is on) and fires the
+        // project's `issue_filed` automations, in this transaction.
+        if let (Op::Report { filed, report }, Outcome::Filed { seq }) = (&op, &outcome) {
+            let on = crate::hub::load(tx, &report.project)?.is_some_and(|hub| hub.enabled);
+            if on {
+                crate::hub::inbox::insert(
+                    tx,
+                    &report.project,
+                    ftll_protocol::hub::InboxKind::IssueFiled,
+                    Some(&report.thread),
+                    Some(&report.machine),
+                    &format!("Issue #{seq} filed"),
+                    "For awareness only. Construct handles cleanup. Do not start a second worker.",
+                    &format!("issue:{seq}"),
+                    now,
+                )?;
+            }
+            fired = crate::scheduler::fire::issue(
+                tx,
+                &report.project,
+                &report.thread,
+                *seq,
+                &filed.title,
+                &request,
+                now,
+            )?;
+            let inserts = std::mem::take(&mut fired.inserts);
+            let claimed = !inserts.is_empty();
+            crate::scheduler::fire::insert_board(tx, inserts, now)?;
+            answer = Some((outcome.clone(), on || claimed));
+        } else {
+            answer = Some((outcome.clone(), false));
+        }
+        tx.execute(
+            "INSERT INTO issue_receipts (request, outcome, at) VALUES (?1, ?2, ?3)",
+            params![request.as_str(), serde_json::to_string(&outcome)?, now],
+        )?;
+        tx.execute("DELETE FROM issue_receipts WHERE at < ?1", [now - KEEP])?;
+        Ok(())
+    })
+    .map_err(db)?;
+    let (outcome, woke) = answer.ok_or_else(|| db("nothing was decided"))?;
+    if outcome.seq().is_some() {
+        core.hub_signal().bump();
+        core.queue_signal().bump();
+    }
+    if woke {
+        // The fires' own events (the automation feed) ride after the rows they describe.
+        if !fired.events.is_empty() {
+            core.write(fired.events, |_| Ok(())).map_err(db)?;
+        }
+        core.scheduler_signal().bump();
+    }
+    Ok(outcome)
 }
 
 fn receipt(tx: &Transaction, request: &RequestId) -> rusqlite::Result<Option<Outcome>> {
@@ -276,13 +326,31 @@ fn receipt(tx: &Transaction, request: &RequestId) -> rusqlite::Result<Option<Out
     Ok(kept.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
-fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
+fn decide(tx: &Transaction, op: &Op, repo: &str, now: Millis) -> Result<Outcome, String> {
     let sql = |error: rusqlite::Error| error.to_string();
     match op {
         Op::Report { filed, report } => {
             rate(tx, &report.thread, now)?;
-            let words = words(&filed.title);
-            if let Some((seq, title)) = similar(tx, &words).map_err(sql)? {
+            let terms = words(&filed.title);
+            let cause = filed.cause.as_deref().map(fingerprint).filter(|s| !s.is_empty());
+            if let Some((seq, title, fixed)) =
+                similar(tx, repo, report, filed, &terms, cause.as_deref()).map_err(sql)?
+            {
+                if let Some(pr) = fixed {
+                    return Ok(Outcome::Fixed { seq, pr });
+                }
+                let independent: bool = tx
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM issue_reports WHERE issue = ?1 AND thread = ?2)",
+                        params![seq, report.thread.as_str()],
+                        |r| r.get(0),
+                    )
+                    .map_err(sql)?;
+                tx.execute(
+                    "UPDATE issues SET priority = min(max(0, priority - ?2), ?3), cause = coalesce(cause, ?4),
+                        repo = ?5 WHERE seq = ?1",
+                    params![seq, independent, filed.priority.unwrap_or(LOWEST), cause, repo],
+                ).map_err(sql)?;
                 add_report(tx, seq, report, now).map_err(sql)?;
                 if let Some(workaround) = &filed.workaround {
                     add_comment(
@@ -302,8 +370,8 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
                 return Ok(Outcome::Joined { seq, title, reports });
             }
             tx.execute(
-                "INSERT INTO issues (title, intent, details, workaround, status, priority, tags, words, created, updated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                "INSERT INTO issues (title, intent, details, workaround, status, priority, tags, words, created, updated, owner, repo, cause)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12)",
                 params![
                     filed.title,
                     filed.intent,
@@ -312,8 +380,8 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
                     Status::Triage.name(),
                     filed.priority.unwrap_or(2).min(LOWEST),
                     serde_json::to_string(&filed.tags).unwrap_or_else(|_| "[]".into()),
-                    words.iter().cloned().collect::<Vec<_>>().join(" "),
-                    now
+                    fingerprint(&filed.title),
+                    now, report.project.as_str(), repo, cause
                 ],
             )
             .map_err(sql)?;
@@ -336,8 +404,19 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
             Ok(Outcome::Changed { seq: *seq })
         }
         Op::Triage { seq, triage } => {
-            exists(tx, *seq)?;
+            open_issue(tx, *seq)?;
             if let Some(status) = triage.status {
+                if status.is_open()
+                    && tx
+                        .query_row(
+                            "SELECT fixed_pr IS NOT NULL FROM issues WHERE seq = ?1",
+                            [seq],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .map_err(sql)?
+                {
+                    return Err("Report a regression to track a problem after a merged fix.".into());
+                }
                 tx.execute(
                     "UPDATE issues SET status = ?2 WHERE seq = ?1",
                     params![seq, status.name()],
@@ -363,8 +442,23 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
             Ok(Outcome::Changed { seq: *seq })
         }
         Op::Merge { seq, into } => {
-            exists(tx, *seq)?;
+            open_issue(tx, *seq)?;
             open_issue(tx, *into)?;
+            let can_merge: bool = tx.query_row(
+                "SELECT a.seq != b.seq AND (coalesce(a.repo = b.repo,0) OR (a.owner = b.owner AND (a.repo IS NULL OR b.repo IS NULL)))
+                   AND a.task_seq IS NULL AND a.fixed_pr IS NULL AND b.status != 'closed'
+                   FROM issues a JOIN issues b ON b.seq = ?2 WHERE a.seq = ?1",
+                params![seq, into], |row| row.get(0),
+            ).map_err(sql)?;
+            if !can_merge {
+                return Err(
+                    "Keep the issue with a task and merge only open issues in the same repository.".into(),
+                );
+            }
+            tx.execute("UPDATE issues SET risk = coalesce(risk, (SELECT risk FROM issues WHERE seq = ?1)),
+                risk_context = coalesce(risk_context, (SELECT risk_context FROM issues WHERE seq = ?1)),
+                risk_thread = coalesce(risk_thread, (SELECT risk_thread FROM issues WHERE seq = ?1)) WHERE seq = ?2",
+                params![seq, into]).map_err(sql)?;
             for table in ["issue_reports", "issue_comments"] {
                 tx.execute(
                     &format!("UPDATE {table} SET issue = ?2 WHERE issue = ?1"),
@@ -373,23 +467,12 @@ fn decide(tx: &Transaction, op: &Op, now: Millis) -> Result<Outcome, String> {
                 .map_err(sql)?;
             }
             tx.execute(
-                "UPDATE issues SET status = 'closed', merged_into = ?2, updated = ?3 WHERE seq = ?1",
+                "UPDATE issues SET status = 'closed', route = NULL, merged_into = ?2, updated = ?3 WHERE seq = ?1",
                 params![seq, into, now],
             )
             .map_err(sql)?;
             touch(tx, *into, now).map_err(sql)?;
             Ok(Outcome::Changed { seq: *into })
-        }
-        Op::Link { seq, project, task } => {
-            exists(tx, *seq)?;
-            // Once: a second press keeps the first task.
-            tx.execute(
-                "UPDATE issues SET task_project = ?2, task_seq = ?3 WHERE seq = ?1 AND task_seq IS NULL",
-                params![seq, project.as_str(), task],
-            )
-            .map_err(sql)?;
-            touch(tx, *seq, now).map_err(sql)?;
-            Ok(Outcome::Changed { seq: *seq })
         }
     }
 }
@@ -536,7 +619,7 @@ pub fn words(text: &str) -> BTreeSet<String> {
             word.trim_matches(|c: char| c == '.' || c == '-' || c == '\'')
                 .to_lowercase()
         })
-        .filter(|word| word.chars().count() >= 3 && !STOP.contains(&word.as_str()))
+        .filter(|word| (word.chars().count() >= 3 || word == "ci") && !STOP.contains(&word.as_str()))
         .collect()
 }
 
@@ -549,31 +632,52 @@ pub fn likeness(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
     a.intersection(b).count() as f64 / all as f64
 }
 
-/// The open issue most like `words`, if one is at least [`SAME`] alike.
-fn similar(conn: &Connection, words: &BTreeSet<String>) -> rusqlite::Result<Option<(u64, String)>> {
-    let mut best: Option<(f64, u64, String)> = None;
-    let mut statement = conn
-        .prepare("SELECT seq, title, words FROM issues WHERE status != 'closed' AND merged_into IS NULL")?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, u64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (seq, title, theirs) = row?;
-        let theirs: BTreeSet<String> = theirs
-            .split(' ')
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect();
-        let score = likeness(words, &theirs);
-        if score >= SAME && best.as_ref().is_none_or(|(top, _, _)| score > *top) {
-            best = Some((score, seq, title));
+fn fingerprint(text: &str) -> String {
+    words(text).into_iter().collect::<Vec<_>>().join(" ")
+}
+
+type Match = (u64, String, Option<String>);
+
+/// Prefer an open issue over an older fix. A reproduced regression starts a new issue.
+fn similar(
+    conn: &Connection,
+    repo: &str,
+    report: &Report,
+    filed: &Filed,
+    terms: &BTreeSet<String>,
+    cause: Option<&str>,
+) -> rusqlite::Result<Option<Match>> {
+    let mut statement = conn.prepare(
+        "SELECT seq, title, cause, fixed_pr FROM issues
+         WHERE (repo = ?1 OR (repo IS NULL AND owner = ?2)) AND merged_into IS NULL
+         AND (status != 'closed' OR (fixed_pr IS NOT NULL AND NOT ?3))
+         ORDER BY fixed_pr IS NOT NULL, updated DESC, seq DESC",
+    )?;
+    let mut rows = statement.query(params![repo, report.project.as_str(), filed.regression])?;
+    let mut best = None;
+    let mut top = 0.0;
+    while let Some(row) = rows.next()? {
+        let fixed: Option<String> = row.get(3)?;
+        if fixed.is_some() && best.is_some() {
+            break;
+        }
+        let title: String = row.get(1)?;
+        let same = title.eq_ignore_ascii_case(&filed.title)
+            || (cause.is_some() && cause == row.get::<_, Option<String>>(2)?.as_deref());
+        let score = if same {
+            1.0
+        } else {
+            likeness(terms, &words(&title))
+        };
+        if score >= SAME && score > top {
+            best = Some((row.get(0)?, title, fixed));
+            top = score;
+            if same {
+                break;
+            }
         }
     }
-    Ok(best.map(|(_, seq, title)| (seq, title)))
+    Ok(best)
 }
 
 // Reading
@@ -628,7 +732,11 @@ fn summary_of(conn: &Connection, seq: u64) -> rusqlite::Result<Option<Summary>> 
         [seq],
         |row| row.get(0),
     )?;
+    let (project, automatic_cleanup, cleanup) = cleanup::summary(conn, seq)?;
     Ok(Some(Summary {
+        project,
+        automatic_cleanup,
+        cleanup,
         seq,
         title,
         status: Status::parse(&status).unwrap_or(Status::Triage),
@@ -857,13 +965,22 @@ pub fn page(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
     })
 }
 
-/// The open issues most like `text`, best first.
-pub fn search(conn: &Connection, text: &str, limit: usize) -> rusqlite::Result<Vec<(Summary, f64)>> {
+/// The open issues and merged fixes most like `text`, best first.
+pub fn search(
+    conn: &Connection,
+    repo: &str,
+    project: &ProjectId,
+    text: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<(Summary, f64)>> {
     let wanted = words(text);
-    let mut statement =
-        conn.prepare("SELECT seq, words, tags FROM issues WHERE status != 'closed' AND merged_into IS NULL")?;
+    let mut statement = conn.prepare(
+        "SELECT seq, words || ' ' || coalesce(cause, ''), tags FROM issues
+        WHERE (repo = ?1 OR (repo IS NULL AND owner = ?2)) AND (status != 'closed' OR fixed_pr IS NOT NULL)
+        AND merged_into IS NULL",
+    )?;
     let mut scored: Vec<(u64, f64)> = statement
-        .query_map([], |row| {
+        .query_map(params![repo, project.as_str()], |row| {
             Ok((
                 row.get::<_, u64>(0)?,
                 row.get::<_, String>(1)?,

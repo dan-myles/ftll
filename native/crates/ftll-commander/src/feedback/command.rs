@@ -52,7 +52,18 @@ pub async fn command(
             workaround,
         },
         Command::Merge { seq, into } => Op::Merge { seq, into },
-        Command::Task { seq, project } => return make_task(commander, seq, project).await,
+        Command::Cleanup { project, enabled } => {
+            commander
+                .with(move |inner| super::cleanup::configure(&mut inner.core, &id, &project, enabled))
+                .await?;
+            return Ok(ftll_protocol::Reply::Accepted);
+        }
+        Command::Task { seq, project } => {
+            commander
+                .with(move |inner| make_task(&mut inner.core, seq, &project, false))
+                .await?;
+            return detail(commander, seq).await;
+        }
     };
     match apply(commander, id, op).await? {
         Outcome::Refused { message } => Err(RpcError::new(ErrorCode::Conflict, message)),
@@ -72,23 +83,49 @@ fn cut(text: &str, max: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-/// Makes issue `seq` a task on `project`'s Board and links the two: once per issue. The Board
-/// change runs under a request id made from the issue, so a second press, or a resend after a
-/// crash between the task and the link, lands on the same task.
-async fn make_task(
-    commander: &Arc<Commander>,
+/// A manual and an automatic assignment share a Board receipt and the same locked write.
+pub(super) fn make_task(
+    core: &mut crate::core::Core,
     seq: u64,
-    project: ftll_protocol::ProjectId,
-) -> Result<ftll_protocol::Reply, RpcError> {
-    use ftll_protocol::hub::board::{MAX_BODY, MAX_LABELS, MAX_TITLE};
-    let issue = commander
-        .read(move |core| super::issue(core.conn(), seq))
-        .await
+    project: &ftll_protocol::ProjectId,
+    automatic: bool,
+) -> Result<u64, RpcError> {
+    let issue = super::issue(core.conn(), seq)
         .map_err(internal)?
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there is no issue #{seq}")))?;
-    if issue.summary.task.is_some() {
-        return detail(commander, seq).await;
+    if core.project(project).map_err(internal)?.is_none() {
+        return Err(RpcError::new(ErrorCode::NotFound, "Unknown project."));
     }
+    if &issue.summary.project != project
+        || issue.summary.merged_into.is_some()
+        || !issue.summary.status.is_open()
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "Choose an open issue in this project.",
+        ));
+    }
+    if let Some(task) = issue.summary.task {
+        return Ok(task.seq);
+    }
+    if !automatic
+        && matches!(
+            issue.summary.cleanup,
+            Some(ftll_protocol::feedback::Cleanup::NeedsYou { .. })
+        )
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "Construct is waiting for your decision on this issue.",
+        ));
+    }
+    let op = task_op(&issue, automatic);
+    crate::hub::board::issue_task(core, seq, project, op, automatic)
+}
+
+fn task_op(issue: &ftll_protocol::feedback::Issue, automatic: bool) -> crate::hub::board::Op {
+    use ftll_protocol::hub::board::{MAX_BODY, MAX_LABELS, MAX_TITLE};
+    let seq = issue.summary.seq;
     let summary = &issue.summary;
     let mut body = format!(
         "From issue #{seq}, filed by {}.\n\nWhat it was doing: {}\n\nWhat happened:\n{}",
@@ -100,31 +137,12 @@ async fn make_task(
     let mut labels: Vec<String> = vec!["issue".into()];
     labels.extend(summary.tags.iter().cloned());
     labels.truncate(MAX_LABELS);
-    let op = crate::hub::board::Op::Create {
+    crate::hub::board::Op::Create {
         title: cut(&format!("Issue #{seq}: {}", summary.title), MAX_TITLE),
         body: cut(&body, MAX_BODY),
-        priority: Some(summary.priority),
+        priority: Some(if automatic { 3 } else { summary.priority }),
         labels,
         depends_on: Vec::new(),
         artifacts: Vec::new(),
-    };
-    let request = RequestId(format!("feedback-task/{seq}"));
-    let on = project.clone();
-    let made = commander
-        .with(move |inner| {
-            crate::hub::board::apply(&mut inner.core, &request, &crate::hub::board::Who::User, &on, op)
-        })
-        .await?;
-    let task = made
-        .task
-        .ok_or_else(|| RpcError::new(ErrorCode::Conflict, "the Board didn't make the task"))?;
-    let link = Op::Link {
-        seq,
-        project,
-        task: task.seq,
-    };
-    match apply(commander, RequestId(format!("feedback-link/{seq}")), link).await? {
-        Outcome::Refused { message } => Err(RpcError::new(ErrorCode::Conflict, message)),
-        _ => detail(commander, seq).await,
     }
 }

@@ -52,6 +52,11 @@ fn answered(outcome: Result<Outcome, ftll_protocol::RpcError>) -> Done {
             "reports": reports,
             "note": format!("Issue #{seq} is open for this already; your report was added to it. Carry on with your task."),
         }))),
+        Ok(Outcome::Fixed { seq, pr }) => Done::kept(ToolResult::json(&json!({
+            "fixed": format!("#{seq}"), "pr": pr,
+            "note": "This fix merged. If you reproduced the problem after the merge, report it with regression set to true.",
+        }))),
+        Ok(Outcome::Configured) => refused("Only a person can change cleanup."),
         Ok(Outcome::Changed { seq }) => Done::kept(ToolResult::json(&json!({ "issue": format!("#{seq}") }))),
         Ok(Outcome::Refused { message }) => Done::kept(ToolResult::error(message)),
         Err(error) => Done::fresh(ToolResult::error(error.message)),
@@ -68,13 +73,32 @@ async fn known(ctx: &Ctx) -> Result<Known, Done> {
 pub async fn run(ctx: &Ctx, args: Args) -> Done {
     match args {
         Args::Search { query } => {
+            if let Err(done) = checked("query", &query, MAX_TITLE) {
+                return done;
+            }
+            let project = ctx.caller.project().clone();
             let read = ctx
                 .commander
-                .read(move |core| super::search(core.conn(), &query, MAX_SEARCH as usize))
+                .read(move |core| {
+                    let repo = super::cleanup::repo(core, &project)?;
+                    Ok::<_, crate::Error>(super::search(
+                        core.conn(),
+                        &repo,
+                        &project,
+                        &query,
+                        MAX_SEARCH as usize,
+                    )?)
+                })
                 .await;
             match read {
                 Ok(found) => Done::fresh(ToolResult::json(&json!({
-                    "open": found.into_iter().map(|(issue, score)| json!({
+                    "fixed": found.iter().filter_map(|(issue, _)| match &issue.cleanup {
+                        Some(wire::Cleanup::Fixed { pr, .. }) => Some(json!({
+                            "issue": format!("#{}", issue.seq), "title": issue.title, "pr": pr,
+                        })),
+                        _ => None,
+                    }).collect::<Vec<_>>(),
+                    "open": found.iter().filter(|(issue, _)| issue.status.is_open()).map(|(issue, score)| json!({
                         "issue": format!("#{}", issue.seq),
                         "title": issue.title,
                         "status": issue.status.name(),
@@ -90,10 +114,18 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             title,
             intent,
             details,
+            cause,
+            decision,
+            regression,
             workaround,
             priority,
             tags,
         } => {
+            if let Some(text) = &cause
+                && let Err(done) = checked("cause", text, MAX_TITLE)
+            {
+                return done;
+            }
             if let Err(done) = checked("title", &title, MAX_TITLE)
                 .and_then(|()| checked("intent", &intent, MAX_INTENT))
                 .and_then(|()| checked("details", &details, MAX_DETAILS))
@@ -107,15 +139,16 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             if priority.is_some_and(|p| p > wire::LOWEST) {
                 return refused("`priority` is 0 (urgent) to 3 (low).");
             }
-            let tags = match wire::tags(&tags) {
-                Ok(tags) => tags,
-                Err(why) => return refused(why),
-            };
             let known = match known(ctx).await {
                 Ok(known) => known,
                 Err(done) => return done,
             };
             let clean = |text: &str| scrub::scrub(&known, text.trim());
+            // Normalizing first could change a case-sensitive secret before the scrubber sees it.
+            let tags = match wire::tags(&tags.iter().map(|tag| clean(tag)).collect::<Vec<_>>()) {
+                Ok(tags) => tags,
+                Err(why) => return refused(why),
+            };
             let workaround = workaround
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| clean(&text));
@@ -123,6 +156,17 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 title: clean(&title).lines().next().unwrap_or_default().to_owned(),
                 intent: clean(&intent),
                 details: clean(&details),
+                cause: cause.map(|text| clean(&text)),
+                regression,
+                decision: decision.map(|choice| {
+                    use ftll_mcp::tools::issue::Decision;
+                    match choice {
+                        Decision::Architecture => "architecture",
+                        Decision::Cost => "cost",
+                        Decision::Other => "other",
+                    }
+                    .to_owned()
+                }),
                 workaround: workaround.clone(),
                 priority,
                 tags,
@@ -197,21 +241,47 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
     }
 }
 
-/// A triage change, for a swarm orchestrator given triage only.
+/// Recheck the link's repository and triage grant in the same lock as the write.
 async fn triaged(ctx: &Ctx, op: Op) -> Done {
-    let thread = ctx.caller.id().clone();
-    let allowed = ctx
+    let caller = ctx.caller.id().clone();
+    let project = ctx.caller.project().clone();
+    let request = ctx.request.clone();
+    let result = ctx
         .commander
-        .read(move |core| super::may_triage(core.conn(), &thread))
+        .with(move |inner| {
+            let core = &mut inner.core;
+            if !matches!(op, Op::Comment { .. })
+                && !super::may_triage(core.conn(), &caller).map_err(super::db)?
+            {
+                return Err(ftll_protocol::RpcError::new(
+                    ftll_protocol::ErrorCode::BadRequest,
+                    "Only a swarm's orchestrator given triage can triage issues. Report or comment instead.",
+                ));
+            }
+            let repo = super::cleanup::repo(core, &project).map_err(super::db)?;
+            let seq = match &op {
+                Op::Triage { seq, .. } | Op::Merge { seq, .. } | Op::Comment { seq, .. } => *seq,
+                Op::Report { .. } => unreachable!("filing has its own path"),
+            };
+            let local: bool = core
+                .conn()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM issues
+            WHERE seq = ?1 AND (repo = ?2 OR (repo IS NULL AND owner = ?3)))",
+                    rusqlite::params![seq, repo, project.as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(super::db)?;
+            if !local {
+                return Err(ftll_protocol::RpcError::new(
+                    ftll_protocol::ErrorCode::NotFound,
+                    "No such issue in this repository.",
+                ));
+            }
+            super::apply_in(core, request, op)
+        })
         .await;
-    match allowed {
-        Ok(true) => answered(apply(&ctx.commander, ctx.request.clone(), op).await),
-        Ok(false) => refused(
-            "Only a swarm's orchestrator given triage (its triage_issues setting) can triage issues. Report or \
-comment instead; a person triages on the Issues screen.",
-        ),
-        Err(error) => refused(format!("FTLL's construct failed: {error}")),
-    }
+    answered(result)
 }
 
 async fn comment(ctx: &Ctx, seq: u64, body: &str, workaround: bool) -> Done {
@@ -234,17 +304,14 @@ async fn comment(ctx: &Ctx, seq: u64, body: &str, workaround: bool) -> Done {
         who: format!("{model} on {}", ctx.caller.machine),
         thread: thread.id.clone(),
     };
-    answered(
-        apply(
-            &ctx.commander,
-            ctx.request.clone(),
-            Op::Comment {
-                seq,
-                who,
-                body,
-                workaround,
-            },
-        )
-        .await,
+    triaged(
+        ctx,
+        Op::Comment {
+            seq,
+            who,
+            body,
+            workaround,
+        },
     )
+    .await
 }

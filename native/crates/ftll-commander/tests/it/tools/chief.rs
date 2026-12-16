@@ -947,3 +947,126 @@ async fn coming_back_delivers_one_brief_and_keeps_the_facts() {
             .any(|line| line.text.contains("The build passed"))
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cleanup_decisions_respect_repository_settings_and_only_people_can_answer() {
+    use ftll_protocol::{
+        feedback,
+        queue::{self, Answer},
+    };
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let World {
+        app,
+        commander,
+        project,
+        other,
+        root,
+        ..
+    } = &mut world;
+    commander.set_secrets(Arc::new(ftll_secrets::memory::MemoryStore::new()));
+    let second = add(app, &folder(root.path(), "second"), "sat-1", None).await;
+    let elsewhere = create(app, &second, "sat-1").await;
+    let automatic = |enabled| {
+        Command::Feedback(feedback::Command::Cleanup {
+            project: project.id.clone(),
+            enabled,
+        })
+    };
+    let off = RequestId::from("cleanup-off");
+    assert_eq!(
+        app.request_as(off.clone(), ftll_protocol::Request::Command(automatic(false)))
+            .await,
+        Ok(Reply::Accepted)
+    );
+    let report = json!({"action":"report","title":"Package isolation in this monorepo",
+        "intent":"Run tests","details":"Packages load each other's config.","decision":"architecture"});
+    let (text, failed) = agent(app, commander, other, "issue", report.clone()).await;
+    assert!(!failed, "{text}");
+    assert_eq!(json_of(&text)["filed"], "#1");
+    let (text, failed) = agent(
+        app,
+        commander,
+        &elsewhere,
+        "issue",
+        json!({"action":"search","query":"isolation"}),
+    )
+    .await;
+    assert!(!failed && json_of(&text)["open"] == json!([]), "{text}");
+    let (text, failed) = agent(app, commander, &elsewhere, "issue", report).await;
+    assert!(!failed && json_of(&text)["filed"] == "#2", "{text}");
+    let get = async |app: &mut Client, seq| {
+        let Reply::Feedback(feedback::Reply::Issue(issue)) = app
+            .command(Command::Feedback(feedback::Command::Get { seq }))
+            .await
+            .unwrap()
+        else {
+            panic!("missing issue")
+        };
+        issue.summary
+    };
+    assert!(!get(app, 1).await.automatic_cleanup);
+    assert!(get(app, 1).await.cleanup.is_none());
+    assert!(
+        app.command(Command::Feedback(feedback::Command::Merge { seq: 2, into: 1 }))
+            .await
+            .is_err()
+    );
+    assert_eq!(app.command(automatic(true)).await, Ok(Reply::Accepted));
+    assert_eq!(
+        app.request_as(off, ftll_protocol::Request::Command(automatic(false)))
+            .await,
+        Ok(Reply::Accepted)
+    );
+    let entry = until("a decision for the first project", async || {
+        commander
+            .read(|core| {
+                ftll_commander::queue::snapshot(core, core.now())
+                    .unwrap()
+                    .0
+                    .entries
+                    .into_iter()
+                    .find(|e| e.key.starts_with("cleanup:1:"))
+            })
+            .await
+    })
+    .await;
+    assert_eq!(entry.thread.as_ref(), Some(&other.id));
+    assert_eq!(entry.project.as_ref(), Some(&project.id));
+    assert!(get(app, 1).await.task.is_none());
+    let (text, failed) = agent(
+        app,
+        commander,
+        &chief,
+        "queue",
+        json!({"action":"answer","entry":entry.key,
+        "answer":{"answer":"text","text":entry.options[1]}, "reason":"test the guard"}),
+    )
+    .await;
+    assert!(failed && text.contains("Only a person"), "{text}");
+    let answer = Command::Queue(queue::Command::Answer {
+        entry: entry.key,
+        answer: Answer::Text {
+            text: entry.options[1].clone(),
+        },
+    });
+    chief_reply(
+        app.command(Command::Chief(wire::Command::Pause { stop_work: false }))
+            .await,
+    );
+    assert!(app.command(answer.clone()).await.is_err());
+    assert!(
+        app.command(Command::Feedback(feedback::Command::Triage {
+            seq: 1,
+            triage: feedback::Triage {
+                status: Some(feedback::Status::Closed),
+                ..Default::default()
+            }
+        }))
+        .await
+        .is_ok()
+    );
+    chief_reply(app.command(Command::Chief(wire::Command::Resume)).await);
+    assert!(app.command(answer).await.is_err());
+    assert!(get(app, 1).await.task.is_none());
+}

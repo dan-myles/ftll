@@ -144,6 +144,27 @@ pub struct TaskLink {
     pub done: bool,
 }
 
+/// The Chief's assignment. A thread appears only after its satellite has created it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Cleanup {
+    Activation { entry: String },
+    Queued,
+    Fixing { thread: ThreadId },
+    Fixed { thread: ThreadId, pr: String },
+    NeedsYou { entry: String },
+}
+
+/// Counts across the whole commander, independent of the five titles in Today.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CleanupCounts {
+    pub activation: u32,
+    pub queued: u32,
+    pub fixing: u32,
+    pub fixed: u32,
+    pub needs_you: u32,
+}
+
 /// An issue as a list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
@@ -165,6 +186,10 @@ pub struct Summary {
     /// Merged into this issue, which carries its reports now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_into: Option<u64>,
+    pub project: ProjectId,
+    pub automatic_cleanup: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<Cleanup>,
 }
 
 /// An issue in full.
@@ -302,6 +327,9 @@ pub enum Command {
     /// with `into`.
     #[serde(rename = "feedback.merge")]
     Merge { seq: u64, into: u64 },
+    /// A person's control over automatic work in the reporting repository. Replies Accepted.
+    #[serde(rename = "feedback.cleanup")]
+    Cleanup { project: ProjectId, enabled: bool },
     /// Makes `seq` a task on `project`'s Board, linked both ways; once per issue. Replies
     /// [`Reply::Issue`].
     #[serde(rename = "feedback.task")]
@@ -405,6 +433,9 @@ mod tests {
                 updated: 2,
                 task: None,
                 merged_into: None,
+                project: "p".into(),
+                automatic_cleanup: true,
+                cleanup: None,
             },
             intent: "i".into(),
             details: "d".into(),

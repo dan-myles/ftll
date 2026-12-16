@@ -187,6 +187,8 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
         running,
         batches,
         waiting_on_you: queue.total,
+        cleanup: crate::feedback::cleanup::counts(core.conn())?,
+        open_issues: page.stats.open,
         issues: page
             .issues
             .into_iter()
@@ -561,6 +563,7 @@ async fn pause(
             if !stop_work {
                 return Ok::<_, crate::Error>(Vec::new());
             }
+            crate::feedback::cleanup::stop(&mut inner.core, now)?;
             let crew = crate::captain::crew(&inner.core, &self::id(), 500)?;
             let mut running = Vec::new();
             for worker in crew.into_iter().filter(|w| w.status == ThreadStatus::Running) {

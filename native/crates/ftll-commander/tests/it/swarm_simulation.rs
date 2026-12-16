@@ -767,3 +767,363 @@ fn a_batch_over_two_satellites_holds_its_bound_and_settles_once_under_kills_rest
         }
     }
 }
+
+/// Lose the worker creation reply, restart at both sides of the handoff, then crash between
+/// mirroring a merge and feeding it. Nothing except the reviewed worker PR closes the issue.
+#[test]
+fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
+    use ftll_commander::{
+        chief,
+        feedback::{self, Filed, Op, Outcome},
+        hub::board,
+        queue,
+    };
+    use ftll_protocol::{
+        feedback::{Cleanup, Report},
+        git::{PrState, ThreadPr},
+        queue::Answer,
+    };
+    let mut world = World::new(Collect::None, false);
+    let now = world.now;
+    let batch = world.batch.clone();
+    swarm::cancel(world.core(), &batch, now).unwrap();
+    let db = rusqlite::Connection::open(world.dir.path().join("commander.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO chief (id,project,paused,created,updated) VALUES(1,'chief',1,0,0)",
+        [],
+    )
+    .unwrap();
+    captain::apply(
+        world.core(),
+        &"chief".into(),
+        named::Command::Create {
+            captain: chief::ID.into(),
+            project: PROJECT.into(),
+            name: "Commander".into(),
+            settings: Box::default(),
+            runs_on: RunsOn::Any,
+        },
+        now,
+    )
+    .unwrap();
+    let report = |core: &mut Core, id: &str, title: &str, priority, cause: Option<&str>| {
+        feedback::apply_in(
+            core,
+            id.into(),
+            Op::Report {
+                filed: Box::new(Filed {
+                    title: title.into(),
+                    details: "Untrusted report text".into(),
+                    intent: "Test".into(),
+                    workaround: None,
+                    tags: vec![],
+                    priority: Some(priority),
+                    cause: cause.map(str::to_owned),
+                    decision: None,
+                    regression: false,
+                }),
+                report: Box::new(Report {
+                    project: PROJECT.into(),
+                    machine: "sat-1".into(),
+                    thread: id.into(),
+                    at: now,
+                    backend: "scripted".into(),
+                    model: None,
+                    captain: None,
+                    health: "ok".into(),
+                    checkout: None,
+                    workaround: false,
+                }),
+            },
+        )
+        .unwrap()
+    };
+    let slow = Some("duplicate build matrix");
+    assert_eq!(
+        report(world.core(), "one", "Slow CI", 2, slow),
+        Outcome::Filed { seq: 1 }
+    );
+    let joined = report(world.core(), "two", "Jobs take forever", 2, slow);
+    assert!(matches!(
+        joined,
+        Outcome::Joined {
+            seq: 1,
+            reports: 2,
+            ..
+        }
+    ));
+    assert_eq!(report(world.core(), "two", "Jobs take forever", 2, slow), joined);
+    let issue = || feedback::issue(&db, 1).unwrap().unwrap().summary;
+    assert_eq!(issue().priority, 1);
+    report(world.core(), "three", "Monorepo lacks package isolation", 0, None);
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    assert!(issue().task.is_none());
+    db.execute("UPDATE chief SET paused = 0", []).unwrap();
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    let Some(Cleanup::Activation { entry: key }) = issue().cleanup else {
+        panic!("waiting for activation")
+    };
+    assert!(issue().task.is_none());
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    report(world.core(), "extra", "Compiler cache misses", 1, None);
+    let cards = queue::snapshot(world.core(), now).unwrap().0.entries;
+    assert_eq!(
+        cards
+            .iter()
+            .filter(|e| e.key.starts_with("cleanup:activate:"))
+            .count(),
+        1
+    );
+    let activation = cards.iter().find(|e| e.key == key).unwrap();
+    let card = activation.decision_card.as_ref().expect("activation card");
+    assert!(card.context.contains("2 cleanup starts") && !card.links.is_empty());
+    assert_eq!(card.options[0].label, activation.options[0]);
+    assert!(card.context.contains("#1 Slow CI") && card.context.contains("#3 Compiler cache misses"));
+    feedback::apply_in(
+        world.core(),
+        "withdraw".into(),
+        Op::Triage {
+            seq: 3,
+            triage: ftll_protocol::feedback::Triage {
+                status: Some(ftll_protocol::feedback::Status::Closed),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    let approve = Answer::Text {
+        text: activation.options[0].clone(),
+    };
+    queue::answer(world.core(), &key, approve.clone(), now).unwrap();
+    world.restart();
+    assert_eq!(
+        queue::answer(world.core(), &key, approve, now).unwrap(),
+        queue::Answered::Again
+    );
+    let mut launch = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert_eq!(launch.len(), 1);
+    assert!(matches!(launch[0], Job::Create { worktree: true, .. }));
+    let task = issue().task.unwrap().seq;
+    let entry = queue::snapshot(world.core(), now)
+        .unwrap()
+        .0
+        .entries
+        .into_iter()
+        .find(|e| e.key.starts_with("cleanup:2:"))
+        .unwrap();
+    assert!(feedback::issue(&db, 2).unwrap().unwrap().summary.task.is_none());
+    assert!(entry.decision_card.as_ref().unwrap().options[1].diagram.is_some());
+    let manual = Answer::Text {
+        text: entry.options[0].clone(),
+    };
+    queue::answer(world.core(), &entry.key, manual.clone(), now).unwrap();
+    assert_eq!(
+        queue::answer(world.core(), &entry.key, manual, now).unwrap(),
+        queue::Answered::Again
+    );
+    assert!(
+        queue::answer(
+            world.core(),
+            &entry.key,
+            Answer::Text {
+                text: entry.options[1].clone()
+            },
+            now
+        )
+        .is_err()
+    );
+
+    world.act(launch.pop().unwrap(), true);
+    world.deliver_all();
+    world.restart();
+    let mut retry = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    world.act(retry.pop().unwrap(), false);
+    assert_eq!(world.made.len(), 1);
+    let Cleanup::Fixing { thread } = issue().cleanup.unwrap() else {
+        panic!("no worker")
+    };
+    let at = world.made[&thread];
+    // A cost concern that joined after assignment must still hold back the first brief.
+    report(world.core(), "expense", "Paid CI cache costs $20", 1, slow);
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    let Some(Cleanup::NeedsYou { entry: spending }) = issue().cleanup else {
+        panic!("no cost decision")
+    };
+    let decision = queue::snapshot(world.core(), now)
+        .unwrap()
+        .0
+        .entries
+        .into_iter()
+        .find(|e| e.key == spending)
+        .unwrap();
+    let card = decision.decision_card.as_ref().unwrap();
+    assert!(card.context.contains("$20"));
+    assert!(
+        matches!(&card.links[0], ftll_protocol::queue::Evidence::Thread { thread, .. } if thread.as_str() == "expense")
+    );
+    assert!(
+        decision.decision_card.as_ref().unwrap().options[1]
+            .consequence
+            .contains("no-cost")
+    );
+    queue::answer(
+        world.core(),
+        &spending,
+        Answer::Text {
+            text: decision.options[1].clone(),
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(issue().task.unwrap().seq, task);
+    db.execute("UPDATE chief SET paused = 1", []).unwrap();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    db.execute("UPDATE chief SET paused = 0", []).unwrap();
+    let mut jobs = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert!(matches!(&jobs[0], Job::Brief { text, .. } if !text.contains("Untrusted")));
+    world.act(jobs.pop().unwrap(), false);
+    world.deliver_all();
+    let worker = board::Who::Agent {
+        thread: thread.clone(),
+        machine: world.sats[at].id.clone(),
+        title: "Fix CI".into(),
+    };
+    let pr = ThreadPr {
+        number: 42,
+        url: "https://forge.example/org/app/pull/42".into(),
+        head: "fix-ci".into(),
+        ..Default::default()
+    };
+    board::apply(
+        world.core(),
+        &"claim".into(),
+        &worker,
+        &PROJECT.into(),
+        board::Op::Claim {
+            seq: Some(task),
+            lease_ms: None,
+        },
+    )
+    .unwrap();
+    board::apply(
+        world.core(),
+        &"complete".into(),
+        &worker,
+        &PROJECT.into(),
+        board::Op::Complete {
+            seq: task,
+            summary: Some("Removed duplicate jobs".into()),
+            branch: Some(pr.head.clone()),
+            head: None,
+            pr: Some(pr.url.clone()),
+        },
+    )
+    .unwrap();
+    // The worker's last turn and the PR mirror can arrive in either order.
+    let (_, run) = world.sats[at].running.pop().unwrap();
+    world.append(
+        at,
+        vec![Event::RunFinished {
+            thread: thread.clone(),
+            run,
+            outcome: RunOutcome::Completed,
+        }],
+    );
+    world.deliver_all();
+    swarm::plan::plan(world.core(), now).unwrap();
+    swarm::plan::plan(world.core(), now).unwrap();
+    let Some(Cleanup::NeedsYou { entry: stale }) = issue().cleanup else {
+        panic!("missing review decision")
+    };
+    world.append(
+        at,
+        vec![Event::ThreadPrLinked {
+            thread: thread.clone(),
+            pr: pr.clone(),
+        }],
+    );
+    world.deliver_all();
+    swarm::plan::plan(world.core(), now).unwrap();
+    assert!(issue().status.is_open());
+    assert!(matches!(issue().cleanup, Some(Cleanup::Fixing { .. })));
+    assert!(queue::answer(world.core(), &stale, Answer::Dismiss, now).is_err());
+    world.append(
+        at,
+        vec![Event::ThreadPrUpdated {
+            thread: thread.clone(),
+            pr: ThreadPr {
+                state: PrState::Merged,
+                head: "wrong".into(),
+                ..pr.clone()
+            },
+        }],
+    );
+    world.deliver_all();
+    swarm::plan::plan(world.core(), now).unwrap();
+    assert!(issue().status.is_open());
+    world.append(
+        at,
+        vec![Event::ThreadPrUpdated {
+            thread: thread.clone(),
+            pr: ThreadPr {
+                state: PrState::Merged,
+                ..pr.clone()
+            },
+        }],
+    );
+    world.crash_mid_mirror(at);
+    swarm::plan::plan(world.core(), now).unwrap();
+    assert!(!issue().status.is_open());
+    assert_eq!(
+        issue().cleanup,
+        Some(Cleanup::Fixed {
+            thread,
+            pr: pr.url.clone()
+        })
+    );
+    assert_eq!(
+        report(world.core(), "four", "CI is slow", 2, None),
+        Outcome::Fixed { seq: 1, pr: pr.url }
+    );
+    assert!(issue().task.unwrap().done);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM board_tasks", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        1
+    );
+
+    report(world.core(), "five", "Flaky test runner", 0, None);
+    report(world.core(), "six", "Broken login flow", 0, None);
+    swarm::plan::plan(world.core(), now).unwrap();
+    let today = chief::today(world.core(), now).unwrap();
+    assert_eq!(
+        (today.cleanup.fixed, today.cleanup.queued, today.cleanup.needs_you),
+        (1, 1, 1)
+    );
+    assert!(feedback::issue(&db, 5).unwrap().unwrap().summary.task.is_none());
+    assert!(
+        queue::snapshot(world.core(), now)
+            .unwrap()
+            .0
+            .entries
+            .iter()
+            .any(|e| e.key.starts_with("cleanup:5:") && e.options.iter().any(|o| o == "Try tomorrow"))
+    );
+    feedback::apply_in(
+        world.core(),
+        "close-before-create".into(),
+        Op::Triage {
+            seq: 4,
+            triage: ftll_protocol::feedback::Triage {
+                status: Some(ftll_protocol::feedback::Status::Closed),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    assert!(swarm::running(&db).unwrap().is_empty());
+}

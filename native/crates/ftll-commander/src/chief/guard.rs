@@ -130,7 +130,12 @@ fn running(core: &Core) -> crate::Result<u32> {
     let id = ftll_protocol::captain::CaptainId(super::ID.into());
     let crew = crate::captain::crew(core, &id, 500)?;
     // Count each accepted errand even before its scratch thread reaches the mirror.
-    let mut count = crew.iter().filter(|w| w.status == ThreadStatus::Running).count() as u32;
+    let cleanup: u32 = core.conn().query_row(
+        "SELECT count(*) FROM issues i JOIN swarm_batches b ON i.batch = b.id WHERE b.state = 'running'",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut count = cleanup + crew.iter().filter(|w| w.status == ThreadStatus::Running).count() as u32;
     let mut query = core
         .conn()
         .prepare("SELECT thread FROM chief_errands WHERE settled IS NULL")?;

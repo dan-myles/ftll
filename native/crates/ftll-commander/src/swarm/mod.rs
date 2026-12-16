@@ -422,6 +422,17 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
 /// Starts a batch under the core's lock. The same launch again changes nothing; another under
 /// the same id is refused.
 pub fn launch(core: &mut Core, launch: wire::Launch, by: &str, now: Millis) -> Result<(), RpcError> {
+    launch_with(core, launch, by, now, |_| Ok(()))
+}
+
+/// The owner records its handoff in the same transaction as the new batch.
+pub(crate) fn launch_with(
+    core: &mut Core,
+    launch: wire::Launch,
+    by: &str,
+    now: Millis,
+    assigned: impl FnOnce(&rusqlite::Connection) -> crate::Result<()>,
+) -> Result<(), RpcError> {
     wire::check_id(&launch.batch).map_err(bad)?;
     let spec = serde_json::to_string(&launch).map_err(internal)?;
     let kept: Option<String> = core
@@ -493,7 +504,7 @@ pub fn launch(core: &mut Core, launch: wire::Launch, by: &str, now: Millis) -> R
                 item.brief
             ])?;
         }
-        Ok(())
+        assigned(tx)
     })
     .map_err(internal)?;
     tracing::info!(batch = %id, "a batch was launched");
@@ -686,6 +697,17 @@ pub async fn run(commander: Weak<Commander>) {
 
 /// Carries out one step and records how it went. Returns whether it went (false: back off).
 async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
+    // Pause, cancellation or a repository setting may have changed since planning.
+    if let Job::Create { batch, .. } | Job::Brief { batch, .. } = &job {
+        let batch = batch.clone();
+        if !commander
+            .read(move |core| crate::feedback::cleanup::may_start(core.conn(), &batch))
+            .await
+            .unwrap_or(false)
+        {
+            return false;
+        }
+    }
     let (request, command, delivery) = job.command();
     let outcome = crate::server::router::command(commander, request, command, delivery).await;
     if let Err(error) = &outcome {
