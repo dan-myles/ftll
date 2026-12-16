@@ -15,8 +15,6 @@ use crate::widgets;
 /// The bar control's key: the menu opens under it.
 pub const CONTROL: &str = "scripts-control";
 const MENU_WIDTH: f32 = 340.0;
-/// Rows the restore confirmation lists before it says how many more.
-const LISTED: usize = 12;
 
 /// What the bar control shows, hashed into the bar's memo.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -417,115 +415,152 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
                 ),
         );
     }
-    let mut lines = col().key("restore-files").w_full().gap(1.0);
-    for file in plan.files.iter().take(LISTED) {
+    use crate::git::workspace::{check, footer};
+    let mut lines = col().w_full().gap(13.);
+    for file in &plan.files {
+        let path = file.path.clone();
+        let label = if file.yours {
+            localized!(th, "{path} · Your edits", "{path} · Tus cambios")
+        } else {
+            path.clone()
+        };
+        let checked = !restore.excluded.contains(&path);
         lines = lines.child(
-            row()
-                .key(format!("restore-file-{}", file.path))
-                .w_full()
-                .h(size::TOOL_LINE)
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    text::clipped(th, file.path.clone(), text::CODE)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .children(
-                    file.yours
-                        .then(|| text::line(th, th.tr("your edits"), text::FIGURE).color(th.ink2)),
-                )
-                .child(text::line(th, th.tr(change_word(file.change)), text::FIGURE).color(th.ink3)),
+            check(th, &format!("restore-file-{path}"), &label, checked)
+                .label(format!("{label}, {}", th.tr(change_word(file.change))))
+                .on_press(move |s: &mut State| {
+                    if let Some(r) = &mut s.scripts.restore
+                        && !r.busy()
+                        && !r.excluded.remove(&path)
+                    {
+                        r.excluded.insert(path.clone());
+                    }
+                }),
         );
     }
-    let left = total.saturating_sub(LISTED);
-    if left > 0 {
-        lines = lines.child(
-            text::line(th, localized!(th, "and {left} more", "y {left} más"), text::UI).color(th.ink3),
-        );
-    }
-    let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
-    let mut about = localized!(
+    let count = plan.files.len().saturating_sub(restore.excluded.len());
+    let heading = localized!(
         th,
-        "{} go back to before this turn.",
-        "{} volverán al estado anterior al turno.",
-        n(total, th.tr("file"), th.tr("files"))
+        "Restore before this turn?",
+        "¿Restaurar al estado anterior al turno?"
     );
-    if plan.later_turns > 0 {
-        about.push_str(&localized!(
-            th,
-            " Changes from {} after it go too.",
-            " También se descartarán los cambios posteriores de {}.",
-            n(
-                plan.later_turns as usize,
-                th.tr("later turn"),
-                th.tr("later turns")
-            )
-        ));
-    }
-    about.push_str(th.tr(" Your current versions are saved; you can undo this."));
-    // Rewind with files (U6)
-    if restore.then_edit.is_some() {
-        about.push_str(th.tr(
-            " Then the conversation goes back to before this message, and its text returns to the field.",
-        ));
-    }
-    // Not a warning: nothing is lost. It says which files hold the user's own edits.
-    let yours = (plan.yours > 0).then(|| {
-        text::para(
-            th,
+    let mut panel = col()
+        .key("restore-dialog")
+        .role("dialog")
+        .label(heading.clone())
+        .w(512.)
+        .gap(21.)
+        .child(text::para(th, heading, text::IMAGE_TITLE).color(th.ink));
+    if let Some(file) = plan.files.iter().find(|f| f.yours) {
+        let path = &file.path;
+        let note = if plan.yours == 1 {
             localized!(
                 th,
-                "{} {} your own edits since the last turn ended. {} saved too.",
-                "{} {} cambios propios desde que terminó el último turno. {} guardados también.",
-                n(plan.yours as usize, th.tr("file"), th.tr("files")),
-                if plan.yours == 1 { "has" } else { "have" },
-                if plan.yours == 1 {
-                    th.tr("It is")
-                } else {
-                    th.tr("They are")
-                },
-            ),
-            text::UI,
-        )
-        .key("restore-yours")
-        .color(th.ink2)
-    });
-    let label = localized!(
-        th,
-        "Restore {}",
-        "Restaurar {}",
-        n(total, th.tr("file"), th.tr("files"))
-    );
+                "Restoring {path} will replace your changes.",
+                "Restaurar {path} reemplazará tus cambios."
+            )
+        } else {
+            localized!(
+                th,
+                "{} files include edits you made after the last turn.",
+                "{} archivos tienen cambios tuyos posteriores al último turno.",
+                plan.yours
+            )
+        };
+        panel = panel.child(
+            row()
+                .key("restore-yours")
+                .w_full()
+                .gap(14.)
+                .py(18.)
+                .border_sides([1., 0., 1., 0.], th.line)
+                .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                .child(
+                    col()
+                        .gap(3.)
+                        .shrink()
+                        .child(
+                            text::para(
+                                th,
+                                localized!(
+                                    th,
+                                    "Your edits overlap this turn",
+                                    "Tus cambios coinciden con este turno"
+                                ),
+                                text::TURN_TITLE,
+                            )
+                            .color(th.ink),
+                        )
+                        .child(text::para(th, note, text::ACTIVITY).color(th.ink2)),
+                ),
+        );
+    }
+    if plan.later_turns > 0 {
+        panel = panel.child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Selected files will also lose changes from later turns.",
+                    "Los archivos seleccionados también perderán los cambios de turnos posteriores."
+                ),
+                text::ACTIVITY,
+            )
+            .color(th.ink2),
+        );
+    }
+    if restore.then_edit.is_some() {
+        panel=panel.child(text::para(th,th.tr(" Then the conversation goes back to before this message, and its text returns to the field.").trim(),text::ACTIVITY).color(th.ink2));
+    }
+    if plan.more > 0 {
+        lines = lines.child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "{} more files will stay unchanged.",
+                    "Otros {} archivos no cambiarán.",
+                    plan.more
+                ),
+                text::ACTIVITY,
+            )
+            .color(th.ink2),
+        );
+    }
+    let label = if count == 1 {
+        localized!(th, "Restore 1 file", "Restaurar 1 archivo")
+    } else {
+        localized!(th, "Restore {count} files", "Restaurar {count} archivos")
+    };
+    let look = if restore.busy() {
+        Look::Busy
+    } else if count == 0 {
+        Look::Disabled
+    } else {
+        Look::Rest
+    };
     let go = parts::Button::new(label)
         .tone(Tone::Primary)
-        .look(if restore.busy() { Look::Busy } else { Look::Rest })
+        .keys(Keys::Return)
+        .look(look)
         .build(th)
         .key("restore-yes")
         .on_press(State::confirm_restore);
     Some(
-        col()
-            .key("restore-dialog")
-            .role("dialog")
-            .label(th.tr("Restore files to before this turn"))
-            .w(size::DIALOG)
-            .gap(space::X3)
-            .child(title(th, th.tr("Restore files to before this turn?")))
-            .child(text::para(th, about, text::READ).color(th.ink2))
-            .children(yours)
-            .child(lines)
+        panel
             .child(
-                parts::sheet_actions(th)
+                col()
+                    .key("restore-files")
+                    .w_full()
+                    .max_h(190.)
+                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .child(lines),
+            )
+            .child(
+                footer(th)
                     .child(
-                        theme::button_keys(
-                            th,
-                            "restore-cancel",
-                            th.tr("Cancel"),
-                            Tone::Quiet,
-                            Keys::Text("esc"),
-                        )
-                        .on_press(State::close_restore),
+                        theme::button(th, "restore-cancel", th.tr("Cancel"), Tone::Quiet)
+                            .on_press(State::close_restore),
                     )
                     .child(go),
             ),
@@ -587,6 +622,7 @@ fn init_dialog(s: &State, th: &Theme) -> Option<El> {
 }
 
 fn close_dialogs(s: &mut State) {
+    s.close_review();
     s.scripts.init = None;
     s.close_clone();
     s.close_restore();
@@ -601,7 +637,8 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
         let th = &th;
         let content = init_dialog(s, th)
             .or_else(|| clone_dialog(s, th, window))
-            .or_else(|| restore_dialog(s, th));
+            .or_else(|| restore_dialog(s, th))
+            .or_else(|| super::review::comments(s, th));
         out.push(widgets::sheet_with(
             th,
             "scripts-dialog",
@@ -621,6 +658,19 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
 
 /// Escape closes the menu or a dialog.
 pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if key.key == rune::Key::Enter && key.mods.cmd && s.scripts.review.sheet.is_some() {
+        s.send_review();
+        return true;
+    }
+    if key.key == rune::Key::Enter
+        && s.scripts
+            .restore
+            .as_ref()
+            .is_some_and(|r| r.plan.is_some() && r.error.is_none())
+    {
+        s.confirm_restore();
+        return true;
+    }
     if key.key == rune::Key::Enter && s.scripts.clone.as_ref().is_some_and(|d| d.job.is_some()) {
         s.close_clone();
         return true;

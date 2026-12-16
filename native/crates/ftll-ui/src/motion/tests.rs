@@ -168,7 +168,22 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
     // activity mark may keep ticking, and never under Reduce Motion.
     let states = SCENES
         .iter()
-        .filter(|(name, _)| name.starts_with("state-"))
+        .filter(|(name, _)| {
+            name.starts_with("state-")
+                || matches!(
+                    *name,
+                    "git-actions-menu"
+                        | "git-connect-github"
+                        | "git-commit-changes"
+                        | "git-actions-sheet-writing"
+                        | "git-push-preview"
+                        | "git-push-hooks"
+                        | "git-hook-preview"
+                        | "git-push-inbox"
+                        | "restore-confirm"
+                        | "git-review-comments"
+                )
+        })
         .copied();
     for (name, scene) in motion_scenes().chain(states) {
         for reduced in [false, true] {

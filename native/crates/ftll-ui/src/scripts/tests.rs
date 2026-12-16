@@ -515,12 +515,18 @@ fn restore_shows_the_plan_and_restores_what_it_showed() {
         rt.find("restore-yours").is_some(),
         "the user's own work is called out"
     );
+    // No file is restored when the last checked row is cleared.
+    press(&mut rt, "restore-file-src/lib.rs");
+    let count = sent.sent.lock().unwrap().len();
+    press(&mut rt, "restore-yes");
+    assert_eq!(sent.sent.lock().unwrap().len(), count);
+    press(&mut rt, "restore-file-src/lib.rs");
     press(&mut rt, "restore-yes");
     let (restoring, restore) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::GitRestore { .. })));
     assert_eq!(
         restore,
         Command::Repo(repo::Command::GitRestore {
-            paths: None,
+            paths: Some(vec!["src/lib.rs".into()]),
             thread: thread.clone(),
             run,
             expect: "tree-now".into()
@@ -531,7 +537,7 @@ fn restore_shows_the_plan_and_restores_what_it_showed() {
     press(&mut rt, "restore-yes");
     assert_eq!(sent.sent.lock().unwrap().len(), before);
     let restored = Restored {
-        files: 2,
+        files: 1,
         kept: "refs/ftll/restores/t-stream/1".into(),
     };
     answer(
@@ -540,7 +546,7 @@ fn restore_shows_the_plan_and_restores_what_it_showed() {
         Ok(Reply::Repo(repo::Reply::Restored { restored })),
     );
     assert!(rt.state.scripts.restore.is_none());
-    assert_eq!(rt.state.transcript.toast.as_deref(), Some("Restored 2 files"));
+    assert_eq!(rt.state.transcript.toast.as_deref(), Some("Restored 1 file"));
 
     // The thread records it, and its notice undoes it.
     let kept = format!("refs/ftll/restores/{thread}/1");
@@ -553,7 +559,7 @@ fn restore_shows_the_plan_and_restores_what_it_showed() {
         status: ftll_protocol::ItemStatus::Completed,
         body: ftll_protocol::TurnItemBody::SystemNotice {
             message: format!(
-                "Restored 2 files to before that turn. Your versions from before the restore are saved at {kept}; Undo restore puts them back."
+                "Restored 1 file to before that turn. Your versions from before the restore are saved at {kept}; Undo restore puts them back."
             ),
         },
         parent: None,
@@ -644,4 +650,44 @@ fn review_comments_wait_in_the_composer_and_ride_the_next_message_once() {
     );
     assert!(rt.find("review-chip").is_none(), "sent once, then gone");
     assert!(rt.state.git.diff.annotations().is_empty());
+}
+
+#[test]
+fn sending_a_review_by_itself_keeps_the_composer_and_waits_for_acceptance() {
+    let (mut rt, sent) = runtime(super::scenes::comments);
+    let draft = rt.state.composer.draft.text.clone();
+    press(&mut rt, "review-send");
+    let (id, command) = sent.last(|c| matches!(c, Command::MessageSend { .. }));
+    let Command::MessageSend {
+        text, attachments, ..
+    } = command
+    else {
+        unreachable!()
+    };
+    assert!(attachments.is_empty() && !text.contains(&draft));
+    assert!(text.contains("Please cover folded lines") && text.contains("git/panel.rs (line 127)"));
+    assert_eq!(rt.state.composer.draft.text, draft);
+    assert!(rt.state.scripts.review.sheet.is_none());
+    assert_eq!(rt.state.review_text(&"t-stream".into(), draft.clone()), draft);
+    answer(
+        &mut rt,
+        &id,
+        Err(RpcError::new(ErrorCode::Conflict, "Please retry")),
+    );
+    press(&mut rt, "review-chip");
+    press(&mut rt, "review-send");
+    let (retry, again) = sent.last(|c| matches!(c, Command::MessageSend { .. }));
+    assert_ne!(retry, id);
+    assert!(matches!(again,Command::MessageSend{text:retry_text,..} if retry_text==text));
+    answer(
+        &mut rt,
+        &retry,
+        Ok(Reply::MessageSent {
+            run: "r2".into(),
+            item: "u2".into(),
+        }),
+    );
+    assert!(rt.state.scripts.review.sheet.is_none());
+    assert!(rt.state.scripts.review.of(&"t-stream".into()).is_empty());
+    assert_eq!(rt.state.composer.draft.text, draft);
 }

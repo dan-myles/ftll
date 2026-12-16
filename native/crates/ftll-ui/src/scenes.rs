@@ -383,7 +383,11 @@ pub const SCENES: &[Scene] = &[
     ("git-worktree-question", crate::git::scenes::worktree_question),
     ("git-worktree-dirty", crate::git::scenes::worktree_dirty),
     // Git actions
-    ("git-actions-menu", crate::git::actions_scenes::menu),
+    ("git-commit-changes", crate::git::actions_scenes::commit_changes),
+    ("git-connect-github", crate::git::actions_scenes::connect),
+    ("git-review-comments", crate::scripts::scenes::comments),
+    ("git-hook-preview", crate::git::actions_scenes::hook_preview),
+    ("git-actions-menu", crate::git::actions_scenes::actions_menu),
     ("git-actions-no-gh", crate::git::actions_scenes::no_gh),
     ("git-push-preview", crate::git::actions_scenes::push_preview),
     ("secret-manual", crate::queue::scenes::secret_manual),

@@ -147,3 +147,84 @@ async fn a_branch_created_in_place_leaves_a_dirty_worktree_intact() {
     );
     fleet.stop().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/actions.sh"]
+async fn desktop_commits_one_file_and_reviews_the_push_before_delivery() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let repo = folder.path();
+    git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "e2e"]);
+    git(repo, &["config", "user.email", "e2e@localhost"]);
+    git(
+        repo,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    );
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(repo.join(path), "Before\n").unwrap();
+    }
+    git(repo, &["add", "a.txt", "b.txt"]);
+    git(repo, &["commit", "-qm", "Initial files"]);
+    git(repo, &["push", "-qu", "origin", "main"]);
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(repo.join(path), "After\n").unwrap();
+    }
+    git(repo, &["add", "b.txt"]);
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, repo, "sat-0").await;
+    let id = thread.id;
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.4,"key":"git-actions-more","wait_s":60},
+        {"t":0.8,"key":"git-action-commit","wait_s":60},
+        {"t":1.2,"key":"git-file-1","wait_s":60},
+        {"t":1.4,"focus_key":"git-subject","wait_s":60},
+        {"t":1.5,"type":"key","name":"a","cmd":true},
+        {"t":1.6,"type":"type","text":"Review only file A","every":0.01},
+        {"t":2.0,"type":"mark","name":"before"},
+        {"t":2.2,"key":"git-sheet-run","wait_s":60},
+        {"t":2.8,"key":"git-said-dismiss","wait_s":60},
+        {"t":3.2,"key":"git-actions-more","wait_s":60},
+        {"t":3.6,"key":"git-action-push","wait_s":60},
+        {"t":4.1,"type":"move","key":"push-commit-0","wait_s":60},
+        {"t":4.5,"type":"mark","name":"after"}
+    ]);
+    let (form, preview) = run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    assert!(
+        form.iter()
+            .any(|e| e["key"] == "git-subject" && e["text"] == "Review only file A")
+    );
+    assert!(preview.iter().any(|e| e["text"] == "Review only file A"));
+    assert!(preview.iter().any(|e| e["text"] == "origin/main"));
+    let initial = std::fs::read_to_string(remote.path().join("refs/heads/main")).unwrap();
+    let committed = std::fs::read_to_string(repo.join(".git/refs/heads/main")).unwrap();
+    assert_ne!(initial, committed);
+    git(repo, &["diff", "--exit-code", "HEAD^", "HEAD", "--", "b.txt"]);
+    git(repo, &["diff", "--exit-code", "HEAD", "--", "a.txt"]);
+    git(repo, &["diff", "--exit-code", "--", "b.txt"]);
+    let confirm = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.5,"key":"git-actions-more","wait_s":60},
+        {"t":0.9,"key":"git-action-push","wait_s":60},
+        {"t":1.4,"type":"move","key":"push-commit-0","wait_s":60},
+        {"t":1.7,"type":"mark","name":"before"},
+        {"t":1.9,"key":"git-sheet-run","wait_s":60},
+        {"t":2.5,"type":"move","key":"git-said","wait_s":60},
+        {"t":2.8,"type":"mark","name":"after"}
+    ]);
+    run_desktop_at_size(root.path(), fleet.commander().addr, confirm, "1440x900").await;
+    assert_eq!(
+        std::fs::read_to_string(remote.path().join("refs/heads/main")).unwrap(),
+        committed
+    );
+    assert!(snapshot(&mut client, &id).await.runs.is_empty());
+    println!(
+        "Committed only a.txt. The staged b.txt stayed out. The preview left the bare remote unchanged. Confirming sent the reviewed commit. No runs started."
+    );
+    fleet.stop().unwrap();
+}

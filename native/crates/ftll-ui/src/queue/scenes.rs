@@ -332,18 +332,15 @@ pub fn question(s: &mut State) {
 
 pub fn push_hooks(s: &mut State) {
     base(s);
-    let mut ask = entry(
-        "ask:push:test",
-        Kind::Question,
-        1,
-        "Run Git hooks for the push to origin/main?",
-    );
+    crate::git::actions_scenes::host(s, "t-proto");
+    let mut ask = entry("ask:push:test", Kind::Question, 1, "Push 2 commits");
+    ask.machine = Some("this-mac".into());
     ask.thread = Some("t-proto".into());
     ask.push_hooks = Some(ftll_protocol::git::PushHooks {
-        preview: None,
+        preview: Some(crate::git::actions_scenes::outgoing()),
         project: "p-ftll".into(),
         thread: ask.thread.clone(),
-        destination: "origin/main".into(),
+        destination: "origin/ftll/diff-view".into(),
         names: vec![".git/hooks/pre-push".into()],
         digest: "a".repeat(64),
     });

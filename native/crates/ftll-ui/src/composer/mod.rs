@@ -317,6 +317,8 @@ impl State {
     /// Takes the replies the composer asked for.
     pub(crate) fn composer_reply(&mut self, request: &RequestId, reply: Option<&Reply>) {
         let Some(asked) = self.composer.asked.remove(request) else {
+            // An offline offer keeps its request until it is answered or cancelled.
+            self.review_reply(request, reply);
             return;
         };
         match (asked, reply) {
