@@ -1,4 +1,4 @@
-//! Commander scenes for the desktop snapshots and Runtime tests.
+//! Construct scenes for the desktop snapshots and Runtime tests.
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::chief::{Activity, Chief, Presence, State as Phase, Today};
@@ -14,7 +14,7 @@ pub fn today(s: &mut State) {
     crate::scenes::projects(s);
     crate::queue::scenes::swarm_ask(s);
     s.sidebar.clock = Some(SCENE_EPOCH);
-    let mut thread = scene_thread("chief-chat", "chief-project", "Commander", ThreadStatus::Idle);
+    let mut thread = scene_thread("chief-chat", "chief-project", "Construct", ThreadStatus::Idle);
     thread.machine = Some("this-mac".into());
     let mut scratch = s.store.shell.projects[0].clone();
     scratch.id = thread.project.clone();
@@ -113,7 +113,7 @@ pub fn activity(s: &mut State) {
         (
             "notify_user",
             "Merge the protocol split first?",
-            "Both changes touch rpc.rs.",
+            "Your construct recommends merging the split first. Both changes touch rpc.rs.",
             "attention",
         ),
         (
@@ -166,6 +166,7 @@ pub fn morning(s: &mut State) {
     let entry = &mut queue.entries[0];
     entry.title = "Should offline drafts sync when users reconnect?".into();
     entry.detail.clear();
+    entry.project = Some("chief-project".into());
     entry.thread = Some("t-proto".into());
     let options = [
         (
@@ -195,7 +196,7 @@ pub fn morning(s: &mut State) {
         links: vec![Evidence::Source { label: "Offline drafts · 12 tests passed".into() },
             Evidence::Web { label: "PR #41".into(), url: "https://github.com/example/editor/pull/41".into() }],
         options,
-        recommendation: Some("I recommend keeping drafts on the device.".into()),
+        recommendation: Some("Your construct recommends keeping drafts on the device.".into()),
         why_human: "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.".into(),
     }));
     let brief = queue.brief.as_mut().unwrap();

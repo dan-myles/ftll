@@ -132,8 +132,8 @@ pub(super) fn explain(entry: &Entry) -> Option<Box<Decision>> {
         }
         "chief" => {
             change("Approve", "Run the exact command shown below once.");
-            change("Decline", "Do not run the command. Tell Commander you declined.");
-            "This action exceeds Commander's authority."
+            change("Decline", "Do not run the command. Tell Construct you declined.");
+            "This action exceeds Construct's authority."
         }
         "notice" | "ask" if entry.options.is_empty() && !entry.other => return None,
         "notice" | "ask" | "board" | "artifact" => {

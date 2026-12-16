@@ -2,28 +2,28 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
-        // Commander (C1)
-        "Open Commander before pausing it." => "Abre Commander antes de pausarlo.",
-        "Resume Commander to send your draft." => "Reanuda Commander para enviar el borrador.",
-        "Message your commander" => "Escribe a tu comandante",
+        // Construct (C1)
+        "Open Construct before pausing it." => "Abre Constructo antes de pausarlo.",
+        "Resume Construct to send your draft." => "Reanuda Constructo para enviar el borrador.",
+        "Message your construct" => "Escribe a tu constructo",
         "Needs your call" => "Requiere tu decisión",
         "Review decision" => "Revisar decisión",
         "Only you can change these instructions. Promote adds this text. Dismiss leaves them as they are." => {
             "Solo tú puedes cambiar estas instrucciones. Incorporar añade el texto. Descartar las deja como están."
         }
         "Promote" => "Incorporar",
-        "Open Commander" => "Abrir Commander",
-        "Ask Commander to start one" => "Pedirle a Commander que inicie uno",
+        "Open Construct" => "Abrir Constructo",
+        "Ask Construct to start one" => "Pedirle a Constructo que inicie uno",
         "Overview" => "Resumen",
-        "Pause Commander" => "Pausar Commander",
-        "Commander won’t start new work until you resume. What should happen to its running threads?" => {
-            "Commander no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
+        "Pause Construct" => "Pausar Constructo",
+        "Construct won’t start new work until you resume. What should happen to its running threads?" => {
+            "Constructo no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
         }
         "Keep them running" => "Dejarlos en marcha",
         "Stop running work" => "Detener el trabajo en curso",
         "No captain host is online." => "No hay equipos para capitanes en línea.",
-        "Commander couldn’t open." => "No se pudo abrir Commander.",
-        "Opening Commander…" => "Abriendo Commander…",
+        "Construct couldn’t open." => "No se pudo abrir Constructo.",
+        "Opening Construct…" => "Abriendo Constructo…",
         "Activity" => "Actividad",
         "Needs you" => "Te necesita",
         "Open issues" => "Incidencias abiertas",
@@ -37,8 +37,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Sent a notice" => "Aviso enviado",
         "Started a thread" => "Hilo iniciado",
         "Started an errand" => "Encargo iniciado",
-        "Paused Commander" => "Commander en pausa",
-        "Resumed Commander" => "Commander reanudado",
+        "Paused Construct" => "Constructo en pausa",
+        "Resumed Construct" => "Constructo reanudado",
         // Repos, not folders (G1)
         "Add a repo…" => "Añadir un repositorio…",
         "Add repo" => "Añadir repositorio",

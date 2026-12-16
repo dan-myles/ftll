@@ -1,4 +1,4 @@
-//! The conversation and its trailing inspector, after Paper's Commander page.
+//! The conversation and its trailing inspector, after Paper's Construct page.
 
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{ThreadStatus, chief as wire};
@@ -56,7 +56,7 @@ pub fn nav(s: &State, th: &Theme) -> El {
             text::line(th, keys, brand::mono(12., 400., 16.)).color(palette(th).muted_foreground)
         }));
     col().w_full().px(10.).py(space::X2).child(
-        parts::nav_row(th, "Commander", selected, Some(tail))
+        parts::nav_row(th, "Construct", selected, Some(tail))
             .px(space::X3)
             .key("chief-open")
             .on_press(State::open_chief),
@@ -76,7 +76,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .px(space::X5)
         .center_y()
         .gap(space::X3)
-        .child(text::line(th, "Commander", text::READ_STRONG).color(palette(th).foreground))
+        .child(text::line(th, "Construct", text::READ_STRONG).color(palette(th).foreground))
         .child(
             text::clipped(th, crate::connection::commander(s), text::UI)
                 .color(palette(th).muted_foreground)
@@ -113,10 +113,10 @@ pub fn pause(s: &State, th: &Theme) -> El {
         "chief-pause-glass",
         |th| {
             (s.chief.pause && s.chief_visible()).then(|| {
-            col().key("chief-pause-options").role("dialog").label(th.tr("Pause Commander"))
+            col().key("chief-pause-options").role("dialog").label(th.tr("Pause Construct"))
                 .w(size::DIALOG).gap(space::X4)
-                .child(text::line(th, th.tr("Pause Commander"), text::TITLE).color(palette(th).foreground))
-                .child(text::para(th, th.tr("Commander won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(palette(th).muted_foreground))
+                .child(text::line(th, th.tr("Pause Construct"), text::TITLE).color(palette(th).foreground))
+                .child(text::para(th, th.tr("Construct won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(palette(th).muted_foreground))
                 .child(theme::button(th, "chief-keep", th.tr("Keep them running"), Tone::Primary)
                     .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: false })))
                 .child(theme::button(th, "chief-stop", th.tr("Stop running work"), Tone::Secondary)
@@ -158,9 +158,9 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let msg = if status(s) == wire::State::NoHost {
             th.tr("No captain host is online.")
         } else if s.chief.error.is_some() {
-            th.tr("Commander couldn’t open.")
+            th.tr("Construct couldn’t open.")
         } else {
-            th.tr("Opening Commander…")
+            th.tr("Opening Construct…")
         };
         return page.child(
             col()
@@ -643,8 +643,8 @@ fn activity_title(th: &Theme, entry: &wire::Activity) -> String {
         "notify_user" => th.tr("Sent a notice"),
         "thread.launch" => th.tr("Started a thread"),
         "chief.errand" => th.tr("Started an errand"),
-        "chief.pause" => th.tr("Paused Commander"),
-        "chief.resume" => th.tr("Resumed Commander"),
+        "chief.pause" => th.tr("Paused Construct"),
+        "chief.resume" => th.tr("Resumed Construct"),
         _ => return entry.action.replace(['.', '_'], " "),
     }
     .to_owned()

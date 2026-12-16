@@ -1,4 +1,4 @@
-//! Shared contract for Commander approvals and agent-authored decisions.
+//! Shared contract for Construct approvals and agent-authored decisions.
 
 use ftll_protocol::queue::{Decision, Diagram};
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ pub fn schema() -> Value {
         "type":"object", "description":USAGE,
         "required":["context","why_human","links","options"],
         "properties":{
-            "question":{"type":"string","description":"Required for Commander approvals. Omit when the title or question already names the decision."},
+            "question":{"type":"string","description":"Required for Construct approvals. Omit when the title or question already names the decision."},
             "context":{"type":"string"}, "why_human":{"type":"string"},
             "recommendation":{"type":"string"},
             "links":{"type":"array","minItems":1,"maxItems":8,"items":{
@@ -22,7 +22,7 @@ pub fn schema() -> Value {
             }},
             "options":{"type":"array","items":{
                 "type":"object","required":["label","consequence"],
-                "properties":{"label":{"type":"string","description":"Same order and spelling as the offered answers. For Commander approvals use Approve, Decline."},
+                "properties":{"label":{"type":"string","description":"Same order and spelling as the offered answers. For Construct approvals use Approve, Decline."},
                     "consequence":{"type":"string"},
                     "diagram":{"type":"object","required":["action"],"properties":{
                         "action":{"enum":["mermaid","chart"]},"source":{"type":"string","description":"Mermaid flowchart."},

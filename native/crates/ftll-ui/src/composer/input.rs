@@ -50,7 +50,7 @@ fn placeholder(s: &State) -> String {
         };
     }
     if s.chief_selected() {
-        s.tr("Message your commander").into()
+        s.tr("Message your construct").into()
     } else if s.thread().is_some_and(|v| !v.items.is_empty()) {
         s.tr("Ask for follow-up changes").into()
     } else {
@@ -331,7 +331,7 @@ impl State {
             return;
         }
         if self.chief_selected() && self.chief_paused() {
-            self.notice = Some(self.tr("Resume Commander to send your draft.").into());
+            self.notice = Some(self.tr("Resume Construct to send your draft.").into());
             return;
         }
         let text = self.composer.draft.text.trim().to_owned();

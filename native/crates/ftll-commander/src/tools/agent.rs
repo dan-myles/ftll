@@ -168,7 +168,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer {entry, ..}) if entry.starts_with("chief:"))
     {
         return Err(ToolResult::error(
-            "Only a person can answer a Commander approval.",
+            "Only a person can answer a Construct approval.",
         ));
     }
     if let Some(refusal) = crate::chief::outside_refusal(command) {
@@ -179,7 +179,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         Command::Chief(ftll_protocol::chief::Command::Review { .. })
     ) {
         return Err(ToolResult::error(
-            "Only you can review Commander’s memory proposals.",
+            "Only you can review Construct’s memory proposals.",
         ));
     }
     // The app signs Drive commands as the user. An MCP command must never borrow
@@ -192,7 +192,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         )
     {
         return Err(ToolResult::error(
-            "Only you can edit Commander’s profile and standing orders.",
+            "Only you can edit Construct’s profile and standing orders.",
         ));
     }
     let need = crate::auth::required(&Request::Command(command.clone()));
@@ -232,7 +232,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
                 }
                 if let Some(why) = crate::chief::guard::paused(inner.core.conn())? {
                     return Ok(Some(Err(format!(
-                        "Commander is paused ({why}); it asks for nothing until a person resumes it."
+                        "Construct is paused ({why}); it asks for nothing until a person resumes it."
                     ))));
                 }
                 let now = inner.core.now();
@@ -337,10 +337,10 @@ command and your reason. You'll hear their answer as an inbox event; don't ask a
                 let now = inner.core.now();
                 let verdict = match crate::chief::guard::paused(inner.core.conn()) {
                     Ok(Some(why)) => Err(format!(
-                        "Commander is paused ({why}); it starts and changes nothing until a person resumes it."
+                        "Construct is paused ({why}); it starts and changes nothing until a person resumes it."
                     )),
                     Ok(None) if target.is_none() => Err(format!(
-                        "`{action}` acts on the whole fleet; Commander asks the user for that instead."
+                        "`{action}` acts on the whole fleet; Construct asks the user for that instead."
                     )),
                     Ok(None) => Ok(()),
                     Err(error) => Err(format!("FTLL's commander failed: {error}")),

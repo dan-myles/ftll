@@ -66,7 +66,7 @@ fn diagram(th: &Theme, index: usize, diagram: &Diagram) -> El {
     }
 }
 
-pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
+pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
     let card = entry.decision_card.as_ref()?;
     let mut body = col()
         .key("decision-summary")
@@ -120,7 +120,15 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
     }
     let recommendation = card.recommendation.clone().or_else(|| {
         let label = entry.options.get(entry.recommended? as usize)?;
-        Some(localized!(th, "I recommend “{label}”.", "Recomiendo «{label}»."))
+        Some(if super::from_chief(s, entry) {
+            localized!(
+                th,
+                "Your construct recommends “{label}”.",
+                "Tu constructo recomienda «{label}»."
+            )
+        } else {
+            localized!(th, "I recommend “{label}”.", "Recomiendo «{label}».")
+        })
     });
     Some(
         body.child(

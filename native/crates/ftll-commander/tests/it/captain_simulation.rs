@@ -748,7 +748,7 @@ fn commander_dreams_once_at_four_even_after_a_restart() {
         wire::Command::Create {
             captain: CaptainId("chief".into()),
             project: PROJECT.into(),
-            name: "Commander".into(),
+            name: "Construct".into(),
             settings: Default::default(),
             runs_on: RunsOn::Any,
         },

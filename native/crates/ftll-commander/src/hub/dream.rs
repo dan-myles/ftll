@@ -929,7 +929,7 @@ fn wrote(conn: &rusqlite::Connection, run: u64) -> crate::Result<bool> {
 fn step(core: &mut Core, run: Row, now: Millis, plan: &mut Plan) -> crate::Result<()> {
     let config = config(core.conn(), &run.project)?;
     if chief::owns(core.conn(), &run.project)? && crate::chief::guard::paused(core.conn())?.is_some() {
-        stop_and_end(core, &run, RunState::Partial, "Commander paused.", now, plan)?;
+        stop_and_end(core, &run, RunState::Partial, "Construct paused.", now, plan)?;
         return Ok(());
     }
     // The cap: what it wrote is kept, and its worker is stopped.
@@ -1147,7 +1147,7 @@ fn end_with(
                 }
                 let captain = ftll_protocol::captain::CaptainId(crate::chief::ID.into());
                 crate::captain::inbox::insert(tx, &captain, InboxKind::DreamCompleted,
-                    thread.as_ref(), machine.as_ref(), "Commander’s dream ended", &detail, &format!("dream:{id}"), now)?;
+                    thread.as_ref(), machine.as_ref(), "Construct’s dream ended", &detail, &format!("dream:{id}"), now)?;
                 return Ok(());
             }
             super::inbox::insert(
@@ -1423,7 +1423,7 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
         if !finish.tasks.is_empty() {
             return Err(Refused {
                 code: ErrorCode::BadRequest,
-                message: "Commander dreams propose profile changes and standing orders only.".into(),
+                message: "Construct dreams propose profile changes and standing orders only.".into(),
             });
         }
         let proposals = chief::proposals(&finish.habits)?;

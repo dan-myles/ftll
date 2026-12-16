@@ -803,9 +803,9 @@ run on each machine (local file tools) still go in a loadout directly.
 
 ### 3.1 The one mechanism
 
-The user talks to one [Commander](CHIEF.md). Each project or long-running body of work has
+The user talks to one [Construct](CHIEF.md). Each project or long-running body of work has
 one swarm, even when it spans repositories. The swarm’s orchestrator is its chief of staff.
-Commander routes the work and follows up with that lead. The lead plans it, delegates to
+Construct routes the work and follows up with that lead. The lead plans it, delegates to
 workers and owns the Board. A new swarm needs a human decision. A batch is a finite set of
 jobs a lead can launch. The older wire names below still use `swarm` for batches.
 
@@ -816,7 +816,7 @@ its context that is not also in the hub.
 
 | Orchestrator | Scope | Lives until | Origin |
 | --- | --- | --- | --- |
-| **Commander** | all swarms | the installation ends | [CHIEF.md](CHIEF.md) |
+| **Construct** | all swarms | the installation ends | [CHIEF.md](CHIEF.md) |
 | **Project manager (PM)** | one swarm for a project or ongoing body of work | the hub is turned off | B3's Coordinator |
 | **Captain** | one feature or area inside a project; many per project | the user demotes or deletes it | Capy |
 | **Batch** | one set of like tasks | the batch finishes | FTLL, after Capy fan-out |
@@ -921,7 +921,7 @@ thread but is narrower than the project: a feature, a triage queue, a janitor.
 
 ### 3.5 Batches (`swarm.launch`)
 
-The lead can declare a batch. The commander service distributes the items without a model.
+The lead can declare a batch. The construct service distributes the items without a model.
 
 ```
 swarm.launch {

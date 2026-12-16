@@ -144,9 +144,9 @@ pub fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
             kind: Kind::Notice,
             urgent: false,
             at,
-            title: decision_card.as_ref().map_or_else(|| format!("Commander asks to run {name}"), |card| card.question.clone()),
+            title: decision_card.as_ref().map_or_else(|| format!("Construct asks to run {name}"), |card| card.question.clone()),
             detail: format!(
-                "Why, in Commander's words: {reason}\n\nExactly what runs if you approve:\n{exact}\n\nsha256 {digest}"
+                "Why, in Construct's words: {reason}\n\nExactly what runs if you approve:\n{exact}\n\nsha256 {digest}"
             ),
             project: None,
             thread: thread.map(ftll_protocol::ThreadId),
@@ -204,17 +204,17 @@ pub fn answer(
     if approve && digest(&command) != stored {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "the command changed since Commander asked; it won't run. Decline it.",
+            "the command changed since Construct asked; it won't run. Decline it.",
         ));
     }
     if approve && super::guard::paused(core.conn()).map_err(internal)?.is_some() {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "Commander is paused. Resume it, then approve this again.",
+            "Construct is paused. Resume it, then approve this again.",
         ));
     }
     let state = if approve { "approved" } else { "declined" };
-    let title = format!("Commander asks to run {name}");
+    let title = format!("Construct asks to run {name}");
     let event = ftll_protocol::Event::Queue(ftll_protocol::queue::Event::Answered {
         entry: key.to_owned(),
         answer: answer.clone(),

@@ -253,7 +253,7 @@ Settings › Updates",
     ("chief.activity", Action("chief", "activity")),
     (
         "chief.review",
-        Excluded("only a person may accept a dream's proposal into Commander’s profile or standing orders"),
+        Excluded("only a person may accept a dream's proposal into Construct’s profile or standing orders"),
     ),
     ("chief.errand", Action("chief", "errand")),
     (

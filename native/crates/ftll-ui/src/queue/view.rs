@@ -339,7 +339,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         .w_full()
         .gap(space::X3)
         .child(head(s, th, e))
-        .children(super::decision::summary(th, e))
+        .children(super::decision::summary(s, th, e))
         .children(detail)
         .child(card);
     if let Some((_, message)) = s.queue.error.as_ref().filter(|(k, _)| *k == e.key) {
@@ -470,7 +470,7 @@ fn brief_page(s: &State, th: &Theme) -> El {
                 col()
                     .w_full()
                     .gap(space::X4)
-                    .child(super::decision::summary(th, entry)?)
+                    .child(super::decision::summary(s, th, entry)?)
                     .child(
                         row().child(
                             Button::new(th.tr("Review decision"))
