@@ -84,6 +84,11 @@ helper's business, set up where the operator can see it. FTLL never writes it an
 The export carries the references. Give the new construct access in the external vault, then
 revoke the old construct's access there. Check Settings › Secrets for unreadable references.
 
+The audit log records the host and time of each successful helper read, write, rotation
+or deletion. A fingerprint of the helper command keeps each configuration's history
+separate. The record contains no arguments or values. After a move, Settings can show
+where and when the helper last worked. Checking access leaves that record unchanged.
+
 ## 5. Settings › Secrets
 
 Choose **Add secret** and enter an environment variable name and a value. Use up to 64 ASCII
