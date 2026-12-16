@@ -178,10 +178,6 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.onboarding.open {
         return crate::onboarding::on_key(s, key, tx);
     }
-    if s.offline.card && key.key == rune::Key::Escape && !s.palette.open {
-        s.offline.card = false;
-        return true;
-    }
     crate::chief::view::escape(s, key) || crate::settings::on_key(s, key, tx)
         // Projects and scripts: Escape closes the scripts menu or its dialogs.
         || crate::scripts::view::on_key(s, key, tx)
