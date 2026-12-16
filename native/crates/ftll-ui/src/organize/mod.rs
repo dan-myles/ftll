@@ -262,7 +262,12 @@ impl State {
             .projects
             .iter()
             .find(|p| p.id == t.project)
-            .map(|p| p.path.clone())
+            .map(|p| {
+                p.checkouts
+                    .iter()
+                    .find(|c| Some(&c.machine) == t.machine.as_ref())
+                    .map_or_else(|| p.path.clone(), |c| c.path.clone())
+            })
     }
 
     /// Installs the `ftll` command for this device's terminals; what it did arrives as

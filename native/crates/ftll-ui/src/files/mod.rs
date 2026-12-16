@@ -75,6 +75,9 @@ pub enum Hit {
 #[derive(Default)]
 pub struct Search {
     pub query: TextEdit,
+    /// The panel starts on names. The Search in files shortcut goes straight to contents.
+    pub contents: bool,
+    pub names: Vec<files::FileMatch>,
     pub regex: bool,
     pub case_sensitive: bool,
     /// The search running now; its batches are the only ones taken.
@@ -93,12 +96,33 @@ pub struct Search {
 /// What a request was for, so its reply lands where it belongs.
 #[derive(Debug, Clone)]
 enum Pending {
-    List { generation: u64, dir: String },
-    Read { generation: u64, file: u64 },
-    Write { generation: u64, file: u64 },
-    Find { generation: u64, query: String },
-    Editors { generation: u64 },
-    Open { generation: u64 },
+    List {
+        generation: u64,
+        dir: String,
+    },
+    Read {
+        generation: u64,
+        file: u64,
+    },
+    Write {
+        generation: u64,
+        file: u64,
+        text: String,
+    },
+    Names {
+        generation: u64,
+        version: u64,
+    },
+    Find {
+        generation: u64,
+        query: String,
+    },
+    Editors {
+        generation: u64,
+    },
+    Open {
+        generation: u64,
+    },
 }
 
 #[derive(Default)]
@@ -109,6 +133,8 @@ pub struct FilesUi {
     pub generation: u64,
     pub dirs: HashMap<String, Dir>,
     pub expanded: BTreeSet<String>,
+    pub collapsed: bool,
+    pub last_path: Option<String>,
     /// The tree's rows, built again when a folder loads or opens.
     pub rows: Vec<Row>,
     pub rows_version: u64,
@@ -295,6 +321,7 @@ impl State {
             self.git.tab = Tab::Files;
         }
         let Some(scope) = self.files_scope() else { return };
+        self.files.last_path = Some(path.to_owned());
         self.files.next_file += 1;
         let file = self.files.next_file;
         self.files.viewer = Some(viewer::Viewer::loading(path, file, line));
@@ -341,8 +368,11 @@ impl State {
     }
 
     pub fn files_cancel_edit(&mut self) {
-        if let Some(viewer) = &mut self.files.viewer {
+        if let Some(viewer) = &mut self.files.viewer
+            && viewer.saving.is_none()
+        {
             viewer.edit = None;
+            self.files.notice = None;
             viewer.save_error = None;
         }
     }
@@ -363,6 +393,7 @@ impl State {
         let pending = Pending::Write {
             generation: self.files.generation,
             file: viewer.file,
+            text: edit.text.clone(),
         };
         let id = self.files_send(command, pending);
         if let Some(viewer) = &mut self.files.viewer {
@@ -410,7 +441,7 @@ impl State {
     /// Searches for what the field says now, stopping the search before it. An empty query
     /// clears the results.
     pub fn files_search(&mut self) {
-        let pattern = self.files.search.query.text.trim().to_owned();
+        let pattern = self.files.search.query.text.trim();
         let query = GrepQuery {
             pattern: pattern.chars().take(MAX_QUERY).collect(),
             regex: self.files.search.regex,
@@ -425,12 +456,13 @@ impl State {
         }
         self.files_stop_search();
         let search = &mut self.files.search;
+        search.names.clear();
         search.files.clear();
         search.hits.clear();
         search.done = None;
         search.error = None;
         search.version += 1;
-        if pattern.is_empty() {
+        if query.pattern.is_empty() {
             search.searched = None;
             return;
         }
@@ -438,6 +470,21 @@ impl State {
         let (Some(scope), Some(outbox)) = (self.files_scope(), self.outbox.clone()) else {
             return;
         };
+        if !self.files.search.contents {
+            let pending = Pending::Names {
+                generation: self.files.generation,
+                version: self.files.search.version,
+            };
+            self.files.search.active = self.files_send(
+                files::Command::Find {
+                    scope,
+                    query: query.pattern,
+                    limit: goto::RESULTS,
+                },
+                pending,
+            );
+            return;
+        }
         match outbox.grep(scope, query) {
             Some(id) => self.files.search.active = Some(id),
             None => {
@@ -449,9 +496,19 @@ impl State {
     /// Stops the running search on the machine; nothing more is taken from it.
     pub fn files_stop_search(&mut self) {
         if let Some(id) = self.files.search.active.take()
+            && self.files.search.contents
             && let Some(outbox) = &self.outbox
         {
             outbox.stop_grep(id);
+        }
+    }
+
+    pub fn files_search_mode(&mut self, contents: bool) {
+        if self.files.search.contents != contents {
+            self.files_stop_search();
+            self.files.search.contents = contents;
+            self.files.search.searched = None;
+            self.files_search();
         }
     }
 
@@ -465,6 +522,21 @@ impl State {
         self.files_search();
     }
 
+    /// Keep a file draft in view when a search shortcut would replace it.
+    fn files_editing(&mut self) -> bool {
+        if !self.files.viewer.as_ref().is_some_and(|v| v.edit.is_some()) {
+            return false;
+        }
+        self.git.open = true;
+        self.git.tab = Tab::Files;
+        self.files.notice = Some(localized!(
+            self,
+            "Save or discard your changes first.",
+            "Guarda o descarta los cambios primero."
+        ));
+        true
+    }
+
     /// ⌘⇧F: the Files tab with its search field focused.
     pub fn files_show_search(&mut self, tx: &mut Tx) {
         if self.selected.is_none() {
@@ -473,7 +545,11 @@ impl State {
         self.files_follow_selection();
         self.git.open = true;
         self.git.tab = Tab::Files;
-        self.files.viewer = None;
+        if self.files_editing() {
+            return;
+        }
+        self.files_close_viewer();
+        self.files_search_mode(true);
         tx.focus(view::SEARCH_FIELD, true);
     }
 
@@ -553,14 +629,37 @@ impl State {
                     Err(error) => viewer.failed(error.message.clone()),
                 }
             }
-            Pending::Write { generation, file } if generation == current => {
+            Pending::Names { generation, version }
+                if generation == current && version == self.files.search.version =>
+            {
+                let search = &mut self.files.search;
+                search.active = None;
+                match outcome {
+                    Ok(Reply::Workspace(files::Reply::Found { matches, .. })) => {
+                        search.names = matches.clone();
+                    }
+                    Err(error) => search.error = Some(error.message.clone()),
+                    Ok(_) => search.error = Some(language.tr("Couldn't list this folder").into()),
+                }
+                search.version += 1;
+            }
+            Pending::Write {
+                generation,
+                file,
+                text,
+            } if generation == current => {
                 let Some(viewer) = self.files.viewer.as_mut().filter(|v| v.file == file) else {
                     return;
                 };
                 viewer.saving = None;
                 match outcome {
                     Ok(Reply::Workspace(files::Reply::Written { hash, size })) => {
-                        let text = viewer.edit.take().map(|e| e.text.clone()).unwrap_or_default();
+                        // A slow save can finish after another keystroke. Only close the draft
+                        // that we wrote, and give a newer one the acknowledged base hash.
+                        if viewer.edit.as_ref().is_some_and(|edit| edit.text == text) {
+                            viewer.edit = None;
+                            self.files.notice = None;
+                        }
                         viewer.saved(text, hash.clone(), *size, &mut self.files.work);
                     }
                     Ok(other) => {
@@ -638,7 +737,7 @@ impl State {
 
 /// Every frame: follow the selection, load what the open tab needs, ask Go to file's query and
 /// the search's, and take finished highlights. True when anything changed.
-pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, _: &mut Tx) -> bool {
     let mut changed = s.files_follow_selection();
     let showing = s.git.open && s.git.tab == Tab::Files && s.selected.is_some();
     if showing && !s.files.dirs.contains_key("") {
@@ -650,9 +749,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.files_find();
     }
     if showing {
-        if let Some(viewer) = &mut s.files.viewer {
-            viewer.reveal_line(tx);
-        }
         let before = s.files.search.version;
         s.files_search();
         changed |= before != s.files.search.version;

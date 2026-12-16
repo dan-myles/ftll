@@ -5,13 +5,14 @@
 //! an older query never replaces a newer one. Return opens the file in the Files tab.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::files::FileMatch;
-use rune::{El, Key, KeyEvent, TextEdit, Tx};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row};
 
 use crate::app::State;
-use crate::theme::Theme;
 use crate::theme::glass::{self, Admission, BlurSlot};
 use crate::theme::parts::{self, Keys};
+use crate::theme::{Theme, icon, motion, space, text};
 
 /// How many matches it asks for.
 pub const RESULTS: u32 = 50;
@@ -67,6 +68,10 @@ impl State {
         if self.selected.is_none() {
             return;
         }
+        self.files_follow_selection();
+        if self.files_editing() {
+            return;
+        }
         self.close_palette();
         let admission = self.files.goto.admission;
         self.files.goto = Goto {
@@ -100,8 +105,15 @@ impl State {
         };
         let (path, directory) = (found.path.clone(), found.directory);
         self.close_goto();
+        self.files_pick(&path, directory);
+    }
+
+    pub(super) fn files_pick(&mut self, path: &str, directory: bool) {
         if directory {
-            self.files.viewer = None;
+            self.files_close_viewer();
+            self.files.search.query = TextEdit::default();
+            self.files_search();
+            self.files.collapsed = false;
             self.git.open = true;
             self.git.tab = crate::git::Tab::Files;
             // Open each folder on the way down.
@@ -112,11 +124,11 @@ impl State {
                 }
                 at.push_str(part);
                 if !self.files.expanded.contains(&at) {
-                    self.files_toggle_dir(&at.clone());
+                    self.files_toggle_dir(&at);
                 }
             }
         } else {
-            self.files_open(&path, None);
+            self.files_open(path, None);
         }
     }
 
@@ -128,7 +140,7 @@ impl State {
 }
 
 /// The query field's keys: arrows choose, return opens, escape closes.
-pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     let goto = &mut s.files.goto;
     match key.key {
         Key::Down => goto.cursor = (goto.cursor + 1).min(goto.found.len().saturating_sub(1)),
@@ -136,6 +148,11 @@ pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         Key::Enter => s.goto_pick(None),
         Key::Escape => s.close_goto(),
         _ => return false,
+    }
+    if matches!(key.key, Key::Up | Key::Down)
+        && let Some(found) = s.files.goto.found.get(s.files.goto.cursor)
+    {
+        tx.scroll_into_view(format!("goto-{}", found.path));
     }
     true
 }
@@ -157,6 +174,56 @@ fn ranges(path: &str, positions: &[u32]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// Show the leaf on its own line so two identical names keep their parent paths visible.
+pub(super) fn match_row(th: &Theme, found: &FileMatch, selected: bool) -> El {
+    let p = brand::palette(th);
+    let (dir, name) = found.path.rsplit_once('/').unwrap_or(("", found.path.as_str()));
+    let offset = found.path.len() - name.len();
+    let marks = ranges(&found.path, &found.positions)
+        .into_iter()
+        .filter(|r| r.end > offset)
+        .map(|r| {
+            rune::Span::new(r.start.saturating_sub(offset), r.end - offset).weight(text::UI_STRONG.weight)
+        })
+        .collect::<Vec<_>>();
+    let glyph = if found.directory {
+        &icon::FOLDER
+    } else {
+        &icon::FILE_TEXT
+    };
+    let item = row()
+        .role("option")
+        .label(found.path.clone())
+        .a11y_selected(selected)
+        .hit()
+        .w_full()
+        .center_y()
+        .gap(space::X3)
+        .px(space::X3)
+        .py(10.)
+        .radius(brand::RADIUS_CARD)
+        .child(icon::icon(glyph, p.muted_foreground))
+        .child(
+            col()
+                .shrink()
+                .min_w(0.)
+                .gap(1.)
+                .child(
+                    text::clipped(th, name, brand::geist(15., 480., 23.))
+                        .spans(marks)
+                        .color(p.foreground),
+                )
+                .children(
+                    (!dir.is_empty()).then(|| text::clipped(th, dir, text::UI).color(p.muted_foreground)),
+                ),
+        );
+    if selected {
+        item.fill(p.input)
+    } else {
+        motion::hover(item, p.accent)
+    }
+}
+
 /// Go to file's layer: always mounted, so its glass leaves whole; the panel while open.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let g = &s.files.goto;
@@ -168,20 +235,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let current = g.answered.as_deref() == Some(g.query.text.trim());
         let matches = if current { g.found.as_slice() } else { &[] };
         for (at, found) in matches.iter().enumerate() {
-            let (dir, name) = match found.path.rsplit_once('/') {
-                Some((dir, name)) => (dir, name),
-                None => ("", found.path.as_str()),
-            };
-            // The name, its matched letters strong; the folder beside it, quiet.
-            let offset = found.path.len() - name.len();
-            let matched: Vec<_> = ranges(&found.path, &found.positions)
-                .into_iter()
-                .filter(|r| r.start >= offset)
-                .map(|r| r.start - offset..r.end - offset)
-                .collect();
             let path = found.path.clone();
             items.push(
-                parts::palette_item_with(th, at == g.cursor, None, name, dir, None, &matched)
+                match_row(th, found, at == g.cursor)
                     .key(format!("goto-{path}"))
                     .on_press(move |s: &mut State| {
                         if let Some(at) = s.files.goto.found.iter().position(|f| f.path == path) {
@@ -200,6 +256,11 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         }
         let count = matches.len();
         let input = parts::palette_field(th, &g.query)
+            .label(th.tr("Go to file"))
+            .placeholder(
+                th.tr("Search files and folders"),
+                brand::palette(th).muted_foreground,
+            )
             .on_edit(|s: &mut State| &mut s.files.goto.query)
             .on_input_key(on_key);
         let input = crate::search::palette_input(th, input, &g.query, |s| {
@@ -216,6 +277,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         };
         parts::palette_with(th, input, items, count, window, hints)
             .key("goto")
+            .label(th.tr("Go to file"))
             .on_mount(|s: &mut State, _: &mut Tx| s.admit_goto())
     });
     if panel.is_none() && !leaving {

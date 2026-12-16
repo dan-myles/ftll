@@ -14,15 +14,18 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine;
+use ftll_design::theme::brand;
 use ftll_protocol::files::{Body, FileContent, MAX_SAVE};
 use rune::{El, GrowthSpec, Image, ImageCache, ScrollSpec, Span, SurfaceFit, col, el, memo, row};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 
 use crate::app::State;
-use crate::theme::{self, Theme, glass, kit, radius, size, space, text};
+use crate::theme::{self, Theme, glass, kit, space, text};
 
 /// Lines per virtual row.
 pub const CHUNK: usize = 128;
+const SOURCE: rune::TextStyle = brand::mono(13., 400., 25.);
+const GUTTER: rune::TextStyle = brand::mono(12., 400., 25.);
 /// The widest the code view draws, in columns; longer lines are cut, and the viewer says so.
 pub const MAX_COLUMNS: usize = 2_000;
 /// The edit field's key, for focus.
@@ -67,6 +70,8 @@ pub struct Viewer {
     /// Markdown drawn as its source.
     pub source: bool,
     pub image: Option<Image>,
+    image_kind: String,
+    pub actual_size: bool,
     /// An image's bytes until the decoder takes them (headless scenes fold before it exists).
     image_bytes: Option<Vec<u8>>,
     /// The app was told the image decoded: once, so a shown image asks for no more frames.
@@ -115,6 +120,8 @@ impl Viewer {
             source: line.is_some(),
             jump: line,
             image: None,
+            image_kind: String::new(),
+            actual_size: false,
             image_bytes: None,
             image_announced: false,
             edit: None,
@@ -124,12 +131,12 @@ impl Viewer {
         }
     }
 
-    pub(super) fn reveal_line(&mut self, tx: &mut rune::Tx) {
+    fn reveal_line(&mut self, tx: &mut rune::Tx, line_h: f32) {
         if self.text.is_some()
             && let Some(line) = self.jump.take()
         {
             let row = (line.saturating_sub(1) as usize).min(self.lines().saturating_sub(1));
-            tx.scroll_to_y("files-code-scroll", row as f32 * text::CODE.line_height);
+            tx.scroll_to_y("files-code-scroll", row as f32 * line_h);
         }
     }
 
@@ -152,9 +159,10 @@ impl Viewer {
                     Shown::Text
                 };
             }
-            Body::Image { base64, .. } => {
+            Body::Image { base64, mime } => {
                 match base64::engine::general_purpose::STANDARD.decode(base64.as_bytes()) {
                     Ok(bytes) => {
+                        self.image_kind = mime.strip_prefix("image/").unwrap_or(&mime).to_ascii_uppercase();
                         self.image_bytes = Some(bytes);
                         self.shown = Shown::Image;
                         work.decode(self);
@@ -334,19 +342,25 @@ pub fn tokens_of(lang: &str, text: &str) -> Vec<Token> {
 fn code(th: &Theme, v: &Viewer, width: f32) -> El {
     let count = v.lines().div_ceil(CHUNK).max(1);
     let digits = v.lines().max(1).to_string().len().max(2);
-    let style = th.text(text::CODE);
+    let style = th.text(SOURCE);
     let advance = rune::text::measure("0", &[], style, None).0;
     let gutter = (digits as f32 * advance + 2.0 * space::X3).ceil();
     let columns = v.columns.min(MAX_COLUMNS);
     let content = (gutter + space::X3 * 2.0 + columns as f32 * advance)
         .ceil()
         .max(width);
-    let line_h = text::CODE.line_height;
-    let version = (v.file, v.version);
+    let line_h = style.line_height;
+    let file = v.file;
+    let version = (file, v.version, theme::key(th));
     let theme = *th;
     let lines = v.lines();
     col()
         .key("files-code-scroll")
+        .on_mount(move |s: &mut State, tx: &mut rune::Tx| {
+            if let Some(v) = s.files.viewer.as_mut().filter(|v| v.file == file) {
+                v.reveal_line(tx, line_h);
+            }
+        })
         .w_full()
         .grow(1.0)
         .shrink()
@@ -387,7 +401,10 @@ fn chunk(th: &Theme, v: &Viewer, i: usize, digits: usize, gutter: f32) -> El {
         return el();
     };
     let (range, first) = v.chunk(i);
-    let syntax = SyntaxTheme::from_kit(&kit::kit(th));
+    let p = brand::palette(th);
+    let syntax = kit::syntax_theme(th, &kit::kit(th))
+        .with(Syntax::Keyword, p.chart_3)
+        .with(Syntax::Comment, p.muted_foreground);
     let spans = v.spans(&range, &syntax);
     let lines = v.lines().saturating_sub(first).min(CHUNK);
     let mut numbers = String::with_capacity(lines * (digits + 1));
@@ -400,15 +417,15 @@ fn chunk(th: &Theme, v: &Viewer, i: usize, digits: usize, gutter: f32) -> El {
         .key(format!("chunk-{i}"))
         .items_start()
         .child(
-            text::line(th, numbers, text::CODE)
-                .color(th.ink3)
+            text::line(th, numbers, GUTTER)
+                .color(p.muted_foreground)
                 .w(gutter)
                 .px(space::X3)
                 .selectable(false),
         )
         .child(
-            text::line(th, &text[range], text::CODE)
-                .color(th.ink)
+            text::line(th, &text[range], SOURCE)
+                .color(p.foreground)
                 .spans(spans)
                 .px(space::X3)
                 .selectable(true),
@@ -467,9 +484,7 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
                         col()
                             .key("files-markdown")
                             .w_full()
-                            .px(space::X5)
-                            .py(space::X4)
-                            .child(crate::thread::markdown::view(&theme, text, false, None))
+                            .child(crate::thread::markdown::file(&theme, text))
                     },
                 ))
         }
@@ -501,31 +516,64 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
 }
 
 fn image(th: &Theme, v: &Viewer) -> El {
-    let picture = v.image.as_ref().filter(|i| i.is_ready() && i.error().is_none());
-    let content = match picture {
-        Some(picture) => {
-            let [w, h] = picture.intrinsic_size().unwrap_or([480.0, 360.0]);
-            let scale = (size::PANEL_MIN / w).min(1.0);
-            el().key("files-image")
-                .size(w * scale, h * scale)
-                .radius(radius::CARD)
-                .clip_rounded(radius::CARD)
-                .border(1.0, th.line_strong)
-                .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: a file's own picture, not texture
-        }
-        None if v.image.as_ref().is_some_and(|i| i.error().is_some()) => {
-            text::line(th, th.tr("This image couldn't be decoded."), text::UI).color(th.ink2)
-        }
-        None => text::line(th, th.tr("Decoding"), text::UI).color(th.ink3),
-    };
-    col()
+    let p = brand::palette(th);
+    let mut body = col()
         .key("files-image-view")
         .w_full()
-        .grow(1.0)
-        .padding(space::X5)
-        .gap(space::X2)
-        .child(content)
-        .child(text::line(th, bytes(v.size), text::FIGURE).color(th.ink3))
+        .grow(1.)
+        .shrink()
+        .min_h(0.)
+        .gap(space::X4);
+    let Some(picture) = v.image.as_ref().filter(|i| i.is_ready() && i.error().is_none()) else {
+        let note = if v.image.as_ref().is_some_and(|i| i.error().is_some()) {
+            th.tr("This image couldn't be decoded.")
+        } else {
+            th.tr("Decoding")
+        };
+        return body.child(text::line(th, note, text::UI).color(p.muted_foreground));
+    };
+    let [w, h] = picture.intrinsic_size().unwrap_or_default();
+    let picture = el()
+        .key("files-image")
+        .pixels_fit(picture.pixels(), SurfaceFit::Fit); // design: the open file, decoded by Rune
+    let stage = col().w_full().grow(1.).shrink().min_h(0.).fill(p.well);
+    body = body.child(if v.actual_size {
+        stage
+            .key("files-image-actual")
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_xy()
+            .child(picture.size(w, h))
+    } else {
+        stage
+            .key("files-image-fit")
+            .padding(space::X4)
+            .child(picture.w_full().h_full())
+    });
+    let details = format!("{w:.0} × {h:.0} · {} · {}", v.image_kind, bytes(v.size));
+    body.child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(space::X2)
+            .child(
+                text::clipped(th, details, brand::mono(12., 400., 18.))
+                    .color(p.muted_foreground)
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.),
+            )
+            .child(theme::parts::segmented_on(
+                th,
+                "files-zoom",
+                &["100%", th.tr("Fit")],
+                usize::from(!v.actual_size),
+                |s: &mut State, n| {
+                    if let Some(v) = &mut s.files.viewer {
+                        v.actual_size = n == 0;
+                    }
+                },
+            )),
+    )
 }
 
 fn editor(th: &Theme, v: &Viewer, edit: &rune::TextEdit) -> El {
@@ -537,7 +585,7 @@ fn editor(th: &Theme, v: &Viewer, edit: &rune::TextEdit) -> El {
                 None => &mut s.git.scratch,
             },
         )
-        .style(th.text(text::CODE))
+        .style(th.text(brand::CODE))
         .build(&kit::kit(th))
         .key(EDITOR);
     let mut out = col().key("files-edit").w_full().grow(1.0).shrink().min_h(0.0);
@@ -568,7 +616,51 @@ fn editor(th: &Theme, v: &Viewer, edit: &rune::TextEdit) -> El {
                 ),
         );
     }
-    out.child(col().w_full().grow(1.0).shrink().min_h(0.0).child(field))
+    let p = brand::palette(th);
+    let saving = v.saving.is_some();
+    out.gap(space::X4)
+        .child(
+            col()
+                .key("files-edit-well")
+                .w_full()
+                .grow(1.)
+                .shrink()
+                .min_h(0.)
+                .fill(p.well)
+                .border(1., p.border)
+                .radius(brand::RADIUS_CARD)
+                .padding(space::X3)
+                .child(field),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .pt(18.)
+                .center_y()
+                .border_sides(glass::TOP, p.border)
+                .child(el().grow(1.))
+                .child(
+                    theme::button(th, "files-cancel", th.tr("Discard"), theme::parts::Tone::Quiet)
+                        .disabled(saving)
+                        .on_press(State::files_cancel_edit),
+                )
+                .child(
+                    theme::button_keys(
+                        th,
+                        "files-save",
+                        if saving {
+                            th.tr("Saving")
+                        } else {
+                            th.tr("Save changes")
+                        },
+                        theme::parts::Tone::Primary,
+                        theme::parts::Keys::Text("⌘S"),
+                    )
+                    .disabled(saving)
+                    .on_press(State::files_save),
+                ),
+        )
 }
 
 /// A size in the units people read: 512 bytes, 12 KB, 4.0 MB.

@@ -256,6 +256,7 @@ pub const SCENES: &[Scene] = &[
     // Files panel
     ("files-tree", crate::files::scenes::tree),
     ("files-code", crate::files::scenes::code),
+    ("files-edit", crate::files::scenes::edit),
     ("files-markdown", crate::files::scenes::markdown),
     ("files-image", crate::files::scenes::image),
     ("files-search", crate::files::scenes::search),

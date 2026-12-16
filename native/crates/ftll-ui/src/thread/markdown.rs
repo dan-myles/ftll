@@ -207,6 +207,25 @@ pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) ->
     styled(th, src, streaming, marks, styles(th), text::READ)
 }
 
+/// File previews use document headings and the Files well, with the same links and code
+/// handling as the transcript.
+pub(crate) fn file(th: &Theme, src: &str) -> El {
+    use ftll_design::theme::brand;
+    let (kit, style) = styles(th);
+    let p = brand::palette(th);
+    let style = style
+        .text(p.foreground)
+        .body_font(th.text(brand::BODY))
+        .heading_font(1, th.text(brand::geist(32., 480., 48.)))
+        .heading_font(2, th.text(brand::TITLE))
+        .paragraph_margin(0., 18.)
+        .code_block(p.well, p.border)
+        .code_block_radius(brand::RADIUS_CARD)
+        .code_block_font(th.text(brand::CODE))
+        .code_block_padding(space::X4, 14.);
+    styled(th, src, false, None, (kit, style), brand::BODY)
+}
+
 /// Keep the summary's links, lists and code, but set it apart from the agent's reply.
 pub(super) fn summary(th: &Theme, src: &str, marks: Option<Marks<'_>>) -> El {
     let (kit, style) = styles(th);
