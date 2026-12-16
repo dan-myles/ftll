@@ -193,6 +193,42 @@ async fn agents_write_memory_within_its_rules_and_a_promoted_habit_becomes_the_u
     };
     assert_eq!(habits[0].state, HabitState::Promoted);
     assert_eq!(summary.open_requests, 1);
+    let new = wire::Command::HabitAdd {
+        project: project.id.clone(),
+        text: "Check narrow layouts.".into(),
+    };
+    memory(&mut app, new.clone()).await;
+    let wire::Reply::Listing { habits, .. } = memory(&mut app, new).await else {
+        panic!("expected a habit");
+    };
+    assert_eq!(habits.len(), 2);
+    let added = &habits[1];
+    assert_eq!(added.actor, Actor::User);
+    let edit = wire::Command::HabitEdit {
+        project: project.id.clone(),
+        habit: added.id,
+        expected_text: added.text.clone(),
+        text: "Check narrow layouts in both themes.".into(),
+    };
+    assert!(app.command(Command::Memory(edit.clone())).await.is_err());
+    memory(
+        &mut app,
+        wire::Command::Habit {
+            project: project.id.clone(),
+            habit: added.id,
+            action: HabitAction::Keep,
+        },
+    )
+    .await;
+    let wire::Reply::Listing { habits, .. } = memory(&mut app, edit.clone()).await else {
+        panic!("expected a saved edit");
+    };
+    assert_eq!(habits[1].text, "Check narrow layouts in both themes.");
+    assert_eq!(habits[1].state, HabitState::Kept);
+    assert_eq!(
+        app.command(Command::Memory(edit)).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
     let rules = memory(
         &mut app,
         wire::Command::Read {

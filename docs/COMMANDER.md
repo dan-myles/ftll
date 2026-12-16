@@ -868,6 +868,11 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   write is a revision in SQLite with actor (`user`, `pm`, `captain`, `worker`, `dream`, `system`)
   and an `expected_revision` check; any revision can be reverted. **Habits**: agents propose a
   behavioral rule, it sits on probation, and only a human promotes it into `INSTRUCTIONS.md`.
+  People can add habits to probation and edit a kept habit. An edit names the original text,
+  so a stale editor cannot overwrite another change. Editing a habit never edits the rules.
+  Stopping a dream keeps its saved revisions and closes the worker’s access immediately.
+  The Construct remembers which worker turn to interrupt across restarts. A delayed Stop
+  cannot end the next dream.
 - **Board.** Tasks (`waiting`, `ready`, `claimed`, `blocked`, `completed`, `failed`, `canceled`;
   `#seq` ids, priority, labels, dependencies, leases with renewal, linked branch and PR, an in-review
   state until landed, a review-round cap of 2 with a human override) and channels with posts

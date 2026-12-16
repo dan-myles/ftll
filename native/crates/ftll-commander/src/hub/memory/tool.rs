@@ -337,6 +337,27 @@ pub async fn command(
                     },
                 )
                 .map(written),
+                Command::HabitAdd { text, .. } => {
+                    super::apply(core, &signed, Change::ProposeHabit { text })?;
+                    listing(core)
+                }
+                Command::HabitEdit {
+                    habit,
+                    expected_text,
+                    text,
+                    ..
+                } => {
+                    super::apply(
+                        core,
+                        &signed,
+                        Change::EditHabit {
+                            habit,
+                            expected_text,
+                            text,
+                        },
+                    )?;
+                    listing(core)
+                }
                 Command::Habit { habit, action, .. } => {
                     super::apply(core, &signed, Change::Habit { habit, action })?;
                     listing(core)

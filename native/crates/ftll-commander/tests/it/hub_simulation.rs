@@ -1389,6 +1389,32 @@ fn an_idle_trigger_fires_only_after_idle_minutes_with_min_events_inputs() {
 }
 
 #[test]
+fn stopping_a_dream_survives_restart_and_an_old_click_cannot_stop_its_successor() {
+    let mut world = World::new(settings(0));
+    let now = world.now;
+    let project = PROJECT.into();
+    let (run, _) = dream::claim(world.core(), &project, Trigger::Manual, "first", now).unwrap();
+    for _ in 0..2 {
+        world.step(false);
+        world.deliver_all();
+    }
+    let (worker, _) = world.dreaming[0].clone();
+    assert!(dream::stop(world.core(), &"other".into(), run, now).is_err());
+    assert!(dream::open_run(world.core(), &project, &worker).is_ok());
+    dream::stop(world.core(), &project, run, now).unwrap();
+    assert!(dream::open_run(world.core(), &project, &worker).is_err());
+    world.restart();
+    world.step(false);
+    world.deliver_all();
+    assert!(world.dreaming.is_empty());
+    let (next, _) = dream::claim(world.core(), &project, Trigger::Manual, "second", now).unwrap();
+    dream::stop(world.core(), &project, run, now).unwrap();
+    assert_eq!(world.hub().dream.live().unwrap().id, next);
+    dream::stop(world.core(), &project, next, now).unwrap();
+    assert!(dream::plan(world.core(), now).unwrap().jobs.is_empty());
+}
+
+#[test]
 fn a_run_past_its_cap_ends_partial_with_its_edits_kept_and_its_worker_stopped() {
     let mut world = World::new(settings(0));
     let now = world.now;

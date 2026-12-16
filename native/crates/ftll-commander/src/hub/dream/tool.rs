@@ -44,6 +44,10 @@ pub async fn command(commander: &Arc<Commander>, id: RequestId, command: Command
                         super::claim(core, &project, Trigger::Manual, &format!("dream/start/{id}"), now)?;
                     Reply::Dream(wire::Reply::Started { project, run })
                 }
+                Command::Stop { run, .. } => {
+                    super::stop(core, &project, run, now)?;
+                    Reply::Accepted
+                }
                 Command::Configure { config, .. } => {
                     super::configure(core, &project, &config, now)?;
                     core.scheduler_signal().bump();
@@ -199,6 +203,13 @@ pub fn worker_of(
 /// Carries out one step of a dream through the router and records how it went. Returns whether
 /// it went (false: the scheduler's driver backs off).
 pub async fn execute(commander: &Arc<Commander>, job: super::Job) -> bool {
+    if let super::Job::Brief { run, .. } | super::Job::Create { run, .. } = &job {
+        let id = *run;
+        let live = commander.read(move |core| super::load(core.conn(), id)).await;
+        if !matches!(live, Ok(Some(run)) if run.state.live()) {
+            return false;
+        }
+    }
     let (request, command, delivery) = job.command();
     let outcome = crate::server::router::command(commander, request, command, delivery).await;
     if let Err(error) = &outcome {
@@ -212,7 +223,8 @@ pub async fn execute(commander: &Arc<Commander>, job: super::Job) -> bool {
                 super::Job::Create { run, .. } => super::created(&mut inner.core, run, outcome, online, now),
                 super::Job::Brief { run, .. } => super::briefed(&mut inner.core, run, outcome, now),
                 // The dream ended already; a run that stopped by itself refuses, which is fine.
-                super::Job::Stop { .. } => Ok(true),
+                // Back off while waiting for the mirror to confirm the interruption.
+                super::Job::Stop { .. } => Ok(false),
             }
         })
         .await;

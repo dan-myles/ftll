@@ -321,7 +321,8 @@ use serde::{Deserialize, Serialize};
 /// 130: Named swarm repository attachments, per-item batch targets and project swarm pause.
 /// 131: fetch the exact Autopilot candidate diff for a one-time review.
 /// 132: per-checkout branch, HEAD and change counts in grouped Git status.
-pub const PROTOCOL_VERSION: u32 = 132;
+/// 133: Add a habit, edit a kept habit and stop a particular dream.
+pub const PROTOCOL_VERSION: u32 = 133;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

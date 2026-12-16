@@ -280,6 +280,17 @@ pub enum Command {
         revision: u64,
         expected_revision: u64,
     },
+    /// Add a habit to probation. Replies [`Reply::Listing`].
+    #[serde(rename = "memory.habit_add")]
+    HabitAdd { project: ProjectId, text: String },
+    /// Change a kept habit only if it still has the text the editor opened.
+    #[serde(rename = "memory.habit_edit")]
+    HabitEdit {
+        project: ProjectId,
+        habit: u32,
+        expected_text: String,
+        text: String,
+    },
     /// Keep, dismiss or promote a habit. Replies [`Reply::Listing`].
     #[serde(rename = "memory.habit")]
     Habit {
@@ -308,6 +319,8 @@ impl Command {
             | Command::Diff { project, .. }
             | Command::Write { project, .. }
             | Command::Revert { project, .. }
+            | Command::HabitAdd { project, .. }
+            | Command::HabitEdit { project, .. }
             | Command::Habit { project, .. }
             | Command::RequestOpen { project, .. }
             | Command::RequestSet { project, .. } => project,
