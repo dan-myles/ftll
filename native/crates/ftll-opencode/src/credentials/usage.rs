@@ -135,13 +135,22 @@ async fn fetch(
     Some(meters)
 }
 
-/// OpenCode 2.4.6's Console requests for an inactive login. Only the public
-/// Console is known here. Leave custom servers to OpenCode's own active lookup.
+/// OpenCode's ConsoleAccess.server defaults to the public Console and maps
+/// the old host to it. A custom Console needs OpenCode's own active lookup.
+fn public_console(login: &Value) -> bool {
+    match login.pointer("/metadata/server") {
+        None => true,
+        Some(Value::String(server)) => matches!(
+            server.trim_end_matches('/'),
+            "https://opencode.ai/console" | "https://console.opencode.ai"
+        ),
+        Some(_) => false,
+    }
+}
+
+/// OpenCode 2.4.6's Console requests for an inactive login.
 async fn direct_console(login: &Value, workspace: &str) -> Option<Vec<Meter>> {
-    if workspace.is_empty() || !matches!(
-        login.pointer("/metadata/server")?.as_str()?.trim_end_matches('/'),
-        "https://opencode.ai/console" | "https://console.opencode.ai"
-    ) {
+    if workspace.is_empty() || !public_console(login) {
         return None;
     }
     let token = login.get("access").or_else(|| login.get("key"))?.as_str()?;
@@ -343,6 +352,9 @@ mod tests {
 
     #[test]
     fn allowances_need_complete_measurements_and_the_right_workspace() {
+        assert!(public_console(&json!({"metadata":{"orgID":"work"}})));
+        assert!(public_console(&json!({"metadata":{"server":"https://console.opencode.ai/"}})));
+        assert!(!public_console(&json!({"metadata":{"server":"https://example.org/console"}})));
         let data = json!({"data": {
             "workspace":{"id":"work"},
             "go":{"weekly":{"percent":91.8, "limited":false, "resetsAt":77000},
