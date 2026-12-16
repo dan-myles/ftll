@@ -612,6 +612,13 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
     } else {
         format!("{system} · {}", th.tr("Satellite"))
     };
+    let inspector = crate::fleet::map::shown(s);
+    let system_line = || {
+        text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
+            .help(kind.clone())
+            .color(th.ink2)
+            .shrink()
+    };
     let head = row()
         .w_full()
         .h(size::CONTROL)
@@ -633,12 +640,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             crate::boat::rented_as(s, &machine.id)
                 .map(|_| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
         )
-        .child(
-            text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
-                .help(kind)
-                .color(th.ink2)
-                .shrink(),
-        )
+        .children((!inspector).then(system_line))
         .child(el().grow(1.0));
     let open = s.machines.details.contains(&id);
     let load_words = if !online {
@@ -1030,8 +1032,9 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         .label(machine.display_name().to_owned())
         .border_sides(glass::TOP, th.line)
         .pt(17.)
+        .pb(space::X3)
         .gap(16.)
-        .child(head)
+        .child(col().w_full().child(head).children(inspector.then(system_line)))
         .children(strip)
         .child(facts.gap(space::X2).child(figures))
         // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.

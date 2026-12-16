@@ -222,7 +222,9 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     for action in ["rename-studio", "revoke-studio"] {
         let button = rect(action);
         assert!(
-            button[1] + button[3] < studio[1] + studio[3],
+            button[0] >= studio[0]
+                && button[0] + button[2] <= studio[0] + studio[2]
+                && button[1] + button[3] < studio[1] + studio[3],
             "{action} leaves the card"
         );
     }

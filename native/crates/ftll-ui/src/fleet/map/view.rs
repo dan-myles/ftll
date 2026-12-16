@@ -57,6 +57,21 @@ struct Curve {
 }
 
 impl Curve {
+    /// Start and finish on the artwork's perimeter. The stroke, lanes and
+    /// pulses all use this segment, including while a resize moves a node.
+    fn between(a: [f32; 2], b: [f32; 2], hub: f32, peer: f32) -> Option<Self> {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len <= hub + peer {
+            return None;
+        }
+        let (x, y) = (dx / len, dy / len);
+        Some(Self::new(
+            [a[0] + x * hub, a[1] + y * hub],
+            [b[0] - x * peer, b[1] - y * peer],
+        ))
+    }
+
     /// A gentle bow from `a` to `b`, always bending the same way round the commander.
     fn new(a: [f32; 2], b: [f32; 2]) -> Curve {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -123,6 +138,18 @@ impl Curve {
     }
 }
 
+#[test]
+fn links_keep_the_construct_clear_in_every_quadrant() {
+    let centre = [535., 340.];
+    for peer in [[260., 170.], [786., 168.], [230., 535.], [830., 511.]] {
+        let curve = Curve::between(centre, peer, 97., 26.).unwrap();
+        let dist = |[x, y]: [f32; 2]| (x - centre[0]).hypot(y - centre[1]);
+        assert!((dist(curve.points[0]) - 97.).abs() < 0.01);
+        assert!(curve.points.into_iter().all(|p| dist(p) >= 96.99));
+    }
+    assert!(Curve::between(centre, centre, 97., 26.).is_none());
+}
+
 /// A round dot.
 fn dot(shape: Shape, p: [f32; 2], r: f32, ink: rune::Color) -> Shape {
     shape.rounded_rect([p[0] - r, p[1] - r, r * 2.0, r * 2.0], r, ink)
@@ -148,16 +175,27 @@ pub fn view(s: &State, th: &Theme) -> El {
         ]
     };
     let centre = nodes.first().map(place).unwrap_or([w / 2.0, h / 2.0]);
+    let solo = nodes
+        .iter()
+        .all(|p| matches!(p.kind, Kind::Commander | Kind::Ghost));
+    let hub = width
+        * if solo {
+            (h - 380.).clamp(96., 340.)
+        } else {
+            194.0_f32.min(h * 0.32)
+        };
 
     let mut lines = Shape::new();
     let mut lanes: Vec<(Curve, Vec<Direction>, Vec<Pulse>)> = Vec::new();
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
         let to = place(p);
-        let curve = Curve::new(centre, to);
         if p.kind == Kind::Ghost {
             continue;
         }
+        let Some(curve) = Curve::between(centre, to, hub / 2., 26.) else {
+            continue;
+        };
         let link = link_of(flows, &p.node);
         let route = link
             .and_then(|l| l.route)
@@ -186,7 +224,9 @@ pub fn view(s: &State, th: &Theme) -> El {
         });
         lines = curve.stroke(lines, stroke, weight, ink);
         if let Some(l) = link.filter(|_| p.online) {
-            let (mid, _) = curve.at(curve.len() / 2.0);
+            // A label hangs below the upper peer. Leave room for it.
+            let fraction = if to[1] < centre[1] { 0.32 } else { 0.5 };
+            let (mid, _) = curve.at(curve.len() * fraction);
             chips.extend(chip(s, th, p, l, route, mid));
             let pulses: Vec<Pulse> = s
                 .fleet
@@ -224,9 +264,6 @@ pub fn view(s: &State, th: &Theme) -> El {
             }
         }
     }
-    let solo = nodes
-        .iter()
-        .all(|p| matches!(p.kind, Kind::Commander | Kind::Ghost));
     let mut order = Vec::new();
     let mut cards = Vec::new();
     for p in &nodes {
@@ -248,7 +285,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                             .on_press(State::pair_machine),
                     ),
             );
-        } else if let Some(card) = card(s, th, p, place(p), width, solo) {
+        } else if let Some(card) = card(s, th, p, place(p), hub, solo) {
             order.push(p.node.clone());
             cards.push(card);
         }
@@ -415,8 +452,8 @@ fn pulse(inks: &[rune::Color; 6], clock: f64, mut shape: Shape, curve: &Curve, p
     shape
 }
 
-/// A link's readout on its curve: the rate while it flows, else its round trip; its route on
-/// hover; pressing it opens its lanes.
+/// A quiet link uses the mark from the legend. Its round trip is already on
+/// the node. Hovering or pressing it still opens the full route or lanes.
 fn chip(
     s: &State,
     th: &Theme,
@@ -428,12 +465,19 @@ fn chip(
     let rate = visible_rates(&s.fleet.map, link);
     let words = route_words(th, route, link.rtt_ms, ", ");
     let open = s.fleet.map.link.as_ref() == Some(&p.node);
-    let figure = if rate > 0 {
-        rate_words(rate)
+    let (w, mark) = if rate > 0 {
+        let figure = rate_words(rate);
+        let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
+        (w, text::figure(th, figure).color(th.ink))
     } else {
-        route_chip(th, route, link.rtt_ms)
+        let palette = brand::palette(th);
+        let ink = match stroke_of(route) {
+            Stroke::Solid => palette.live,
+            Stroke::Dashed => palette.chart_3,
+            Stroke::Dotted => palette.muted_foreground,
+        };
+        (24., canvas(dot(Shape::new(), [4., 4.], 3., ink)).size(8., 8.))
     };
-    let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
     let h = 20.0;
     let rect = s.fleet.map.rect;
     if !fits(mid, [w, h], [rect[2], rect[3]]) {
@@ -450,10 +494,14 @@ fn chip(
         .absolute(mid[0] - w / 2.0, mid[1] - h / 2.0)
         .size(w, h)
         .center()
-        .fill(th.base)
-        .border(1.0, if open { th.line_strong } else { th.line })
-        .child(text::figure(th, figure).color(if rate > 0 { th.ink } else { th.ink3 }))
+        .child(mark)
         .on_press(move |s: &mut State| s.map_open_link(Some(node.clone())));
+    let e = if rate > 0 || open {
+        e.fill(th.base)
+            .border(1.0, if open { th.line_strong } else { th.line })
+    } else {
+        e
+    };
     Some(theme::motion::between(theme::motion::hover(e, th.hover)))
 }
 
@@ -522,18 +570,13 @@ fn detail(s: &State, th: &Theme, p: &Placed) -> String {
     label
 }
 
-fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32, solo: bool) -> Option<El> {
+fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo: bool) -> Option<El> {
     let hub = p.kind == Kind::Commander;
     let map = &s.fleet.map;
     let [_, _, w, h] = map.rect;
     let room = stage_width(w, map.fit.fraction);
-    let height = if solo {
-        340.0_f32.min((h - 380.).max(96.))
-    } else {
-        194.0_f32.min(h * 0.32)
-    };
     let size = if hub {
-        height * width
+        hub_size
     } else if matches!(p.kind, Kind::You | Kind::App) {
         74.
     } else {
@@ -550,7 +593,19 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32, solo: b
     let max = if solo {
         360.0_f32.min(room)
     } else {
-        (room * 0.30).clamp(94., 250.)
+        (room * 0.36).clamp(94., 250.)
+    };
+    let help = format!("{} · {sub}", p.name);
+    let sub = if measure(&sub, mono) + 18. > max {
+        match p.kind {
+            Kind::Commander if p.you => th.tr("You are here").to_owned(),
+            Kind::Commander => th.tr("Construct").to_owned(),
+            Kind::You => th.tr("You are here").to_owned(),
+            _ if !p.online => th.tr("Offline").to_owned(),
+            _ => sub,
+        }
+    } else {
+        sub
     };
     let label_w = (18. + measure(&p.name, title).max(measure(&sub, mono)))
         .min(max)
@@ -566,7 +621,6 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32, solo: b
     }
     let palette = brand::palette(th);
     let selected = map.selected.as_ref() == Some(&p.node);
-    let help = format!("{} · {sub}", p.name);
     let mut label = col()
         .items_center()
         .w(label_w)

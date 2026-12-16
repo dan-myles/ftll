@@ -424,7 +424,8 @@ names them. Steppers read their value as a figure, singular for one ("1 build").
 
 Machines opens on Map. The construct sits in the middle, with satellites and paired apps around it.
 One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
-Hover a link figure for its route and round trip, or press it for lane rates. Arrow keys move
+Routes stop at the edge of the Construct. A quiet link shows a dot in place of its rate.
+Hover either for the route and round trip, or press it for lane rates. Arrow keys move
 between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zoom, and double-click
 to fit. The filters follow the transport channels. Turns includes control messages and loadout
 pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and 3D each have their
