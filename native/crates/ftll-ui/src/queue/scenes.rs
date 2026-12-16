@@ -50,7 +50,7 @@ fn command_approval(
     let item = ftll_protocol::TurnItem {
         id: "i-per7".into(),
         thread: thread.into(),
-        run: Some(format!("r-{thread}").into()),
+        run: Some(ftll_protocol::RunId(format!("r-{thread}"))),
         ordinal: 4,
         status: ftll_protocol::ItemStatus::Running,
         body: ftll_protocol::TurnItemBody::ApprovalRequest {
