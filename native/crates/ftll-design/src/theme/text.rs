@@ -40,6 +40,8 @@ pub const SECTION: TextStyle = TextStyle::new(13.0, 660.0).lh(20.0).features(TNU
 /// Paper 13. Replies, the editor and activity rows have different line heights.
 pub const REPLY: TextStyle = super::brand::geist(15., 400., 23.);
 pub const EDITOR: TextStyle = super::brand::geist(16., 400., 24.);
+pub const SCRIPT_MENU: TextStyle = super::brand::geist(14., 450., 21.);
+pub const SCRIPT_TITLE: TextStyle = super::brand::geist(15., 510., 23.);
 pub const ACTIVITY: TextStyle = super::brand::geist(14., 400., 21.);
 pub const TURN_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
 pub const IMAGE_TITLE: TextStyle = super::brand::geist(24., 480., 36.).tracking(-0.672);

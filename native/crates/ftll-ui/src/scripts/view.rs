@@ -2,7 +2,8 @@
 //! dialog, the restore confirmation, and a finished turn's Restore button.
 
 use crate::i18n::Translate;
-use ftll_protocol::repo::{CloneState, Icon, ScriptRun};
+use ftll_design::theme::brand;
+use ftll_protocol::repo::{CloneState, ScriptRun};
 use ftll_protocol::terminal::Status as RunStatus;
 use ftll_protocol::{Run, RunId};
 use rune::{Align, El, Side, Tx, col, row, text_input};
@@ -14,7 +15,7 @@ use crate::widgets;
 
 /// The bar control's key: the menu opens under it.
 pub const CONTROL: &str = "scripts-control";
-const MENU_WIDTH: f32 = 340.0;
+const MENU_WIDTH: f32 = 256.;
 
 /// What the bar control shows, hashed into the bar's memo.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -38,7 +39,7 @@ impl State {
         Some(ScriptsInfo {
             running: running.len(),
             port: running.iter().flat_map(|r| r.ports.iter().copied()).min(),
-            open: self.scripts.menu,
+            open: self.scripts.menu.as_ref().is_some_and(|m| m.project.is_none()),
         })
     }
 }
@@ -67,19 +68,8 @@ pub fn control(th: &Theme, info: &ScriptsInfo) -> El {
     .children((info.running > 0).then(|| parts::mark(th, Status::Running)))
     .child(icon::small(&icon::TERMINAL, th.ink2))
     .child(text::line(th, label, text::UI).color(th.ink2))
-    .on_press(|s: &mut State| s.toggle_scripts_menu());
+    .on_press(|s: &mut State| s.open_scripts_menu(None));
     if info.open { glass::lit(th, button) } else { button }
-}
-
-fn icon_of(i: Icon) -> &'static rune::Icon {
-    match i {
-        Icon::Play => &icon::TERMINAL,
-        Icon::Test => &icon::FILE_SEARCH,
-        Icon::Lint => &icon::LIST_FILTER,
-        Icon::Configure => &icon::SETTINGS,
-        Icon::Build => &icon::WRENCH,
-        Icon::Debug => &icon::SEARCH,
-    }
 }
 
 /// A link that opens `url` in the browser.
@@ -99,18 +89,86 @@ fn link(th: &Theme, key: String, label: String, url: String) -> El {
         })
 }
 
-fn script_row(th: &Theme, script: &ftll_protocol::repo::Script, run: Option<&ScriptRun>) -> El {
+fn item(th: &Theme, key: String, name: &str) -> El {
+    let p = brand::palette(th);
+    motion::hover(
+        row()
+            .key(key)
+            .role("menuitem")
+            .label(name.to_owned())
+            .hit()
+            .focusable(true)
+            .w_full()
+            .h(34.)
+            .px(11.)
+            .gap(space::X3)
+            .center_y()
+            .radius(radius::EXCERPT),
+        p.input,
+    )
+    .child(
+        text::clipped(th, name, text::SCRIPT_MENU)
+            .color(p.foreground)
+            .grow(1.)
+            .shrink()
+            .min_w(0.),
+    )
+}
+
+fn first_manual(s: &State) -> Option<&str> {
+    let listed = s.scripts.listed.get(s.selected.as_ref()?)?;
+    listed
+        .config
+        .as_ref()?
+        .scripts
+        .iter()
+        .find(|script| !script.run_on_worktree_create && !script.run_on_settle)
+        .map(|script| script.id.as_str())
+}
+
+fn script_row(
+    th: &Theme,
+    script: &ftll_protocol::repo::Script,
+    run: Option<&ScriptRun>,
+    shortcut: bool,
+) -> El {
     let id = script.id.clone();
     let running = run.is_some_and(|r| r.status == RunStatus::Running);
-    let action = if running {
-        let id = id.clone();
-        theme::button(th, &format!("script-stop-{id}"), th.tr("Stop"), Tone::Quiet)
-            .on_press(move |s: &mut State| s.stop_script(&id))
+    let mut group = col().key(format!("script-{id}")).w_full();
+    if let Some(run) = run.filter(|_| running) {
+        let terminal = run.terminal.clone();
+        let show = item(th, format!("script-show-{id}"), &script.name)
+            .help(script.command.clone())
+            .shrink()
+            .min_w(0.)
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_script(&terminal, tx));
+        let stop = id.clone();
+        group = group.child(
+            row().w_full().center_y().child(show).child(
+                theme::button(th, &format!("script-stop-{id}"), th.tr("Stop"), Tone::Quiet)
+                    .on_press(move |s: &mut State| s.stop_script(&stop)),
+            ),
+        );
     } else {
-        let id = id.clone();
-        theme::button(th, &format!("script-run-{id}"), th.tr("Run"), Tone::Secondary)
-            .on_press(move |s: &mut State| s.run_script(&id))
-    };
+        let mut action = item(th, format!("script-run-{id}"), &script.name).help(script.command.clone());
+        if let Some(RunStatus::Exited { code }) = run.map(|r| r.status) {
+            let note = match code {
+                Some(0) => th.tr("Finished").to_owned(),
+                Some(code) => localized!(th, "Exited {code}", "Terminó con código {code}"),
+                None => th.tr("Stopped").to_owned(),
+            };
+            action = action.child(text::line(th, note, text::FIGURE).color(th.ink3));
+        } else if shortcut {
+            let hint = if cfg!(target_os = "macos") {
+                "⌘ R"
+            } else {
+                "Ctrl R"
+            };
+            action = action
+                .child(text::line(th, hint, text::TURN_META).color(brand::palette(th).muted_foreground));
+        }
+        return group.child(action.on_press(move |s: &mut State| s.run_script(&id)));
+    }
     let mut links = row()
         .key(format!("script-links-{id}"))
         .gap(space::X1)
@@ -140,60 +198,20 @@ fn script_row(th: &Theme, script: &ftll_protocol::repo::Script, run: Option<&Scr
             ));
         }
     }
-    let show = run.filter(|_| running).map(|run| {
-        let terminal = run.terminal.clone();
-        parts::icon_button_at(th, &icon::TERMINAL, th.tr("Show its terminal"), size::CHIP)
-            .key(format!("script-show-{id}"))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_script(&terminal, tx))
-    });
-    let status = match run.map(|r| r.status) {
-        Some(RunStatus::Running) => Some((Status::Running, th.tr("Running").to_owned())),
-        Some(RunStatus::Exited { code: Some(0) }) => Some((Status::Done, th.tr("Finished").to_owned())),
-        Some(RunStatus::Exited { code: Some(code) }) => Some((
-            Status::Failed,
-            localized!(th, "Exited {code}", "Terminó con código {code}"),
-        )),
-        Some(RunStatus::Exited { code: None }) => Some((Status::Failed, th.tr("Stopped").to_owned())),
-        None => None,
-    };
-    col()
-        .key(format!("script-{id}"))
-        .w_full()
-        .px(space::X2)
-        .py(space::X2)
-        .gap(space::X1)
-        .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(icon::small(icon_of(script.icon), th.ink2))
-                .child(
-                    text::clipped(th, script.name.clone(), text::UI_STRONG)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .children(status.map(|(st, label)| parts::state(th, st, &label)))
-                .children(show)
-                .child(action),
-        )
-        .child(
-            text::clipped(th, script.command.clone(), text::CODE)
-                .color(th.ink3)
-                .w_full(),
-        )
-        .children(running.then_some(links))
+    group.child(links)
 }
 
-/// The scripts menu, under the bar control.
+/// Open by the selected project or under the thread bar control.
 fn menu(s: &State, th: &Theme) -> Option<El> {
-    if !s.scripts.menu {
-        return None;
-    }
-    let thread = s.selected.as_ref()?;
+    let menu = s.scripts.menu.as_ref()?;
+    let thread = s.selected.as_ref().filter(|t| *t == &menu.thread)?;
     let listed = s.scripts.listed.get(thread);
-    let mut list = col().key("scripts-list").w_full().gap(1.0);
+    let mut list = col()
+        .key("scripts-list")
+        .w_full()
+        .max_h(size::MENU)
+        .scroll(Default::default())
+        .gap(1.);
     match listed {
         None => {
             list = list.child(
@@ -205,19 +223,18 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
         }
         Some(listed) => {
             if let Some(config) = &listed.config {
-                list = list.child(
-                    row()
-                        .w_full()
-                        .px(space::X2)
-                        .py(space::X1)
-                        .gap(space::X2)
-                        .center_y()
-                        .child(text::line(th, "Scripts", text::UI_STRONG).color(th.ink))
-                        .child(text::line(th, config.file.clone(), text::CODE).color(th.ink3)),
-                );
+                let first = first_manual(s);
                 for script in &config.scripts {
                     let run = listed.runs.iter().find(|r| r.script == script.id);
-                    list = list.child(script_row(th, script, run));
+                    list = list.child(script_row(th, script, run, first == Some(script.id.as_str())));
+                    if !listed.trusted {
+                        list = list.child(
+                            text::para(th, script.command.clone(), brand::CODE)
+                                .wrap_anywhere()
+                                .color(th.ink2)
+                                .px(space::X2),
+                        );
+                    }
                 }
                 for skipped in &config.skipped {
                     list = list.child(
@@ -253,49 +270,40 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
             }
         }
     }
-    list = list
-        .child(parts::hairline(th).my(space::X1))
-        .child(
-            motion::hover(
-                row()
-                    .key("scripts-pull")
-                    .role("menuitem")
-                    .label(th.tr("Pull"))
-                    .focusable(true)
-                    .hit()
-                    .w_full()
-                    .h(size::ROW)
-                    .px(space::X2)
-                    .gap(space::X2)
-                    .center_y()
-                    .radius(radius::CONTROL),
-                th.hover,
+    if listed.is_some_and(|l| l.config.is_some()) {
+        list = list.child(parts::hairline(th));
+        list = list.child(
+            item(
+                th,
+                "scripts-edit".into(),
+                &localized!(th, "Edit scripts…", "Editar scripts…"),
             )
-            .child(icon::small(&icon::GIT_BRANCH, th.ink2))
-            .child(text::line(th, th.tr("Pull"), text::UI).color(th.ink).grow(1.0))
-            .child(text::line(th, th.tr("fast-forward only"), text::FIGURE).color(th.ink3))
-            .on_press(|s: &mut State| s.pull()),
-        )
-        .children(s.scripts.said.clone().map(|said| {
-            text::para(th, said, text::UI)
-                .key("scripts-said")
-                .color(th.ink2)
-                .px(space::X2)
-                .py(space::X1)
-        }));
+            .on_press(State::edit_scripts),
+        );
+    }
+    let (anchor, align) = if let Some(project) = &menu.project {
+        (format!("project-menu-{project}"), Align::Start)
+    } else {
+        list = list.child(item(th, "scripts-pull".into(), th.tr("Pull")).on_press(State::pull));
+        (CONTROL.to_owned(), Align::End)
+    };
+    list = list.children(s.scripts.said.clone().map(|said| {
+        text::para(th, said, text::UI)
+            .key("scripts-said")
+            .color(th.ink2)
+            .px(space::X2)
+            .py(space::X1)
+    }));
     Some(
         glass::menu(
             th,
-            col()
-                .key("scripts-menu")
-                .role("menu")
-                .w(MENU_WIDTH)
-                .padding(space::X1 + 1.0),
+            col().key("scripts-menu").role("menu").w(MENU_WIDTH).padding(6.),
         )
         .motion(motion::FLOAT_IN)
         .transition(motion::float_in(th))
         .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
-        .anchored_fit(CONTROL.to_owned(), Side::Bottom, Align::End, space::X1)
+        .radius(brand::RADIUS_CARD)
+        .anchored_fit(anchor, Side::Bottom, align, space::X1)
         .raise()
         .modal(true, State::close_scripts_menu)
         .child(list),
@@ -675,6 +683,25 @@ pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
         s.close_clone();
         return true;
     }
+    if s.scripts
+        .menu
+        .as_ref()
+        .is_some_and(|m| s.selected.as_ref() == Some(&m.thread))
+        && key.key == rune::Key::Command('r')
+        && key.mods.cmd
+        && !key.mods.shift
+        && !key.mods.alt
+        && let Some(id) = first_manual(s).map(str::to_owned)
+    {
+        let running = s
+            .selected
+            .as_ref()
+            .is_some_and(|thread| s.scripts.running(thread).any(|run| run.script == id));
+        if !running && !s.scripts.acting.values().any(|t| Some(t) == s.selected.as_ref()) {
+            s.run_script(&id);
+        }
+        return true;
+    }
     if key.key != rune::Key::Escape {
         return false;
     }
@@ -684,8 +711,8 @@ pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
         dialog.machines_open = false;
         return true;
     }
-    if s.scripts.menu {
-        s.scripts.menu = false;
+    if s.scripts.menu.is_some() {
+        s.close_scripts_menu();
         return true;
     }
     if s.scripts.dialog() {

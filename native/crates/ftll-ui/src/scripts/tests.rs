@@ -97,7 +97,7 @@ fn is_repo(c: &Command, f: impl Fn(&repo::Command) -> bool) -> bool {
 fn the_scripts_menu_runs_a_script_shows_its_port_and_stops_it() {
     let (mut rt, sent) = runtime(|s| {
         super::scenes::menu(s);
-        s.scripts.menu = false;
+        s.close_scripts_menu();
     });
     press(&mut rt, super::view::CONTROL);
     assert!(rt.find("scripts-menu").is_some());
@@ -690,4 +690,103 @@ fn sending_a_review_by_itself_keeps_the_composer_and_waits_for_acceptance() {
     assert!(rt.state.scripts.review.sheet.is_none());
     assert!(rt.state.scripts.review.of(&"t-stream".into()).is_empty());
     assert_eq!(rt.state.composer.draft.text, draft);
+}
+
+#[test]
+fn script_shortcut_uses_the_first_manual_entry_and_edit_opens_its_config() {
+    use ftll_protocol::files::{self, Body, FileContent};
+    let (mut rt, sent) = runtime(|s| {
+        super::scenes::menu(s);
+        let scripts = &mut s
+            .scripts
+            .listed
+            .get_mut(s.selected.as_ref().unwrap())
+            .unwrap()
+            .config
+            .as_mut()
+            .unwrap()
+            .scripts;
+        scripts[0].run_on_worktree_create = true;
+        s.close_scripts_menu();
+    });
+    press(&mut rt, "project-menu-p-ftll");
+    press(&mut rt, "menu-project-scripts");
+    assert!(rt.find("scripts-pull").is_none());
+    let shortcut = || rune::KeyEvent {
+        key: rune::Key::Command('r'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    };
+    rt.key(shortcut());
+    rt.key(shortcut());
+    step(&mut rt);
+    let (_, command) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::ScriptsRun { .. })));
+    assert!(matches!(command, Command::Repo(repo::Command::ScriptsRun { script, .. }) if script == "test"));
+    assert_eq!(rt.state.scripts.acting.len(), 1);
+    press(&mut rt, "scripts-edit");
+    let (read, command) = sent.last(|c| matches!(c, Command::Files(files::Command::Read { .. })));
+    assert!(matches!(command, Command::Files(files::Command::Read { path, .. }) if path == "ftll.json"));
+    answer(
+        &mut rt,
+        &read,
+        Ok(Reply::Workspace(files::Reply::Content {
+            file: FileContent {
+                path: "ftll.json".into(),
+                hash: "original".into(),
+                size: 2,
+                body: Body::Text { text: "{}".into() },
+            },
+        })),
+    );
+    assert!(rt.find("files-editor").is_some());
+    let file = rt.state.files.viewer.as_ref().unwrap().file;
+    press(&mut rt, super::view::CONTROL);
+    press(&mut rt, "scripts-edit");
+    assert_eq!(rt.state.files.viewer.as_ref().unwrap().file, file);
+    assert!(rt.find("files-editor").is_some(), "keep the unsaved edit");
+}
+
+#[test]
+fn script_output_follows_the_running_pane_and_opens_it_without_launching_a_shell() {
+    let (mut rt, sent) = runtime(super::scenes::running);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Iris · 00:18"))
+    );
+    let last = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("script-line-2"))
+            .and_then(|e| e.text.clone())
+    };
+    assert_eq!(last(&rt).as_deref(), Some("Running target/debug/ftll-desktop"));
+    rt.update(|s, _| {
+        let pane = s
+            .terminal
+            .threads
+            .get_mut(s.selected.as_ref().unwrap())
+            .unwrap()
+            .panes
+            .values_mut()
+            .next()
+            .unwrap();
+        pane.session.feed(b"\x1b[32mReady\x1b[0m on port 8000\r\n");
+    });
+    step(&mut rt);
+    assert_eq!(last(&rt).as_deref(), Some("Ready on port 8000"));
+    press(&mut rt, "script-output");
+    assert_eq!(rt.state.git.tab, crate::git::Tab::Terminal);
+    let group = &rt.state.terminal.threads[rt.state.selected.as_ref().unwrap()];
+    assert_eq!(group.panes.len(), 1);
+    assert_eq!(group.focused().unwrap().terminal.as_str(), "script-dev");
+    press(&mut rt, "script-running-stop");
+    sent.last(|c| {
+        is_repo(
+            c,
+            |r| matches!(r, repo::Command::ScriptsStop { script, .. } if script == "dev"),
+        )
+    });
 }

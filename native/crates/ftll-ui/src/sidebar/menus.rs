@@ -275,6 +275,14 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
     if entries.len() == 1 {
         entries.clear();
     }
+    if s.selected_project().as_ref() == Some(id) {
+        let project = id.clone();
+        entries.push(Entry::item(
+            "menu-project-scripts",
+            s.tr("Project scripts"),
+            move |s: &mut State, _: &mut Tx| s.open_scripts_menu(Some(project.clone())),
+        ));
+    }
     entries.extend([
         Entry::item("menu-project-identity", s.tr("Edit name and icon…"), {
             let project = id.clone();

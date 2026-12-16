@@ -21,8 +21,8 @@ pub const ACTIONS: &[Action] = &[
         when: Some("threadOpen && connected"),
         palette: true,
         run: |s, _| {
-            if !s.scripts.menu {
-                s.toggle_scripts_menu();
+            if s.scripts.menu.is_none() {
+                s.open_scripts_menu(None);
             }
         },
     },
@@ -34,7 +34,7 @@ pub const ACTIONS: &[Action] = &[
         when: Some("threadOpen && connected"),
         palette: true,
         run: |s, _| {
-            s.scripts.menu = true;
+            s.open_scripts_menu(None);
             State::pull(s);
         },
     },

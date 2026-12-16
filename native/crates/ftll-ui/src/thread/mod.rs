@@ -1263,7 +1263,8 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
     // Fleet UI: the thread's machine is offline.
     let transfer = crate::machines::transfer::line(s, th);
     let offline = crate::machines::thread::strip(s, th);
-    let over_text = frost && transfer.is_none() && offline.is_none();
+    let script = crate::scripts::running::view(s, th);
+    let over_text = frost && transfer.is_none() && offline.is_none() && script.is_none();
     let measure = if start {
         size::NEW_THREAD_WIDTH
     } else {
@@ -1272,6 +1273,7 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
     footer
         .children(transfer)
         .children(offline)
+        .children(script)
         .children(crate::speech::transport(s, th))
         .child(composer::view(s, th, over_text, measure))
 }

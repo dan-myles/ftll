@@ -601,7 +601,7 @@ impl State {
         self.composer.picker = None;
         self.machines.picker = None;
         self.machines.host_menu = false;
-        self.scripts.menu = false;
+        self.close_scripts_menu();
         self.pulls.choose_swarm = false;
         self.palette_refresh();
         tx.focus("palette-query", false);

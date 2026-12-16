@@ -418,3 +418,81 @@ async fn create_and_publish_from_the_desktop() {
     up.stop();
     github.abort();
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a macOS desktop and Git. Run scripts/e2e/macos.sh up::projects::run_and_stop_a_project_script_from_the_desktop"]
+async fn run_and_stop_a_project_script_from_the_desktop() {
+    use super::construct::{capture, fleet, open_desktop};
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let checkout = root.join("project");
+    git(&root, &["init", "-q", "-b", "main", "project"]);
+    git(&checkout, &["config", "user.name", "Test"]);
+    git(&checkout, &["config", "user.email", "test@example.com"]);
+    let command = "printf 'Starting\\nListening\\nJuniper %s\\n' ready; read -r answer";
+    let config = json!({"scripts":[{"name":"Run desktop", "command":command}]});
+    std::fs::write(checkout.join("ftll.json"), config.to_string()).unwrap();
+    git(&checkout, &["add", "ftll.json"]);
+    git(&checkout, &["commit", "-qm", "Start project"]);
+    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let project = crate::e2e_captain::project(&mut app, &checkout).await;
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Try the desktop".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("script thread")
+    };
+    app.command(Command::ProjectTrustSet {
+        project: thread.project.clone(),
+        trust: ftll_protocol::ProjectTrust::Trusted,
+    })
+    .await
+    .unwrap();
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", &format!("thread-{}", thread.id)).await;
+    desktop.wait("main", "scripts-control").await;
+    desktop
+        .click("main", &format!("project-menu-{}", thread.project))
+        .await;
+    desktop.click("main", "menu-project-scripts").await;
+    capture(&mut desktop, "script-run-run-desktop", "scripts-menu").await;
+    desktop.click("main", "script-run-run-desktop").await;
+    capture(&mut desktop, "script-line-2", "script-running").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "script-line-2" && e["text"] == "Juniper ready"),
+        "the PTY output reached the composer"
+    );
+    desktop.click("main", "script-output").await;
+    desktop.wait("main", "terminal").await;
+    desktop.click("main", "script-running-stop").await;
+    desktop.click("main", "scripts-control").await;
+    desktop.wait("main", "script-run-run-desktop").await;
+    desktop.click("main", "scripts-edit").await;
+    capture(&mut desktop, "files-editor", "script-editor").await;
+    let Reply::Repo(repo::Reply::Scripts { scripts }) = app
+        .command(Command::Repo(repo::Command::ScriptsList { thread: thread.id }))
+        .await
+        .unwrap()
+    else {
+        panic!("expected the thread's scripts")
+    };
+    assert!(scripts.runs.is_empty(), "Stop ended the script");
+    desktop.quit().await;
+    println!(
+        "Ran Run desktop, saw Juniper ready from the PTY, opened its terminal, stopped it and opened ftll.json for editing."
+    );
+}

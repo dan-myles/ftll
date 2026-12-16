@@ -541,7 +541,7 @@ impl State {
     }
 
     /// Keep a file draft in view when a search shortcut would replace it.
-    fn files_editing(&mut self) -> bool {
+    pub(crate) fn files_editing(&mut self) -> bool {
         if !self.files.viewer.as_ref().is_some_and(|v| v.edit.is_some()) {
             return false;
         }
