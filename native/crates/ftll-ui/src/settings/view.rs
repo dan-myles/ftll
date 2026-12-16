@@ -1,6 +1,7 @@
 //! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
 mod preferences;
+mod projects;
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
@@ -162,6 +163,21 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     "How threads appear in the sidebar and when they settle.",
                     "Cómo aparecen los hilos en la barra lateral y cuándo se archivan."
                 ),
+                Page::SourceControl => localized!(
+                    th,
+                    "Branches FTLL creates for your work.",
+                    "Ramas que FTLL crea para tu trabajo."
+                ),
+                Page::Diffs => localized!(
+                    th,
+                    "Choose how to compare changed files.",
+                    "Elige cómo comparar archivos modificados."
+                ),
+                Page::Worktrees => localized!(
+                    th,
+                    "Choose where new threads work.",
+                    "Elige dónde trabajan los hilos nuevos."
+                ),
                 _ => th.tr(page.about()).to_owned(),
             };
             (th.tr(page.title()), about)
@@ -214,19 +230,21 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     let commander = settings::on_page(page)
         .any(|def| def.scope == Scope::Commander && (def.levels.machine || def.levels.project))
         || matches!(page, Page::Providers | Page::Tools);
-    if commander && !matches!(page, Page::Chat | Page::Threads) {
+    if commander
+        && !matches!(
+            page,
+            Page::Chat | Page::Threads | Page::SourceControl | Page::Worktrees
+        )
+    {
         out.push(context_picker(s, th));
     }
     match page {
         Page::General => out.extend(preferences::general(s, th)),
         Page::Chat => out.extend(preferences::chat(s, th)),
         Page::Threads => out.extend(preferences::threads(s, th)),
-        Page::SourceControl => {
-            if let Some(budget) = &s.settings.github_budget {
-                out.push(rows(th, vec![github_budget(s, th, budget)]));
-            }
-            out.extend(schema_cards(s, th, page));
-        }
+        Page::SourceControl => out.extend(projects::source_control(s, th)),
+        Page::Diffs => out.extend(projects::diffs(s, th)),
+        Page::Worktrees => out.extend(projects::worktrees(s, th)),
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
         // The page's title already names Machines: its first rows sit under a rule, no heading.
@@ -569,14 +587,7 @@ fn action_row_with(th: &Theme, name: &str, about: &str, below: Option<El>, contr
 /// A page's schema settings, a card per section.
 fn schema_cards(s: &State, th: &Theme, page: Page) -> Vec<El> {
     let mut sections: Vec<&str> = Vec::new();
-    let grouped = page == Page::Worktrees
-        && (s.settings.repositories.is_some()
-            || super::resolved(s, settings::REPOSITORIES)
-                .is_some_and(|r| r.value.as_array().is_some_and(|m| !m.is_empty())));
     for def in settings::on_page(page) {
-        if grouped && def.key == "worktrees.new_threads" {
-            continue;
-        }
         if !sections.contains(&def.section) {
             sections.push(def.section);
         }
@@ -688,6 +699,9 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                     .label(format!("{} {title}", th.tr("Open")))
                     .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
                         s.settings_page(page);
+                        if key == "worktrees.new_threads" {
+                            s.settings_context(Level::Global);
+                        }
                         if key == ftll_protocol::usage::PRICES {
                             tx.scroll_into_view("usage-prices");
                         } else {
@@ -885,31 +899,7 @@ fn current(s: &State, def: &Def) -> Value {
 }
 
 fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
-    if def.control == Control::Repositories {
-        return super::repositories::view(s, th, def).key(format!("setting-{}", def.key));
-    }
     let below = match () {
-        () if def.page == Page::Worktrees && def.scope == Scope::Device => {
-            (current(s, def) != def.default_value()).then(|| {
-                parts::Button::new(th.tr("Reset"))
-                    .tone(Tone::Quiet)
-                    .build(th)
-                    .key(format!("reset-{}", def.key))
-                    .on_press(move |s: &mut State| s.reset_setting(def.key))
-            })
-        }
-        () if def.page == Page::Worktrees => {
-            let level = super::level_for(s, def);
-            let unchanged = s.settings.commander.as_ref().is_some_and(|values| {
-                let inherited = if level == Level::Global {
-                    def.default_value()
-                } else {
-                    values.resolve(def.key, None, None).value
-                };
-                values.get(def.key, &level).is_none_or(|v| *v == inherited)
-            });
-            (!unchanged || super::saving(s, def.key, &level)).then(|| source(s, th, def))
-        }
         () if def.key.starts_with("slack.")
             && !super::saving(s, def.key, &Level::Global)
             && super::resolved(s, def.key).is_some_and(|r| r.value == def.default_value()) =>
@@ -1030,21 +1020,44 @@ fn field(s: &State, th: &Theme, def: &'static Def, placeholder: &str, value: &Va
         .cloned()
         .unwrap_or_else(|| rune::TextEdit::new(shown.clone()));
     let changed = edit.text.trim() != shown;
-    let input = text_input(&edit, th.text(text::CODE))
+    let prefix = key == "git.branch_prefix";
+    let font = if prefix {
+        brand::mono(14., 400., 22.)
+    } else {
+        text::CODE
+    };
+    let input = text_input(&edit, th.text(font))
         .key(format!("field-{key}"))
         .label(th.tr(def.title))
         .placeholder(placeholder, th.ink3)
         .color(th.ink)
-        .w(240.0)
-        .px(space::X3)
-        .py(space::X1)
-        .radius(theme::radius::CONTROL)
         .fill(th.well)
-        .border(1.0, th.line_strong)
         .on_edit(move |s: &mut State| s.settings_field(key))
         .on_submit(move |s: &mut State, _| s.save_field(key));
-    row()
-        .gap(space::X2)
+    let (line, input) = if prefix {
+        (
+            row().w_full(),
+            input
+                .grow(1.)
+                .min_w(0.)
+                .px(14.)
+                .py(11.)
+                .min_h(44.)
+                .radius(brand::RADIUS_FIELD)
+                .border(1., brand::palette(th).input),
+        )
+    } else {
+        (
+            row(),
+            input
+                .w(240.)
+                .px(space::X3)
+                .py(space::X1)
+                .radius(theme::radius::CONTROL)
+                .border(1., th.line_strong),
+        )
+    };
+    line.gap(space::X2)
         .center_y()
         .child(input)
         .children(changed.then(|| {

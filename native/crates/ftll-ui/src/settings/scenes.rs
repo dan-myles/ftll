@@ -369,7 +369,7 @@ pub fn tools_add(s: &mut State) {
     }
 }
 
-/// Source control for one machine: the prefix it overrides.
+/// Project and machine prefixes alongside the default.
 pub fn source_control(s: &mut State) {
     on(s, Page::SourceControl);
     let now = SCENE_EPOCH + 4 * 3_600_000;
@@ -380,13 +380,22 @@ pub fn source_control(s: &mut State) {
         waiting_until: Some(now + 120_000),
         authenticated: true,
     });
-    s.settings_context(Level::Machine {
-        machine: "studio".into(),
-    });
+    s.settings.commander.as_mut().unwrap().put(
+        "git.branch_prefix",
+        Level::Project {
+            project: "p-ftll".into(),
+        },
+        Some("client/".into()),
+    );
 }
 
 pub fn diffs(s: &mut State) {
     on(s, Page::Diffs);
+}
+
+pub fn diffs_split(s: &mut State) {
+    diffs(s);
+    s.set_split(true);
 }
 
 pub fn repositories(s: &mut State) {
@@ -434,6 +443,16 @@ pub fn repositories_edit(s: &mut State) {
 
 pub fn worktrees(s: &mut State) {
     on(s, Page::Worktrees);
+    s.settings.commander.as_mut().unwrap().put(
+        ftll_protocol::settings::REPOSITORIES,
+        Level::Project {
+            project: "p-ftll".into(),
+        },
+        Some(json!([
+            {"project":"p-ftll","folder":"crates/ftll"},
+            {"project":"p-site","folder":"apps/website"}
+        ])),
+    );
 }
 
 /// The commander as these scenes have it: it takes each command and answers none, so the

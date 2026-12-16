@@ -1680,6 +1680,7 @@ fn switching_a_cached_thread_preserves_authored_text_and_commands() {
 fn repository_layout_edits_stay_with_the_project_until_confirmed() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::worktrees, (1340.0, 1200.0));
     assert!(rt.find("source-text-worktrees.cleanup_archived_days").is_none());
+    press(&mut rt, "choose-worktrees.new_threads");
     press(&mut rt, "choice-worktrees.new_threads-In a worktree");
     press(&mut rt, "reset-worktrees.new_threads");
     assert!(rt.find("reset-worktrees.new_threads").is_none());
@@ -1756,6 +1757,15 @@ fn repository_layout_edits_stay_with_the_project_until_confirmed() {
     next.put(&key, level.clone(), Some(value));
     next.rev += 1;
     values(&mut rt, id, next);
+    assert!(rt.find("choose-worktrees.new_threads").is_none());
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.text.as_deref() == Some("2 repositories · Separate worktrees"))
+            .count(),
+        2,
+        "both projects now have confirmed layouts"
+    );
     press(&mut rt, "repo-edit");
     press(&mut rt, "repo-cancel");
     press(&mut rt, "repo-reset");
@@ -2673,4 +2683,91 @@ fn picking_a_project_keeps_its_own_model_draft() {
     assert!(matches!(sent.last().1, Command::Settings(settings::Command::Set {
         key, level: Level::Machine { machine }, value: Some(value), ..
     }) if key == "models.default" && machine.as_str() == "studio" && value == "anthropic/claude"));
+}
+
+#[test]
+fn editing_a_prefix_across_scopes_keeps_drafts_and_late_replies_separate() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::source_control, (1440., 1250.));
+    rt.set_system_reduced_motion(true);
+    let replace = |rt: &mut Runtime<State>, text: &str| {
+        press(rt, "field-git.branch_prefix");
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                ..Mods::default()
+            },
+        });
+        rt.paste(text);
+        step(rt);
+    };
+    press(&mut rt, "context-project-p-site");
+    replace(&mut rt, "review/");
+    press(&mut rt, "context-machine-studio");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Example branch studio/diff-view"))
+    );
+    replace(&mut rt, "machine/");
+    press(&mut rt, "context-project-p-site");
+    press(&mut rt, "save-git.branch_prefix");
+    let (id, command) = sent.last();
+    let project = Level::Project {
+        project: "p-site".into(),
+    };
+    assert_eq!(
+        command,
+        Command::Settings(settings::Command::Set {
+            key: "git.branch_prefix".into(),
+            level: project.clone(),
+            value: Some(json!("review/")),
+            expect: Some(6)
+        })
+    );
+    let mut next = rt.state.settings.commander.clone().unwrap();
+    next.put("git.branch_prefix", project, Some(json!("review/")));
+    next.rev += 1;
+    press(&mut rt, "context-machine-studio");
+    values(&mut rt, id, next);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Example branch machine/diff-view"))
+    );
+    press(&mut rt, "context-everywhere");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Uses review/"))
+    );
+    press(&mut rt, "toggle-git.auto_pull");
+    assert!(matches!(sent.last().1, Command::Settings(settings::Command::Set {
+            key, level: Level::Global, value:Some(v), expect:Some(7)
+        }) if key=="git.auto_pull" && v==true));
+}
+
+#[test]
+fn changing_the_diff_layout_updates_the_sample_and_the_device_default() {
+    let (mut rt, _, saved) = runtime(super::scenes::diffs);
+    assert!(rt.find("diff-preview-unified").is_some());
+    press(&mut rt, "choice-diffs.layout-Split");
+    assert!(rt.state.git.split() && rt.find("diff-preview-split").is_some());
+    let data = saved.0.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(
+        Values::device(&data).get("diffs.layout", &Level::Global),
+        Some(&json!("split"))
+    );
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "choice-diffs.layout-Unified");
+    assert!(!rt.state.git.split());
+    assert!(rt.find("diff-preview-unified").is_some());
+    press(&mut rt, "settings-nav-worktrees");
+    press(&mut rt, "choose-worktrees.cleanup_archived_days");
+    press(&mut rt, "more-worktrees.cleanup_archived_days");
+    assert!(super::saving(
+        &rt.state,
+        "worktrees.cleanup_archived_days",
+        &Level::Global
+    ));
 }

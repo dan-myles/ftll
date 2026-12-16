@@ -697,6 +697,7 @@ pub const SCENES: &[Scene] = &[
     ("settings-tools-add", crate::settings::scenes::tools_add),
     ("settings-source-control", crate::settings::scenes::source_control),
     ("settings-diffs", crate::settings::scenes::diffs),
+    ("settings-diffs-split", crate::settings::scenes::diffs_split),
     (
         "settings-repositories-limit",
         crate::settings::scenes::repositories_limit,

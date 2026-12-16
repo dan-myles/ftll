@@ -7,15 +7,20 @@ use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
 use rune::{El, col, row};
 use serde_json::Value;
 
-fn preference(th: &Theme, title: &str, detail: &str, action: El) -> El {
+pub(super) fn preference(th: &Theme, title: &str, detail: &str, action: El) -> El {
+    preference_row(th, title, detail, action, None)
+}
+
+pub(super) fn preference_row(th: &Theme, title: &str, detail: &str, action: El, glyph: Option<El>) -> El {
     row()
         .w_full()
-        .min_h(70.)
+        .min_h(if glyph.is_some() { 68. } else { 70. })
         .py(10.)
         .gap(13.)
         .center_y()
         .flex_wrap()
         .border_sides(glass::TOP, th.line)
+        .children(glyph)
         .child(
             col()
                 .min_w(170.)
@@ -35,7 +40,7 @@ fn preference(th: &Theme, title: &str, detail: &str, action: El) -> El {
         .child(action)
 }
 
-fn section(th: &Theme, title: &str, rows: impl IntoIterator<Item = El>) -> El {
+pub(super) fn section(th: &Theme, title: &str, rows: impl IntoIterator<Item = El>) -> El {
     col()
         .w_full()
         .gap(13.)
@@ -43,11 +48,11 @@ fn section(th: &Theme, title: &str, rows: impl IntoIterator<Item = El>) -> El {
         .child(col().w_full().children(rows))
 }
 
-fn options(content: El) -> El {
+pub(super) fn options(content: El) -> El {
     motion::unfold(row().w_full().justify_end().pb(12.).child(content))
 }
 
-fn choice(s: &State, th: &Theme, def: &'static Def, about: &str) -> El {
+pub(super) fn choice(s: &State, th: &Theme, def: &'static Def, about: &str) -> El {
     let Control::Choice(choices) = def.control else {
         unreachable!()
     };

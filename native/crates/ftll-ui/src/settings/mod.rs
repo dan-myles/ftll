@@ -84,7 +84,7 @@ pub struct Settings {
     pub context: Level,
     /// Text being typed into a setting, by key, until it is saved.
     pub fields: HashMap<String, TextEdit>,
-    model_drafts: HashMap<Level, TextEdit>,
+    scoped_drafts: HashMap<(Level, String), TextEdit>,
     /// Requests in flight, and what each was for.
     asked: HashMap<RequestId, Asked>,
     /// The last thing that went wrong, said at the top of the page.
@@ -111,6 +111,8 @@ pub struct Settings {
     github_request: Option<RequestId>,
     github_budget: Option<ftll_protocol::repos::GitHubBudget>,
 }
+
+const SCOPED_FIELDS: [&str; 2] = ["models.default", "git.branch_prefix"];
 
 impl Settings {
     fn toggle_preference(&mut self, key: &'static str) {
@@ -305,7 +307,7 @@ impl State {
         self.settings.repositories = None;
         self.settings.adding_repository = false;
         self.settings.fields.clear();
-        self.settings.model_drafts.clear();
+        self.settings.scoped_drafts.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
         self.keys.recording = None;
@@ -414,11 +416,15 @@ impl State {
     fn change_settings_context(&mut self, context: Level) {
         if self.settings.context != context {
             let settings = &mut self.settings;
-            if let Some(edit) = settings.fields.remove("models.default") {
-                settings.model_drafts.insert(settings.context.clone(), edit);
-            }
-            if let Some(edit) = settings.model_drafts.remove(&context) {
-                settings.fields.insert("models.default".into(), edit);
+            for key in SCOPED_FIELDS {
+                if let Some(edit) = settings.fields.remove(key) {
+                    settings
+                        .scoped_drafts
+                        .insert((settings.context.clone(), key.into()), edit);
+                }
+                if let Some(edit) = settings.scoped_drafts.remove(&(context.clone(), key.into())) {
+                    settings.fields.insert(key.into(), edit);
+                }
             }
         }
         self.settings.repositories = None;
@@ -527,7 +533,7 @@ impl State {
 
     /// Takes the value away where the screen shows it, so the next level shows through.
     pub fn reset_setting(&mut self, key: &str) {
-        if key == "models.default" {
+        if SCOPED_FIELDS.contains(&key) {
             self.settings.fields.remove(key);
         }
         self.set_setting(key, None);
@@ -559,7 +565,7 @@ impl State {
             _ => Some(Value::String(text)),
         };
         self.set_setting(key, value);
-        if key != "models.default" {
+        if !SCOPED_FIELDS.contains(&key) {
             self.settings.fields.remove(key);
         }
     }
@@ -669,7 +675,7 @@ impl State {
                     self.settings.commander = Some(values.clone());
                     self.edit_repository_layout();
                     if let Asked::Set { key, level } = &asked {
-                        if key == "models.default" {
+                        if SCOPED_FIELDS.contains(&key.as_str()) {
                             // A reply can arrive after switching projects or editing the field again.
                             let saved = values.get(key, level).and_then(Value::as_str).unwrap_or_default();
                             let matches = |edit: &TextEdit| edit.text.trim() == saved;
@@ -677,8 +683,11 @@ impl State {
                                 if self.settings.fields.get(key).is_some_and(matches) {
                                     self.settings.fields.remove(key);
                                 }
-                            } else if self.settings.model_drafts.get(level).is_some_and(matches) {
-                                self.settings.model_drafts.remove(level);
+                            } else {
+                                let draft = (level.clone(), key.clone());
+                                if self.settings.scoped_drafts.get(&draft).is_some_and(matches) {
+                                    self.settings.scoped_drafts.remove(&draft);
+                                }
                             }
                         } else {
                             self.settings.fields.remove(key);

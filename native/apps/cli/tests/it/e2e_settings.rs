@@ -23,6 +23,17 @@ async fn add_project(client: &mut Client, folder: &std::path::Path) -> Project {
     project
 }
 
+async fn construct_values(client: &mut Client) -> Values {
+    let Reply::Settings(settings::Reply::Values { values }) = client
+        .command(Command::Settings(settings::Command::Get))
+        .await
+        .unwrap()
+    else {
+        panic!("reading saved settings")
+    };
+    values
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh"]
 async fn directory_search_opens_the_matching_control_and_recovers_from_no_results() {
@@ -116,13 +127,7 @@ async fn editor_and_grouping_stay_local_while_the_construct_saves_project_and_id
     let local = Values::device(&std::fs::read_to_string(data.path().join("client/settings.json")).unwrap());
     assert_eq!(local.get("editor.default", &Level::Global), Some(&json!("zed")));
     assert_eq!(local.get("threads.group", &Level::Global), Some(&json!("time")));
-    let Reply::Settings(settings::Reply::Values { values }) = client
-        .command(Command::Settings(settings::Command::Get))
-        .await
-        .unwrap()
-    else {
-        panic!("reading saved settings")
-    };
+    let values = construct_values(&mut client).await;
     assert_eq!(values.get("threads.settle_days", &Level::Global), Some(&json!(8)));
     assert_eq!(
         values.get("models.default", &Level::Project { project: project.id }),
@@ -137,5 +142,82 @@ async fn editor_and_grouping_stay_local_while_the_construct_saves_project_and_id
     }
     println!(
         "General → Chat → Threads. Device file contains Zed and By time. Construct confirms project model and 8 days globally. No global model or device preferences on Construct."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh"]
+async fn project_overrides_survive_switching_between_source_control_diffs_and_worktrees() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-source-control","wait_s":60},
+        {"t":1.1,"key":format!("context-project-{}",project.id),"wait_s":60},
+        {"t":1.4,"focus_key":"field-git.branch_prefix","wait_s":60},
+        {"t":1.5,"type":"key","cmd":true,"name":"a"},
+        {"t":1.6,"type":"paste","text":"topic/"},
+        {"t":1.9,"key":"save-git.branch_prefix","wait_s":60},
+        {"t":2.2,"type":"move","key":"reset-git.branch_prefix","wait_s":60},
+        {"t":2.5,"key":"settings-nav-diffs","wait_s":60},
+        {"t":2.8,"type":"move","key":"diff-preview-unified","wait_s":60},
+        {"t":3.0,"key":"choice-diffs.layout-Split","wait_s":60},
+        {"t":3.3,"type":"move","key":"diff-preview-split","wait_s":60},
+        {"t":3.6,"type":"mark","name":"before"},
+        {"t":3.8,"key":"settings-nav-worktrees","wait_s":60},
+        {"t":4.1,"key":"repo-edit","wait_s":60},
+        {"t":4.4,"key":"repo-cancel","wait_s":60},
+        {"t":4.7,"key":"choose-worktrees.cleanup_archived_days","wait_s":60},
+        {"t":5.0,"key":"more-worktrees.cleanup_archived_days","wait_s":60},
+        {"t":5.3,"type":"move","key":"reset-worktrees.cleanup_archived_days","wait_s":60},
+        {"t":5.6,"key":"context-everywhere","wait_s":60},
+        {"t":5.9,"key":"choose-worktrees.new_threads","wait_s":60},
+        {"t":6.2,"key":"choice-worktrees.new_threads-In a worktree","wait_s":60},
+        {"t":6.5,"type":"move","key":"reset-worktrees.new_threads","wait_s":60},
+        {"t":6.8,"type":"mark","name":"after"}
+    ]);
+    let (diff, worktrees) = run_desktop_at_size(data.path(), up.1, script, "1440x1050").await;
+    assert!(diff.iter().any(|e| e["key"] == "diff-preview-split"));
+    assert!(diff.iter().any(|e| {
+        e["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("view.scroll_to(anchor)"))
+    }));
+    assert!(
+        worktrees
+            .iter()
+            .any(|e| e["key"] == "choose-worktrees.cleanup_archived_days" && e["label"] == "Never")
+    );
+    let local = Values::device(&std::fs::read_to_string(data.path().join("client/settings.json")).unwrap());
+    assert_eq!(
+        local.get("worktrees.new_threads", &Level::Global),
+        Some(&json!("worktree"))
+    );
+    assert_eq!(local.get("diffs.layout", &Level::Global), Some(&json!("split")));
+    let values = construct_values(&mut client).await;
+    let level = Level::Project { project: project.id };
+    assert_eq!(values.get("git.branch_prefix", &level), Some(&json!("topic/")));
+    assert_eq!(
+        values.get("worktrees.cleanup_archived_days", &level),
+        Some(&json!(1))
+    );
+    for key in [
+        "git.branch_prefix",
+        "worktrees.cleanup_archived_days",
+        "worktrees.new_threads",
+        "diffs.layout",
+    ] {
+        assert_eq!(
+            values.get(key, &Level::Global),
+            None,
+            "unexpected global setting {key}"
+        );
+    }
+    println!(
+        "Source control → Diffs → Worktrees. Project prefix and cleanup saved on the Construct. Split preview, new worktrees and global Never confirmed."
     );
 }

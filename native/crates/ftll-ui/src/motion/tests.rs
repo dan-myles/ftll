@@ -1496,6 +1496,16 @@ type Act = fn(&mut State, &mut rune::Tx);
 
 /// The moments people make most, with the scene each starts from.
 fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
+    let project_override: Act = |s, _| {
+        use ftll_protocol::settings::Level;
+        s.settings_context(if s.settings.context == Level::Global {
+            Level::Project {
+                project: "p-site".into(),
+            }
+        } else {
+            Level::Global
+        });
+    };
     let parent: Act = |s, _| {
         if s.selected.as_ref().is_some_and(|t| t.as_str() == "t-sqlite") {
             s.go_back();
@@ -2065,6 +2075,9 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 };
             }
         }),
+        ("settings-source-control", "project-prefix", project_override),
+        ("settings-worktrees", "project-layout", project_override),
+        ("settings-diffs", "split", |s, _| s.set_split(!s.git.split())),
         // Settings › Backups: a backup running and done, a new one arriving as the oldest kept
         // is pruned, and a failure.
         ("settings-backups", "running", |s, _| {
