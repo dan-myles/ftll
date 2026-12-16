@@ -17,7 +17,7 @@ pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
         Tour::Scenes => scenes(th),
         Tour::Review => review(th, scale),
         Tour::Dreams => el()
-            .child(layer!("dreams").absolute(118., 38.).size(674., 674.))
+            .child(brand::construct(th, 674.).absolute(118., 38.))
             .child(label(
                 th,
                 455.,
@@ -121,7 +121,10 @@ fn setup(th: &Theme, scale: f32) -> El {
     let routes=Shape::new()
         .stroke_svg("M466 449H718 M578 449Q600 449 600 427V262Q600 240 622 240H718 M578 449Q600 449 600 471V636Q600 658 622 658H718",1.5,LineCap::Round,th.ink2)
         .stroke_svg("M653 240H667 M626 449H640 M672 658H686",3.,LineCap::Round,th.live);
-    let mut art = el().child(paths(routes)).child(mark(122., 261., 84.)).child(card);
+    let mut art = el()
+        .child(paths(routes))
+        .child(mark(th, 122., 261., 84.))
+        .child(card);
     for (dev, y, title) in [
         (Device::Server, 240., "forge"),
         (Device::Studio, 449., "studio"),
@@ -151,7 +154,7 @@ fn direct(th: &Theme, mac: &str) -> El {
         );
     el().child(paths(lines))
         .child(Device::Mac.at(157., 414., 96.))
-        .child(mark(448., 422., 205.))
+        .child(mark(th, 448., 422., 205.))
         .child(Device::Server.at(744., 413., 78.))
         .child(label(th, 157., 472., mac, "Viewer"))
         .child(label(th, 450., 512., "stapler", "Construct"))
@@ -184,7 +187,7 @@ fn orchestration(th: &Theme, decision: bool) -> El {
         .child(trail(flow, 1.))
         .child(Device::Mac.at(147., 191., 76.))
         .child(label(th, 147., 234., "You", ""))
-        .child(mark(453., 180., 150.))
+        .child(mark(th, 453., 180., 150.))
         .child(label(th, 454., 250., "Construct", "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
@@ -222,7 +225,7 @@ fn routing(th: &Theme) -> El {
     let p = brand::palette(th);
     let mut art = el()
         .child(trail(layer!("project-flow"), 1.))
-        .child(layer!("flutter-1").absolute(369., 297.).size(172., 172.))
+        .child(brand::construct(th, 172.).absolute(369., 297.))
         .child(label(th, 455., 460., "Construct", ""));
     for (x, y, title, task, color, image) in [
         (260., 113., "Chat", "", p.chart_3, layer!("chat")),
@@ -500,8 +503,8 @@ fn review(th: &Theme, scale: f32) -> El {
 
 fn sharing(th: &Theme) -> El {
     el().child(trail(layer!("maya-hive-braid-1"), 1.))
-        .child(layer!("flutter-1").absolute(108., 190.).size(205., 205.))
-        .child(layer!("maya").absolute(597., 190.).size(205., 205.))
+        .child(brand::construct(th, 205.).absolute(108., 190.))
+        .child(brand::maya(th, 205.).absolute(597., 190.))
         .child(label(th, 210., 392., "Your construct", ""))
         .child(label(th, 699., 392., "Maya’s construct", ""))
         .child(
@@ -599,7 +602,7 @@ fn brief(th: &Theme) -> El {
             ),
         );
     }
-    el().child(mark(216., 214., 128.)).child(
+    el().child(mark(th, 216., 214., 128.)).child(
         card.child(rule(th)).child(
             col()
                 .gap(6.)

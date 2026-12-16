@@ -187,10 +187,8 @@ impl Device {
     }
 }
 
-fn mark(x: f32, y: f32, size: f32) -> El {
-    layer!("flutter-1")
-        .absolute(x - size * 0.48, y - size * 0.555)
-        .size(size, size)
+fn mark(th: &Theme, x: f32, y: f32, size: f32) -> El {
+    brand::construct(th, size).absolute(x - size * 0.48, y - size * 0.555)
 }
 
 fn caption(th: &Theme, x: f32, y: f32, name: &str, role: &str) -> El {
@@ -239,7 +237,7 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
     let mut picture = el()
         .child(trail(layer, 0.38))
         .child(paths(routes))
-        .child(mark(362., 293., 254.))
+        .child(mark(th, 362., 293., 254.))
         .child(Mac.at(752., 293., 64.))
         .child(caption(th, 752., 333., mac, th.word("Viewer")))
         .child(caption(
@@ -308,7 +306,7 @@ fn radial(th: &Theme, name: &str) -> El {
     }
     picture
         .child(paths(lines))
-        .child(mark(455., 450., 215.))
+        .child(mark(th, 455., 450., 215.))
         .child(caption(th, 455., 578., name, th.word("Construct")))
 }
 
@@ -335,7 +333,7 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
                     )
                     .rect([560., 448.5, 11., 3.], th.ink),
             ))
-            .child(mark(396., 450., 340.).opacity(0.86))
+            .child(mark(th, 396., 450., 340.).opacity(0.86))
             .child(caption(
                 th,
                 396.,
@@ -345,9 +343,10 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
             ))
             .child(Device::Mac.at(750., 450., 68.))
             .child(caption(th, 750., 484., mac, "")),
-        Local => el()
-            .child(mark(466., 450., 340.))
-            .child(caption(th, 466., 598., mac, th.word("Construct"))),
+        Local => {
+            el().child(mark(th, 466., 450., 340.))
+                .child(caption(th, 466., 598., mac, th.word("Construct")))
+        }
         Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
         Fleet => radial(th, mac),
         Example(tour) => examples::picture(th, tour, mac, scale),
