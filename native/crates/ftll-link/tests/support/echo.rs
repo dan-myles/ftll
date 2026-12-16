@@ -1,7 +1,10 @@
 //! An echo peer, shared by the tests and the `ftll-link-echo` binary (the far end of the stdio
 //! transport). Both ends of a test link run it, so requests flow both ways.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by the test binary and the echo binary, which each use part of it"
+)]
 
 use ftll_link::testing::Rng;
 use ftll_link::{Inbound, Incoming, Link, LinkError};

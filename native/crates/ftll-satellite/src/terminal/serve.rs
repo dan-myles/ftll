@@ -77,7 +77,10 @@ fn answer(incoming: IncomingRequest, outcome: Result<Reply, RpcError>) {
     };
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request and the terminal's id, size, open options and cursor"
+)]
 async fn attach<B: Backend>(
     orchestrator: Arc<Orchestrator<B>>,
     incoming: IncomingRequest,

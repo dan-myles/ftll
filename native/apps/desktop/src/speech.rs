@@ -6,7 +6,10 @@
 //! `NSSpeechSynthesizer` is deprecated in favour of AVFoundation's `AVSpeechSynthesizer`, but
 //! every binding of the latter is `unsafe` and the workspace forbids unsafe code; the old
 //! synthesizer still speaks with the system's voice, through safe bindings.
-#![allow(deprecated)]
+#![allow(
+    deprecated,
+    reason = "`AVSpeechSynthesizer`'s bindings are all `unsafe`, and the workspace forbids unsafe code"
+)]
 
 use std::cell::OnceCell;
 

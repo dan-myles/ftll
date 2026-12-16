@@ -196,7 +196,7 @@ pub struct SubagentCall {
     pub child: String,
     /// A follow-up to a child that existed. Read only through `Debug`, in a failing seed's trace;
     /// in the merged test binary, rustc's dead-code pass sees that.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "read only through `Debug`, in a failing seed's trace")]
     pub followup: bool,
     /// Its prompt's inbox id, once admitted to the child.
     pub prompt: Option<String>,

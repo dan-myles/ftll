@@ -508,7 +508,10 @@ fn nice_step(v: f64) -> f64 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the plot, its scales and bounds, which `layout` works out once for every mark kind"
+)]
 fn lines(
     spec: &Spec,
     plot: &mut Plot,

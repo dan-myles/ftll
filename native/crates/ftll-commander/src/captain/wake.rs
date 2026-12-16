@@ -413,7 +413,10 @@ fn brief(core: &Core, row: &Row, previous: Option<(&str, u32)>) -> crate::Result
     Ok(text)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wake's row, thread, waiting events and rotation, read in one transaction"
+)]
 fn claim(
     core: &mut Core,
     row: &Row,
