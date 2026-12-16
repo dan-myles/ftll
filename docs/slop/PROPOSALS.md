@@ -62,7 +62,7 @@ output line is a known exception, written into the script.
 Identical match arms, redundant closures, and arguments passed by value but never consumed: fix them
 in small behaviour-preserving pull requests over future runs. Pedantic stays out of CI.
 
-## P5. One blob store for the commander and the satellite (accepted, 2026-12-15)
+## P5. One blob store for the commander and the satellite (step 1 done, 2026-12-16)
 
 **What.** `ftll-commander/src/blobs.rs` (287 lines) says it works "as on a satellite", and jscpd
 finds about 190 of its lines in `ftll-satellite/src/server/blobs.rs` (301): the lane protocol for
@@ -89,4 +89,16 @@ filesystem goes with it.
   used on every page. The sentinel doesn't flag them.
 - Worker tools' bare fractions went to A1, who gives each figure its unit word ("1/4 busy",
   "1/2 open") with the full meaning in its tooltip.
+
+## P6. One way to turn an error into a sentence (open, 2026-12-16)
+
+**What.** Eight functions named `sentence` or `capitalize`, in `ftll-ui` (5), `ftll-client`,
+`ftll-commander` and the CLI, with five behaviours. `create`'s never capitalises; automations' adds
+a full stop after "?" ("Failed?."); accounts' and onboarding's trim and fall back to "Something went
+wrong."; secrets' only capitalises. The same backend error reads differently on different screens.
+
+**Proposal.** One `ftll_design::text::sentence`, behaving as accounts' does today, for every UI
+caller. The client, commander and CLI keep theirs, since they word text for other readers. This
+changes a few messages slightly (the "?." case, and capitals in create's), so it wants a yes.
+Onboarding's copy is identical to accounts' and goes first, once O2's sweep lands.
 

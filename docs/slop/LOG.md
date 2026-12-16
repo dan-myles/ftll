@@ -2,6 +2,43 @@
 
 One entry per sentinel run, newest first.
 
+## 2026-12-16, run 3
+
+**Scope.** Main from `ef07e68fc` to `79fc72ec2` (about 75 commits and 37,000 lines: the fleet map,
+repos through the commander, Construct, the Vault, the brand, onboarding, autopilot), much of it
+written by another model. Deep area: `ftll-chart`.
+
+**Found.**
+- The guards held: `scripts/slop-check.sh` and `cargo machete` pass on the delta. Copied Rust rose
+  from 0.74% to 0.76%.
+- 60 identical copies of two error constructors (`fn internal(error) -> RpcError`,
+  `fn bad(message) -> RpcError`) across the commander and the satellite.
+- Eight functions named `sentence` or `capitalize` with five behaviours: some trim, some capitalise,
+  some add a full stop after "?". Error copy varies with them (P6).
+- 43 lint suppressions, none with a reason; nine silenced nothing on macOS.
+- `ftll-chart`: clean. Some public items are used only inside it, but they are the spec's limits and
+  `Plot`'s field types.
+- Size: `onboarding/view.rs` is 2,171 lines (O2's sweep has it open).
+- No tracked caps: the design audit already bans `.tracking(` outside `label()`, and the UI only
+  tightens display type.
+
+**Fixed.**
+- `ftll-blobs` (P5 step 1): the satellite's blob store as its own crate, with a test that no name
+  from a link reaches the filesystem outside the store.
+- `RpcError::internal` and `RpcError::bad_request`; 18 modules drop their copies (192 call sites).
+- Suppressions: two stale ones removed; twenty gain a reason; the platform-independent ones become
+  `#[expect]`.
+
+**Guards added.** Check 5, a ratchet on modules' own RpcError constructors (39 left).
+
+**Research.** Lint reasons and `#[expect]` (PATTERNS 4), and ratchets (PATTERNS 5).
+
+**Waiting.** P5 step 2 (the commander onto `ftll-blobs`) and removing the satellite's re-export wait
+for O2's Construct sweep, which edits `transfer.rs`, the commander's `lib.rs` and the satellite's
+server module. Turning on `clippy::allow_attributes_without_reason` waits for the 17 bare
+suppressions in busy files. Three stale ones there too: `protocol/command.rs`,
+`satellite/loadout/mod.rs`, and a test's `dead_code` in `commander/tests/it/tools.rs`.
+
 ## 2026-12-15, run 2
 
 **Scope.** Main from `a0be43f6d` to `d4145e715` (45 commits, about 14,900 lines: fleet roles, Baku and
