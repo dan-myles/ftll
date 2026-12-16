@@ -1092,3 +1092,69 @@ async fn desktop_shows_the_fork_beside_its_source_and_opens_the_parent() {
     );
     fleet.stop().unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/images.sh"]
+async fn desktop_reads_the_sent_images_and_skips_a_log_in_the_viewer() {
+    use super::e2e_composer::{PIXEL, run_desktop_at_size};
+    use ftll_protocol::Attachment;
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&thread.id);
+    let image = |name: &str| Attachment::Inline {
+        name: name.into(),
+        mime: "image/png".into(),
+        data: PIXEL.to_vec().into(),
+    };
+    client
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "say Both arrived".into(),
+            attachments: vec![
+                image("first.png"),
+                Attachment::Inline {
+                    name: "scene.log".into(),
+                    mime: "text/plain".into(),
+                    data: b"render".to_vec().into(),
+                },
+                image("second.png"),
+            ],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap();
+    watcher.finished(&thread.id, 1);
+    let mut view = ftll_client::ThreadView::from_snapshot(watcher.snapshot(&thread.id));
+    for record in watcher.thread_events(&thread.id) {
+        view.apply(&record);
+    }
+    let item = view
+        .items
+        .iter()
+        .find(|i| matches!(i.body, TurnItemBody::UserMessage { .. }))
+        .unwrap();
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+        {"t": 0.3, "type": "move", "key": format!("thumb-{}-2",item.id), "wait_s": 60},
+        {"t": 0.5, "key": format!("thumb-{}-0",item.id), "wait_s": 60},
+        {"t": 0.7, "type": "move", "key": "zoomed-image", "wait_s": 60},
+        {"t": 1.0, "type": "mark", "name": "before"},
+        {"t": 1.2, "key": "image-next"},
+        {"t": 1.8, "type": "mark", "name": "after"}
+    ]);
+    let (first, second) = run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    for (tree, name) in [(&first, "first.png"), (&second, "second.png")] {
+        assert!(
+            tree.iter()
+                .any(|e| e["key"] == "image-title" && e["text"] == name)
+        );
+        assert!(tree.iter().any(|e| e["key"] == "zoomed-image"));
+    }
+    println!("The desktop opened first.png and Next skipped scene.log to show second.png.");
+    fleet.stop().unwrap();
+}

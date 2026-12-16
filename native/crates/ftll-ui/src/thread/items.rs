@@ -84,7 +84,10 @@ pub(super) fn view(
     }
     let key = format!("item-{}", item.id);
     match &item.body {
-        TurnItemBody::UserMessage { text: body, .. } => {
+        TurnItemBody::UserMessage {
+            text: body,
+            attachments,
+        } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
             // A quote chip arrives on the wire as a Markdown block quote. Only
             // split the complete prefix the composer writes, leaving pasted text alone.
@@ -123,6 +126,7 @@ pub(super) fn view(
                 .w_full()
                 .items_end()
                 .hover_group()
+                .children(super::images::sent_strip(s, th, &item.id, attachments))
                 .children(quote.map(|(prefix, _)| {
                     let ink = ftll_design::theme::brand::palette(th).chart_3;
                     let lines = prefix
@@ -156,8 +160,8 @@ pub(super) fn view(
                     .pt(8.)
                     .color(th.ink3)
                 }))
-                // Composer: its attachments, how its delivery went, and "Edit from here".
-                .child(crate::composer::sent_footer(item, s, view, th))
+                // Composer: delivery status and "Edit from here".
+                .child(crate::composer::sent_footer(item, view, th))
         }
         TurnItemBody::AssistantMessage {
             text: body,

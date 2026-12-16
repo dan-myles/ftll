@@ -31,6 +31,7 @@ pub const REPLY: TextStyle = super::brand::geist(15., 400., 23.);
 pub const EDITOR: TextStyle = super::brand::geist(16., 400., 24.);
 pub const ACTIVITY: TextStyle = super::brand::geist(14., 400., 21.);
 pub const TURN_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
+pub const IMAGE_TITLE: TextStyle = super::brand::geist(24., 480., 36.).tracking(-0.672);
 pub const PATCH: TextStyle = super::brand::mono(13., 400., 23.);
 pub const AUTHOR: TextStyle = super::brand::geist(14., 550., 21.);
 pub const TIME: TextStyle = super::brand::geist(12., 400., 18.);

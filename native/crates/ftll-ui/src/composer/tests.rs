@@ -1172,6 +1172,7 @@ fn a_missing_sent_image_explains_why_in_place_without_a_banner() {
     assert!(shows(&rt, "Loading…"));
     rt.update(|s, _| assert!(s.ask_sent_images()));
     let (request, command) = recorder.last();
+    let first = request.clone();
     rt.update(move |s, _| {
         s.apply(Update::Failed {
             request,
@@ -1188,6 +1189,14 @@ fn a_missing_sent_image_explains_why_in_place_without_a_banner() {
     assert!(!shows(&rt, "Loading…"));
     assert!(rt.state.store.last_error.is_none());
     assert!(!rt.state.ask_sent_images());
+    rt.click("thumb-retry-u1-1");
+    rt.frame(0.);
+    assert!(rt.state.ask_sent_images());
+    let (again, command) = recorder.last();
+    assert!(matches!(command, Command::AttachmentRead { position: 1, .. }));
+    assert!(!rt.state.ask_sent_images());
+    assert!(shows(&rt, "Loading…"));
+    assert_ne!(again, first);
 }
 
 /// A thread the daemon couldn't send offers Try again, which asks for it

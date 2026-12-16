@@ -127,7 +127,6 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             .children(footer)
     };
     thread
-        .children(images::zoomed(s, th))
         // Agents' visuals (V1)
         .children(crate::visual::expanded(s, th))
 }
@@ -243,15 +242,18 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
-    if key.key == Key::Escape {
-        if s.transcript.zoomed.is_some() {
-            s.transcript.zoom(None);
-            return true;
+    if s.transcript.zoomed.is_some() {
+        match key.key {
+            Key::Escape => s.transcript.zoom(None),
+            Key::Left => images::step(s, false),
+            Key::Right => images::step(s, true),
+            _ => return false,
         }
-        if s.transcript.find.is_some() {
-            s.close_find();
-            return true;
-        }
+        return true;
+    }
+    if key.key == Key::Escape && s.transcript.find.is_some() {
+        s.close_find();
+        return true;
     }
     false
 }
