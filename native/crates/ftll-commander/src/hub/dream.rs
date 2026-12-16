@@ -998,7 +998,7 @@ fn step(core: &mut Core, run: Row, now: Millis, plan: &mut Plan) -> crate::Resul
             run: run.id,
             thread,
             text: if chief::owns(core.conn(), &run.project)? {
-                chief::BRIEF.into()
+                format!("<ftll-dream run=\"{}\">\n{}\n</ftll-dream>", run.id, chief::BRIEF)
             } else {
                 brief(&run, &config)
             },

@@ -83,6 +83,7 @@ pub(super) async fn dream_now(
     let worker = until("the dream's worker briefed", async || {
         let runs = commander.read(hub::dream::audit).await.ok()?;
         let found = runs.into_iter().find(|r| r.id == run)?;
+        assert!(found.state.live(), "dream ended before its brief: {found:?}");
         (found.state == RunState::Running).then_some(found.thread?)
     })
     .await;
