@@ -86,6 +86,7 @@ pub struct Publish {
     pub private: bool,
     pub hooks: Option<ftll_protocol::git::PushHooks>,
     pub remember_hooks: bool,
+    pub hook_options: bool,
     pub sending: Option<RequestId>,
     pub error: Option<String>,
     /// The new repository's address, once published.
@@ -127,7 +128,10 @@ impl Publish {
 
     /// Whether Publish can be pressed: the account is known and nothing is on its way.
     pub fn ready(&self) -> bool {
-        matches!(self.owners, Owners::Known { .. }) && self.sending.is_none() && self.url.is_none()
+        matches!(self.owners, Owners::Known { .. })
+            && self.sending.is_none()
+            && self.url.is_none()
+            && !self.name.text.trim().is_empty()
     }
 }
 
@@ -197,6 +201,7 @@ impl State {
             private: true,
             hooks: None,
             remember_hooks: false,
+            hook_options: false,
             sending: None,
             error: None,
             url: None,
@@ -207,13 +212,23 @@ impl State {
 
     /// Picks the account it lands under; `None` is the sign-in.
     pub fn set_publish_owner(&mut self, owner: Option<String>) {
-        if let Some(dialog) = &mut self.create.publish {
+        if let Some(dialog) = self
+            .create
+            .publish
+            .as_mut()
+            .filter(|d| d.sending.is_none() && d.hooks.is_none() && d.url.is_none())
+        {
             dialog.owner = owner;
         }
     }
 
     pub fn set_publish_private(&mut self, private: bool) {
-        if let Some(dialog) = &mut self.create.publish {
+        if let Some(dialog) = self
+            .create
+            .publish
+            .as_mut()
+            .filter(|d| d.sending.is_none() && d.hooks.is_none() && d.url.is_none())
+        {
             dialog.private = private;
         }
     }
@@ -311,6 +326,7 @@ impl State {
                 dialog.sending = None;
                 self.git.actions.hook_preview = None;
                 dialog.remember_hooks = false;
+                dialog.hook_options = false;
                 dialog.hooks = Some(hooks.clone());
                 return;
             }
