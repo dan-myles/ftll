@@ -65,6 +65,7 @@ to test every push, so `ci.yml` splits it:
   because GitHub's `schedule` events haven't fired for this repo. CI runs fmt, lint and
   `cargo test --workspace` on hosted macOS and Linux. Pushes can't cancel it.
   Start one by hand with `gh workflow run ci.yml --ref main`.
+- At 03:17 UTC the same scheduler starts `nightly.yml` on main via `workflow_dispatch`.
 - **On hosted runners** the two mDNS tests (LAN discovery) skip with a printed reason
   (`FTLL_TEST_NO_LAN_MULTICAST`): hosted VMs don't deliver multicast. Real Macs run them.
 
