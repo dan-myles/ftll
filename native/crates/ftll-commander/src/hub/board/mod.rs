@@ -194,7 +194,7 @@ impl Who {
     fn name(&self) -> String {
         match self {
             Who::User => "You".into(),
-            Who::Commander => "Commander".into(),
+            Who::Commander => "Construct".into(),
             Who::Agent { title, thread, .. } if title.trim().is_empty() => format!("Thread {thread}"),
             Who::Agent { title, .. } => title.clone(),
         }
