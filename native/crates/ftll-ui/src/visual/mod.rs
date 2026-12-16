@@ -435,6 +435,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             continue;
         }
         let command = Command::Visual(VisualCommand::Render {
+            retry: false,
             source,
             dark: key.dark,
             width: key.width,

@@ -59,7 +59,14 @@ pub enum Command {
     /// `source` as a PNG `width` points wide at 2x, in the dark or light theme. Replies
     /// [`Reply::Rendered`]; fails with `BadRequest` and the reason when it can't render.
     #[serde(rename = "visual.render")]
-    Render { source: Source, dark: bool, width: u32 },
+    Render {
+        source: Source,
+        dark: bool,
+        width: u32,
+        /// Discard a remembered failure for this render. A success or a running render is shared.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        retry: bool,
+    },
     /// A short-lived, read-only link to `source` as a page in the dark or light theme, for the
     /// system browser. Replies [`Reply::Link`].
     #[serde(rename = "visual.open")]
@@ -111,9 +118,11 @@ mod tests {
             },
             dark: true,
             width: 640,
+            retry: false,
         });
         let wire = serde_json::to_value(&render).unwrap();
         assert_eq!(wire["command"], "visual.render");
+        assert!(wire.get("retry").is_none());
         assert_eq!(wire["source"]["action"], "chart");
         assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), render);
     }

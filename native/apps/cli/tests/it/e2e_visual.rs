@@ -218,6 +218,7 @@ async fn an_agent_on_the_gateway_posts_a_chart_with_ftll_visual() {
         let started = Instant::now();
         let reply = client
             .command(Command::Visual(visual::Command::Render {
+                retry: false,
                 source: source.clone(),
                 dark,
                 width: 680,

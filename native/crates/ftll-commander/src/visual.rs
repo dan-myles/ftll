@@ -11,7 +11,7 @@
 //!   SHA-256 of what it depends on (the source, the theme, the width, the stylesheet's version):
 //!   the same key renders once, also when two clients ask at the same moment, and is then served
 //!   from memory as the blob it was stored as. Failures are kept too, so a document that is too
-//!   slow isn't tried again on every redraw; only "busy" is not kept.
+//!   slow is tried again only on request. A busy renderer leaves no cached failure.
 //! - **`visual.open`.** The page as a browser shows it, kept for [`LINK_TTL`] under an
 //!   unguessable token and served read-only at `GET /visual/<token>` on the commander's own port
 //!   (beside the webhooks), under a policy that runs and loads nothing.
@@ -157,21 +157,64 @@ impl Visuals {
     /// `source` as a PNG blob: from memory when this key rendered before, joining a render of
     /// the same key already running, or rendering it now.
     pub async fn render(&self, source: &Source, theme: Theme, width: u32) -> Outcome {
+        self.render_request(source, theme, width, false).await
+    }
+
+    async fn render_request(&self, source: &Source, theme: Theme, width: u32, retry: bool) -> Outcome {
         if !(WIDTH.0..=WIDTH.1).contains(&width) {
             return Err(RenderError::Width(width).to_string());
         }
-        let key = key(source, theme, width);
+        self.cached(key(source, theme, width), retry, self.draw(source, theme, width))
+            .await
+    }
+
+    async fn draw(&self, source: &Source, theme: Theme, width: u32) -> Result<Rendered, RenderError> {
+        let job_source = source.clone();
+        let blobs = self.blobs.clone();
+        let (storing, state) = (self.storing.clone(), self.state.clone());
+        self.renderer
+            .run(move || {
+                let doc = document(&job_source, theme, width).map_err(RenderError::Failed)?;
+                let png = ftll_visual::render_blocking(&doc, theme, width)?;
+                // Stored and recorded as one step, so a collection never removes it in between.
+                let _storing = lock(&storing);
+                let blob = blobs
+                    .store(&png.bytes)
+                    .map_err(|e| RenderError::Failed(format!("storing it: {e}")))?;
+                lock(&state).uses.insert(blob.clone(), now());
+                Ok(Rendered {
+                    blob,
+                    width: png.width,
+                    height: png.height,
+                    cut: png.cut,
+                })
+            })
+            .await
+    }
+
+    async fn cached(
+        &self,
+        key: [u8; 32],
+        retry: bool,
+        draw: impl Future<Output = Result<Rendered, RenderError>>,
+    ) -> Outcome {
         let (tx, mut rx) = {
             let mut state = self.lock();
-            if let Some(outcome) = state.done.get(&key).cloned() {
-                if let Ok(rendered) = &outcome {
-                    state.uses.insert(rendered.blob.clone(), now());
-                }
-                return outcome;
-            }
             match state.running.get(&key) {
                 Some(rx) => (None, rx.clone()),
                 None => {
+                    match state.done.get(&key).cloned() {
+                        Some(Ok(rendered)) => {
+                            state.uses.insert(rendered.blob.clone(), now());
+                            return Ok(rendered);
+                        }
+                        Some(Err(why)) if !retry => return Err(why),
+                        Some(Err(_)) => {
+                            state.done.remove(&key);
+                            state.order.retain(|old| *old != key);
+                        }
+                        None => {}
+                    }
                     let (tx, rx) = watch::channel(None);
                     state.running.insert(key, rx.clone());
                     (Some(tx), rx)
@@ -195,28 +238,7 @@ impl Visuals {
             }
         }
         let _clear = Clear(self, key);
-        let job_source = source.clone();
-        let blobs = self.blobs.clone();
-        let (storing, state) = (self.storing.clone(), self.state.clone());
-        let outcome = self
-            .renderer
-            .run(move || {
-                let doc = document(&job_source, theme, width).map_err(RenderError::Failed)?;
-                let png = ftll_visual::render_blocking(&doc, theme, width)?;
-                // Stored and recorded as one step, so a collection never removes it in between.
-                let _storing = lock(&storing);
-                let blob = blobs
-                    .store(&png.bytes)
-                    .map_err(|e| RenderError::Failed(format!("storing it: {e}")))?;
-                lock(&state).uses.insert(blob.clone(), now());
-                Ok(Rendered {
-                    blob,
-                    width: png.width,
-                    height: png.height,
-                    cut: png.cut,
-                })
-            })
-            .await;
+        let outcome = draw.await;
         let keep = !matches!(outcome, Err(RenderError::Busy));
         let outcome = outcome.map_err(|e| match e {
             RenderError::Failed(why) => why,
@@ -303,10 +325,15 @@ fn theme(dark: bool) -> Theme {
 /// `visual.*` from a client.
 pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftll_protocol::Reply, RpcError> {
     let reply = match command {
-        Command::Render { source, dark, width } => {
+        Command::Render {
+            source,
+            dark,
+            width,
+            retry,
+        } => {
             let rendered = commander
                 .visuals()
-                .render(&source, theme(dark), width)
+                .render_request(&source, theme(dark), width, retry)
                 .await
                 .map_err(bad)?;
             Reply::Rendered {
@@ -459,5 +486,60 @@ impl Handler for VisualTool {
             };
             Done::fresh(result)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retry_replaces_only_the_requested_failed_render() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = Blobs::new(dir.path().join("blobs"));
+        let visuals = Visuals::new(blobs.clone());
+        let source = Source::Html {
+            title: "Output".into(),
+            html: "<p>Ready</p>".into(),
+            height: None,
+        };
+        let blocked = dir.path().join("blobs");
+        std::fs::write(&blocked, b"not a directory").unwrap();
+        let render = |theme, width, retry| visuals.render_request(&source, theme, width, retry);
+        let failed = render(Theme::Dark, 680, false).await.unwrap_err();
+        assert!(failed.contains("storing it"), "{failed}");
+        assert!(render(Theme::Light, 680, false).await.is_err());
+        assert!(render(Theme::Dark, 720, false).await.is_err());
+        std::fs::remove_file(blocked).unwrap();
+
+        assert_eq!(render(Theme::Dark, 680, false).await, Err(failed));
+        let recovered = render(Theme::Dark, 680, true).await.unwrap();
+        assert!(blobs.has(&recovered.blob));
+        assert!(render(Theme::Light, 680, false).await.is_err());
+        assert!(render(Theme::Dark, 720, false).await.is_err());
+        let key = key(&source, Theme::Dark, 680);
+        let cached = visuals
+            .cached(key, true, async { panic!("redrew a successful render") })
+            .await;
+        assert_eq!(cached, Ok(recovered));
+    }
+
+    #[tokio::test]
+    async fn concurrent_retries_share_one_render_even_if_it_fails_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let visuals = Visuals::new(Blobs::new(dir.path().into()));
+        let key = [1; 32];
+        let failed = visuals
+            .cached(key, false, async { Err(RenderError::Failed("first".into())) })
+            .await;
+        assert_eq!(failed, Err("first".into()));
+        let retry = visuals.cached(key, true, async {
+            tokio::task::yield_now().await;
+            Err(RenderError::Failed("second".into()))
+        });
+        let other = visuals.cached(key, true, async { panic!("started a second render") });
+        let (first, second) = tokio::join!(biased; retry, other);
+        assert_eq!(first, Err("second".into()));
+        assert_eq!(second, first);
     }
 }

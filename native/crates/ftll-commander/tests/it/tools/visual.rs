@@ -86,6 +86,7 @@ async fn an_agents_visual_posts_to_its_thread_renders_once_and_opens_as_a_safe_p
     // The same render is one blob, asked once or by two clients at once; the light theme and
     // another width are others.
     let render = |dark, width| wire::Command::Render {
+        retry: false,
         source: item.clone(),
         dark,
         width,
@@ -159,6 +160,7 @@ async fn an_agents_visual_posts_to_its_thread_renders_once_and_opens_as_a_safe_p
     let error = visual(
         &mut app,
         wire::Command::Render {
+            retry: false,
             source: crowded,
             dark: true,
             width: 680,
@@ -175,6 +177,7 @@ async fn an_agents_visual_posts_to_its_thread_renders_once_and_opens_as_a_safe_p
     match visual(
         &mut app,
         wire::Command::Render {
+            retry: false,
             source: tall,
             dark: true,
             width: 680,
@@ -201,6 +204,7 @@ async fn an_old_render_is_collected_unless_an_artifact_shares_its_blob() {
         ..
     } = fleet().await;
     let render = |html: &str| wire::Command::Render {
+        retry: false,
         source: Source::Html {
             title: "Render".into(),
             html: html.into(),

@@ -26,9 +26,10 @@ transcript card ◀── blob (PNG) ◀── visual.render ◀── app ─�
   asks `visual.render { source, dark, width }`, gets a blob id, fetches the PNG on a lane and
   decodes it off the UI thread. Stylo never runs in the app's frame.
 - **Cached by content.** A render is keyed by the SHA-256 of the source, the theme, the width
-  and the stylesheet's version. One key renders once, also when two clients ask at the same
-  moment. Renders are blobs in the construct's blob store. Failures are remembered too, so a
-  document that is too slow isn't tried on every redraw.
+  and the stylesheet's version. Concurrent requests share the same render. The construct
+  stores successful PNGs as blobs and remembers failures so a slow document stays idle on
+  redraw. Only an explicit `visual.render` with `retry: true` clears a cached failure for
+  that key. Omit `retry` for a normal read.
 - **Collected.** A transcript names a visual by its source, so a render is only a cache. The
   construct records each render's blob and when it was last rendered or served, and every six
   hours (and when it opens) removes those unused for a week. A render whose bytes are also an

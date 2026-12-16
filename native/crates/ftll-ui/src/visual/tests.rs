@@ -55,7 +55,13 @@ impl Recorder {
         let sent = std::mem::take(&mut *self.sent.lock().unwrap());
         sent.into_iter()
             .filter_map(|(id, c)| match c {
-                Command::Visual(VisualCommand::Render { source, dark, width }) => {
+                Command::Visual(VisualCommand::Render {
+                    source,
+                    dark,
+                    width,
+                    retry,
+                }) => {
+                    assert!(!retry, "a redraw should never force a retry");
                     Some((id, source, dark, width))
                 }
                 _ => None,
