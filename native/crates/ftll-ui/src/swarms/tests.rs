@@ -38,7 +38,7 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     let mut rt = Runtime::new(
         state,
         view,
-        (1180.0, 760.0),
+        (1440.0, 1000.0),
         Env {
             system_dark: true,
             scale: 2.0,
@@ -76,6 +76,17 @@ fn the_rail_opens_every_swarm_and_new_swarm_asks_which_repo() {
         "its running batch shows under it"
     );
 
+    press(&mut rt, "swarms-filter-Paused");
+    assert!(rt.find("swarms-row-named-triage").is_some());
+    assert!(rt.find("swarms-row-p-ftll").is_none());
+    press(&mut rt, "swarms-filter-Finished");
+    assert!(rt.find("swarms-row-named-snaps").is_some());
+    assert!(rt.find("swarms-row-named-triage").is_none());
+    press(&mut rt, "swarms-filter-Active");
+    assert!(rt.find("swarms-row-p-ftll").is_some());
+    assert!(rt.find("swarms-row-named-parity-19b").is_some());
+    assert!(rt.find("swarms-row-named-snaps").is_none());
+
     // New swarm: the sheet asks for the repo, and creates the swarm in the one picked.
     press(&mut rt, "swarms-new");
     assert!(rt.find("named-swarm-repo").is_some(), "the sheet asks which repo");
@@ -88,7 +99,28 @@ fn the_rail_opens_every_swarm_and_new_swarm_asks_which_repo() {
         .find(|p| p.name == "website")
         .map(|p| p.id.clone())
         .expect("a website repo");
-    press(&mut rt, "named-swarm-repo-website");
+    press(&mut rt, "named-swarm-repo");
+    press(&mut rt, "named-swarm-repo-p-ftll");
+    press(&mut rt, "named-swarm-lead");
+    press(&mut rt, "named-swarm-model-openai/codex");
+    press(&mut rt, "named-swarm-placement");
+    assert!(rt.find("named-swarm-hosts").is_some());
+    let create = rt.state.hub.captains.create.as_ref().unwrap();
+    assert_eq!(create.model.text, "openai/codex");
+    press(&mut rt, "named-swarm-placement");
+    press(&mut rt, "named-swarm-repo");
+    press(&mut rt, &format!("named-swarm-repo-{website}"));
+    assert!(
+        rt.state
+            .hub
+            .captains
+            .create
+            .as_ref()
+            .unwrap()
+            .model
+            .text
+            .is_empty()
+    );
     rt.update(|s: &mut State, _| {
         let create = s.hub.captains.create.as_mut().expect("the sheet");
         create.name = rune::TextEdit::new("Docs");
@@ -114,6 +146,9 @@ fn the_rail_opens_every_swarm_and_new_swarm_asks_which_repo() {
     // Start a batch: the batch sheet, which picks its swarm.
     rt.update(|s: &mut State, _| s.hub.captains.create = None);
     rt.frame(1.0 / 60.0);
+    press(&mut rt, "swarms-new");
+    press(&mut rt, "named-swarm-close");
+    assert!(rt.state.hub.captains.create.is_none());
     press(&mut rt, "swarms-start-batch");
     assert!(rt.state.hub.batches.start.is_some(), "the batch sheet opens");
     rt.update(|s: &mut State, _| s.close_start_batch());

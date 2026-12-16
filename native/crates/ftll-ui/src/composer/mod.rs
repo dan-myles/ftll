@@ -248,21 +248,18 @@ impl State {
         }
     }
 
-    /// Fetches the project's models and slash commands once, so the toolbar can show them.
-    pub(crate) fn load_catalog(&mut self) {
-        let Some(project) = self.current_project() else {
-            return;
-        };
-        // Usage limits (U6)
-        self.load_limits(project.clone());
-        let asking = |asked: &HashMap<RequestId, Asked>, what: &Asked| asked.values().any(|a| a == what);
+    pub(crate) fn load_project_models(&mut self, project: &ProjectId) {
         // An empty list is asked again: OpenCode may still have been loading.
         if !self
             .composer
             .models
-            .get(&project)
+            .get(project)
             .is_some_and(|m| !m.models.is_empty())
-            && !asking(&self.composer.asked, &Asked::Models(project.clone()))
+            && !self
+                .composer
+                .asked
+                .values()
+                .any(|a| matches!(a, Asked::Models(id) if id == project))
         {
             self.composer_ask(
                 Command::ModelList {
@@ -271,6 +268,17 @@ impl State {
                 Asked::Models(project.clone()),
             );
         }
+    }
+
+    /// Fetches the project's models and slash commands once, so the toolbar can show them.
+    pub(crate) fn load_catalog(&mut self) {
+        let Some(project) = self.current_project() else {
+            return;
+        };
+        // Usage limits (U6)
+        self.load_limits(project.clone());
+        let asking = |asked: &HashMap<RequestId, Asked>, what: &Asked| asked.values().any(|a| a == what);
+        self.load_project_models(&project);
         if !self.composer.commands.contains_key(&project)
             && !asking(&self.composer.asked, &Asked::Commands(project.clone()))
         {

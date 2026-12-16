@@ -5,14 +5,16 @@
 use crate::i18n::Translate;
 use rune::{El, ScrollSpec, col, el, row};
 
-use super::{repo_of, running};
+use super::{Filter, belongs, repo_of, running};
 use crate::app::State;
 use crate::sidebar::orchestrators::Orchestrator;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, motion, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, space, text};
+use ftll_design::theme::brand::{self, palette};
+use ftll_protocol::swarm::BatchState;
 
-/// The list's measure.
-const MEASURE: f32 = 720.0;
+const TITLE: rune::TextStyle = brand::geist(32., 450., 40.).tracking(-1.12);
+const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
 
 /// What a swarm is, in one line (K2's words, C1).
 pub const SWARM: &str =
@@ -20,68 +22,46 @@ pub const SWARM: &str =
 /// What a batch is, in one line.
 pub const BATCH: &str = "A batch runs one brief over many items at once, a thread for each.";
 
-/// The screen's title row in the L frame's top bar: its name, and how many are working.
-pub fn bar_title(s: &State, th: &Theme) -> El {
-    let working = s.orchestrators.iter().filter(|o| o.running).count();
-    let batches: usize = s.orchestrators.iter().map(|o| running(s, o).len()).sum();
-    let mut said = Vec::new();
-    if working > 0 {
-        said.push(localized!(th, "{working} working", "{working} trabajando"));
-    }
-    if batches > 0 {
-        said.push(match batches {
-            1 => th.tr("1 batch running").to_owned(),
-            n => localized!(th, "{n} batches running", "{n} lotes en marcha"),
-        });
-    }
+pub fn bar_title(_: &State, th: &Theme) -> El {
     row()
         .key("swarms-title")
         .h_full()
-        .px(space::X5)
-        .gap(space::X3)
+        .px(space::X4)
         .center_y()
-        .child(text::line(th, th.tr("Swarms"), text::UI_STRONG).color(th.ink))
-        .children((!said.is_empty()).then(|| {
-            motion::words(
-                th,
-                text::clipped(th, said.join(", "), text::UI)
-                    .key(format!("swarms-working.{working}.{batches}"))
-                    .color(th.ink3)
-                    .shrink(),
-            )
-        }))
+        .child(text::line(th, th.tr("Swarms"), brand::geist(14., 540., 21.)).color(palette(th).foreground))
 }
 
-/// The screen, filling the main column.
-pub fn view(s: &State, th: &Theme) -> El {
+pub fn view(s: &State, th: &Theme, width: f32) -> El {
+    let wide = width >= 820. * th.text_scale;
     let body = if s.orchestrators.is_empty() {
         empty(s, th)
     } else {
-        list(s, th)
+        list(s, th, wide)
     };
     col()
         .key("swarms")
         .role("main")
         .label(th.tr("Swarms"))
-        .grow(1.0)
+        .grow(1.)
         .shrink()
         .w_full()
-        .h(0.0)
+        .h(0.)
+        .fill(palette(th).background)
         .child(
             col()
                 .key("swarms-scroll")
                 .w_full()
-                .grow(1.0)
-                .h(0.0)
+                .grow(1.)
+                .h(0.)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(
                     col()
                         .w_full()
-                        .max_w(MEASURE)
-                        .px(space::X8)
-                        .py(space::X6)
-                        .gap(space::X5)
+                        .px(if wide { 54. } else { space::X5 })
+                        .py(45.)
+                        .gap(26.)
                         .child(head(s, th))
+                        .child(body)
                         .children(has_repo(s).then(|| {
                             row().child(
                                 theme::button(
@@ -94,8 +74,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                                     s.ask_commander_for_swarm();
                                 }),
                             )
-                        }))
-                        .child(body),
+                        })),
                 ),
         )
 }
@@ -108,36 +87,38 @@ fn has_repo(s: &State) -> bool {
         .any(|p| !p.sidebar.scratch && !p.sidebar.archived)
 }
 
-/// The heading, and the two ways to start something when there is a repo to start it in.
 fn head(s: &State, th: &Theme) -> El {
-    let repos = has_repo(s);
-    let swarms = !s.orchestrators.is_empty();
-    let mut actions = row().gap(space::X2).center_y();
-    if swarms {
-        actions = actions.child(
-            theme::button(th, "swarms-start-batch", th.tr("Start a batch"), Tone::Secondary)
-                .on_press(|s: &mut State| s.start_batch(None)),
-        );
-    }
-    // With none yet, the empty state below holds the one way to start.
-    if repos && swarms {
-        actions = actions.child(
-            theme::button(th, "swarms-new", th.tr("New swarm"), Tone::Primary)
-                .on_press(State::new_swarm_anywhere),
-        );
-    }
+    let p = palette(th);
     row()
         .key("swarms-head")
         .w_full()
-        .gap(space::X4)
+        .gap(space::X3)
         .center_y()
+        .flex_wrap()
         .child(
-            text::display(th, th.tr("Swarms"))
-                .color(th.ink)
-                .grow(1.0)
-                .shrink(),
+            col()
+                .gap(6.)
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .child(text::line(th, th.tr("Swarms"), TITLE).color(p.foreground))
+                .child(
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Coordinate work across repos and machines.",
+                            "Coordina el trabajo entre repositorios y equipos."
+                        ),
+                        brand::geist(15., 400., 23.),
+                    )
+                    .color(p.muted_foreground),
+                ),
         )
-        .child(actions)
+        .children((has_repo(s) && !s.orchestrators.is_empty()).then(|| {
+            theme::button(th, "swarms-new", th.tr("New swarm"), Tone::Primary)
+                .on_press(State::new_swarm_anywhere)
+        }))
 }
 
 /// No swarm yet: what a swarm and a batch are, then the next step. With no repo, adding one is the
@@ -165,92 +146,282 @@ fn empty(s: &State, th: &Theme) -> El {
         .child(row().pt(space::X2).child(next))
 }
 
-/// Every swarm, each with its running batches under it.
-fn list(s: &State, th: &Theme) -> El {
-    let mut list = col().key("swarms-list").w_full().gap(space::X4);
-    for swarm in &s.orchestrators {
-        list = list.child(motion::unfold_late(entry(s, th, swarm)));
-    }
-    // What a swarm and a batch are stays a line away, quieter, under the list.
-    list.child(
-        text::para(th, format!("{} {}", th.tr(SWARM), th.tr(BATCH)), text::UI)
-            .key("swarms-about")
-            .color(th.ink3),
-    )
+struct Activity<'a> {
+    swarm: &'a Orchestrator,
+    filter: Filter,
+    waiting: bool,
+    at: i64,
 }
 
-fn entry(s: &State, th: &Theme, swarm: &Orchestrator) -> El {
-    let status = if swarm.waits() {
-        Status::Waiting
-    } else if swarm.running {
-        Status::Running
+fn activity<'a>(s: &State, swarm: &'a Orchestrator) -> Activity<'a> {
+    let (lead, events, workers, mut at) = if let Some(c) = swarm.captain.as_ref().and_then(|id| s.captain(id))
+    {
+        (
+            &c.thread,
+            &c.wakes,
+            &c.crew,
+            c.session_started_at.max(c.created_at),
+        )
+    } else if let Some(h) = s.store.hubs.hubs.iter().find(|h| h.project.as_str() == swarm.id) {
+        (&h.pm, &h.wakes, &h.workers, h.session_started_at)
     } else {
-        Status::Idle
+        return Activity {
+            swarm,
+            filter: Filter::All,
+            waiting: false,
+            at: 0,
+        };
     };
-    // Under its name: what it is for, then its repo and how busy it is.
-    let mut meta = vec![repo_of(s, swarm)];
-    meta.push(match swarm.agents {
-        1 => th.tr("1 agent").to_owned(),
-        n => localized!(th, "{n} agents", "{n} agentes"),
-    });
-    if swarm.paused {
-        meta.push(th.tr("paused").to_owned());
-    } else if swarm.waiting > 0 {
-        meta.push(localized!(
-            th,
-            "{} waiting on you",
-            "{} pendientes",
-            swarm.waiting
-        ));
+    for thread in lead.iter().chain(workers.iter().map(|w| &w.thread)) {
+        if let Some(t) = s.store.shell.thread(thread) {
+            at = at.max(t.updated_at);
+        }
     }
-    meta.retain(|m| !m.is_empty());
-    let opens = swarm.clone();
-    let row = motion::hover(
-        row()
-            .key(format!("swarms-row-{}", swarm.id))
-            .role("button")
-            .label(swarm.name.clone())
-            .focusable(true)
-            .hit()
-            .w_full()
-            .px(space::X3)
-            .py(space::X2)
-            .gap(space::X3)
-            .radius(theme::radius::CONTROL)
-            .child(parts::mark(th, status))
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .gap(space::X1)
-                    .child(text::clipped(th, swarm.name.clone(), text::UI_STRONG).color(th.ink))
-                    .children((!swarm.goal.is_empty()).then(|| {
-                        text::clipped(th, swarm.goal.clone(), text::UI)
-                            .key(format!("swarms-goal-{}", swarm.id))
-                            .color(th.ink2)
-                    }))
-                    .child(
-                        text::clipped(th, meta.join(", "), text::UI)
-                            .key(format!("swarms-meta-{}", swarm.id))
-                            .color(th.ink3),
-                    ),
+    if let Some(wake) = events.first() {
+        at = at.max(wake.at);
+    }
+    let mut active = swarm.running;
+    let mut waiting = swarm.waiting > 0;
+    let mut latest = None;
+    for batch in s.store.hubs.batches.iter().filter(|b| belongs(swarm, b)) {
+        if latest.is_none_or(|(at, _)| batch.created_at > at) {
+            latest = Some((batch.created_at, batch.state));
+        }
+        at = at.max(batch.ended_at.unwrap_or(batch.created_at));
+        if batch.state == BatchState::Running {
+            active = true;
+            waiting |= batch.rollup().waiting > 0;
+            for item in &batch.items {
+                at = at.max(item.ended_at.or(item.started_at).unwrap_or_default());
+            }
+        }
+    }
+    // Long-lived swarms can be idle between turns without having finished a batch.
+    let filter = if swarm.paused {
+        Filter::Paused
+    } else if waiting || active {
+        Filter::Active
+    } else if matches!(latest, Some((_, BatchState::Done))) {
+        Filter::Finished
+    } else {
+        Filter::All
+    };
+    Activity {
+        swarm,
+        filter,
+        waiting,
+        at,
+    }
+}
+
+fn list(s: &State, th: &Theme, wide: bool) -> El {
+    let rows: Vec<_> = s.orchestrators.iter().map(|swarm| activity(s, swarm)).collect();
+    let p = palette(th);
+    let visible = |filter| {
+        rows.iter()
+            .filter(move |r| filter == Filter::All || filter == r.filter)
+    };
+    let tabs = row()
+        .role("tablist")
+        .w_full()
+        .gap(space::X6)
+        .border_sides(glass::BOTTOM, p.border)
+        .flex_wrap()
+        .children(
+            [
+                (Filter::All, localized!(th, "All swarms", "Todos los enjambres")),
+                (Filter::Active, localized!(th, "Active", "Activos")),
+                (Filter::Paused, localized!(th, "Paused", "En pausa")),
+                (Filter::Finished, localized!(th, "Finished", "Finalizados")),
+            ]
+            .into_iter()
+            .map(|(filter, label)| {
+                let on = s.swarms.filter == filter;
+                let n = visible(filter).count();
+                let tab = row()
+                    .key(format!("swarms-filter-{filter:?}"))
+                    .h(54.)
+                    .role("tab")
+                    .label(label.clone())
+                    .checked(on)
+                    .focusable(true)
+                    .hit()
+                    .center_y()
+                    .gap(space::X2);
+                let color = if on { p.foreground } else { p.muted_foreground };
+                let tab = if on {
+                    tab.border_sides([0., 0., 2., 0.], color)
+                } else {
+                    motion::hover(tab, p.accent)
+                };
+                tab.child(
+                    text::line(th, label, if on { brand::geist(14., 550., 21.) } else { LABEL }).color(color),
+                )
+                .child(motion::count(
+                    th,
+                    format!("swarms-count-{filter:?}"),
+                    n,
+                    LABEL,
+                    color,
+                ))
+                .on_press(move |s: &mut State| s.swarms.filter = filter)
+            }),
+        );
+    let caption = |label: &str| text::line(th, label, text::UI).color(p.muted_foreground);
+    let columns = row()
+        .h(42.)
+        .w_full()
+        .gap(space::X3)
+        .px(space::X2)
+        .center_y()
+        .child(caption(th.tr("Swarm")).grow(1.).w(0.))
+        .child(caption(th.tr("Status")).w(144.))
+        .child(caption(th.tr("Agents")).w(94.))
+        .child(caption(&localized!(th, "Last activity", "Última actividad")).w(128.))
+        .child(el().w(space::X5));
+    let mut table = col()
+        .w_full()
+        .key("swarms-list")
+        .children(wide.then_some(columns));
+    if visible(s.swarms.filter).next().is_none() {
+        table = table.child(
+            text::para(
+                th,
+                localized!(th, "No swarms in this view.", "No hay enjambres en esta vista."),
+                brand::BODY,
+            )
+            .key("swarms-filter-empty")
+            .color(p.muted_foreground),
+        );
+    }
+    col()
+        .w_full()
+        .gap(26.)
+        .child(tabs)
+        .child(table.children(visible(s.swarms.filter).map(|a| motion::unfold_late(entry(s, th, a, wide)))))
+        .child(
+            row().child(
+                theme::button(th, "swarms-start-batch", th.tr("Start a batch"), Tone::Secondary)
+                    .on_press(|s: &mut State| s.start_batch(None)),
             ),
-        th.hover,
+        )
+}
+
+fn entry(s: &State, th: &Theme, a: &Activity<'_>, wide: bool) -> El {
+    let swarm = a.swarm;
+    let p = palette(th);
+    let (mark, label) = match a.filter {
+        Filter::Paused => (Status::Idle, th.tr("Paused")),
+        Filter::Active if a.waiting => (Status::Waiting, th.tr("Needs you")),
+        Filter::Active => (Status::Running, th.tr("Running")),
+        Filter::Finished => (Status::Done, th.tr("Finished")),
+        Filter::All => (Status::Idle, th.tr("Idle")),
+    };
+    let status =
+        row()
+            .gap(9.)
+            .center_y()
+            .child(parts::mark(th, mark))
+            .child(text::line(th, label, LABEL).color(if mark == Status::Waiting {
+                p.signal
+            } else {
+                p.foreground
+            }));
+    let now = s.sidebar.now();
+    let when = if a.at <= 0 {
+        th.tr("No activity yet.").into()
+    } else if now - a.at < 60_000 {
+        localized!(th, "Just now", "Ahora")
+    } else {
+        let age = crate::sidebar::threads::ago(th.language, now, a.at);
+        localized!(th, "{age} ago", "hace {age}")
+    };
+    let goal = if swarm.goal.is_empty() {
+        repo_of(s, swarm)
+    } else {
+        swarm.goal.clone()
+    };
+    let agents = motion::count(
+        th,
+        format!("swarms-agents-{}", swarm.id),
+        swarm.agents,
+        LABEL,
+        p.foreground,
+    );
+    let last = text::line(th, when, LABEL).color(p.muted_foreground);
+    let mut title = col()
+        .w(0.)
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .gap(space::X1)
+        .child(
+            text::clipped(th, &swarm.name, brand::geist(17., 520., 26.))
+                .w_full()
+                .color(p.foreground),
+        )
+        .child(
+            text::clipped(th, goal, LABEL)
+                .key(format!("swarms-goal-{}", swarm.id))
+                .w_full()
+                .color(p.muted_foreground),
+        );
+    let opens = swarm.clone();
+    let base = row()
+        .key(format!("swarms-row-{}", swarm.id))
+        .role("button")
+        .label(swarm.name.clone())
+        .hit()
+        .focusable(true)
+        .w_full()
+        .px(space::X2)
+        .min_h(96.)
+        .gap(space::X3)
+        .center_y()
+        .border_sides(glass::TOP, p.border);
+    let base = if wide {
+        base.child(title)
+            .child(status.w(144.))
+            .child(row().w(94.).child(agents))
+            .child(last.w(128.))
+    } else {
+        title = title.child(
+            row()
+                .gap(space::X3)
+                .center_y()
+                .flex_wrap()
+                .child(status)
+                .child(agents)
+                .child(text::line(th, th.tr("Agents"), text::UI).color(p.muted_foreground))
+                .child(last),
+        );
+        base.child(title)
+    };
+    let open = motion::hover(
+        base.child(
+            row()
+                .w(space::X5)
+                .child(icon::small(&icon::CHEVRON_RIGHT, p.muted_foreground)),
+        ),
+        p.accent,
     )
     .on_press(move |s: &mut State| s.open_swarm_from_list(&opens));
-    let now = s.sidebar.now();
     col()
         .key(format!("swarms-entry-{}", swarm.id))
         .w_full()
-        .gap(space::X2)
-        .child(row)
+        .child(open)
         .children(running(s, swarm).into_iter().map(|batch| {
-            // A newer batch can arrive above this one. Keep the progress cells with their batch.
-            motion::unfold_late(
-                el().key(format!("swarms-batch-{}", batch.id))
-                    .w_full()
-                    .pl(space::X5)
-                    .child(crate::captains::swarm::card(th, batch, now)),
-            )
+            let id = batch.id.clone();
+            let r = batch.rollup();
+            let summary = localized!(
+                th,
+                "{} · {} of {} done",
+                "{} · {} de {} listas",
+                batch.title,
+                r.done,
+                batch.items.len()
+            );
+            theme::button(th, &format!("batch-card-{id}"), &summary, Tone::Quiet)
+                .on_press(move |s: &mut State| s.open_batch(id.clone()))
         }))
 }

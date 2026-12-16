@@ -2,7 +2,7 @@
 //! The user (2026-12-15, on a client Mac): "are swarms not on my build right now? how to make
 //! one?". They lived only in a project's menu and on a swarm's own page.
 //!
-//! - **The rail** has a Swarms entry beside Issues ([`view::rail_button`]).
+//! - **The rail** has a Swarms entry beside Issues.
 //! - **The screen** ([`view::view`]) lists every swarm (each repo's own and the named ones, as the
 //!   sidebar has them in `State::orchestrators`) with its running batches under it, and offers New
 //!   swarm and Start a batch. With none, it says in a line each what a swarm and a batch are; with
@@ -29,12 +29,23 @@ use crate::sidebar::orchestrators::Orchestrator;
 pub struct SwarmsUi {
     /// The screen takes the main column.
     pub open: bool,
+    filter: Filter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Filter {
+    #[default]
+    All,
+    Active,
+    Paused,
+    Finished,
 }
 
 impl State {
     /// Shows the Swarms screen: one screen in the main column at a time.
     pub fn open_swarms(&mut self) {
         self.swarms.open = true;
+        self.swarms.filter = Filter::All;
         self.machines.open = false;
         self.feedback.open = false;
         self.sidebar.settings = false;
@@ -68,6 +79,14 @@ impl State {
     }
 }
 
+fn belongs(swarm: &Orchestrator, batch: &Batch) -> bool {
+    match (&swarm.captain, &batch.owner) {
+        (Some(id), Owner::Named { captain }) => id == captain,
+        (None, Owner::Project) => batch.project.as_str() == swarm.id,
+        _ => false,
+    }
+}
+
 /// `swarm`'s batches still running, newest first.
 pub fn running<'a>(s: &'a State, swarm: &Orchestrator) -> Vec<&'a Batch> {
     let mut batches: Vec<&Batch> = s
@@ -76,11 +95,7 @@ pub fn running<'a>(s: &'a State, swarm: &Orchestrator) -> Vec<&'a Batch> {
         .batches
         .iter()
         .filter(|b| b.state == BatchState::Running)
-        .filter(|b| match (&swarm.captain, &b.owner) {
-            (Some(captain), Owner::Named { captain: of }) => captain == of,
-            (None, Owner::Project) => b.project.as_str() == swarm.id,
-            _ => false,
-        })
+        .filter(|b| belongs(swarm, b))
         .collect();
     batches.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     batches
