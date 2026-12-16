@@ -3,6 +3,8 @@
 //! (`{"bench":"ui",...}`) so runs compare, and the budget tests assert docs/DESIGN.md §8's
 //! budgets. Release only: `cargo test --release -p ftll-ui --test it perf:: -- --nocapture`.
 
+mod paper;
+
 use std::time::{Duration, Instant};
 
 use ftll_client::{Topic, Update};
