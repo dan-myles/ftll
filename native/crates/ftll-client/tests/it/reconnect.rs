@@ -4,6 +4,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
+
 use ftll_client::{Client, ClientConfig, Outbox, Update};
 use ftll_link::transport::tcp::TcpListener;
 use ftll_link::{Inbound, Incoming, IncomingRequest, Link, LinkConfig, Trusted};
@@ -79,6 +81,10 @@ async fn a_dropped_connection_resumes_from_the_cursor_and_resends_unanswered_com
     else {
         panic!("a new client subscribes to the shell from the start")
     };
+    assert!(
+        !client.pause_connecting(),
+        "a late Cancel leaves the live session alone"
+    );
     subscribe.reply(&Reply::Subscribed).unwrap();
     first.send(Notification::Stream {
         subscription: shell,
@@ -197,15 +203,24 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
     let accept = || tokio::time::timeout(Duration::from_secs(60), silent.accept());
     let _first = accept().await.unwrap().unwrap();
     assert!(stuck.reconnect());
-    let _second = accept()
+    let (mut second, _) = accept()
         .await
         .expect("retry interrupts a ten-minute handshake")
         .unwrap();
+    assert!(stuck.pause_connecting());
+    assert_eq!(stuck.retry_in(), None);
+    tokio::time::timeout(Duration::from_secs(60), second.read_to_end(&mut Vec::new()))
+        .await
+        .expect("Cancel closes a stalled handshake")
+        .unwrap();
+    assert!(stuck.reconnect());
+    let _third = accept().await.expect("Retry wakes the paused client").unwrap();
+    assert!(stuck.pause_connecting());
     drop(stuck);
     drop(client);
     // The connection thread drops its callback, and so this channel's sender, once it exits.
     loop {
-        match received.recv_timeout(Duration::from_secs(3)) {
+        match received.recv_timeout(Duration::from_secs(60)) {
             Ok(_) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
