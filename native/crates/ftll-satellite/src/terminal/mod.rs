@@ -118,9 +118,16 @@ impl Term {
     }
 
     pub fn info(&self) -> TerminalInfo {
+        self.snapshot().0
+    }
+
+    /// The size in an attach reply and the resize count it covers.
+    fn snapshot(&self) -> (TerminalInfo, u64) {
         let mut info = lock(&self.info).clone();
-        info.status = self.state.borrow().status;
-        info
+        let state = self.state.borrow();
+        info.status = state.status;
+        info.size = state.size;
+        (info, state.resized)
     }
 
     /// Where input goes, while the terminal runs.
@@ -139,13 +146,15 @@ impl Term {
                 "that terminal size is out of range",
             ));
         }
-        if self.state.borrow().size == size {
+        // Serialize the PTY change and its publication across competing clients.
+        let mut info = lock(&self.info);
+        if info.size == size {
             return Ok(());
         }
         if let Some(running) = lock(&self.running).as_ref() {
             pty::resize(running.master.as_ref(), size).map_err(failed)?;
         }
-        lock(&self.info).size = size;
+        info.size = size;
         self.state.send_modify(|state| {
             state.size = size;
             state.resized += 1;

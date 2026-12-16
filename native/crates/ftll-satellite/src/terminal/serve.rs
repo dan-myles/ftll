@@ -121,8 +121,11 @@ async fn attach<B: Backend>(
             return;
         }
     };
+    // A second client may resize the PTY before this one accepts the lane.
+    // Follow changes since the size we reported, including that interval.
+    let (info, resized) = term.snapshot();
     let reply = Reply::TerminalAttached {
-        terminal: term.info(),
+        terminal: info,
         ticket,
         from,
         reset,
@@ -133,13 +136,19 @@ async fn attach<B: Backend>(
     let Ok(lane) = pending.accepted().await else {
         return;
     };
-    if let Err(error) = follow(term, lane, from, reset).await {
+    if let Err(error) = follow(term, lane, from, reset, resized).await {
         tracing::debug!(%thread, %terminal, %error, "a terminal attach ended");
     }
 }
 
 /// Serves one attach until the terminal ends or the app lets go of the lane.
-async fn follow(term: Arc<Term>, lane: Lane, from: u64, reset: bool) -> Result<(), LinkError> {
+async fn follow(
+    term: Arc<Term>,
+    lane: Lane,
+    from: u64,
+    reset: bool,
+    mut resized: u64,
+) -> Result<(), LinkError> {
     let (mut tx, mut rx) = lane.split();
     // Input: the app's bytes, in order, to the PTY. Ends when the app finishes its side or the
     // terminal stops taking input.
@@ -162,7 +171,6 @@ async fn follow(term: Arc<Term>, lane: Lane, from: u64, reset: bool) -> Result<(
 
     let mut state = term.state.subscribe();
     let mut cursor = from;
-    let mut resized = state.borrow().resized;
     if reset {
         replay_from_start(&term, &mut tx, &mut cursor).await?;
     }

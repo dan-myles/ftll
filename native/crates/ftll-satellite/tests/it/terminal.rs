@@ -156,6 +156,10 @@ async fn attach(
             after,
         })
         .await?;
+    Ok(accept(client, reply).await)
+}
+
+async fn accept(client: &Client, reply: Reply) -> Attached {
     let Reply::TerminalAttached {
         terminal: info,
         ticket,
@@ -166,7 +170,7 @@ async fn attach(
         panic!("an attach answers with its lane: {reply:?}")
     };
     let lane = client.link().accept_lane(&ticket).await.unwrap();
-    Ok(Attached {
+    Attached {
         info,
         from,
         reset,
@@ -176,7 +180,7 @@ async fn attach(
         offset: from,
         received: 0,
         frames: Vec::new(),
-    })
+    }
 }
 
 const SIZE: Size = Size::new(80, 24);
@@ -221,7 +225,15 @@ async fn a_resize_reaches_the_pty_and_other_attaches() {
         .await
         .unwrap();
     let mut other = Client::connect(s.daemon.addr).await;
-    let mut b = attach(&mut other, &s.thread, &term, SIZE, false, None)
+    // Leave B's lane pending until after the resize. Its reply still says 80 by 24.
+    let pending = other
+        .request(Request::TerminalAttach {
+            thread: s.thread.clone(),
+            terminal: term.clone(),
+            size: SIZE,
+            open: None,
+            after: None,
+        })
         .await
         .unwrap();
     let reply = s
@@ -233,6 +245,8 @@ async fn a_resize_reaches_the_pty_and_other_attaches() {
         })
         .await;
     assert_eq!(reply, Ok(Reply::Accepted));
+    let mut b = accept(&other, pending).await;
+    assert_eq!(b.info.size, SIZE);
     a.write("stty size\n").await;
     a.until_text("30 100").await;
     b.until("the resize", |b| {
