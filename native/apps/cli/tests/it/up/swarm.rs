@@ -114,7 +114,7 @@ async fn drive(app: &mut Client, id: &CaptainId) {
 }
 
 async fn crew_question(app: &mut Client, watch: &mut Client, thread: &Thread, id: &CaptainId) {
-    let prompt = r#"Use only ftll_ask_user. Ask exactly "Which label?" with options Red and Blue.
+    let prompt = r#"Use only ftll_ask_user. Ask exactly "Which label?" with options Red and Blue. Include a decision_card with context, why_human, a source link and consequences for both labels.
 Wait for the answer, then reply with that word alone."#;
     app.command(Command::MessageSend {
         thread: thread.id.clone(),

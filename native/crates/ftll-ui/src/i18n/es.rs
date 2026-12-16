@@ -6,6 +6,11 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Open Commander before pausing it." => "Abre Commander antes de pausarlo.",
         "Resume Commander to send your draft." => "Reanuda Commander para enviar el borrador.",
         "Message your commander" => "Escribe a tu comandante",
+        "Needs your call" => "Requiere tu decisión",
+        "Review decision" => "Revisar decisión",
+        "Only you can change these instructions. Promote adds this text. Dismiss leaves them as they are." => {
+            "Solo tú puedes cambiar estas instrucciones. Incorporar añade el texto. Descartar las deja como están."
+        }
         "Promote" => "Incorporar",
         "Open Commander" => "Abrir Commander",
         "Ask Commander to start one" => "Pedirle a Commander que inicie uno",

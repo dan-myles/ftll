@@ -3,8 +3,11 @@
 C1 is in progress. After an independent review (§16), we built the read and action tools,
 decisions and errands. The app calls it **Commander**. The code and protocol call it the **chief**.
 
-**Words.** This doc uses the app's terms: a **swarm** is a project's hub with its PM, a **named
-swarm** is a captain, and a **batch** is a declared fan-out (`swarm.launch`, the `swarm` module).
+There is one Commander. Each project or long-running body of work has one swarm.
+Its orchestrator (the PM) is that project's chief of staff. Commander sends work to the
+orchestrator, who plans it, delegates to workers and decides what goes on the Board.
+A body of work can span repositories. The wire still calls a finite batch `swarm.launch`
+and uses `captain` for the persistent orchestrator machinery.
 
 ## 0. The ask
 
@@ -30,7 +33,7 @@ do alone, what it must ask, how loud it may be).
 **It is not**:
 - **A model in the commander.** The commander never runs a model. The chief's thread runs in
   OpenCode on a satellite, like a PM's.
-- **A worker.** It never edits a repo or runs a shell in one. It plans and delegates, under the
+- **A worker.** It never edits a repo or runs a shell in one. It coordinates the leads of the swarms, under the
   same `ftll-captain` profile as PMs and captains (read, search, web and FTLL tools; edit and shell
   denied), enforced by permissions, not by prompt.
 - **A replacement for PMs and captains.** Projects keep their PMs, memory, Board and dreams. The
@@ -71,7 +74,7 @@ map-reduce-and-manage and review loops with a clean reviewer context.
 [Cognition, Don't Build Multi-Agents, 2025](https://cognition.com/blog/dont-build-multi-agents);
 [Multi-Agents: What's Actually Working, 2026](https://cognition.com/blog/multi-agents-working).
 *We take:* the chief delegates **whole jobs** to the owner that already holds their context (the
-project's PM, a captain, a swarm), never fragments of one deliverable across owners.
+lead of the owning swarm), never fragments of one deliverable across owners.
 
 **A ledger and a stall counter beat a free-running supervisor.** Magentic-One's orchestrator keeps a
 task ledger (facts, guesses, plan) and a progress ledger asked every step: done? looping? making
@@ -137,7 +140,7 @@ interrupting only for what is both urgent and the user's; prepared briefs; owned
 - **Built on the captain machinery.** The chief is a captain row of kind `chief` (one per
   commander), hidden from the Swarms list. That gives it, unchanged: the orchestrator thread and
   its sessions, placement on a captain host, the wake loop with the hub's breaker and rotation, the
-  crew (every thread its sessions launch, in any project, through `tool_children`), the crew's inbox
+  accounting for existing child threads through `tool_children`, their inbox
   events, the Drive with revisions, and the per-turn instruction entry. What is new is listed in
   §13: its reach, its extra event sources, budgets, audit, follow-ups, pause and its notice owner.
 - **Its own scratch project.** A thread needs a project, and projects are repositories (G1,
@@ -214,23 +217,17 @@ as churn but do count toward the token budget.
 The chief is the one voice. Its `notify_user` goes through the existing Outbox and decision queue
 (COMMANDER.md §3.8) with the same levels and the user's attention policy (mode, digest interval,
 dedupe window, quiet hours, do-not-disturb). Its charter tells it:
-- **Handle it** when it can, and say so in the digest (a failed swarm item retried, an issue
-  triaged, a stalled follow-up nudged).
+- **Handle it** when it can, and say so in the digest (a follow-up sent to a swarm or a duplicate issue identified).
 - **Digest** what the user should know but needn't act on: swarms that settled fine, issues below
   P1, PRs merged.
 - **Attention** for what needs the user today; **urgent** only for what needs the user now and is
   theirs alone (a decision blocking work, money or trust at stake, something broken for everyone).
 
-### 6.3 PM notifications stay direct
+### 6.3 Escalations
 
-PMs and captains keep notifying the user directly; the chief sees their open notices in Today.
-Routing them through the chief (making it the only voice) is a later setting, not in v1: the chief
-is a single point of failure (its host offline, its breaker tripped, a pause), an urgent PM question
-must not wait on it, and routing adds a model turn of latency to every notice.
-
-The chief's own notices need an owner the Outbox doesn't have today (only a swarm's PM may notify,
-keyed by thread and project, answered into the hub's inbox): v1 adds a chief owner, keyed by the
-chief, whose answers become `chief` inbox events.
+A swarm can put an urgent decision straight in the Inbox, even when Commander is paused or
+offline. Commander sees the same queue in Today. Each answer goes to the lead that asked.
+Commander also owns its own notices across rotations. See §7.2 for the shared format.
 
 ### 6.4 Briefs
 
@@ -240,7 +237,9 @@ chief, whose answers become `chief` inbox events.
   `brief_due` event; its first message in the conversation is the brief, written from those facts.
   If the chief is paused or unavailable, the commander's own fact list shows instead, so a brief
   never depends on a model.
-- **Morning brief.** Later, not in v1: the catch-up brief covers the return case.
+- **Morning brief.** Open **Read** in the conversation to see the facts and the first live
+  decision. The summary uses the same evidence, diagrams and recommendations as the Inbox.
+  **Review decision** opens the current request. An answer on another device removes it.
 
 ## 7. Guardrails
 
@@ -266,9 +265,9 @@ settings cannot exceed (12 threads, 4 batches, 5M tokens).
 ### 7.2 Approvals: what it must ask
 
 The chief's tool calls pass one check (the same `agent::allow` M1 built):
-- **Allowed alone:** anything whose command needs `read` or `operate` (`crate::auth::required`), in
-  any project: read state, start and steer threads, launch and cancel swarms, message PMs, make
-  Board tasks, triage issues, set its own automations, write its drive.
+- **Within its remit.** Read across projects, message the responsible lead, follow up, keep
+  notes and run short projectless errands. The lead owns project plans, batches and workers.
+  Lower-level operate tools still enforce limits on existing launches and explicit user requests.
 - **Becomes a decision:** any command that needs `admin`, and a fixed list of outward or
   irreversible acts even at `operate`: merging into a default branch, a release, a deploy or
   publish, renting, stopping or deleting machines (Boat), changing trust, devices, accounts,
@@ -282,6 +281,32 @@ The chief's tool calls pass one check (the same `agent::allow` M1 built):
   paused, approving one of its decisions asks again instead of running.
 - **Never:** answering an approval or question addressed to the user, changing its own budgets or
   laws, or lifting its own pause.
+
+#### What every decision must explain
+
+The queue carries a structured `decision_card`. Commander approvals, PM and swarm escalations,
+and requests from Autopilot use the same fields. The caller supplies a card with `ftll_ask_user`,
+with `notify_user` when offering choices, and with any Commander command that needs approval.
+An informational notice has no choices. A request missing required fields returns to its author
+with the field to fill in, before the queue or audit changes.
+
+- `question` names the choice. A notice title or `ask_user` question supplies it automatically.
+- `context` explains what happened. Each of the one to eight `links` has a `label` naming the
+  evidence, including counts or measurements. Use `kind: source` for the calling thread,
+  `kind: thread` with a related thread ID, or `kind: web` with the HTTPS URL of a PR,
+  issue or measurement. The link identifies the caller independently of these references.
+- Each item in `options` gives the exact answer `label` and its `consequence`, in answer order.
+  Outward commands use **Approve** and **Decline**. Explain what each choice changes.
+  A free-form question without choices uses an empty list.
+- Add an option's `diagram` when a picture makes the choice clearer, especially for architecture.
+  Use `action: mermaid` with flowchart `source`, or `action: chart` with the `title` and
+  `spec` of an `ftll_visual` chart. Rune draws both inline. HTML is excluded.
+- `recommendation` can explain the preferred option. A PM also marks its index in `recommended`.
+  `why_human` explains which authority, tradeoff or missing preference calls for a person.
+
+Cards fit in 8 KiB. The commander builds explanations for fixed requests such as a permission,
+a review limit or a stopped swarm from the actual request. It can still display requests saved
+before this format. The command, its digest and the reply path stay separate from the explanation.
 
 ### 7.3 Hops
 
@@ -371,16 +396,11 @@ from arguments: the commander recognises the chief's thread and applies §7.2.
 - **PMs** stay the managers of their projects and own project memory, dreams and the Board. The
   chief messages a PM to delegate work in that project, reads its hub, and receives its escalations.
   It does not edit project memory.
-- **Captains** are created, briefed and woken by the chief like a person would (it may suggest
-  demoting one; deleting one is a decision).
-- **Batches** it launches are owned by the target project's swarm (`Owner::Project`, which needs that
-  project's hub on); their settled event goes to the PM as today and to the chief as
-  `batch_settled`. In a project with no hub on, it starts threads instead.
-- **Issues (I1)**: it gets P0/P1 and recurring ones, triages with `triage_issues` set for it by
-  default, makes Board tasks, and feeds recurring problems into the dream.
-- **Repos (G1)**: it starts work in a repo through that repo's project; it never clones or touches
-  repos directly. Errands have no repo by construction.
-- **The decision queue** is unchanged; the chief is one more asker, and its decisions name it.
+- The lead decides when to create a Board task, run a batch or ask a worker. Commander follows up
+  with that lead. When no swarm owns the work, Commander asks before proposing a new owner.
+- A short errand can use a scratch folder. An ongoing responsibility gets a swarm even if it
+  has no single repository.
+- Recurring issues and escalations inform the nightly dream. Every user decision uses §7.2.
 
 ## 12. UI
 
@@ -402,7 +422,7 @@ What is reuse (the captain machinery, §4) and what is new:
 - **Reach** (new): `Agent::Chief`, resolved from the chief's captain sessions the way `pm_project`
   resolves PMs; a reach branch in `tools/agent.rs` and `tools/access.rs` giving read and operate in
   every project and on the fleet; a third outcome beside allow and refuse, "becomes a decision"
-  (§7.2). Its crew does **not** inherit it: a worker the chief launches has an ordinary thread's reach.
+  (§7.2). Its crew does **not** inherit it: an errand has an ordinary thread's reach.
 - **The notice owner** (new): the chief as an Outbox owner (§6.3).
 - **Usage and reservations** (new): §7.1.
 - **Event sources** (new, folded like the hub's): `batch_settled` for its batches, `issue_filed`
@@ -428,7 +448,7 @@ What is reuse (the captain machinery, §4) and what is new:
 - **1a. A chief that reads.** The captain row of kind `chief`, its scratch project, the `chief`
   subject, `chief.*` and `subscribe_chief`, the wake loop with the new event sources, read-only
   reach (`Agent::Chief`), `ftll_chief today` and `activity`. Test: the chief answers "what's
-  running?" from Today; a worker it launched has no commander reach.
+  running?" from Today; a worker has no commander reach.
 - **1b. A chief that acts, safely.** Operate reach, budgets with reservations and turn caps, usage
   for its tree, the audit log in the act's transaction, Pause, follow-ups, the provenance fence.
   *As built:* the caps are constants for now (6 threads, 2 batches of 20, 2M tokens a day, 100K
@@ -482,12 +502,11 @@ What is reuse (the captain machinery, §4) and what is new:
 A throwaway commander and satellite (`ftll up` in a throwaway home and port), the user's gateway
 model through BYOK:
 1. Ask the commander "what's running?": it answers from `today`.
-2. Ask it to run an errand (summarise a file) and to start a batch of two items in a repo whose
-   swarm is on: both happen, both report back.
+2. Ask it for a one-off errand and send an idea to the owning swarm. Check both deliveries.
 3. Ask for something past a cap (a batch of 50 items, or 10 threads at once): the commander refuses
    it and the chief says why.
-4. Ask it to merge a PR to the default branch: a decision appears in the queue with its
-   recommendation.
+4. Ask it to merge a PR. Check the consequences, links, recommendation, human reason and
+   inline diagram in the queue, then decline and check that nothing ran.
 5. Pause: the next message is held, no delegation happens; Resume.
 6. Trigger the nightly dream by hand. Check that the worker wrote to the cross-project
    index or a fact or topic. Only a person can promote a proposal into `memory/USER.md`.

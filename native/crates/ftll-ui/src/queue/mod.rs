@@ -12,6 +12,7 @@
 //! the catch-up brief at the Inbox's top.
 
 use crate::i18n::Translate;
+mod decision;
 mod private;
 pub mod scenes;
 #[cfg(test)]

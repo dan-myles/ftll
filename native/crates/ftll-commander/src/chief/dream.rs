@@ -15,6 +15,8 @@ use crate::core::Core;
 use crate::hub::{dream, memory::Refused};
 
 pub const STEP_5: &str = "
+    ALTER TABLE chief_decisions ADD COLUMN card TEXT;
+    ALTER TABLE chief_decisions ADD COLUMN thread TEXT;
     CREATE TABLE chief_proposals (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         run INTEGER NOT NULL,
@@ -182,7 +184,8 @@ pub fn proposals(habits: &[String]) -> Result<Vec<(&'static str, &str)>, Refused
 
 pub fn pending(conn: &Connection) -> crate::Result<Vec<Proposal>> {
     let mut stmt = conn.prepare(
-        "SELECT id, run, path, text FROM chief_proposals WHERE decision IS NULL ORDER BY id LIMIT 25",
+        "SELECT p.id, p.run, p.path, p.text, d.thread FROM chief_proposals p
+         JOIN dream_runs d ON p.run = d.id WHERE p.decision IS NULL ORDER BY p.id LIMIT 25",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(Proposal {
@@ -190,6 +193,7 @@ pub fn pending(conn: &Connection) -> crate::Result<Vec<Proposal>> {
             run: r.get(1)?,
             path: r.get(2)?,
             text: r.get(3)?,
+            thread: r.get::<_, Option<String>>(4)?.map(ftll_protocol::ThreadId),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

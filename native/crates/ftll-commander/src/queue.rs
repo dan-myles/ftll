@@ -168,6 +168,8 @@ impl Waiting {
 
 // State
 
+mod decision;
+
 mod key {
     pub const DND_UNTIL: &str = "dnd_until";
     pub const DND_FROM: &str = "dnd_from";
@@ -263,6 +265,7 @@ fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
         approval: None,
@@ -423,6 +426,7 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
         );
         entry.swarm = crate::hub::pm_project(conn, &question.thread)?.is_some();
         entry.options = question.options.clone();
+        entry.decision_card = question.decision_card;
         entry.other = question.push_hooks.is_none() && question.secret_name.is_none();
         entry.secret_name = question.secret_name;
         entry.push_hooks = question.push_hooks.map(|hooks| *hooks);
@@ -542,6 +546,7 @@ fn notice_entry(notice: &Notice) -> Entry {
     entry.urgent = notice.level == Level::Urgent;
     entry.detail = notice.body.clone();
     entry.options = notice.options.clone();
+    entry.decision_card = notice.decision_card.clone();
     entry.recommended = notice.recommended;
     entry.other = notice.asks();
     entry.swarm = true;
@@ -575,6 +580,9 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<(Queue, Option<Millis
             Some(claim) if claim.state != "failed" => continue,
             Some(claim) => entry.failed = claim.error.or_else(|| Some("It didn't go through.".into())),
             None => {}
+        }
+        if entry.decision_card.is_none() {
+            entry.decision_card = decision::explain(&entry);
         }
         entry.notify = policy.notifies(level(&entry), held);
         entries.push(entry);

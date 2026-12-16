@@ -430,7 +430,7 @@ async fn a_slack_mention_binds_replies_and_a_home_button_answers_once() {
     snapshot(&mut pm, &lead).await;
     super::gateway_tool_turn(
         &mut pm, &lead,
-        r#"Call only ftll_project_hub once with exactly {"action":"notify_user","level":"attention","title":"Review now?","options":["Yes","No"],"recommended":0}. Reply only with sent."#,
+        r#"Call only ftll_project_hub once with exactly {"action":"notify_user","level":"attention","title":"Review now?","options":["Yes","No"],"recommended":0,"decision_card":{"context":"Review is ready.","links":[{"kind":"source","label":"Review"}],"why_human":"You own the review schedule.","options":[{"label":"Yes","consequence":"Start now."},{"label":"No","consequence":"Wait."}]}}. Reply only with sent."#,
         &["ftll_project_hub"],
     ).await;
     for (name, value) in [("SLACK_APP_TOKEN", "xapp-test"), ("SLACK_BOT_TOKEN", "xoxb-test")] {

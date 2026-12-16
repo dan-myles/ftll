@@ -165,7 +165,13 @@ fn the_app_answers_a_swarm_question_by_its_recommended_option() {
         );
         let arguments = serde_json::json!({
             "action": "notify_user", "title": "Deploy the login page now?",
-            "options": ["Deploy now", "Wait for review"], "recommended": 0
+            "options": ["Deploy now", "Wait for review"], "recommended": 0,
+            "decision_card": {
+                "context":"The staging build passed.", "why_human":"You approve releases.",
+                "links":[{"kind":"source","label":"Staging build"}],
+                "options":[{"label":"Deploy now","consequence":"Publish today."},
+                    {"label":"Wait for review","consequence":"Leave the current release live."}]
+            }
         });
         command(
             &mut client,
@@ -321,7 +327,7 @@ async fn a_real_pm_notifies_the_user_and_hears_the_answer() {
             thread: pm.clone(),
             text: "Call the ftll_project_hub tool once with action \"notify_user\", level \"attention\", \
                    title \"Ship the login page today?\", options [\"Ship today\", \"Wait a day\"] and \
-                   recommended 0. Then reply with exactly: sent"
+                   recommended 0. Include a complete decision_card with consequences and a source link. Then reply with exactly: sent"
                 .into(),
             attachments: Vec::new(),
             delivery: Default::default(),

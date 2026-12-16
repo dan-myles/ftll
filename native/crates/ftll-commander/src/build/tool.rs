@@ -208,6 +208,7 @@ async fn approved(ctx: &Ctx, spec: &Spec) -> Result<(), ToolResult> {
         asked_at: ftll_store::now(),
         answer: None,
         answered_at: None,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
     };

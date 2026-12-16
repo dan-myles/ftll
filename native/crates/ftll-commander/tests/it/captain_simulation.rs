@@ -578,6 +578,7 @@ fn a_crew_question_survives_restart_but_does_not_follow_the_next_run() {
         asked_at: world.now,
         answer: None,
         answered_at: None,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
     };

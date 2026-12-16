@@ -739,6 +739,26 @@ impl World {
             title: format!("Decide {call}"),
             options: options.iter().map(|o| o.to_string()).collect(),
             recommended: (!options.is_empty()).then_some(0),
+            decision_card: (!options.is_empty()).then(|| {
+                use ftll_protocol::queue::{Decision, Evidence, OptionChange};
+                Box::new(Decision {
+                    question: format!("Decide {call}"),
+                    context: format!("The PM is waiting for {call}."),
+                    links: vec![Evidence::Source {
+                        label: "PM thread".into(),
+                    }],
+                    options: options
+                        .iter()
+                        .map(|label| OptionChange {
+                            label: label.to_string(),
+                            consequence: format!("Send {label} to the PM."),
+                            diagram: None,
+                        })
+                        .collect(),
+                    recommendation: None,
+                    why_human: "The PM needs a release decision.".into(),
+                })
+            }),
             ..Ask::default()
         };
         outbox::notify(

@@ -556,6 +556,9 @@ pub fn schema(tool: &str, typed: &[&str], properties: Value, fields: &[&str]) ->
         "action".into(),
         json!({ "type": "string", "enum": all, "description": "What to do." }),
     );
+    props.insert("decision_card".into(), json!({
+        "type":"object", "description":"Commander only. For actions needing approval, use the decision_card schema of ftll_ask_user with question and options labelled Approve and Decline."
+    }));
     for name in fields {
         if !props.contains_key(*name) {
             let doc = field(name).unwrap_or("As the app sends it.");

@@ -339,6 +339,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         .w_full()
         .gap(space::X3)
         .child(head(s, th, e))
+        .children(super::decision::summary(th, e))
         .children(detail)
         .child(card);
     if let Some((_, message)) = s.queue.error.as_ref().filter(|(k, _)| *k == e.key) {
@@ -465,6 +466,26 @@ fn brief_page(s: &State, th: &Theme) -> El {
                     .color(th.ink3),
                 ),
         )
+        // Pick from the current queue so a decision answered elsewhere disappears.
+        .children(s.store.queue.as_ref().and_then(|queue| {
+            let entry = queue.entries.iter().find(|entry| entry.decision_card.is_some())?;
+            let key = entry.key.clone();
+            Some(
+                col()
+                    .w_full()
+                    .gap(space::X4)
+                    .child(super::decision::summary(th, entry)?)
+                    .child(
+                        row().child(
+                            Button::new(th.tr("Review decision"))
+                                .tone(Tone::Secondary)
+                                .build(th)
+                                .key("brief-review-decision")
+                                .on_press(move |s: &mut State| s.open_entry(key.clone())),
+                        ),
+                    ),
+            )
+        }))
         // A ledger, as Home's: numbered divisions on a rule, their lines on hairlines, no boxes.
         .children(
             sections

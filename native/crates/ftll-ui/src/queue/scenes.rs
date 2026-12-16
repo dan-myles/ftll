@@ -29,6 +29,7 @@ fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
         approval: None,

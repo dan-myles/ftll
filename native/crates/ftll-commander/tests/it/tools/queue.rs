@@ -129,13 +129,32 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         .await;
     assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");
     queue_until(&commander, &mut app, &follow, |q| q.entries.len() == 1).await;
+    let mut decision = json!({
+        "context":"The staging build passed 12 checks.",
+        "why_human":"Only you can choose whether to skip review.",
+        "links":[{"kind":"source","label":"12 checks"},{"kind":"web","url":"https://github.com/example/site/pull/5","label":"PR #5"}],
+        "options":[{"label":"Deploy","consequence":"Users get the new login page today.",
+                    "diagram":{"action":"mermaid","source":"flowchart LR\nStaging --> Production"}},
+                   {"label":"Wait for review","consequence":""}]
+    });
+    let (why, error) = agent(
+        &mut app,
+        &commander,
+        &pm,
+        "project_hub",
+        json!({"action":"notify_user","title":"Deploy the login page now?",
+               "options":["Deploy","Wait for review"],"recommended":0,"decision_card":decision}),
+    )
+    .await;
+    assert!(error && why.contains("consequence"), "{why}");
+    decision["options"][1]["consequence"] = json!("Keep the old login page until review.");
     let (said, error) = agent(
         &mut app,
         &commander,
         &pm,
         "project_hub",
         json!({ "action": "notify_user", "title": "Deploy the login page now?",
-                "options": ["Deploy", "Wait for review"], "recommended": 0 }),
+                "options": ["Deploy", "Wait for review"], "recommended": 0, "decision_card":decision }),
     )
     .await;
     assert!(!error, "{said}");
@@ -148,6 +167,13 @@ async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_e
         "the older first: {both:#?}"
     );
     assert_eq!(approval.thread.as_ref(), Some(&worker.id));
+    let card = approval.decision_card.as_ref().unwrap();
+    assert_eq!(card.options.len(), approval.options.len());
+    assert!(card.why_human.contains("permissions"));
+    let card = notice.decision_card.as_ref().unwrap();
+    assert_eq!(card.links.len(), 2);
+    assert!(card.options[0].diagram.is_some());
+    assert!(card.options[1].consequence.contains("old login page"));
     assert_eq!(
         (
             notice.kind,

@@ -144,6 +144,7 @@ pub struct Today {
 /// An addition from a dream that a person has yet to accept or dismiss.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
+    pub thread: Option<ThreadId>,
     pub id: u64,
     pub run: u64,
     pub path: String,

@@ -759,9 +759,14 @@ pub(crate) fn nightly_slots(config: &Config, now: Millis) -> (Option<Millis>, Op
             .clone()
             .unwrap_or_else(|| crate::scheduler::local_zone().to_owned()),
     };
-    let last =
-        crate::scheduler::schedule::next_after(&schedule, now - DAY, now - DAY).filter(|at| *at <= now);
-    let next = crate::scheduler::schedule::next_after(&schedule, now, now);
+    // A local day may have 23 or 25 hours. A 24-hour lookback can pick
+    // yesterday's slot even after today's has passed, or miss it entirely.
+    let mut last = None;
+    let mut next = crate::scheduler::schedule::next_after(&schedule, now, now - 2 * DAY);
+    while let Some(at) = next.filter(|at| *at <= now) {
+        last = Some(at);
+        next = crate::scheduler::schedule::next_after(&schedule, now, at);
+    }
     (last, next)
 }
 

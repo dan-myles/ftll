@@ -79,6 +79,7 @@ pub struct Act {
     pub commander: Arc<Commander>,
     pub agent: Agent,
     pub request: RequestId,
+    pub decision_card: Option<Box<ftll_protocol::queue::Decision>>,
 }
 
 impl Act {
@@ -216,6 +217,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     {
         let thread = caller.id().clone();
         let (request, command) = (act.request.clone(), command.clone());
+        let card = act.decision_card.clone();
         let asked = act
             .commander
             .with(move |inner| {
@@ -228,9 +230,25 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
                     ))));
                 }
                 let now = inner.core.now();
+                let Some(mut card) = card else {
+                    return Ok(Some(Err(format!(
+                        "Before asking for approval, supply a question and explain Approve and Decline. {}",
+                        ftll_mcp::tools::decision::USAGE
+                    ))));
+                };
+                if let Err(error) = ftll_mcp::tools::decision::check(
+                    &mut card,
+                    None,
+                    &[
+                        crate::chief::decide::APPROVE.into(),
+                        crate::chief::decide::DECLINE.into(),
+                    ],
+                ) {
+                    return Ok(Some(Err(error.text)));
+                }
                 let mut id = 0;
                 inner.core.write(Vec::new(), |tx| {
-                    id = crate::chief::decide::ask(tx, &request, &command, now)?;
+                    id = crate::chief::decide::ask(tx, &request, &command, &thread, &card, now)?;
                     crate::chief::guard::audit(
                         tx,
                         &request,

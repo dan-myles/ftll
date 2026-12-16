@@ -359,13 +359,34 @@ async fn commander_asks_the_user_before_outward_acts() {
     );
     let app = &mut world.app;
     let db = || rusqlite::Connection::open(world_db(&world.root)).unwrap();
+    let (why, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "thread",
+        json!({"action":"delete","thread":other.id,"reason":"stale experiment"}),
+    )
+    .await;
+    assert!(error && why.contains("decision_card"), "{why}");
+    assert_eq!(
+        db().query_row("SELECT count(*) FROM chief_decisions", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
     let ask = async |app: &mut Client, thread: &Thread| {
         let (text, error) = agent(
             app,
             &commander,
             &chief,
             "thread",
-            json!({ "action": "delete", "thread": thread.id.as_str(), "reason": "it is a stale experiment" }),
+            json!({ "action": "delete", "thread": thread.id.as_str(), "reason": "it is a stale experiment",
+            "decision_card": {
+                "question": "Delete the experiment?", "context": "The experiment ended without changes.",
+                "links": [{"kind":"thread","thread":thread.id,"label":"Experiment"}],
+                "why_human":"Deleting the transcript is permanent.",
+                "options":[{"label":"Approve","consequence":"Remove the experiment thread."},
+                           {"label":"Decline","consequence":"Keep the transcript."}]
+            } }),
         )
         .await;
         assert!(error && text.contains("Asked the user"), "{text}");
@@ -397,6 +418,10 @@ async fn commander_asks_the_user_before_outward_acts() {
         .iter()
         .find(|e| e.key == format!("chief:{first}"))
         .unwrap();
+    let card = entry.decision_card.as_ref().unwrap();
+    assert_eq!(card.options[1].consequence, "Keep the transcript.");
+    assert_eq!(entry.thread.as_ref(), Some(&chief.id));
+    assert!(!entry.detail.contains("decision_card"));
     assert!(
         entry.detail.contains("thread.delete") && entry.detail.contains(other.id.as_str()),
         "{}",
@@ -734,6 +759,12 @@ async fn commander_owns_its_notices_and_the_user_owns_its_orders() {
         "project_hub",
         json!({
             "action": "notify_user", "title": "Ship today?", "options": ["Ship", "Wait"], "recommended": 0,
+            "decision_card": {
+                "context":"All checks passed.", "why_human":"You own the release window.",
+                "links":[{"kind":"source","label":"Release checks"}],
+                "options":[{"label":"Ship","consequence":"Publish today."},
+                           {"label":"Wait","consequence":"Keep the current version live."}]
+            },
             "reason": "The release is ready"
         }),
     )

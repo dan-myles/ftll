@@ -95,6 +95,7 @@ pub fn memory(s: &mut State) {
     s.chief.tab = Tab::Memory;
     s.chief.snapshot.as_mut().unwrap().proposals = vec![ftll_protocol::chief::Proposal {
         id: 12,
+        thread: Some("t-proto".into()),
         run: 8,
         path: ftll_protocol::chief::PROFILE.into(),
         text: "Include the simulator version when reporting a failing build.".into(),
@@ -155,4 +156,59 @@ pub fn pause(s: &mut State) {
 pub fn catch_up(s: &mut State) {
     today(s);
     s.store.queue.as_mut().unwrap().brief = Some(crate::queue::scenes::brief());
+}
+
+/// The architecture question from the morning brief, with the live answer controls.
+pub fn morning(s: &mut State) {
+    use ftll_protocol::queue::{Decision, Diagram, Evidence, OptionChange};
+    catch_up(s);
+    let queue = s.store.queue.as_mut().unwrap();
+    let entry = &mut queue.entries[0];
+    entry.title = "Should offline drafts sync when users reconnect?".into();
+    entry.detail.clear();
+    entry.thread = Some("t-proto".into());
+    let options = [
+        (
+            "Keep drafts on this device",
+            "Drafts stay private on the device. Lose it and the drafts are gone.",
+            "flowchart LR\n  Mac --> Storage[Local disk]",
+        ),
+        (
+            "Sync across devices",
+            "Users can switch devices, but the server gets a copy of every draft.",
+            "flowchart LR\n  Mac --> Server --> Laptop",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, consequence, source)| OptionChange {
+        label: label.into(),
+        consequence: consequence.into(),
+        diagram: Some(Diagram::Mermaid {
+            source: source.into(),
+        }),
+    })
+    .collect::<Vec<_>>();
+    entry.options = options.iter().map(|o| o.label.clone()).collect();
+    entry.decision_card = Some(Box::new(Decision {
+        question: entry.title.clone(),
+        context: "Drafts now survive a restart, even without a connection.".into(),
+        links: vec![Evidence::Source { label: "Offline drafts · 12 tests passed".into() },
+            Evidence::Web { label: "PR #41".into(), url: "https://github.com/example/editor/pull/41".into() }],
+        options,
+        recommendation: Some("I recommend keeping drafts on the device.".into()),
+        why_human: "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.".into(),
+    }));
+    let brief = queue.brief.as_mut().unwrap();
+    brief.dnd = false;
+    brief.from = SCENE_EPOCH - 14 * 3_600_000;
+    brief.to = SCENE_EPOCH;
+    brief.unread[0].text.clone_from(&entry.title);
+    brief.unread[0].thread.clone_from(&entry.thread);
+    s.open_brief();
+}
+
+pub fn decision(s: &mut State) {
+    morning(s);
+    let key = s.store.queue.as_ref().unwrap().entries[0].key.clone();
+    s.open_entry(key);
 }

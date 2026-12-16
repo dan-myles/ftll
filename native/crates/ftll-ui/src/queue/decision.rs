@@ -1,0 +1,130 @@
+//! A single reading order for the morning brief and the open decision.
+//! The original request below it still owns the answer and its keyboard focus.
+
+use ftll_protocol::queue::{Diagram, Entry, Evidence};
+use rune::{El, col, row};
+
+use crate::app::State;
+use crate::i18n::Translate;
+use crate::theme::{Status, Theme, glass, motion, parts, space, text};
+
+fn evidence(th: &Theme, entry: &Entry, index: usize, link: &Evidence) -> El {
+    let label = link.label().to_owned();
+    let line = row()
+        .key(format!("decision-link-{index}"))
+        .role("link")
+        .label(label.clone())
+        .hit()
+        .py(space::X1)
+        .child(text::para(th, label, text::UI_STRONG).color(th.action));
+    let row = motion::hover(line, th.hover);
+    match link {
+        Evidence::Web { url, .. } => {
+            let url = url.clone();
+            row.on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.open_link(&url, tx))
+        }
+        _ => {
+            let thread = match link {
+                Evidence::Thread { thread, .. } => Some(thread.clone()),
+                _ => entry.thread.clone(),
+            };
+            let project = entry.project.clone();
+            row.on_press(move |s: &mut State| {
+                s.close_entry();
+                if let Some(thread) = &thread {
+                    s.open_thread(thread.clone());
+                } else if let Some(project) = &project {
+                    s.open_hub(project.clone());
+                }
+            })
+        }
+    }
+}
+
+fn diagram(th: &Theme, index: usize, diagram: &Diagram) -> El {
+    let key = format!("decision-diagram-{index}");
+    match diagram {
+        Diagram::Mermaid { source } => {
+            let markdown = format!("```mermaid\n{source}\n```");
+            crate::thread::markdown::view(th, &markdown, false, None).key(key)
+        }
+        Diagram::Chart { title, spec } => {
+            let mut chart = col()
+                .w_full()
+                .gap(space::X1)
+                .child(text::para(th, title, text::UI).color(th.ink2));
+            if let Ok(spec) = ftll_chart::Spec::checked(spec) {
+                chart = chart.child(crate::visual::chart::view(
+                    th,
+                    &key,
+                    &ftll_chart::layout(&spec, 252.0),
+                ));
+            }
+            chart.key(key)
+        }
+    }
+}
+
+pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
+    let card = entry.decision_card.as_ref()?;
+    let mut body = col()
+        .key("decision-summary")
+        .w_full()
+        .gap(space::X3)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::X2)
+                .child(parts::mark(th, Status::Waiting))
+                .child(text::line(th, th.tr("Needs your call"), text::FIGURE).color(th.action)),
+        )
+        .child(text::para(th, &card.question, text::TITLE).color(th.ink))
+        .child(text::para(th, &card.context, text::READ).color(th.ink2))
+        .child(
+            row().w_full().wrap().gap(space::X3).children(
+                card.links
+                    .iter()
+                    .enumerate()
+                    .map(|(i, link)| evidence(th, entry, i, link)),
+            ),
+        );
+    for (i, option) in card.options.iter().enumerate() {
+        let mut choice = row()
+            .w_full()
+            .gap(space::X5)
+            .center_y()
+            .wrap()
+            .border_sides(glass::TOP, th.line)
+            .pt(space::X3);
+        if let Some(source) = &option.diagram {
+            choice = choice.child(col().w(264.0).child(diagram(th, i, source)));
+        }
+        body = body.child(
+            choice.child(
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .min_w(220.)
+                    .gap(space::X1)
+                    .child(text::para(th, &option.label, text::READ_STRONG).color(th.ink))
+                    .child(text::para(th, &option.consequence, text::READ).color(th.ink2)),
+            ),
+        );
+    }
+    let recommendation = card.recommendation.clone().or_else(|| {
+        let label = entry.options.get(entry.recommended? as usize)?;
+        Some(localized!(th, "I recommend “{label}”.", "Recomiendo «{label}»."))
+    });
+    Some(
+        body.child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .border_sides(glass::TOP, th.line)
+                .pt(space::X3)
+                .children(recommendation.map(|line| text::para(th, line, text::READ_STRONG).color(th.ink)))
+                .child(text::para(th, &card.why_human, text::READ).color(th.ink2)),
+        ),
+    )
+}

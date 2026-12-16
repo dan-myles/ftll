@@ -15,6 +15,9 @@
 //!
 //! Wire names are dotted under `queue.`.
 
+mod decision;
+pub use decision::{Decision, Diagram, Evidence, OptionChange};
+
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
@@ -71,6 +74,8 @@ pub struct Entry {
     /// The answers to pick from. An approval's are fixed: allow once, always, deny.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_card: Option<Box<crate::queue::Decision>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<u32>,
     /// The user may write their own answer.
@@ -296,6 +301,7 @@ mod tests {
             recommended: None,
             other: false,
             in_thread: false,
+            decision_card: None,
             push_hooks: None,
             secret_name: None,
             approval: None,

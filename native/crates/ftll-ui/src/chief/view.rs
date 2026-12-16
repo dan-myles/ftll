@@ -525,20 +525,17 @@ fn memory(s: &State, th: &Theme) -> El {
                 group = group.child(
                     section()
                         .pt(space::X2)
-                        .child(
-                            text::line(
-                                th,
-                                localized!(
-                                    th,
-                                    "Dream {} · revision {revision}",
-                                    "Sueño {} · revisión {revision}",
-                                    proposal.run
-                                ),
-                                text::UI,
-                            )
-                            .color(th.ink3),
-                        )
+                        .child({
+                            let source = text::line(th, localized!(th, "Dream {} · revision {revision}", "Sueño {} · revisión {revision}", proposal.run), text::UI);
+                            if let Some(thread) = proposal.thread.clone() {
+                                source.key(format!("chief-source-{id}")).color(th.action).role("link").hit()
+                                    .on_press(move |s: &mut State| s.open_thread(thread.clone()))
+                            } else {
+                                source.color(th.ink3)
+                            }
+                        })
                         .child(text::para(th, &proposal.text, text::UI).color(th.ink))
+                        .child(text::para(th, th.tr("Only you can change these instructions. Promote adds this text. Dismiss leaves them as they are."), text::UI).color(th.ink2))
                         .children((s.chief.edit.is_none() && s.chief.control.is_none()).then(|| {
                             row()
                                 .gap(space::X2)
