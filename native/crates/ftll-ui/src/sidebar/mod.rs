@@ -114,6 +114,8 @@ pub struct Sidebar {
     pub(crate) limited: std::collections::HashMap<ThreadId, u64>,
     pub(crate) limit_revision: u64,
     pub menu: Option<MenuState>,
+    /// A temporary subscription to the Copy menu's thread while it isn't selected.
+    copy_watch: Option<ThreadId>,
     pub archive_query: TextEdit,
     pub(crate) regenerating: Option<(RequestId, ThreadId)>,
     pub(crate) title_error: Option<(ThreadId, String)>,
@@ -214,10 +216,11 @@ impl State {
 /// The sidebar's share of the app's poll: search queries, the toast's clock, and keeping the open
 /// thread read. True when the state changed.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let copy_changed = menus::watch_copy(s);
     let searched = search::poll(s);
     let toasted = toasts::poll(s, now, tx);
     s.keep_read();
-    searched || toasted
+    searched || toasted || copy_changed
 }
 
 /// The sidebar's floating layers: its menu, the delete question and the undo toast.

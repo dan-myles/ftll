@@ -5,6 +5,8 @@ mod confirm;
 mod menu;
 mod toast;
 
+pub(crate) use menu::sidebar_menu;
+
 pub use confirm::{Question, above_composer, below_picker, confirm, sheet, solid_sheet, text_sheet};
 pub use menu::{Entry, MenuAt, menu};
 pub use toast::{ToastAction, toast};

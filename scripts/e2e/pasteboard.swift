@@ -27,7 +27,8 @@ func verify() {
             }
         }
     }
-    while let expected = readLine() {
+    while let line = readLine() {
+        guard let expected = try? JSONDecoder().decode(String.self, from: Data(line.utf8)) else { return }
         guard board.changeCount == last else { return }
         report("ready")
         let limit = Date().addingTimeInterval(60)

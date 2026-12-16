@@ -89,19 +89,80 @@ pub fn menu<S: 'static>(
     dismiss: fn(&mut S),
     mounted: fn(&mut S),
 ) -> El {
+    build(th, key, at, entries, dismiss, mounted, false)
+}
+
+pub(crate) fn sidebar_menu<S: 'static>(
+    th: &Theme,
+    key: &str,
+    at: &MenuAt,
+    entries: Vec<Entry<S>>,
+    dismiss: fn(&mut S),
+    mounted: fn(&mut S),
+) -> El {
+    build(th, key, at, entries, dismiss, mounted, true)
+}
+
+fn build<S: 'static>(
+    th: &Theme,
+    key: &str,
+    at: &MenuAt,
+    entries: Vec<Entry<S>>,
+    dismiss: fn(&mut S),
+    mounted: fn(&mut S),
+    sidebar: bool,
+) -> El {
+    use ftll_design::theme::brand;
+    let (width, padding, height, inset, gap, corner, label_style, hint_style) = if sidebar {
+        (
+            256.,
+            6.,
+            size::THREAD,
+            11.,
+            12.,
+            5.,
+            brand::geist(14., 450., 21.),
+            brand::mono(12., 400., 18.),
+        )
+    } else {
+        (
+            MENU_WIDTH,
+            space::X1 + 1.,
+            size::ROW,
+            space::X2,
+            space::X2,
+            radius::CONTROL,
+            text::UI,
+            text::FIGURE,
+        )
+    };
     let mut list = glass::menu(
         th,
-        col().key(key).role("menu").w(MENU_WIDTH).padding(space::X1 + 1.0),
+        col()
+            .key(key)
+            .role("menu")
+            .w(width)
+            .padding(padding)
+            .gap(if sidebar { 1. } else { 0. }),
     )
     .motion(motion::FLOAT_IN)
     .transition(motion::float_in(th))
     .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
     .on_mount(move |s: &mut S, _: &mut Tx| mounted(s));
     list = match at {
+        MenuAt::Point(_, _) if sidebar => {
+            list.anchored_fit("sidebar-menu-origin", Side::Right, Align::Start, 0.)
+        }
+        MenuAt::Below(anchor) if sidebar => {
+            list.anchored_fit(anchor.clone(), Side::Right, Align::Start, space::X1)
+        }
         MenuAt::Point(x, y) => list.absolute(*x, *y),
         MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, space::X1),
     };
     list = list.raise().modal(true, dismiss);
+    if sidebar {
+        list = list.scroll(Default::default());
+    }
     for entry in entries {
         list = list.child(match entry {
             Entry::Item {
@@ -119,11 +180,11 @@ pub fn menu<S: 'static>(
                     .focusable(true)
                     .hit()
                     .w_full()
-                    .h(size::ROW)
-                    .px(space::X2)
-                    .gap(space::X2)
+                    .h(height)
+                    .px(inset)
+                    .gap(gap)
                     .center_y()
-                    .radius(radius::CONTROL),
+                    .radius(corner),
                 th.hover,
             )
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -133,12 +194,12 @@ pub fn menu<S: 'static>(
                 }
             })
             .child(
-                text::clipped(th, label, text::UI)
+                text::clipped(th, label, label_style)
                     .color(if danger { th.fail } else { th.ink })
                     .grow(1.0)
                     .shrink(),
             )
-            .children(hint.map(|hint| text::line(th, hint, text::FIGURE).color(th.ink3))),
+            .children(hint.map(|hint| text::line(th, hint, hint_style).color(th.ink3))),
             Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
             Entry::Disabled { key, label, why } => col()
                 .key(key)
@@ -161,6 +222,17 @@ pub fn menu<S: 'static>(
                 .center_y()
                 .child(text::para(th, title, text::UI).color(th.ink3).w_full()),
         });
+    }
+    if sidebar && let MenuAt::Point(x, y) = at {
+        return rune::el()
+            .absolute(0., 0.)
+            .child(
+                rune::el()
+                    .key("sidebar-menu-origin")
+                    .size(1., 1.)
+                    .absolute(*x, *y),
+            )
+            .child(list);
     }
     list
 }

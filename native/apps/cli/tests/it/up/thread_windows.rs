@@ -37,7 +37,7 @@ impl Inspector {
 
 // Keep all formats of the original pasteboard in the helper's memory. On
 // failure, dropping its stdin also asks the helper to restore the original.
-async fn copy_items(ui: &mut Inspector, main: &str, menu: &str, items: [(&str, &str); 4]) {
+async fn copy_items<const N: usize>(ui: &mut Inspector, main: &str, menu: &str, items: [(&str, &str); N]) {
     let mut helper = tokio::process::Command::new("/usr/bin/swift")
         .args([
             "-e",
@@ -54,7 +54,10 @@ async fn copy_items(ui: &mut Inspector, main: &str, menu: &str, items: [(&str, &
         ui.click(main, "menu-copy").await;
         let key = format!("menu-copy-{which}");
         ui.wait(main, &key).await;
-        input.write_all(format!("{expected}\n").as_bytes()).await.unwrap();
+        input
+            .write_all(format!("{}\n", json!(expected)).as_bytes())
+            .await
+            .unwrap();
         for step in ["ready", "copied"] {
             assert_eq!(
                 timeout(WAIT, output.next_line())
@@ -73,7 +76,7 @@ async fn copy_items(ui: &mut Inspector, main: &str, menu: &str, items: [(&str, &
     }
     drop(input);
     assert!(timeout(WAIT, helper.wait()).await.unwrap().unwrap().success());
-    println!("The macOS pasteboard matched the thread link, ID, path and branch.");
+    println!("The macOS pasteboard matched all {N} requested values.");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -233,6 +236,14 @@ async fn route_copy_and_pop_out_a_live_thread() {
         ui.check_draft(window, draft).await;
     }
     println!("Both shown windows received the same gateway reply and kept independent drafts.");
+    let TurnItemBody::AssistantMessage { text, .. } = &reply.body else {
+        unreachable!()
+    };
+    ui.click(&main, &format!("thread-{}", other.id)).await;
+    ui.wait(&main, &format!("title-of-{}", other.id)).await;
+    copy_items(&mut ui, &main, &menu, [("response", text.as_str())]).await;
+    ui.wait(&main, &format!("title-of-{}", other.id)).await;
+    println!("Last response copied the gateway answer while the other thread stayed open.");
     child.kill().await.unwrap();
     up.stop();
 }

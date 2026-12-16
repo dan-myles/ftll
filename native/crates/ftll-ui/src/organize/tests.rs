@@ -11,7 +11,7 @@ use crate::app::{self, State};
 use crate::{scenes, view};
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Command>>);
+struct Recorder(Mutex<Vec<Command>>, Mutex<Vec<(ThreadId, bool)>>);
 
 impl Outbox for Recorder {
     fn send(&self, command: Command) -> RequestId {
@@ -19,8 +19,12 @@ impl Outbox for Recorder {
         sent.push(command);
         RequestId(format!("r{}", sent.len()))
     }
-    fn watch(&self, _: ThreadId) {}
-    fn unwatch(&self, _: ThreadId) {}
+    fn watch(&self, thread: ThreadId) {
+        self.1.lock().unwrap().push((thread, true));
+    }
+    fn unwatch(&self, thread: ThreadId) {
+        self.1.lock().unwrap().push((thread, false));
+    }
 }
 
 impl Recorder {
@@ -159,6 +163,51 @@ fn copy_offers_the_link_id_worktree_and_branch() {
             .content()
             .text()
             .starts_with("/Users/you/src/")
+    );
+}
+
+#[test]
+fn copying_another_threads_last_response_leaves_the_open_thread_alone() {
+    use ftll_protocol::{ItemStatus, RunStatus, TurnItemBody};
+    let (mut rt, recorder) = runtime();
+    let selected = rt.state.selected.clone();
+    let id = ThreadId::from("t-idle");
+    press(&mut rt, "thread-menu-t-idle");
+    press(&mut rt, "menu-copy");
+    assert!(rt.find("menu-copy-response-wait").is_some());
+    assert_eq!(recorder.1.lock().unwrap().as_slice(), [(id.clone(), true)]);
+    let mut fixture = State::default();
+    let answer = |text: &str, streaming| TurnItemBody::AssistantMessage {
+        text: text.into(),
+        streaming,
+    };
+    crate::thread::scenes::Script::default()
+        .run("first", RunStatus::Completed)
+        .item("first", ItemStatus::Completed, answer("One", false))
+        .item("second", ItemStatus::Completed, answer("Two", false))
+        .child(
+            "aside",
+            Some("child"),
+            ItemStatus::Completed,
+            answer("Nested", false),
+        )
+        .run("next", RunStatus::Running)
+        .item("unfinished", ItemStatus::Running, answer("Typing", true))
+        .apply_folded(&mut fixture, "Reply");
+    let mut thread = fixture.store.threads.remove(&"t-stream".into()).unwrap();
+    thread.thread.id = id.clone();
+    for item in &mut thread.items {
+        item.thread = id.clone();
+    }
+    rt.state.store.threads.insert(id.clone(), thread);
+    rt.frame(1. / 60.);
+    press(&mut rt, "menu-copy-response");
+    assert_eq!(rt.take_copy_request().unwrap().content().text(), "Two");
+    assert_eq!(rt.state.selected, selected);
+    assert!(!rt.state.store.threads.contains_key(&id));
+    assert_eq!(
+        recorder.1.lock().unwrap().as_slice(),
+        [(id.clone(), true), (id, false)]
     );
 }
 
