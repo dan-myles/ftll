@@ -640,8 +640,15 @@ impl State {
 /// Puts a light, dark or system choice made in Settings into effect, as the palette does.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The sidebar can be hidden. Its optional clock is a fixed override for scenes.
-    let tick = s.sidebar.settings && s.settings.next_minute.is_some_and(|due| now >= due);
-    if s.sidebar.settings && s.sidebar.clock.is_none() {
+    let visible = s.sidebar.settings
+        && s.sidebar.clock.is_none()
+        && s.settings.query.text.trim().is_empty()
+        && matches!(
+            s.settings.page,
+            Page::Accounts | Page::Backups | Page::Diagnostics | Page::ThisMac | Page::Updates
+        );
+    let tick = visible && s.settings.next_minute.is_some_and(|due| now >= due);
+    if visible {
         let due = s.settings.next_minute.get_or_insert(now + 60.0);
         if tick {
             *due = now + 60.0;
