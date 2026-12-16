@@ -17,17 +17,21 @@ use tokio::net::TcpListener;
 const LIMIT: usize = 8 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(120);
 
-struct Gateway {
+struct Gateway<F> {
     client: reqwest::Client,
     base: String,
     key: Secret,
     authorization: String,
-    check: fn(&[u8]),
+    check: F,
 }
 
 /// The base URL and disposable key of a loopback endpoint for one test runtime.
 /// Check each model request before forwarding it to the configured gateway.
-pub async fn start(base: String, key: Secret, check: fn(&[u8])) -> (String, Secret) {
+pub async fn start(
+    base: String,
+    key: Secret,
+    check: impl Fn(&[u8]) + Send + Sync + 'static,
+) -> (String, Secret) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = ftll_link::pairing::new_token();
@@ -57,7 +61,7 @@ pub async fn start(base: String, key: Secret, check: fn(&[u8])) -> (String, Secr
     (format!("http://{addr}/v1"), Secret::new(token))
 }
 
-impl Gateway {
+impl<F: Fn(&[u8])> Gateway<F> {
     async fn forward(self: Arc<Self>, request: Request<Incoming>) -> io::Result<Response<Full<Bytes>>> {
         let denied = || {
             Response::builder()
@@ -73,7 +77,7 @@ impl Gateway {
         if request
             .headers()
             .get(header::AUTHORIZATION)
-            .is_none_or(|h| h != &self.authorization)
+            .is_none_or(|h| h != self.authorization.as_str())
         {
             return Ok(denied());
         }

@@ -8,6 +8,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -32,7 +33,11 @@ const MACHINES: [&str; 2] = ["sat-a", "sat-b"];
 fn isolated(root: &Path, name: &str) -> Process {
     let home = root.join(format!("{name}-home"));
     fs::create_dir_all(home.join("tmp")).unwrap();
-    let mut cmd = Process::new(FTLL);
+    let mut cmd = Process::new(if name == "desktop" {
+        Path::new(FTLL).with_file_name("ftll-desktop")
+    } else {
+        FTLL.into()
+    });
     cmd.env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", &home)
@@ -127,8 +132,11 @@ impl Machine {
         }
     }
 
-    fn secret(&self, root: &Path, value: Option<&str>) {
-        let mut child = isolated(root, "commander")
+    async fn secret(&self, root: &Path, value: Option<&str>) {
+        use tokio::io::AsyncWriteExt;
+
+        let mut child = tokio::process::Command::from(isolated(root, "commander"))
+            .kill_on_drop(true)
             .args([
                 "secret",
                 if value.is_some() { "set" } else { "rm" },
@@ -144,9 +152,18 @@ impl Machine {
             .spawn()
             .unwrap();
         if let Some(value) = value {
-            child.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(value.as_bytes())
+                .await
+                .unwrap();
         }
-        let result = child.wait_with_output().unwrap();
+        let result = tokio::time::timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
         clean(&result.stdout);
         clean(&result.stderr);
         assert!(result.status.success(), "ftll secret failed");
@@ -195,9 +212,21 @@ fn scan(dir: &Path) -> usize {
     files
 }
 
-async fn model(app: &mut Client) -> String {
+async fn model(app: &mut Client, replies: Arc<Mutex<Vec<String>>>) -> String {
     let (base, model, key) = crate::e2e_board::gateway().expect("the configured e2e gateway");
-    let (base_url, key) = ftll_testkit::gateway::start(base, credential::Secret::new(key), clean).await;
+    let (base_url, key) = ftll_testkit::gateway::start(base, credential::Secret::new(key), move |body| {
+        // Check the actual messages OpenCode sends back to the model. A failed check
+        // poisons the lock, so a retry can't hide a failure in the gateway task.
+        let mut replies = replies.lock().unwrap();
+        clean(body);
+        if let Ok(request) = serde_json::from_slice::<serde_json::Value>(body)
+            && let Some(last) = request["messages"].as_array().and_then(|m| m.last())
+            && last["role"] == "tool"
+        {
+            replies.push(last["content"].to_string());
+        }
+    })
+    .await;
     app.command(Command::Account(credential::Command::AddEndpoint {
         endpoint: credential::Endpoint {
             id: "vault-e2e".into(),
@@ -299,7 +328,14 @@ enum Expected {
     Revoked,
 }
 
-async fn exercise(root: &Path, machine: &Machine, thread: &Thread, expected: Expected) {
+async fn exercise(
+    root: &Path,
+    machine: &Machine,
+    thread: &Thread,
+    expected: Expected,
+    replies: &Mutex<Vec<String>>,
+) {
+    replies.lock().unwrap().clear();
     let offline = matches!(expected, Expected::Offline);
     let name = thread.machine.as_ref().unwrap().as_str();
     let launches = root.join(format!("{name}-project/launches"));
@@ -421,6 +457,14 @@ async fn exercise(root: &Path, machine: &Machine, thread: &Thread, expected: Exp
             "expected a marker and two redactions"
         );
         assert!(
+            replies
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|reply| reply.contains(&marker) && reply.matches("[redacted]").count() == 2),
+            "model did not receive the scrubbed tool result"
+        );
+        assert!(
             answer.contains(&marker),
             "agent did not report the current marker"
         );
@@ -438,6 +482,71 @@ async fn exercise(root: &Path, machine: &Machine, thread: &Thread, expected: Exp
     }
 }
 
+/// Open the removed name's history against the same running commander.
+async fn history(root: &Path, addr: SocketAddr, recent: &[secret::Use]) {
+    let script = serde_json::json!([
+        {"t":0.1,"key":"rail-settings","wait_s":60},
+        {"t":0.3,"key":"settings-nav-secrets","wait_s":60},
+        {"t":0.5,"focus_key":"secret-history-name","wait_s":60},
+        {"t":0.6,"type":"type","text":"FIXTURE","every":0.01},
+        {"t":0.8,"key":"secret-history","wait_s":60},
+        {"t":1.0,"type":"move","key":"secret-use-3","wait_s":60},
+        {"t":1.5,"type":"mark","name":"history"}
+    ]);
+    let mut cmd = isolated(root, "desktop");
+    let dir = root.join("desktop-home");
+    fs::write(dir.join("audit.json"), script.to_string()).unwrap();
+    cmd.args([
+        "--realtime",
+        "--script",
+        "audit.json",
+        "--tree",
+        "tree.json",
+        "--snap",
+        "history.png",
+        "--size",
+        "1320x1140",
+        "--at",
+        "mark:history",
+    ])
+    .env("FTLL_DATA_DIR", root)
+    .env("FTLL_PORT", addr.port().to_string());
+    let result = tokio::time::timeout(
+        Duration::from_secs(240),
+        tokio::process::Command::from(cmd).kill_on_drop(true).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    clean(&result.stdout);
+    clean(&result.stderr);
+    assert!(result.status.success(), "could not open the Vault history");
+    let bytes = fs::read(dir.join("tree.json")).unwrap();
+    clean(&bytes);
+    let tree: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let elements = tree["elements"].as_array().unwrap();
+    let rows = elements
+        .iter()
+        .filter(|e| {
+            e["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("secret-use-"))
+        })
+        .count();
+    assert_eq!(rows, recent.len());
+    assert!(!elements.iter().any(|e| e["key"] == "secret-save"));
+    for entry in recent {
+        let id = entry.thread.as_ref().unwrap().as_str();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e["text"].as_str().is_some_and(|s| s.contains(id))),
+            "missing thread in usage history"
+        );
+    }
+    println!("Settings showed all {rows} uses of the removed secret.");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs OpenCode, shasum and the e2e gateway. Run scripts/e2e/vault.sh"]
 async fn agents_use_one_secret_on_two_satellites() {
@@ -449,21 +558,35 @@ async fn agents_use_one_secret_on_two_satellites() {
     let [a, b] = MACHINES.map(|name| Machine::start(&root, name, &listener));
     let mut app = hq.wait_for_fleet(&root).await;
     println!("Both satellites registered.");
-    let model = model(&mut app).await;
+    let replies = Arc::new(Mutex::new(Vec::new()));
+    let model = model(&mut app, replies.clone()).await;
     println!("Both agents received their disposable gateway account.");
-    hq.secret(&root, Some(FIRST));
+    hq.secret(&root, Some(FIRST)).await;
     let one = worker(&mut app, &root, "sat-a", &model).await;
     let two = worker(&mut app, &root, "sat-b", &model).await;
-    exercise(&root, &hq, &one, Verified("first")).await;
-    exercise(&root, &hq, &two, Verified("first")).await;
+    exercise(&root, &hq, &one, Verified("first"), &replies).await;
+    exercise(&root, &hq, &two, Verified("first"), &replies).await;
     drop(app);
     hq.stop();
-    exercise(&root, &a, &one, Offline).await;
+    exercise(&root, &a, &one, Offline, &replies).await;
     let hq = Machine::start(&root, "commander", &listener);
     let mut app = hq.wait_for_fleet(&root).await;
-    exercise(&root, &hq, &one, Verified("first")).await;
+    exercise(&root, &hq, &one, Verified("first"), &replies).await;
+    let query = Command::Secret(secret::Command::Policy {
+        name: "FIXTURE".into(),
+    });
+    let before = app.command(query.clone()).await.unwrap();
+    clean(&serde_json::to_vec(&before).unwrap());
+    let Reply::Secret(secret::Reply::Policy {
+        revision: Some(expect),
+        ..
+    }) = before
+    else {
+        panic!("active Vault reference")
+    };
     let policy = app
         .command(Command::Secret(secret::Command::SetScope {
+            expect,
             name: "FIXTURE".into(),
             scope: secret::Scope {
                 machines: vec!["sat-a".into()],
@@ -473,19 +596,20 @@ async fn agents_use_one_secret_on_two_satellites() {
         .await
         .unwrap();
     clean(&serde_json::to_vec(&policy).unwrap());
-    exercise(&root, &hq, &two, Denied).await;
-    hq.secret(&root, Some(SECOND));
-    exercise(&root, &hq, &one, Verified("second")).await;
-    hq.secret(&root, None);
-    exercise(&root, &hq, &one, Revoked).await;
-    let audit = app
-        .command(Command::Secret(secret::Command::Policy {
-            name: "FIXTURE".into(),
-        }))
-        .await
-        .unwrap();
+    exercise(&root, &hq, &two, Denied, &replies).await;
+    hq.secret(&root, Some(SECOND)).await;
+    exercise(&root, &hq, &one, Verified("second"), &replies).await;
+    hq.secret(&root, None).await;
+    exercise(&root, &hq, &one, Revoked, &replies).await;
+    let audit = app.command(query).await.unwrap();
     clean(&serde_json::to_vec(&audit).unwrap());
-    let Reply::Secret(secret::Reply::Policy { name, recent, scope }) = audit else {
+    let Reply::Secret(secret::Reply::Policy {
+        name,
+        recent,
+        scope,
+        revision: None,
+    }) = audit
+    else {
         panic!("audit")
     };
     assert_eq!(name, "FIXTURE");
@@ -497,10 +621,12 @@ async fn agents_use_one_secret_on_two_satellites() {
         assert_eq!(row.thread.as_ref(), Some(&thread.id));
         assert_eq!(row.project.as_ref(), Some(&thread.project));
     }
+    history(&root, hq.addr, &recent).await;
     drop(app);
     a.stop();
     b.stop();
     hq.stop();
+    assert!(!replies.is_poisoned(), "gateway check failed");
     let files = scan(&root);
     println!(
         "Four uses audited. Scanned {files} files across all data, homes, checkouts, temp folders and logs."
