@@ -948,7 +948,6 @@ async fn coming_back_delivers_one_brief_and_keeps_the_facts() {
     );
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cleanup_decisions_respect_repository_settings_and_only_people_can_answer() {
     use ftll_protocol::{
