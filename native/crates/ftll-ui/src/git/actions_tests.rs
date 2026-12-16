@@ -83,6 +83,7 @@ fn drafted(subject: &str) -> Reply {
                 body: "- details".into(),
             }),
             pr: Some(PrText {
+                base: None,
                 title: "Deliver answers".into(),
                 body: "## Summary".into(),
                 draft: false,

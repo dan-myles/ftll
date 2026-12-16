@@ -111,16 +111,25 @@ pub fn page() -> View {
         requested: vec!["bo".into()],
         checks: vec![
             Check {
+                summary: None,
+                started: None,
+                completed: None,
                 name: "test (macos)".into(),
                 outcome: CheckOutcome::Passed,
                 url: Some("https://ci/1".into()),
             },
             Check {
+                summary: None,
+                started: None,
+                completed: None,
                 name: "lint".into(),
                 outcome: CheckOutcome::Passed,
                 url: None,
             },
             Check {
+                summary: None,
+                started: None,
+                completed: None,
                 name: "release budget".into(),
                 outcome: CheckOutcome::Pending,
                 url: None,
@@ -425,6 +434,8 @@ pub fn stack(s: &mut State) {
         ]
         .into_iter()
         .map(|(number, state)| pulls::Layer {
+            title: None,
+            base: None,
             number,
             head: format!("feat/{number}"),
             state,

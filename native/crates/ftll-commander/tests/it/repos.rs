@@ -204,6 +204,11 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                         state.created = true;
                                         json!({"createPullRequest":{"pullRequest":pr}})
                                     } else if query["variables"]["number"] == 42 {
+                                        pr["reviewRequests"] = json!({"nodes":[
+                                            {"requestedReviewer":{"login":"sam"}},
+                                            {"requestedReviewer":null},
+                                            {"requestedReviewer":{"slug":"release"}}
+                                        ]});
                                         pr["commits"] = json!({"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
                                             {"name":"tests","status":"COMPLETED","conclusion":"FAILURE"}
                                         ]}}}}]});
@@ -285,6 +290,7 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
 
     let key = RepoKey::parse("github.com/org/app").unwrap();
     let text = ftll_protocol::git::PrText {
+        base: None,
         title: "Fix".into(),
         body: "Changes".into(),
         draft: true,
@@ -309,6 +315,7 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
         let detail = ftll_satellite::git::forge::detail(&view).unwrap();
         assert_eq!(login.as_deref(), Some("sam"));
         assert_eq!(detail.remarks[0].id, "c1");
+        assert_eq!(detail.requested, ["sam", "release"]);
         assert_eq!(
             detail.checks[0].outcome,
             ftll_satellite::git::forge::Outcome::Failed
@@ -319,6 +326,22 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
         7,
         "one shared background read and one manual refresh"
     );
+    let picked = ftll_protocol::git::PrText {
+        base: Some("release/v2".into()),
+        ..text
+    };
+    let conflict = ftll_commander::repos::publish::pull_request(
+        github,
+        &key,
+        "agent/fix",
+        "release/v2",
+        "head",
+        &picked,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(conflict.code, ftll_protocol::ErrorCode::Conflict);
+    assert_eq!(github.sent(), 8, "a different base must not create a second PR");
     // A 429 with retry-after: FTLL waits that long, and asks nothing meanwhile.
     let before = ftll_store::now();
     let Err(Error::Limited { until }) = github.get("/search/code?q=x").await else {

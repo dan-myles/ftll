@@ -10,6 +10,8 @@ struct Ref {
 }
 #[derive(Deserialize)]
 struct Layer {
+    title: Option<String>,
+    base: Option<Ref>,
     number: u64,
     head: Ref,
     state: String,
@@ -60,6 +62,8 @@ pub(super) async fn stack(gh: &Gh, dir: &Path, pr: u64) -> Result<Option<pulls::
             .into_iter()
             .map(|l| pulls::Layer {
                 number: l.number,
+                title: l.title,
+                base: l.base.map(|r| r.name),
                 head: l.head.name,
                 state: if l.merged_at.is_some() {
                     PrState::Merged

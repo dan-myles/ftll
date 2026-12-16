@@ -938,11 +938,17 @@ mod tests {
             head_oid: Some("abcdef123".into()),
             checks: vec![
                 Check {
+                    summary: None,
+                    started: None,
+                    completed: None,
                     name: "test".into(),
                     outcome: Outcome::Failed,
                     url: Some("https://ci/1".into()),
                 },
                 Check {
+                    summary: None,
+                    started: None,
+                    completed: None,
                     name: "lint".into(),
                     outcome: Outcome::Passed,
                     url: None,

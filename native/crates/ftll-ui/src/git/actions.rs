@@ -619,6 +619,7 @@ impl State {
             body: sheet.body.text.trim().to_owned(),
         });
         let pr = sheet.action.opens_pr().then(|| PrText {
+            base: None,
             title: sheet.title.text.trim().to_owned(),
             body: sheet.pr_body.text.trim().to_owned(),
             draft: sheet.draft,

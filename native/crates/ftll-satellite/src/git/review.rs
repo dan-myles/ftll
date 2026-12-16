@@ -87,24 +87,13 @@ struct Page {
     #[serde(default)]
     merge_state_status: Option<String>,
     #[serde(default)]
-    review_requests: Option<Vec<Requested>>,
+    review_requests: Option<Vec<super::forge::Requested>>,
     #[serde(default)]
     reviews: Option<Vec<Review>>,
     #[serde(default)]
     comments: Option<Vec<Comment>>,
     #[serde(default)]
     files: Option<Vec<FileJson>>,
-}
-
-/// A user (`login`) or a team (`slug`, `name`) asked for a review.
-#[derive(Deserialize)]
-struct Requested {
-    #[serde(default)]
-    login: Option<String>,
-    #[serde(default)]
-    slug: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +176,9 @@ pub fn page_of(json: &str) -> Result<(pulls::View, bool), ForgeError> {
     let checks: Vec<pulls::Check> = found
         .into_iter()
         .map(|c| pulls::Check {
+            summary: c.summary,
+            started: c.started,
+            completed: c.completed,
             name: c.name,
             outcome: match c.outcome {
                 Outcome::Pending => CheckOutcome::Pending,
@@ -614,7 +606,7 @@ mod tests {
         "isDraft": false, "headRefName": "feat/x", "baseRefName": "main",
         "updatedAt": "2026-12-01T10:00:00Z", "reviewDecision": "REVIEW_REQUIRED",
         "statusCheckRollup": [
-            {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://ci/1"},
+            {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://ci/1", "workflowName":"Nightly", "startedAt":"2026-12-01T09:10:00Z"},
             {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
         ],
         "labels": [{"name": "bug", "color": "d73a4a"}],
@@ -644,6 +636,8 @@ mod tests {
         assert_eq!(said, [("C1", None), ("R2", Some(Verdict::RequestChanges))]);
         assert_eq!(view.files[0].change, FileChange::Modified);
         assert_eq!(view.checks[0].outcome, CheckOutcome::Failed);
+        assert_eq!(view.checks[0].summary.as_deref(), Some("Nightly"));
+        assert!(view.checks[0].started.is_some() && view.checks[0].completed.is_none());
         assert_eq!(view.checks[1].outcome, CheckOutcome::Passed);
         // A closed one says nothing about merging.
         let closed = PAGE.replace(r#""state": "OPEN""#, r#""state": "MERGED""#);

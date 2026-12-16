@@ -189,6 +189,9 @@ pub fn pull(s: &mut State) {
     ]
     .into_iter()
     .map(|name| ftll_protocol::pulls::Check {
+        summary: None,
+        started: None,
+        completed: None,
         name: name.into(),
         outcome: ftll_protocol::pulls::CheckOutcome::Passed,
         url: None,

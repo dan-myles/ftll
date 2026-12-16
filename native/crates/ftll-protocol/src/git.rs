@@ -323,6 +323,9 @@ pub struct CommitMessage {
 /// A pull request's title and description.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct PrText {
+    /// An explicit target on the push remote. Omitted to use the repository default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     pub title: String,
     #[serde(default)]
     pub body: String,
@@ -393,6 +396,15 @@ pub enum PrReview {
     None,
 }
 
+/// A check in the thread inspector. Keep timestamps stable across identical syncs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ThreadCheck {
+    pub name: String,
+    pub outcome: crate::pulls::CheckOutcome,
+    pub started: Option<crate::Millis>,
+    pub completed: Option<crate::Millis>,
+}
+
 /// The pull request a thread is linked to, as last synced: on [`crate::Thread::pr`], so the
 /// sidebar shows it for every thread.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -412,6 +424,17 @@ pub struct ThreadPr {
     /// The thread's agent hears about failing checks and new reviews and comments.
     #[serde(default)]
     pub watch: bool,
+    /// A small preview, since the shell carries a copy for every linked thread.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_rows: Vec<ThreadCheck>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_checks: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requested: Vec<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Whether a machine can work with pull requests, through its forge CLI.

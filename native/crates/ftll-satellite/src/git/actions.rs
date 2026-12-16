@@ -349,6 +349,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             let (title, body) = written.unwrap_or_default();
             message.pr = Some(PrText {
+                base: None,
                 title,
                 body,
                 draft: false,
@@ -445,6 +446,18 @@ impl<B: Backend> Orchestrator<B> {
         // Ask before staging or committing. Release the lock while the user decides.
         if action.pushes() {
             let (remote, branch, tracked) = push_target(&status)?;
+            if let Some(base) = pr.as_ref().and_then(|text| text.base.as_deref()) {
+                if !ftll_protocol::repos::branch_ok(base) || base == branch {
+                    return Err(bad("Choose a different, valid base branch"));
+                }
+                let reference = format!("refs/remotes/{remote}/{base}");
+                git(dir, ["show-ref", "--verify", "--quiet", &reference])
+                    .output()
+                    .await
+                    .map_err(|_| {
+                        conflict("The base branch is missing on this remote. Fetch it and try again.")
+                    })?;
+            }
             if let Some(managed) = managed {
                 managed.check(target, &status).await?;
             }
@@ -527,10 +540,15 @@ impl<B: Backend> Orchestrator<B> {
             return Err(conflict("There is nothing to push"));
         }
         let Some(text) = pr else { return Ok(None) };
-        let base = status
+        let chosen = text.base.is_some();
+        let base = text
             .base
-            .as_deref()
-            .map(|b| base_branch(b, Some(remote.as_str())))
+            .or_else(|| {
+                status
+                    .base
+                    .as_deref()
+                    .map(|b| base_branch(b, Some(remote.as_str())))
+            })
             .ok_or_else(|| conflict("This repository has no base branch to open a pull request against"))?;
         if base == on_remote {
             return Err(conflict(format!(
@@ -571,6 +589,11 @@ impl<B: Backend> Orchestrator<B> {
                     .ok_or_else(|| conflict(format!("The pull request at {url} can't be read back")))?
             }
         };
+        if detail.head != on_remote || (chosen && detail.base != base) {
+            return Err(conflict(
+                "The pull request uses different branches. Check its head and base.",
+            ));
+        }
         done.pr = Some(self.pr_link(&target.thread, &detail).await?);
         Ok(None)
     }
