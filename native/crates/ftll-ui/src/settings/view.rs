@@ -30,6 +30,19 @@ const ADD_LISTED: usize = 8;
 const SUGGESTIONS: usize = 5;
 
 impl State {
+    pub(crate) fn settings_sheet_visible(&self) -> bool {
+        self.settings.providers.sign_in.is_some()
+            || self.settings.usage.edit.is_some()
+            || self.settings.tools.form.is_some()
+            || match &self.settings.accounts.sheet {
+                Some(super::accounts::Sheet::Manage { id, .. }) => {
+                    self.settings.accounts.account(id).is_some()
+                }
+                Some(_) => true,
+                None => false,
+            }
+    }
+
     fn admit_settings(&mut self) {
         glass::BlurSlot::admit(self, SETTINGS_GLASS, |s: &mut State| {
             let a = &mut s.appearance;
@@ -1712,11 +1725,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 /// still leaving).
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
-    let open = s.settings.providers.sign_in.is_some()
-        || s.settings.usage.edit.is_some()
-        || s.settings.tools.form.is_some()
-        || s.settings.accounts.sheet.is_some();
-    if !open && !leaving {
+    if !leaving && !s.settings_sheet_visible() {
         return None;
     }
     let th = glass::admitted(th, s.appearance.settings);

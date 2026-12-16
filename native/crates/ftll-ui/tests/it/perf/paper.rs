@@ -262,17 +262,48 @@ fn onboarding_accounts_and_ready_pages_paint_and_rest() {
 )]
 fn account_usage_in_settings_and_setup_paints_and_rests() {
     let _alone = budget_alone();
-    page_budget(
-        "settings-account-usage",
-        "account-usage-acc_work",
-        Activity::Still,
-    );
+    for (name, key) in [
+        ("settings-account-manager", "account-subscriptions"),
+        ("settings-subscriptions", "subscriptions-list"),
+        ("settings-accounts-empty", "accounts-empty"),
+        ("settings-accounts-failed", "accounts-retry"),
+        ("settings-account-usage", "account-usage-acc_work"),
+        ("settings-accounts-manage", "account-done"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
     page_budget_at(
         "ob-account-usage",
         "ob-usage-work",
         Activity::Still,
         (1350., 900.),
     );
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::account_sheets -- --nocapture --test-threads=1"
+)]
+fn account_sheets_wait_for_input_or_a_provider_reply() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("settings-accounts-choose", "account-continue"),
+        ("settings-accounts-key", "account-key"),
+        ("settings-accounts-codex", "account-submit"),
+        ("settings-accounts-sign-in", "account-answer-enterpriseUrl"),
+        ("settings-accounts-signing-in", "sign-in-code"),
+        ("settings-accounts-endpoint", "endpoint-url"),
+        ("settings-accounts-import", "import-list"),
+        ("settings-sign-in-starting", "sign-in-close"),
+        ("settings-sign-in-code", "sign-in-code"),
+        ("settings-sign-in-paste", "sign-in-paste"),
+        ("settings-sign-in-done", "sign-in-done"),
+        ("settings-sign-in-expired", "sign-in-again"),
+        ("settings-sign-in-failed", "sign-in-failed"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
 }
 
 /// A joined machine can sit beside a fresh invitation. The new invitation
@@ -354,11 +385,21 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         .1;
     let mut runs = [Duration::ZERO; 3];
     for run in &mut runs {
-        let mut rt = window(setup);
+        let mut rt = window(|s| {
+            if name == "files-image" {
+                s.files.set_waker(std::sync::Arc::new(|| {}));
+            }
+            setup(s);
+        });
         rt.set_viewport(size, 2.);
         let start = Instant::now();
         rt.frame(0.);
         let first = start.elapsed();
+        // Virtual frames can outrun the worker. Measure the paint that picks up
+        // the decoded image, leaving the worker's wait outside the frame.
+        if let Some(image) = rt.state.files.viewer.as_ref().and_then(|v| v.image.as_ref()) {
+            image.wait().unwrap();
+        }
         let mut frames = Vec::with_capacity(120);
         for _ in 0..120 {
             let start = Instant::now();
@@ -714,6 +755,117 @@ fn project_workspace_rests_while_the_chat_is_hidden() {
     assert!(runs[1] < Duration::from_millis(8), "split drag p99 {runs:?}");
 }
 
+/// The Files panel sits beside a streaming transcript. The transcript drives
+/// the clock until the agent finishes, then the same file must stay open at rest.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_and_previews_rest_when_the_thread_finishes() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("state-files-empty", "files-up"),
+        ("files-tree", "tree-crates"),
+        ("files-search", "files-results"),
+        ("files-code", "chunk-0"),
+        ("files-edit", "files-editor"),
+        ("files-markdown", "files-markdown"),
+        ("files-image", "files-image"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_folder_states_wait_for_a_reply_or_a_click() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("state-files-loading", "files-loading"),
+        ("state-files-error", "files-missing"),
+        ("state-files-unavailable", "files-retry"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_open_in_rests_over_the_preview() {
+    let _alone = budget_alone();
+    page_budget("files-open-in", "open-in-files", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::files_ -- --nocapture --test-threads=1"
+)]
+fn files_goto_rests_between_queries() {
+    let _alone = budget_alone();
+    page_budget("files-goto", "goto", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::named_swarm -- --nocapture --test-threads=1"
+)]
+fn named_swarm_only_ticks_while_the_running_chat_is_visible() {
+    let _alone = budget_alone();
+    page_budget("named-directory", "named-directory", Activity::Still);
+    page_budget("named-create", "named-create-repos", Activity::Still);
+    page_budget("named-swarm", "hub-chat", Activity::Thread);
+    page_budget("named-swarm-drive", "drive-reader", Activity::Still);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::approvals_ -- --nocapture --test-threads=1"
+)]
+fn approvals_and_questions_rest_while_waiting_for_an_answer() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("approval-command", "approve-per_push"),
+        ("approval-offline", "approve-per_push"),
+        ("approval-edit", "diff-more-per_wal"),
+        ("approval-edit-expanded", "diff-per_wal-1-0-15"),
+        ("question", "question-frm_sync-1"),
+        ("question-single", "submit-ask_1"),
+        ("question-files", "answer-file-frm_sync-902"),
+        ("requests-resolved", "outcome-per_push"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::approvals_ -- --nocapture --test-threads=1"
+)]
+fn approvals_wait_for_permission_or_private_input_without_redrawing() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("mode-picker", "runtime-mode-menu"),
+        ("trust", "trust-card"),
+        ("prompt-review", "prompt-preview"),
+        ("secret-manual", "secret-input"),
+        ("secret-request", "secret-source-1Password"),
+        ("secret-reference", "secret-source-Enter a value"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
@@ -935,4 +1087,89 @@ fn search_keeps_typing_while_fleet_results_are_pending() {
     }
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "fleet reply p99 {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::changes_ -- --nocapture --test-threads=1"
+)]
+fn changes_rest_when_the_chat_is_covered_or_finished() {
+    let _alone = budget_alone();
+    page_budget("git-repositories", "worktree-current-1", Activity::Still);
+    for (name, key) in [
+        ("git-diff-turn", "diff-turn"),
+        ("git-diff-split", "diff-mode-Split"),
+        ("git-diff-uncommitted", "diff-review"),
+        ("git-diff-branch", "diff-content"),
+        ("git-diff-commits", "commit-1f2e3d7"),
+        ("git-diff-commit", "diff-commits-back"),
+        ("git-diff-find", "diff-find"),
+        ("git-diff-empty", "diff-view-branch"),
+        ("git-diff-large", "diff-more"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::changes_ -- --nocapture --test-threads=1"
+)]
+fn changes_scroll_a_large_split_and_find_the_last_file_beyond_the_preview() {
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::git::scenes::diff_large);
+        rt.frame(0.);
+        finish_thread(&mut rt);
+        rt.click("diff-mode-Split");
+        rests(&mut rt, "split preview");
+        assert!(rt.state.git.split());
+        assert!(rt.state.git.diff.files().len() < 40);
+        let (x, y) = rt.find("diff-content").unwrap();
+        let mut frames = Vec::with_capacity(120);
+        for _ in 0..120 {
+            let start = Instant::now();
+            rt.wheel(x, y, -240.);
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        *run = emit_spread("changes.split.scroll", 20_000, &mut frames).1;
+        assert!(rt.state.git.diff.visible_file() > 0, "the diff did not scroll");
+        let start = Instant::now();
+        rt.update(|s, _| s.open_diff_find());
+        rt.frame(FRAME);
+        emit("changes.expand", 40, start.elapsed());
+        assert_eq!(rt.state.git.diff.files().len(), 40);
+        let start = Instant::now();
+        rt.update(|s, tx| {
+            s.git.find.as_mut().unwrap().query = rune::TextEdit::new("context_line(499)");
+            s.diff_find_step(false, tx);
+        });
+        rt.frame(FRAME);
+        emit("changes.find", 40, start.elapsed());
+        assert_eq!(rt.state.git.find.as_ref().unwrap().hits.last().unwrap().0, 39);
+        rests(&mut rt, "expanded split");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "split scroll p99 {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::settings_editors -- --nocapture --test-threads=1"
+)]
+fn settings_editors_rest_until_the_next_change() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("settings-usage", "usage-prices"),
+        ("settings-prices", "price-editor"),
+        ("settings-tools", "tool-add"),
+        ("settings-tools-add", "tool-form-name"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
 }

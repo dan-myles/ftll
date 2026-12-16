@@ -63,35 +63,70 @@ fn press(rt: &mut Runtime<State>, key: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+fn render_formula_in_another_window() {
+    use crate::thread::markdown::Math;
+    use crate::thread::scenes::{Script, reply};
+    use std::time::{Duration, Instant};
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut state = State::default();
+    state.transcript.math = rune::Provided::new(Math::with_waker(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "a",
+            ftll_protocol::ItemStatus::Completed,
+            reply("$$\nx^{239} + 17\n$$"),
+        )
+        .apply(&mut state, "Formula");
+    let mut other = Runtime::new(state, view, (1180., 760.), Env::new(true, 2.));
+    other.poll = Some(crate::thread::poll);
+    other.frame(0.);
+    assert!(other.find("math").is_none());
+    let limit = Instant::now() + Duration::from_secs(60);
+    while other.find("math").is_none() {
+        rx.recv_timeout(limit.saturating_duration_since(Instant::now()))
+            .expect("formula never appeared");
+        other.frame(1. / 60.);
+    }
+}
+
 #[test]
 fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
     use crate::captains::swarm;
     use crate::git::{actions_scenes, actions_view};
+    use crate::{files, settings};
 
     let settle = |rt: &mut Runtime<State>| {
         for _ in 0..90 {
             rt.frame(1. / 60.);
         }
     };
-    for (scene, glass, close) in [
+    for (scene, glass) in [
         (
             actions_scenes::create_pr as fn(&mut State),
             actions_view::SHEET_GLASS,
-            "git-sheet-cancel",
         ),
-        (
-            swarm::scenes::repositories,
-            swarm::start::GLASS,
-            "batch-start-close",
-        ),
+        (swarm::scenes::repositories, swarm::start::GLASS),
+        (files::scenes::open_in, files::view::OPEN_IN_GLASS),
+        (files::scenes::goto, files::goto::GLASS),
+        (settings::scenes::accounts_manage, settings::view::SETTINGS_GLASS),
     ] {
         let (mut rt, _) = runtime(scene);
         rt.poll = Some(crate::app::poll);
+        rt.on_key = Some(crate::app::on_key);
         rt.set_system_reduced_motion(true);
         rt.check_live_only(false);
         settle(&mut rt);
         assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
         let commits = rt.stats.commits;
+        if glass == swarm::start::GLASS {
+            // A formula finishing in another window bumps Rune's process-wide
+            // math generation. Only the window that drew it needs a commit.
+            render_formula_in_another_window();
+        }
         for _ in 0..10 {
             rt.frame(1. / 60.);
         }
@@ -107,8 +142,22 @@ fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
             settle(&mut rt);
             assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
         }
-        press(&mut rt, close);
+        // A refreshed list can take away the editors or the managed login
+        // without an explicit dismissal.
+        match glass {
+            files::view::OPEN_IN_GLASS => rt.update(|s, _| s.files.editors = None),
+            settings::view::SETTINGS_GLASS => rt.update(|s, _| s.settings.accounts.list = Some(Vec::new())),
+            files::goto::GLASS => {
+                rt.key(rune::KeyEvent {
+                    key: rune::Key::Escape,
+                    mods: rune::Mods::default(),
+                });
+            }
+            swarm::start::GLASS => press(&mut rt, "batch-start-close"),
+            _ => press(&mut rt, "git-sheet-cancel"),
+        }
         settle(&mut rt);
+        assert!(rt.find(glass).is_none(), "{glass} still open");
         assert_eq!(rt.state.appearance.blur.holder(), None);
     }
 }

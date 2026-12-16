@@ -697,10 +697,7 @@ fn admit_open_in(s: &mut State) {
 /// The Open in menu and Go to file, over the window.
 pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     let mut out = Vec::new();
-    if s.files.open_in
-        && s.files.viewer.is_some()
-        && let Some(editors) = &s.files.editors
-    {
+    if let Some(editors) = s.files.open_in_editors() {
         let th = glass::admitted(th, s.files.goto.admission);
         let mut entries = Vec::new();
         if let Some(machine) = remote_machine(s) {

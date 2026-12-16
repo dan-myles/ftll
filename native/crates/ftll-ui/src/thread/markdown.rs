@@ -24,6 +24,44 @@ use crate::app::State;
 use crate::sidebar::projects::chevron;
 use crate::theme::{self, Theme, motion, radius, size, space, text};
 
+/// Rune notifies every math client in the process when any formula finishes.
+/// Subscribe before building the first possible formula in this window. Keep
+/// the subscription across commits because a memo can retain a pending row.
+#[derive(Default)]
+pub(crate) struct Math {
+    client: std::cell::OnceCell<rune_kit::math::Client>,
+    waker: Option<rune::Waker>,
+}
+
+impl Math {
+    pub(crate) fn with_waker(waker: rune::Waker) -> Self {
+        Self {
+            waker: Some(waker),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        self.client.get().is_some_and(rune_kit::math::Client::changed)
+    }
+}
+
+fn markdown(src: &str) -> Markdown {
+    if let Some(math) = rune::provided::<Math>()
+        && math.client.get().is_none()
+        && rune_kit::math::may_have_math(src)
+    {
+        math.client.get_or_init(|| {
+            let client = rune_kit::math::Client::default();
+            if let Some(wake) = &math.waker {
+                client.set_waker(wake.clone());
+            }
+            client
+        });
+    }
+    Markdown::new(src)
+}
+
 /// What find marks in a reply: the query, and whether this reply holds the hit being shown.
 #[derive(Debug, Clone, Copy)]
 pub struct Marks<'a> {
@@ -250,7 +288,7 @@ fn styled(
     let frames_key = (theme::key(th), originals.clone());
     let originals = Rc::new(originals);
     let theme = *th;
-    let mut md = Markdown::new(src);
+    let mut md = markdown(src);
     if !streaming && let Some(transform) = reserve_inline_math(src, th.text(body), &style) {
         md = md.input_transform(transform).copy_source(true);
     }
@@ -298,7 +336,7 @@ pub fn view_lit(th: &Theme, src: &str, passages: &[Passage]) -> El {
     let originals = Rc::new(originals);
     let (kit, style) = styles(th);
     let theme = *th;
-    let mut md = Markdown::new(src)
+    let mut md = markdown(src)
         .style(style)
         .selectable(true)
         .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))

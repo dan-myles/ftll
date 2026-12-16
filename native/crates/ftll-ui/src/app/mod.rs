@@ -12,6 +12,10 @@ use crate::theme::{self, Status, Theme, glass, motion, parts, space, text};
 use crate::{approvals, sidebar, thread};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.provide(&s.transcript.math, |cx| window_view(s, cx))
+}
+
+fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     let th = s.theme(cx);
     s.motion.set_reduced(th.reduced_motion);
     ftll_design::theme::install(&th, cx);
