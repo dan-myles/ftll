@@ -47,7 +47,9 @@ fn line(th: &Theme, id: &str, title: String, detail: El, action: El) -> El {
                 .child(text::para(th, title, brand::geist(16., 500., 22.)).color(th.ink))
                 .child(detail),
         )
-        .child(motion::screen(action))
+        // Centre the action on the row's layout spring. The button's shorter
+        // press spring would pull it down as a wrapped reading lifts the row.
+        .child(row().child(motion::screen(action)))
 }
 
 fn available(a: &Account) -> bool {

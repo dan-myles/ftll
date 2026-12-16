@@ -804,7 +804,6 @@ pub fn done_both(s: &mut State) {
 pub fn subscriptions(s: &mut State) {
     use crate::motion::{Feed, Step as Beat};
     accounts(s);
-    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
     s.motion.play(Feed::new(vec![
         (0.4, Beat::Act(browser_wait)),
         (
@@ -820,6 +819,9 @@ pub fn subscriptions(s: &mut State) {
             3.2,
             Beat::Act(|s| {
                 s.onboarding.step = Step::Done;
+                // Only Ready needs an answer. The provider list above uses
+                // fixtures and has no live usage feed to poll.
+                s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
                 s.list_accounts();
             }),
         ),

@@ -2348,6 +2348,16 @@ fn only_the_visible_setup_list_moves_when_its_answer_arrives() {
     assert!(super::ui_beat(&s, &current));
     s.onboarding_continue();
     assert!(!super::ui_beat(&s, &current), "the tour covers Ready");
+
+    let mut s = State::default();
+    crate::settings::scenes::setup_limits(&mut s);
+    let reading = Update::Replied {
+        request: "usage".into(),
+        reply: ftll_protocol::Reply::Account(ftll_protocol::credential::Reply::Usage { reports: vec![] }),
+    };
+    assert!(super::ui_beat(&s, &reading));
+    s.manage_account(&"work".into());
+    assert!(!super::ui_beat(&s, &reading), "Manage covers the readings");
 }
 
 /// An approval holding the run: once the card has landed the agent isn't working, so the
