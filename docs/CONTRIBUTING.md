@@ -84,7 +84,7 @@ cargo test --workspace
 cargo test -p <crate> --test it <module>::      # one integration-test module
 ```
 
-Run all three before you call work done. CI runs the same checks on macOS and Linux.
+Run all three before you call work done. The hourly main check runs locally on macOS.
 
 - **One integration-test binary per crate**: `tests/it/main.rs`, with a module per subject in
   `tests/it/<module>.rs`. Never add a file directly under `tests/`: each one is another binary
@@ -222,12 +222,15 @@ ftll/
 
 ## Changing FTLL
 
-- **Branch from main**, keep each change to one subject, and open a pull request.
+- **Branch from main** and keep each change to one subject. Maintainers push a checked
+  commit directly from the worktree with `git push origin HEAD:refs/heads/main`.
+  Use a normal fast-forward push. Contributors without push access can open a pull request.
 - **Check the exact code that lands.** Rebase on main, then run `cargo fmt --all --check`,
   `cargo lint` and the tests of every crate you changed and every crate that depends on it
   (`cargo test --workspace` if you touched a shared crate such as the protocol, store or design).
-  If main moves before you merge, rebase and lint again.
-- **Show UI changes**: dark and light snapshots in the pull request.
+  If main advances, rebase, lint again and rerun affected tests. Never force-push main.
+- **Verify UI changes** with local dark and light snapshots, Runtime tests and a disposable
+  desktop run. Include the test results in the handoff. Keep screenshots local.
 - **A protocol change** bumps `PROTOCOL_VERSION` (STYLE.md has the rule).
 - **Commits**: a conventional subject (`feat(ui): …`, `fix(commander): …`) that says what
   changed for the user, in plain words.

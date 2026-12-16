@@ -1,0 +1,98 @@
+name: Release checks
+
+# Only release.yml calls this workflow. The local hourly job checks main.
+on:
+  workflow_call:
+    inputs:
+      nightly_tests:
+        description: Run the workspace tests for a nightly. Stable tags already passed the local gate.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: check (macos)
+    runs-on: [self-hosted, macOS, ARM64, ftll-release]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Isolate HOME
+        uses: ./.github/actions/isolate-home
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: nice -n 10 cargo clippy --workspace --all-targets --keep-going -- -D warnings
+      - name: Test
+        if: inputs.nightly_tests
+        run: nice -n 10 cargo test --workspace --no-fail-fast
+
+  # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change
+  # never waits on it and it never waits on Rust.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: web/package.json
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Format
+        run: bun x --bun oxfmt -c tooling/oxfmt/oxfmt.config.ts --check package.json turbo.json knip.jsonc && bun turbo run format
+      - name: Lint
+        run: bun turbo run lint
+      - name: Typecheck
+        run: bun turbo run typecheck
+      - name: Build
+        run: bun turbo run build
+      # D1: web/infra's tests drive Alchemy's CLI against stand-ins; no credentials.
+      - name: Test
+        run: bun turbo run test
+      - name: Unused code and copies
+        run: |
+          bun knip --treat-config-hints-as-errors
+          bun jscpd apps/*/src --min-tokens 50 --min-lines 1 --format typescript,tsx --cross-formats typescript,tsx --ignore "**/*.gen.ts" --exit-code 1 --reporters console
+
+  # S1: no crate lists a dependency it doesn't use. Unused deps accrete as code moves between
+  # crates, and each one costs build time. A false positive goes in the crate's
+  # [package.metadata.cargo-machete] ignored list, with a comment saying why.
+  native-deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2
+        with:
+          tool: cargo-machete@0.10.1
+      - name: Unused dependencies
+        run: cargo machete
+
+  # S1: text checks for slop that kept coming back (scripts/slop-check.sh says which).
+  slop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Text checks
+        run: scripts/slop-check.sh

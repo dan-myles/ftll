@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag vX.Y.Z (scripts/release.sh does it) runs CI, builds every platform in parallel and
+# Pushing a tag vX.Y.Z (scripts/release.sh does it) runs release checks, builds every platform in parallel and
 # publishes the GitHub release. See RELEASING.md. nightly.yml calls it with a nightly's tag, and
 # then it publishes a prerelease instead (docs/UPDATES.md).
 
@@ -56,13 +56,11 @@ jobs:
 
   checks:
     needs: gate
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/release-checks.yml
     with:
-      macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
       # fmt, lint, slop, web and native-deps; a tagged release's tests are the local gate's
       # (RELEASING.md). A nightly (inputs.tag) has no local gate, so it runs the macOS tests here
       # on the self-hosted Mac, and a failing test stops that night's nightly.
-      release_gate: true
       nightly_tests: ${{ inputs.tag && true || false }}
 
   build:

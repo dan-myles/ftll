@@ -54,23 +54,19 @@ keychain, and a `CARGO_HOME` of the runner's own, and fails the job if `HOME` or
 the account's. They use the account's `~/.rustup` toolchain and `~/.cargo/bin` rustup proxies
 without changing them, and nothing that caches or cleans `CARGO_HOME` (rust-cache) runs there.
 
-## Main's CI
+## Checking main
 
-Workers merge on local checks; CI is the safety net. GitHub's hosted macOS runners are too scarce
-to test every push, so `ci.yml` splits it:
+Workers run local checks in their worktrees and push directly to main. Use a fast-forward
+push. If main has advanced, rebase and repeat the affected checks before pushing again.
 
-- **Every push to main and every pull request**: the fast checks. `cargo fmt --check` and
-  `cargo lint` on Linux, web, native-deps and slop. A newer push cancels an older run.
-- **Every two hours** an external scheduler starts the full run on main via `workflow_dispatch`
-  because GitHub's `schedule` events haven't fired for this repo. CI runs fmt, lint and
-  `cargo test --workspace` on hosted macOS and Linux. Pushes can't cancel it.
-  Start one by hand with `gh workflow run ci.yml --ref main`.
-- At 03:17 UTC the same scheduler starts `nightly.yml` on main via `workflow_dispatch`.
-- **On hosted runners** the two mDNS tests (LAN discovery) skip with a printed reason
-  (`FTLL_TEST_NO_LAN_MULTICAST`): hosted VMs don't deliver multicast. Real Macs run them.
+An hourly job on the Mac fetches main and checks a clean copy of the fetched commit. It
+records the commit, formatting, lint, workspace tests, dependency checks and web checks.
+The coordinator routes failures to the owner. These runs cover macOS. Check Linux-specific
+changes on Linux separately.
 
-When the full run fails, the failing test and commit go to the coordinator, who routes them to the
-owner.
+Only the release workflow calls `release-checks.yml`. Stable tags still require the local
+test record. Nightlies run the macOS workspace tests before building. Both run formatting,
+lint, web, unused dependency and text checks.
 
 ## Check an install
 
