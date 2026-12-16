@@ -105,6 +105,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.push(crate::chief::view::pause(s, under));
     overlays.push(crate::captains::create::overlay(s, under));
     overlays.push(crate::hub::memory::overlay(s, under));
+    overlays.push(crate::hub::board::write::overlay(s, under));
     // Batches (H10): the start sheet.
     overlays.push(crate::captains::swarm::start::overlay(s, under));
     // Organize (N1): the custom snooze dialog.
@@ -199,6 +200,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         // Named swarms (H7): Escape closes the create sheet.
         || crate::captains::create::on_key(s, key, tx)
         || crate::hub::memory::on_key(s, key)
+        || crate::hub::board::write::on_key(s, key)
         // Batches (H10): Escape closes the start sheet.
         || crate::captains::swarm::start::on_key(s, key, tx)
         // Organize (N1): Escape closes its dialog.

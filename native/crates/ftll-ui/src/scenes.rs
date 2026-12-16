@@ -617,6 +617,10 @@ pub const SCENES: &[Scene] = &[
     // Board
     ("board", crate::hub::board::scenes::board),
     ("board-posts", crate::hub::board::scenes::posts),
+    ("board-stale", crate::hub::board::scenes::stale_review),
+    ("board-reply", crate::hub::board::scenes::reply),
+    ("board-new-task", crate::hub::board::scenes::new_task),
+    ("board-new-post", crate::hub::board::scenes::new_post),
     ("board-task", crate::hub::board::scenes::task_detail),
     ("board-empty", crate::hub::board::scenes::empty),
     // Settings and providers

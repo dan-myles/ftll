@@ -516,7 +516,8 @@ pub fn beside(s: &State, window: f32) -> f32 {
         return crate::captains::view::beside(s, c, window);
     }
     let Some(project) = &s.hub.open else { return 0.0 };
-    if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
+    if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) || s.board_hides_chat()
+    {
         return 0.;
     }
     if artifacts_open(s, project) {
@@ -546,8 +547,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         if !hub.enabled {
             return start(s, th, project);
         }
-        if s.viewing_project_overview() || s.hub.threads.shown || memory_open(s, project) {
-            let body = if memory_open(s, project) {
+        if s.viewing_project_overview()
+            || s.hub.threads.shown
+            || memory_open(s, project)
+            || s.board_hides_chat()
+        {
+            let body = if s.board_hides_chat() {
+                motion::screen(board::view::view(s, th, project))
+            } else if memory_open(s, project) {
                 motion::screen(memory::view(s, th))
             } else if s.hub.threads.shown {
                 // The scroll surface meets the selected rule. Only the
@@ -614,8 +621,6 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
                 // Batches (H10)
                 crate::captains::swarm::view(s, th, batch)
-            } else if s.hub.board.shown {
-                board::view::view(s, th, project)
             } else if artifacts_open(s, project) {
                 // Artifacts (H5)
                 artifacts::view::view(s, th, window.0)

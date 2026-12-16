@@ -5,6 +5,7 @@
 //! no agent was asked.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::ProjectId;
 use ftll_protocol::hub::board::{
     BoardPage, LinkedArtifact, Post, PostKind, Sort, Tab, Task, TaskDetail, TaskRef, TaskStatus,
@@ -22,8 +23,8 @@ fn board_row(th: &Theme, key: &str, title: &str, mark: Option<Status>, meta: El,
         .trace_name(ftll_design::audit::render::BOARD_ROW_TRACE)
 }
 
-/// The tab's measure: rows read as a list, not a spreadsheet.
-const WIDTH: f32 = 760.0;
+/// The same reading width as the other workspace tabs.
+const WIDTH: f32 = 940.;
 /// Label pills shown before the rest are left to the agents' filters.
 const FACETS: usize = 12;
 
@@ -313,6 +314,122 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
     .on_press(move |s: &mut State| s.board_open(Some(seq)))
 }
 
+/// Columns cover the current page, in the order returned by the Construct.
+/// A user-selected sort or status instead uses the compact list to preserve its order.
+fn columns(th: &Theme, page: &BoardPage) -> El {
+    let p = palette(th);
+    let mut lanes: [Vec<El>; 6] = std::array::from_fn(|_| Vec::new());
+    for task in &page.tasks {
+        let seq = task.seq;
+        let waiting = task.review.as_ref().is_some_and(|r| r.waiting);
+        let lane = match task.status {
+            TaskStatus::Done => 4,
+            TaskStatus::Cancelled => 5,
+            _ if waiting => 2,
+            TaskStatus::InReview => 2,
+            TaskStatus::InProgress => 1,
+            TaskStatus::Todo if task.blocked => 3,
+            TaskStatus::Todo => 0,
+        };
+        let meta = if waiting {
+            th.tr("Waiting for your grant").to_owned()
+        } else if let Some(lease) = &task.lease {
+            format!(
+                "{} · {}",
+                if lease.title.is_empty() {
+                    lease.thread.as_str()
+                } else {
+                    &lease.title
+                },
+                lease.machine
+            )
+        } else if let Some(review) = &task.review
+            && lane == 2
+        {
+            localized!(th, "Round {} of {}", "Ronda {} de {}", review.round, review.cap)
+        } else if task.blocked {
+            task.depends_on
+                .iter()
+                .map(|id| format!("#{id}"))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else if task.status.settled() {
+            th.tr(status_word(task.status)).to_owned()
+        } else {
+            th.tr("Unassigned").to_owned()
+        };
+        let title = format!("#{seq} {}", task.title);
+        let card = col()
+            .key(format!("board-task-{seq}"))
+            .role("button")
+            .label(title)
+            .hit()
+            .focusable(true)
+            .w_full()
+            .pt(14.)
+            .pb(16.)
+            .gap(10.)
+            .border_sides(glass::TOP, p.border)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.)
+                    .child(
+                        text::line(th, format!("#{seq}"), brand::geist(12., 400., 18.))
+                            .color(p.muted_foreground),
+                    )
+                    .child(el().grow(1.))
+                    .children(waiting.then(|| parts::mark(th, Status::Waiting))),
+            )
+            .child(text::para(th, task.title.clone(), brand::geist(16., 400., 25.)).color(p.foreground))
+            .child(text::para(th, meta, brand::geist(13., 400., 20.)).color(p.muted_foreground));
+        lanes[lane].push(motion::enter(
+            motion::hover(card, th.hover).on_press(move |s: &mut State| s.board_open(Some(seq))),
+        ));
+    }
+    let titles = ["Ready", "Running", "Review", "Blocked", "Done", "Cancelled"];
+    let mut grid = col().key("board-rows").w_full().gap(24.);
+    for (index, group) in lanes.chunks_mut(3).enumerate() {
+        if index > 0 && group.iter().all(Vec::is_empty) {
+            continue;
+        }
+        let mut line = row().w_full().gap(32.).flex_wrap();
+        for (i, lane) in group.iter_mut().enumerate() {
+            let title = titles[index * 3 + i];
+            if index > 0 && lane.is_empty() {
+                continue;
+            }
+            line = line.child(
+                col()
+                    .key(format!("board-lane-{title}"))
+                    .w(198.)
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .gap(12.)
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .child(text::line(th, th.tr(title), brand::SECTION).color(p.foreground))
+                            .child(el().grow(1.))
+                            .child(motion::count(
+                                th,
+                                format!("board-count-{title}"),
+                                lane.len(),
+                                brand::geist(12., 400., 18.),
+                                p.muted_foreground,
+                            )),
+                    )
+                    .children(std::mem::take(lane)),
+            );
+        }
+        grid = grid.child(line);
+    }
+    grid
+}
+
 fn post_row(th: &Theme, post: &Post, now: i64) -> El {
     let first: String = post.body.lines().next().unwrap_or_default().to_owned();
     let mut meta = vec![
@@ -326,15 +443,34 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
     if post.waiting {
         meta.insert(0, th.tr("waits on you").into());
     }
-    board_row(
-        th,
-        &format!("board-post-{}", post.id),
-        &first,
-        post.waiting.then_some(Status::Waiting),
-        text::caption(th, meta.join(" · ")).color(if post.waiting { th.ink2 } else { th.ink3 }),
-        Some(ago(now, post.at)),
-    )
-    .label(format!("{}: {first}", post.author))
+    let id = post.id;
+    let action = if post.waiting {
+        th.tr("Reply")
+    } else {
+        th.tr("Open")
+    };
+    meta.push(ago(now, post.at));
+    row()
+        .w_full()
+        .min_h(88.)
+        .center_y()
+        .gap(13.)
+        .children(post.waiting.then(|| parts::mark(th, Status::Waiting)))
+        .key(format!("board-post-{id}"))
+        .border_sides(glass::TOP, palette(th).border)
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(3.)
+                .child(text::clipped(th, first, brand::geist(15., 500., 23.)).color(th.ink))
+                .child(text::clipped(th, meta.join(" · "), brand::geist(13., 400., 20.)).color(th.ink3)),
+        )
+        .child(
+            theme::button(th, &format!("board-post-open-{id}"), action, Tone::Secondary)
+                .on_press(move |s: &mut State| s.board_reply(id)),
+        )
 }
 
 fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
@@ -490,7 +626,7 @@ fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
 }
 
 /// One task's detail, in place of the list.
-fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
+fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
     let task = &d.task;
     let (status, word) = status_of(task);
     let word = th.tr(word);
@@ -513,9 +649,13 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             theme::button(th, "board-back", th.tr("All tasks"), Tone::Quiet)
                 .on_press(|s: &mut State| s.board_open(None)),
         ),
-        text::para(th, format!("#{} {}", task.seq, task.title), text::TITLE)
-            .key("board-detail-title")
-            .color(th.ink),
+        text::para(
+            th,
+            format!("#{} {}", task.seq, task.title),
+            brand::geist(24., 480., 36.),
+        )
+        .key("board-detail-title")
+        .color(th.ink),
         row()
             .key("board-detail-facts")
             .gap(space::X2)
@@ -532,26 +672,107 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
     ];
     if let Some(review) = task.review.as_ref().filter(|r| r.waiting) {
         let ask = review.ask;
+        let round = review.round + 1;
         body.push(
-            // Waiting on you looks the same everywhere: the approval's bracketed card.
-            motion::unfold(crate::approvals::waiting_request(th, "board-grant-card".into()))
-            .child(
-                text::para(
-                    th,
-                    localized!(th, "It has had {} review rounds, its cap. Its worker wants one more, and only you can grant it.", "Se alcanzó el límite de {} rondas de revisión. El agente pide una más y solo tú puedes autorizarla.",
-                        review.round
-                    ),
-                    text::UI,
+            row()
+                .w_full()
+                .gap(14.)
+                .center_y()
+                .py(18.)
+                .border_sides([1., 0., 1., 0.], palette(th).border)
+                .key("board-grant-card")
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
+                        .gap(3.)
+                        .child(
+                            text::line(
+                                th,
+                                localized!(
+                                    th,
+                                    "Round {round} needs your grant",
+                                    "La ronda {round} necesita autorización"
+                                ),
+                                brand::geist(15., 510., 23.),
+                            )
+                            .color(th.ink),
+                        )
+                        .child(
+                            text::para(
+                                th,
+                                d.result
+                                    .as_deref()
+                                    .and_then(|text| text.lines().next())
+                                    .filter(|line| !line.trim().is_empty())
+                                    .map(|line| line.chars().take(140).collect::<String>())
+                                    .unwrap_or_else(|| {
+                                        th.tr("The worker needs permission for one more review round.")
+                                            .to_owned()
+                                    }),
+                                brand::geist(14., 400., 21.),
+                            )
+                            .color(th.ink3),
+                        ),
                 )
-                .color(th.ink),
-            )
-            .child(
-                row().gap(space::X2).child(
-                    theme::button(th, "board-grant", th.tr("Grant another round"), Tone::Primary)
+                .child(
+                    theme::button(th, "board-grant", th.tr("Grant"), Tone::Primary)
+                        .disabled(super::write::busy(s))
                         .on_press(move |s: &mut State| s.board_grant(seq, ask)),
                 ),
-            ),
         );
+    }
+    if let Some(compose) = super::write::review(s, th, task) {
+        let project = s
+            .hub
+            .board
+            .project
+            .as_ref()
+            .map(|id| crate::hub::project_name(s, id))
+            .unwrap_or_default();
+        let mut summary = col().w_full();
+        for (title, value) in [
+            (
+                th.tr("Holder"),
+                task.lease
+                    .as_ref()
+                    .map(|l| {
+                        if l.title.is_empty() {
+                            l.thread.to_string()
+                        } else {
+                            l.title.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| th.tr("Unassigned").to_owned()),
+            ),
+            (th.tr("Project"), project),
+            (
+                th.tr("Changes"),
+                task.review
+                    .as_ref()
+                    .and_then(|r| r.head.clone().or_else(|| r.branch.clone()))
+                    .unwrap_or_else(|| th.tr("No linked branch").to_owned()),
+            ),
+        ] {
+            summary = summary.child(
+                row()
+                    .w_full()
+                    .gap(12.)
+                    .min_h(46.)
+                    .center_y()
+                    .border_sides(glass::TOP, palette(th).border)
+                    .child(text::line(th, title, brand::geist(14., 400., 21.)).color(th.ink3))
+                    .child(el().grow(1.))
+                    .child(
+                        text::clipped(th, value, brand::geist(13., 400., 20.))
+                            .shrink()
+                            .color(th.ink),
+                    ),
+            );
+        }
+        body.push(summary);
+        body.push(compose);
     }
     body.push(if d.body.trim().is_empty() {
         text::para(th, th.tr("No description."), text::READ)
@@ -685,23 +906,79 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
         .children(actions.map(|a| row().pt(space::X3).child(a)))
 }
 
-/// The Board with nothing on it: what it is, and where work comes from.
-fn empty(th: &Theme) -> El {
-    crate::hub::overview::empty_tab(
-        th,
-        th.tr("No tasks yet"),
-        th.tr("Ask the orchestrator to turn your goal into tasks."),
-        "board-to-chat",
-        |s| s.show_board(false),
-    )
-    .pt(space::X1)
-    .px(space::X1)
-    .key("board-empty")
+fn new_task(th: &Theme) -> El {
+    theme::button(th, "board-new-task", th.tr("New task"), Tone::Primary).on_press(State::board_new_task)
+}
+
+fn empty(th: &Theme, active: bool) -> El {
+    col()
+        .key("board-empty")
+        .w_full()
+        .grow(1.)
+        .h(0.)
+        .center()
+        .gap(16.)
+        .pb(40.)
+        .child(text::line(th, th.tr("No tasks on the board"), brand::geist(30., 480., 45.)).color(th.ink))
+        .child(
+            text::para(
+                th,
+                if active {
+                    th.tr("Create a task or ask the swarm to split up the work.")
+                } else {
+                    th.tr("Create a task to track work in this project.")
+                },
+                brand::geist(15., 400., 23.),
+            )
+            .color(th.ink3),
+        )
+        .child(row().gap(12.).child(new_task(th)).children(active.then(|| {
+            theme::button(th, "board-to-chat", th.tr("Ask the swarm"), Tone::Quiet).on_press(
+                |s: &mut State| {
+                    if s.open_captain_page().is_some() {
+                        s.captain_tab(crate::captains::Tab::Chat);
+                    } else {
+                        s.show_board(false);
+                        s.open_chat();
+                    }
+                },
+            )
+        })))
+}
+
+fn header(s: &State, th: &Theme, project: &ProjectId) -> El {
+    let mut name = crate::hub::project_name(s, project);
+    if let Some(swarm) = s.open_captain_page() {
+        name.push_str(" / ");
+        name.push_str(&swarm.name);
+    }
+    let action = if s.hub.board.tab == Tab::Tasks {
+        new_task(th)
+    } else {
+        theme::button(th, "board-new-post", th.tr("New post"), Tone::Primary).on_press(State::board_new_post)
+    };
+    crate::hub::memory::reader_head(th, th.tr("Board"), name, Some(action))
 }
 
 /// The Board tab of `project`'s swarm.
-pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
+pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     let now = s.sidebar.now();
+    if s.board_page()
+        .is_some_and(|p| p.counts.is_empty() && p.view.tab == Tab::Tasks && s.hub.board.tab == Tab::Tasks)
+    {
+        return col()
+            .key("board")
+            .w_full()
+            .grow(1.)
+            .h(0.)
+            .px(38.)
+            .pt(16.)
+            .child(toolbar(s, th))
+            .child(empty(
+                th,
+                s.open_captain_page().is_some() || s.hub_of(project).is_some_and(|h| h.enabled),
+            ));
+    }
     // Keep the list visible until the requested detail arrives.
     let page_key = match (s.board_page().and_then(|p| p.detail.as_ref()), s.hub.board.open) {
         (Some(d), Some(open)) if d.task.seq == open => format!("board-column-task-{open}"),
@@ -709,16 +986,26 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
     };
     let content: Vec<El> = match s.board_page() {
         None => vec![quiet(th, th.tr("Opening the Board."))],
-        Some(page) if page.counts.is_empty() && page.view.tab == Tab::Tasks => vec![empty(th)],
         Some(page) => {
             match (&page.detail, s.hub.board.open) {
                 (Some(d), Some(open)) if d.task.seq == open && page.view.tab == Tab::Tasks => {
-                    vec![detail(th, d, now)]
+                    vec![detail(s, th, d, now)]
+                }
+                _ if page.view.tab == Tab::Tasks
+                    && !page.tasks.is_empty()
+                    && page.view.sort == Sort::Priority
+                    && page.view.status.is_none() =>
+                {
+                    vec![
+                        toolbar(s, th),
+                        filters(s, th, page),
+                        columns(th, page),
+                        pager(th, page, page.tasks.len()),
+                    ]
                 }
                 _ => {
                     let rows: Vec<El> = match page.view.tab {
-                        // Motion (A1): a task or post the commander adds rises in; one that leaves the
-                        // view fades as the rest close up, and one that moves slides to its place.
+                        // New rows rise in as the others move into place.
                         Tab::Tasks => page
                             .tasks
                             .iter()
@@ -766,11 +1053,11 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
             motion::page(th, col())
                 .key(page_key)
                 .w_full()
-                .max_w(WIDTH)
-                .px(space::X5)
-                .pt(space::X4)
+                .max_w(WIDTH + 76.)
+                .px(38.)
                 .pb(space::X6)
                 .gap(space::X4)
+                .child(header(s, th, project))
                 .children(content),
         )
 }

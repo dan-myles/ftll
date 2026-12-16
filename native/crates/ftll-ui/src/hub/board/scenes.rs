@@ -53,11 +53,11 @@ fn tasks() -> Vec<Task> {
         &["leases"],
         2,
     );
-    t.lease = Some(lease("Lease renewal retries", "studio", 27));
+    t.lease = Some(lease("Lease renewal retries", "cedar", 27));
     list.push(t);
     let mut t = task(
         10_402,
-        "Page the Board on the construct",
+        "Load Board tasks a page at a time",
         TaskStatus::InReview,
         1,
         &["board", "perf"],
@@ -73,7 +73,7 @@ fn tasks() -> Vec<Task> {
         ask: 3,
     });
     t.status = TaskStatus::InProgress;
-    t.lease = Some(lease("Board pages", "this-mac", 18));
+    t.lease = Some(lease("Board pages", "Iris", 18));
     list.push(t);
     let mut t = task(
         10_377,
@@ -200,7 +200,7 @@ fn summarize(s: &mut State) {
             items: vec![
                 Waiting::Grant {
                     seq: 10_402,
-                    title: "Page the Board on the construct".into(),
+                    title: "Load Board tasks a page at a time".into(),
                 },
                 Waiting::Post {
                     post: 44,
@@ -218,7 +218,7 @@ fn show(s: &mut State, page: BoardPage) {
     if page.waiting > 0 {
         summarize(s);
     }
-    // The overview beside the Board counts the same tasks the Board does.
+    // The overview and Board count the same tasks.
     if !page.counts.is_empty()
         && let Some(hub) = s.store.hubs.hubs.first_mut()
     {
@@ -277,7 +277,7 @@ pub fn progress(s: &mut State) {
             }
         }
         task.status = status;
-        task.lease = (status == TaskStatus::InProgress).then(|| lease("Lease wakeups", "studio", 27));
+        task.lease = (status == TaskStatus::InProgress).then(|| lease("Lease wakeups", "cedar", 27));
         task.updated_at = SCENE_EPOCH;
         beats.push((
             at,
@@ -325,7 +325,7 @@ pub fn posts(s: &mut State) {
             43,
             PostKind::Decision,
             "ftll swarm",
-            "Leases run on the construct's clock, never a worker's.",
+            "The Construct sets lease times on its own clock.",
             "general",
             false,
             18,
@@ -403,6 +403,32 @@ pub fn task_detail(s: &mut State) {
         ],
     });
     show(s, p);
+}
+
+pub fn stale_review(s: &mut State) {
+    task_detail(s);
+    let task = &mut s.store.board.as_mut().unwrap().detail.as_mut().unwrap().task;
+    s.hub
+        .board
+        .drafts
+        .begin_review(task, "Check both desktop widths before landing.".into());
+    task.review.as_mut().unwrap().ask += 1;
+}
+
+/// Reply to the question while its author and full text are visible.
+pub fn reply(s: &mut State) {
+    posts(s);
+    s.board_reply(44);
+}
+
+pub fn new_task(s: &mut State) {
+    empty(s);
+    s.board_new_task();
+}
+
+pub fn new_post(s: &mut State) {
+    posts(s);
+    s.board_new_post();
 }
 
 /// Open a task, receive a lease renewal and a grant, then return to the updated list.
