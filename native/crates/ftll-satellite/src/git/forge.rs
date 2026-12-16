@@ -54,6 +54,9 @@ pub struct NewPr<'a> {
 /// One check on a pull request's head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
+    pub summary: Option<String>,
+    pub started: Option<i64>,
+    pub completed: Option<i64>,
     pub name: String,
     pub outcome: Outcome,
     pub url: Option<String>,
@@ -99,6 +102,7 @@ pub struct Detail {
     pub head_oid: Option<String>,
     pub review: PrReview,
     pub checks: Vec<Check>,
+    pub requested: Vec<String>,
     pub remarks: Vec<Remark>,
     pub author: Option<String>,
     pub body: String,
@@ -115,7 +119,40 @@ impl Detail {
 
     /// As a thread shows it; `watch` is the thread's own.
     pub fn thread_pr(&self, watch: bool) -> ThreadPr {
+        use ftll_protocol::pulls::CheckOutcome;
+        const SHOWN: usize = 8;
+        let mut checks: Vec<_> = self.checks.iter().collect();
+        // A failed check beyond the preview must never leave eight green rows.
+        if checks.len() > SHOWN {
+            checks.sort_by_key(|c| match c.outcome {
+                Outcome::Failed => 0,
+                Outcome::Pending => 1,
+                _ => 2,
+            });
+        }
         ThreadPr {
+            check_rows: checks
+                .into_iter()
+                .take(SHOWN)
+                .map(|c| ftll_protocol::git::ThreadCheck {
+                    name: c.name.chars().take(96).collect(),
+                    outcome: match c.outcome {
+                        Outcome::Pending => CheckOutcome::Pending,
+                        Outcome::Passed => CheckOutcome::Passed,
+                        Outcome::Failed => CheckOutcome::Failed,
+                        Outcome::Quiet => CheckOutcome::Quiet,
+                    },
+                    started: c.started,
+                    completed: c.completed,
+                })
+                .collect(),
+            more_checks: self.checks.len().saturating_sub(SHOWN) as u32,
+            requested: self
+                .requested
+                .iter()
+                .take(8)
+                .map(|n| n.chars().take(64).collect())
+                .collect(),
             number: self.number,
             url: self.url.clone(),
             state: self.state,
@@ -289,7 +326,7 @@ impl Gh {
 }
 
 /// The fields `gh pr view --json` is asked for.
-pub const FIELDS: &str = "number,url,title,state,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles";
+pub const FIELDS: &str = "number,url,title,state,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles";
 
 impl Forge for Gh {
     fn status(&self) -> BoxFuture<'_, ForgeState> {
@@ -563,6 +600,8 @@ struct View {
     #[serde(default)]
     review_decision: Option<String>,
     #[serde(default)]
+    review_requests: Option<Vec<Requested>>,
+    #[serde(default)]
     status_check_rollup: Option<Vec<Rollup>>,
     #[serde(default)]
     reviews: Option<Vec<Review>>,
@@ -588,10 +627,29 @@ pub(super) struct Login {
     login: String,
 }
 
+/// A user (`login`) or a team (`slug`, `name`) asked for a review.
+#[derive(Deserialize)]
+pub(super) struct Requested {
+    #[serde(default)]
+    pub(super) login: Option<String>,
+    #[serde(default)]
+    pub(super) slug: Option<String>,
+    #[serde(default)]
+    pub(super) name: Option<String>,
+}
+
 /// A check run or a commit status context, as `statusCheckRollup` mixes them.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Rollup {
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    workflow_name: Option<String>,
+    #[serde(default)]
+    started_at: Option<String>,
+    #[serde(default)]
+    completed_at: Option<String>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -719,6 +777,13 @@ pub(super) fn checks_of(rollup: Vec<Rollup>) -> Vec<Check> {
     rollup
         .iter()
         .map(|r| Check {
+            summary: r
+                .summary
+                .as_ref()
+                .or(r.workflow_name.as_ref())
+                .map(|s| s.chars().take(1024).collect()),
+            started: r.started_at.as_deref().and_then(utc_millis).filter(|t| *t > 0),
+            completed: r.completed_at.as_deref().and_then(utc_millis).filter(|t| *t > 0),
             name: r
                 .name
                 .clone()
@@ -765,6 +830,14 @@ pub fn detail(json: &str) -> Result<Detail, ForgeError> {
     let checks = checks_of(v.status_check_rollup.unwrap_or_default());
     let remarks = remarks_of(v.reviews.unwrap_or_default(), v.comments.unwrap_or_default());
     Ok(Detail {
+        requested: v
+            .review_requests
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| r.login.or(r.slug).or(r.name))
+            .filter(|n| !n.is_empty())
+            .take(8)
+            .collect(),
         number: v.number,
         url: v.url,
         title: v.title,
@@ -830,8 +903,10 @@ mod tests {
         "number": 12, "url": "https://github.com/o/r/pull/12", "title": "Add a thing",
         "state": "OPEN", "isDraft": false, "headRefName": "feat/x", "baseRefName": "main",
         "headRefOid": "abc123", "reviewDecision": "CHANGES_REQUESTED",
+        "reviewRequests": [{"login":"ana"}, {"slug":"core"}],
         "statusCheckRollup": [
             {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE",
+             "startedAt":"2026-12-01T09:10:00Z", "completedAt":"2026-12-01T09:10:52Z",
              "detailsUrl": "https://github.com/o/r/actions/runs/1/job/2"},
             {"__typename": "CheckRun", "name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
             {"__typename": "StatusContext", "context": "ci/legacy", "state": "SUCCESS", "targetUrl": "https://ci"}
@@ -853,12 +928,23 @@ mod tests {
         let outcomes: Vec<_> = d.checks.iter().map(|c| c.outcome).collect();
         assert_eq!(outcomes, [Outcome::Failed, Outcome::Pending, Outcome::Passed]);
         assert_eq!(d.checks_summary(), PrChecks::Failing);
+        let pr = d.thread_pr(false);
+        assert_eq!(pr.requested, ["ana", "core"]);
+        let check = &pr.check_rows[0];
+        assert_eq!(check.completed.unwrap() - check.started.unwrap(), 52_000);
         assert_eq!(d.checks[2].name, "ci/legacy");
         // Oldest first: the comment came before the review.
         let ids: Vec<_> = d.remarks.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, ["IC_1", "PRR_1"]);
         assert_eq!(d.remarks[1].review.as_deref(), Some("changes_requested"));
         assert!(d.same_repo);
+
+        let mut many = d;
+        many.checks.splice(..0, vec![many.checks[2].clone(); 8]);
+        let preview = many.thread_pr(false);
+        assert_eq!((preview.check_rows.len(), preview.more_checks), (8, 3));
+        assert_eq!(preview.check_rows[0].name, "test");
+        assert_eq!(preview.check_rows[1].name, "lint");
     }
 
     #[test]
@@ -874,6 +960,9 @@ mod tests {
         assert_eq!(with("MERGED", false), PrState::Merged);
         assert_eq!(with("CLOSED", false), PrState::Closed);
         let check = |outcome| Check {
+            summary: None,
+            started: None,
+            completed: None,
             name: "c".into(),
             outcome,
             url: None,

@@ -22,9 +22,13 @@ fragment ThreadFields on PullRequest {
   number url title state isDraft headRefName baseRefName headRefOid reviewDecision
   author { login } body isCrossRepository additions deletions changedFiles
   commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
-    ... on CheckRun { name status conclusion detailsUrl }
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
     ... on StatusContext { context state targetUrl }
   } } } } } }
+  reviewRequests(first:8) { nodes { requestedReviewer {
+    ... on User { login }
+    ... on Team { slug }
+  } } }
   reviews(last:50) { nodes { id author { login } body state submittedAt } }
   comments(last:50) { nodes { id author { login } body createdAt url } }
 }"#;
@@ -112,6 +116,18 @@ pub async fn read(
         .unwrap_or(Value::Null);
     pr["statusCheckRollup"] = checks;
     pr["commits"] = Value::Null;
+    if let Some(nodes) = pr
+        .pointer_mut("/reviewRequests/nodes")
+        .and_then(Value::as_array_mut)
+    {
+        pr["reviewRequests"] = Value::Array(
+            nodes
+                .iter_mut()
+                .filter_map(|node| node.get_mut("requestedReviewer").map(Value::take))
+                .filter(|v| !v.is_null())
+                .collect(),
+        );
+    }
     for field in ["reviews", "comments"] {
         let nodes = pr[field].get_mut("nodes").map(Value::take).unwrap_or(Value::Null);
         pr[field] = nodes;

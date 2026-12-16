@@ -82,6 +82,9 @@ impl Actions {
         if step.base.is_some()
             && let Some(text) = pending.pr.take()
         {
+            if text.base.is_some() && text.base != step.base {
+                return Err(refused());
+            }
             pending.pushed = true;
             return Ok(Some(text));
         }
@@ -223,6 +226,17 @@ pub async fn pull_request(
             .filter(|pr| pr.is_object())
             .ok_or_else(|| github_error(&created))?
     };
+    if pr["headRefName"] != branch
+        || text
+            .base
+            .as_deref()
+            .is_some_and(|expected| pr["baseRefName"] != expected)
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The pull request uses different branches. Check the head and base on GitHub.",
+        ));
+    }
     let field = |name: &str| {
         pr[name]
             .as_str()

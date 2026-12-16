@@ -46,6 +46,7 @@ pub fn pr(checks: PrChecks, watch: bool) -> ThreadPr {
         head: "ftll/outbox-answers".into(),
         base: "main".into(),
         watch,
+        ..Default::default()
     }
 }
 

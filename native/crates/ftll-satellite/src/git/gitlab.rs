@@ -206,6 +206,9 @@ impl MergeRequest {
             .head_pipeline
             .iter()
             .map(|pipeline| Check {
+                summary: None,
+                started: None,
+                completed: None,
                 name: "GitLab pipeline".into(),
                 url: pipeline.web_url.clone(),
                 outcome: match pipeline.status.as_str() {
@@ -508,6 +511,9 @@ impl Forge for Repo {
                         .checks
                         .into_iter()
                         .map(|c| pulls::Check {
+                            summary: c.summary,
+                            started: c.started,
+                            completed: c.completed,
                             name: c.name,
                             url: c.url,
                             outcome: match c.outcome {

@@ -971,7 +971,7 @@ mod actions {
       "pr merge"|"pr comment"|"pr review"|"pr edit"|"pr close"|"pr reopen"|"pr ready") exit 0 ;;
       "api --method=DELETE"|"api --method=POST") exit 0 ;;
       "api repos/{owner}/{repo}/stacks?pull_request=12") echo '[{"number":3}]'; exit 0 ;;
-      "api repos/{owner}/{repo}/stacks/3") echo '{"number":3,"base":{"ref":"main"},"pull_requests":[{"number":10,"head":{"ref":"base"},"state":"closed","merged_at":"2026-01-01"},{"number":12,"head":{"ref":"feat/x"},"state":"open"}]}'; exit 0 ;;
+      "api repos/{owner}/{repo}/stacks/3") echo '{"number":3,"base":{"ref":"main"},"pull_requests":[{"number":10,"head":{"ref":"base"},"state":"closed","merged_at":"2026-01-01"},{"number":12,"title":"Ship it","base":{"ref":"base"},"head":{"ref":"feat/x"},"state":"open"}]}'; exit 0 ;;
       "api repos/{owner}/{repo}/pulls/12/comments"*) echo '[{"id":20,"user":{"login":"pat"},"path":"pr.txt","line":1,"side":"RIGHT","body":"Why?"}]'; exit 0 ;;
     esac
     echo "unknown command $*" >&2
@@ -1133,6 +1133,7 @@ mod actions {
 
     fn pr_text() -> Option<PrText> {
         Some(PrText {
+            base: None,
             title: "Scripted change".into(),
             body: "## Summary".into(),
             draft: false,
@@ -1345,13 +1346,30 @@ mod actions {
             .await
             .unwrap();
         write(&work, "src/c.rs", "fn c() {}\n");
-        gh.will_create(&pr_json("OPEN", PENDING, "", ""));
+        let mut chosen = pr_text().unwrap();
+        chosen.base = Some("missing".into());
+        let rejected = act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            commit("Not yet"),
+            Some(chosen.clone()),
+        )
+        .await;
+        assert_eq!(rejected.unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(remote_log(&work, "HEAD").lines().next(), Some("Add b"));
+        sh(&work, &["push", "origin", "HEAD:refs/heads/release/v2"]);
+        chosen.base = Some("release/v2".into());
+        gh.will_create(
+            &pr_json("OPEN", PENDING, "", "")
+                .replace(r#""baseRefName":"main""#, r#""baseRefName":"release/v2""#),
+        );
         let done = act(
             &mut client,
             &thread,
             GitAction::CommitPushPr,
             commit("Add c"),
-            pr_text(),
+            Some(chosen),
         )
         .await;
         let Ok(Reply::GitActionDone { done }) = done else {
@@ -1359,6 +1377,7 @@ mod actions {
         };
         assert_eq!(done.pushed.as_deref(), Some("origin/feat/x"));
         let pr = done.pr.unwrap();
+        assert_eq!(pr.base, "release/v2");
         assert_eq!(
             (pr.number, pr.state, pr.checks),
             (12, PrState::Open, PrChecks::Pending)
@@ -1371,7 +1390,7 @@ mod actions {
         assert!(
             gh.calls()
                 .iter()
-                .any(|c| c.starts_with("pr create --head feat/x --base main --title Scripted change"))
+                .any(|c| c.starts_with("pr create --head feat/x --base release/v2 --title Scripted change"))
         );
         // Linked on the thread, in the log, for every client.
         assert_eq!(pr_of(&daemon, &thread.id).await.map(|p| p.number), Some(12));
@@ -2145,6 +2164,8 @@ mod actions {
         let stack = view.stack.unwrap();
         assert_eq!(stack.layers[0].state, PrState::Merged);
         assert_eq!(stack.layers[1].number, 12);
+        assert_eq!(stack.layers[1].title.as_deref(), Some("Ship it"));
+        assert_eq!(stack.layers[1].base.as_deref(), Some("base"));
         assert_eq!(view.inline[0].line, Some(1));
         let comment = |head: &str| {
             Command::Pulls(pulls::Command::Act {
