@@ -21,10 +21,10 @@ pub(super) struct Ring {
 /// Unit coordinates keep the same path if the window changes size mid-glide.
 fn position(i: usize, n: usize) -> [f32; 2] {
     if n == 1 {
-        return [1., -0.7];
+        return [0.93, -0.7];
     }
     if n == 2 {
-        return [[-0.96, -0.65], [0.96, 0.72]][i];
+        return [[-0.93, -0.65], [0.93, 0.72]][i];
     }
     if n == 3 {
         return [[-0.82, -0.65], [0.82, -0.65], [-0.77, 0.75]][i];
@@ -34,14 +34,25 @@ fn position(i: usize, n: usize) -> [f32; 2] {
         return [[-0.67, -0.76], [-0.74, 0.88], [0.63, -0.77], [0.71, 0.77]][i];
     }
     // Keep the top and bottom centre clear for the Construct and its label.
-    if n == 5 || n == 6 {
+    // For a fifth peer, spread two on the left and three on the right.
+    // A sixth takes the top left without sending the others across the hub.
+    if n == 5 {
+        return [
+            [0.78, -0.84],
+            [-0.86, -0.54],
+            [-0.82, 0.8],
+            [0.82, 0.93],
+            [0.93, 0.],
+        ][i];
+    }
+    if n == 6 {
         return [
             [-0.82, -0.93],
             [0.82, -0.93],
-            [-1., 0.],
+            [-0.93, 0.],
             [-0.82, 0.93],
             [0.82, 0.93],
-            [1., 0.],
+            [0.93, 0.],
         ][i];
     }
     let angle = (i as f32 + 0.5) / n as f32 * TAU - FRAC_PI_4;

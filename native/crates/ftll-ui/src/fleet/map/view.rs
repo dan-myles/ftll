@@ -163,7 +163,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     // Narrow the cards with the ring. Keep text, icons and hit heights at
     // their normal sizes, even beside the inspector in a small window.
     let room = stage_width(w, s.fleet.map.fit.fraction);
-    let across = 724.;
+    let across = 840.;
     let width = (room / across).clamp(0.1, 1.0);
     let nodes = placed(s, [room / (2.0 * width), h / 2.0]);
     let flows = s.store.flows.as_ref();
@@ -737,60 +737,12 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
         .on_press(act)
     };
     let scale = format!("{:.0}%", map.view().1 * 100.);
-    row()
-        .key("map-bar")
-        .absolute(0., h - 64.)
-        .size(w, 64.)
-        .fill(palette.background)
-        .px(if w < 610. { 12. } else { 34. })
-        .gap(if w < 610. { 6. } else { 14. })
+    let compact = w < 430.;
+    let gap = if compact { 6. } else { 14. };
+    let zoom_controls = row()
+        .key("map-zoom")
         .center_y()
-        .children(
-            (w >= if filters { 680. } else { 440. })
-                .then(|| {
-                    [
-                        legend(Stroke::Solid, "Direct", palette.live),
-                        legend(Stroke::Dashed, "Relay", palette.chart_3),
-                    ]
-                })
-                .into_iter()
-                .flatten(),
-        )
-        .child(el().grow(1.))
-        .children(filters.then(|| {
-            let kinds = row().center_y().children(FlowKind::ALL.map(|kind| {
-                let on = !map.hidden.contains(&kind);
-                theme::motion::hover(
-                    row()
-                        .key(format!("map-filter-{kind:?}"))
-                        .role("checkbox")
-                        .label(th.tr(kind.label()))
-                        .help(th.tr(kind.label()))
-                        .checked(on)
-                        .focusable(true)
-                        .press_on_return()
-                        .hit()
-                        .size(if w < 400. { 22. } else { 28. }, 28.)
-                        .center()
-                        .child(
-                            canvas(dot(
-                                Shape::new(),
-                                [4., 4.],
-                                3.,
-                                if on { kind_ink(th, kind) } else { th.line_strong },
-                            ))
-                            .size(8., 8.),
-                        )
-                        .on_press(move |s: &mut State| s.map_toggle_kind(kind)),
-                    th.hover,
-                )
-            }));
-            if w < 360. {
-                kinds.absolute(12., -24.)
-            } else {
-                kinds
-            }
-        }))
+        .gap(gap)
         .child(
             parts::icon_button(th, &theme::icon::MAXIMIZE_2, th.tr("Fit"))
                 .key("map-fit")
@@ -804,7 +756,64 @@ fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
         .child(zoom("map-zoom-out", "−", th.tr("Zoom out"), |s| {
             s.map_zoom(1.0 / 1.25)
         }))
-        .child(zoom("map-zoom-in", "+", th.tr("Zoom in"), |s| s.map_zoom(1.25)))
+        .child(zoom("map-zoom-in", "+", th.tr("Zoom in"), |s| s.map_zoom(1.25)));
+    row()
+        .key("map-bar")
+        .absolute(0., h - 64.)
+        .size(w, 64.)
+        .fill(palette.background)
+        .px(if compact { 12. } else { 34. })
+        .gap(gap)
+        .center_y()
+        .justify_end()
+        .children((w >= if filters { 680. } else { 480. }).then(|| {
+            row()
+                .key("map-legend")
+                .absolute(34., 0.)
+                .h_full()
+                .gap(gap)
+                .center_y()
+                .child(legend(Stroke::Solid, "Direct", palette.live))
+                .child(legend(Stroke::Dashed, "Relay", palette.chart_3))
+        }))
+        .children(filters.then(|| {
+            let kinds = row()
+                .key("map-filters")
+                .center_y()
+                .children(FlowKind::ALL.map(|kind| {
+                    let on = !map.hidden.contains(&kind);
+                    theme::motion::hover(
+                        row()
+                            .key(format!("map-filter-{kind:?}"))
+                            .role("checkbox")
+                            .label(th.tr(kind.label()))
+                            .help(th.tr(kind.label()))
+                            .checked(on)
+                            .focusable(true)
+                            .press_on_return()
+                            .hit()
+                            .size(if w < 400. { 22. } else { 28. }, 28.)
+                            .center()
+                            .child(
+                                canvas(dot(
+                                    Shape::new(),
+                                    [4., 4.],
+                                    3.,
+                                    if on { kind_ink(th, kind) } else { th.line_strong },
+                                ))
+                                .size(8., 8.),
+                            )
+                            .on_press(move |s: &mut State| s.map_toggle_kind(kind)),
+                        th.hover,
+                    )
+                }));
+            if w < 360. {
+                kinds.absolute(12., -24.)
+            } else {
+                kinds
+            }
+        }))
+        .child(zoom_controls)
 }
 
 /// What is open, floating at the right: a machine's tile, an app, this app, or a link's lanes.

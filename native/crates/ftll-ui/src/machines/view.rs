@@ -655,7 +655,11 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
     } else {
         localized!(th, "Load unavailable", "Carga no disponible")
     };
-    let mut figures = row().w_full().center_y().gap(12.);
+    let mut figures = row()
+        .key(format!("machine-figures-{id}"))
+        .w_full()
+        .center_y()
+        .gap(12.);
     let mut facts = col().w_full().gap(space::X1);
     let mut details: Vec<El> = Vec::new();
     if open && index < METERS {
