@@ -456,6 +456,15 @@ fn the_tree_loads_each_folder_when_it_opens() {
     );
     assert!(recorder.files().is_empty(), "nothing loads until a folder opens");
     press(&mut rt, "tree-src");
+    // A pending child must never make the next sibling look like part of src.
+    rt.settle_all();
+    frame(&mut rt);
+    let bounds = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+    let folder = bounds(&rt, "tree-name-src");
+    let loading = bounds(&rt, "tree-status");
+    let sibling = bounds(&rt, "tree-name-README.md");
+    assert_eq!(folder[0], sibling[0]);
+    assert!(loading[0] > folder[0] && folder[1] < loading[1] && loading[1] < sibling[1]);
     let listed = recorder.files();
     let [(src, files::Command::List { dir, .. })] = listed.as_slice() else {
         panic!("one listing of src: {listed:?}")
@@ -471,6 +480,11 @@ fn the_tree_loads_each_folder_when_it_opens() {
         },
     );
     assert!(rt.find("tree-src/main.rs").is_some());
+    rt.settle_all();
+    frame(&mut rt);
+    assert!(rt.find("tree-status").is_none());
+    assert_eq!(bounds(&rt, "tree-name-README.md")[0], folder[0]);
+    assert!(bounds(&rt, "tree-name-src/main.rs")[0] > folder[0]);
     // Closing and opening again uses what loaded.
     press(&mut rt, "tree-src");
     assert!(rt.find("tree-src/main.rs").is_none());

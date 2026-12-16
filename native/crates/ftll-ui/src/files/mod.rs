@@ -44,6 +44,7 @@ pub enum Dir {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RowNote {
+    Truncated,
     Loading,
     Failed(String),
 }
@@ -58,10 +59,8 @@ pub struct Row {
     pub kind: EntryKind,
     pub ignored: bool,
     pub open: bool,
-    /// The folder is still loading, or couldn't be read.
+    /// A non-interactive status row, one level below its folder.
     pub note: Option<RowNote>,
-    /// A note row: the folder listed only its first entries.
-    pub cut: bool,
 }
 
 /// One drawn line of the results: a file's header, or one of its matched lines.
@@ -185,6 +184,18 @@ impl FilesUi {
 
     /// The tree's rows from what has loaded: every open folder's entries under it.
     fn rebuild_rows(&mut self) {
+        fn status(dir: &str, depth: u16, note: RowNote) -> Row {
+            Row {
+                // Entries never end in a slash. A file named “…” is still a real entry.
+                path: format!("{dir}/"),
+                name: String::new(),
+                depth,
+                kind: EntryKind::Dir,
+                ignored: false,
+                open: false,
+                note: Some(note),
+            }
+        }
         fn walk(ui: &FilesUi, dir: &str, depth: u16, rows: &mut Vec<Row>) {
             let Some(Dir::Loaded { entries, truncated }) = ui.dirs.get(dir) else {
                 return;
@@ -208,24 +219,16 @@ impl FilesUi {
                     kind: entry.kind,
                     ignored: entry.ignored,
                     open,
-                    note,
-                    cut: false,
+                    note: None,
                 });
-                if open {
+                if let Some(note) = note {
+                    rows.push(status(&path, depth + 1, note));
+                } else if open {
                     walk(ui, &path, depth + 1, rows);
                 }
             }
             if *truncated {
-                rows.push(Row {
-                    path: format!("{dir}/…"),
-                    name: String::new(),
-                    depth,
-                    kind: EntryKind::File,
-                    ignored: true,
-                    open: false,
-                    note: None,
-                    cut: true,
-                });
+                rows.push(status(dir, depth, RowNote::Truncated));
             }
         }
         let mut rows = Vec::new();

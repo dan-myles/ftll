@@ -385,25 +385,29 @@ fn tree(s: &State, th: &Theme) -> El {
 fn tree_row(th: &Theme, r: &Row, selected: bool) -> El {
     let p = brand::palette(th);
     let indent = space::X3 + f32::from(r.depth.min(9)) * INDENT;
-    if r.cut {
+    if let Some(note) = &r.note {
+        let label = match note {
+            RowNote::Loading => th.tr("Loading").to_owned(),
+            RowNote::Failed(error) => error.clone(),
+            RowNote::Truncated => localized!(
+                th,
+                "Only the first {} entries are listed",
+                "Solo se muestran las primeras {} entradas",
+                ftll_protocol::files::MAX_ENTRIES
+            ),
+        };
         return row()
             .key(format!("tree-{}", r.path))
+            .role("status")
             .w_full()
             .h(TREE_ROW)
-            .pl(indent + space::X4 + space::X2)
+            .pl(indent + space::X4 + space::X3)
             .center_y()
             .child(
-                text::clipped(
-                    th,
-                    localized!(
-                        th,
-                        "Only the first {} entries are listed",
-                        "Solo se muestran las primeras {} entradas",
-                        ftll_protocol::files::MAX_ENTRIES
-                    ),
-                    text::FIGURE,
-                )
-                .color(th.ink3),
+                text::clipped(th, label, text::FIGURE)
+                    .key("tree-status")
+                    .color(p.muted_foreground)
+                    .shrink(),
             );
     }
     let glyph = match (r.kind, r.open) {
@@ -436,21 +440,12 @@ fn tree_row(th: &Theme, r: &Row, selected: bool) -> El {
         p.accent,
     );
     let line = if selected { line.fill(p.input) } else { line };
-    let line = line
-        .child(icon::icon(glyph, p.muted_foreground))
-        .child(text::clipped(th, r.name.clone(), TREE_NAME).color(ink).shrink())
-        .children(r.note.clone().map(|note| {
-            text::clipped(
-                th,
-                match note {
-                    RowNote::Loading => th.tr("Loading").to_owned(),
-                    RowNote::Failed(error) => error,
-                },
-                text::FIGURE,
-            )
-            .color(th.ink3)
-            .shrink()
-        }));
+    let line = line.child(icon::icon(glyph, p.muted_foreground)).child(
+        text::clipped(th, r.name.clone(), TREE_NAME)
+            .key(format!("tree-name-{}", r.path))
+            .color(ink)
+            .shrink(),
+    );
     match kind {
         EntryKind::Dir => line.on_press(move |s: &mut State| s.files_toggle_dir(&path)),
         EntryKind::File => line.on_press(move |s: &mut State| s.files_open(&path, None)),

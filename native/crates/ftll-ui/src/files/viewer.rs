@@ -571,6 +571,7 @@ fn image(th: &Theme, v: &Viewer) -> El {
 
 fn editor(th: &Theme, v: &Viewer, edit: &rune::TextEdit) -> El {
     let field = rune_kit::CodeEditor::new(edit)
+        .label(v.path.clone())
         .language_opt(v.lang.map(str::to_owned))
         .on_edit(
             |s: &mut State| match s.files.viewer.as_mut().and_then(|v| v.edit.as_mut()) {
