@@ -147,6 +147,16 @@ registered origin. Existing GitLab folders keep their local Git and glab setting
 
 ### 2.4 Pushes and pull requests go through the construct
 
+- For a new repository, Publish lists the Construct's GitHub account and organizations.
+  The satellite holds the checkout lock and runs approved hooks against a local receiver
+  before the Construct creates anything. The Construct takes the name and visibility from
+  the pending client request. It records the repository ID, name and visibility for that
+  machine and project, then checks them again after receiving the bundle, before pushing.
+  The satellite adds `origin` after creation and sets tracking after the push succeeds.
+- If the push failed, Publish can resume with the recorded repository. An existing origin
+  without a matching record is refused. If GitHub created the repository but the Construct
+  lost the response before recording its ID, check GitHub for an empty repository. FTLL
+  won't adopt it by name.
 - A satellite pushes a thread's branch by bundling the commits the construct's mirror lacks and
   sending them up the link. The construct fetches the bundle into
   `refs/ftll/machines/<machine>/heads/<branch>`, a namespace per machine so two machines never
@@ -162,7 +172,7 @@ registered origin. Existing GitLab folders keep their local Git and glab setting
 
 ### 2.5 One GitHub client, on the construct
 
-The repo picker, GitHub issues, PR reviews and creation, thread sync and Autopilot
+The repo picker, Publish, GitHub issues, PR reviews and creation, thread sync and Autopilot
 share one gateway on the Construct.
 
 - **Reviews.** The project machine asks for the list, page, patch or current head over its
@@ -315,7 +325,7 @@ One protocol change for the model and the satellite steps, at main's number plus
    `ftll_project github_budget` read the construct’s last rate limit and retry time through
    `placement.github_budget` (protocol 116). Opening Settings sends nothing to GitHub.
 4. Managed git actions and the end-to-end test. The satellite asks over its existing link
-   (`repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The construct resolves the
+   (`repos.create`, `repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The construct resolves the
    project and upstream. Manual and automatic pulls, PR worktrees and transfer recovery get
    objects from its mirror. Warm launches refresh existing mirrors in the background. The
    construct also refreshes mirrors with thread activity in the last day every 30 minutes.

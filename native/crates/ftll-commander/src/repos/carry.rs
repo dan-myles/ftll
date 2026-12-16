@@ -254,7 +254,16 @@ pub async fn push(
     url: &str,
     branch: &str,
 ) -> Result<String, RpcError> {
-    push_head(commander, machine, key, url, branch, None).await
+    push_head(
+        commander,
+        machine,
+        key,
+        url,
+        branch,
+        None,
+        std::future::ready(Ok(())),
+    )
+    .await
 }
 
 /// Serialize the mirror update with fetches and other pushes. Pin both sides of the push:
@@ -265,7 +274,8 @@ pub(super) async fn push_head(
     key: &RepoKey,
     url: &str,
     branch: &str,
-    reviewed: Option<&ftll_protocol::repos::Publish>,
+    reviewed: Option<(&str, &str)>,
+    before_push: impl Future<Output = Result<(), RpcError>>,
 ) -> Result<String, RpcError> {
     if !ftll_protocol::repos::branch_ok(branch) {
         return Err(RpcError::new(ErrorCode::BadRequest, "Invalid branch name"));
@@ -286,7 +296,7 @@ pub(super) async fn push_head(
     not.sort();
     not.dedup();
     not.truncate(MAX_HEADS);
-    let source = reviewed.map_or(branch, |step| step.source.as_str());
+    let source = reviewed.map_or(branch, |(source, _)| source);
     let send = Command::Send {
         repo: key.clone(),
         branch: source.to_owned(),
@@ -295,7 +305,7 @@ pub(super) async fn push_head(
     let Reply::Bundle { commit, bundle } = ask(commander, machine, send).await? else {
         return Err(failed("the machine answered its bundle with something else"));
     };
-    if reviewed.is_some_and(|step| step.commit != commit)
+    if reviewed.is_some_and(|(_, expected)| expected != commit)
         || !matches!(commit.len(), 40 | 64)
         || !commit.bytes().all(|b| b.is_ascii_hexdigit())
     {
@@ -357,6 +367,9 @@ pub(super) async fn push_head(
             "The remote branch moved. Pull or rebase before pushing.",
         ));
     }
+    // First publication rechecks the repository ID and visibility here. A
+    // large bundle may have taken time to cross the link.
+    before_push.await?;
     push_pinned(&path, key, url, branch, &expected, &commit).await?;
     Ok(commit)
 }

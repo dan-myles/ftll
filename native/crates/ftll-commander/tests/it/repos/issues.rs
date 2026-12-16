@@ -58,10 +58,6 @@ async fn github_issues_share_the_construct_account_and_replay_edits() {
     let mut project = None;
     for name in ["desktop", "studio"] {
         let mut sat = Daemon::start(&prepared(root.path(), name)).await;
-        sat.orchestrator.git.configure_forge(
-            Arc::new(ftll_satellite::git::forge::Gh::new(root.path().join("no-gh"))),
-            Default::default(),
-        );
         sat.dial_commander(name, local(&commander, addr), HEARTBEAT);
         online(&commander, name).await;
         let folder = prepared(root.path(), &format!("{name}-app"));

@@ -29,6 +29,10 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.hooks.digest == other.hooks.digest
+    }
+
     pub(super) fn has_hooks(&self) -> bool {
         !self.fingerprints.is_empty()
     }

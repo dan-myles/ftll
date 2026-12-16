@@ -2,6 +2,7 @@
 //! talk to the host, and its one GitHub API client.
 
 pub mod carry;
+pub(crate) mod create;
 pub(crate) mod edits;
 pub mod github;
 pub(crate) mod issues;
@@ -27,6 +28,7 @@ pub struct Repos {
     pub mirrors: mirror::Mirrors,
     pub github: github::GitHub,
     pub(crate) actions: publish::Actions,
+    pub(crate) creates: create::Creates,
     edits: edits::Edits,
     /// A cancelled reservation must release placement even when the host hasn't replied.
     pending: Mutex<HashMap<(MachineId, String), tokio::sync::oneshot::Sender<()>>>,
@@ -52,6 +54,7 @@ impl Repos {
         Repos {
             mirrors,
             actions: Default::default(),
+            creates: Default::default(),
             edits: Default::default(),
             pending: Default::default(),
             github,

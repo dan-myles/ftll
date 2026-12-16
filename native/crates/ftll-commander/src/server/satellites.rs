@@ -54,7 +54,8 @@ pub async fn serve(
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
         Ok(
-            Uplink::RepoReviewRead { .. }
+            Uplink::RepoCreate { .. }
+            | Uplink::RepoReviewRead { .. }
             | Uplink::RepoIssueRead { .. }
             | Uplink::RepoPullRead { .. }
             | Uplink::RepoFetch { .. }
@@ -403,7 +404,8 @@ fn uplink(
 ) {
     match request.decode::<Uplink>() {
         Ok(
-            Uplink::RepoReviewRead { .. }
+            Uplink::RepoCreate { .. }
+            | Uplink::RepoReviewRead { .. }
             | Uplink::RepoIssueRead { .. }
             | Uplink::RepoPullRead { .. }
             | Uplink::RepoFetch { .. }
@@ -497,6 +499,19 @@ fn uplink(
                     Forge::CommanderSignedOut
                 };
                 let _ = request.reply(&Reply::Forge { forge });
+            });
+        }
+        Ok(Uplink::RepoCreate {
+            request: id,
+            project,
+            step,
+        }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let _ = match crate::repos::create::run(&commander, &machine, id, project, step).await {
+                    Ok(key) => request.reply(&key),
+                    Err(error) => request.fail(error),
+                };
             });
         }
         Ok(Uplink::Publish(step)) => {

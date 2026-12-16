@@ -420,9 +420,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineId>,
     },
-    /// Makes a repository for the project on its machine's forge (GitHub through `gh`), adds it
-    /// as `origin` and pushes. Refused when the folder isn't a repository or has an `origin`
-    /// already. Replies [`Reply::Published`].
+    /// Creates a GitHub repository through the Construct, adds it as `origin` and pushes.
+    /// A retry can resume an untracked branch only for the confirmed repository.
+    /// Replies [`Reply::Published`].
     #[serde(rename = "git.publish")]
     GitPublish {
         project: ProjectId,
@@ -436,7 +436,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approved_hooks: Option<crate::git::HookApproval>,
     },
-    /// Whose accounts a publish of the project can land under: its machine's GitHub sign-in
+    /// Whose accounts a publish of the project can land under: the Construct's GitHub sign-in
     /// and the organizations it belongs to. Replies [`Reply::PublishOwners`].
     #[serde(rename = "git.publish_owners")]
     GitPublishOwners { project: ProjectId },
@@ -574,7 +574,7 @@ pub enum Reply {
     },
     #[serde(rename = "repo.publish_owners")]
     PublishOwners {
-        /// The machine's GitHub sign-in, where a repository lands by default.
+        /// The Construct's GitHub sign-in, where a repository lands by default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login: Option<String>,
         /// Organizations it belongs to, at most [`MAX_OWNERS`].

@@ -161,12 +161,33 @@ impl Graph<'_> {
         Ok(text.to_owned())
     }
 
+    pub(super) async fn fresh(&self, path: &str) -> Result<Arc<Value>, ftll_protocol::RpcError> {
+        self.github.send(&self.rest(path), None).await.map_err(rpc_error)
+    }
+
+    pub(super) async fn create(
+        &self,
+        path: &str,
+        payload: Value,
+    ) -> Result<Arc<Value>, ftll_protocol::RpcError> {
+        self.change(reqwest::Method::POST, path, payload).await
+    }
+
     pub(super) async fn write(
         &self,
         method: reqwest::Method,
         path: &str,
         payload: Value,
     ) -> Result<(), ftll_protocol::RpcError> {
+        self.change(method, path, payload).await.map(drop)
+    }
+
+    async fn change(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        payload: Value,
+    ) -> Result<Arc<Value>, ftll_protocol::RpcError> {
         let request = Request {
             rest_method: Some(method),
             payload: Some(payload),
@@ -174,7 +195,7 @@ impl Graph<'_> {
         };
         let result = self.github.send(&request, None).await;
         self.github.invalidate(&request).await;
-        result.map(drop).map_err(rpc_error)
+        result.map_err(rpc_error)
     }
 
     pub(super) async fn ask(&self, query: &str, variables: Value) -> Result<Value, ftll_protocol::RpcError> {

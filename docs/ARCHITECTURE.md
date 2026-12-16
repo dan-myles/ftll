@@ -398,7 +398,7 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   the repository's lock. Each step re-reads the status there and is skipped when its work is done
   (nothing to commit, nothing to push, a pull request already open for the branch), so a retry
   after a crash finishes the action and a second click can't double it. An action that opens a
-  pull request is refused before it commits when `gh` isn't ready.
+  pull request checks the forge sign-in before it commits.
   A commit with `paths` includes only those files and leaves other staged changes in the index.
   The read-only `git.push_preview` compares HEAD with the local tracking ref and returns the
   latest 20 outgoing commits, the total and a digest. A push with `reviewed` checks the digest
@@ -413,14 +413,16 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   copies in a temporary directory, so scripts that depend on adjacent files need those files in
   the checkout or the supported Husky layout.
 - **Pull requests** (`git/forge.rs`, `git/gitlab.rs`, `git/pr.rs`). The satellite checks the
-  checkout's remote before checking sign-in. Sign in with `gh auth login` for GitHub or
-  `glab auth login` for GitLab. Set `FTLL_GH` or `FTLL_GLAB` to override a CLI path.
+  checkout's remote before checking sign-in. For GitHub, sign in on the Construct with
+  `gh auth login` or set `github.token` in Settings. Only test builds use `FTLL_GH` on a
+  satellite. For GitLab, run `glab auth login` on the satellite. `FTLL_GLAB` overrides its path.
   GitLab defaults to gitlab.com. Set `FTLL_GITLAB_HOST` on the satellite for a private host.
   GitLab reads the latest 100 notes and the head pipeline. It supports opening and linking
   merge requests, comments, approvals without a comment, merge or squash at a reviewed SHA,
   labels, closing and reopening. Use GitLab for line discussions, reviewer or assignee edits,
-  requests for changes, marking a draft ready and rebase merges. Publishing a new repository
-  still uses GitHub. A thread's pull request is `Thread::pr`, changed only by
+  requests for changes, marking a draft ready and rebase merges. The Construct handles
+  [first publication](REPOS.md#24-pushes-and-pull-requests-go-through-the-construct)
+  through GitHub. A thread's pull request is `Thread::pr`, changed only by
   `thread.pr_linked`, `thread.pr_updated` and `thread.pr_unlinked`, so the construct's mirror
   and every sidebar carry it. One loop (`keep_prs`) reads linked, open pull requests on a
   schedule with backoff and a rate-limit pause, links ones found on a thread's branch, and

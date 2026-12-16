@@ -76,10 +76,6 @@ async fn review_reads_and_writes_use_the_construct_and_name_the_reviewed_commit(
         .point_at(&base, Arc::new(|| Some("construct-only".into())));
     let mut app = linked(&commander, addr).await;
     let mut sat = Daemon::start(&prepared(root.path(), "studio")).await;
-    sat.orchestrator.git.configure_forge(
-        Arc::new(ftll_satellite::git::forge::Gh::new(root.path().join("no-gh"))),
-        Default::default(),
-    );
     sat.dial_commander("studio", local(&commander, addr), HEARTBEAT);
     online(&commander, "studio").await;
     let dir = prepared(root.path(), "app");

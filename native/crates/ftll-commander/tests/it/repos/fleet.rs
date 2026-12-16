@@ -37,6 +37,30 @@ impl App {
     }
 }
 
+fn prepare_mirror(
+    mirrors: &ftll_commander::repos::mirror::Mirrors,
+    url: &str,
+    bare: &std::path::Path,
+) -> PathBuf {
+    // An empty mirror with a local-only url rewrite. No other Git invocation
+    // knows where to find this repository.
+    let mirror = mirrors.path(&RepoKey::remote(url).unwrap());
+    std::fs::create_dir_all(&mirror).unwrap();
+    git(&mirror, &["init", "--bare", "-q", "-b", "main"]);
+    git(&mirror, &["config", "protocol.allow", "never"]);
+    git(&mirror, &["config", "protocol.file.allow", "always"]);
+    git(
+        &mirror,
+        &["config", &format!("url.file://{}.insteadOf", bare.display()), url],
+    );
+    git(
+        &mirror,
+        &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
+    );
+
+    mirror
+}
+
 const URL: &str = "https://github.com/org/app.git";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -49,25 +73,14 @@ async fn only_the_construct_contacts_github() {
         .github
         .point_at(&base, Arc::new(|| Some("construct-only".into())));
     let (bare, _, count, script) = upstream(root);
-    let key = RepoKey::remote(URL).unwrap();
     let mirrors = &c.repos().mirrors;
     mirrors.set_upload_pack(Some(script));
-    // An empty mirror with a local-only URL rewrite. No other Git invocation
-    // knows where to find this repository.
-    let mirror = mirrors.path(&key);
-    std::fs::create_dir_all(&mirror).unwrap();
-    git(&mirror, &["init", "--bare", "-q", "-b", "main"]);
-    git(&mirror, &["config", "protocol.allow", "never"]);
-    git(&mirror, &["config", "protocol.file.allow", "always"]);
-    git(
-        &mirror,
-        &["config", &format!("url.file://{}.insteadOf", bare.display()), URL],
-    );
-    git(
-        &mirror,
-        &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
-    );
-
+    let mirror = prepare_mirror(mirrors, URL, &bare);
+    let new = root.join("new.git");
+    std::fs::create_dir_all(&new).unwrap();
+    git(&new, &["init", "--bare", "-q", "-b", "main"]);
+    prepare_mirror(mirrors, "https://github.com/org/new.git", &new);
+    seen.lock().unwrap().publication = Some(root.to_path_buf());
     let trap = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("http://{}", trap.local_addr().unwrap());
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -99,7 +112,21 @@ async fn only_the_construct_contacts_github() {
         result = timeout(Duration::from_secs(60), child.status()) => assert!(result.unwrap().unwrap().success()),
         _ = trap.accept() => panic!("the app or a satellite opened an HTTP connection"),
     }
-    assert_eq!(fetches(&count), 2, "one shared clone and one explicit pull");
+    assert_eq!(
+        fetches(&count),
+        3,
+        "one shared clone, one explicit pull and one first publication"
+    );
+    assert_eq!(git(&new, &["log", "-1", "--format=%s", "main"]), "first");
+    assert_eq!(
+        seen.lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|(path, _, _)| path == "/orgs/org/repos")
+            .count(),
+        1
+    );
     let fix = git(&bare, &["rev-parse", "refs/heads/fix"]);
     assert_eq!(
         git(&mirror, &["rev-parse", "refs/ftll/machines/studio/heads/fix"]),
@@ -157,10 +184,6 @@ async fn clients() {
     let mut dirs = Vec::new();
     for name in ["studio", "laptop"] {
         let mut sat = Daemon::start(&prepared(&root, name)).await;
-        sat.orchestrator.git.configure_forge(
-            Arc::new(ftll_satellite::git::forge::Gh::new(root.join("no-gh"))),
-            Default::default(),
-        );
         sat.dial_commander(name, target.clone(), HEARTBEAT);
         sats.push(sat);
         until("machine online", async || {
@@ -314,5 +337,109 @@ async fn clients() {
     assert_eq!(
         git(&dirs[1], &["rev-parse", "origin/fix"]),
         git(dir, &["rev-parse", "HEAD"])
+    );
+    publish(&mut app, &root).await;
+}
+
+async fn publish(app: &mut App, root: &std::path::Path) {
+    use ftll_protocol::git::{HookApproval, HookChoice};
+    let folder = prepared(root, "new");
+    git(&folder, &["init", "-b", "main", "-q"]);
+    git(&folder, &["commit", "--allow-empty", "-qm", "first"]);
+    let add = Command::Placement(placement::Command::ProjectAdd {
+        path: folder.to_str().unwrap().into(),
+        machine: Some("studio".into()),
+        project: None,
+    });
+    let Reply::Project { project } = app.command(add).await.unwrap() else {
+        panic!()
+    };
+    let owners = Command::Repo(repo::Command::GitPublishOwners {
+        project: project.id.clone(),
+    });
+    assert_eq!(
+        app.command(owners).await.unwrap(),
+        Reply::Repo(repo::Reply::PublishOwners {
+            login: Some("sam".into()),
+            orgs: vec!["org".into()],
+            why: None,
+        })
+    );
+    let send = |private, approved_hooks| {
+        Command::Repo(repo::Command::GitPublish {
+            project: project.id.clone(),
+            name: Some("org/new".into()),
+            private,
+            approved_hooks,
+        })
+    };
+    // An untracked branch alone is no proof FTLL created the repository.
+    git(
+        &folder,
+        &["remote", "add", "origin", "https://github.com/org/new.git"],
+    );
+    assert_eq!(
+        app.command(send(true, None)).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    git(&folder, &["remote", "remove", "origin"]);
+    let hook = folder.join(".git/hooks/pre-push");
+    git(&folder, &["config", "core.hooksPath", ".git/hooks"]);
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let Reply::PushHooks { hooks } = app.command(send(true, None)).await.unwrap() else {
+        panic!("review hooks before creating the repository")
+    };
+    assert!(git(&folder, &["remote"]).is_empty());
+    let approved = Some(HookApproval {
+        choice: HookChoice::Skip,
+        digest: hooks.digest,
+    });
+    // GitHub confirms private creation but reports public before the push.
+    // The retry must resume that same creation after privacy is restored.
+    std::fs::write(root.join("approved"), "").unwrap();
+    std::fs::write(root.join("public"), "").unwrap();
+    assert_eq!(
+        app.command(send(true, approved.clone())).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    assert_eq!(git(&folder, &["remote"]), "origin");
+    assert!(git(&root.join("new.git"), &["for-each-ref", "refs/heads"]).is_empty());
+    std::fs::remove_file(root.join("public")).unwrap();
+    let answer = Reply::Repo(repo::Reply::Published {
+        url: "https://github.com/org/new".into(),
+    });
+    assert_eq!(app.command(send(true, approved)).await.unwrap(), answer);
+    std::fs::remove_file(hook).unwrap();
+    assert_eq!(
+        git(&folder, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/main"
+    );
+    assert_eq!(
+        git(&root.join("new.git"), &["rev-parse", "main"]),
+        git(&folder, &["rev-parse", "HEAD"])
+    );
+    assert!(
+        app.command(send(true, None))
+            .await
+            .unwrap_err()
+            .message
+            .contains("already published")
+    );
+    // Losing tracking after an accepted push must not create another repo.
+    git(&folder, &["branch", "--unset-upstream"]);
+    assert_eq!(
+        app.command(send(false, None)).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    assert_eq!(app.command(send(true, None)).await.unwrap(), answer);
+    // A different repository at the same address must not receive the next commit.
+    git(&folder, &["branch", "--unset-upstream"]);
+    git(&folder, &["commit", "--allow-empty", "-qm", "second"]);
+    std::fs::write(root.join("replaced"), "").unwrap();
+    assert_eq!(
+        app.command(send(true, None)).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
     );
 }

@@ -495,11 +495,12 @@ where
         default_prefix,
         ftll_keychain::Keychain::open(&config.data_dir),
     ));
-    // Git actions: pull requests through `gh` (`FTLL_GH` names another), synced while this runs.
-    let gh = std::env::var_os("FTLL_GH").unwrap_or_else(|| "gh".into());
-    orchestrator
-        .git
-        .configure_forge(Arc::new(git::forge::Gh::new(gh)), git::pr::Timing::default());
+    #[cfg(feature = "test-seams")]
+    if let Some(gh) = std::env::var_os("FTLL_GH") {
+        orchestrator
+            .git
+            .configure_forge(Arc::new(git::forge::Gh::new(gh)), git::pr::Timing::default());
+    }
     tokio::spawn(orchestrator.clone().keep_prs());
     // Onboarding
     let mut checkup = doctor::Doctor::new(
