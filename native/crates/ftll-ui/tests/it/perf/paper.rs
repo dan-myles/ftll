@@ -380,7 +380,7 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         }
         rests(&mut rt, name);
         assert!(rt.find(key).is_some(), "{name} closed before the idle check");
-        if !rt.state.onboarding.open {
+        if !rt.state.onboarding.open && !rt.state.sidebar.closed {
             pinned_mark(&rt);
         }
     }

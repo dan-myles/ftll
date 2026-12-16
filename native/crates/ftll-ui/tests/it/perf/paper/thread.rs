@@ -1,11 +1,15 @@
-//! A narrow thread with the rail and sidebar still visible.
+//! Transcript frames with the sidebar open, a second pane, or speech controls.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ftll_client::Update;
+use ftll_protocol::{ForkOrigin, StreamItem};
+use ftll_ui::speech::Recorder;
 use rune::{Key, KeyEvent, Mods};
 
 use super::super::{connected, shell, transcript};
-use super::{Activity, FRAME, budget_alone, emit_spread, page_budget_at, rests, window};
+use super::{Activity, FRAME, budget_alone, emit, emit_spread, page_budget, page_budget_at, rests, window};
 
 const NARROW: (f32, f32) = (940., 760.);
 
@@ -101,4 +105,133 @@ fn folded_turns_scroll_and_accept_typing_within_a_frame() {
     typing.sort();
     assert!(scroll[1] < Duration::from_millis(2), "scroll p99 {scroll:?}");
     assert!(typing[1] < Duration::from_millis(8), "typing p99 {typing:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn side_chats_quotes_and_thread_windows_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("side-chat", "side-history"),
+        ("side-nested", "side-parent"),
+        ("side-slash", "slash-side"),
+        ("quote", "quote-selection"),
+        ("quote-chip", "context-1"),
+        ("focus-transcript", "transcript-focus"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("thread-window", "composer-input", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn read_aloud_only_wakes_while_playing() {
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let recorder = Arc::new(Recorder::default());
+        let mut rt = window(|s| {
+            ftll_ui::thread::scenes::diagrams(s);
+            s.speech.sink = Some(recorder.clone());
+            s.read_aloud("r1".into());
+        });
+        let start = Instant::now();
+        rt.frame(0.);
+        let first = start.elapsed();
+        emit("read-aloud.first", 1, first);
+        assert!(rt.find("reading-transport").is_some());
+        let mut frames = Vec::with_capacity(240);
+        for _ in 0..240 {
+            let start = Instant::now();
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        *run = first.max(emit_spread("read-aloud", 1, &mut frames).1);
+        assert!(rt.next_wake().is_some_and(|d| d <= Duration::from_millis(250)));
+        for action in ["pause", "resume", "finish"] {
+            let start = Instant::now();
+            if action == "finish" {
+                recorder.finish();
+            } else {
+                rt.click("reading-pause");
+            }
+            rt.frame(FRAME);
+            let elapsed = start.elapsed();
+            emit(&format!("read-aloud.{action}"), 1, elapsed);
+            *run = (*run).max(elapsed);
+            if action == "resume" {
+                assert!(rt.next_wake().is_some_and(|d| d <= Duration::from_millis(250)));
+            } else {
+                rests(&mut rt, action);
+            }
+            assert_eq!(rt.find("reading-transport").is_some(), action != "finish");
+            assert_eq!(rt.state.speech.reading.is_some(), action != "finish");
+        }
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "Read aloud {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn scrolling_a_long_fork_history_leaves_the_conversation_in_place() {
+    const COPIED: usize = 5_000;
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(|s| {
+            connected(s);
+            s.apply(shell(100));
+            s.select("t1".into());
+            let mut update = transcript(1, COPIED + 1);
+            let Update::Stream {
+                item: StreamItem::Thread(snapshot),
+                ..
+            } = &mut update
+            else {
+                unreachable!()
+            };
+            // A fork inherits items, but only the local turn has a RunStarted.
+            snapshot.runs.drain(..COPIED);
+            snapshot.thread.forked_from = Some(Box::new(ForkOrigin {
+                side_chat: true,
+                thread: "t0".into(),
+                title: "Parent".into(),
+                item: None,
+            }));
+            s.apply(update);
+            s.sidebar.closed = true;
+        });
+        rt.frame(0.);
+        rests(&mut rt, "split history");
+        let [x, y, w, h] = rt.presented("side-history-scroll").unwrap().0;
+        let answer = rt.presented("item-5000-6").unwrap().0;
+        assert!(answer[0] > x + w);
+        assert!(rt.find("item-4999-6").is_some());
+        let mut frames = Vec::with_capacity(240);
+        for step in 0..240 {
+            let start = Instant::now();
+            rt.wheel(x + w / 2., y + h / 2., if step < 120 { 240. } else { -240. });
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            if step == 119 {
+                assert!(rt.find("item-4999-6").is_none(), "history did not scroll");
+                assert_eq!(rt.presented("item-5000-6").unwrap().0, answer);
+            }
+        }
+        *run = emit_spread("thread.split.scroll", COPIED, &mut frames).1;
+        rests(&mut rt, "split history after scrolling");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(2), "split scroll p99 {runs:?}");
 }
