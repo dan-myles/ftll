@@ -697,3 +697,47 @@ pub fn home(s: &mut State) {
     hill(s);
     s.selected = None;
 }
+
+/// A question from a swarm, delivered independently of thread updates.
+pub fn home_review(s: &mut State) {
+    home(s);
+    crate::queue::scenes::swarm_ask(s);
+}
+
+pub fn new_thread(s: &mut State) {
+    hill(s);
+    let new = thread(
+        "t-new",
+        "p-ftll",
+        "New thread",
+        ThreadStatus::Idle,
+        Shelf::Active,
+        0,
+    );
+    s.selected = Some(new.id.clone());
+    s.store.shell.threads.insert(0, new.clone());
+    for t in &mut s.store.shell.threads {
+        t.machine = Some("studio".into());
+        s.store.git.insert(
+            t.id.clone(),
+            crate::git::scenes::status(
+                if t.workspace.is_some() { "files" } else { "main" },
+                t.workspace.is_some(),
+            ),
+        );
+    }
+    s.apply(Update::Stream {
+        topic: Topic::Thread(new.id.clone()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(41),
+            thread: new,
+            runs: Vec::new(),
+            items: Vec::new(),
+            log: None,
+            queue: Vec::new(),
+            session_from: None,
+            undelivered: Vec::new(),
+            usage: None,
+        }),
+    });
+}

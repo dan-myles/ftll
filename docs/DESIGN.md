@@ -63,7 +63,7 @@ when the last screen has moved.
 ## Window frame
 
 The rail, sidebar and header form a fixed frame. The reading column sits on a plain
-ground. The Home strip and Machines meters show live counts.
+ground. Home and Machines show live counts.
 
 ### Controls and motion
 
@@ -317,10 +317,16 @@ Only a confirmed empty list offers the folder picker. Keep a cached thread reada
 the link drops later. If the first project has no threads yet, name the project that
 ⌘N will use and offer New thread. Leave the activity counts for the first turn.
 
-Home puts Inbox, active agents, thread count and New thread in one recessed strip.
-Home, the dock and Inbox share the waiting count. Give each visible group a sequential
-number, keep failures apart from decisions and show at most five threads per group.
-Machines uses the same numbered headings with a continuous band of meters.
+Home keeps the Construct avatar, the current workload and New thread in one header.
+Show the first five requests in Inbox order with a Review button for each. Until the
+queue arrives, link directly to waiting threads and swarms. Home, the dock and Inbox
+share the waiting count. Keep failures apart from decisions. Show at most five threads
+per group, with 66 pt for updates and 49 pt for recent threads in an 836 pt column.
+
+New thread centers the composer in a 770 pt column. Name the project and branch above it.
+Below it, list the last three visible threads in that project. Hide the list once a draft starts.
+
+Machines uses numbered headings with a continuous band of meters.
 A machine's tile reads in layers. Under the meter, its roles run as one recessed strip of
 channels, like a mixer's: Threads, Builds, Devices, 3D and Drain, always all five, so tiles in a
 row line up. Each channel has its name, a lamp (filled when on, live while busy, open when off,
@@ -341,7 +347,7 @@ in the queue as a small matrix number (`instrument::INDEX`) and "of N", then who
 where and when in the caption face, all on one rule. Bracket the active question in amber.
 Keep the command, edit, or choices visible above the answer controls. The question keeps
 the transcript's reading size; its quiet header is a caption. The brief after a pause is a
-ledger like Home's: numbered divisions with their counts, lines on hairlines, no boxes.
+list with numbered headings, counts and a rule between items.
 
 ### Swarms and Board
 
@@ -747,7 +753,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
 | Onboarding | The launch wordmark docks in the title bar as the role choices become active. Skipping early opens the choices directly. Reduce Motion skips the storm and all travel. The Construct moves with the role, and the pairing signal advances along the same wire as the link opens and the connection arrives. A nearby machine keeps its row by identity. A refusal clears all six words together. Pasting a link keeps the field mounted as it moves above the nearby machines. Each form and tour page rises once as the previous words clear. | `motion-first-run`, `motion-pairing-retry`, `motion-tour`, `motion-onboarding`, `theme::onboarding::topology` |
-| Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline and section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
+| Home | A new thread fades in where it belongs as its neighbors make room. Each section keys its own rows and matches by thread, so a thread moving between sections travels as one row. The headline changes as words and the section counts roll with the rows. | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Rail and tabs | The selection glides behind the keys and retargets on a second press. The pinned Construct replaces its status on one line. When a tab closes its title clears before the others slide together. | `motion-frame`, `sidebar::rail::buttons`, `SNAP` |
 | Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |
 

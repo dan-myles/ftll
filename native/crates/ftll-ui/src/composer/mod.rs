@@ -576,8 +576,8 @@ impl State {
 }
 
 /// The composer card: the queue, attachments, the field and its toolbar, with popovers above it.
-pub fn view(s: &State, th: &Theme, frost: bool) -> El {
-    let base = col().key("composer").w_full().max_w(size::MEASURE).on_layout(
+pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
+    let base = col().key("composer").w_full().max_w(measure).on_layout(
         |s: &mut State, [_, _, width, _]: [f32; 4]| {
             if (s.composer.width.get() - width).abs() >= 1.0 {
                 s.composer.width.set(width);
@@ -616,7 +616,7 @@ pub fn view(s: &State, th: &Theme, frost: bool) -> El {
     col()
         .key("composer-area")
         .w_full()
-        .max_w(size::MEASURE)
+        .max_w(measure)
         .child(card)
         .children(popovers::view(s, th))
         .children(pickers::view(s, th))
