@@ -160,6 +160,20 @@ Construct. The separate project review and issue browsers still use their machin
   `github.sqlite` under its private data directory. It keeps up to 512 bodies or 16 MiB for one
   hour. A 304 renews the entry. The key includes the host and a credential fingerprint. A mutation
   advances the cache revision so a late read cannot put the old snapshot back.
+- **GraphQL batches.** Compatible reads share a document across repositories. A batch
+  takes up to 25 PRs in 10 ms. Branch discovery takes up to 50 heads in 50 ms on demand or
+  25 in 500 ms in the background. Each alias gets its own result and errors. Credentials,
+  cache revisions and traffic classes never share a batch.
+- **Changes since the last read.** A full observation includes the head and base, check
+  counts, review and comment activity, and merge state. Later sweeps compare those fields
+  before fetching details. A full read every 30 minutes catches edits outside the summary.
+  Branch discovery gets only matching numbers and branch names before reading a match.
+  Only the interactive inspection asks for diff statistics.
+- **Conditional checks.** When GraphQL has less headroom than REST, linked PRs can
+  revalidate the PR, check runs, combined status and workflow runs. Reuse requires a 304 on
+  every page, the same head and matching page contents. It lasts at most five minutes.
+  Autopilot always rechecks the complete evidence before acting. Manual refresh skips the
+  saved result.
 - **Quota.** GitHub reports the limit, balance and reset time for each resource. An older response
   cannot restore spent quota or cancel a newer pause. A background read takes twice as long to
   come due at 25–50% remaining and four times as long below 25%.

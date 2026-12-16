@@ -5,34 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Binding;
-use crate::repos::github::{Class, Error, GitHub};
-
-const QUERY: &str = r#"query Autopilot($owner:String!, $repo:String!, $number:Int!) {
-  viewer { login }
-  repository(owner:$owner,name:$repo) {
-    defaultBranchRef { name }
-    pullRequest(number:$number) {
-      id number state isDraft isCrossRepository headRefName headRefOid baseRefName baseRefOid
-      mergeable mergeStateStatus reviewDecision author { login } viewerCanMergeAsAdmin
-      headRef { branchProtectionRule { id } }
-      baseRef { branchProtectionRule { requiresApprovingReviews requiresStatusChecks requiredStatusChecks { context app { slug } } } }
-      files(first:100) { pageInfo { hasNextPage } nodes { path deletions } }
-      commits(last:1) { nodes { commit { oid statusCheckRollup {
-        state contexts(first:100) { pageInfo { hasNextPage } nodes {
-          ... on CheckRun { id name status conclusion summary checkSuite { app { slug } } }
-          ... on StatusContext { context state }
-        } }
-      } } } }
-      reviewThreads(first:50) { pageInfo { hasNextPage } nodes {
-        id isResolved path comments(last:10) { pageInfo { hasPreviousPage } nodes {
-          id body author { login } createdAt
-        } }
-      } }
-      reviews(last:50) { pageInfo { hasPreviousPage } nodes { id state body author { login } } }
-      comments(last:50) { pageInfo { hasPreviousPage } nodes { id body author { login } createdAt } }
-    }
-  }
-}"#;
+use crate::repos::github::{Class, Error, GitHub, Shape};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Cause {
@@ -100,10 +73,10 @@ fn failure(error: Error) -> Read {
 pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64, class: Class) -> Read {
     let (_, owner, repo) = binding.repo.parts();
     let result = github
-        .graphql_for(
-            class,
-            QUERY,
+        .pull(
+            Shape::Autopilot,
             json!({"owner":owner, "repo":repo, "number":binding.number}),
+            class,
         )
         .await;
     let data = match result {
@@ -132,7 +105,7 @@ pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64, class
         return Read::Incomplete;
     }
     let path = format!("/repos/{owner}/{repo}/compare/{base}...{head}?per_page=1");
-    let compare = match github.get_for(class, &path).await {
+    let compare = match github.compare(class, &path).await {
         Ok(value) => value,
         Err(error) => return failure(error),
     };

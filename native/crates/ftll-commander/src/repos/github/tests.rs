@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 
-fn quota(remaining: u64, reset: u64) -> HeaderMap {
+pub(super) fn quota(remaining: u64, reset: u64) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert("x-ratelimit-resource", "core".parse().unwrap());
     headers.insert("x-ratelimit-limit", "5000".parse().unwrap());
@@ -170,7 +170,11 @@ async fn slots_and_conditional_reads_are_shared_but_accounts_and_mutations_are_i
     assert_eq!(github.sent(), 9);
     assert!(!arrivals.try_recv().unwrap());
     github
-        .read_graphql("query { viewer { login } }", Value::Null, false)
+        .pull(
+            Shape::Pull,
+            json!({"owner":"org","repo":"app","number":42}),
+            Class::Watch,
+        )
         .await
         .unwrap();
     assert!(!arrivals.try_recv().unwrap());
@@ -179,7 +183,13 @@ async fn slots_and_conditional_reads_are_shared_but_accounts_and_mutations_are_i
     let github = client();
     assert_eq!(github.get("/0").await.unwrap()["data"], 42);
     assert!(arrivals.try_recv().unwrap());
-    let read = || github.read_graphql("query { viewer { login } }", Value::Null, false);
+    let read = || {
+        github.pull(
+            Shape::Pull,
+            json!({"owner":"org","repo":"app","number":42}),
+            Class::Watch,
+        )
+    };
     assert_eq!(read().await.unwrap()["data"], 42);
     assert_eq!(github.sent(), 1);
     github.set_token(Arc::new(|| Some("account-two".into())));
@@ -192,4 +202,118 @@ async fn slots_and_conditional_reads_are_shared_but_accounts_and_mutations_are_i
     b.unwrap();
     read().await.unwrap();
     assert_eq!(github.sent(), 5);
+}
+
+#[derive(Default)]
+pub(super) struct Forge {
+    pub(super) edit: AtomicU64,
+    pub(super) documents: Mutex<Vec<String>>,
+    pub(super) pages: Mutex<Vec<(String, bool)>>,
+}
+
+impl Forge {
+    pub(super) async fn start(self: &Arc<Self>) -> GitHub {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let fake = self.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let fake = fake.clone();
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |r| {
+                        let f = fake.clone();
+                        async move { Ok::<_, Infallible>(f.reply(r).await) }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        let github = GitHub::new(Arc::new(|| None));
+        github.point_at(&base, Arc::new(|| Some("fixture".into())));
+        github
+    }
+
+    async fn reply(&self, r: hyper::Request<hyper::body::Incoming>) -> hyper::Response<Full<Bytes>> {
+        use http_body_util::BodyExt;
+        let mut response = hyper::Response::builder()
+            .header("x-ratelimit-limit", "5000")
+            .header("x-ratelimit-remaining", "4900")
+            .header("x-ratelimit-reset", "4102444800");
+        let edit = self.edit.load(Ordering::Relaxed);
+        let sha = "a".repeat(40);
+        let payload = if r.uri().path() == "/graphql" {
+            let input: Value =
+                serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let query = input["query"].as_str().unwrap();
+            assert!(query.contains("rateLimit { cost }"));
+            lock(&self.documents).push(query.into());
+            let mut data = json!({"viewer":{"login":"sam"},"rateLimit":{"cost":1}});
+            let mut errors = Vec::new();
+            for (key, number) in input["variables"].as_object().unwrap() {
+                if key == "branch" {
+                    assert!(!query.contains("ThreadFields"));
+                    data["repository"] = json!({"pullRequests":{"nodes":[
+                        {"number":12,"headRefName":number,"isCrossRepository":true},
+                        {"number":42,"headRefName":"fix","isCrossRepository":false}
+                    ]}});
+                }
+                let Some(alias) = key.strip_prefix("number") else {
+                    continue;
+                };
+                let name = if alias.is_empty() { "repository" } else { alias };
+                if number == 13 {
+                    errors.push(json!({"path":[name,"pullRequest"], "message":"not found"}));
+                    continue;
+                }
+                let mut pr = json!({
+                    "state":"OPEN","isDraft":false,"updatedAt":"2026-12-10","headRefOid":sha,"baseRefOid":"b",
+                    "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,
+                    "signalComments":{"totalCount":1,"nodes":[{"updatedAt":edit}]},
+                    "signalReviews":{},"signalThreads":{},"signalChecks":{}
+                });
+                if !query.starts_with("query Fingerprint") {
+                    pr["number"] = number.clone();
+                    pr["headRefName"] = json!("fix");
+                    pr["isCrossRepository"] = json!(false);
+                    pr["body"] = json!(format!("version {edit}"));
+                }
+                data[name] = json!({"pullRequest":pr});
+            }
+            let mut result = json!({"data":data});
+            if !errors.is_empty() {
+                result["errors"] = json!(errors);
+            }
+            result
+        } else {
+            let path = r.uri().to_string();
+            let second = path.ends_with("page=2");
+            let etag = if second {
+                format!("\"v{edit}\"")
+            } else {
+                "\"stable\"".into()
+            };
+            let hit = r
+                .headers()
+                .get("if-none-match")
+                .is_some_and(|v| v == etag.as_str());
+            lock(&self.pages).push((path.clone(), hit));
+            if hit {
+                return response.status(304).body(Full::new(Bytes::new())).unwrap();
+            }
+            response = response.header("etag", etag);
+            if path.contains("/pulls/") {
+                json!({"head":{"sha":sha}})
+            } else if path.contains("/check-runs") {
+                let rows = if second { vec![edit] } else { vec![0; 100] };
+                json!({"total_count":101,"check_runs":rows})
+            } else {
+                json!({"total_count":0,"statuses":[],"workflow_runs":[]})
+            }
+        };
+        response
+            .body(Full::new(Bytes::from(payload.to_string())))
+            .unwrap()
+    }
 }

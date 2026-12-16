@@ -333,7 +333,10 @@ async fn the_owner_tool_cannot_approve_its_own_start_and_only_complete_evidence_
             checks["nodes"][0]["checkSuite"]["app"]["slug"] = json!("ci");
         }
         tx.send(json!({"data":data})).await.unwrap();
-        tx.send(json!({"behind_by":0,"ahead_by":1})).await.unwrap();
+        if step == 0 {
+            // The next two observations compare the same immutable pair.
+            tx.send(json!({"behind_by":0,"ahead_by":1})).await.unwrap();
+        }
         let id = thread.clone();
         let status = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
