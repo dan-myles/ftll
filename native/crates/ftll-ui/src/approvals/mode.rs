@@ -1,15 +1,16 @@
 //! The runtime mode picker: a button in the composer's toolbar and the menu above it.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{PermissionGrant, ProjectTrust, RuntimeMode};
 use rune::{Align, El, Side, col, row};
 
 use super::mode_label;
 use crate::app::State;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, parts, radius, size, space, text};
 
-const MENU_WIDTH: f32 = 340.0;
+const MENU_WIDTH: f32 = 440.0;
 
 /// The picker's shortcut, as this platform writes it.
 const PICKER_KEYS: &str = if cfg!(target_os = "macos") {
@@ -27,23 +28,40 @@ fn slug(mode: RuntimeMode) -> &'static str {
     }
 }
 
-fn detail(mode: RuntimeMode) -> &'static str {
+fn description(th: &Theme, mode: RuntimeMode) -> (String, String) {
     match mode {
-        RuntimeMode::ApprovalRequired => "Asks before commands and file edits.",
-        RuntimeMode::AutoAcceptEdits => "Edits files without asking; asks before commands.",
-        RuntimeMode::Auto => "OpenCode has no automatic review, so this asks like Approval required.",
-        RuntimeMode::FullAccess => {
-            "Runs commands and edits files without asking. Publishing an artifact still asks, as OpenCode never lets a blanket grant cover it."
-        }
-    }
-}
-
-/// No hue for a mode: amber is for what waits on the user, blue for what runs. Full access
-/// alone is marked, as the one that never asks.
-fn mark(mode: RuntimeMode) -> Status {
-    match mode {
-        RuntimeMode::FullAccess => Status::Failed,
-        _ => Status::Idle,
+        RuntimeMode::ApprovalRequired => (
+            localized!(th, "Ask before changes", "Preguntar antes de cambiar"),
+            localized!(
+                th,
+                "Approve each command and edit",
+                "Aprueba cada comando y edición"
+            ),
+        ),
+        RuntimeMode::AutoAcceptEdits => (
+            localized!(th, "Accept edits", "Aceptar ediciones"),
+            localized!(
+                th,
+                "Ask before running commands",
+                "Pregunta antes de ejecutar comandos"
+            ),
+        ),
+        RuntimeMode::Auto => (
+            localized!(th, "Automatic", "Automático"),
+            localized!(
+                th,
+                "OpenCode asks before each change",
+                "OpenCode pregunta antes de cada cambio"
+            ),
+        ),
+        RuntimeMode::FullAccess => (
+            th.tr("Full access").into(),
+            localized!(
+                th,
+                "Only ask before publishing an artifact",
+                "Pregunta solo antes de publicar un artefacto"
+            ),
+        ),
     }
 }
 
@@ -90,6 +108,7 @@ pub fn picker_menu(s: &State, th: &Theme) -> Option<El> {
 }
 
 fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
+    let p = palette(th);
     let mut menu = glass::submenu(
         th,
         col()
@@ -97,40 +116,56 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
             .motion(motion::GLIDE)
             .role("menu")
             .w(MENU_WIDTH)
-            .py(space::X1)
+            .padding(6.)
+            .max_h(560.)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
             .anchored("runtime-mode", Side::Top, Align::Start, space::X1)
             .modal(true, |s: &mut State| s.approvals.picker_open = false),
+    )
+    .child(
+        text::line(
+            th,
+            localized!(th, "Permission mode", "Modo de permisos"),
+            brand::geist(12., 540., 18.),
+        )
+        .color(p.muted_foreground)
+        .px(10.)
+        .pt(12.)
+        .pb(6.),
     );
     for (index, mode) in RuntimeMode::ALL.into_iter().enumerate() {
         let chosen = mode == current;
-        let item = col()
+        let (name, detail) = description(th, mode);
+        let item = row()
             .key(format!("mode-{}", slug(mode)))
             .role("menuitemradio")
             .checked(chosen)
             .press_fill(th.select)
-            .label(th.tr(mode_label(mode)))
+            .label(name.clone())
             .focusable(true)
+            .hit()
             .w_full()
-            .px(space::X3)
-            .py(space::X2)
-            .gap(2.0)
+            .px(12.)
+            .py(10.)
+            .gap(12.)
+            .center_y()
+            .radius(radius::CONTROL)
             .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, mark(mode)))
-                    .child(text::line(th, th.tr(mode_label(mode)), text::UI).color(th.ink))
-                    .children(chosen.then(|| text::line(th, "✓", text::UI).color(th.ink)))
-                    .child(row().grow(1.0))
-                    .child(text::line(th, (index + 1).to_string(), text::FIGURE).color(th.ink3)),
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .w(0.)
+                    .gap(1.)
+                    .child(text::line(th, name, brand::geist(15., 480., 23.)).color(p.foreground))
+                    .child(text::para(th, detail, text::NEW_THREAD_META).color(p.muted_foreground)),
             )
-            .child(text::para(th, th.tr(detail(mode)), text::UI).color(th.ink3))
+            .children(chosen.then(|| icon::small(&icon::CHECK, p.foreground)))
+            .child(text::line(th, (index + 1).to_string(), text::NEW_THREAD_TIME).color(p.muted_foreground))
             .on_press(move |s: &mut State| s.set_runtime_mode(mode));
         menu = menu.child(if chosen {
-            glass::lit(th, item)
+            item.fill(p.input)
         } else {
-            motion::hover(item, th.hover)
+            motion::hover(item, p.accent)
         });
     }
     let grants = s
@@ -138,7 +173,49 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         .map(|view| view.thread.grants.as_slice())
         .unwrap_or_default();
     if !grants.is_empty() {
-        menu = menu.child(granted(grants, th));
+        let count = grants.len();
+        let rules = if count == 1 {
+            localized!(th, "1 rule", "1 regla")
+        } else {
+            localized!(th, "{count} rules", "{count} reglas")
+        };
+        let label = if s.approvals.managing_grants {
+            th.tr("Done").to_owned()
+        } else {
+            localized!(th, "Manage", "Gestionar")
+        };
+        menu = menu
+            .child(
+                row()
+                    .w_full()
+                    .min_h(70.)
+                    .center_y()
+                    .px(12.)
+                    .gap(13.)
+                    .border_sides(glass::TOP, p.border)
+                    .child(
+                        col()
+                            .grow(1.)
+                            .gap(3.)
+                            .child(
+                                text::line(
+                                    th,
+                                    localized!(th, "Saved permissions", "Permisos guardados"),
+                                    brand::geist(15., 500., 23.),
+                                )
+                                .color(p.foreground),
+                            )
+                            .child(text::line(th, rules, text::NEW_THREAD_META).color(p.muted_foreground)),
+                    )
+                    .child(
+                        theme::button(th, "manage-grants", &label, Tone::Secondary)
+                            .expanded(s.approvals.managing_grants)
+                            .on_press(|s: &mut State| {
+                                s.approvals.managing_grants = !s.approvals.managing_grants
+                            }),
+                    ),
+            )
+            .children(s.approvals.managing_grants.then(|| granted(grants, th)));
     }
     menu = menu.children(folder_config(s, th));
     let default = s.store.shell.default_runtime_mode;

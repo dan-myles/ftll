@@ -40,6 +40,7 @@ use crate::theme::Theme;
 #[derive(Debug, Default)]
 pub struct Ui {
     pub picker_open: bool,
+    managing_grants: bool,
     /// Answers being put together, per question request.
     drafts: HashMap<ApprovalId, Draft>,
     /// Sent answers still unconfirmed, by command; their drafts stay until the daemon took them.
@@ -657,6 +658,7 @@ impl State {
     }
 
     pub fn toggle_mode_picker(&mut self) {
+        self.approvals.managing_grants = false;
         self.approvals.picker_open = !self.approvals.picker_open && self.selected.is_some();
     }
 }

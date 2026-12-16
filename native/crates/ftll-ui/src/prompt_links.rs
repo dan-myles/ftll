@@ -1,5 +1,5 @@
-//! Prompt links (N2): `ftll://new?prompt=…&project=…` opens a new thread with its draft filled
-//! in, ready to read, change and send. A link never sends anything: the person does.
+//! Prompt links (N2): review the destination and text before opening a new thread.
+//! A link never sends anything. The user can edit the draft before sending.
 //!
 //! The project is named by id or by name (either case); without one, the new thread goes where
 //! New thread would. The prompt waits for the commander's projects when the link comes before
@@ -26,6 +26,7 @@ pub struct PromptLink {
 #[derive(Debug, Clone)]
 pub enum Pending {
     Projects(PromptLink),
+    Review { project: ProjectId, prompt: String },
     Opening { request: RequestId, prompt: String },
 }
 
@@ -162,25 +163,41 @@ impl State {
                 return true;
             }
         } else {
-            None
+            self.new_thread_destination()
         };
+        let Some(project) = project else {
+            self.notice = Some(self.tr("Add a project before opening a prompt link.").into());
+            return true;
+        };
+        self.prompt_link = Some(Pending::Review {
+            project,
+            prompt: link.prompt,
+        });
+        true
+    }
+
+    pub(crate) fn open_prompt_draft(&mut self) {
+        let Some(Pending::Review { .. }) = self.prompt_link.as_ref() else {
+            return;
+        };
+        let Some(Pending::Review { project, prompt }) = self.prompt_link.take() else {
+            return;
+        };
+        if !self.store.shell.projects.iter().any(|p| p.id == project) {
+            self.notice = Some(self.tr("This commander doesn't have the linked project.").into());
+            return;
+        }
         self.sidebar.settings = false;
         self.machines.open = false;
         self.close_picker();
         let before = self.opening();
-        match project {
-            Some(project) => self.new_thread(project),
-            None => self.new_thread_here(),
-        }
+        self.new_thread(project);
         // Keep the prompt on this picker until it sends its own request. Closing drops it.
         if let Some(picker) = &mut self.machines.picker {
-            picker.prompt = Some(link.prompt);
+            picker.prompt = Some(prompt);
         } else if self.opening() != before {
-            self.bind_prompt(link.prompt);
-        } else if self.notice.is_none() {
-            self.notice = Some(self.tr("Add a project before opening a prompt link.").into());
+            self.bind_prompt(prompt);
         }
-        true
     }
 
     pub(crate) fn bind_prompt(&mut self, prompt: String) {
@@ -238,6 +255,9 @@ pub(crate) fn scene(s: &mut State) {
     s.palette.query = rune::TextEdit::new(">copy prompt");
     s.palette_refresh();
 }
+
+mod review;
+pub(crate) use review::{review_scene, sheet};
 
 #[cfg(test)]
 mod tests;

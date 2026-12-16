@@ -438,6 +438,12 @@ impl State {
     /// The Threads header's +: a new thread in the open thread's project; with none open, in the
     /// first project; with no projects, nothing (the Projects heading's + adds one).
     pub fn new_thread_here(&mut self) {
+        if let Some(project) = self.new_thread_destination() {
+            self.new_thread(project);
+        }
+    }
+
+    pub(crate) fn new_thread_destination(&self) -> Option<ProjectId> {
         let layout = super::Layout::new(&self.store.shell, &self.sidebar);
         let open = self
             .selected
@@ -446,9 +452,7 @@ impl State {
             .map(|t| t.project.clone())
             .filter(|p| layout.projects.iter().any(|q| &q.id == p));
         let first = layout.projects.first().map(|p| p.id.clone());
-        if let Some(project) = open.or(first) {
-            self.new_thread(project);
-        }
+        open.or(first)
     }
 
     pub fn show_pane(&mut self, pane: Pane) {

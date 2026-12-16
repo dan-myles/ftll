@@ -309,6 +309,7 @@ fn head(s: &State, th: &Theme, e: &Entry) -> El {
         open_thread(s, th, e)
     };
     let title = match e.item.as_ref().map(|item| &item.body) {
+        _ if e.secret_name.is_some() => localized!(th, "Provide a secret", "Proporcionar un secreto"),
         Some(ftll_protocol::TurnItemBody::ApprovalRequest {
             kind: ftll_protocol::ApprovalKind::Command,
             ..

@@ -35,6 +35,26 @@ fn digit(key: &Key) -> Option<usize> {
 
 /// Handles a key for approvals and modes; true when it was one of theirs.
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Sheets own keys before the card beneath them. Return must never
+    // answer a waiting request behind the prompt or the trust choice.
+    if s.approvals.trust.is_some() {
+        if ev.key == Key::Escape {
+            s.cancel_trust();
+            return true;
+        }
+        return false;
+    }
+    if matches!(s.prompt_link, Some(crate::prompt_links::Pending::Review { .. })) {
+        if ev.key == Key::Escape {
+            s.cancel_prompt();
+            return true;
+        }
+        if ev.key == Key::Enter && ev.mods == Default::default() && tx.focused() != Some("prompt-cancel") {
+            s.open_prompt_draft();
+            return true;
+        }
+        return false;
+    }
     if ev.mods.cmd && ev.mods.shift && ev.key == Key::Command('a') {
         s.toggle_mode_picker();
         return true;
