@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ftll-blobs.workspace = true
 bytes.workspace = true
 cap-std.workspace = true
 base64.workspace = true
