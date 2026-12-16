@@ -32,6 +32,7 @@ pub fn status() -> GitStatus {
         at: 0,
         remote: Some("origin".into()),
         ahead_of_base: Some(2),
+        checkouts: Vec::new(),
     }
 }
 

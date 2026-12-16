@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use ftll_backend::Backend;
 use ftll_link::{Link, Payload};
-use ftll_protocol::git::GitStatus;
+use ftll_protocol::git::{CheckoutStatus, GitStatus};
 use ftll_protocol::{Notification, RequestId, StreamItem, ThreadId};
 use notify::Watcher;
 use tokio::sync::{Notify, watch};
@@ -228,7 +228,14 @@ async fn follow_workspace<B: Backend>(
                         worktree: true,
                         ..Default::default()
                     };
-                    for value in values {
+                    for (member, value) in set.members.iter().zip(values) {
+                        combined.checkouts.push(CheckoutStatus {
+                            folder: set.folder(member).to_owned(),
+                            repo: value.repo,
+                            changed: value.changed(),
+                            branch: value.branch,
+                            head: value.head,
+                        });
                         combined.repo &= value.repo;
                         combined.staged += value.staged;
                         combined.unstaged += value.unstaged;

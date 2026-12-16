@@ -164,6 +164,7 @@ async fn status_is_pushed_with_ahead_and_behind_against_a_bare_upstream() {
     let first = status_where(&mut client, |_| true).await;
     assert!(first.repo);
     assert!(!first.worktree);
+    assert!(first.checkouts.is_empty());
     assert_eq!(first.branch.as_deref(), Some("main"));
     assert_eq!(first.upstream.as_deref(), Some("origin/main"));
     assert_eq!((first.ahead, first.behind, first.changed()), (0, 0, 0));
@@ -2787,10 +2788,25 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     let root = Path::new(&ws.path);
     daemon.orchestrator.settings.set(Default::default());
     watch(&mut client, &thread).await;
-    status_where(&mut client, |s| {
+    let clean = status_where(&mut client, |s| {
         s.repo && s.workspace == ws.path && s.changed() == 0
     })
     .await;
+    assert_eq!(clean.checkouts.len(), ws.repositories.len());
+    for (checkout, member) in clean.checkouts.iter().zip(&ws.repositories) {
+        let dir = root.join(&member.folder);
+        assert_eq!(checkout.folder, member.folder);
+        assert!(checkout.repo);
+        assert_eq!(checkout.changed, 0);
+        assert_eq!(
+            checkout.branch.as_deref(),
+            Some(sh(&dir, &["branch", "--show-current"]).trim())
+        );
+        assert_eq!(
+            checkout.head.as_deref(),
+            Some(&sh(&dir, &["rev-parse", "HEAD"])[..7])
+        );
+    }
     let wait = async |n: i64| {
         tokio::time::timeout(WAIT, async {
             loop {
@@ -2835,7 +2851,11 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
         })
         .await
         .unwrap();
-    status_where(&mut client, |s| s.unstaged == 2).await;
+    let dirty = status_where(&mut client, |s| s.unstaged == 2).await;
+    assert_eq!(
+        dirty.checkouts.iter().map(|c| c.changed).collect::<Vec<_>>(),
+        [1, 1]
+    );
     let edits = diff(&mut client, &thread, DiffKind::Uncommitted).await;
     assert_eq!(
         edits.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),

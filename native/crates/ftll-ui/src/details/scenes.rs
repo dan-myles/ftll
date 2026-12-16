@@ -118,6 +118,7 @@ pub fn details(s: &mut State) {
             at: 0,
             remote: Some("origin".into()),
             ahead_of_base: Some(2),
+            checkouts: Vec::new(),
         }),
     });
     // The composer's context usage, against the model's window.
