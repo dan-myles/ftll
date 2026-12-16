@@ -37,7 +37,7 @@ pub const PROJECT_SPEC: ToolSpec = spec(
 repository at `url` (https://host/owner/repo or git@host:owner/repo), cloned onto `machine` through the \
 construct, which alone talks to the host; `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
  `pin`, \
-`archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear); `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
+`archive`, `trust` change one; `identity` sets its display `name`, `icon` and `color` (omit either optional field to clear it). `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
 lists its git worktrees; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
 its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax, optional `captain` id for a named swarm's linked PRs among the first 100 matches), `pr` \
@@ -62,6 +62,7 @@ fn project_schema() -> Value {
         json!({
             "name": {"type":"string", "description":"Project name."},
             "icon": {"type":"string", "enum":["branch", "web", "terminal", "server", "docs", "bot", "tools"]},
+            "color": {"type":"string", "enum":["mint", "blue", "coral", "gold", "mauve", "gray"]},
             "messages": {"type":"array", "minItems":1, "maxItems":512, "items":{
                 "type":"object", "required":["role","text"], "properties":{
                     "role":{"type":"string","enum":["user","assistant"]}, "text":{"type":"string"}

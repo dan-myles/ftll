@@ -368,7 +368,7 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
 // Project identity (N1)
 #[tokio::test]
 async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts() {
-    use ftll_protocol::sidebar::ProjectIcon;
+    use ftll_protocol::sidebar::{ProjectColor, ProjectIcon};
     let root = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let (work, _) = repo(root.path());
@@ -379,21 +379,35 @@ async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts
     let app = project(&mut client, &work).await;
     let site = project(&mut client, &docs).await;
     assert_ne!(app.id, site.id);
-    let edit = |name: &str| Command::ProjectIdentity {
+    let edit = |name: &str, color| Command::ProjectIdentity {
         project: site.id.clone(),
         name: name.into(),
         icon: Some(ProjectIcon::Web),
+        color,
     };
     assert_eq!(
-        client.command(edit("   ")).await.unwrap_err().code,
+        client
+            .command(edit("   ", Some(ProjectColor::Coral)))
+            .await
+            .unwrap_err()
+            .code,
         ErrorCode::BadRequest
     );
-    client.command(edit(" Handbook ")).await.unwrap();
+    assert_eq!(project(&mut client, &docs).await, site);
+    client
+        .command(edit(" Handbook ", Some(ProjectColor::Blue)))
+        .await
+        .unwrap();
     assert_eq!(project(&mut client, &work).await, app);
     let again = project(&mut client, &docs).await;
     assert_eq!(again.id, site.id);
     assert_eq!(again.name, "Handbook");
     assert_eq!(again.sidebar.icon, Some(ProjectIcon::Web));
+    assert_eq!(again.sidebar.color, Some(ProjectColor::Blue));
+    client.command(edit("Handbook", None)).await.unwrap();
+    let cleared = project(&mut client, &docs).await;
+    assert_eq!(cleared.sidebar.color, None);
+    assert_eq!(cleared.sidebar.icon, again.sidebar.icon);
     let thread = thread_in(&mut client, &again, None, WorkspaceChoice::Local).await;
     watch(&mut client, &thread).await;
     let status = status_where(&mut client, |_| true).await;

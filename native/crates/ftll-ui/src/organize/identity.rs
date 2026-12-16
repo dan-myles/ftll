@@ -1,7 +1,7 @@
 //! The project's display name and mark, edited together from its menu or the swarm title.
 
 use crate::i18n::Translate;
-use ftll_protocol::sidebar::{ProjectIcon, project_name};
+use ftll_protocol::sidebar::{ProjectColor, ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, TextEdit, col, el, row, text_input};
 
@@ -14,6 +14,7 @@ pub struct Editor {
     project: ProjectId,
     name: TextEdit,
     icon: Option<ProjectIcon>,
+    color: Option<ProjectColor>,
 }
 
 impl State {
@@ -29,6 +30,7 @@ impl State {
             project,
             name,
             icon: p.sidebar.icon,
+            color: p.sidebar.color,
         });
     }
 
@@ -43,6 +45,7 @@ impl State {
             project: edit.project.clone(),
             name: name.to_owned(),
             icon: edit.icon,
+            color: edit.color,
         };
         if self.sidebar_send(command).is_some() {
             self.close_organize();
