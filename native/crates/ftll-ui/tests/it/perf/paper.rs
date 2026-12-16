@@ -11,9 +11,10 @@ use rune::Runtime;
 
 use super::{FRAME, budget_alone, emit, emit_spread, runtime};
 
-fn window(scene: fn(&mut State)) -> Runtime<State> {
+fn window(scene: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut state = State::default();
     state.appearance.look = ftll_ui::APP_LOOK;
+    state.apply_device();
     scene(&mut state);
     let mut rt = runtime(state);
     rt.track_marks = true;
@@ -132,4 +133,92 @@ fn onboarding_tour_changes_pages_within_a_frame_and_rests() {
     }
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "tour {runs:?}");
+}
+
+/// Measure the whole window. A mixed list changes how many titles and machine
+/// labels have to enter on each scroll. A finished conversation stays in view.
+fn sidebar(threads: usize) -> Runtime<State> {
+    window(|s| {
+        super::connected(s);
+        let mut shell = super::shell(threads);
+        let ftll_client::Update::Stream {
+            item: ftll_protocol::StreamItem::Shell(snapshot),
+            ..
+        } = &mut shell
+        else {
+            unreachable!()
+        };
+        for row in snapshot.threads.iter_mut().skip(4).step_by(5) {
+            row.machine = Some("build-mac".into());
+        }
+        s.apply(shell);
+        s.select("t1".into());
+        s.apply(super::transcript(1, 10));
+    })
+}
+
+fn scroll_sidebar(rt: &mut Runtime<State>) -> Vec<Duration> {
+    use ftll_design::theme::size;
+    let mut seen = std::collections::HashSet::new();
+    let mut heights = std::collections::BTreeSet::new();
+    let mut times = Vec::with_capacity(240);
+    for step in 0..240 {
+        let start = Instant::now();
+        rt.wheel(160., 500., if step < 120 { -240. } else { 240. });
+        rt.frame(FRAME);
+        times.push(start.elapsed());
+        if step % 10 == 0 {
+            for e in rt.elements() {
+                if (180.0..800.).contains(&e.rect[1])
+                    && let Some(k) = e.key.filter(|k| k.starts_with("row-thread-"))
+                {
+                    seen.insert(k);
+                    heights.insert(e.rect[3].round() as u32);
+                }
+            }
+        }
+    }
+    assert!(seen.len() > 100, "only saw {} threads", seen.len());
+    for h in [size::THREAD, size::THREAD_TWO] {
+        assert!(
+            heights.contains(&(h as u32)),
+            "missing {h} pt rows in {heights:?}"
+        );
+    }
+    times
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::sidebar_ -- --nocapture --test-threads=1"
+)]
+fn sidebar_scrolls_moves_rows_and_rests() {
+    let _alone = budget_alone();
+    for n in [1_000, 50_000] {
+        let mut scroll = [Duration::ZERO; 3];
+        let mut events = scroll;
+        for i in 0..3 {
+            let mut rt = sidebar(n);
+            rt.frame(0.);
+            assert!(rt.find("rail-search").is_some());
+            rests(&mut rt, "Threads");
+            scroll[i] = emit_spread("sidebar.scroll", n, &mut scroll_sidebar(&mut rt)).1;
+            rests(&mut rt, "Threads after scroll");
+            let before = rt.state.sidebar.list.moves();
+            events[i] = emit_spread("sidebar.move", n, &mut super::events(&mut rt)).1;
+            assert!(rt.state.sidebar.list.moves() > before, "no rows moved");
+            rests(&mut rt, "Threads after updates");
+        }
+        scroll.sort();
+        events.sort();
+        assert!(
+            scroll[1] < Duration::from_millis(2),
+            "{n} threads, scroll p99 {scroll:?}"
+        );
+        assert!(
+            events[1] < Duration::from_millis(8),
+            "{n} threads, move p99 {events:?}"
+        );
+    }
 }
