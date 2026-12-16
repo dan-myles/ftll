@@ -97,6 +97,7 @@ fn project_schema() -> Value {
             // Projects and scripts (U5)
             "thread",
             "url",
+            "destination",
             "remote",
             "parent",
             "job",
