@@ -2103,17 +2103,16 @@ fn a_failed_turn_offers_one_safe_next_step_and_keeps_the_original_error() {
     ));
 
     let mut rt = runtime(states::limited);
-    let scheduled = |rt: &Runtime<State>| {
-        rt.elements().iter().any(|e| {
-            e.text
-                .as_deref()
-                .is_some_and(|t| t.starts_with("Resumes at") && t.contains("when the limit resets"))
-        })
-    };
-    assert!(rt.find("resume-at-reset").is_some() && !scheduled(&rt));
     let reset = rt.state.reset_at().unwrap();
     assert_eq!(reset - rt.state.sidebar.now(), 3 * 3_600_000);
     let when = crate::sidebar::threads::clock(reset);
+    let schedule = format!("Resuming at {when}");
+    let scheduled = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_ref() == Some(&schedule))
+    };
+    assert!(rt.find("resume-at-reset").is_some() && !scheduled(&rt));
     let elements = rt.elements();
     for expected in [
         format!("Paused until {when}"),

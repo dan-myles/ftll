@@ -1293,3 +1293,64 @@ async fn desktop_combines_a_thread_and_a_file_without_sending() {
     println!("Picked Cobalt rendering and cobalt.rs in the same draft. No runs, items or queued messages.");
     fleet.stop().unwrap();
 }
+
+/// Stopping a run leaves two real messages waiting. The desktop can reverse their order
+/// before resuming. The satellite then drains the queue without a second click.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/queue.sh"]
+async fn desktop_reorders_and_resumes_a_stopped_queue() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&thread.id);
+    let Reply::MessageSent { run, .. } = client.command(send(&thread.id, "hang")).await.unwrap() else {
+        panic!("a running turn")
+    };
+    let mut ids = Vec::new();
+    for words in ["say Cobalt", "say Amber"] {
+        let Reply::MessageQueued { id } = client.command(send(&thread.id, words)).await.unwrap() else {
+            panic!("a queued message")
+        };
+        ids.push(id);
+    }
+    client
+        .command(Command::RunInterrupt {
+            thread: thread.id.clone(),
+            run,
+        })
+        .await
+        .unwrap();
+    watcher.finished(&thread.id, 1);
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+        {"t": 0.4, "key": format!("queued-up-{}", ids[1]), "wait_s": 60},
+        {"t": 0.6, "type": "move", "key": format!("queued-up-{}", ids[0]), "wait_s": 60},
+        {"t": 1.2, "type": "mark", "name": "before"},
+        {"t": 1.5, "key": "queue-next", "wait_s": 60},
+        {"t": 2.6, "type": "mark", "name": "after"}
+    ]);
+    let (queued, _) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    assert!(
+        queued
+            .iter()
+            .any(|e| e["key"] == "queue-next" && e["label"] == "Resume queue")
+    );
+    watcher.finished(&thread.id, 3);
+    let replies = watcher.text(&thread.id);
+    assert!(
+        replies.ends_with(&["Amber".to_owned(), "Cobalt".to_owned()]),
+        "{replies:?}"
+    );
+    assert!(
+        super::e2e_composer::snapshot(&mut client, &thread.id)
+            .await
+            .queue
+            .is_empty()
+    );
+    println!("Moved Amber above Cobalt, resumed once and received Amber then Cobalt. The queue is empty.");
+    fleet.stop().unwrap();
+}

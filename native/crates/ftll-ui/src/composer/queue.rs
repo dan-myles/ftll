@@ -6,7 +6,11 @@ use ftll_protocol::{Command, QueuedId, RunStatus};
 use rune::{El, col, row};
 
 use crate::app::State;
-use crate::theme::{Theme, size, space, text};
+use crate::theme::{
+    self, Theme, glass, icon, motion,
+    parts::{self, Glyph, Tone},
+    radius, size, space, text,
+};
 
 impl State {
     fn queue_command(&mut self, command: impl FnOnce(ftll_protocol::ThreadId) -> Command) {
@@ -21,6 +25,22 @@ impl State {
 
     pub fn remove_queued(&mut self, id: QueuedId) {
         self.queue_command(|thread| Command::QueueRemove { thread, id });
+    }
+
+    /// Remove from the tail and wait for each acknowledgement. Removing a blocked
+    /// head first could send the very next message before its removal reached the machine.
+    pub(super) fn clear_queued(&mut self, thread: ftll_protocol::ThreadId, mut ids: Vec<QueuedId>) {
+        let Some(id) = ids.pop() else { return };
+        if self.selected.as_ref() == Some(&thread) && self.composer.editing.as_ref() == Some(&id) {
+            self.composer.editing = None;
+        }
+        self.composer_ask(
+            Command::QueueRemove {
+                thread: thread.clone(),
+                id,
+            },
+            super::Asked::ClearQueue(thread, ids),
+        );
     }
 
     pub fn move_queued(&mut self, id: QueuedId, to: u32) {
@@ -45,17 +65,40 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     if queue.is_empty() {
         return None;
     }
+    let count = queue.len();
+    let first = &queue[0];
+    let interrupted = s
+        .thread()?
+        .runs
+        .last()
+        .is_some_and(|r| r.status == RunStatus::Interrupted);
+    let (state, action) = if first.returned {
+        (
+            localized!(
+                th,
+                "Agent busy · Returned to the front",
+                "Agente ocupado · De nuevo al principio"
+            ),
+            localized!(th, "Try again", "Reintentar"),
+        )
+    } else if s.running() {
+        (
+            localized!(th, "Next", "Siguiente"),
+            localized!(th, "Send next", "Enviar siguiente"),
+        )
+    } else if interrupted {
+        (
+            localized!(th, "Stopped by you", "Detenido por ti"),
+            localized!(th, "Resume queue", "Reanudar cola"),
+        )
+    } else {
+        (status(s, queue), localized!(th, "Send next", "Enviar siguiente"))
+    };
     let mut list = col()
-        .key("queue")
+        .key("queue-rows")
         .w_full()
-        .px(space::X4)
-        .pt(space::X2)
-        .gap(space::X1)
-        .child(
-            text::line(th, status(s, queue), text::UI)
-                .key("queue-status")
-                .color(th.ink3),
-        );
+        .max_h(168.)
+        .scroll(rune::ScrollSpec::default());
     let last = queue.len() - 1;
     for (at, message) in queue.iter().enumerate() {
         let id = message.id.clone();
@@ -69,69 +112,175 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 message.attachments.len()
             ));
         }
-        // The message leads; its controls stay quiet.
-        let button = |key: &str, label: &str| super::quiet_chip(th, &format!("{key}-{id}"), label, th.ink3);
+        let button = |key: &str, label: &str, face: El| {
+            motion::hover(
+                row()
+                    .key(format!("{key}-{id}"))
+                    .role("button")
+                    .label(label.to_owned())
+                    .help(label.to_owned())
+                    .focusable(true)
+                    .hit()
+                    .center()
+                    .size(size::PILL, size::PILL)
+                    .radius(radius::CHIP)
+                    .child(face),
+                th.hover,
+            )
+        };
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-        let mut controls = row().gap(2.0).child(
-            button("queued-send", th.tr("Send now"))
-                .on_press(move |s: &mut State| s.send_queued_now(now.clone())),
+        let mut controls = row().gap(2.).child(
+            button(
+                "queued-send",
+                th.tr("Send now"),
+                parts::glyph_sized(Glyph::Play, th.ink3, icon::SIZE),
+            )
+            .on_press(move |s: &mut State| s.send_queued_now(now.clone())),
         );
         // One that may already have reached the agent goes as it is, with the same id.
         if !message.maybe_received {
             controls = controls.child(
-                button("queued-edit", th.tr("Edit"))
+                button("queued-edit", th.tr("Edit"), icon::icon(&icon::PENCIL, th.ink3))
                     .on_press(move |s: &mut State| s.edit_queued(edit.clone())),
             );
         }
         if at > 0 {
             let to = (at - 1) as u32;
-            controls = controls
-                .child(button("queued-up", "↑").on_press(move |s: &mut State| s.move_queued(up.clone(), to)));
+            controls = controls.child(
+                button(
+                    "queued-up",
+                    &localized!(th, "Move up", "Subir"),
+                    icon::icon(&icon::ARROW_UP, th.ink3),
+                )
+                .on_press(move |s: &mut State| s.move_queued(up.clone(), to)),
+            );
         }
         if at < last {
             let to = (at + 1) as u32;
             controls = controls.child(
-                button("queued-down", "↓").on_press(move |s: &mut State| s.move_queued(down.clone(), to)),
+                button(
+                    "queued-down",
+                    &localized!(th, "Move down", "Bajar"),
+                    icon::icon(&icon::ARROW_UP, th.ink3).rotate(std::f32::consts::PI),
+                )
+                .on_press(move |s: &mut State| s.move_queued(down.clone(), to)),
             );
         }
         controls = controls.child(
-            button("queued-remove", "×").on_press(move |s: &mut State| s.remove_queued(remove.clone())),
+            button("queued-remove", th.tr("Remove"), icon::icon(&icon::X, th.ink3))
+                .on_press(move |s: &mut State| s.remove_queued(remove.clone())),
         );
-        list = list.child(
-            row()
-                .key(format!("queued-{id}"))
-                .w_full()
-                .min_h(size::ROW)
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    text::clipped(th, summary, text::UI)
-                        .color(if editing { th.ink3 } else { th.ink })
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .child(controls),
-        );
-        if let Some(why) = note(th.language, message, s.running()) {
-            list = list.child(
-                text::para(th, why, text::UI)
-                    .key(format!("queued-note-{id}"))
-                    .color(th.ink3),
-            );
+        let mut detail = if at == 0 {
+            state.clone()
+        } else {
+            th.tr("Waiting").to_owned()
+        };
+        let mut key = format!("queued-state-{id}");
+        let mut ink = th.ink3;
+        if let Some(note) = note(th.language, message, s.running()) {
+            key = format!("queued-note-{id}");
+            if message.maybe_received || at > 0 {
+                detail = note;
+            }
         }
         if let Some(error) = &message.error {
-            list = list.child(
-                text::para(
-                    th,
-                    localized!(th, "Couldn't send: {error}", "No se pudo enviar: {error}"),
-                    text::UI,
-                )
-                .key(format!("queued-error-{id}"))
-                .color(th.fail),
-            );
+            key = format!("queued-error-{id}");
+            detail = localized!(th, "Couldn't send: {error}", "No se pudo enviar: {error}");
+            ink = th.fail;
         }
+        let message = col()
+            .min_w(0.)
+            .grow(1.)
+            .shrink()
+            .gap(3.)
+            .child(text::clipped(th, summary, text::TURN_TITLE).color(if editing { th.ink3 } else { th.ink }))
+            .child(
+                text::clipped(th, &detail, text::TURN_DETAIL)
+                    .key(key)
+                    .help(detail)
+                    .color(ink),
+            );
+        let line = row()
+            .key(format!("queued-{id}"))
+            .w_full()
+            .min_h(56.)
+            .border_sides(glass::TOP, th.line)
+            .gap(13.)
+            .center_y();
+        list = list.child(
+            line.child(icon::icon(&icon::CLOCK, th.ink3))
+                .child(message)
+                .child(controls),
+        );
     }
-    Some(list)
+    let next = first.id.clone();
+    let amount = if count == 1 {
+        localized!(th, "1 message", "1 mensaje")
+    } else {
+        localized!(th, "{count} messages", "{count} mensajes")
+    };
+    let header = row()
+        .center_y()
+        .gap(space::X3)
+        .child(text::line(th, th.tr("Queue"), ftll_design::theme::brand::SECTION).color(th.ink))
+        .child(row().grow(1.))
+        .child(
+            text::line(th, amount, text::TURN_META)
+                .key("queue-status")
+                .label(status(s, queue))
+                .color(th.ink3),
+        );
+    let clear = if !queue.iter().any(|m| s.composer.clear_queue.contains(&m.id)) {
+        theme::button(th, "queue-clear", th.tr("Clear"), Tone::Secondary).on_press(|s: &mut State| {
+            if let Some(view) = s.thread() {
+                s.composer.clear_queue = view.queue.iter().map(|m| m.id.clone()).collect();
+            }
+        })
+    } else {
+        row()
+            .gap(space::X2)
+            .child(
+                theme::button(th, "queue-keep", th.tr("Cancel"), Tone::Quiet)
+                    .on_press(|s: &mut State| s.composer.clear_queue.clear()),
+            )
+            .child(
+                theme::button(
+                    th,
+                    "queue-confirm",
+                    &localized!(th, "Clear queue", "Vaciar cola"),
+                    Tone::Destructive,
+                )
+                .on_press(|s: &mut State| {
+                    // Never remove a message that arrived after the user pressed Clear.
+                    let ids = std::mem::take(&mut s.composer.clear_queue);
+                    if let Some(thread) = s.selected.clone() {
+                        s.clear_queued(thread, ids);
+                    }
+                }),
+            )
+    };
+    Some(
+        col()
+            .key("queue")
+            .w_full()
+            .gap(11.)
+            .pb(11.)
+            .child(header)
+            .child(list)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.)
+                    .flex_wrap()
+                    .child(rune::el().grow(1.))
+                    .child(clear)
+                    .child(
+                        theme::button(th, "queue-next", &action, Tone::Primary)
+                            .on_press(move |s: &mut State| s.send_queued_now(next.clone())),
+                    ),
+            ),
+    )
 }
 
 /// Why a message that came back from the agent unsent is waiting, if it did.

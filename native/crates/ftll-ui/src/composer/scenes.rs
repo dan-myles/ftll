@@ -413,6 +413,7 @@ pub fn limits(s: &mut State) {
             thread.sidebar.finished = 1;
         }
     }
+    s.note_limit(&"t-sqlite".into(), true);
     exhausted(s);
 }
 
@@ -615,11 +616,15 @@ pub fn queue_paused(s: &mut State) {
 pub fn undelivered(s: &mut State) {
     open(s, ThreadStatus::Idle);
     let view = s.store.threads.get_mut(&"t-sqlite".into()).expect("open made it");
+    // The transport dropped before a reply arrived.
+    view.items.truncate(1);
     view.undelivered = vec![ftll_protocol::Undelivered {
         item: "u1".into(),
         error: "opencode session.prompt: connection reset".into(),
         state: ftll_protocol::DeliveryState::Unconfirmed,
     }];
+    s.transcript.timeline.invalidate();
+    s.transcript.sync(s.store.threads.get(&"t-sqlite".into()));
 }
 
 pub fn attachments(s: &mut State) {
