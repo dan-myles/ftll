@@ -395,3 +395,32 @@ fn composer_goal_progress_in_a_long_thread_stays_within_a_frame() {
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "goal progress {runs:?}");
 }
+
+/// Only a pending subscription and a real continuation have live indicators.
+/// Waiting for the next allowance should cost no frames.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::recovery_ -- --nocapture --test-threads=1"
+)]
+fn recovery_actions_rest_after_loading_or_continuing() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("state-thread-unreachable", "retry-load"),
+        ("state-thread-missing", "back-to-threads"),
+        ("state-no-threads", "first-thread"),
+        ("state-stopped", "recover-e1"),
+        ("state-unauthorized", "recover-e1"),
+        ("state-limited", "resume-at-reset"),
+        ("state-limited-unknown", "recover-e1"),
+        ("state-resuming", "resume-at-reset"),
+        ("state-sign-in-required", "recover-e1"),
+        ("state-error-details", "error-message-e1"),
+        ("state-model-empty", "model-search-empty"),
+        ("state-model-none", "model-providers-empty"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("state-thread-loading", "transcript-empty", Activity::Loading);
+    page_budget("state-resume-started", "live-resuming", Activity::Resuming);
+}

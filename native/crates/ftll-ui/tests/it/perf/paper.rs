@@ -318,6 +318,8 @@ enum Activity {
     Clone,
     Reconnecting,
     Back,
+    Loading,
+    Resuming,
 }
 
 fn finish_thread(rt: &mut Runtime<State>) {
@@ -382,7 +384,13 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         match activity {
             Activity::Still => {}
             Activity::Setup => rt.set_system_reduced_motion(true),
-            Activity::Thread => finish_thread(&mut rt),
+            Activity::Thread | Activity::Resuming => finish_thread(&mut rt),
+            Activity::Loading => rt.update(|s, _| {
+                s.apply(ftll_client::Update::Unavailable {
+                    topic: ftll_client::Topic::Thread(s.selected.clone().unwrap()),
+                    error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Offline"),
+                });
+            }),
             Activity::Reconnecting => {
                 let draft = rt.state.composer.draft.text.clone();
                 let lost = rt.state.offline.lost_at.unwrap();
@@ -411,6 +419,11 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
                 "connection-route"
             }
             Activity::Reconnecting => "connection-strip",
+            Activity::Loading => "retry-load",
+            Activity::Resuming => {
+                assert!(rt.find(key).is_none(), "still showing a live continuation");
+                "composer-input"
+            }
             _ => key,
         };
         assert!(rt.find(settled).is_some(), "{name} closed before the idle check");
