@@ -66,10 +66,12 @@ impl Repos {
             Command::PrepareClone {
                 request,
                 url,
-                parent,
+                destination,
                 project,
             } => {
-                let job = orchestrator.prepare_clone(&request, url, parent, project).await?;
+                let job = orchestrator
+                    .prepare_clone(&request, url, destination, project)
+                    .await?;
                 Ok(Reply::Clone { job })
             }
             Command::FinishClone { job, source } => {

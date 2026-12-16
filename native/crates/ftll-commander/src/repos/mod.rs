@@ -170,7 +170,7 @@ pub async fn add(
         let prepare = Command::PrepareClone {
             request,
             url: url.to_owned(),
-            parent: destination.parent,
+            destination,
             project: existing.map(|project| project.id),
         };
         let Step::Clone { mut job } = carry::ask(commander, &machine, prepare).await? else {

@@ -194,7 +194,10 @@ async fn a_clone_shows_progress_becomes_a_project_and_a_cancel_or_a_restart_leav
     let prepare = |request: &str, name: &str| Step::PrepareClone {
         request: request.into(),
         url: format!("https://github.com/example/{name}.git"),
-        parent: Some(into.to_string_lossy().into()),
+        destination: ftll_protocol::placement::CloneDestination {
+            parent: Some(into.to_string_lossy().into()),
+            folder: None,
+        },
         project: None,
     };
     // Even a valid URL cannot start a network clone on a satellite.

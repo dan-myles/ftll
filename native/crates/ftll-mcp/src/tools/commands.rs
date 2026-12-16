@@ -353,7 +353,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ),
     (
         "destination",
-        "project add: request a background clone with an object containing an optional absolute parent folder on the selected machine.",
+        "project add: request a background clone with an object containing an optional parent path and folder name on the selected machine.",
     ),
     ("title", "rename: the new title; launch: the batch's title."),
     (

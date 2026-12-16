@@ -146,7 +146,7 @@ pub enum Command {
     PrepareClone {
         request: crate::RequestId,
         url: String,
-        parent: Option<String>,
+        destination: crate::placement::CloneDestination,
         project: Option<crate::ProjectId>,
     },
     /// Deliver the reserved job's bundle, or end it with the mirror's failure.

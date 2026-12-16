@@ -269,7 +269,7 @@ impl<B: Backend> Orchestrator<B> {
         &self,
         request: &RequestId,
         url: String,
-        parent: Option<String>,
+        destination: ftll_protocol::placement::CloneDestination,
         project: Option<ProjectId>,
     ) -> Result<CloneJob, RpcError> {
         if let Some(id) = &project {
@@ -282,12 +282,25 @@ impl<B: Backend> Orchestrator<B> {
                 "That isn't a repository address FTLL clones: use https://, ssh:// or git@host:owner/repo",
             ));
         }
-        let name = repo::repo_name(&url)
-            .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, "No repository name"))?;
+        let ftll_protocol::placement::CloneDestination { parent, folder } = destination;
+        let name = folder
+            .or_else(|| repo::repo_name(&url))
+            .filter(|name| {
+                !name.trim().is_empty()
+                    && !name.chars().any(char::is_control)
+                    && !name.eq_ignore_ascii_case(".git")
+                    && Path::new(name).file_name() == Some(name.as_ref())
+            })
+            .ok_or_else(|| RpcError::bad_request("Choose a single folder name for the checkout"))?;
         let config = self.clones.config();
         let parent = match parent.filter(|p| !p.trim().is_empty()) {
             Some(parent) => {
-                let parent = PathBuf::from(parent.trim());
+                let parent = match parent.trim().strip_prefix("~/") {
+                    Some(relative) => home()
+                        .ok_or_else(|| RpcError::bad_request("Name an absolute folder on this machine"))?
+                        .join(relative.trim_start_matches('/')),
+                    None => PathBuf::from(parent.trim()),
+                };
                 if !parent.is_absolute() {
                     return Err(RpcError::new(
                         ErrorCode::BadRequest,

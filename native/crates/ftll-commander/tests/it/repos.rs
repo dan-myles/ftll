@@ -525,6 +525,7 @@ async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let blocked = Command::Placement(placement::Command::RepoAdd {
         destination: Some(placement::CloneDestination {
+            folder: None,
             parent: Some(root.path().join("pending").to_string_lossy().into_owned()),
         }),
         machine: None,
@@ -562,7 +563,10 @@ async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
         let command = if name == "sat-1" {
             Command::Placement(placement::Command::RepoAdd {
                 url: url.clone(),
-                destination: Some(placement::CloneDestination { parent }),
+                destination: Some(placement::CloneDestination {
+                    parent,
+                    folder: Some("local name".into()),
+                }),
                 machine: None,
             })
         } else {
@@ -592,7 +596,10 @@ async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
         assert_eq!(done.state, repo::CloneState::Done, "{done:?}");
         let id = done.project.unwrap();
         assert_eq!(project.get_or_insert(id.clone()), &id);
-        let folder = into.canonicalize().unwrap().join("upstream");
+        let folder =
+            into.canonicalize()
+                .unwrap()
+                .join(if name == "sat-1" { "local name" } else { "upstream" });
         assert_eq!(Path::new(&job.path), folder);
         assert_eq!(git(&folder, &["remote", "get-url", "origin"]), url);
         assert_eq!(
@@ -605,7 +612,7 @@ async fn a_background_checkout_uses_the_mirror_and_keeps_the_chosen_folder() {
     std::fs::rename(hosts.join("offline"), &bare).unwrap();
     let one = root
         .path()
-        .join("sat-1/My repos/upstream")
+        .join("sat-1/My repos/local name")
         .canonicalize()
         .unwrap();
     git(&one, &["checkout", "-qb", "from-custom"]);

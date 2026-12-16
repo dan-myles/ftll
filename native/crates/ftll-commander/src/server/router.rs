@@ -208,7 +208,7 @@ async fn answer(
             destination,
         }) => crate::repos::add(commander, &url, machine, destination.map(|d| (id, d))).await,
         Command::Repo(ftll_protocol::repo::Command::CloneStart { url, machine, parent }) => {
-            let destination = placement::CloneDestination { parent };
+            let destination = placement::CloneDestination { parent, folder: None };
             crate::repos::add(commander, &url, machine, Some((id, destination))).await
         }
         Command::Repo(ftll_protocol::repo::Command::CloneRepos { query, .. }) => {

@@ -72,6 +72,9 @@ pub enum Place {
 pub struct CloneDestination {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// The new folder's name, if different from the repository's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// Placement commands a client sends its commander.

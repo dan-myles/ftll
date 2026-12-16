@@ -77,8 +77,8 @@ advanced features"): the app, `ftll_project add` and any client send `placement.
 no surface opens a folder. A repository on a disk is `file:///srv/git/org/app.git`, named
 `local/org/app` from its last two folders. A project with a `repo` can run on any machine.
 
-For a background checkout, pass `destination` with an optional absolute `parent` on the chosen
-machine. The satellite reserves a new folder there (by default under `~/Developer`) and checks
+For a background checkout, pass `destination` with an optional `parent` path and `folder` name.
+The chosen machine expands `~/` in the parent path. The satellite reserves a new folder there (by default under `~/Developer`) and checks
 out a bundle from the Construct. An existing checkout returns its project. `clone.start` uses
 the same path. `clone.list` reports progress and `clone.cancel` removes an unfinished checkout.
 Later fetches and pushes use the registered project path, including after a restart.
