@@ -178,6 +178,19 @@ impl State {
         }
     }
 
+    fn toggle_batch_advanced(&mut self) {
+        if let Some(start) = self.start_mut() {
+            start.advanced = !start.advanced;
+            start.picker = None;
+        }
+    }
+
+    fn toggle_batch_picker(&mut self, kind: Picker) {
+        if let Some(start) = self.start_mut() {
+            start.picker = (start.picker != Some(kind)).then_some(kind);
+        }
+    }
+
     pub fn start_parallel(&mut self, n: u32) {
         if let Some(start) = self.start_mut() {
             start.picker = None;
@@ -421,11 +434,7 @@ fn picker(th: &Theme, start: &Start, kind: Picker, current: &str, choices: impl 
         key,
         current,
         start.picker == Some(kind),
-        move |s| {
-            if let Some(start) = s.start_mut() {
-                start.picker = (start.picker != Some(kind)).then_some(kind);
-            }
-        },
+        move |s| s.toggle_batch_picker(kind),
         choices,
     )
 }
@@ -691,8 +700,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 ),
         )
         .children(start.advanced.then(|| {
-            col()
-                .key("batch-advanced")
+            motion::above_controls(th, col().key("batch-advanced"))
                 .w_full()
                 .gap(space::X3)
                 .child(
@@ -722,6 +730,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         }))
         .child(
             col()
+                .key("batch-fields-repos")
                 .w_full()
                 .gap(space::X2)
                 .child(label(th, &localized!(th, "Repos", "Repositorios")))
@@ -729,6 +738,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         )
         .child(
             col()
+                .key("batch-fields-brief")
                 .w_full()
                 .gap(space::X2)
                 .child(label(
@@ -741,9 +751,10 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 ))
                 .child(brief),
         )
-        .child(options(s, th, start))
+        .child(options(s, th, start).key("batch-options"))
         .child(
             col()
+                .key("batch-fields-results")
                 .w_full()
                 .gap(space::X2)
                 .child(label(
@@ -751,7 +762,8 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                     &localized!(th, "Collect results", "Recopilar resultados"),
                 ))
                 .child(collect(th, start))
-                .child(
+                .child(motion::words(
+                    th,
                     text::para(
                         th,
                         localized!(
@@ -761,8 +773,9 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                         ),
                         text::UI,
                     )
+                    .key(format!("collection-help-{:?}", start.collect))
                     .color(p.muted_foreground),
-                ),
+                )),
         );
     let caption = match n {
         0 => th.tr("Start batch").to_owned(),
@@ -786,12 +799,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 .child(
                     theme::button(th, "batch-advanced-toggle", &more, Tone::Quiet)
                         .expanded(start.advanced)
-                        .on_press(|s: &mut State| {
-                            if let Some(start) = s.start_mut() {
-                                start.advanced = !start.advanced;
-                                start.picker = None;
-                            }
-                        }),
+                        .on_press(State::toggle_batch_advanced),
                 )
                 .children(start.error.as_ref().map(|error| {
                     motion::screen(
@@ -834,4 +842,19 @@ pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         return true;
     }
     false
+}
+
+/// Exercise the optional fields and two menus without launching work.
+pub fn options_scene(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    super::scenes::repositories(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(State::toggle_batch_advanced)),
+        (1.1, Step::Act(State::toggle_batch_advanced)),
+        (1.8, Step::Act(|s| s.toggle_batch_picker(Picker::Parallel))),
+        (2.5, Step::Act(|s| s.start_parallel(4))),
+        (3.2, Step::Act(|s| s.toggle_batch_picker(Picker::Collect))),
+        (3.9, Step::Act(|s| s.start_collect(Collect::Review))),
+        (4.6, Step::Act(State::close_start_batch)),
+    ]));
 }

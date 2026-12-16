@@ -17,7 +17,7 @@ use rune::{El, ScrollSpec, TextEdit, col, row, text_input};
 use crate::app::State;
 use crate::hub::overview::ago;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, glass, parts, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, parts, radius, size, space, text};
 
 /// What the Drive tab holds between frames.
 #[derive(Debug, Default)]
@@ -51,13 +51,45 @@ enum Asked {
 }
 
 impl DriveUi {
-    /// Motion (A1): whether `request` is a file saved, not a list or a read.
-    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
-        matches!(self.asked.get(request), Some(Asked::Save(..)))
+    /// Drop a late answer for another swarm, file or revision.
+    fn accepts(&self, asked: &Asked) -> bool {
+        match asked {
+            Asked::List(c) => self.captain.as_ref() == Some(c),
+            Asked::History(c, path) => self.history && self.captain.as_ref() == Some(c) && &self.path == path,
+            Asked::Preview(c, path, rev) => {
+                self.history
+                    && self.captain.as_ref() == Some(c)
+                    && &self.path == path
+                    && self.preview.as_ref().is_some_and(|(r, _)| r == rev)
+            }
+            Asked::Read(c, path) | Asked::Save(c, path) => {
+                self.captain.as_ref() == Some(c) && &self.path == path
+            }
+        }
     }
 }
 
 impl State {
+    /// A late response may populate a hidden tab, but should never animate it.
+    pub(crate) fn shows_drive_answer(&self, request: &RequestId) -> bool {
+        let drive = &self.hub.captains.drive;
+        let Some(asked) = drive.asked.get(request) else {
+            return false;
+        };
+        drive.accepts(asked)
+            && match asked {
+                Asked::Save(..) | Asked::Preview(..) => true,
+                Asked::History(..) => drive.preview.is_none(),
+                Asked::List(..) | Asked::Read(..) => false,
+            }
+            && !drive.files_open
+            && self.hub.captains.tab == super::Tab::Drive
+            && self
+                .open_captain_page()
+                .is_some_and(|c| Some(&c.id) == drive.captain.as_ref())
+            && !self.batch_hides_chat()
+    }
+
     fn drive_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Captain(command)) {
             // A second read supersedes the first, including a return to the same file.
@@ -251,23 +283,7 @@ impl State {
             return;
         };
         let drive = &mut self.hub.captains.drive;
-        // A late answer for another swarm or file is dropped.
-        let fits = match &asked {
-            Asked::List(c) => drive.captain.as_ref() == Some(c),
-            Asked::History(c, path) => {
-                drive.history && drive.captain.as_ref() == Some(c) && &drive.path == path
-            }
-            Asked::Preview(c, path, rev) => {
-                drive.history
-                    && drive.captain.as_ref() == Some(c)
-                    && &drive.path == path
-                    && drive.preview.as_ref().is_some_and(|(r, _)| r == rev)
-            }
-            Asked::Read(c, path) | Asked::Save(c, path) => {
-                drive.captain.as_ref() == Some(c) && &drive.path == path
-            }
-        };
-        if !fits {
+        if !drive.accepts(&asked) {
             return;
         }
         match (asked, outcome) {
@@ -477,7 +493,7 @@ fn history(s: &State, th: &Theme) -> El {
     let mut list = col().key("drive-history").w_full().gap(8.);
     if let Some((rev, src)) = &d.preview {
         list = list.child(
-            row()
+            motion::page(th, row().key(format!("drive-revision-head-{rev}")))
                 .w_full()
                 .center_y()
                 .gap(12.)
@@ -500,8 +516,7 @@ fn history(s: &State, th: &Theme) -> El {
                 (theme::key(th), &d.captain, &d.path, rev, src).hash(&mut hash);
                 let (theme, src) = (*th, src.clone());
                 rune::memo("drive-revision-text", hash.finish(), move || {
-                    col()
-                        .key("drive-revision-text")
+                    motion::page(&theme, col().key("drive-revision-text"))
                         .w_full()
                         .child(crate::thread::markdown::view(&theme, &src, false, None))
                 })
@@ -531,8 +546,8 @@ fn history(s: &State, th: &Theme) -> El {
             "Revision {rev} · {author} · {age}",
             "Revisión {rev} · {author} · {age}"
         );
-        parts::nav_row(th, &words, false, None)
-            .key(format!("drive-revision-{rev}"))
+        motion::screen(parts::nav_row(th, &words, false, None).key(format!("drive-revision-{rev}")))
+            .press_fill(th.select)
             .on_press(move |s: &mut State| s.drive_preview(rev))
     }))
 }
@@ -627,20 +642,17 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
     out.push(tabs(s, th));
     out.extend(error(s, th));
     if drive.files_open {
-        out.push(
-            col()
-                .key("drive-files")
-                .w_full()
-                .children(paths(&drive.files).into_iter().map(|path| {
-                    parts::nav_row(th, &path, path == drive.path, None)
-                        .key(format!("drive-file-{path}"))
-                        .on_press(move |s: &mut State| s.drive_pick(path.clone()))
-                })),
-        );
+        out.push(motion::page(th, col().key("drive-files")).w_full().children(
+            paths(&drive.files).into_iter().map(|path| {
+                parts::nav_row(th, &path, path == drive.path, None)
+                    .key(format!("drive-file-{path}"))
+                    .on_press(move |s: &mut State| s.drive_pick(path.clone()))
+            }),
+        ));
         return out;
     }
     if drive.history {
-        out.push(history(s, th));
+        out.push(motion::page(th, history(s, th)));
         return out;
     }
     match shown {
@@ -665,8 +677,7 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
             (theme::key(th), &drive.captain, path, revision, src).hash(&mut hasher);
             let (theme, src) = (*th, src.clone());
             out.push(rune::memo("drive-text", hasher.finish(), move || {
-                col()
-                    .key("drive-text")
+                motion::page(&theme, col().key("drive-text"))
                     .w_full()
                     .child(crate::thread::markdown::view(&theme, &src, false, None))
             }));
@@ -694,7 +705,7 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
             );
         }
         out.push(
-            row()
+            motion::screen(row().key("drive-version"))
                 .w_full()
                 .center_y()
                 .min_h(70.)
@@ -727,4 +738,37 @@ fn error(s: &State, th: &Theme) -> Option<El> {
                     .shrink(),
             )
     })
+}
+
+/// Browse two versions of the same rules without editing the current file.
+pub fn history_scene(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    super::scenes::drive(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (0.4,Step::Act(State::drive_history)),
+        (0.9,Step::Answer(|s|{
+            let d=&s.hub.captains.drive;
+            let (id,_)=d.asked.iter().find(|(_,a)|matches!(a,Asked::History(..)))?;
+            Some(Update::Replied{request:id.clone(),reply:Reply::Captain(wire::Reply::History{
+                captain:d.captain.clone()?,path:d.path.clone(),
+                revisions:(1..=3).rev().map(|revision|wire::DriveRevision{
+                    actor:Actor::User,thread:None,revision,at:crate::scenes::SCENE_EPOCH-(4-revision) as i64 * 60_000,bytes:120,
+                }).collect(),
+            })})
+        })),
+        (1.6,Step::Act(|s|s.drive_preview(2))),
+        (2.1,Step::Answer(|s|{
+            let d=&s.hub.captains.drive;
+            let (id,_)=d.asked.iter().find(|(_,a)|matches!(a,Asked::Preview(..)))?;
+            Some(Update::Replied{request:id.clone(),reply:Reply::Captain(wire::Reply::File{
+                captain:d.captain.clone()?,path:d.path.clone(),revision:2,
+                text:"## Before changing a shortcut\n\nCheck the keybindings table for conflicts on macOS and Linux.".into(),
+            })})
+        })),
+        (2.8,Step::Act(|s|s.hub.captains.drive.preview=None)),
+        (3.5,Step::Act(|s|s.drive_pick(wire::CREW.into()))),
+        (4.2,Step::Act(|s|s.hub.captains.drive.files_open=true)),
+        (4.9,Step::Act(|s|s.drive_pick(wire::CREW.into()))),
+    ]));
 }

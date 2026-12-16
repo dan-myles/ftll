@@ -113,6 +113,7 @@ fn a_named_swarms_row_opens_its_page_whose_tabs_and_buttons_send_its_commands() 
         matches!(last(&recorder), Command::Captain(wire::Command::DriveHistory { path, .. }) if path == "CREW.md")
     );
     let history = sent(&recorder).len();
+    assert!(rt.state.shows_drive_answer(&RequestId(format!("r{history}"))));
     reply(
         &mut rt,
         history,
@@ -137,7 +138,10 @@ fn a_named_swarms_row_opens_its_page_whose_tabs_and_buttons_send_its_commands() 
             ..
         })
     ));
+    let pending = RequestId(format!("r{preview}"));
+    assert!(rt.state.shows_drive_answer(&pending));
     press(&mut rt, "drive-tab-rules");
+    assert!(!rt.state.shows_drive_answer(&pending));
     reply(
         &mut rt,
         preview,

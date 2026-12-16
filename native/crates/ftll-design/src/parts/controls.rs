@@ -260,6 +260,16 @@ pub fn count(th: &Theme, n: usize) -> El {
         .color(th.signal)
 }
 
+/// Let the active rule travel between tabs whose widths follow their labels.
+pub fn selected_rule(key: &'static str, ink: Color) -> El {
+    el().key(key)
+        .pin(Some(0.), None, Some(0.), Some(0.))
+        .h(2.)
+        .fill(ink)
+        .matched(key)
+        .matched_motion(motion::SNAP)
+}
+
 /// View tabs: underlined. The selected one in `ink` with a 2 pt `ink` rule that springs between
 /// tabs on `SNAP`; the rest `ink2`. `hover` and `focus` force those looks on one tab.
 pub fn tabs(

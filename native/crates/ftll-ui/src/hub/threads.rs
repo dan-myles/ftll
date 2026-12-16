@@ -361,6 +361,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     let row = row.trace_name(ftll_design::audit::render::SWARM_THREAD_TRACE);
     motion::hover(
         motion::enter(row)
+            .press_fill(th.select)
             .role("button")
             .label(format!("{title}, {}, {words}", th.tr(group.name())))
             .focusable(true)

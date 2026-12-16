@@ -21,8 +21,9 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
         }
     }
     let count = hosts.values().map(|(_, n)| n).sum();
-    let heading = |name: &str, detail: String| {
+    let heading = |key: &'static str, name: &str, detail: String| {
         row()
+            .key(key)
             .w_full()
             .gap(space::X3)
             .center_y()
@@ -31,7 +32,13 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                     .grow(1.)
                     .color(p.foreground),
             )
-            .child(text::line(th, detail, text::TIME).color(p.muted_foreground))
+            .child(motion::count(
+                th,
+                format!("{key}-count"),
+                detail,
+                text::TIME,
+                p.muted_foreground,
+            ))
     };
     let batches = || s.batches_of(&batch.project, &batch.owner);
     let active = batches().filter(|b| !b.settled()).count();
@@ -63,17 +70,20 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                 .gap(10.)
                 .child(text::line(th, th.tr("Goal"), text::ACTIVITY).color(p.muted_foreground))
                 .child(text::para(th, goal, brand::geist(20., 530., 30.)).color(p.foreground))
-                .children(
-                    (!batch.settled())
-                        .then(|| text::para(th, status, text::ACTIVITY).color(p.muted_foreground)),
-                ),
+                .children((!batch.settled()).then(|| {
+                    motion::words(
+                        th,
+                        text::para(th, status, text::ACTIVITY)
+                            .key(format!("batch-work-{}-{}", running.running, running.waiting))
+                            .color(p.muted_foreground),
+                    )
+                })),
         )
-        .child(heading(th.tr("Machines"), threads(th, count)))
+        .child(heading("batch-machines", th.tr("Machines"), threads(th, count)))
         .children(hosts.into_values().map(|(machine, n)| {
             let os =
                 crate::machines::machine(s, machine).map(|m| crate::machines::view::os_name(&m.machine.os));
-            row()
-                .key(format!("batch-host-{machine}"))
+            motion::unfold_late(row().key(format!("batch-host-{machine}")))
                 .w_full()
                 .gap(10.)
                 .center_y()
@@ -91,9 +101,16 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                         )
                         .children(os.map(|os| text::line(th, os, text::TIME).color(p.muted_foreground))),
                 )
-                .child(text::line(th, threads(th, n), text::TIME).color(p.muted_foreground))
+                .child(motion::count(
+                    th,
+                    format!("batch-threads-{machine}"),
+                    threads(th, n),
+                    text::TIME,
+                    p.muted_foreground,
+                ))
         }))
         .child(heading(
+            "batch-groups",
             th.tr("Batches"),
             localized!(th, "{active} active", "{active} activos"),
         ))
@@ -123,12 +140,22 @@ pub(in crate::captains) fn overview(s: &State, th: &Theme, captain: &Captain, ba
                         .w_full()
                         .color(p.foreground),
                 )
-                .child(text::para(th, progress, text::TIME).color(p.muted_foreground));
+                .child(motion::words(
+                    th,
+                    text::para(th, &progress, text::TIME)
+                        .key(format!("batch-progress-{}", rune::memo::digest(&progress).0))
+                        .color(p.muted_foreground),
+                ));
             if b.id == batch.id {
                 entry
             } else {
                 motion::hover(
-                    entry.role("button").label(b.title.clone()).hit().focusable(true),
+                    motion::unfold_late(entry)
+                        .press_fill(th.select)
+                        .role("button")
+                        .label(b.title.clone())
+                        .hit()
+                        .focusable(true),
                     p.accent,
                 )
                 .on_press(move |s: &mut State| s.open_batch(id.clone()))

@@ -143,3 +143,20 @@ pub fn new_swarm(s: &mut State) {
         sheet.model = rune::TextEdit::new("openai/codex");
     }
 }
+
+/// Filter the same directory, then expand and fold machine placement in New swarm.
+pub fn filters(s: &mut State) {
+    use super::Filter;
+    use crate::motion::{Feed, Step};
+    list(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.swarms.filter = Filter::Active)),
+        (1.1, Step::Act(|s| s.swarms.filter = Filter::Paused)),
+        (1.8, Step::Act(|s| s.swarms.filter = Filter::Finished)),
+        (2.5, Step::Act(|s| s.swarms.filter = Filter::All)),
+        (3.2, Step::Act(State::new_swarm_anywhere)),
+        (3.9, Step::Act(State::toggle_swarm_placement)),
+        (4.6, Step::Act(State::toggle_swarm_placement)),
+        (5.3, Step::Act(State::close_create)),
+    ]));
+}

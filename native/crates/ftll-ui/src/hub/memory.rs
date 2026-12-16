@@ -813,9 +813,9 @@ pub(crate) fn tab(th: &Theme, key: String, name: &str, selected: bool) -> El {
             }),
         );
     if selected {
-        tab = tab.border_sides([0., 0., 2., 0.], p.foreground);
+        tab = tab.child(parts::selected_rule("memory-rule", p.foreground));
     }
-    motion::hover(tab, p.accent)
+    motion::hover(tab.press_fill(th.select), p.accent)
 }
 
 fn navigation(s: &State, th: &Theme) -> El {

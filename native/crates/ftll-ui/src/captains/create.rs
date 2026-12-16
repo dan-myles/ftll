@@ -215,6 +215,12 @@ impl State {
         });
     }
 
+    pub(crate) fn toggle_swarm_placement(&mut self) {
+        if let Some(create) = &mut self.hub.captains.create {
+            create.placement = !create.placement;
+        }
+    }
+
     pub fn close_create(&mut self) {
         self.hub.captains.create = None;
     }
@@ -359,6 +365,7 @@ impl State {
 fn choice(th: &Theme, key: &str, label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
     let chip = parts::chip(th, label, false, Look::Rest)
         .key(format!("{key}-{label}"))
+        .press_fill(th.select)
         .role("checkbox")
         .label(label.to_owned())
         .checked(on)
@@ -439,7 +446,10 @@ fn repositories(s: &State, th: &Theme, create: &Create, extra: &[ProjectId]) -> 
                 .radius(brand::RADIUS_KEY)
                 .border(1., if on { p.foreground } else { p.input })
                 .fill(if on { p.foreground } else { p.background })
-                .children(on.then(|| icon::small(&icon::CHECK, p.background)));
+                .motion(motion::HAND)
+                .children(
+                    on.then(|| motion::screen(icon::small(&icon::CHECK, p.background).key("repo-check"))),
+                );
             let line = row()
                 .key(key)
                 .w_full()
@@ -467,7 +477,7 @@ fn repositories(s: &State, th: &Theme, create: &Create, extra: &[ProjectId]) -> 
                     )
                     .color(p.muted_foreground)
                 }));
-            motion::hover(line, p.accent)
+            motion::hover(line.press_fill(th.select), p.accent)
                 .disabled(
                     create.sent.is_some()
                         || (home && extra.is_empty())
@@ -587,11 +597,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             row().child(
                 theme::button(th, "named-swarm-placement", th.tr("Machines"), Tone::Quiet)
                     .expanded(create.placement)
-                    .on_press(|s: &mut State| {
-                        if let Some(c) = &mut s.hub.captains.create {
-                            c.placement = !c.placement;
-                        }
-                    }),
+                    .on_press(State::toggle_swarm_placement),
             ),
         );
     }
@@ -612,14 +618,14 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 });
             form = form
                 .child(
-                    col()
+                    motion::screen(col().key("placement-host"))
                         .w_full()
                         .gap(space::X2)
                         .child(label(th, th.tr("Its chat runs on")))
                         .child(hosts),
                 )
                 .child(
-                    col()
+                    motion::screen(col().key("placement-model"))
                         .w_full()
                         .gap(space::X2)
                         .child(label(th, th.tr("Model")))
@@ -653,7 +659,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             ));
         }
         form = form.child(
-            col()
+            motion::screen(col().key("placement-workers"))
                 .w_full()
                 .gap(space::X2)
                 .child(label(th, th.tr("Its agents run on")))
@@ -661,11 +667,11 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         );
     }
     if let Some(error) = &create.error {
-        form = form.child(
+        form = form.child(motion::screen(
             text::para(th, error.clone(), text::UI)
                 .key("named-swarm-error")
                 .color(th.ink),
-        );
+        ));
     }
     let go = parts::Button::new(if create.sent.is_some() {
         th.tr("Creating…")

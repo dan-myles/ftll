@@ -127,6 +127,7 @@ fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64, legend: &mu
     motion::hover(
         row()
             .key(format!("activity-lane-{thread}"))
+            .press_fill(th.select)
             .w_full()
             .min_h(30.)
             .gap(12.)
@@ -266,9 +267,14 @@ pub(super) fn events(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
     if recent.is_empty() {
         return list.child(super::overview::quiet(th, th.tr("No activity yet.")));
     }
-    for (i, (at, title, thread)) in recent.into_iter().take(if full { 100 } else { 3 }).enumerate() {
-        let line = row()
-            .key(format!("hub-event-{at}-{i}"))
+    // An insertion above an event mustn't replay the whole feed. Two
+    // summaries from the same wake can share their clock and their words.
+    let mut occurrences = std::collections::HashMap::new();
+    for (at, title, thread) in recent.into_iter().take(if full { 100 } else { 3 }) {
+        let (id, _) = rune::memo::digest(&(at, &title, &thread));
+        let ordinal = occurrences.entry(id).or_insert(0);
+        *ordinal += 1;
+        let line = motion::unfold_late(row().key(format!("hub-event-{id}-{ordinal}")))
             .w_full()
             .center_y()
             .min_h(40.)
@@ -283,8 +289,15 @@ pub(super) fn events(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
             )
             .child(text::line(th, clock(at), SMALL).color(p.muted_foreground));
         list = list.child(if let Some(thread) = thread {
-            motion::hover(line.role("button").label(title).focusable(true).hit(), p.accent)
-                .on_press(move |s: &mut State| s.select(thread.clone()))
+            motion::hover(
+                line.role("button")
+                    .label(title)
+                    .focusable(true)
+                    .hit()
+                    .press_fill(th.select),
+                p.accent,
+            )
+            .on_press(move |s: &mut State| s.select(thread.clone()))
         } else {
             line
         });

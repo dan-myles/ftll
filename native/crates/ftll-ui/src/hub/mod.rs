@@ -577,17 +577,25 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         } else {
             (overview::view(s, th, project), split_width(s, window.0))
         };
-        // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
         let resizable = !artifacts_open(s, project);
-        motion::screen(column)
+        // Chat opens its overview on the right. A batch or an index
+        // replaces it on the left without flying across the transcript.
+        let column = if right && !th.reduced_motion {
+            column
+                .transition(rune::Transition::offset(motion::RISE, 0.).combined(rune::Transition::opacity()))
+                .transition_motion(motion::GLIDE, rune::Anim::INSTANT)
+                .motion_intent(rune::MotionIntent::CUT)
+        } else {
+            motion::screen(column)
+        };
+        column
             .w(width)
             .h_full()
             .border_sides(if right { glass::LEFT } else { glass::RIGHT }, th.line)
             // Drag the inner edge to resize the panel.
             .children(resizable.then(|| split_grip(th, width, window.0, right)))
     });
-    let body = rune::col()
-        .key("hub-chat")
+    let body = motion::screen(rune::col().key("hub-chat"))
         .grow(1.0)
         .shrink()
         .w(0.0)

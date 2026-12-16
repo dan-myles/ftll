@@ -60,7 +60,10 @@ fn named(s: &State, th: &Theme, captain: &Captain) -> El {
         }
         s.open_captain(id.clone());
     });
-    line(th, &captain.name, format!("{state} · {repos}"), action, 88.)
+    motion::unfold_late(
+        line(th, &captain.name, format!("{state} · {repos}"), action, 88.)
+            .key(format!("directory-row-named-{}", captain.id)),
+    )
 }
 
 fn project(s: &State, th: &Theme, repo: &Project) -> El {
@@ -98,7 +101,9 @@ fn project(s: &State, th: &Theme, repo: &Project) -> El {
             s.start_swarm(id.clone());
         }
     });
-    line(th, &repo.name, detail, action, 68.)
+    motion::unfold_late(
+        line(th, &repo.name, detail, action, 68.).key(format!("directory-row-project-{}", repo.id)),
+    )
 }
 
 pub(crate) fn view(s: &State, th: &Theme) -> El {

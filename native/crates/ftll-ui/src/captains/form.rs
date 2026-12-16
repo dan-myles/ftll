@@ -3,7 +3,7 @@ use ftll_design::theme::brand::{self, palette};
 use rune::{Align, El, ScrollSpec, Side, TextEdit, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::{Theme, icon, parts, space, text};
+use crate::theme::{Theme, icon, motion, parts, space, text};
 
 pub(super) fn label(th: &Theme, words: &str) -> El {
     text::line(th, words, brand::geist(14., 500., 21.)).color(palette(th).foreground)
@@ -61,15 +61,20 @@ pub(super) fn select(
         .center_y()
         .gap(space::X3)
         .fill(p.well)
+        .motion(motion::HAND)
+        .hover_fill(p.accent)
+        .press_fill(th.select)
         .border(1., if open { p.ring } else { p.input })
         .radius(brand::RADIUS_CARD)
-        .child(
+        .child(motion::words(
+            th,
             text::clipped(th, current, brand::geist(14., 400., 22.))
+                .key(format!("{key}-value-{}", rune::memo::digest(current).0))
                 .color(p.foreground)
                 .grow(1.)
                 .shrink()
                 .min_w(0.),
-        )
+        ))
         .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
         .on_press(toggle);
     col().w_full().child(face).children(open.then(|| {
