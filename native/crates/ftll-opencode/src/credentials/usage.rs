@@ -34,18 +34,16 @@ async fn fetch(
     let login: Value = serde_json::from_str(value.expose()).ok()?;
     let kind = login.get("type")?.as_str()?;
     if integration == "opencode" && endpoint.is_none() && matches!(kind, "oauth" | "key") {
-        // The Console API only reports one workspace. Match the immutable workspace
-        // id and the exact active copy instead of comparing display names.
+        // OpenCode's local API only reports the active workspace. Never activate
+        // a different login to ask about its limits.
         let workspace = login.pointer("/metadata/orgID")?.as_str()?;
-        let active = async || {
-            super::list(client).await.ok().is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|c| c.active && c.integration == integration && c.id == local && c.value == *value)
-            })
+        let installed = async || {
+            super::list(client).await.ok()?.into_iter()
+                .find(|c| c.integration == integration && c.id == local && c.value == *value)
+                .map(|c| c.active)
         };
-        if !active().await {
-            return None;
+        if !installed().await? {
+            return direct_console(&login, workspace).await;
         }
         let body = client
             .json(
@@ -54,7 +52,7 @@ async fn fetch(
             )
             .await
             .ok()?;
-        if !active().await {
+        if !installed().await? {
             return None;
         }
         return console(&body, workspace);
@@ -137,6 +135,36 @@ async fn fetch(
     Some(meters)
 }
 
+/// OpenCode 2.4.6's Console requests for an inactive login. Only the public
+/// Console is known here. Leave custom servers to OpenCode's own active lookup.
+async fn direct_console(login: &Value, workspace: &str) -> Option<Vec<Meter>> {
+    if workspace.is_empty() || !matches!(
+        login.pointer("/metadata/server")?.as_str()?.trim_end_matches('/'),
+        "https://opencode.ai/console" | "https://console.opencode.ai"
+    ) {
+        return None;
+    }
+    let token = login.get("access").or_else(|| login.get("key"))?.as_str()?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(WAIT)
+        .build().ok()?;
+    let get = async |url: &str, header: &str| {
+        let response = http.get(url).bearer_auth(token).header(header, workspace)
+            .send().await.ok()?.error_for_status().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let bytes = crate::http::bounded_body("Console usage", response, 256 * 1024).await.ok()?;
+        serde_json::from_slice::<Value>(&bytes).ok()
+    };
+    let (go, budgets) = tokio::join!(
+        get("https://opencode.ai/zen/go/v1/usage", "x-opencode-org-id"),
+        get("https://opencode.ai/console/api/policies/current-budgets", "x-org-id")
+    );
+    Some(console_meters(go.as_ref().and_then(|g|g.get("usage")), budgets.as_ref()))
+}
+
 fn percent(window: Window, used: f64, limited: bool, resets_at: Option<i64>) -> Option<Meter> {
     (used.is_finite() && used >= 0.0).then_some(Meter {
         window,
@@ -148,8 +176,13 @@ fn percent(window: Window, used: f64, limited: bool, resets_at: Option<i64>) -> 
     })
 }
 
+fn resets(data: &Value) -> Option<i64> {
+    let at = data.get("resetsAt")?;
+    at.as_i64().or_else(|| reset(at.as_str()?))
+}
+
 fn budget(data: &Value, spent: &str) -> Option<Meter> {
-    let limit = data.get("limit")?.as_f64()?;
+    let limit = data.get("limit").or_else(||data.get("limitDollars"))?.as_f64()?;
     let used = data.get(spent)?.as_f64()?;
     if limit <= 0.0 {
         return None;
@@ -158,7 +191,7 @@ fn budget(data: &Value, spent: &str) -> Option<Meter> {
         Window::Budget,
         100.0 * used / limit,
         used >= limit,
-        data.get("resetsAt").and_then(Value::as_i64),
+        resets(data),
     )
 }
 
@@ -201,32 +234,35 @@ fn console(body: &Value, workspace: &str) -> Option<Vec<Meter>> {
     if workspace.is_empty() || data.pointer("/workspace/id")?.as_str()? != workspace {
         return None;
     }
+    Some(console_meters(data.get("go"), data.get("budgets")))
+}
+
+fn console_meters(go: Option<&Value>, budgets: Option<&Value>) -> Vec<Meter> {
     let mut meters = Vec::new();
     for (key, window) in [
         ("rolling", Window::Rolling),
         ("weekly", Window::Weekly),
         ("monthly", Window::Monthly),
     ] {
-        if let Some(m) = data.get("go").and_then(|go| go.get(key))
+        if let Some(m) = go.and_then(|go| go.get(key))
             && let Some(used) = m.get("percent").and_then(Value::as_f64)
-            && let Some(limited) = m.get("limited").and_then(Value::as_bool)
+            && let Some(limited) = m.get("limited").and_then(Value::as_bool).or_else(|| match m.get("status")?.as_str()? {
+                "rate-limited" => Some(true),
+                "ok" => Some(false),
+                _ => None,
+            })
         {
-            meters.extend(percent(
-                window,
-                used,
-                limited,
-                m.get("resetsAt").and_then(Value::as_i64),
-            ));
+            meters.extend(percent(window, used, limited, resets(m)));
         }
     }
     meters.extend(
-        data.get("budgets")
+        budgets
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|b| budget(b, "spent")),
+            .filter_map(|b| budget(b, "spent").or_else(||budget(b, "spentDollars"))),
     );
-    Some(meters)
+    meters
 }
 
 fn codex(body: &Value) -> Vec<Meter> {
@@ -321,6 +357,13 @@ mod tests {
             (allowance(91), Some(77000))
         );
         assert_eq!(meters[1].reading, allowance(100));
+        let inactive = console_meters(
+            Some(&json!({"rolling":{"percent":99,"status":"rate-limited","resetsAt":"2026-12-16T03:17:00Z"}})),
+            Some(&json!([{"limitDollars":20,"spentDollars":4}])),
+        );
+        assert_eq!(inactive[0].reading, Reading::Allowance { percent: 99, limited: true });
+        assert!(inactive[0].resets_at.is_some());
+        assert_eq!(inactive[1].reading, allowance(20));
         let codex = codex(&json!({"rate_limit":{
             "primary_window":{"used_percent":17,"limit_window_seconds":18000},
             "secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":77}

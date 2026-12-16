@@ -239,8 +239,9 @@ asks one online machine that has each account version. A machine checks its inst
 without activating it. Only the account ID, version, window, usage or spend, limit status and
 reset time come back. Replacing a login discards its old readings.
 
-- OpenCode Go reports workspace limits. FTLL checks the active credential and workspace ID
-  before showing those meters or spending budgets.
+- OpenCode Go reports workspace limits. FTLL checks the active login and workspace ID before
+  using OpenCode's local report. For another login on the public OpenCode Console, FTLL asks
+  its Go and budget endpoints directly. A custom Console can only report the active workspace.
 - ChatGPT and Claude subscriptions can report rolling and weekly limits. OpenRouter keys
   can report spending, with or without a cap.
 - API keys and custom endpoints can report request and token rate limits in the headers
