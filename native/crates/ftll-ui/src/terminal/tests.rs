@@ -1,6 +1,6 @@
 //! The Terminal tab through Rune's runtime, with an outbox whose terminals the test plays: the
 //! Terminal tab opening one, typing reaching it, resizes, selection and copy, tabs, splits and
-//! the keys that make them, ⌘J, and a closed terminal's pane going.
+//! the keys that make them, the panel toggle, and a closed terminal's pane going.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -207,12 +207,23 @@ fn typed(rt: &mut Runtime<State>, text: &str) {
     }
 }
 
-const CMD: Mods = Mods {
+// Rune reports Ctrl as both the primary modifier and the physical Control key off macOS.
+const MAC: bool = cfg!(target_os = "macos");
+const PRIMARY: Mods = Mods {
     shift: false,
     cmd: true,
     alt: false,
-    ctrl: false,
-    logo: false,
+    ctrl: !MAC,
+    logo: MAC,
+};
+const TERMINAL: Mods = Mods {
+    shift: !MAC,
+    ..PRIMARY
+};
+const CYCLE: Mods = Mods {
+    shift: MAC,
+    alt: !MAC,
+    ..PRIMARY
 };
 
 /// The Terminal tab showing, its first terminal attached and running.
@@ -223,10 +234,10 @@ fn shown() -> (Runtime<State>, Arc<Machine>) {
 /// As [`shown`], over `scene`'s thread.
 fn shown_in(scene: fn(&mut State)) -> (Runtime<State>, Arc<Machine>) {
     let (mut rt, machine) = runtime(scene);
-    key(&mut rt, Key::Command('j'), CMD);
+    key(&mut rt, Key::Command('j'), PRIMARY);
     assert!(
         rt.state.git.open && rt.state.git.tab == Tab::Terminal,
-        "⌘J shows the terminal"
+        "The shortcut shows the terminal"
     );
     until(&mut rt, "a terminal to open", |_| machine.count() == 1);
     let info = machine.info(0);
@@ -261,9 +272,14 @@ fn the_terminal_tab_opens_a_terminal_and_typing_reaches_it() {
     key(&mut rt, Key::Up, Mods::default());
     key(
         &mut rt,
-        Key::Text("c".into()),
+        if MAC {
+            Key::Text("c".into())
+        } else {
+            Key::Command('c')
+        },
         Mods {
             ctrl: true,
+            cmd: !MAC,
             ..Mods::default()
         },
     );
@@ -310,7 +326,7 @@ fn the_pty_follows_the_panes_size() {
 }
 
 #[test]
-fn a_drag_selects_and_cmd_c_copies() {
+fn the_copy_shortcut_copies_the_dragged_selection() {
     let (mut rt, machine) = shown();
     machine.send(0, TerminalEvent::Output(b"\r\nhello world\r\n".to_vec()));
     let pane = panes(&rt)[0];
@@ -330,7 +346,7 @@ fn a_drag_selects_and_cmd_c_copies() {
         rt.state.terminal.pane(pane).unwrap().session.screen.selection,
         vec![(1, 0, 4)]
     );
-    key(&mut rt, Key::Command('c'), CMD);
+    key(&mut rt, Key::Command('c'), TERMINAL);
     let copied = rt.take_copy_request().expect("a copy");
     assert_eq!(copied.content().text(), "hello");
     // Context chips (U6): the selection goes along with the next message as a chip.
@@ -348,9 +364,9 @@ fn a_drag_selects_and_cmd_c_copies() {
     );
     let pane_state = rt.state.terminal.pane_mut(pane).unwrap();
     pane_state.session.with(|e| e.select(1, 0, false, 2));
-    // ⌘J twice: hidden, then shown with the terminal focused.
-    key(&mut rt, Key::Command('j'), CMD);
-    key(&mut rt, Key::Command('j'), CMD);
+    // Reopen the panel to focus the terminal.
+    key(&mut rt, Key::Command('j'), PRIMARY);
+    key(&mut rt, Key::Command('j'), PRIMARY);
     frames(&mut rt, 1);
     // Typing clears the selection.
     typed(&mut rt, "x");
@@ -369,9 +385,26 @@ fn a_drag_selects_and_cmd_c_copies() {
 #[test]
 fn tabs_and_splits_have_their_keys() {
     let (mut rt, machine) = shown();
-    // ⌘D splits beside, ⌘⇧D below: two more terminals in this tab.
-    key(&mut rt, Key::Command('d'), CMD);
-    key(&mut rt, Key::Command('d'), Mods { shift: true, ..CMD });
+    let below = if MAC {
+        "Split below, ⇧⌘D"
+    } else {
+        "Split below, Ctrl+Shift+E"
+    };
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("terminal-split-down") && e.label.as_deref() == Some(below))
+    );
+    // Split beside, then below.
+    key(&mut rt, Key::Command('d'), TERMINAL);
+    key(
+        &mut rt,
+        Key::Command(if MAC { 'd' } else { 'e' }),
+        Mods {
+            shift: true,
+            ..PRIMARY
+        },
+    );
     assert_eq!(machine.count(), 3);
     assert_eq!(panes(&rt).len(), 3);
     let tab = rt.state.terminal.threads[&thread(&rt)].tab().unwrap().clone();
@@ -394,8 +427,8 @@ fn tabs_and_splits_have_their_keys() {
         .map(|a| a.spec.id.to_string())
         .collect();
     assert_eq!(ids, ["term-1", "term-2", "term-3"]);
-    // ⌘T opens a new tab; ⌘⇧[ and ⌘⇧] move between them.
-    key(&mut rt, Key::Command('t'), CMD);
+    // Open a tab, then cycle both ways.
+    key(&mut rt, Key::Command('t'), TERMINAL);
     let group = |rt: &Runtime<State>| {
         let g = &rt.state.terminal.threads[&thread(rt)];
         (
@@ -404,18 +437,15 @@ fn tabs_and_splits_have_their_keys() {
         )
     };
     assert_eq!(group(&rt), (2, 1));
-    let shift = Mods { shift: true, ..CMD };
-    if cfg!(target_os = "macos") {
-        key(&mut rt, Key::Command('['), shift);
-        assert_eq!(group(&rt), (2, 0));
-        key(&mut rt, Key::Command(']'), shift);
-        assert_eq!(group(&rt), (2, 1));
-    }
+    key(&mut rt, Key::Command('['), CYCLE);
+    assert_eq!(group(&rt), (2, 0));
+    key(&mut rt, Key::Command(']'), CYCLE);
+    assert_eq!(group(&rt), (2, 1));
     // The tab strip's tabs switch too.
     rt.click(&format!("terminal-tab-{}", tab.id.0));
     frames(&mut rt, 2);
     assert_eq!(group(&rt).1, 0);
-    // ⌘W closes the focused pane, stopping its terminal on the machine.
+    // Closing the focused pane stops its terminal on the machine.
     let focused = rt.state.terminal.threads[&thread(&rt)].tab().unwrap().focus;
     let index = machine
         .attached
@@ -427,7 +457,7 @@ fn tabs_and_splits_have_their_keys() {
     rt.state.terminal.pane(focused).unwrap();
     rt.frame(1.0 / 60.0);
     rt.state.terminal_focus(focused);
-    key(&mut rt, Key::Command('w'), CMD);
+    key(&mut rt, Key::Command('w'), TERMINAL);
     assert!(machine.ops(index).contains(&TerminalOp::Close));
     assert_eq!(panes(&rt).len(), 2);
 }
@@ -435,9 +465,9 @@ fn tabs_and_splits_have_their_keys() {
 #[test]
 fn a_remote_close_keeps_the_selected_terminal_and_its_keyboard_focus() {
     let (mut rt, machine) = shown();
-    key(&mut rt, Key::Command('t'), CMD);
+    key(&mut rt, Key::Command('t'), TERMINAL);
     let middle = panes(&rt)[0];
-    key(&mut rt, Key::Command('t'), CMD);
+    key(&mut rt, Key::Command('t'), TERMINAL);
     let key = format!("terminal-tab-{}", middle.0);
     rt.click(&key);
     frames(&mut rt, 45);
@@ -515,18 +545,21 @@ fn listed_terminals_are_attached_not_started() {
         command: Some("npm run dev".into()),
         created_at: 1,
     }];
-    key(&mut rt, Key::Command('j'), CMD);
+    key(&mut rt, Key::Command('j'), PRIMARY);
     until(&mut rt, "the attach", |_| machine.count() == 1);
     let spec = machine.attached.lock().unwrap()[0].spec.clone();
     assert_eq!(spec.id.as_str(), "term-4");
     assert!(spec.open.is_none(), "an attach, not a start");
     // A new one after it takes the next free id.
-    key(&mut rt, Key::Command('j'), CMD);
-    key(&mut rt, Key::Command('j'), CMD);
+    key(&mut rt, Key::Command('j'), PRIMARY);
+    key(&mut rt, Key::Command('j'), PRIMARY);
     let pane = panes(&rt)[0];
     rt.state.terminal_focus(pane);
-    key(&mut rt, Key::Command('t'), CMD);
-    assert_eq!(machine.attached.lock().unwrap()[1].spec.id.as_str(), "term-5");
+    key(&mut rt, Key::Command('t'), TERMINAL);
+    let attached = machine.attached.lock().unwrap();
+    assert_eq!(attached.len(), 2);
+    assert_eq!(attached[1].spec.id.as_str(), "term-5");
+    assert!(attached[1].spec.open.is_some(), "the new tab starts a terminal");
 }
 
 #[test]
@@ -555,7 +588,7 @@ fn an_exit_shows_and_a_close_takes_the_pane_away() {
 }
 
 #[test]
-fn cmd_j_hides_it_again_and_an_idle_terminal_draws_nothing() {
+fn the_shortcut_hides_it_again_and_an_idle_terminal_draws_nothing() {
     let (mut rt, machine) = shown();
     frames(&mut rt, 10);
     let rested = rt.state.terminal.changes;
@@ -570,8 +603,8 @@ fn cmd_j_hides_it_again_and_an_idle_terminal_draws_nothing() {
     until(&mut rt, "output to wake it", |rt| {
         rt.state.terminal.changes > rested
     });
-    key(&mut rt, Key::Command('j'), CMD);
-    assert!(!rt.state.git.open, "⌘J again hides the panel");
+    key(&mut rt, Key::Command('j'), PRIMARY);
+    assert!(!rt.state.git.open, "The shortcut hides the panel");
 }
 
 /// Frame times while `produce` feeds terminal 0 from another thread, as the connection would,
