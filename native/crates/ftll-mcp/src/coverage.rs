@@ -278,6 +278,10 @@ Settings › Updates",
         Excluded("pausing Construct is the person's control over it; an agent never pauses or resumes it"),
     ),
     // Issues agents file (I1): agents search and comment through `ftll_issue`; triage is a person's.
+    (
+        "feedback.cleanup",
+        Excluded("only a person may enable automatic work and spending in a repository"),
+    ),
     ("feedback.list", Action("issue", "search")),
     ("feedback.get", Action("issue", "search")),
     ("feedback.comment", Action("issue", "comment")),

@@ -163,6 +163,7 @@ const IDLE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Who {
     User,
+    Commander,
     Agent {
         thread: ThreadId,
         machine: MachineId,
@@ -174,6 +175,7 @@ impl Who {
     fn actor(&self) -> Actor {
         match self {
             Who::User => Actor::User,
+            Who::Commander => Actor::System,
             Who::Agent { thread, machine, .. } => Actor::Agent {
                 thread: thread.clone(),
                 machine: machine.clone(),
@@ -183,7 +185,7 @@ impl Who {
 
     fn thread(&self) -> Option<&ThreadId> {
         match self {
-            Who::User => None,
+            Who::User | Who::Commander => None,
             Who::Agent { thread, .. } => Some(thread),
         }
     }
@@ -192,6 +194,7 @@ impl Who {
     fn name(&self) -> String {
         match self {
             Who::User => "You".into(),
+            Who::Commander => "Commander".into(),
             Who::Agent { title, thread, .. } if title.trim().is_empty() => format!("Thread {thread}"),
             Who::Agent { title, .. } => title.clone(),
         }
@@ -759,6 +762,59 @@ pub fn apply(core: &mut Core, request: &RequestId, who: &Who, project: &ProjectI
     commit(core, request, who, project, decided, now)
 }
 
+/// Link the task in the same commit as its creation, including the Board's normal effects.
+pub(crate) fn issue_task(
+    core: &mut Core,
+    issue: u64,
+    project: &ProjectId,
+    op: Op,
+    automatic: bool,
+) -> Result<u64, RpcError> {
+    let request = RequestId(format!("feedback-task/{issue}"));
+    // A commander upgraded between I1's separate writes can already have the Board receipt.
+    if let Some(kept) = receipt(core.conn(), &request).map_err(internal)? {
+        let task = kept?
+            .task
+            .ok_or_else(|| conflict("the Board didn't make the task"))?
+            .seq;
+        core.write(Vec::new(), |tx| {
+            tx.execute(
+                "UPDATE issues SET task_project = ?2, task_seq = ?3, route = 'manual' WHERE seq = ?1",
+                params![issue, project.as_str(), task],
+            )?;
+            Ok(())
+        })
+        .map_err(internal)?;
+        return Ok(task);
+    }
+    let now = core.now();
+    let who = if automatic { Who::Commander } else { Who::User };
+    let mut decided = decide(core, &who, project, op, now).map_err(internal)?;
+    let task = decided
+        .answer
+        .as_ref()
+        .map_err(Clone::clone)?
+        .task
+        .as_ref()
+        .ok_or_else(|| conflict("the Board didn't make the task"))?
+        .seq;
+    let write = decided.write.take();
+    let p = project.clone();
+    decided.write = Some(Box::new(move |tx| {
+        if let Some(write) = write {
+            write(tx)?;
+        }
+        tx.execute(
+            "UPDATE issues SET task_project = ?2, task_seq = ?3, updated = ?4,
+            route = CASE WHEN ?5 THEN 'assigned' ELSE 'manual' END WHERE seq = ?1",
+            params![issue, p.as_str(), task, now, automatic],
+        )?;
+        Ok(())
+    }));
+    commit(core, &request, &who, project, decided, now)?;
+    Ok(task)
+}
+
 /// Writes a decided change, its effects and its receipt in one transaction.
 fn commit(
     core: &mut Core,
@@ -1156,6 +1212,15 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             else {
                 refuse!(bad("only an agent claims tasks"));
             };
+            let reserved: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM issues WHERE task_project = ?1 AND task_seq = ?2
+                    AND route IN ('assigned','queued','active') AND worker IS NOT ?3)",
+                params![p.as_str(), row.seq, thread.as_str()],
+                |r| r.get(0),
+            )?;
+            if reserved {
+                refuse!(conflict("The project swarm already has a worker for this issue."));
+            }
             let until = now + lease_ms(asked);
             let seq = row.seq;
             match (&row.status, &row.lease) {
@@ -1682,7 +1747,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                     let hop = crate::tools::talk::hop_of_thread(core, thread)? + 1;
                     (hop, crate::tools::talk::board_attribution(title, thread, hop))
                 }
-                Who::User => (0, String::new()),
+                Who::User | Who::Commander => (0, String::new()),
             };
             let too_far = hop > crate::tools::talk::MAX_HOPS;
             let mut skipped = Vec::new();
@@ -1881,7 +1946,9 @@ fn next_ready(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result
     Ok(conn
         .query_row(
             &format!(
-                "{ROW} t WHERE project = ?1 AND status = 'todo' AND NOT EXISTS (
+                "{ROW} t WHERE project = ?1 AND status = 'todo'
+                 AND NOT EXISTS (SELECT 1 FROM issues i WHERE i.task_project = t.project AND i.task_seq = t.seq
+                    AND i.route IN ('assigned','queued','active')) AND NOT EXISTS (
                    SELECT 1 FROM board_deps d JOIN board_tasks b ON b.project = d.project AND b.seq = d.on_seq
                     WHERE d.project = t.project AND d.seq = t.seq AND b.status NOT IN ('done', 'cancelled'))
                  ORDER BY priority, seq LIMIT 1"
