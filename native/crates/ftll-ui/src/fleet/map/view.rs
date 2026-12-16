@@ -1,8 +1,5 @@
-//! The fleet map's drawing, full bleed under the screen's tabs: a quiet dither field that drifts
-//! as you pan, curved links styled by route, dots carrying the traffic, node cards with depth,
-//! one floating bar for filters, legend and zoom, and a side card for what is open. Cards, chips
-//! and the bar are elements (they take hover, focus and presses); lines and dots are shapes, one
-//! layer each.
+//! The Machines map. Link geometry, live traffic and keyboard focus all use
+//! the same endpoints. The camera moves independently of the inspector.
 
 use ftll_protocol::flows::{FlowKind, LinkFlow};
 use ftll_protocol::machine::Route;
@@ -14,12 +11,9 @@ use crate::app::State;
 use crate::connection::route_chip;
 use crate::i18n::Translate;
 use crate::theme::parts::Tone;
-use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text, tint};
+use crate::theme::{self, Theme, dither, glass, parts, space, text, tint};
+use ftll_design::theme::brand;
 
-/// A node card's size; the commander's is larger, and the ghost place holds a sentence.
-const CARD: [f32; 2] = [184.0, 70.0];
-const GHOST_CARD: [f32; 2] = [248.0, 70.0];
-const COMMANDER_CARD: [f32; 2] = [236.0, 92.0];
 /// The side card's width.
 const SIDE: f32 = 340.0;
 
@@ -63,6 +57,21 @@ struct Curve {
 }
 
 impl Curve {
+    /// Start and finish on the artwork's perimeter. The stroke, lanes and
+    /// pulses all use this segment, including while a resize moves a node.
+    fn between(a: [f32; 2], b: [f32; 2], hub: f32, peer: f32) -> Option<Self> {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len <= hub + peer {
+            return None;
+        }
+        let (x, y) = (dx / len, dy / len);
+        Some(Self::new(
+            [a[0] + x * hub, a[1] + y * hub],
+            [b[0] - x * peer, b[1] - y * peer],
+        ))
+    }
+
     /// A gentle bow from `a` to `b`, always bending the same way round the commander.
     fn new(a: [f32; 2], b: [f32; 2]) -> Curve {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -114,7 +123,7 @@ impl Curve {
             return shape.stroke(self.points.clone(), width, ink);
         }
         let (on, off) = match stroke {
-            Stroke::Dashed => (7.0, 5.0),
+            Stroke::Dashed => (4.0, 4.0),
             _ => (1.6, 4.0),
         };
         let mut d = 0.0;
@@ -127,6 +136,18 @@ impl Curve {
         }
         shape
     }
+}
+
+#[test]
+fn links_keep_the_construct_clear_in_every_quadrant() {
+    let centre = [535., 340.];
+    for peer in [[260., 170.], [786., 168.], [230., 535.], [830., 511.]] {
+        let curve = Curve::between(centre, peer, 97., 26.).unwrap();
+        let dist = |[x, y]: [f32; 2]| (x - centre[0]).hypot(y - centre[1]);
+        assert!((dist(curve.points[0]) - 97.).abs() < 0.01);
+        assert!(curve.points.into_iter().all(|p| dist(p) >= 96.99));
+    }
+    assert!(Curve::between(centre, centre, 97., 26.).is_none());
 }
 
 /// A round dot.
@@ -142,8 +163,8 @@ pub fn view(s: &State, th: &Theme) -> El {
     // Narrow the cards with the ring. Keep text, icons and hit heights at
     // their normal sizes, even beside the inspector in a small window.
     let room = stage_width(w, s.fleet.map.fit.fraction);
-    let across = 2.0 * CARD[0] + COMMANDER_CARD[0] + 6.0 * space::X5;
-    let width = (room / across).min(1.0);
+    let across = 840.;
+    let width = (room / across).clamp(0.1, 1.0);
     let nodes = placed(s, [room / (2.0 * width), h / 2.0]);
     let flows = s.store.flows.as_ref();
     let reduced = s.motion.reduced();
@@ -154,18 +175,27 @@ pub fn view(s: &State, th: &Theme) -> El {
         ]
     };
     let centre = nodes.first().map(place).unwrap_or([w / 2.0, h / 2.0]);
+    let solo = nodes
+        .iter()
+        .all(|p| matches!(p.kind, Kind::Commander | Kind::Ghost));
+    let hub = width
+        * if solo {
+            (h - 380.).clamp(96., 340.)
+        } else {
+            194.0_f32.min(h * 0.32)
+        };
 
     let mut lines = Shape::new();
     let mut lanes: Vec<(Curve, Vec<Direction>, Vec<Pulse>)> = Vec::new();
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
         let to = place(p);
-        let curve = Curve::new(centre, to);
         if p.kind == Kind::Ghost {
-            lines = curve.stroke(lines, Stroke::Dotted, 1.0, th.line_strong);
-            lines = ghost_frame(lines, to, th, width);
             continue;
         }
+        let Some(curve) = Curve::between(centre, to, hub / 2., 26.) else {
+            continue;
+        };
         let link = link_of(flows, &p.node);
         let route = link
             .and_then(|l| l.route)
@@ -176,16 +206,27 @@ pub fn view(s: &State, th: &Theme) -> El {
         } else {
             1.0
         };
-        let (stroke, ink) = if !p.online {
-            (Stroke::Dotted, th.line_strong)
-        } else if rate > 0 {
-            (stroke_of(route), th.ink2.alpha(tint::MAP_ACTIVE))
+        let stroke = if p.online {
+            stroke_of(route)
         } else {
-            (stroke_of(route), th.ink3.alpha(tint::MAP_IDLE))
+            Stroke::Dotted
         };
+        let colors = brand::palette(th);
+        let ink = match stroke {
+            Stroke::Solid => colors.live,
+            Stroke::Dashed => colors.chart_3,
+            Stroke::Dotted => colors.muted_foreground,
+        }
+        .alpha(if rate > 0 {
+            tint::MAP_ACTIVE
+        } else {
+            tint::MAP_IDLE
+        });
         lines = curve.stroke(lines, stroke, weight, ink);
         if let Some(l) = link.filter(|_| p.online) {
-            let (mid, _) = curve.at(curve.len() / 2.0);
+            // A label hangs below the upper peer. Leave room for it.
+            let fraction = if to[1] < centre[1] { 0.32 } else { 0.5 };
+            let (mid, _) = curve.at(curve.len() * fraction);
             chips.extend(chip(s, th, p, l, route, mid));
             let pulses: Vec<Pulse> = s
                 .fleet
@@ -223,23 +264,38 @@ pub fn view(s: &State, th: &Theme) -> El {
             }
         }
     }
-    // The camera may move a node beyond the stage. Keep its link, but never half a label.
-    let visible = nodes
-        .iter()
-        .filter(|p| fits(place(p), card_size(p.kind, width), [w, h]));
-    let order: Vec<Node> = visible.clone().map(|p| p.node.clone()).collect();
-    let cards = visible.map(|p| card(s, th, p, place(p), width));
-    // The field drifts a quarter as far as the map pans: depth, without a seam.
+    let mut order = Vec::new();
+    let mut cards = Vec::new();
+    for p in &nodes {
+        if p.kind == Kind::Ghost {
+            let label = localized!(th, "No other machines yet", "Aún no hay otros equipos");
+            cards.push(
+                row()
+                    .absolute(0., h - 132.)
+                    .w(room)
+                    .center()
+                    .gap(15.)
+                    .children((room > 420.).then(|| {
+                        row()
+                            .fill(th.base)
+                            .child(text::line(th, label, brand::geist(15., 400., 23.)).color(th.ink2))
+                    }))
+                    .child(
+                        theme::button(th, "map-node-ghost", th.tr("Pair a machine"), Tone::Secondary)
+                            .on_press(State::pair_machine),
+                    ),
+            );
+        } else if let Some(card) = card(s, th, p, place(p), hub, solo) {
+            order.push(p.node.clone());
+            cards.push(card);
+        }
+    }
     let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
-    let field = dither::slot(
-        th,
-        dither::id::MAP,
-        dither::Spec::field(th, 11.0)
-            .intensity(0.16)
-            .place(dither::Place::Map),
-    )
-    .absolute(-FIELD_MARGIN + drift(pan[0]), -FIELD_MARGIN + drift(pan[1]))
-    .size(w + 2.0 * FIELD_MARGIN, h + 2.0 * FIELD_MARGIN);
+    let field = brand::fleet(brand::FleetArt::Field)
+        .trace_name(dither::TRACE_MAP)
+        .opacity(tint::MAP_FIELD)
+        .absolute(-FIELD_MARGIN + drift(pan[0]), -FIELD_MARGIN + drift(pan[1]))
+        .size(w + 2.0 * FIELD_MARGIN, h + 2.0 * FIELD_MARGIN);
     let side = s.fleet.map.selected.is_some() || s.fleet.map.link.is_some();
     el().key(dither::MAP_STAGE)
         .role("application")
@@ -275,7 +331,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         )
         .children(chips)
         .children(cards)
-        .child(bar(s, th, w, h))
+        .child(bar(s, th, room, h))
         .children(side.then(|| theme::motion::appear(side_card(s, th, w, h))))
 }
 
@@ -290,26 +346,6 @@ fn keys(s: &mut State, k: &KeyEvent, order: &[Node], tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
-}
-
-/// A ghost place's dashed frame.
-fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme, width: f32) -> Shape {
-    let (hw, hh) = (GHOST_CARD[0] * width / 2.0, GHOST_CARD[1] / 2.0);
-    let corners = [
-        [c[0] - hw, c[1] - hh],
-        [c[0] + hw, c[1] - hh],
-        [c[0] + hw, c[1] + hh],
-        [c[0] - hw, c[1] + hh],
-    ];
-    for i in 0..4 {
-        let (a, b) = (corners[i], corners[(i + 1) % 4]);
-        let side = Curve {
-            points: vec![a, b],
-            lengths: vec![0.0, ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()],
-        };
-        shape = side.stroke(shape, Stroke::Dashed, 1.0, th.line_strong);
-    }
-    shape
 }
 
 struct Direction {
@@ -416,8 +452,8 @@ fn pulse(inks: &[rune::Color; 6], clock: f64, mut shape: Shape, curve: &Curve, p
     shape
 }
 
-/// A link's readout on its curve: the rate while it flows, else its round trip; its route on
-/// hover; pressing it opens its lanes.
+/// A quiet link uses the mark from the legend. Its round trip is already on
+/// the node. Hovering or pressing it still opens the full route or lanes.
 fn chip(
     s: &State,
     th: &Theme,
@@ -429,12 +465,19 @@ fn chip(
     let rate = visible_rates(&s.fleet.map, link);
     let words = route_words(th, route, link.rtt_ms, ", ");
     let open = s.fleet.map.link.as_ref() == Some(&p.node);
-    let figure = if rate > 0 {
-        rate_words(rate)
+    let (w, mark) = if rate > 0 {
+        let figure = rate_words(rate);
+        let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
+        (w, text::figure(th, figure).color(th.ink))
     } else {
-        route_chip(th, route, link.rtt_ms)
+        let palette = brand::palette(th);
+        let ink = match stroke_of(route) {
+            Stroke::Solid => palette.live,
+            Stroke::Dashed => palette.chart_3,
+            Stroke::Dotted => palette.muted_foreground,
+        };
+        (24., canvas(dot(Shape::new(), [4., 4.], 3., ink)).size(8., 8.))
     };
-    let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
     let h = 20.0;
     let rect = s.fleet.map.rect;
     if !fits(mid, [w, h], [rect[2], rect[3]]) {
@@ -451,10 +494,14 @@ fn chip(
         .absolute(mid[0] - w / 2.0, mid[1] - h / 2.0)
         .size(w, h)
         .center()
-        .fill(th.base)
-        .border(1.0, if open { th.line_strong } else { th.line })
-        .child(text::figure(th, figure).color(if rate > 0 { th.ink } else { th.ink3 }))
+        .child(mark)
         .on_press(move |s: &mut State| s.map_open_link(Some(node.clone())));
+    let e = if rate > 0 || open {
+        e.fill(th.base)
+            .border(1.0, if open { th.line_strong } else { th.line })
+    } else {
+        e
+    };
     Some(theme::motion::between(theme::motion::hover(e, th.hover)))
 }
 
@@ -470,86 +517,161 @@ fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>, separator: &s
     }
 }
 
-/// "You are here": a ring round a dot, drawn.
-fn you_mark(th: &Theme) -> El {
-    let r = 4.5;
-    let ring: Vec<[f32; 2]> = (0..=20)
-        .map(|i| {
-            let a = i as f32 / 20.0 * std::f32::consts::TAU;
-            [5.0 + a.cos() * r, 5.0 + a.sin() * r]
-        })
-        .collect();
-    canvas(dot(
-        Shape::new().stroke(ring, 1.2, th.ink),
-        [5.0, 5.0],
-        1.8,
-        th.ink,
-    ))
-    .size(10.0, 10.0)
-}
-
 fn fits([x, y]: [f32; 2], [w, h]: [f32; 2], stage: [f32; 2]) -> bool {
     x >= w / 2.0 && y >= h / 2.0 && x + w / 2.0 <= stage[0] && y + h / 2.0 <= stage[1]
 }
 
-fn card_size(kind: Kind, width: f32) -> [f32; 2] {
-    let [w, h] = match kind {
-        Kind::Commander => COMMANDER_CARD,
-        Kind::Ghost => GHOST_CARD,
-        _ => CARD,
-    };
-    [w * width, h]
+/// Keep the centre of the art on the live link endpoint. The label sits below
+/// it, even when the inspector leaves room for only a small avatar.
+fn node_art(p: &Placed, route: Option<Route>) -> brand::FleetArt {
+    match p.kind {
+        Kind::You | Kind::App => brand::FleetArt::Viewer,
+        Kind::Boat => brand::FleetArt::Relay,
+        _ if matches!(
+            route,
+            Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0)
+        ) =>
+        {
+            brand::FleetArt::Relay
+        }
+        _ => brand::FleetArt::Direct,
+    }
 }
 
-/// A node's card at its place, lifted off the field: mark, name and active runs; what it is; a
-/// machine's role lamps. The commander's is larger, its runs a dot-matrix figure. Offline nodes
-/// are ghosted; the ghost place offers a pair.
-fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
-    let commander = p.kind == Kind::Commander;
-    let size_of = card_size(p.kind, width);
-    // The inspector narrows the ring. Keep the hub name in view beside its avatar.
-    let compact = commander && size_of[0] < CARD[0];
-    let selected = s.fleet.map.selected.as_ref() == Some(&p.node);
-    let runs = p
-        .machine
-        .as_ref()
-        .and_then(|m| m.machine.load)
-        .filter(|_| p.online)
-        .map(|l| l.running_runs);
-    let lamps =
-        p.machine.as_ref().and_then(|m| {
-            let host = m.host.as_ref()?;
-            let channels = crate::fleet::view::channels(s, th, &m.machine.id, host, false);
-            Some(row().gap(space::X1 + 2.0).center_y().children(
-                channels.iter().map(|c| {
-                    crate::fleet::view::channel_lamp(th, c).help(format!("{}: {}", c.name, c.figure))
-                }),
-            ))
-        });
-    let lead: El = match p.kind {
-        _ if p.you => you_mark(th).key("map-you-mark").help(th.tr("You are here")),
-        Kind::Ghost => el().size(size::MARK, size::MARK),
-        _ => parts::mark(th, if p.online { Status::Online } else { Status::Offline }),
-    };
-    let figure: Option<El> = runs.map(|n| {
-        if commander && !compact {
-            theme::instrument::number(th, n as usize, theme::instrument::INDEX, th.ink)
-        } else {
-            text::figure(th, n.to_string()).color(th.ink2)
+fn detail(s: &State, th: &Theme, p: &Placed) -> String {
+    let link = link_of(s.store.flows.as_ref(), &p.node);
+    let system = || p.machine.as_ref().map(crate::machines::view::hardware);
+    let mut label = match p.kind {
+        Kind::Commander if p.you => localized!(th, "Construct · You are here", "Constructo · Estás aquí"),
+        Kind::Commander => system().map_or_else(
+            || th.tr("Construct").to_owned(),
+            |os| format!("{} · {os}", th.tr("Construct")),
+        ),
+        Kind::You => localized!(th, "You are here · Viewer", "Estás aquí · Visor"),
+        Kind::App => th.tr("Viewer").to_owned(),
+        Kind::Boat => th.tr("Boat VM").to_owned(),
+        Kind::Machine
+            if p.machine
+                .as_ref()
+                .and_then(|m| m.host.as_ref())
+                .is_some_and(|h| h.roles.build) =>
+        {
+            th.tr("Build machine").to_owned()
         }
-    });
+        Kind::Machine => th.tr("Satellite").to_owned(),
+        Kind::Ghost => return p.detail.clone(),
+    };
+    if !p.online {
+        label.push_str(" · ");
+        label.push_str(th.tr("Offline"));
+    } else if let Some(ms) = link.and_then(|l| l.rtt_ms) {
+        label.push_str(&format!(" · {ms} ms"));
+    }
+    label
+}
+
+fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo: bool) -> Option<El> {
+    let hub = p.kind == Kind::Commander;
+    let map = &s.fleet.map;
+    let [_, _, w, h] = map.rect;
+    let room = stage_width(w, map.fit.fraction);
+    let size = if hub {
+        hub_size
+    } else if matches!(p.kind, Kind::You | Kind::App) {
+        74.
+    } else {
+        64.
+    };
+    let sub = detail(s, th, p);
+    let title = if hub {
+        brand::geist(21., 520., 27.)
+    } else {
+        brand::geist(16., 520., 22.)
+    };
+    let mono = brand::mono(12., 400., 18.);
+    let measure = |label: &str, style| rune::text::measure(label, &[], th.text(style), None).0;
+    let max = if solo {
+        360.0_f32.min(room)
+    } else {
+        (room * 0.36).clamp(94., 250.)
+    };
+    let help = format!("{} · {sub}", p.name);
+    let sub = if measure(&sub, mono) + 18. > max {
+        match p.kind {
+            Kind::Commander if p.you => th.tr("You are here").to_owned(),
+            Kind::Commander => th.tr("Construct").to_owned(),
+            Kind::You => th.tr("You are here").to_owned(),
+            _ if !p.online => th.tr("Offline").to_owned(),
+            _ => sub,
+        }
+    } else {
+        sub
+    };
+    let label_w = (18. + measure(&p.name, title).max(measure(&sub, mono)))
+        .min(max)
+        .ceil();
+    let bounds = [
+        label_w.max(size),
+        size + 13. + th.text(title).line_height + th.text(mono).line_height,
+    ];
+    let left = centre[0] - bounds[0] / 2.;
+    let top = centre[1] - size / 2.;
+    if !fits([centre[0], top + bounds[1] / 2.], bounds, [room, h - 64.]) {
+        return None;
+    }
+    let palette = brand::palette(th);
+    let selected = map.selected.as_ref() == Some(&p.node);
+    let mut label = col()
+        .items_center()
+        .w(label_w)
+        .px(9.)
+        .py(3.)
+        .gap(2.)
+        .radius(brand::RADIUS_FIELD)
+        .fill(palette.background)
+        .child(
+            text::clipped(th, p.name.clone(), title)
+                .max_w(label_w - 18.)
+                .color(if p.online {
+                    palette.foreground
+                } else {
+                    palette.muted_foreground
+                }),
+        )
+        .child(
+            text::clipped(th, sub, mono)
+                .max_w(label_w - 18.)
+                .key(if hub && p.you {
+                    "map-you-commander".into()
+                } else {
+                    format!("map-detail-{}", p.node.key())
+                })
+                .color(if p.kind == Kind::You {
+                    palette.live
+                } else {
+                    palette.muted_foreground
+                }),
+        );
+    if selected {
+        label = label.border(1., palette.ring);
+    }
+    let art = if hub {
+        brand::construct(th, size).key("map-construct")
+    } else {
+        let route = link_of(s.store.flows.as_ref(), &p.node)
+            .and_then(|l| l.route)
+            .or_else(|| p.machine.as_ref().and_then(|m| m.machine.route));
+        brand::fleet(node_art(p, route))
+            .size(size, size)
+            .opacity(if p.online { 1. } else { 0.45 })
+    };
     let node = p.node.clone();
     let focus = node.clone();
-    let ink = if p.online { th.ink } else { th.ink2 };
     let e = col()
         .key(format!("map-node-{}", p.node.key()))
         .role("button")
         .label(format!("{}, {}", p.name, p.detail))
-        .help(if p.online || p.kind == Kind::Ghost {
-            p.detail.clone()
-        } else {
-            th.tr("Offline").to_owned()
-        })
+        .help(help)
         .checked(selected)
         .focusable(true)
         .press_on_return()
@@ -561,144 +683,137 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
             }
         })
         .hit()
-        .absolute(centre[0] - size_of[0] / 2.0, centre[1] - size_of[1] / 2.0)
-        .size(size_of[0], size_of[1])
-        .px(if compact { space::X2 } else { space::X3 })
-        .py(space::X2 + if commander { 2.0 } else { 0.0 })
-        .gap(space::X1)
-        .child(
-            row()
-                .w_full()
-                .gap(if compact { space::X1 } else { space::X2 })
-                .center_y()
-                .children(
-                    commander.then(|| ftll_design::theme::brand::construct(th, 24.).key("map-construct")),
-                )
-                .child(lead)
-                .child(
-                    text::clipped(
-                        th,
-                        p.name.clone(),
-                        if commander {
-                            text::READ_STRONG
-                        } else {
-                            text::UI_STRONG
-                        },
-                    )
-                    .color(ink)
-                    .grow(1.0)
-                    .shrink(),
-                )
-                .children(figure),
-        )
-        .child(text::caption(th, p.detail.clone()).color(th.ink3))
-        .children(if commander && p.you {
-            Some(
-                row()
-                    .w_full()
-                    .center_y()
-                    .children(lamps)
-                    .child(el().grow(1.0))
-                    .child(
-                        text::caption(th, th.tr("You are here"))
-                            .key("map-you-commander")
-                            .color(th.ink2),
-                    ),
-            )
-        } else {
-            lamps
-        })
+        .absolute(left, top)
+        .size(bounds[0], bounds[1])
+        .items_center()
+        .gap(5.)
+        .child(art)
+        .child(label)
         .on_press(move |s: &mut State| s.map_select(Some(node.clone())));
-    let e = match (p.kind, p.online, selected) {
-        (Kind::Ghost, ..) => e.fill(th.base),
-        (_, false, _) => glass::card(th, e),
-        (_, true, true) => theme::elevation_lift(th, glass::card(th, e).border(1.0, th.ink2)),
-        (_, true, false) => theme::elevation_lift(th, glass::card(th, e)),
-    };
-    theme::motion::between(theme::motion::hover(e, th.hover))
+    Some(theme::motion::between(theme::motion::hover(e, th.hover)))
 }
 
-/// One quiet glass bar, bottom left: each traffic kind (a filter), the route legend, and zoom.
+/// Keep the individual traffic filters available when there is traffic to
+/// inspect or a filter to reset. A quiet fleet needs only the route key and zoom.
 fn bar(s: &State, th: &Theme, w: f32, h: f32) -> El {
     let map = &s.fleet.map;
-    let filters = row()
-        .gap(space::X1)
-        .center_y()
-        .children(FlowKind::ALL.map(|kind| {
-            let on = !map.hidden.contains(&kind);
-            theme::motion::hover(
-                row()
-                    .key(format!("map-filter-{kind:?}"))
-                    .role("checkbox")
-                    .label(th.tr(kind.label()))
-                    .help(th.tr(kind.label()))
-                    .checked(on)
-                    .focusable(true)
-                    .hit()
-                    .h(size::PILL)
-                    .px(space::X2)
-                    .gap(space::X1 + 2.0)
-                    .center_y()
-                    .child(
-                        canvas(dot(
-                            Shape::new(),
-                            [4.0, 4.0],
-                            3.0,
-                            if on { kind_ink(th, kind) } else { th.line_strong },
-                        ))
-                        .size(8.0, 8.0),
-                    )
-                    .children((w >= 660.0).then(|| {
-                        text::caption(th, th.tr(kind.label())).color(if on { th.ink } else { th.ink3 })
-                    }))
-                    .on_press(move |s: &mut State| s.map_toggle_kind(kind)),
-                th.hover,
+    let palette = brand::palette(th);
+    let filters = !map.hidden.is_empty()
+        || s.store.flows.as_ref().is_some_and(|flows| {
+            flows.links.iter().any(|link| {
+                !link.rates.is_empty()
+                    && (link.peer != super::Peer::Viewer || crate::machines::remote_commander(s).is_some())
+            })
+        });
+    let legend =
+        |stroke: Stroke, words: &'static str, ink| {
+            let c = Curve {
+                points: vec![[0., 4.], [32., 4.]],
+                lengths: vec![0., 32.],
+            };
+            let mut mark = c.stroke(Shape::new(), stroke, 1., ink);
+            if stroke == Stroke::Solid {
+                mark = dot(mark, [22., 4.], 2.5, ink);
+            }
+            row().gap(10.).center_y().child(canvas(mark).size(32., 8.)).child(
+                text::line(th, th.tr(words), brand::geist(13., 400., 20.)).color(palette.muted_foreground),
             )
-        }));
-    let legend = |stroke: Stroke, words: &'static str| {
-        let c = Curve {
-            points: vec![[0.0, 4.0], [18.0, 4.0]],
-            lengths: vec![0.0, 18.0],
         };
-        row()
-            .gap(space::X1 + 2.0)
-            .center_y()
-            .child(canvas(c.stroke(Shape::new(), stroke, 1.4, th.ink2)).size(18.0, 8.0))
-            .child(text::caption(th, th.tr(words)))
+    let zoom = |key: &str, words: &str, help: &str, act: fn(&mut State)| {
+        theme::motion::hover(
+            row()
+                .key(key.to_owned())
+                .label(help.to_owned())
+                .help(help.to_owned())
+                .size(30., 30.)
+                .role("button")
+                .center()
+                .focusable(true)
+                .press_on_return()
+                .hit()
+                .child(text::line(th, words, brand::geist(18., 400., 21.)).color(palette.muted_foreground)),
+            th.hover,
+        )
+        .on_press(act)
     };
-    let zoom = |key: &str, words: &str, act: fn(&mut State)| {
-        theme::button(th, key, words, Tone::Quiet).on_press(act)
-    };
-    let bar_h = size::PILL + 2.0 * space::X2;
-    glass::card(
-        th,
-        row()
-            .key("map-bar")
-            .absolute(space::X4, h - bar_h - space::X4)
-            .h(bar_h)
-            .px(space::X2)
-            .gap(space::X2)
-            .center_y()
-            .border(1.0, th.line)
-            .child(filters)
-            .children(
-                (w >= 1000.0)
-                    .then(|| {
-                        [
-                            parts::separator(th),
-                            legend(Stroke::Solid, "Direct"),
-                            legend(Stroke::Dashed, "Construct relay"),
-                            legend(Stroke::Dotted, "Public relay"),
-                        ]
-                    })
-                    .into_iter()
-                    .flatten(),
-            )
-            .child(parts::separator(th))
-            .child(zoom("map-zoom-out", "−", |s| s.map_zoom(1.0 / 1.25)))
-            .child(zoom("map-zoom-in", "+", |s| s.map_zoom(1.25)))
-            .child(zoom("map-fit", th.tr("Fit"), State::map_fit)),
-    )
+    let scale = format!("{:.0}%", map.view().1 * 100.);
+    let compact = w < 430.;
+    let gap = if compact { 6. } else { 14. };
+    let zoom_controls = row()
+        .key("map-zoom")
+        .center_y()
+        .gap(gap)
+        .child(
+            parts::icon_button(th, &theme::icon::MAXIMIZE_2, th.tr("Fit"))
+                .key("map-fit")
+                .on_press(State::map_fit),
+        )
+        .child(
+            text::line(th, scale, brand::mono(12., 400., 18.))
+                .key("map-scale")
+                .color(palette.muted_foreground),
+        )
+        .child(zoom("map-zoom-out", "−", th.tr("Zoom out"), |s| {
+            s.map_zoom(1.0 / 1.25)
+        }))
+        .child(zoom("map-zoom-in", "+", th.tr("Zoom in"), |s| s.map_zoom(1.25)));
+    row()
+        .key("map-bar")
+        .absolute(0., h - 64.)
+        .size(w, 64.)
+        .fill(palette.background)
+        .px(if compact { 12. } else { 34. })
+        .gap(gap)
+        .center_y()
+        .justify_end()
+        .children((w >= if filters { 680. } else { 480. }).then(|| {
+            row()
+                .key("map-legend")
+                .absolute(34., 0.)
+                .h_full()
+                .gap(gap)
+                .center_y()
+                .child(legend(Stroke::Solid, "Direct", palette.live))
+                .child(legend(Stroke::Dashed, "Relay", palette.chart_3))
+        }))
+        .children(filters.then(|| {
+            let kinds = row()
+                .key("map-filters")
+                .center_y()
+                .children(FlowKind::ALL.map(|kind| {
+                    let on = !map.hidden.contains(&kind);
+                    theme::motion::hover(
+                        row()
+                            .key(format!("map-filter-{kind:?}"))
+                            .role("checkbox")
+                            .label(th.tr(kind.label()))
+                            .help(th.tr(kind.label()))
+                            .checked(on)
+                            .focusable(true)
+                            .press_on_return()
+                            .hit()
+                            .size(if w < 400. { 22. } else { 28. }, 28.)
+                            .center()
+                            .child(
+                                canvas(dot(
+                                    Shape::new(),
+                                    [4., 4.],
+                                    3.,
+                                    if on { kind_ink(th, kind) } else { th.line_strong },
+                                ))
+                                .size(8., 8.),
+                            )
+                            .on_press(move |s: &mut State| s.map_toggle_kind(kind)),
+                        th.hover,
+                    )
+                }));
+            if w < 360. {
+                kinds.absolute(12., -24.)
+            } else {
+                kinds
+            }
+        }))
+        .child(zoom_controls)
 }
 
 /// What is open, floating at the right: a machine's tile, an app, this app, or a link's lanes.
@@ -754,7 +869,7 @@ fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
                         .shrink()
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec { stick_bottom: false })
-                        .child(body),
+                        .child(body.px(space::X3).pb(space::X3)),
                 ),
         ),
     )

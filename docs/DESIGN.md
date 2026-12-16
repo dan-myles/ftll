@@ -424,12 +424,14 @@ names them. Steppers read their value as a figure, singular for one ("1 build").
 
 Machines opens on Map. The construct sits in the middle, with satellites and paired apps around it.
 One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
-Hover a link figure for its route and round trip, or press it for lane rates. Arrow keys move
+Routes stop at the edge of the Construct. A quiet link shows a dot in place of its rate.
+Hover either for the route and round trip, or press it for lane rates. Arrow keys move
 between nodes and Return opens a card. Drag to pan, pinch or use the wheel to zoom, and double-click
 to fit. The filters follow the transport channels. Turns includes control messages and loadout
 pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and 3D each have their
-own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The map stops
-following traffic when you leave it or hide the window. Opening a card fits the ring beside
+own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The Machines
+list uses the same link samples for round trips. The animation stops when you leave the map.
+The app drops the subscription when neither tab is visible or the window is hidden. Opening a card fits the ring beside
 it. Close gives the ring the full stage again. The route and round trip wrap in the link card.
 A dot marks each idle direction, including kinds absent from the latest sample.
 
@@ -444,8 +446,9 @@ machine has registered, show its card before “No other machines yet”. If no 
 has registered, explain that the construct alone cannot run threads. Give administrators
 Pair a machine first. Other users can connect to another construct when the app allows it.
 
-Each machine gets one column in a grid of up to three. A short last row keeps the same
-widths as the first. Show route, backend, configuration and approval above the actions.
+Each machine gets one column in a grid of up to two. A short last row keeps the same
+widths as the first. Show route and running count below the channel strip. Keep
+faults visible and put healthy services and the load meter in Details.
 Each load sample covers part of the last hour. Height shows peak runs relative to the
 busiest sample or four runs, whichever is larger. Use twelve segments per sample. Without samples the display stays unlit. Show a run count only when the machine reports its load.
 

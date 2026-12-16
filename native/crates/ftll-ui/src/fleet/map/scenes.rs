@@ -101,6 +101,78 @@ pub fn map(s: &mut State) {
     s.fleet.map.clock = 1.3;
 }
 
+/// The four-machine fleet in Paper 05, viewed on a second Mac.
+pub fn four(s: &mut State) {
+    use crate::machines::scenes::{HostKind, host, machine, with_fleet};
+    use ftll_protocol::fleet::Label;
+    use ftll_protocol::machine::DeviceStatus;
+
+    crate::boat::scenes::screen(s);
+    let mut fleet = s.store.fleet.take().unwrap();
+    fleet.commander = "stapler".into();
+    fleet
+        .devices
+        .retain(|d| d.id == laptop() && d.status == DeviceStatus::Active);
+    // Retain the running Boat VM and drop both offline rentals.
+    fleet.machines.truncate(4);
+    let (home, peers) = fleet.machines.split_first_mut().unwrap();
+    home.machine.label = Some("stapler".into());
+    home.host
+        .as_mut()
+        .unwrap()
+        .labels
+        .push(Label::detected("hardware", Some("Mac-mini")));
+    let [forge, studio, boat] = peers else {
+        unreachable!()
+    };
+    forge.machine = machine("forge", "linux", "x86_64", true, Some(Route::Lan), 2);
+    forge.config = None;
+    studio.machine = machine("studio", "macos", "aarch64", true, Some(Route::Lan), 0);
+    studio.host = Some(host(HostKind::MacThreads));
+    studio
+        .host
+        .as_mut()
+        .unwrap()
+        .labels
+        .push(Label::detected("hardware", Some("Mac-Studio")));
+    studio.config = None;
+    studio.backend = crate::machines::scenes::opencode();
+    boat.machine.label = Some("boat-1".into());
+    fleet.rent.as_mut().unwrap().machines.truncate(1);
+    with_fleet(s, fleet);
+    macbook(s);
+    s.fleet.tab = Tab::Map;
+    s.apply(Update::Link(ftll_client::LinkInfo {
+        name: "stapler".into(),
+        software: None,
+        route: Some(Route::Lan),
+        rtt_ms: Some(4),
+    }));
+    let link = |peer, route, ms| LinkFlow {
+        peer,
+        route: Some(route),
+        rtt_ms: Some(ms),
+        rates: Vec::new(),
+    };
+    s.apply(Update::Stream {
+        topic: Topic::Flows,
+        item: StreamItem::Flows(Box::new(Flows {
+            at: 0,
+            links: vec![
+                link(Peer::Viewer, Route::Lan, 4),
+                link(Peer::Machine("forge".into()), Route::Lan, 8),
+                link(Peer::Machine("studio".into()), Route::Lan, 6),
+                link(Peer::Machine("boat-3f9a2c".into()), Route::Relayed, 42),
+            ],
+        })),
+    });
+}
+
+pub fn list(s: &mut State) {
+    four(s);
+    s.fleet.tab = Tab::Machines;
+}
+
 /// The Map with studio open in the side card.
 pub fn node(s: &mut State) {
     map(s);

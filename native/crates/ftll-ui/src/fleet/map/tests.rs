@@ -30,6 +30,10 @@ impl Outbox for Recorder {
 }
 
 fn runtime(scene: fn(&mut State), reduced: bool) -> (Runtime<State>, Arc<Recorder>) {
+    runtime_at(scene, reduced, (1440., 1000.))
+}
+
+fn runtime_at(scene: fn(&mut State), reduced: bool, size: (f32, f32)) -> (Runtime<State>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let mut state = State::default();
     scene(&mut state);
@@ -37,7 +41,7 @@ fn runtime(scene: fn(&mut State), reduced: bool) -> (Runtime<State>, Arc<Recorde
     let mut rt = Runtime::new(
         state,
         view,
-        (1440.0, 1000.0),
+        size,
         Env {
             system_dark: true,
             scale: 2.0,
@@ -209,17 +213,44 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     rt.set_live_visible(true);
     rt.frame(1.0 / 60.0);
 
-    // Leaving the Map stops following its traffic.
+    // The previous sample expired while the window was covered. The list
+    // receives fresh round trips on the same subscription, without a dot clock.
     rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
+    rt.update(|s, _| {
+        s.apply(ftll_client::Update::Stream {
+            topic: ftll_client::Topic::Flows,
+            item: ftll_protocol::rpc::StreamItem::Flows(Box::new(scenes::flows())),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        text(&rt, "machine-route-studio").as_deref(),
+        Some("Relay · 38 ms")
+    );
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false, true]);
+    rt.update(|s, _| s.close_machines());
     rt.frame(1.0 / 60.0);
     assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false, true, false]);
 }
 
 #[test]
 fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
-    let (rt, _) = runtime(scenes::map, true);
+    let (mut rt, _) = runtime_at(scenes::node, true, (1180., 760.));
     assert!(rt.find("map-traffic").is_none(), "no dots");
+    let studio = super::link_of(rt.state.store.flows.as_ref(), &Node::Machine("studio".into())).unwrap();
+    assert_eq!(super::view::stroke_of(studio.route), super::view::Stroke::Dashed);
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
+    // With the inspector open, only the dots fit. Each has a name on hover.
+    for kind in FlowKind::ALL {
+        let (x, y) = rt.find(&format!("map-filter-{kind:?}")).unwrap();
+        rt.pointer_move(x, y);
+        for _ in 0..75 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.help_tooltip().expect("named traffic filter").0, kind.label());
+    }
+    press(&mut rt, "map-filter-Devices");
+    assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("2.6 MB/s"));
 }
 
 #[test]
@@ -234,21 +265,23 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.find("map-node-ghost").is_some(),
         "a place for the next machine"
     );
-    assert!(
-        rt.find("machines-fact.Connected to your construct on this-mac")
-            .is_some()
-    );
-    assert!(
-        rt.find("machines-count.1 machine · this-mac runs your threads")
-            .is_some()
-    );
+    assert!(text(&rt, "fleet-summary").unwrap().starts_with("1 machine · "));
     assert!(rt.find("map-node-you").is_some());
     assert!(rt.find("map-link-you").is_some());
     assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_none());
 
     let (mut rt, _) = runtime(scenes::local, false);
-    assert!(rt.find("machines-fact.This Mac runs your construct").is_some());
+    assert_eq!(
+        text(&rt, "map-you-commander").as_deref(),
+        Some("Construct · You are here")
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("No other machines yet"))
+    );
+    assert_eq!(text(&rt, "map-node-ghost").as_deref(), Some("Pair a machine"));
     assert!(rt.find("map-construct").is_some());
     assert!(rt.find("map-you-commander").is_some());
     assert!(rt.find("map-node-you").is_none());
@@ -260,6 +293,56 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.state.fleet.map.clock, clock,
         "local traffic has no visible link"
     );
+    press(&mut rt, "map-node-ghost");
+    assert!(rt.state.machines.pair.is_some());
+}
+
+#[test]
+fn the_inspector_leaves_the_hub_label_and_zoom_controls_clear() {
+    fn two(s: &mut State) {
+        scenes::local(s);
+        let mut fleet = s.store.fleet.clone().unwrap();
+        fleet
+            .machines
+            .push(crate::machines::scenes::fleet().machines.remove(1));
+        crate::machines::scenes::with_fleet(s, fleet);
+    }
+    let (mut rt, _) = runtime_at(two, false, (1180., 760.));
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    press(&mut rt, "map-node-m-studio");
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key}"))
+                .rect
+        };
+        let [x, y, w, h] = rect("map-you-commander");
+        let [a, b, c, d] = rect("map-node-m-studio");
+        assert!(
+            x + w <= a || a + c <= x || y + h <= b || b + d <= y,
+            "the peer covers the local label"
+        );
+        for key in ["map-fit", "map-zoom-out", "map-zoom-in"] {
+            let [left, _, width, _] = rect(key);
+            assert!(
+                left + width <= rect("map-side")[0] + 0.5,
+                "{key} sits behind the inspector"
+            );
+        }
+    }
+    press(&mut rt, "map-zoom-out");
+    assert!(rt.state.fleet.map.view().1 < 1.);
+    press(&mut rt, "map-fit");
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.fleet.map.view().1, 1.);
 }
 
 /// New samples change speed without moving a dot across its link. A machine

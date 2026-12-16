@@ -1177,6 +1177,16 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Los equipos vinculados se conectan por iroh, con cifrado: directamente cuando pueden y, si no, a través de un relé."
         }
         "Machines" => "Equipos",
+        "Map" => "Mapa",
+        "Fleet map" => "Mapa de la flota",
+        "Build machine" => "Equipo de compilación",
+        "Boat VM" => "Máquina virtual de Boat",
+        "Satellite" => "Satélite",
+        "Viewer" => "Visor",
+        "You are here" => "Estás aquí",
+        "Fit" => "Ajustar",
+        "Zoom in" => "Acercar",
+        "Zoom out" => "Alejar",
         // Roles (O2)
         "This Mac" => "Este Mac",
         "What FTLL keeps on this Mac, and taking all of it back." => {

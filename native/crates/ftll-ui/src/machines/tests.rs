@@ -163,6 +163,11 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     assert!(rt.find("machines").is_none());
     press(&mut rt, "rail-machines");
     assert!(rt.find("machines").is_some(), "the screen takes the main column");
+    assert_eq!(
+        text(&rt, "fleet-summary").as_deref(),
+        Some("3 machines · 4 threads")
+    );
+    press(&mut rt, "fleet-tabs-Machines");
     // O2: the page leads with the connection; the count follows it.
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
@@ -173,9 +178,6 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         "{:?}",
         text(&rt, "machines-count")
     );
-    // The Map opens first; the tiles are on the Machines tab.
-    rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
-    rt.frame(1.0 / 60.0);
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
         Some("Relayed through the construct")
@@ -190,7 +192,7 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     );
     assert_eq!(
         text(&rt, "machine-config-studio").as_deref(),
-        Some("Loadout revision 7 pending")
+        Some("Waiting for studio to confirm loadout revision 7.")
     );
     assert_eq!(
         text(&rt, "machine-config-this-mac").as_deref(),
@@ -220,7 +222,9 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
     for action in ["rename-studio", "revoke-studio"] {
         let button = rect(action);
         assert!(
-            button[1] + button[3] < studio[1] + studio[3],
+            button[0] >= studio[0]
+                && button[0] + button[2] <= studio[0] + studio[2]
+                && button[1] + button[3] < studio[1] + studio[3],
             "{action} leaves the card"
         );
     }
@@ -251,15 +255,17 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
     rt.update(|s, _| crate::scenes::states::home_machine(s));
     rt.frame(0.);
     rt.settle_all();
+    assert_eq!(
+        text(&rt, "fleet-summary").as_deref(),
+        Some("1 machine · 0 threads")
+    );
+    press(&mut rt, "fleet-tabs-Machines");
     assert!(
         text(&rt, "machines-count")
             .is_some_and(|count| count.contains("1 machine · this-mac runs your threads")),
         "{:?}",
         text(&rt, "machines-count")
     );
-    // The Map opens first; the tiles are on the Machines tab.
-    rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
-    rt.frame(1.0 / 60.0);
     assert!(rt.find("machine-this-mac").is_some());
     press(&mut rt, "pair-machine");
     // A machine starts as a thread satellite: threads and 3D.
