@@ -49,6 +49,8 @@ pub mod composer;
 pub mod config;
 // BYOK (K1)
 pub mod credential;
+// Autopilot (AP1)
+pub mod autopilot;
 // The Chief of Staff (C1)
 pub mod chief;
 // Portable secrets (K2)
@@ -307,7 +309,8 @@ use serde::{Deserialize, Serialize};
 /// 118: G1, `repos.publish`, `repos.fetch`, `repos.pull_read` and `repos.forge` for managed checkouts, `Forge::CommanderSignedOut`.
 /// 119: K3, `secret.create` with initial scope, and revision checks on scope, rotation and removal.
 /// 120: C1, Construct dream proposals, return briefs and structured decisions.
-pub const PROTOCOL_VERSION: u32 = 120;
+/// 121: AP1, `autopilot.*` controls and status for a linked PR on the Construct.
+pub const PROTOCOL_VERSION: u32 = 121;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

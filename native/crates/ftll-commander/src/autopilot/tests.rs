@@ -1,0 +1,390 @@
+//! A real mirror and a restartable commander, with the network boundary under test control.
+
+use super::*;
+use crate::autopilot::{control, entries, job};
+use ftll_protocol::autopilot::{Command, Reply as Answer};
+use ftll_protocol::machine::{Load, Registration};
+use ftll_protocol::queue;
+use ftll_protocol::{Event, Reply, Seq};
+
+fn linked(core: &mut Core) -> ThreadId {
+    let mut sat = ftll_store::Store::open_in_memory(&[]).unwrap();
+    let mut project = ftll_satellite::projects::new_project("/src/app".into(), 1);
+    project.git = Some(true);
+    project.remote = Some("https://github.com/org/app.git".into());
+    project.repo = project
+        .remote
+        .as_deref()
+        .and_then(ftll_protocol::repos::RepoKey::remote);
+    let thread = ftll_satellite::threads::new_thread(project.id.clone(), "opencode", None, None, 1);
+    let id = thread.id.clone();
+    let pr = ftll_protocol::git::ThreadPr {
+        number: 42,
+        url: "https://github.com/org/app/pull/42".into(),
+        head: "agent/readme".into(),
+        base: "main".into(),
+        ..Default::default()
+    };
+    sat.append_events(vec![
+        Event::ProjectAdded { project },
+        Event::ThreadCreated { thread },
+        Event::ThreadPrLinked {
+            thread: id.clone(),
+            pr,
+        },
+    ])
+    .unwrap();
+    let log = sat.log().clone();
+    let link = core
+        .register(
+            Registration {
+                machine: "studio".into(),
+                log: log.clone(),
+                os: "sim".into(),
+                arch: "sim".into(),
+                software: "test".into(),
+                load: Load::default(),
+                backend: None,
+                labels: vec![],
+                fleet: None,
+            },
+            "studio".into(),
+            1,
+        )
+        .unwrap();
+    core.ingest(&log, link.generation, sat.log_after(Seq(0), 20).unwrap())
+        .unwrap();
+    id
+}
+
+fn due(core: &Core) -> (Binding, i64) {
+    let Next::Read(binding, revision, _) = next(core).unwrap() else {
+        panic!("expected a scheduled read")
+    };
+    (binding, revision)
+}
+
+#[test]
+fn opt_in_and_answers_survive_restart_and_inflight_reads_cannot_undo_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(100));
+    let thread = linked(&mut core);
+    let on = Command::On {
+        thread: thread.clone(),
+    };
+    let first = control(&mut core, &"request".into(), on.clone(), true).unwrap();
+    assert!(
+        matches!(&first,Reply::Autopilot(Answer::Status(s)) if s.state==State::Off && !s.merge_when_ready)
+    );
+    control(&mut core, &"duplicate".into(), on.clone(), true).unwrap();
+    let questions = entries(&core).unwrap();
+    assert_eq!(questions.len(), 1);
+    let entry = &questions[0];
+    let mut card = entry.decision_card.clone().unwrap();
+    card.check(Some(&entry.title), &entry.options).unwrap();
+    assert_eq!(card.recommendation.as_ref(), entry.options.first());
+    let key = &questions[0].key;
+    let yes = queue::Answer::Text {
+        text: questions[0].options[1].clone(),
+    };
+    assert!(matches!(next(&core).unwrap(), Next::Sleep(_)));
+    drop(core);
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(101));
+    assert_eq!(entries(&core).unwrap(), questions);
+    queue_answer(&mut core, key, yes.clone()).unwrap();
+    assert_eq!(
+        queue_answer(&mut core, key, yes).unwrap(),
+        crate::queue::Answered::Again
+    );
+    assert!(queue_answer(&mut core, key, queue::Answer::Dismiss).is_err());
+    assert_eq!(
+        control(&mut core, &"request".into(), on.clone(), true).unwrap(),
+        first
+    );
+    let (b, revision) = due(&core);
+    assert_eq!(crate::autopilot::snapshot(&core).unwrap()[0].thread, thread);
+    control(
+        &mut core,
+        &"pause".into(),
+        Command::Pause {
+            thread: thread.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    control(&mut core, &"resume".into(), on, false).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Closed)).unwrap();
+    let (_, revision) = due(&core);
+    control(
+        &mut core,
+        &"stop-all".into(),
+        Command::PauseAll { paused: true },
+        false,
+    )
+    .unwrap();
+    assert!(matches!(next(&core).unwrap(), Next::Sleep(_)));
+    control(
+        &mut core,
+        &"resume-all".into(),
+        Command::PauseAll { paused: false },
+        false,
+    )
+    .unwrap();
+    finish(&mut core, &b, revision, Some(Read::Closed)).unwrap();
+    for _ in 0..3 {
+        let (_, revision) = due(&core);
+        finish(&mut core, &b, revision, Some(Read::Incomplete)).unwrap();
+        core.set_clock(Some(core.now() + 10 * MINUTE));
+    }
+    let questions = entries(&core).unwrap();
+    assert_eq!(questions.len(), 1);
+    assert!(questions[0].detail.contains("https://github.com/org/app/pull/42"));
+    queue_answer(&mut core, &questions[0].key, queue::Answer::Dismiss).unwrap();
+    let (_, revision) = due(&core);
+    finish(&mut core, &b, revision, Some(Read::Incomplete)).unwrap();
+    assert!(entries(&core).unwrap().is_empty());
+    let running = job(core.conn(), &thread).unwrap().unwrap();
+    assert_eq!(
+        (running.state, running.turns, running.spent),
+        (State::NeedsYou, 0, 0)
+    );
+    assert_eq!(
+        core.conn()
+            .query_row(
+                "SELECT count(*) FROM captain_inbox WHERE origin LIKE 'autopilot:%'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+    control(&mut core, &"off".into(), Command::Off { thread }, false).unwrap();
+    assert!(matches!(next(&core).unwrap(), Next::Sleep(_)));
+}
+
+fn queue_answer(
+    core: &mut Core,
+    key: &str,
+    answer: queue::Answer,
+) -> Result<crate::queue::Answered, ftll_protocol::RpcError> {
+    crate::queue::answer(core, key, answer, core.now())
+}
+
+#[test]
+fn a_review_decision_leaves_independent_work_and_bounded_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    let thread = linked(&mut core);
+    let mut job = Job::new(Binding::resolve(&core, &thread).unwrap(), 0);
+    job.start(0);
+    let mut view = Observation {
+        id: "P".into(),
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        draft: false,
+        conflicts: false,
+        ahead: 1,
+        behind: 0,
+        passed: 0,
+        checks: 1,
+        green: false,
+        clean: false,
+        author_owned: false,
+        files: vec!["src/app.rs".into()],
+        causes: vec![
+            observe::Cause {
+                key: "review/1".into(),
+                evidence: "c1".into(),
+                summary: "Change access?".into(),
+                ask: true,
+            },
+            observe::Cause {
+                key: "check/ci/tests".into(),
+                evidence: "42".into(),
+                summary: "Test failed".into(),
+                ask: false,
+            },
+        ],
+    };
+    job.record(Read::Open(view.clone()), 1);
+    assert_eq!(job.pending.as_ref().unwrap().key, "check/ci/tests");
+    assert_eq!(job.decisions.len(), 1);
+    for n in 2..=9 {
+        job.record(Read::Open(view.clone()), n);
+    }
+    assert_eq!(job.interval, 10 * MINUTE);
+    assert_eq!(job.decisions.len(), 1);
+    job.attempts.insert("check/ci/tests".into(), 3);
+    view.head = "c".repeat(40);
+    view.causes[1].evidence = "43".into();
+    job.record(Read::Open(view.clone()), 10);
+    assert!(job.pending.is_none());
+    assert_eq!(job.decisions.len(), 2);
+    job.record(Read::Limited(500_000), 11);
+    assert_eq!((job.due, job.errors), (500_000, 0));
+    view.causes.clear();
+    view.clean = true;
+    view.green = true;
+    view.passed = 1;
+    job.record(Read::Open(view), 500_001);
+    assert_eq!(job.state, State::Ready);
+    assert!(job.decisions.is_empty());
+}
+
+/// The viewer has a local owner's scopes. A tool still has to ask before starting.
+#[tokio::test]
+async fn the_owner_tool_cannot_approve_its_own_start_and_only_complete_evidence_is_green() {
+    use crate::tools::{Tools, agent::Outside};
+    use ftll_protocol::Command as Wire;
+    use http_body_util::{BodyExt, Full};
+    use hyper::body::Bytes;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let commander = Commander::open(dir.path(), "test").await.unwrap();
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    commander.repos().github.point_at(&url, Arc::new(|| None));
+    let thread = commander.with(|inner| linked(&mut inner.core)).await;
+    let outside = Outside {
+        name: "test".into(),
+        device: None,
+        scopes: vec![],
+    };
+    let result = Tools::call_outside(
+        &commander,
+        outside.clone(),
+        "propose".into(),
+        "autopilot".into(),
+        json!({"action":"on","thread":thread}),
+    )
+    .await;
+    assert!(!result.error, "{}", result.text);
+    let entry = commander.read(entries).await.unwrap().pop().unwrap();
+    let answer = queue::Answer::Text {
+        text: entry.options[1].clone(),
+    };
+    let result = Tools::call_outside(
+        &commander,
+        outside,
+        "bypass".into(),
+        "queue".into(),
+        json!({"action":"answer","entry":entry.key,"answer":answer}),
+    )
+    .await;
+    assert!(
+        result.error && result.text.contains("Only a person"),
+        "{}",
+        result.text
+    );
+    assert_eq!(
+        commander.read(entries).await.unwrap(),
+        std::slice::from_ref(&entry)
+    );
+    assert_eq!(commander.repos().github.sent(), 0);
+
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let page = json!({"pageInfo":{"hasNextPage":false,"hasPreviousPage":false},"nodes":[]});
+    let rollup = json!({"state":"SUCCESS","contexts":{
+        "pageInfo":{"hasNextPage":false},"nodes":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS",
+        "checkSuite":{"app":{"slug":"other"}}}]}});
+    let mut data = json!({"viewer":{"login":"me"},"repository":{"defaultBranchRef":{"name":"main"},
+        "pullRequest":{"id":"P","number":42,"headRefName":"agent/readme","baseRefName":"main",
+        "headRefOid":head,"baseRefOid":base,"state":"OPEN","isCrossRepository":false,"isDraft":false,
+        "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,
+        "headRef":{"branchProtectionRule":null},"baseRef":{"branchProtectionRule":{
+            "requiresStatusChecks":true,"requiredStatusChecks":[{"context":"test","app":{"slug":"ci"}}]}},
+        "files":page,"reviews":page,"reviewThreads":page,"comments":page,
+        "commits":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":rollup}}]}}}});
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(6);
+    let fake = tokio::spawn(async move {
+        while let Some(reply) = rx.recv().await {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(60), server.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let service =
+                hyper::service::service_fn(|request: hyper::Request<hyper::body::Incoming>| async {
+                    if request.uri().path() == "/graphql" {
+                        let body = request.into_body().collect().await.unwrap().to_bytes();
+                        let request: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(
+                            request["variables"],
+                            json!({"owner":"org","repo":"app","number":42})
+                        );
+                        assert!(request["query"].as_str().unwrap().starts_with("query Autopilot"));
+                    } else {
+                        assert_eq!(
+                            request.uri().path(),
+                            format!("/repos/org/app/compare/{base}...{head}")
+                        );
+                    }
+                    Ok::<_, std::convert::Infallible>(
+                        hyper::Response::builder()
+                            .header("connection", "close")
+                            .body(Full::new(Bytes::from(reply.to_string())))
+                            .unwrap(),
+                    )
+                });
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                .await
+                .unwrap();
+        }
+    });
+    let mut signal = commander.hub_signal().subscribe();
+    let accepted = Wire::Queue(queue::Command::Answer {
+        entry: entry.key,
+        answer,
+    });
+    crate::server::router::command(
+        &commander,
+        "human".into(),
+        accepted,
+        ftll_protocol::placement::Delivery::Now,
+    )
+    .await
+    .unwrap();
+    let check = "/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts";
+    for step in 0..3 {
+        if step > 0 {
+            let id = thread.clone();
+            commander.read(move |core| wake(core, &id)).await;
+        }
+        let checks = data.pointer_mut(check).unwrap();
+        checks["pageInfo"]["hasNextPage"] = json!(step == 1);
+        if step == 2 {
+            checks["nodes"][0]["checkSuite"]["app"]["slug"] = json!("ci");
+        }
+        tx.send(json!({"data":data})).await.unwrap();
+        tx.send(json!({"behind_by":0,"ahead_by":1})).await.unwrap();
+        let id = thread.clone();
+        let status = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let id = id.clone();
+                let job = commander
+                    .read(move |core| job(core.conn(), &id))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if match step {
+                    0 => job.observed.is_some(),
+                    1 => job.errors == 1,
+                    _ => job.state == State::Ready,
+                } {
+                    break job;
+                }
+                signal.changed().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(status.state == State::Ready, step == 2);
+    }
+    drop(tx);
+    fake.await.unwrap();
+}

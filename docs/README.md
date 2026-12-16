@@ -11,6 +11,7 @@
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the app, the commander, satellites and the links between them
 - [COMMANDER.md](COMMANDER.md): the commander machine: projects, swarms, memory, loadouts, updates
+- [AUTOPILOT.md](AUTOPILOT.md) explains how a thread takes a pull request through checks and review.
 - [FLEET.md](FLEET.md): build hosts, simulator hosts and device mirrors
 - [BOAT.md](BOAT.md): Linux machines rented from Boat, joined as satellites
 - [BYOK.md](BYOK.md): accounts and keys on the commander, for every machine

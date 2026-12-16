@@ -388,6 +388,9 @@ impl Hub {
 /// sends it whole: there is no cursor, and a resubscribe starts with the current one.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Hubs {
+    // Autopilot (AP1)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub autopilot: Vec<crate::autopilot::Status>,
     // Commander (C1)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chief: Option<crate::chief::Presence>,

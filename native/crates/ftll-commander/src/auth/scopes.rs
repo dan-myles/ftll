@@ -226,6 +226,10 @@ fn command_scope(command: &Command) -> Scope {
         // Issues agents file (I1): reading is reading; triage and comments act for the user.
         Command::Feedback(command) if command.changes() => Scope::Operate,
         Command::Feedback(_) => Scope::Read,
+        // Autopilot (AP1)
+        Command::Autopilot(ftll_protocol::autopilot::Command::Status { .. }) => Scope::Read,
+        Command::Autopilot(ftll_protocol::autopilot::Command::Configure { .. }) => Scope::Admin,
+        Command::Autopilot(_) => Scope::Operate,
         // The Chief of Staff (C1): reading is reading; turning it on acts for the user.
         Command::Chief(command) if command.changes() => Scope::Operate,
         Command::Chief(_) => Scope::Read,

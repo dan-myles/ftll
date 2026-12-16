@@ -133,6 +133,21 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    // The decision belongs to a person, including on devices that can operate the fleet.
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. })
+        if entry.starts_with("autopilot:"))
+        || matches!(
+            command,
+            Command::Autopilot(
+                ftll_protocol::autopilot::Command::Configure { .. }
+                    | ftll_protocol::autopilot::Command::PauseAll { .. }
+            )
+        )
+    {
+        return Err(ToolResult::error(
+            "Only a person can answer an Autopilot decision or change its policy.",
+        ));
+    }
     // An agent may request a command, never grant its own or another thread's shell access.
     let approval = match command {
         Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => Some(question.as_str()),
@@ -406,7 +421,12 @@ pub async fn run(act: &Act, command: Command, step: &str) -> Done {
         Command::GitAction { .. } | Command::Repo(ftll_protocol::repo::Command::GitPublish { .. })
     )
     .then(|| command.clone());
-    let mut reply = router::command(&act.commander, act.derived(step), command, Delivery::Now).await;
+    let mut reply = match command {
+        Command::Autopilot(cmd @ ftll_protocol::autopilot::Command::On { .. }) => {
+            crate::autopilot::apply(&act.commander, act.derived(step), cmd, true).await
+        }
+        _ => router::command(&act.commander, act.derived(step), command, Delivery::Now).await,
+    };
     if let Ok(Reply::PushHooks { hooks }) = &reply
         && let Some(mut command) = retry
     {

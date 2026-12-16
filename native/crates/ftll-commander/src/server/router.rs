@@ -301,6 +301,8 @@ async fn answer(
         Command::Secret(command) => crate::secrets::command(commander, id, command, delivery).await,
         // Issues agents file (I1)
         Command::Feedback(command) => crate::feedback::command::command(commander, id, command).await,
+        // Autopilot (AP1)
+        Command::Autopilot(command) => crate::autopilot::command(commander, id, command).await,
         // The Chief of Staff (C1)
         Command::Chief(command) => crate::chief::command(commander, id, command).await,
         Command::Credentials(_) => Err(RpcError::new(

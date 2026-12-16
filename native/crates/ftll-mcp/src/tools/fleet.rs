@@ -20,6 +20,13 @@ const fn spec(name: &'static str, description: &'static str, schema: fn() -> Val
     }
 }
 
+pub const AUTOPILOT: &str = "autopilot";
+pub const AUTOPILOT_SPEC: ToolSpec = spec(
+    AUTOPILOT,
+    "Autopilot for a thread's linked pull request. Give `thread` and `action`. Read `status`, ask the user to turn it `on` or resume it, `pause` it or turn it `off`. Only a person can approve a start or change the merge policy.",
+    || commands::schema(AUTOPILOT, &[], json!({}), &["thread"]),
+);
+
 // project
 
 pub const PROJECT: &str = "project";
@@ -564,8 +571,9 @@ pub struct Mail {
 }
 
 /// Every tool here, in listing order. `memory`, `inbox` and `artifact` are for outside agents only.
-pub fn specs() -> [ToolSpec; 13] {
+pub fn specs() -> [ToolSpec; 14] {
     [
+        AUTOPILOT_SPEC,
         PROJECT_SPEC,
         SWARM_SPEC,
         QUEUE_SPEC,

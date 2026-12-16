@@ -290,6 +290,7 @@ impl MachineCommand {
             C::Feedback(_) => Target::Commander,
             // The Chief of Staff (C1)
             C::Chief(_) => Target::Commander,
+            C::Autopilot(command) => command.thread().map_or(Target::Commander, Target::Thread),
             // Build hosts and device mirrors (F1)
             C::Fleet(_) | C::Device(_) => Target::Commander,
             // Agents' visuals (V1)
