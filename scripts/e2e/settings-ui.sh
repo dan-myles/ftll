@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Real macOS desktop, local Construct and OpenCode. No account or model calls required.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[[ $(uname -s) == Darwin ]] || { echo "Settings UI requires macOS" >&2; exit 1; }
+command -v opencode >/dev/null
+cargo build -p ftll-cli -p ftll-desktop
+run=$(mktemp -d "${TMPDIR:-/tmp}/ftll-settings.XXXXXX")
+trap 'rm -rf "$run"' EXIT
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export HOME="$run/home" FTLL_DATA_DIR="$run/data" FTLL_CONFIG_DIR="$run/config" FTLL_KEYCHAIN=file
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+export FTLL_UPDATE_SOURCE=http://127.0.0.1:9/repos/none
+mkdir -p "$HOME"
+cargo test -p ftll-cli --test it e2e_settings:: -- --ignored --nocapture --test-threads=1
