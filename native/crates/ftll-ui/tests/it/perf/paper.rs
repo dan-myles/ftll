@@ -218,9 +218,9 @@ fn onboarding_pairing_pages_only_tick_while_waiting() {
     for (name, key, activity) in [
         ("ob-connect", "connect-nearby", Activity::Still),
         ("ob-connect-link", "connect-link", Activity::Still),
-        ("ob-connect-asking", "connect-phrase", Activity::Pairing),
+        ("ob-connect-asking", "connect-phrase", Activity::Setup),
         ("ob-connect-refused", "connect-ask-again", Activity::Still),
-        ("ob-connecting", "connecting", Activity::Pairing),
+        ("ob-connecting", "connecting", Activity::Setup),
         ("ob-paired", "step-Done", Activity::Still),
     ] {
         page_budget(name, key, activity);
@@ -253,10 +253,45 @@ fn onboarding_accounts_and_ready_pages_paint_and_rest() {
     }
 }
 
+/// A joined machine can sit beside a fresh invitation. The new invitation
+/// keeps the timer running until it expires, even with the join confirmed.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::onboarding_local -- --nocapture --test-threads=1"
+)]
+fn onboarding_local_setup_only_ticks_during_work_or_an_invitation() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("ob-welcome-starting", "starting", Activity::Setup),
+        ("ob-agent-checking", "onboarding-progress", Activity::Setup),
+        ("ob-agent", "checks-ok", Activity::Still),
+        ("ob-agent-missing", "checks", Activity::Still),
+        ("ob-agent-restart", "checks", Activity::Still),
+        ("ob-agent-failed", "checks", Activity::Still),
+        ("ob-agent-fixing", "onboarding-progress", Activity::Setup),
+        ("ob-import", "found", Activity::Still),
+        ("ob-import-copying", "onboarding-progress", Activity::Setup),
+        ("ob-import-done", "imported", Activity::Still),
+        ("ob-import-empty", "step-Import", Activity::Still),
+        ("ob-tools", "tools-options", Activity::Still),
+        ("ob-tools-installing", "onboarding-progress", Activity::Setup),
+        ("ob-project", "project-repo", Activity::Still),
+        ("ob-project-chosen", "project-facts", Activity::Still),
+        ("ob-machines", "machine-reach", Activity::Still),
+        ("ob-machines-lan", "machine-reach", Activity::Still),
+        ("ob-machines-pairing", "pairing-command", Activity::Setup),
+        ("ob-machines-joined", "machine-joined", Activity::Setup),
+        ("ob-done-installing", "setup-hide", Activity::Setup),
+    ] {
+        page_budget(name, key, activity);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Activity {
     Still,
-    Pairing,
+    Setup,
     Thread,
     Clone,
 }
@@ -314,7 +349,7 @@ fn page_budget(name: &str, key: &str, activity: Activity) {
         }
         match activity {
             Activity::Still => {}
-            Activity::Pairing => rt.set_system_reduced_motion(true),
+            Activity::Setup => rt.set_system_reduced_motion(true),
             Activity::Thread => finish_thread(&mut rt),
             Activity::Clone => rt.update(|s, _| {
                 s.scripts.clones[0].state = ftll_protocol::repo::CloneState::Done;
