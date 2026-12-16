@@ -626,6 +626,25 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
         },
     )
     .await;
+    // A legacy provider can have an environment-shaped name. A CLI set must never
+    // publish it, even if the user pastes the same value into both fields.
+    let provider = hq.secrets();
+    tokio::task::spawn_blocking(move || {
+        provider
+            .put(
+                &SecretName::new("PRIVATE").unwrap(),
+                &ftll_secrets::SecretValue::new(CANARY),
+                Default::default(),
+            )
+            .unwrap();
+    })
+    .await
+    .unwrap();
+    let collision = Command::Config(config::Command::SecretSet {
+        name: "PRIVATE".into(),
+        value: config::SecretValue(CANARY.into()),
+    });
+    assert!(matches!(app.command(collision).await, Err(error) if error.code == ErrorCode::Conflict));
     let name = "DEPLOY";
     let call = |id: &str, args: Value| ToolCall {
         request: RequestId(id.into()),
@@ -758,6 +777,7 @@ async fn dispatch_uses_the_link_scope_and_latest_value_and_keeps_only_scrubbed_o
 
     let listed = run(call("list", json!({"action":"list"}))).await;
     assert!(!listed.error && listed.text.contains(name) && !listed.text.contains(CANARY));
+    assert!(!listed.text.contains("PRIVATE"));
     assert!(
         run(call("spoof", json!({"action":"list","thread":thread.id})))
             .await

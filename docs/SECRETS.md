@@ -327,6 +327,8 @@ stderr for these entries and checks MCP replies for the values before returning 
 - The commander tries the old loadout key once before starting services. A successful migration
   replaces the old ciphertext with a reference. A missing key or conflicting value leaves the
   old row sealed and unusable. Set the affected name again to supply the intended value.
+  If a private key already uses that name, remove the old loadout entry with `ftll secret rm NAME`,
+  choose a new name for the agent secret and update its references. The private key stays private.
 - The commander opens the Vault if an older build selected a retired store. FTLL keeps the
   references and asks you to replace the values. It does not run the retired program. A configured
   operator helper stays available. Switching to the Vault leaves its values in the external store.

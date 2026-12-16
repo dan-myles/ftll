@@ -78,6 +78,27 @@ fn policy_scope(scope: secret::Scope) -> Scope {
     }
 }
 
+/// A provider reference can predate the agent namespace. Neither a CLI upsert nor a
+/// private-input answer can claim that name, even when the provider uses another store.
+fn check_agent_name(core: &Core, name: &str) -> Result<(), RpcError> {
+    let reserved = core
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_refs WHERE name = ?1)
+             AND NOT EXISTS(SELECT 1 FROM config_secrets WHERE name = ?1 AND length(sealed) = 0)",
+            [name],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(internal)?;
+    if reserved {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "A private key uses this name. Choose another name.",
+        ));
+    }
+    Ok(())
+}
+
 /// The same core lock covers the name check, the first seal and publication of the reference.
 pub(crate) fn create(
     core: &Core,
@@ -86,16 +107,7 @@ pub(crate) fn create(
     scope: secret::Scope,
 ) -> Result<SecretRef, RpcError> {
     let key = key(name)?;
-    if super::references(core.conn())
-        .map_err(internal)?
-        .iter()
-        .any(|r| r.name == key)
-    {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "This name is taken. Refresh and use Replace.",
-        ));
-    }
+    check_agent_name(core, name)?;
     vault(core)?
         .put_scoped(
             &key,
@@ -129,6 +141,7 @@ pub(crate) fn save(
     create_only: bool,
 ) -> Result<Option<SecretRef>, RpcError> {
     let key = key(name)?;
+    check_agent_name(core, name)?;
     let vault = vault(core)?;
     let value = SecretValue::new(value);
     let metadata = Metadata {
@@ -139,7 +152,7 @@ pub(crate) fn save(
         Ok(reference) => Ok(Some(reference)),
         Err(SecretError::Exists { .. }) => {
             let (reference, _, old) = vault.scoped(&key).map_err(super::refused)?;
-            if create_only && (reference.metadata.owner != "loadout" || old.expose() != value.expose()) {
+            if reference.metadata.owner != "loadout" || (create_only && old.expose() != value.expose()) {
                 return Err(RpcError::new(
                     ErrorCode::Conflict,
                     "This name already exists in the vault.",
@@ -445,7 +458,7 @@ pub(crate) fn build(core: &Core, machine: &MachineId, id: &str) -> Result<Enviro
 }
 
 /// Try the old key once. On denial or a name clash the encrypted row stays recoverable, but
-/// can't accidentally resolve to someone else's value. An explicit set replaces it.
+/// can't accidentally resolve to someone else's value. Private names stay reserved.
 pub(crate) async fn migrate(commander: &Commander) {
     let pending = commander
         .read(|core| -> crate::Result<_> {
@@ -479,7 +492,7 @@ pub(crate) async fn migrate(commander: &Commander) {
                     tx.commit().map_err(internal)
                 })();
                 if migrated.is_err() {
-                    tracing::warn!(%name, "Could not migrate a loadout secret. Set it again.");
+                    tracing::warn!(%name, "Could not migrate a loadout secret. Set it again, using a new name if a private key already uses this one.");
                 }
             }
             Ok(())
@@ -534,6 +547,10 @@ mod tests {
             .read(|core| {
                 assert_eq!(local(core, "_TOKEN", "catalog").unwrap(), "old-canary");
                 assert!(local(core, "CLASH", "catalog").is_err());
+                // A CLI upsert must also leave the unrelated Vault row alone.
+                assert!(save(core, "CLASH", "replacement", false).is_err());
+                let (_, _, held) = vault(core).unwrap().scoped(&key("CLASH").unwrap()).unwrap();
+                assert!(held.expose() == "unrelated");
                 let rows = store::secrets(core.conn()).unwrap();
                 assert!(rows["_TOKEN"].sealed.is_empty());
                 assert!(!rows["CLASH"].sealed.is_empty());

@@ -172,6 +172,7 @@ impl SecretStore for Unopened {
 pub struct Secrets {
     dir: PathBuf,
     store: RwLock<(Store, Arc<dyn SecretStore>)>,
+    provider_edit: Mutex<()>,
     inner: Arc<Mutex<Inner>>,
 }
 
@@ -181,6 +182,7 @@ impl Secrets {
         Self {
             dir: dir.to_owned(),
             store: RwLock::new((choice, store)),
+            provider_edit: Mutex::new(()),
             inner,
         }
     }
@@ -561,37 +563,40 @@ pub async fn command(
             crate::loadout::remove_secret(commander, id, name, revision).await?;
             Command::Overview
         }
-        Command::Set { ref name, .. } | Command::Remove { ref name, .. }
-            if ftll_protocol::config::is_secret_name(name) =>
-        {
-            // Old provider references may have names that look like environment variables.
-            // Re-entering one must neither publish it to agents nor edit a loadout by mistake.
-            let key = name.clone();
-            let private = commander
-                .read(move |core| {
-                    core.conn().query_row(
-                        "SELECT EXISTS(SELECT 1 FROM secret_refs WHERE name = ?1)
-                        AND NOT EXISTS(SELECT 1 FROM config_secrets WHERE name = ?1)",
-                        [key],
-                        |row| row.get::<_, bool>(0),
-                    )
-                })
-                .await
-                .map_err(delivery::internal)?;
-            if !private {
-                return Err(RpcError::new(
-                    ErrorCode::Conflict,
-                    "Refresh Secrets before editing an agent secret.",
-                ));
-            }
-            command
-        }
         other => other,
     };
     let commander = commander.clone();
     tokio::task::spawn_blocking(move || {
         let secrets = commander.secrets_state();
         let name = |name: &str| SecretName::new(name).map_err(refused);
+        // Keep a legacy private reference reserved until its write finishes. A second
+        // Settings client must not remove it between the check and the helper call.
+        let edit = command.changes().then(|| {
+            secrets
+                .provider_edit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        });
+        if let Command::Set { name, .. } | Command::Remove { name, .. } = &command
+            && ftll_protocol::config::is_secret_name(name)
+        {
+            let private = secrets
+                .run(|conn| {
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM secret_refs WHERE name = ?1)
+                         AND NOT EXISTS(SELECT 1 FROM config_secrets WHERE name = ?1)",
+                        [name],
+                        |row| row.get::<_, bool>(0),
+                    )
+                })
+                .map_err(refused)?;
+            if !private {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "Refresh Secrets before editing an agent secret.",
+                ));
+            }
+        }
         match command {
             Command::Create { .. } | Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
             Command::Overview => {}
@@ -606,6 +611,7 @@ pub async fn command(
             }
             Command::Remove { name: which, .. } => secrets.remove(&name(&which)?).map_err(refused)?,
         }
+        drop(edit);
         secrets
             .overview()
             .map(|overview| ftll_protocol::Reply::Secret(Reply::Overview(overview)))
