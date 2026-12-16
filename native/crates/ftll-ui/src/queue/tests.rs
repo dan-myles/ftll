@@ -145,6 +145,35 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
     );
 }
 
+#[test]
+fn commander_gets_the_selected_action_from_the_inbox() {
+    for (index, label) in ["Approve", "Decline"].into_iter().enumerate() {
+        let (mut rt, sent, _) = runtime(|s| {
+            super::scenes::question(s);
+            let e = s
+                .store
+                .queue
+                .as_mut()
+                .unwrap()
+                .entries
+                .iter_mut()
+                .find(|e| e.key == "notice:n:merge")
+                .unwrap();
+            e.key = "chief:42".into();
+            e.options = vec!["Approve".into(), "Decline".into()];
+            e.other = false;
+            e.recommended = None;
+            s.open_entry("chief:42".into());
+        });
+        press(&mut rt, &format!("option-chief:42-0-{index}"));
+        press(&mut rt, "submit-chief:42");
+        assert_eq!(
+            answers(&sent),
+            [("chief:42".into(), Answer::Text { text: label.into() })]
+        );
+    }
+}
+
 /// Changing requests moves both the top (a note above the card) and the
 /// bottom (the answers). Reverse partway through to check the handover too.
 #[test]
