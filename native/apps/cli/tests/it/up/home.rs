@@ -1,0 +1,62 @@
+//! A real window on an empty fleet, then a Git project and its first two threads.
+//! Run scripts/e2e/macos.sh up::home::start_a_thread_and_return_to_recent_work.
+
+use ftll_protocol::{Command, Reply};
+
+use super::construct::{capture, fleet};
+use super::git::git;
+use super::macos::Desktop;
+use crate::e2e_captain::project;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop, Git and ftll-desktop next to ftll"]
+async fn start_a_thread_and_return_to_recent_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let mut desktop = Desktop::open_at(&root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    capture(&mut desktop, "empty-browse", "first-project").await;
+    desktop.click("main", "empty-create").await;
+    desktop.wait("main", "new-project-name").await;
+    desktop.click("main", "new-project-cancel").await;
+
+    let folder = root.join("garden");
+    git(&root, &["init", "-q", "-b", "main", "garden"]);
+    git(
+        &folder,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "First planting",
+        ],
+    );
+    let garden = project(&mut app, &folder).await;
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: garden.id,
+            title: Some("Planting calendar".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("the first thread")
+    };
+    let id = thread.id;
+    let row = format!("home-recent-thread-{id}");
+    capture(&mut desktop, &row, "home").await;
+    desktop.click("main", "home-new-thread").await;
+    desktop.wait("main", "composer-input").await;
+    let recent = format!("recent-thread-{id}");
+    capture(&mut desktop, &recent, "new-thread").await;
+    desktop.click("main", &recent).await;
+    desktop.wait("main", &format!("title-of-{id}")).await;
+    println!("Opened Planting calendar from the new thread in garden");
+    desktop.quit().await;
+}
