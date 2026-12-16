@@ -78,7 +78,7 @@ pub fn phrase(th: &Theme, words: &str) -> El {
         .role("group")
         .label(format!("{}: {}", th.word("Phrase"), words.join(" ")))
         .w_full()
-        .radius(10.)
+        .radius(brand::RADIUS_PHRASE)
         .fill(p.well)
         .border(1., p.border)
         .children(words.chunks(3).enumerate().map(|(r, three)| {

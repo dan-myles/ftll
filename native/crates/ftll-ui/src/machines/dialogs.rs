@@ -390,6 +390,48 @@ fn system_name(system: &str) -> &str {
     }
 }
 
+pub(crate) fn approval_wait(s: &State, th: &Theme, asking: &super::Asking) -> El {
+    let name = asking.nearby.name.as_str();
+    let patience = ftll_client::remote::ASK_PATIENCE.as_secs_f64();
+    let left = (patience - (s.onboarding.now - asking.since).max(0.0)).clamp(0.0, patience) as u64;
+
+    row()
+        .key("connect-waiting")
+        .w_full()
+        .gap(space::X3)
+        .center_y()
+        .child(parts::thinking(
+            th,
+            dither::id::HOST,
+            s.appearance.pacer.tick(),
+            th.ink3,
+        ))
+        .child(
+            text::clipped(
+                th,
+                localized!(
+                    th,
+                    "Waiting for {name} to approve",
+                    "Esperando a que {name} apruebe"
+                ),
+                text::UI,
+            )
+            .color(th.ink2)
+            .grow(1.)
+            .shrink()
+            .min_w(0.),
+        )
+        .child(
+            text::line(
+                th,
+                // Whole minutes: a seconds count would draw between the pacer's steps.
+                localized!(th, "{} min left", "quedan {} min", left.div_ceil(60)),
+                text::FIGURE,
+            )
+            .color(th.ink3),
+        )
+}
+
 /// Roles (O2): waiting for the commander found on the LAN to let this app in: the words to
 /// compare there, a live line with the time left, and on a refusal or timeout what happened and
 /// Ask again.
@@ -412,43 +454,7 @@ fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
             "Contactando con {name} en esta red."
         ),
     };
-    let patience = ftll_client::remote::ASK_PATIENCE.as_secs_f64();
-    let left = (patience - (s.onboarding.now - asking.since).max(0.0)).clamp(0.0, patience) as u64;
-    let waiting = (asking.failed.is_none()).then(|| {
-        row()
-            .key("connect-waiting")
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(parts::thinking(
-                th,
-                dither::id::HOST,
-                s.appearance.pacer.tick(),
-                th.ink3,
-            ))
-            .child(
-                text::line(
-                    th,
-                    localized!(
-                        th,
-                        "Waiting for {name} to approve",
-                        "Esperando a que {name} apruebe"
-                    ),
-                    text::UI,
-                )
-                .color(th.ink2),
-            )
-            .child(el().grow(1.0))
-            .child(
-                text::line(
-                    th,
-                    // Whole minutes: a seconds count would draw between the pacer's steps.
-                    localized!(th, "{} min left", "quedan {} min", left.div_ceil(60)),
-                    text::FIGURE,
-                )
-                .color(th.ink3),
-            )
-    });
+    let waiting = asking.failed.is_none().then(|| approval_wait(s, th, asking));
     let failed = asking
         .failed
         .as_ref()
@@ -601,6 +607,7 @@ fn connect_form(s: &State, th: &Theme) -> Option<(&'static str, Vec<El>)> {
     let busy = connect.busy.is_some();
     let field = text_input(&connect.link, th.text(text::CODE))
         .key("connect-link")
+        .single_line()
         .secure()
         .label(th.tr("Pairing link"))
         .placeholder("ftll://…", th.ink3)

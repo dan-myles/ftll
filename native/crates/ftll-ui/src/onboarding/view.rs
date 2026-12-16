@@ -430,7 +430,8 @@ fn declined(th: &Theme, name: &str, failure: &str) -> El {
         )
 }
 
-fn approve_here(th: &Theme, name: &str, words: &str) -> El {
+fn approve_here(s: &State, th: &Theme, ask: &crate::machines::Asking, words: &str) -> El {
+    let name = ask.nearby.name.as_str();
     let heading = localized!(th, "Approve this Mac on {name}.", "Aprueba este Mac en {name}.");
     let detail = localized!(
         th,
@@ -442,7 +443,13 @@ fn approve_here(th: &Theme, name: &str, words: &str) -> El {
         .w_full()
         .gap(28.)
         .child(header(th, heading, detail))
-        .child(parts::phrase(th, words).key("connect-phrase"))
+        .child(
+            col()
+                .w_full()
+                .gap(12.)
+                .child(parts::phrase(th, words).key("connect-phrase"))
+                .child(crate::machines::dialogs::approval_wait(s, th, ask)),
+        )
         .child(
             row()
                 .center_y()
@@ -472,7 +479,7 @@ fn pair(s: &State, th: &Theme) -> El {
             return declined(th, &ask.nearby.name, failure);
         }
         if let Some(words) = &ask.words {
-            return approve_here(th, &ask.nearby.name, words);
+            return approve_here(s, th, ask, words);
         }
     }
     if connect.asking.is_some() || s.onboarding.step != Step::Welcome {
@@ -534,6 +541,7 @@ fn pair(s: &State, th: &Theme) -> El {
     }
     let field = rune::text_input(&connect.link, th.text(brand::CODE))
         .key("connect-link")
+        .single_line()
         .secure()
         .label(th.tr("Pairing link"))
         .placeholder(

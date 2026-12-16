@@ -1053,7 +1053,9 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
     rt.frame(1. / 60.);
     rt.frame(1. / 60.);
     assert!(rt.find("connect-go").is_some());
+    assert!(rt.state.machines.connect.as_ref().unwrap().link.is_single_line());
     enter(&mut rt);
+    assert!(rt.state.machines.connect.as_ref().unwrap().busy.is_some());
     rt.update(move |s, _| s.follow_link(link));
     key(&mut rt, Key::Escape, Mods::default());
     rt.frame(1. / 60.);
