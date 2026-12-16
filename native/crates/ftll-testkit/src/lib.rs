@@ -146,6 +146,8 @@ pub struct Scripted {
     pub credentials: Mutex<Vec<ftll_backend::StoredCredential>>,
     /// Logins it says are broken, by credential id.
     pub broken: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Meet the next login scan once on entry and again to let it finish.
+    pub pause_problems: Mutex<Option<Arc<tokio::sync::Barrier>>>,
     /// Scripted allowances keyed by the local credential id.
     pub allowances: Mutex<std::collections::BTreeMap<String, Vec<ftll_protocol::credential::Meter>>>,
     /// Removing a credential fails, as if the machine died first.
@@ -311,6 +313,7 @@ impl Scripted {
             rewound: Mutex::default(),
             credentials: Mutex::default(),
             broken: Mutex::default(),
+            pause_problems: Mutex::default(),
             allowances: Mutex::default(),
             refuse_deletes: Default::default(),
             // Thread transfer (H9)
@@ -732,7 +735,18 @@ impl Backend for Scripted {
                 }
                 CredentialAnswer::Done
             }
-            CredentialOp::Problems { .. } => CredentialAnswer::Problems(self.broken.lock().unwrap().clone()),
+            CredentialOp::Problems { .. } => {
+                let pause = self.pause_problems.lock().unwrap().take();
+                if let Some(pause) = pause {
+                    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                        pause.wait().await;
+                        pause.wait().await;
+                    })
+                    .await
+                    .expect("release the paused login scan");
+                }
+                CredentialAnswer::Problems(self.broken.lock().unwrap().clone())
+            }
             CredentialOp::Usage { local, .. } => CredentialAnswer::Usage(
                 self.allowances
                     .lock()
