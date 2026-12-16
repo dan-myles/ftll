@@ -377,7 +377,7 @@ pub(crate) fn byline(th: &Theme, item: &ftll_protocol::TurnItem) -> El {
         .gap(10.)
         .pb(space::X2)
         .child(brand::construct(th, 34.))
-        .child(text::line(th, th.tr("Construct"), brand::geist(16., 550., 24.)).color(palette(th).foreground))
+        .child(text::line(th, th.tr("Construct"), brand::SECTION).color(palette(th).foreground))
         .children(item.started_at.map(|at| {
             text::line(th, date(at, "%-I:%M %p"), brand::geist(12., 400., 18.))
                 .color(palette(th).muted_foreground)
