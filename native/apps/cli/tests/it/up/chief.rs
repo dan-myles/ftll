@@ -139,9 +139,9 @@ async fn transcript(app: &mut Client, thread: &ThreadId) -> ftll_protocol::Threa
 
 async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action: &str) -> String {
     println!("Asking for {tool} {action}.");
-    // Construct can consult the Inbox or Today while handling a request.
-    // Check those reads below as well as the action the test asked for.
-    gateway_tool_turn(app, thread, text, &[tool, "ftll_queue", "ftll_chief"]).await;
+    let mut allowed = CONTEXT.to_vec();
+    allowed.push(tool);
+    gateway_tool_turn(app, thread, text, &allowed).await;
     let log = transcript(app, thread).await;
     let run = log.runs.last().unwrap();
     let mut calls = Vec::new();
@@ -154,7 +154,7 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
                 output: Some(output),
                 ..
             } if name == tool && input["action"] == action => calls.push(output.clone()),
-            TurnItemBody::Tool { name, input, .. } => check_lookup(name, input),
+            TurnItemBody::Tool { name, input, .. } => check_context(name, input),
             TurnItemBody::AssistantMessage { text, .. } if !text.trim().is_empty() => answered = true,
             _ => {}
         }
@@ -164,15 +164,45 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
     calls.pop().unwrap()
 }
 
-fn check_lookup(name: &str, input: &serde_json::Value) {
+// Construct's charter asks it to read delegated results and keep NOTES.md current.
+// Check the actual actions in the transcript, including on automatic wakes.
+const CONTEXT: &[&str] = &["ftll_queue", "ftll_chief", "ftll_captain_drive", "ftll_thread"];
+
+fn check_context(name: &str, input: &serde_json::Value) {
+    let action = input["action"].as_str();
+    let expected = match (name, action) {
+        ("ftll_queue", Some("list"))
+        | ("ftll_chief", Some("today" | "activity" | "follow_ups"))
+        | ("ftll_captain_drive", Some("list" | "read" | "history"))
+        | ("ftll_thread", Some("list" | "search" | "read")) => true,
+        ("ftll_captain_drive", Some("write" | "append")) => input["path"] == captain::NOTES,
+        _ => false,
+    };
+    assert!(expected, "unexpected {name} action {action:?}");
+}
+
+async fn wake(app: &mut Client, thread: &ThreadId, expected: &[&str]) -> ftll_protocol::Run {
+    let run = gateway_reply(app, thread, CONTEXT).await.0;
+    let log = transcript(app, thread).await;
+    let mut delivered = false;
+    let mut replied = false;
+    for item in log.items.iter().filter(|item| item.run.as_ref() == Some(&run)) {
+        match &item.body {
+            TurnItemBody::UserMessage { text, .. } => {
+                delivered |= expected.iter().all(|part| text.contains(part))
+            }
+            TurnItemBody::AssistantMessage { text, .. } => replied |= !text.trim().is_empty(),
+            TurnItemBody::Tool { name, input, .. } => check_context(name, input),
+            _ => {}
+        }
+    }
     assert!(
-        matches!(
-            (name, input["action"].as_str()),
-            ("ftll_queue", Some("list")) | ("ftll_chief", Some("today" | "activity"))
-        ),
-        "unexpected {name} action {:?}",
-        input["action"]
+        delivered && replied,
+        "Construct answered the wake for {expected:?}"
     );
+    let last = log.runs.into_iter().next_back().unwrap();
+    assert_eq!(last.id, run);
+    last
 }
 
 fn receipt(output: &str) -> u64 {
@@ -616,16 +646,8 @@ async fn pause(app: &mut Client, thread: &ThreadId, project: &ProjectId) {
     let resume_at = ftll_store::now();
     let resumed = state(app, chief::Command::Resume).await;
     assert_ne!(resumed.state, chief::State::Paused);
-    let run = gateway_reply(app, thread, &[]).await.0;
-    let after = transcript(app, thread).await;
-    let wake = after.runs.last().unwrap();
-    assert_eq!(wake.id, run);
-    assert!(wake.started_at >= resume_at);
-    let mut messages = after.items.iter().filter(|i| i.run.as_ref() == Some(&wake.id));
-    assert!(messages.any(|i| matches!(
-        &i.body, TurnItemBody::UserMessage { text, .. }
-            if text.contains("declined") && text.contains("pr.act")
-    )));
+    let reply = wake(app, thread, &["declined", "pr.act"]).await;
+    assert!(reply.started_at >= resume_at);
     println!("Pause blocked delegation. Resume delivered the held decision to Construct.");
 }
 
@@ -686,21 +708,8 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
     check_card(&entry, thread);
     let key = entry.key;
     returned(&mut observer, thread, &key).await;
-    // Construct may check the Inbox and Today before writing the brief.
-    // Its own decisions are human-only. Verify it left ours for the desktop.
-    let brief = gateway_reply(app, thread, &["ftll_queue", "ftll_chief"]).await.0;
-    let log = transcript(app, thread).await;
-    let mut delivered = false;
-    let mut replied = false;
-    for item in log.items.iter().filter(|item| item.run.as_ref() == Some(&brief)) {
-        match &item.body {
-            TurnItemBody::UserMessage { text, .. } => delivered = text.contains("The user returned"),
-            TurnItemBody::AssistantMessage { text, .. } => replied |= !text.trim().is_empty(),
-            TurnItemBody::Tool { name, input, .. } => check_lookup(name, input),
-            _ => {}
-        }
-    }
-    assert!(delivered && replied, "Construct posted a catch-up in chat");
+    // Construct must leave the decision open for the desktop user.
+    wake(app, thread, &["The user returned"]).await;
     assert!(result.contains(&key));
     let mut observer = client(up, root).await;
     assert_eq!(decision(&mut observer).await.key, key);
@@ -734,11 +743,7 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
     })
     .await
     .expect("Approve deleted the disposable thread");
-    let approved = gateway_reply(app, thread, &[]).await.0;
-    let log = transcript(app, thread).await;
-    assert!(log.items.iter().any(|item| item.run.as_ref() == Some(&approved)
-        && matches!(&item.body, TurnItemBody::UserMessage {text, ..}
-            if text.contains("approved") && text.contains("thread.delete"))));
+    wake(app, thread, &["approved", "thread.delete"]).await;
     let Reply::Chief(chief::Reply::Activity { entries }) = app
         .command(Command::Chief(chief::Command::Activity))
         .await
@@ -808,6 +813,17 @@ async fn construct_delegates_with_limits_and_dreams() {
     .await
     .unwrap();
     snapshot(&mut app, &thread).await;
+    // Give the nightly worker a cross-project fact worth keeping, independent of
+    // how much of the day's activity the model considers useful tomorrow.
+    app.command(Command::Captain(captain::Command::DriveWrite {
+        captain: captain::CaptainId(chief::ID.into()),
+        path: captain::NOTES.into(),
+        text: "The website imports the ledger's CSV export every Friday. Both projects use UTC dates. \
+            Local dates caused incorrect totals twice. Both teams fixed this by normalizing to UTC before export.".into(),
+        expected_revision: 0,
+    }))
+    .await
+    .unwrap();
     let prompt = "What's running? Call ftll_chief with action today and give me a one-sentence answer.";
     let today = ask(&mut app, &thread, prompt, "ftll_chief", "today").await;
     assert!(today.contains("running") && today.contains("online"), "{today}");
