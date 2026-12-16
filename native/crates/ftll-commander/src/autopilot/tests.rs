@@ -58,10 +58,11 @@ fn linked(core: &mut Core) -> ThreadId {
 }
 
 fn due(core: &Core) -> (Binding, i64) {
-    let Next::Read(binding, revision, _) = next(core).unwrap() else {
+    let Next::Read(mut batch) = next(core).unwrap() else {
         panic!("expected a scheduled read")
     };
-    (binding, revision)
+    let read = batch.pop().unwrap();
+    (read.binding, read.revision)
 }
 
 #[test]
@@ -186,7 +187,13 @@ fn a_review_decision_leaves_independent_work_and_bounded_retries() {
     for n in 2..=9 {
         job.record(Read::Open(view.clone()), n);
     }
-    assert_eq!(job.interval, 10 * MINUTE);
+    assert_eq!(job.interval, MINUTE);
+    view.updated = Some(-31 * MINUTE);
+    job.record(Read::Open(view.clone()), 9);
+    assert_eq!(job.interval, 5 * MINUTE);
+    view.pending_checks = true;
+    job.record(Read::Open(view.clone()), 9);
+    assert_eq!(job.interval, MINUTE);
     assert_eq!(job.decisions.len(), 1);
     job.attempts.insert("check/ci/tests".into(), 3);
     view.head = "c".repeat(40);
@@ -366,6 +373,8 @@ async fn the_owner_tool_cannot_approve_its_own_start_and_only_complete_evidence_
 
 fn failing() -> Observation {
     Observation {
+        updated: None,
+        pending_checks: false,
         id: "P".into(),
         head: "a".repeat(40),
         base: "b".repeat(40),

@@ -1882,9 +1882,9 @@ mod actions {
         assert_eq!(hours(prs.due_in(&thread.id)), Some(1));
         assert_eq!(o.pr_pass().await, 0);
 
-        // Failing reads back off: two hours, four, then the six-hour cap.
+        // Failing reads start at one interval and double to the six-hour cap.
         gh.set("fail", true);
-        for expected in [2, 4, 6, 6] {
+        for expected in [1, 2, 4, 6, 6] {
             prs.due_now(&thread.id);
             assert_eq!(o.pr_pass().await, 1);
             assert_eq!(hours(prs.due_in(&thread.id)), Some(expected));
@@ -1908,6 +1908,29 @@ mod actions {
             Some(1),
             "a good read ends the backoff"
         );
+
+        // A close can still reopen for one day. Keep the first closure time
+        // across quiet reads. Reopening clears that mark for the next close.
+        gh.view(&pr_json("CLOSED", PASSING, "", ""));
+        prs.due_now(&thread.id);
+        assert_eq!(o.pr_pass().await, 1);
+        assert_eq!(pr_of(&daemon, &thread.id).await.unwrap().state, PrState::Closed);
+        let id = thread.id.clone();
+        let cutoff = o
+            .read(move |store| store.pr_mark(&id, "closed:12:"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            o.read(move |store| store.threads_with_live_prs(cutoff))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        gh.view(&pr_json("OPEN", PASSING, "", ""));
+        prs.due_now(&thread.id);
+        assert_eq!(o.pr_pass().await, 1);
+        assert_eq!(pr_of(&daemon, &thread.id).await.unwrap().state, PrState::Open);
 
         // Merged: read once more, then never again.
         gh.view(&pr_json("MERGED", PASSING, "", ""));

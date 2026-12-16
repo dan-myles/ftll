@@ -13,14 +13,20 @@ use super::{CACHE_BYTES, Millis, lock};
 const CACHE: Subject = Subject {
     name: "github",
     legacy: &[],
-    steps: &["
+    steps: &[
+        "
         CREATE TABLE github_revisions (scope BLOB PRIMARY KEY, revision INTEGER NOT NULL);
         CREATE TABLE github_cache (
             key BLOB PRIMARY KEY, scope BLOB NOT NULL, at INTEGER NOT NULL,
             etag TEXT, modified TEXT, body BLOB NOT NULL
         );
         CREATE INDEX github_by_time ON github_cache(at);
-    "],
+    ",
+        "
+        ALTER TABLE github_cache ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE github_cache ADD COLUMN poll_after INTEGER NOT NULL DEFAULT 0;
+    ",
+    ],
 };
 
 pub(super) type Key = [u8; 32];
@@ -33,6 +39,8 @@ pub(super) struct Cache {
 
 pub(super) struct Entry {
     pub at: Millis,
+    pub verified: Millis,
+    pub poll_after: Millis,
     pub etag: Option<String>,
     pub modified: Option<String>,
     pub body: Vec<u8>,
@@ -89,7 +97,7 @@ impl Cache {
             let revision = revision(db, scope)?;
             let entry = db
                 .query_row(
-                    "SELECT at,etag,modified,body FROM github_cache
+                    "SELECT at,etag,modified,body,verified,poll_after FROM github_cache
                  WHERE key=?1 AND scope=?2 AND at>?3 AND at<=?4 AND length(body)<=?5",
                     params![key, scope, now - HOUR, now, CACHE_BYTES],
                     |r| {
@@ -98,6 +106,8 @@ impl Cache {
                             etag: r.get(1)?,
                             modified: r.get(2)?,
                             body: r.get(3)?,
+                            verified: r.get(4)?,
+                            poll_after: r.get(5)?,
                         })
                     },
                 )
@@ -114,10 +124,11 @@ impl Cache {
                 return Ok(());
             }
             tx.execute(
-                "INSERT INTO github_cache(key,scope,at,etag,modified,body) VALUES(?,?,?,?,?,?)
+                "INSERT INTO github_cache(key,scope,at,etag,modified,body,verified,poll_after) VALUES(?,?,?,?,?,?,?,?)
                  ON CONFLICT(key) DO UPDATE SET at=excluded.at, etag=excluded.etag,
-                    modified=excluded.modified,body=excluded.body WHERE excluded.at>=github_cache.at",
-                params![key, scope, entry.at, entry.etag, entry.modified, entry.body],
+                    modified=excluded.modified,body=excluded.body,verified=excluded.verified,
+                    poll_after=excluded.poll_after WHERE excluded.at>=github_cache.at",
+                params![key, scope, entry.at, entry.etag, entry.modified, entry.body, entry.verified, entry.poll_after],
             )?;
             tx.execute(
                 "DELETE FROM github_cache WHERE at<=?1 OR rowid IN (
@@ -129,6 +140,18 @@ impl Cache {
                 params![entry.at - HOUR, CACHE_BYTES],
             )?;
             tx.commit()
+        })
+        .await
+    }
+
+    /// Share a successful fingerprint across satellites without moving the full-read deadline.
+    pub async fn verified(&self, scope: Key, key: Key, at: Millis, now: Millis) {
+        self.run(move |db| {
+            db.execute(
+                "UPDATE github_cache SET verified=max(verified,?4) WHERE scope=?1 AND key=?2 AND at=?3",
+                params![scope, key, at, now],
+            )?;
+            Ok(())
         })
         .await
     }

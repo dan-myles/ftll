@@ -22,6 +22,7 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The first wait after a failed fetch, doubling to [`BACKOFF_MAX`].
 const BACKOFF: Duration = Duration::from_secs(60);
 const BACKOFF_MAX: Duration = Duration::from_secs(30 * 60);
+const PULLS: &str = "+refs/pull/*/head:refs/remotes/origin/pr/*";
 /// Where the mirrors live, under the commander's data folder.
 pub const FOLDER: &str = "repos";
 
@@ -42,9 +43,55 @@ pub(crate) struct State {
     failed: Option<(Instant, Duration, String)>,
 }
 
+// A fetch is a hint. Only tips read after the last API snapshot can invalidate it.
+// Limit the index on large forges. The regular observations cover the rest.
+#[derive(Clone, Default)]
+pub(super) struct Heads(Arc<Mutex<HashMap<RepoKey, Tips>>>);
+
+struct Tips {
+    at: i64,
+    pulls: HashMap<u64, String>,
+}
+
+impl Heads {
+    pub(super) fn moved(&self, key: &RepoKey, number: u64, previous: &str, since: i64) -> bool {
+        lock(&self.0)
+            .get(key)
+            .is_some_and(|tips| tips.at > since && tips.pulls.get(&number).is_some_and(|tip| tip != previous))
+    }
+
+    pub(super) async fn record(&self, key: &RepoKey, path: &Path, at: i64) {
+        let Ok(list) = git(
+            path,
+            &[
+                "for-each-ref",
+                "--count=8192",
+                "--sort=-version:refname",
+                "--format=%(refname:strip=4) %(objectname)",
+                "refs/remotes/origin/pr",
+            ],
+        )
+        .await
+        else {
+            return;
+        };
+        let pulls = list
+            .lines()
+            .filter_map(|line| {
+                let (number, tip) = line.split_once(' ')?;
+                Some((number.parse().ok()?, tip.to_owned()))
+            })
+            .collect();
+        let mut all = lock(&self.0);
+        all.retain(|_, tips| tips.at > at - 30 * 60_000);
+        all.insert(key.clone(), Tips { at, pulls });
+    }
+}
+
 /// Every mirror on this commander.
 pub struct Mirrors {
     dir: PathBuf,
+    pub(super) heads: Heads,
     repos: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<State>>>>,
     placements: Mutex<HashMap<RepoKey, Arc<tokio::sync::Mutex<()>>>>,
     slots: Semaphore,
@@ -62,6 +109,7 @@ impl Mirrors {
     pub fn new(data: &Path) -> Mirrors {
         Mirrors {
             dir: data.join(FOLDER),
+            heads: Heads::default(),
             repos: Mutex::default(),
             placements: Mutex::default(),
             slots: Semaphore::new(MAX_FETCHES),
@@ -145,8 +193,19 @@ impl Mirrors {
             .map_err(|_| "the construct is stopping".to_owned())?;
         self.asked.fetch_add(1, Ordering::SeqCst);
         let upload_pack = lock(&self.upload_pack).clone();
-        match update(&self.path(key), url, upload_pack.as_deref()).await {
+        let started = ftll_store::now();
+        match update(
+            &self.path(key),
+            url,
+            upload_pack.as_deref(),
+            key.parts().0 == "github.com",
+        )
+        .await
+        {
             Ok(()) => {
+                if key.parts().0 == "github.com" {
+                    self.heads.record(key, &self.path(key), started).await;
+                }
                 state.fetched_at = Some(Instant::now());
                 state.failed = None;
                 Ok(Fetched::Fetched)
@@ -185,7 +244,7 @@ impl Mirrors {
 
 /// Creates the mirror at `path` if it isn't there (a bare clone, so its HEAD names the upstream's
 /// default branch), points it at `url`, and fetches.
-async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(), String> {
+async fn update(path: &Path, url: &str, upload_pack: Option<&str>, github: bool) -> Result<(), String> {
     if !tokio::fs::try_exists(path.join("HEAD"))
         .await
         .map_err(|error| error.to_string())?
@@ -195,16 +254,26 @@ async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(),
             .await
             .map_err(|e| format!("making the mirror's folder: {e}"))?;
         let mut args = vec!["clone", "--bare", "--quiet"];
+        // Clone already maps branches. Add only PR heads here so the first
+        // upload-pack includes them without also downloading test merges.
+        let heads = format!("remote.origin.fetch={PULLS}");
+        if github {
+            args.extend(["--config", &heads]);
+        }
         if let Some(program) = upload_pack {
             args.extend(["--upload-pack", program]);
         }
         let target = path.to_string_lossy().into_owned();
         args.extend([url, target.as_str()]);
         git(parent, &args).await?;
-        // Branches and tags only: `--mirror` would also take every `refs/pull/*` on GitHub.
         git(
             path,
-            &["config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*"],
+            &[
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/heads/*:refs/heads/*",
+            ],
         )
         .await?;
         git(
@@ -225,6 +294,20 @@ async fn update(path: &Path, url: &str, upload_pack: Option<&str>) -> Result<(),
         return Ok(());
     }
     git(path, &["config", "remote.origin.url", url]).await?;
+    if github {
+        // Upgrade existing mirrors in the same fetch. Preserve branches and tags.
+        git(
+            path,
+            &[
+                "config",
+                "--replace-all",
+                "remote.origin.fetch",
+                PULLS,
+                r"^\+refs/pull/",
+            ],
+        )
+        .await?;
+    }
     match upload_pack {
         Some(program) => {
             git(path, &["config", "remote.origin.uploadpack", program]).await?;

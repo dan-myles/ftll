@@ -4,6 +4,7 @@
 mod batch;
 mod cache;
 mod conditional;
+mod feeds;
 pub(crate) use batch::Shape;
 mod policy;
 #[cfg(test)]
@@ -97,6 +98,12 @@ impl Request {
     }
 }
 
+#[derive(Default)]
+struct Receipt {
+    status: u16,
+    poll_after: Millis,
+}
+
 pub struct GitHub {
     base: Mutex<String>,
     http: reqwest::Client,
@@ -106,6 +113,8 @@ pub struct GitHub {
     accounts: Mutex<Accounts>,
     flights: Mutex<Flights>,
     batches: batch::Batches,
+    feeds: feeds::Feeds,
+    pub(super) heads: super::mirror::Heads,
     sent: AtomicU64,
     #[cfg(test)]
     cost: AtomicU64,
@@ -149,6 +158,8 @@ impl GitHub {
             accounts: Mutex::default(),
             flights: Mutex::default(),
             batches: batch::Batches::default(),
+            feeds: feeds::Feeds::default(),
+            heads: Default::default(),
             sent: AtomicU64::new(0),
             #[cfg(test)]
             cost: AtomicU64::new(0),
@@ -317,14 +328,14 @@ impl GitHub {
     }
 
     async fn send(&self, request: &Request, cached: Option<(Key, cache::Snapshot)>) -> Answer {
-        self.send_record(request, cached, &mut 0).await
+        self.send_record(request, cached, &mut Receipt::default()).await
     }
 
     async fn send_record(
         &self,
         request: &Request,
         cached: Option<(Key, cache::Snapshot)>,
-        code: &mut u16,
+        receipt: &mut Receipt,
     ) -> Answer {
         let slot = self.slots.acquire().await.expect("GitHub slots stay open");
         let mut builder = if let Some(payload) = &request.payload {
@@ -358,8 +369,12 @@ impl GitHub {
             .await
             .map_err(|e| Error::Unreachable(e.to_string()))?;
         let status = response.status().as_u16();
-        *code = status;
+        receipt.status = status;
         let headers = response.headers().clone();
+        receipt.poll_after = headers
+            .get("x-poll-interval")
+            .and_then(|v| v.to_str().ok()?.parse::<u32>().ok())
+            .map_or(0, |seconds| Millis::from(seconds) * 1000);
         lock(policy).observe(request.resource, &headers, status, ftll_store::now());
         let bytes = body(response).await;
         let raw = bytes.as_deref().unwrap_or_default();
@@ -390,6 +405,7 @@ impl GitHub {
                 });
             };
             entry.at = now;
+            entry.poll_after = receipt.poll_after;
             let value = parse(status, serde_json::from_slice(&entry.body))?;
             self.cache.put(request.scope, key, revision, entry).await;
             return Ok(value);
@@ -414,6 +430,8 @@ impl GitHub {
             let header = |name: &str| headers.get(name)?.to_str().ok().map(str::to_owned);
             let entry = Entry {
                 at: now,
+                verified: now,
+                poll_after: receipt.poll_after,
                 etag: header("etag"),
                 modified: header("last-modified"),
                 body: bytes,

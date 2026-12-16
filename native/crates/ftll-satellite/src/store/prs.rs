@@ -132,12 +132,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Threads linked to a pull request still open (or a draft), with their last activity.
-    pub fn threads_with_open_prs(&self) -> Result<Vec<ftll_protocol::Thread>> {
+    /// A recently closed PR can reopen. A merge is final.
+    pub fn threads_with_live_prs(&self, since: i64) -> Result<Vec<ftll_protocol::Thread>> {
         let mut statement = self.conn().prepare_cached(
-            "SELECT json FROM threads WHERE json_extract(json, '$.pr.state') IN ('open', 'draft')",
+            "SELECT json FROM threads WHERE json_extract(json, '$.pr.state') IN ('open', 'draft')
+             OR (json_extract(json, '$.pr.state') = 'closed' AND EXISTS (
+                SELECT 1 FROM git_pr_marks m WHERE m.thread = threads.id AND
+                m.key = 'closed:' || json_extract(json, '$.pr.number') || ':' AND m.at > ?1))",
         )?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let rows = statement.query_map([since], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
         for json in rows {
             out.push(serde_json::from_str(&json?)?);
