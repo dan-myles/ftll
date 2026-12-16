@@ -26,7 +26,9 @@ pub(crate) mod group;
 pub mod ops;
 pub mod parse;
 pub mod pr;
+mod preview;
 mod publish;
+mod selection;
 mod upstream;
 // Pull requests (N3)
 pub mod review;
@@ -222,6 +224,7 @@ pub fn is_read(command: &Command) -> bool {
             | Command::GitWorktrees { .. }
             | Command::GitDiff { .. }
             | Command::GitCommits { .. }
+            | Command::GitPushPreview { .. }
             // Git actions
             | Command::GitForge { .. }
             | Command::GitPrRefresh { .. }
@@ -320,6 +323,16 @@ impl<B: Backend> Orchestrator<B> {
                 let diff = ops::diff(self, &set, kind).await?;
                 Ok(Reply::Diff { diff: Box::new(diff) })
             }
+            Command::GitPushPreview { thread } => {
+                let target = self.git_target(&thread).await?;
+                let repo = self.git.repo_lock(&target.common);
+                let _held = repo.lock().await;
+                let status = ops::status(&target.dir, target.worktree).await;
+                let range = preview::Range::read(&target.dir, &status).await?;
+                Ok(Reply::GitPushPreview {
+                    preview: Box::new(range.preview(&target.dir).await?),
+                })
+            }
             Command::GitCommits { thread, limit } => {
                 let target = self.git_target(&thread).await?;
                 Ok(Reply::Commits {
@@ -333,10 +346,23 @@ impl<B: Backend> Orchestrator<B> {
                 action,
                 commit,
                 pr,
+                paths,
+                reviewed,
                 approved_hooks,
             } => {
-                self.git_action(request, thread, action, commit, pr, approved_hooks)
-                    .await
+                self.git_action(
+                    request,
+                    thread,
+                    action,
+                    commit,
+                    pr,
+                    actions::Review {
+                        paths,
+                        reviewed,
+                        approved_hooks,
+                    },
+                )
+                .await
             }
             Command::GitForge { thread } => {
                 let target = self.git_target(&thread).await?;

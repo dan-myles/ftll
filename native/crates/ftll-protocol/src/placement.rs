@@ -223,6 +223,7 @@ impl MachineCommand {
             | C::GitWorktreeRemove { thread, .. }
             | C::GitDiff { thread, .. }
             | C::GitCommits { thread, .. }
+            | C::GitPushPreview { thread }
             // Approvals
             | C::QuestionRespond { thread, .. }
             | C::ThreadRuntimeModeSet { thread, .. }

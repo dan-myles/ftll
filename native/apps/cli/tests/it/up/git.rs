@@ -135,6 +135,8 @@ async fn branches_and_a_watched_pull_request() {
     assert!(!subject.is_empty() && !title.is_empty());
     let Reply::GitActionDone { done } = app
         .command(Command::GitAction {
+            paths: None,
+            reviewed: None,
             thread: id.clone(),
             action,
             commit: message.commit,
@@ -334,6 +336,7 @@ async fn gateway_grouped_turn_restores_both_repositories() {
     assert_eq!(plan.yours, 0);
     let Reply::Repo(repo::Reply::Restored { restored }) = app
         .command(Command::Repo(repo::Command::GitRestore {
+            paths: None,
             thread: thread.id,
             run,
             expect: plan.now,

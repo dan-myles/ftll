@@ -279,6 +279,8 @@ async fn clients() {
     git(dir, &["checkout", "-qb", "fix"]);
     git(dir, &["commit", "--allow-empty", "-qm", "fix"]);
     let push = Command::GitAction {
+        paths: None,
+        reviewed: None,
         thread: thread.id,
         action: GitAction::Push,
         commit: None,

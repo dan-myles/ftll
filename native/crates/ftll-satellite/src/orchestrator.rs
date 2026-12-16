@@ -836,6 +836,7 @@ impl<B: Backend> Orchestrator<B> {
             | Command::GitWorktreeRemove { .. }
             | Command::GitDiff { .. }
             | Command::GitCommits { .. }
+            | Command::GitPushPreview { .. }
             // Git actions
             | Command::GitMessage { .. }
             | Command::GitAction { .. }

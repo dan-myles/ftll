@@ -531,8 +531,13 @@ impl<B: Backend> Orchestrator<B> {
             C::GitRestorePlan { thread, run } => R::RestorePlan {
                 plan: self.restore_plan(thread, run).await?,
             },
-            C::GitRestore { thread, run, expect } => R::Restored {
-                restored: self.restore(&request, thread, run, expect).await?,
+            C::GitRestore {
+                thread,
+                run,
+                expect,
+                paths,
+            } => R::Restored {
+                restored: self.restore(&request, thread, run, expect, paths).await?,
             },
             C::GitRestoreUndo { thread, kept } => R::Restored {
                 restored: self.restore_undo(&request, thread, kept).await?,

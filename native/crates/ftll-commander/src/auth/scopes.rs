@@ -70,6 +70,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitWorktrees { .. }
         | Command::GitDiff { .. }
         | Command::GitCommits { .. }
+        | Command::GitPushPreview { .. }
         // Git actions
         | Command::GitForge { .. }
         | Command::GitPrResolve { .. }

@@ -530,6 +530,8 @@ impl State {
             if self
                 .actions_send(
                     Command::GitAction {
+                        paths: None,
+                        reviewed: None,
                         thread: thread.clone(),
                         action,
                         commit: None,
@@ -711,6 +713,8 @@ impl State {
             draft: sheet.draft,
         });
         let command = Command::GitAction {
+            paths: None,
+            reviewed: None,
             thread: sheet.thread.clone(),
             action: sheet.action,
             commit,

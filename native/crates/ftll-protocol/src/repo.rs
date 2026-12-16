@@ -394,6 +394,9 @@ pub enum Command {
     /// [`Reply::Restored`].
     #[serde(rename = "git.restore")]
     GitRestore {
+        /// Paths chosen from the reviewed restore plan. Omit to restore every file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paths: Option<Vec<String>>,
         thread: ThreadId,
         run: RunId,
         expect: String,

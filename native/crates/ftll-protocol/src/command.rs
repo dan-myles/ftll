@@ -244,6 +244,10 @@ pub enum Command {
     /// that reads the config only goes on while the project is trusted.
     #[serde(rename = "project.trust.set")]
     ProjectTrustSet { project: ProjectId, trust: ProjectTrust },
+    // Push review
+    /// Read outgoing commits from the local tracking refs. Does not fetch or run hooks.
+    #[serde(rename = "git.push_preview")]
+    GitPushPreview { thread: ThreadId },
     // Git actions
     /// Draft the messages `action` needs, written by the thread's model from its diff and
     /// conversation. Nothing runs: the user edits them and sends `git.action`.
@@ -261,6 +265,12 @@ pub enum Command {
         commit: Option<CommitMessage>,
         #[serde(default)]
         pr: Option<PrText>,
+        /// Literal workspace-relative files to commit. Omit for all changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paths: Option<Vec<String>>,
+        /// The review returned by git.push_preview, when the client showed a push preview.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reviewed: Option<String>,
         // Push hooks (N3)
         /// The digest from a PushHooks reply, after the user agrees to this push.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -589,6 +599,10 @@ pub enum Reply {
     },
     Commits {
         commits: Vec<Commit>,
+    },
+    // Push review
+    GitPushPreview {
+        preview: Box<crate::git::PushPreview>,
     },
     // Git actions
     GitMessage {
