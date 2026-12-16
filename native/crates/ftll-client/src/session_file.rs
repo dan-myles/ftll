@@ -8,6 +8,7 @@ use serde_json::Value;
 mod folder;
 pub(crate) use folder::list;
 pub use folder::{Batch, Session, Sessions};
+pub use tokio::sync::oneshot::error::TryRecvError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
