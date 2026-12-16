@@ -1396,3 +1396,111 @@ fn the_pairing_dialogs_build_within_budget_and_rest() {
         );
     }
 }
+
+/// The commander, the app watching it and 48 satellites. Every link carries enough traffic in
+/// both directions to reach the map's particle cap.
+fn busy_fleet_map() -> Runtime<State> {
+    use ftll_protocol::flows::{FlowKind, Flows, LinkFlow, Peer, Rate};
+    use ftll_protocol::machine::Route;
+    use ftll_ui::fleet::map;
+
+    let mut state = State::default();
+    map::scenes::one(&mut state);
+    let fleet = state.store.fleet.as_mut().unwrap();
+    let mut peers = vec![Peer::Viewer];
+    for i in 0..48 {
+        let mut satellite = fleet.machines[0].clone();
+        let name = format!("busy-{i:02}");
+        satellite.machine.id = name.as_str().into();
+        satellite.machine.name = name;
+        satellite.machine.route = Some(Route::Direct);
+        peers.push(Peer::Machine(satellite.machine.id.clone()));
+        fleet.machines.push(satellite);
+    }
+    let links = peers
+        .into_iter()
+        .map(|peer| LinkFlow {
+            peer,
+            route: Some(Route::Direct),
+            rtt_ms: Some(20),
+            rates: FlowKind::ALL
+                .map(|kind| Rate {
+                    kind,
+                    out_bytes: 200_000_000,
+                    in_bytes: 200_000_000,
+                    out_messages: 10_000,
+                    in_messages: 10_000,
+                })
+                .into(),
+        })
+        .collect();
+    state.apply(Update::Stream {
+        topic: Topic::Flows,
+        item: StreamItem::Flows(Box::new(Flows { at: 1, links })),
+    });
+    let mut rt = runtime(state);
+    rt.track_marks = true;
+    for _ in 0..60 {
+        rt.frame(MAP_FRAME);
+    }
+    assert_eq!(map::placed(&rt.state, [WINDOW.0 / 2., WINDOW.1 / 2.]).len(), 50);
+    assert!(rt.find("map-node-you").is_some());
+    assert!(rt.find("map-traffic").is_some());
+    rt
+}
+
+/// The map wakes at 60 Hz while traffic flows.
+const MAP_FRAME: f64 = 1.0 / 60.0;
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::the_fleet_map_ -- --nocapture --test-threads=1"
+)]
+fn the_fleet_map_moves_its_dots_within_2_ms_without_rebuilding_the_page() {
+    use ftll_ui::fleet::map::MAX_PARTICLES;
+    let _alone = budget_alone();
+    let mut best = Duration::MAX;
+    for _ in 0..3 {
+        let mut rt = busy_fleet_map();
+        let before: Vec<_> = rt.instances.iter().map(|i| i.rect).collect();
+        let rebuilds = rt.stats.rebuilds;
+        let mut frames = Vec::with_capacity(240);
+        for _ in 0..240 {
+            let started = Instant::now();
+            let drawn = rt.frame(MAP_FRAME);
+            frames.push(started.elapsed());
+            assert!(drawn, "the traffic canvas paints each tick");
+        }
+        assert_eq!(rt.stats.rebuilds, rebuilds, "only the canvas needs to change");
+        let moved = rt
+            .instances
+            .iter()
+            .zip(before)
+            .filter(|(i, rect)| i.rect != *rect)
+            .count();
+        assert!(moved >= MAX_PARTICLES, "only {moved} instances moved");
+        best = best.min(emit_spread("map.flowing_frame", MAX_PARTICLES, &mut frames).1);
+    }
+    assert!(best < Duration::from_millis(2), "fleet map best p99 {best:?}");
+}
+
+#[test]
+fn the_fleet_map_rests_without_traffic_and_off_screen() {
+    let mut quiet = State::default();
+    ftll_ui::fleet::map::scenes::quiet(&mut quiet);
+    let mut away = busy_fleet_map();
+    away.update(|s, _| s.fleet_tab(ftll_ui::fleet::Tab::Machines));
+    for (name, mut rt, visible) in [("quiet", runtime(quiet), true), ("off screen", away, false)] {
+        for _ in 0..60 {
+            rt.frame(MAP_FRAME);
+        }
+        rt.settle_all();
+        rt.frame(MAP_FRAME);
+        assert_eq!(rt.find("fleet-map").is_some(), visible, "{name}");
+        assert!(rt.find("map-traffic").is_none());
+        let rebuilds = rt.stats.rebuilds;
+        let draws = (0..120).filter(|_| rt.frame(MAP_FRAME)).count();
+        assert_eq!((draws, rt.stats.rebuilds - rebuilds), (0, 0), "{name}");
+    }
+}
