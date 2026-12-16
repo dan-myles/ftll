@@ -590,7 +590,6 @@ fn heading(th: &Theme, title: &str) -> El {
 }
 
 fn distribution(th: &Theme, key: &str, title: &str, buckets: &[(String, u32)], total: u32) -> El {
-    use rune::AnimExt;
     let p = palette(th);
     col()
         .key(key)
