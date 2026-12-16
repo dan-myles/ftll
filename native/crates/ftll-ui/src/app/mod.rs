@@ -101,6 +101,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
     overlays.extend(crate::scripts::view::overlays(s, under, window));
     // Named swarms (H7): the create sheet.
+    overlays.push(crate::hub::artifacts::sharing::sheet(s, under));
     overlays.push(crate::chief::view::pause(s, under));
     overlays.push(crate::captains::create::overlay(s, under));
     overlays.push(crate::hub::memory::overlay(s, under));

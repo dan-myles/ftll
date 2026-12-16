@@ -21,6 +21,7 @@
 use crate::i18n::Translate;
 pub mod json;
 pub mod scenes;
+pub(crate) mod sharing;
 // H1: the Artifact Studio
 pub mod studio;
 #[cfg(test)]
@@ -82,6 +83,7 @@ pub enum Picture {
     },
     Shown {
         image: Image,
+        original: Option<Arc<[u8]>>,
         width: u32,
         height: u32,
         scale: f32,
@@ -193,6 +195,8 @@ pub struct ArtifactsUi {
 
 #[derive(Default)]
 struct SharePanel {
+    through: Option<u64>,
+    comments: u32,
     generation: String,
     link: Option<String>,
     expires: Option<i64>,
@@ -236,11 +240,14 @@ impl ArtifactsUi {
 
     /// Scenes: `bytes` shown for `key`, decoded before this returns.
     pub fn preload(&mut self, cache: &ImageCache, key: PicKey, bytes: Vec<u8>, scale: f32) {
-        let image = cache.load(bytes);
+        let bytes: Arc<[u8]> = bytes.into();
+        let image = cache.load(bytes.clone());
         let [width, height] = image.wait().unwrap_or([1, 1]);
+        let original = key.dark.is_none().then_some(bytes);
         self.pictures.insert(
             key,
             Picture::Shown {
+                original,
                 image,
                 width,
                 height,
@@ -315,6 +322,7 @@ impl State {
 
     /// Leaves the Artifacts tab for the chat or Memory.
     pub fn close_artifacts(&mut self) {
+        self.hub.artifacts.share = None;
         self.hub.artifacts.shown = false;
         self.hub.artifacts.expanded = false;
     }
@@ -896,11 +904,13 @@ impl State {
                             generation,
                             link,
                             expires,
-                            ..
+                            comments,
                         })) => {
                             panel.generation.clone_from(generation);
                             panel.link.clone_from(link);
                             panel.expires = *expires;
+                            panel.comments = *comments;
+                            panel.through = None;
                         }
                         Err(e) => panel.error = Some(e.message.clone()),
                         _ => panel.error = Some(language.tr("Could not check the link.").into()),
@@ -1023,12 +1033,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         };
         let (width, height, scale) = (*width, *height, *scale);
         let picture = match (bytes, s.hub.artifacts.cache.as_ref()) {
-            (Ok(bytes), Some(cache)) => Picture::Shown {
-                image: cache.load(bytes),
-                width,
-                height,
-                scale,
-            },
+            (Ok(bytes), Some(cache)) => {
+                let bytes: Arc<[u8]> = bytes.into();
+                Picture::Shown {
+                    image: cache.load(bytes.clone()),
+                    original: key.dark.is_none().then_some(bytes),
+                    width,
+                    height,
+                    scale,
+                }
+            }
             (Ok(_), None) => Picture::Failed(s.tr("pictures can't be shown here").into()),
             (Err(why), _) => Picture::Failed(why),
         };

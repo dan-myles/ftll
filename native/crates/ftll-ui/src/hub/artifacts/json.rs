@@ -20,6 +20,7 @@ pub struct Doc {
     pub slug: String,
     pub version: u64,
     pub root: Result<Value, String>,
+    pub expanded: bool,
 }
 
 impl Doc {
@@ -28,6 +29,7 @@ impl Doc {
             slug: slug.to_owned(),
             version,
             root: serde_json::from_str(text).map_err(|e| e.to_string()),
+            expanded: false,
         }
     }
 }
@@ -66,7 +68,12 @@ fn cut(text: String) -> String {
 }
 
 /// The rows of `root` with `toggled` paths flipped from their default, and how many were left out.
-pub fn rows(language: crate::theme::Language, root: &Value, toggled: &HashSet<String>) -> (Vec<Row>, usize) {
+pub fn rows(
+    language: crate::theme::Language,
+    root: &Value,
+    expanded: bool,
+    toggled: &HashSet<String>,
+) -> (Vec<Row>, usize) {
     let mut out = Vec::new();
     let mut left = 0usize;
     let mut stack: Vec<(String, u16, String, &Value)> = vec![("$".into(), 0, String::new(), root)];
@@ -103,8 +110,8 @@ pub fn rows(language: crate::theme::Language, root: &Value, toggled: &HashSet<St
             Value::Bool(b) => (Leaf::Bool, b.to_string(), Vec::new()),
             Value::Null => (Leaf::Null, "null".into(), Vec::new()),
         };
-        let open =
-            (kind == Leaf::Container).then(|| (usize::from(depth) < OPEN_DEPTH) != toggled.contains(&path));
+        let open = (kind == Leaf::Container)
+            .then(|| (expanded || usize::from(depth) < OPEN_DEPTH) != toggled.contains(&path));
         out.push(Row {
             path: path.clone(),
             depth,
@@ -129,7 +136,7 @@ mod tests {
     #[test]
     fn two_levels_open_and_a_toggle_flips_one() {
         let doc: Value = serde_json::json!({ "a": { "b": { "c": 1 } }, "list": [true, null, "x"] });
-        let (rows, left) = rows(crate::theme::Language::English, &doc, &HashSet::new());
+        let (rows, left) = rows(crate::theme::Language::English, &doc, false, &HashSet::new());
         let paths: Vec<&str> = rows.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(
             paths,
@@ -146,7 +153,7 @@ mod tests {
         assert_eq!(rows[2].open, Some(false));
         assert_eq!((rows[3].value.as_str(), left), ("[ 3 items ]", 0));
         let toggled: HashSet<String> = ["$.a.b".to_owned(), "$.list".to_owned()].into();
-        let (rows, _) = super::rows(crate::theme::Language::English, &doc, &toggled);
+        let (rows, _) = super::rows(crate::theme::Language::English, &doc, false, &toggled);
         let paths: Vec<&str> = rows.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(paths, ["$", "$.a", "$.a.b", "$.a.b.c", "$.list"]);
     }

@@ -52,6 +52,11 @@ fn runtime() -> (Runtime<State>, Arc<Recorder>) {
 
 fn press(rt: &mut Runtime<State>, key: &str) {
     assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view(key);
+    });
+    rt.frame(1. / 60.);
     rt.click(key);
     rt.frame(1.0 / 60.0);
 }
@@ -263,12 +268,27 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
             expires: Some(i64::MAX / 2),
         },
     );
-    press(&mut rt, "share-copy");
+    assert!(!rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|text| text.contains("/shared/example"))
+    }));
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.take_copy_request().as_deref(),
+        Some("http://local/shared/example")
+    );
     press(&mut rt, "share-revoke");
     let (revoke, command) = sent(&recorder).last().cloned().unwrap();
     assert!(
         matches!(command, wire::Command::Share {version:2,share:wire::Share::Revoke {generation},..} if generation == "second")
     );
+
+    press(&mut rt, "share-cancel");
 
     // Refresh while still on the newest version, then switch before the read returns.
     rt.update(|s, _| s.open_artifacts());
@@ -406,6 +426,13 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     assert!(rt.find("artifact-json-$.a.b").is_some() && rt.find("artifact-json-$.a.b.c").is_none());
     press(&mut rt, "artifact-json-$.a.b");
     assert!(rt.find("artifact-json-$.a.b.c").is_some(), "a press opens a node");
+    press(&mut rt, "artifact-json-$.a.b");
+    press(&mut rt, "artifact-json-expand");
+    assert!(rt.find("artifact-json-$.a.b.c").is_some());
+    press(&mut rt, "artifact-json-expand");
+    assert!(rt.find("artifact-json-$.a.b.c").is_none());
+    press(&mut rt, "artifact-json-copy");
+    assert_eq!(rt.take_copy_request().as_deref(), Some(r#"{"a":{"b":{"c":1}}}"#));
     press(&mut rt, "artifact-expand");
     assert!(rt.find("artifacts-index").is_none() && rt.find("artifact-reader").is_some());
     // A tight window folds the list into the title's picker.
@@ -484,6 +511,82 @@ fn late_comment_receipts_preserve_the_current_editor() {
     reply(&mut rt, sent, receipt(8));
     assert_eq!(rt.state.hub.artifacts.replying, Some(3));
     assert_eq!(rt.state.hub.artifacts.reply.text, "Let's wait.");
+}
+
+#[test]
+fn downloading_an_image_writes_the_original_bytes_without_sharing() {
+    let (mut rt, _) = runtime();
+    let (saved, completion) = std::sync::mpsc::channel();
+    rt.update(|s, _| {
+        super::scenes::image(s);
+        let waker: rune::Waker = Arc::new(move || {
+            let _ = saved.send(());
+        });
+        s.visuals.set_cache(rune::ImageCache::new(waker.clone()), waker);
+    });
+    rt.frame(0.);
+    rt.settle_all();
+    assert!(rt.find("artifact-share").is_none());
+    press(&mut rt, "artifact-download");
+    let (_, options) = rt.file_dialog().expect("a save panel");
+    assert_eq!(options.file_name.as_deref(), Some("login-shot.png"));
+    let destination = rune::FileHandle::from_bytes("login-shot.png", Vec::new());
+    rt.resolve_file_dialog_handle(Some(destination.clone())).unwrap();
+    rt.frame(1. / 60.);
+    completion
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(
+        destination.read_bytes().unwrap(),
+        include_bytes!("../../../assets/visual/flow-dark.png").as_slice()
+    );
+    rt.update(|s, _| super::scenes::code(s));
+    rt.frame(1. / 60.);
+    assert!(rt.find("artifact-share").is_none());
+    assert!(rt.find("artifact-download").is_none());
+}
+
+#[test]
+fn sharing_includes_only_the_comments_the_reviewer_saw() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| {
+        super::scenes::share(s);
+        s.hub.artifacts.share.as_mut().unwrap().generation = "review".into();
+    });
+    rt.frame(0.);
+    let last = {
+        let open = rt.state.hub.artifacts.open.as_ref().unwrap();
+        open.comments
+            .iter()
+            .rev()
+            .find(|comment| comment.version == open.version.version)
+            .unwrap()
+            .id
+    };
+    assert!(rt.state.hub.artifacts.share.as_ref().unwrap().through.is_none());
+    press(&mut rt, "share-comments");
+    rt.update(|s, _| {
+        let open = s.hub.artifacts.open.as_mut().unwrap();
+        let mut new = open.comments.last().unwrap().clone();
+        new.id += 1;
+        new.version = open.version.version;
+        open.comments.push(new);
+    });
+    rt.frame(1. / 60.);
+    rt.update(|_, tx| tx.focus("share-create", true));
+    rt.frame(1. / 60.);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
+    assert!(matches!(sent(&recorder).last(),
+        Some((_, wire::Command::Share {
+            share: wire::Share::CreateWithComments { generation, through }, ..
+        })) if *through == last && generation == "review"
+    ));
+    press(&mut rt, "share-cancel");
+    assert!(rt.state.hub.artifacts.share.is_none());
 }
 
 /// The design audit runs every scene at 1180; the tab's layout changes at [`super::view::WIDE`],

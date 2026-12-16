@@ -578,7 +578,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
 }
 
 /// A radio or a checkbox, drawn: a 16 pt ring with a dot, or a rounded square with a check.
-pub(super) fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
+pub(crate) fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
     let side = icon::SIZE;
     let edge = if picked { th.ink } else { th.ink3 };
     if multiple {

@@ -749,7 +749,7 @@ pub fn frame(s: &State, th: &crate::theme::Theme, preview: El) -> El {
     let height = studio.height.unwrap_or(FIRST_HEIGHT);
     // A native view draws above all Rune paints, the palette too: the page fades out under it
     // and back after, alive all along (A1's springs).
-    let covered = s.palette.open;
+    let covered = s.palette.open || s.hub.artifacts.share.is_some();
     let mut page = rune::col()
         .key("artifact-studio-page")
         .w_full()
