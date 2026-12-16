@@ -108,6 +108,7 @@ pub struct Onboarding {
     pub opened: f64,
     // Agent
     pub report: Option<Report>,
+    show_checks: bool,
     /// Continue was pressed with an account filled in: it is being added, and the step moves on
     /// once the commander keeps it.
     pub then_continue: bool,
@@ -133,9 +134,14 @@ pub struct Onboarding {
     pub project: Option<Project>,
     /// Repos, not folders (G1): the address typed for the first project.
     pub repo: rune::TextEdit,
+    /// Keep the first choice until another repository finishes cloning.
+    another_repo: bool,
     pub adding: Ask,
     // Machines
     pub pairing: Option<Pairing>,
+    show_machine_qr: bool,
+    online_machines: Option<usize>,
+    map_after_setup: bool,
     pub pairing_ask: Ask,
     /// The machines the commander knew when the link was made, and whether a list is asked for:
     /// one not known before is the one that joined.
@@ -155,6 +161,8 @@ pub struct Onboarding {
     pub trouble: Option<String>,
     /// Done's "Start FTLL when you log in", once the user changed it (on by default).
     pub login: Option<bool>,
+    login_decided: bool,
+    tour_after_login: bool,
     /// When the login service install started, until it answers.
     pub installing_service: Option<f64>,
     /// The service is installed and runs this Mac's FTLL.
@@ -214,7 +222,7 @@ impl Onboarding {
     /// Whether anything on this step is running: the live dither steps and the button waits.
     pub fn running(&self) -> bool {
         match self.step {
-            Step::Welcome => self.starting.is_some() || self.linking.is_some(),
+            Step::Welcome => self.starting.is_some() || self.started || self.linking.is_some(),
             Step::Done => self.installing_service.is_some(),
             Step::Agent => self.doctor.busy() || self.fixing.busy(),
             Step::Import => self.scanning.busy() || self.applying.busy(),
@@ -230,11 +238,19 @@ impl Onboarding {
         self.running() || self.waiting_for_machine()
     }
 
-    /// A pairing link is up and no machine has joined with it yet.
+    fn joined_machine(&self) -> Option<&str> {
+        self.fact(Step::Machines).filter(|f| f.ends_with(" joined"))
+    }
+
+    fn active_invitation(&self) -> Option<&Pairing> {
+        self.pairing
+            .as_ref()
+            .filter(|p| p.expires > now_ms() && self.joined_machine().is_none())
+    }
+
+    /// Poll only while there is an invitation that could still be redeemed.
     pub fn waiting_for_machine(&self) -> bool {
-        self.step == Step::Machines
-            && self.pairing.is_some()
-            && !self.fact(Step::Machines).is_some_and(|f| f.ends_with(" joined"))
+        self.step == Step::Machines && self.active_invitation().is_some()
     }
 
     /// Whether this step may be skipped: not the agent check, which every thread needs, and not
@@ -244,6 +260,12 @@ impl Onboarding {
         // machine was added, and Back; no skip beside them.
         !self.connect() && matches!(self.step, Step::Import | Step::Tools | Step::Project)
     }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// The first project's fact, settled as `"<name> is the first project"`.
@@ -458,7 +480,9 @@ impl State {
         ob.opened = ob.now;
         self.save_progress(false);
         match step {
-            Step::Agent if self.onboarding.report.is_none() => self.run_doctor(),
+            Step::Agent if self.onboarding.report.is_none() && !self.onboarding.running() => {
+                self.run_doctor()
+            }
             Step::Import if self.onboarding.scan.is_none() => self.scan_setups(),
             Step::Tools if self.onboarding.executor.is_none() => {
                 self.onboarding.executor_ask = self.ob_ask(Command::Executor(executor::Command::Status));
@@ -543,6 +567,7 @@ impl State {
                 },
                 None => self.run_doctor(),
             },
+            Step::Import if ob.scan.is_none() => self.scan_setups(),
             Step::Import => {
                 let nothing = ob.scan.as_ref().is_some_and(|scan| scan.found.is_empty());
                 if ob.imported.is_some() || nothing || ob.kept.is_empty() {
@@ -574,12 +599,21 @@ impl State {
                 self.onboarding_go(Step::Machines);
             }
             Step::Machines => {
-                if self.onboarding.fact(Step::Machines).is_none() {
-                    self.onboarding
-                        .settle(Step::Machines, format!("Only {name}, for now"));
+                let reach = &self.machines.reach;
+                if reach.setting.is_some() {
+                    return;
                 }
-                self.onboarding_go(Step::Done);
+                if ob.joined_machine().is_some() || ob.pairing.is_some() {
+                    self.finish_machines(false);
+                } else if reach.outside() {
+                    self.add_machine();
+                } else if reach.now() == Some(machine::Reach::ThisMachine)
+                    && reach.network.as_ref().is_some_and(|n| n.reach_fixed.is_none())
+                {
+                    self.set_reach(machine::Reach::Lan);
+                }
             }
+            Step::Done if self.login_page_open() => self.choose_login(),
             Step::Done => self.onboarding.tour = TOUR.first().copied(),
         }
     }
@@ -613,7 +647,17 @@ impl State {
             self.onboarding_go(Step::Agent);
             return;
         }
+        if step == Step::Agent && self.onboarding.doctor.busy() {
+            // A read can be abandoned. A repair cannot be withdrawn once sent.
+            self.onboarding.doctor = Ask::default();
+        }
         if step == Step::Welcome || self.onboarding.running() {
+            return;
+        }
+        if step == Step::Project && self.onboarding.another_repo {
+            self.onboarding.another_repo = false;
+            self.onboarding.repo.clear();
+            self.onboarding.error = None;
             return;
         }
         // Roles (O2): the role is chosen on the welcome, so the agent check goes back there.
@@ -623,6 +667,10 @@ impl State {
         }
         // Back from the setup step is the account step.
         if step == Step::Import {
+            if self.onboarding.imported.is_some() {
+                self.scan_setups();
+                return;
+            }
             self.onboarding_connect();
             return;
         }
@@ -640,6 +688,14 @@ impl State {
             return;
         }
         let step = self.onboarding.step;
+        if step == Step::Project {
+            if self.onboarding.another_repo {
+                self.onboarding_back();
+                return;
+            }
+            self.onboarding.project = None;
+            self.onboarding.repo.clear();
+        }
         let name = machine(self);
         let fact = match step {
             Step::Import => "Nothing brought over".to_owned(),
@@ -678,7 +734,37 @@ impl State {
         self.offers_login() && self.onboarding.login.unwrap_or(true)
     }
 
-    /// What the login service install said: on success setup finishes into the app.
+    fn login_page_open(&self) -> bool {
+        self.onboarding.step == Step::Done
+            && !self.onboarding.paired
+            && !self.onboarding.login_decided
+            && (self.offers_login() || self.onboarding.installing_service.is_some())
+    }
+
+    fn choose_login(&mut self) {
+        if self.onboarding.installing_service.is_some() {
+            return;
+        }
+        self.onboarding.error = None;
+        if self.login_chosen()
+            && let Some(connector) = self.machines.connector.clone()
+        {
+            self.onboarding.installing_service = Some(self.onboarding.now);
+            connector.keep_running();
+        } else {
+            self.after_login_choice();
+        }
+    }
+
+    fn after_login_choice(&mut self) {
+        self.onboarding.login_decided = true;
+        if std::mem::take(&mut self.onboarding.tour_after_login) {
+            self.onboarding.tour = TOUR.first().copied();
+        } else if self.onboarding.map_after_setup {
+            self.onboarding_finish();
+        }
+    }
+
     pub fn kept_running(&mut self, outcome: Result<(), String>) {
         if self.onboarding.installing_service.take().is_none() {
             return;
@@ -686,23 +772,15 @@ impl State {
         match outcome {
             Ok(()) => {
                 self.onboarding.service_kept = true;
-                self.onboarding_finish();
+                self.after_login_choice();
             }
             Err(error) => self.onboarding.error = Some(sentence(&error)),
         }
     }
 
-    /// Done: into the app, with a first thread in the first project when there is one. A
-    /// commander that chose to start at login is made a service first.
+    /// Open the app after the local choices or the tour.
     pub fn onboarding_finish(&mut self) {
-        if self.login_chosen() {
-            if self.onboarding.installing_service.is_none()
-                && let Some(connector) = self.machines.connector.clone()
-            {
-                self.onboarding.error = None;
-                self.onboarding.installing_service = Some(self.onboarding.now);
-                connector.keep_running();
-            }
+        if self.login_page_open() {
             return;
         }
         if let Some(project) = chosen_project(self) {
@@ -711,6 +789,10 @@ impl State {
         }
         self.save_progress(true);
         self.onboarding.open = false;
+        if std::mem::take(&mut self.onboarding.map_after_setup) {
+            self.open_machines();
+            self.fleet_tab(crate::fleet::Tab::Map);
+        }
     }
 
     /// Keeps the project step's "New threads" choice as this device's `worktrees.new_threads`,
@@ -728,6 +810,9 @@ impl State {
     /// Settings: run onboarding again from the commander step, with what is settled kept.
     pub fn onboarding_again(&mut self) {
         self.onboarding.open = true;
+        self.onboarding.login_decided = false;
+        self.onboarding.map_after_setup = false;
+        self.onboarding.tour_after_login = false;
         self.close_settings();
         self.onboarding_go(Step::Commander);
     }
@@ -752,7 +837,17 @@ impl State {
 
     // Agent
 
+    fn background_agent_check(&mut self, tx: &mut Tx) {
+        if self.onboarding.fixing.busy() {
+            tx.minimize();
+        } else if self.onboarding.doctor.busy() {
+            self.onboarding_leave();
+        }
+    }
+
     pub fn run_doctor(&mut self) {
+        self.onboarding.show_checks = false;
+        self.onboarding.error = None;
         self.onboarding.report = None;
         self.onboarding.doctor = self.ob_ask(Command::Setup(setup::Command::Doctor { machine: None }));
     }
@@ -762,6 +857,7 @@ impl State {
             return;
         }
         self.onboarding.error = None;
+        self.onboarding.show_checks = false;
         self.onboarding.fix = Some(fix);
         self.onboarding.fixing = self.ob_ask(Command::Setup(setup::Command::Fix { fix, machine: None }));
     }
@@ -769,6 +865,10 @@ impl State {
     // Import
 
     pub fn scan_setups(&mut self) {
+        if self.onboarding.scanning.busy() || self.onboarding.applying.busy() {
+            return;
+        }
+        self.onboarding.error = None;
         self.onboarding.scan = None;
         self.onboarding.kept.clear();
         self.onboarding.imported = None;
@@ -912,10 +1012,44 @@ impl State {
 
     // Machines
 
-    pub fn add_machine(&mut self) {
-        if self.onboarding.pairing_ask.busy() {
+    pub(crate) fn finish_machines(&mut self, tour: bool) {
+        if self.onboarding.running() || self.machines.reach.setting.is_some() {
             return;
         }
+        if self.onboarding.fact(Step::Machines).is_none() {
+            let name = machine(self);
+            self.onboarding
+                .settle(Step::Machines, format!("Only {name}, for now"));
+        }
+        self.onboarding.map_after_setup = !tour && self.onboarding.joined_machine().is_some();
+        self.onboarding.show_machine_qr = false;
+        self.onboarding.pairing = None;
+        self.onboarding.machines_ask = Ask::default();
+        self.onboarding_go(Step::Done);
+        self.onboarding.tour_after_login = tour;
+        if !self.login_page_open() {
+            self.after_login_choice();
+        }
+    }
+
+    fn copy_machine_command(&mut self, tx: &mut Tx) {
+        if let Some(link) = self.onboarding.active_invitation() {
+            tx.copy(format!("ftll join '{}'", link.link));
+        }
+    }
+
+    pub fn add_machine(&mut self) {
+        if self.onboarding.pairing_ask.busy()
+            || self.onboarding.active_invitation().is_some()
+            || self.machines.reach.setting.is_some()
+            || !self.machines.reach.outside()
+        {
+            return;
+        }
+        self.onboarding.show_machine_qr = false;
+        self.onboarding.pairing = None;
+        self.onboarding.error = None;
+        self.onboarding.online_machines = None;
         self.onboarding.known_machines = None;
         self.onboarding.machines_ask = self.ob_ask(Command::Machine(machine::Command::List));
         self.onboarding.pairing_ask = self.ob_ask(Command::Machine(machine::Command::DevicePair {
@@ -964,6 +1098,9 @@ impl State {
                     .outbox
                     .as_ref()
                     .map(|o| o.send(Command::Setup(setup::Command::State)));
+                if id.is_none() {
+                    self.onboarding.started = false;
+                }
                 self.onboarding.state = Ask {
                     id,
                     since: self.onboarding.now,
@@ -976,8 +1113,16 @@ impl State {
                 self.onboarding.joining_from = None;
                 self.onboarding.open = false;
             }
-            Update::Disconnected { reason } if self.onboarding.starting.is_some() => {
-                self.onboarding.trouble = Some(sentence(reason));
+            Update::Disconnected { reason }
+                if self.onboarding.starting.is_some() || self.onboarding.started =>
+            {
+                let ob = &mut self.onboarding;
+                if std::mem::take(&mut ob.started) {
+                    // The next connection must read setup again. Ignore the first link's late reply.
+                    ob.starting = Some(ob.state.since);
+                    ob.state = Ask::default();
+                }
+                ob.trouble = Some(sentence(reason));
             }
             Update::Replied { request, reply } => self.onboarding_replied(request, reply),
             Update::Failed { request, error, .. } => self.onboarding_failed(request, error),
@@ -989,11 +1134,7 @@ impl State {
     /// joins settles the step. Once a second at most: the app polls, the commander answers.
     fn watch_machines(&mut self) {
         let ob = &self.onboarding;
-        if ob.step == Step::Machines
-            && ob.pairing.is_some()
-            && !ob.machines_ask.busy()
-            && ob.now - ob.machines_ask.since >= 1.0
-        {
+        if !ob.machines_ask.busy() && ob.now - ob.machines_ask.since >= 1.0 {
             // Quietly: a missed poll is retried, and is no failure to show.
             let id = self
                 .outbox
@@ -1084,6 +1225,7 @@ impl State {
             ob.adding = Ask::default();
             if let Reply::Project { project } = reply {
                 ob.project = Some(project.clone());
+                ob.another_repo = false;
                 // Threads work in a worktree beside the checkout unless the user says otherwise.
                 ob.repo = rune::TextEdit::default();
                 let choice = self
@@ -1097,11 +1239,22 @@ impl State {
         } else if ob.machines_ask.is(request) {
             ob.machines_ask.id = None;
             if let Reply::Machines { machines } = reply {
+                ob.online_machines = Some(
+                    machines
+                        .iter()
+                        .filter(|m| m.status == machine::MachineStatus::Online)
+                        .count(),
+                );
                 let ids: Vec<_> = machines.iter().map(|m| m.id.clone()).collect();
                 match &ob.known_machines {
                     None => ob.known_machines = Some(ids),
                     Some(known) => {
-                        if let Some(joined) = machines.iter().find(|m| !known.contains(&m.id)) {
+                        if let Some(joined) = machines
+                            .iter()
+                            .find(|m| !known.contains(&m.id) && m.status == machine::MachineStatus::Online)
+                        {
+                            ob.pairing = None;
+                            ob.show_machine_qr = false;
                             let text = format!("{} joined", joined.name);
                             ob.settle(Step::Machines, text);
                             ob.known_machines = Some(ids);
@@ -1119,6 +1272,9 @@ impl State {
 
     fn onboarding_failed(&mut self, request: &RequestId, error: &RpcError) {
         let ob = &mut self.onboarding;
+        if ob.state.is(request) {
+            ob.started = false;
+        }
         let mut ours = false;
         for ask in [
             &mut ob.state,
@@ -1178,6 +1334,16 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         && !s.motion.reduced()
         && matches!(key.key, Key::Escape | Key::Enter)
     {
+        return true;
+    }
+    if (s.onboarding.installing_service.is_some()
+        || s.onboarding.applying.busy()
+        || s.onboarding.installing.busy())
+        && key.key == Key::Enter
+        && !key.mods.cmd
+        && !key.mods.shift
+    {
+        tx.minimize();
         return true;
     }
     if s.onboarding.linking.is_some() {
@@ -1272,8 +1438,26 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    if s.onboarding.step == Step::Agent
+        && s.onboarding.running()
+        && key.key == Key::Enter
+        && !key.mods.shift
+        && !key.mods.cmd
+    {
+        s.background_agent_check(tx);
+        return true;
+    }
+    if s.onboarding.step == Step::Machines
+        && key.mods.cmd
+        && (key.key == Key::Command('c') || matches!(&key.key, Key::Text(c) if c == "c"))
+        && s.onboarding.active_invitation().is_some()
+    {
+        s.copy_machine_command(tx);
+        return true;
+    }
     // Repos, not folders (G1): ↵ on the project step adds a typed address before it continues.
-    let typed = s.onboarding.step == Step::Project && !s.onboarding.repo.text.trim().is_empty();
+    let typed =
+        s.onboarding.step == Step::Project && (s.onboarding.another_repo || chosen_project(s).is_none());
     match &key.key {
         Key::Enter if !key.mods.shift && !key.mods.cmd && typed => s.onboarding_repo(),
         Key::Enter if !key.mods.shift && !key.mods.cmd => s.onboarding_continue(),

@@ -155,7 +155,11 @@ pub fn connect_refused(s: &mut State) {
 
 pub fn welcome_starting(s: &mut State) {
     welcome_commander(s);
-    s.onboarding.starting = Some(-3.0);
+    s.store.connection = Connection::Connected {
+        machine: MachineId(MACHINE.into()),
+    };
+    s.onboarding.started = true;
+    s.onboarding.state = busy("state");
 }
 
 pub fn commander(s: &mut State) {
@@ -245,20 +249,23 @@ pub fn agent_ready(s: &mut State) {
 pub fn agent_restart(s: &mut State) {
     base(s, Step::Agent, &[COMMANDER]);
     let mut report = report(true);
-    report.checks.swap(0, 1);
+    report.harness = None;
     report.checks[1] = Check {
-        id: "opencode".into(),
-        verdict: Verdict::Note,
-        sentence: "The opencode on PATH is now 2.3.1. FTLL will try it after a restart.".into(),
-        next: Some("Install OpenCode 2.4.6 before restarting.".into()),
-        fix: None,
+        id: "server".into(),
+        verdict: Verdict::Fail,
+        sentence: "OpenCode’s server isn’t answering.".into(),
+        next: Some("Start it again.".into()),
+        fix: Some(Fix::RestartOpenCode),
     };
     s.onboarding.report = Some(report);
 }
 
 pub fn agent_failed(s: &mut State) {
-    base(s, Step::Agent, &[COMMANDER]);
-    s.onboarding.report = Some(report(false));
+    agent_restart(s);
+    let check = &mut s.onboarding.report.as_mut().unwrap().checks[1];
+    check.sentence = "OpenCode · connection timed out".into();
+    check.next = None;
+    check.fix = None;
 }
 
 /// A Mac with no OpenCode at all: `ftll up` runs without it, and the check says so.
@@ -295,7 +302,7 @@ pub fn agent_missing(s: &mut State) {
 }
 
 pub fn agent_fixing(s: &mut State) {
-    agent_failed(s);
+    agent_missing(s);
     s.onboarding.fix = Some(Fix::InstallOpenCode);
     s.onboarding.fixing = busy("fix");
 }
@@ -482,6 +489,7 @@ pub fn machines_pairing(s: &mut State) {
         .unwrap_or(0)
         + 14 * 60_000
         + 32_000;
+    s.onboarding.online_machines = Some(1);
     s.onboarding.pairing = Some(Pairing {
         link: "ftll://3mh7q2xbd5cfi6yzkt4wdkq6n4zqvzc2xdpr2sbqjfjcfsxj6tfa?relay=commander&addr=192.168.1.20%3A7421#k2vb7qz5y3xjw4hcm6tdl4a2pe".into(),
         role: Role::Satellite,
@@ -703,6 +711,7 @@ pub fn accounts_browser(s: &mut State) {
 
 pub fn machines_joined(s: &mut State) {
     machines_lan(s);
+    s.onboarding.online_machines = Some(2);
     s.onboarding.settle(Step::Machines, "forge joined");
 }
 

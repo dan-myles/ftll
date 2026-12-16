@@ -32,6 +32,71 @@ use rune::{Color, El, LineCap, Shape, canvas, el};
 
 use crate::theme::{Status, Theme, motion, size, text};
 
+/// Connection and setup indicators. The adjacent label names the status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lamp {
+    Live,
+    On,
+    Off,
+    Unavailable,
+    Signal,
+    Fault,
+    Offline,
+}
+
+/// The two-point inset keeps a lamp aligned when its status changes.
+pub fn lamp(th: &Theme, state: Lamp, side: f32) -> El {
+    let p = crate::theme::brand::palette(th);
+    let core = el().size(side, side);
+    let light = match state {
+        Lamp::Live => {
+            let extent = side + 6.;
+            canvas(
+                Shape::new()
+                    .rounded_rect([0., 0., extent, extent], 4., p.live.alpha(0.12))
+                    .rounded_rect([3., 3., side, side], 1., p.live),
+            )
+            .size(extent, extent)
+            .absolute(-1., -1.)
+        }
+        Lamp::On => {
+            canvas(Shape::new().rounded_rect([0., 0., side, side], 1., p.foreground)).size(side, side)
+        }
+        Lamp::Off => core.border(1.5, p.faint_foreground),
+        Lamp::Unavailable => {
+            let mut dots = Shape::new();
+            let far = side - 1.5;
+            for x in [0., far * 0.5, far] {
+                for y in [0., far * 0.5, far] {
+                    if x != far * 0.5 || y != far * 0.5 {
+                        dots = dots.rounded_rect([x, y, 1.5, 1.5], 0.75, p.faint_foreground);
+                    }
+                }
+            }
+            canvas(dots).size(side, side)
+        }
+        Lamp::Signal => {
+            let dot = (side - 4.).max(2.);
+            el().size(side + 4., side + 4.)
+                .border(1.5, p.signal)
+                .center()
+                .child(el().size(dot, dot).fill(p.signal))
+        }
+        Lamp::Fault => canvas(Shape::new().view_box(10., 10.).stroke_svg(
+            "M1.5 1.5 L8.5 8.5 M8.5 1.5 L1.5 8.5",
+            1.8,
+            LineCap::Butt,
+            p.destructive,
+        ))
+        .size(side + 2., side + 2.),
+        Lamp::Offline => core.radius(side * 0.5).border(1.5, p.faint_foreground),
+    };
+    el().role("presentation")
+        .size(side + 4., side + 4.)
+        .center()
+        .child(light)
+}
+
 /// A state a still can't reach on its own. `Rest` leaves hover and press to the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Look {

@@ -220,12 +220,8 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         rec.asked(),
         [Command::Setup(setup::Command::Doctor { machine: None })]
     );
-    enter(&mut rt);
-    assert_eq!(
-        rt.state.onboarding.step,
-        Step::Agent,
-        "nothing to continue with yet"
-    );
+    assert!(rt.find("agent-background").is_some());
+    assert!(rt.find("onboarding-continue").is_none());
     assert!(rt.find("onboarding-progress").is_some());
     let doctor = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::Doctor { .. })));
     reply(
@@ -237,7 +233,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.text.as_deref() == Some("OpenCode 2.4.6 is ready"))
+            .any(|e| e.text.as_deref() == Some("The agent is ready."))
     );
     enter(&mut rt);
     assert_eq!(
@@ -254,7 +250,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     );
     assert_eq!(
         super::primary_action(&rt.state).as_deref(),
-        Some("Use free models")
+        Some("Continue without an account")
     );
     assert!(rt.find("onboarding-skip").is_none(), "one way out: Continue");
     // A key typed and not yet added isn't thrown away: Continue adds it, and moves on only once
@@ -392,12 +388,21 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         "worktree",
         "the worktree choice outlives the app"
     );
+    rt.click("project-another");
+    rt.frame(1. / 60.);
+    rt.paste("octocat/other");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.onboarding.repo.text, "octocat/other");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("project-facts").is_some());
+    assert!(rt.state.onboarding.repo.text.is_empty());
     enter(&mut rt);
     assert_eq!(
         rt.state.onboarding.fact(Step::Project),
         Some("app is the first project")
     );
-    enter(&mut rt);
+    rt.click("machine-later");
+    rt.frame(1. / 60.);
     assert_eq!(rt.state.onboarding.step, Step::Done);
     assert!(rt.find("done-facts").is_some());
     for page in [
@@ -552,10 +557,7 @@ fn a_failing_agent_check_offers_its_fix_and_reports_its_failure() {
         connected(s);
         s.onboarding.report = Some(report(false));
     });
-    assert_eq!(
-        super::primary_action(&rt.state).as_deref(),
-        Some("Install OpenCode 2.4.6")
-    );
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Install"));
     enter(&mut rt);
     assert_eq!(
         rec.asked(),
@@ -568,7 +570,7 @@ fn a_failing_agent_check_offers_its_fix_and_reports_its_failure() {
         rt.find("onboarding-progress").is_some(),
         "it shows the work running"
     );
-    enter(&mut rt);
+    rt.update(|s: &mut State, _| s.onboarding_continue());
     assert_eq!(rec.asked().len(), 1, "no second fix while one runs");
     rt.update(|s: &mut State, _| {
         s.apply(Update::Failed {
@@ -586,7 +588,7 @@ fn a_failing_agent_check_offers_its_fix_and_reports_its_failure() {
     assert!(rt.find("onboarding-error").is_some());
     assert_eq!(
         super::primary_action(&rt.state).as_deref(),
-        Some("Install OpenCode 2.4.6"),
+        Some("Install"),
         "try again"
     );
 }
@@ -630,6 +632,9 @@ fn a_cancelled_import_ignores_its_late_answer() {
     });
     enter(&mut rt);
     let apply = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportApply { .. })));
+    rt.click("setup-hide");
+    rt.frame(1. / 60.);
+    assert!(rt.state.onboarding.applying.busy());
     rt.click("import-cancel");
     rt.frame(1.0 / 60.0);
     assert!(!rt.state.onboarding.applying.busy());
@@ -660,6 +665,10 @@ fn a_cancelled_import_ignores_its_late_answer() {
 #[test]
 fn accounts_only_offer_available_sign_ins_and_keep_the_free_path() {
     let (mut rt, _) = runtime(super::scenes::accounts);
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Use free models")
+    );
     assert!(
         rt.find("account-provider-anthropic").is_none(),
         "no sign-in method"
@@ -836,9 +845,9 @@ fn a_machine_can_be_added_once_other_machines_reach_the_commander() {
         "the step says what to turn on"
     );
     assert!(rt.find("machine-add").is_none(), "no link that can't work");
-    // The last step: Finish and Back, no skip beside them.
+    // Return enables LAN access. Later leaves the network alone.
     assert!(rt.find("onboarding-continue").is_some() && rt.find("onboarding-back").is_some());
-    assert!(rt.find("onboarding-skip").is_none());
+    assert!(rt.find("machine-later").is_some());
 
     rt.click("reach-Other machines");
     rt.frame(1.0 / 60.0);
@@ -1025,6 +1034,30 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
         rt.state.onboarding.open,
         "a joined construct would close it; this one is ours"
     );
+    assert!(rt.find("starting").is_some() && rt.find("welcome-roles").is_none());
+    let first = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::State)));
+    rt.update(|s, _| {
+        s.apply(Update::Disconnected {
+            reason: "link dropped".into(),
+        });
+        s.apply(Update::Connected {
+            machine: MachineId("forge".into()),
+            log: "new-link".into(),
+        });
+    });
+    reply(
+        &mut rt,
+        first,
+        Reply::Setup(setup::Reply::Progress {
+            progress: Progress {
+                finished: true,
+                ..Progress::default()
+            },
+        }),
+    );
+    assert!(rt.find("starting").is_some());
+    enter(&mut rt);
+    assert_eq!(*starts.commander.lock().unwrap(), 1);
     let state = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::State)));
     reply(
         &mut rt,
@@ -1197,7 +1230,7 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     assert!(rt.find("welcome").is_some(), "back on the welcome");
 }
 
-/// Done on a commander offers "Start FTLL when you log in", on by default. Open installs the service
+/// Done on a commander offers "Start FTLL when you log in", on by default. Continue installs the service
 /// once and waits for it; a failure says why and keeps setup open, and turning the option off
 /// opens the app without it. A success opens the app.
 #[test]
@@ -1212,7 +1245,7 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
             rt.find("done-login").is_some() && rt.state.login_chosen(),
             "on by default"
         );
-        rt.click("open-ftll");
+        rt.click("onboarding-continue");
         rt.frame(1. / 60.);
         enter(&mut rt);
         assert_eq!(*starts.kept.lock().unwrap(), 1, "installed once");
@@ -1220,7 +1253,11 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
         if works {
             rt.update(|s: &mut State, _| s.kept_running(Ok(())));
             rt.frame(1.0 / 60.0);
-            assert!(!rt.state.onboarding.open, "the app opens on the service's FTLL");
+            assert!(rt.find("done-facts").is_some());
+            assert!(rt.find("done-login").is_none());
+            rt.click("open-ftll");
+            rt.frame(1. / 60.);
+            assert!(!rt.state.onboarding.open);
             continue;
         }
         rt.update(|s: &mut State, _| s.kept_running(Err("launchctl refused".into())));
@@ -1229,9 +1266,12 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
         rt.click("done-login");
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.login_chosen());
-        rt.click("open-ftll");
+        rt.click("onboarding-continue");
         rt.frame(1. / 60.);
         assert_eq!(*starts.kept.lock().unwrap(), 1, "not again");
+        assert!(rt.find("done-facts").is_some());
+        rt.click("open-ftll");
+        rt.frame(1. / 60.);
         assert!(!rt.state.onboarding.open, "opened without the service");
     }
 }
@@ -1469,4 +1509,84 @@ fn nearby_times_leave_same_named_constructs_distinguishable() {
     rt.frame(1. / 60.);
     assert!(rt.find(&key).is_some() && rt.find(&other_key).is_some());
     assert!(rt.find(&time).is_some());
+}
+
+#[test]
+fn the_check_can_be_left_or_retried_without_advancing_setup() {
+    let (mut repairing, _) = runtime(super::scenes::agent_fixing);
+    repairing.click("agent-background");
+    repairing.frame(1. / 60.);
+    assert!(repairing.state.onboarding.open && repairing.state.onboarding.fixing.busy());
+    let (mut rt, _) = runtime(super::scenes::agent_checking);
+    key(&mut rt, Key::Escape, Mods::default());
+    reply(
+        &mut rt,
+        "doctor".into(),
+        Reply::Setup(setup::Reply::Report { report: report(true) }),
+    );
+    assert!(rt.state.onboarding.report.is_none());
+    assert_eq!(rt.state.onboarding.step, Step::Welcome);
+    let (mut rt, rec) = runtime(super::scenes::agent_failed);
+    rt.click("agent-details");
+    rt.frame(1. / 60.);
+    assert!(rt.find("check-details").is_some());
+    enter(&mut rt);
+    assert!(matches!(
+        rec.asked().last(),
+        Some(Command::Setup(setup::Command::Doctor { .. }))
+    ));
+    enter(&mut rt);
+    assert!(!rt.state.onboarding.open);
+    assert!(rt.state.onboarding.fact(Step::Agent).is_none());
+}
+
+#[test]
+fn satellite_links_hide_the_invitation_and_expire_before_copy() {
+    let (mut rt, rec) = runtime(super::scenes::machines_pairing);
+    let secret = rt
+        .state
+        .onboarding
+        .pairing
+        .as_ref()
+        .unwrap()
+        .link
+        .split_once('#')
+        .unwrap()
+        .1;
+    assert!(rt.find("pairing-copy").is_some());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref().is_some_and(|t| t.contains(secret)))
+    );
+    rt.update(|s: &mut State, _| s.onboarding.pairing.as_mut().unwrap().expires = 0);
+    rt.frame(1. / 60.);
+    assert!(rt.find("pairing-copy").is_none() && !rt.state.onboarding.waiting_for_machine());
+    rt.click("machine-add");
+    rt.frame(1. / 60.);
+    assert!(matches!(
+        rec.asked().last(),
+        Some(Command::Machine(ftll_protocol::machine::Command::DevicePair {
+            role: ftll_protocol::link::Role::Satellite,
+            ..
+        }))
+    ));
+    let (mut joined, _) = runtime(super::scenes::machines_joined);
+    enter(&mut joined);
+    assert!(joined.state.machines.open && !joined.state.onboarding.open);
+    assert_eq!(joined.state.fleet.tab, crate::fleet::Tab::Map);
+}
+
+#[test]
+fn an_empty_scan_can_be_repeated_before_continuing() {
+    let (mut rt, rec) = runtime(super::scenes::import_empty);
+    rt.click("import-again");
+    rt.frame(1. / 60.);
+    assert!(rt.state.onboarding.scanning.busy());
+    let id = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportScan { .. })));
+    reply(&mut rt, id, Reply::Setup(setup::Reply::Scan { scan: scan() }));
+    assert!(rt.find("found").is_some());
+    rt.click("onboarding-skip");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.onboarding.step, Step::Tools);
 }

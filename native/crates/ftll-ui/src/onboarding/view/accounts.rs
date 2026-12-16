@@ -296,12 +296,18 @@ pub(super) fn browser(s: &State, th: &Theme) -> Option<El> {
                     ),
             )
             .child(
-                text::line(
-                    th,
-                    localized!(th, "Waiting for ChatGPT…", "Esperando a ChatGPT…"),
-                    brand::BODY,
-                )
-                .color(th.ink2),
+                row()
+                    .gap(10.)
+                    .center_y()
+                    .child(parts::lamp(th, parts::Lamp::Unavailable, 7.))
+                    .child(
+                        text::line(
+                            th,
+                            localized!(th, "Waiting for ChatGPT…", "Esperando a ChatGPT…"),
+                            brand::BODY,
+                        )
+                        .color(th.ink2),
+                    ),
             )
             .child(
                 row()
@@ -325,14 +331,18 @@ pub(super) fn browser(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
-    let accounts = s.settings.accounts.list.as_deref();
-    let list = accounts.unwrap_or_default();
-    let free = s.settings.providers.catalog.as_ref().is_some_and(|c| {
+pub(super) fn free_models(s: &State) -> bool {
+    s.settings.providers.catalog.as_ref().is_some_and(|c| {
         c.providers
             .iter()
             .any(|p| p.ready && !p.disabled && p.models.iter().any(|m| m.free))
-    });
+    })
+}
+
+pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
+    let accounts = s.settings.accounts.list.as_deref();
+    let list = accounts.unwrap_or_default();
+    let free = free_models(s);
     let shared = |a: &Account| a.kind == Kind::Oauth && a.scope == Scope::All && available(a);
     let two = matches!(list, [a, b] if a.integration != b.integration && shared(a) && shared(b));
     let lead = if two {
@@ -371,7 +381,15 @@ pub(super) fn ready(s: &State, th: &Theme) -> (String, El) {
                     .grow(1.)
                     .min_w(0.),
             )
-            .child(parts::mark(th, if ok { Status::Online } else { Status::Offline }))
+            .child(parts::lamp(
+                th,
+                if ok {
+                    parts::Lamp::Live
+                } else {
+                    parts::Lamp::Offline
+                },
+                7.,
+            ))
             .child(
                 text::para(th, detail, brand::geist(13., 400., 18.))
                     .color(th.ink2)
