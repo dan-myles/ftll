@@ -12,6 +12,7 @@ use crate::keys::actions::{Action, Group};
 /// Its actions' ids, stable for the keybindings file.
 pub const START: &str = "swarm.start";
 pub const OPEN: &str = "swarm.open";
+pub const BOARD: &str = "swarm.board";
 pub const WAKE: &str = "swarm.wake";
 pub const RESUME: &str = "swarm.resume";
 pub const STOP: &str = "swarm.stop";
@@ -45,6 +46,15 @@ pub const SWARMS: &[Action] = &[
         when: Some("swarmOn && !swarmOpen"),
         palette: true,
         run: |s, _| on_project(s, State::open_hub),
+    },
+    Action {
+        id: BOARD,
+        title: "Open swarm Board",
+        group: Group::Swarms,
+        keys: &[],
+        when: Some("swarmOpen && !settingsOpen"),
+        palette: true,
+        run: |s, _| s.open_swarm_board(),
     },
     Action {
         id: WAKE,
@@ -109,6 +119,18 @@ pub struct Facts {
 }
 
 impl State {
+    /// The Board tab and its palette action share the same filters and close the same panes.
+    pub(crate) fn open_swarm_board(&mut self) {
+        self.close_batch();
+        if self.open_captain_page().is_some() {
+            self.captain_tab(crate::captains::Tab::Board);
+        } else {
+            self.close_artifacts();
+            self.show_threads(false);
+            self.show_board(true);
+        }
+    }
+
     /// The project a swarm action acts on: the one a menu asked for, else the open swarm's, else
     /// the open thread's.
     pub fn swarm_project(&self) -> Option<ProjectId> {

@@ -24,7 +24,7 @@ pub const ACTIONS: &[Action] = &[
     // Issues (N3)
     Action {
         id: ISSUES,
-        title: "Issues",
+        title: "Repository issues",
         group: Group::Threads,
         keys: &[],
         when: Some("connected"),

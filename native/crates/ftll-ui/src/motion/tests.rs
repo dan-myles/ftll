@@ -1501,21 +1501,21 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::onboarding::scenes::machines_pairing(s);
             }
         }),
-        // Swarms: a named swarm's tabs (Chat, Issues, Drive), its Drive's editor, the create
+        // Swarms: a named swarm's tabs (Chat, Board, Drive), its Drive's editor, the create
         // sheet and its state in the sidebar.
-        ("named-swarm", "tab-issues", |s, _| {
-            // A connected app: the Drive and Issues ask the commander, as they do for real.
+        ("named-swarm", "tab-board", |s, _| {
+            // A connected app: the Drive and Board ask the commander, as they do for real.
             s.outbox
                 .get_or_insert_with(|| std::sync::Arc::new(crate::scenes::motion::Asked::default()));
-            let tab = if s.hub.captains.tab == crate::captains::Tab::Issues {
+            let tab = if s.hub.captains.tab == crate::captains::Tab::Board {
                 crate::captains::Tab::Chat
             } else {
-                crate::captains::Tab::Issues
+                crate::captains::Tab::Board
             };
             s.captain_tab(tab)
         }),
         ("named-swarm", "tab-drive", |s, _| {
-            // A connected app: the Drive and Issues ask the commander, as they do for real.
+            // A connected app: the Drive and Board ask the commander, as they do for real.
             s.outbox
                 .get_or_insert_with(|| std::sync::Arc::new(crate::scenes::motion::Asked::default()));
             let tab = if s.hub.captains.tab == crate::captains::Tab::Drive {

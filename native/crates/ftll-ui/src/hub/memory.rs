@@ -587,12 +587,7 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             s.open_memory();
         }),
         // Board
-        3 => tab.on_press(|s: &mut State| {
-            s.close_batch();
-            s.close_artifacts();
-            s.show_threads(false);
-            s.show_board(true);
-        }),
+        3 => tab.on_press(State::open_swarm_board),
         // Artifacts (H5)
         4 => tab.on_press(|s: &mut State| {
             s.close_batch();
