@@ -30,7 +30,9 @@ pub(super) enum Page {
     #[default]
     Chat,
     Overview,
-    Activity,
+    Activity {
+        tools_only: bool,
+    },
     Question {
         entry: Box<Entry>,
         selected: Option<usize>,
@@ -328,7 +330,6 @@ pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
 
 pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
     let p = palette(th);
-    let all = matches!(s.hub.workspace, Page::Activity);
     let mut page = col()
         .key("workspace-body")
         .w_full()
@@ -337,7 +338,12 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
         .pt(30.)
         .pb(40.)
         .gap(21.);
-    if all {
+    if let Page::Activity { tools_only } = s.hub.workspace {
+        let filter = if tools_only {
+            localized!(th, "Clear filter", "Quitar filtro")
+        } else {
+            th.tr("Filter").to_owned()
+        };
         page = page
             .child(
                 row()
@@ -356,22 +362,47 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
                             .child(
                                 text::para(
                                     th,
-                                    localized!(
-                                        th,
-                                        "Including background turns",
-                                        "Incluye turnos en segundo plano"
-                                    ),
+                                    if tools_only {
+                                        localized!(
+                                            th,
+                                            "Tools in loaded threads",
+                                            "Herramientas de hilos cargados"
+                                        )
+                                    } else {
+                                        localized!(
+                                            th,
+                                            "Including background turns",
+                                            "Incluye turnos en segundo plano"
+                                        )
+                                    },
                                     brand::BODY,
                                 )
                                 .color(p.muted_foreground),
                             ),
                     )
                     .child(
+                        theme::button(th, "workspace-filter", &filter, Tone::Secondary)
+                            .help(if tools_only {
+                                th.tr("All activity").to_owned()
+                            } else {
+                                localized!(
+                                    th,
+                                    "Show only tools, commands and file changes",
+                                    "Mostrar solo herramientas, comandos y cambios de archivo"
+                                )
+                            })
+                            .on_press(move |s: &mut State| {
+                                s.hub.workspace = Page::Activity {
+                                    tools_only: !tools_only,
+                                }
+                            }),
+                    )
+                    .child(
                         theme::button(th, "workspace-back", th.tr("Overview"), Tone::Secondary)
                             .on_press(State::show_project_overview),
                     ),
             )
-            .child(activity::chart(s, th, hub, true))
+            .children((!tools_only).then(|| activity::chart(s, th, hub, true)))
             .child(activity::events(s, th, hub, true));
     } else {
         page = page.child(heading(s, th, hub));

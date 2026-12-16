@@ -328,6 +328,15 @@ fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_questio
     });
     press(&mut rt, "hub-activity-all");
     assert!(rt.find("hub-recent").is_some());
+    press(&mut rt, "workspace-filter");
+    assert!(rt.find("hub-activity-chart").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|v| v.starts_with("ftll_thread · ")))
+    );
+    press(&mut rt, "workspace-filter");
+    assert!(rt.find("hub-activity-chart").is_some());
     press(&mut rt, "workspace-back");
     press(&mut rt, "workspace-answer");
     press(&mut rt, "workspace-choice-1");

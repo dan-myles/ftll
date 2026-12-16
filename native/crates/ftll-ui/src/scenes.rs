@@ -541,6 +541,7 @@ pub const SCENES: &[Scene] = &[
     ("hub-paused", crate::hub::scenes::paused),
     ("hub-decision", crate::hub::scenes::decision),
     ("hub-activity", crate::hub::scenes::activity),
+    ("hub-activity-tools", crate::hub::scenes::tools),
     // Memory (H2)
     ("hub-memory", crate::hub::memory::scenes::rules),
     ("hub-memory-history", crate::hub::memory::scenes::history),

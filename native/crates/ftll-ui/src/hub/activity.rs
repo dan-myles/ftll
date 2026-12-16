@@ -3,7 +3,7 @@
 
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{
-    RunStatus, ThreadId,
+    ItemStatus, RunStatus, ThreadId, TurnItemBody,
     hub::{Hub, Worker},
 };
 use rune::{El, col, el, row};
@@ -131,7 +131,9 @@ pub(super) fn chart(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
                 th.tr("All activity"),
                 crate::theme::parts::Tone::Quiet,
             )
-            .on_press(|s: &mut State| s.hub.workspace = super::workspace::Page::Activity),
+            .on_press(|s: &mut State| {
+                s.hub.workspace = super::workspace::Page::Activity { tools_only: false }
+            }),
         );
     }
     col()
@@ -171,6 +173,43 @@ pub(super) fn events(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
                 ),
                 Some(run.thread.clone()),
             ));
+        }
+    }
+    if full {
+        if matches!(
+            s.hub.workspace,
+            super::workspace::Page::Activity { tools_only: true }
+        ) {
+            recent.clear();
+        }
+        // Never scan the transcript or copy arguments and output into the workspace.
+        let threads = hub
+            .pm
+            .iter()
+            .chain(hub.workers.iter().take(50).map(|w| &w.thread));
+        for view in threads.filter_map(|thread| s.store.threads.get(thread)) {
+            for item in view.items.iter().rev().take(HISTORY) {
+                let Some(at) = item.started_at else { continue };
+                let name = match &item.body {
+                    TurnItemBody::Tool { name, .. } => name.chars().take(128).collect::<String>(),
+                    TurnItemBody::CommandExecution { .. } => th.tr("Command").to_owned(),
+                    TurnItemBody::FileChange { .. } => localized!(th, "File change", "Cambio de archivo"),
+                    _ => continue,
+                };
+                let state = match (&item.body, item.status) {
+                    (
+                        TurnItemBody::CommandExecution {
+                            exit_code: Some(code),
+                            ..
+                        },
+                        _,
+                    ) => localized!(th, "Exit code {code}", "Código de salida {code}"),
+                    (_, ItemStatus::Running) => th.tr("Running").to_owned(),
+                    (_, ItemStatus::Completed) => th.tr("Done").to_owned(),
+                    (_, ItemStatus::Failed) => th.tr("Failed").to_owned(),
+                };
+                recent.push((at, format!("{name} · {state}"), Some(item.thread.clone())));
+            }
         }
     }
     recent.sort_by_key(|event| std::cmp::Reverse(event.0));

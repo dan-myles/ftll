@@ -454,7 +454,12 @@ pub fn decision(s: &mut State) {
 
 pub fn activity(s: &mut State) {
     overview(s);
-    s.hub.workspace = super::workspace::Page::Activity;
+    s.hub.workspace = super::workspace::Page::Activity { tools_only: false };
+}
+
+pub fn tools(s: &mut State) {
+    overview(s);
+    s.hub.workspace = super::workspace::Page::Activity { tools_only: true };
 }
 
 /// The project's threads beside its orchestrator: the three agents it launched, and three of
