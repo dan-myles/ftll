@@ -15,12 +15,13 @@ mod tests;
 
 use ftll_client::Update;
 use ftll_protocol::{
-    Command, ForkOrigin, RequestId, RunStatus, ThreadId, TodoStatus, TokenUsage, TurnItemBody,
+    Command, ForkOrigin, RequestId, RunStatus, ThreadId, ThreadStatus, TodoStatus, TurnItemBody,
 };
 use rune::{El, col, row};
 
 use crate::app::State;
-use crate::theme::{Status, Theme, icon, parts, size, space, text};
+use crate::hub::overview::tokens;
+use crate::theme::{Status, Theme, glass, icon, parts, size, space, text};
 
 /// Requests this window made whose answers it waits on.
 #[derive(Debug, Default)]
@@ -106,20 +107,30 @@ impl State {
     }
 }
 
-fn k(n: u64) -> String {
-    if n >= 1000 {
-        format!("{:.1}k", n as f64 / 1000.0)
-    } else {
-        n.to_string()
-    }
-}
-
 fn fact(th: &Theme, words: impl Into<String>) -> El {
     text::clipped(th, words.into(), text::UI).color(th.ink)
 }
 
 fn tail(th: &Theme, words: impl Into<String>) -> Option<El> {
     Some(text::line(th, words.into(), text::FIGURE).color(th.ink3))
+}
+
+fn reading(th: &Theme, key: &str, label: &str, value: impl Into<String>, ink: rune::Color) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(46.)
+        .center_y()
+        .gap(space::X3)
+        .border_sides(glass::TOP, th.line)
+        .child(text::line(th, label, text::ACTIVITY).color(th.ink3))
+        .child(rune::el().grow(1.))
+        .child(
+            text::clipped(th, value, ftll_design::theme::brand::CODE)
+                .shrink()
+                .selectable(true)
+                .color(ink),
+        )
 }
 
 /// The Details tab's body.
@@ -131,15 +142,10 @@ pub fn body(s: &State, th: &Theme) -> El {
     let mut sections = Vec::new();
 
     // Where it runs.
-    let fleet = s.store.fleet.as_ref();
-    let machine = fleet.and_then(|f| {
-        f.machines
-            .iter()
-            .find(|m| Some(&m.machine.id) == t.machine.as_ref())
-    });
-    let machine_name = machine.map_or_else(
+    let machine = t.machine.as_ref().and_then(|id| crate::machines::machine(s, id));
+    let machine_name = t.machine.as_ref().map_or_else(
         || th.tr("This machine").to_owned(),
-        |m| m.machine.display_name().to_owned(),
+        |id| crate::machines::name_of(s, id),
     );
     let server = match machine.and_then(|m| m.backend.as_ref()) {
         Some(b) if b.healthy => {
@@ -160,29 +166,49 @@ pub fn body(s: &State, th: &Theme) -> El {
         .model
         .clone()
         .unwrap_or_else(|| th.tr("The server's default model").into());
-    sections.push(parts::panel_section(
-        th,
-        "details-runs-on",
-        th.tr("Runs on"),
-        true,
-        vec![
-            parts::panel_row(th, &icon::SERVER, fact(th, machine_name), tail(th, server)),
-            parts::panel_row(th, &icon::BOT, fact(th, model), None),
-        ],
-    ));
-
-    // Its work.
+    let (state, ink) = match t.status {
+        ThreadStatus::Idle => (th.tr("Idle"), th.ink),
+        ThreadStatus::Running => (th.tr("Running"), th.live),
+        ThreadStatus::NeedsInput => (th.tr("Waiting for you"), th.signal),
+        ThreadStatus::NeedsApproval => (th.tr("Needs approval"), th.signal),
+        ThreadStatus::Failed => (th.tr("Failed"), th.fail),
+        ThreadStatus::Interrupted => (th.tr("Interrupted"), th.ink3),
+    };
+    let value = |key: &str, label: &str, value: String| reading(th, key, label, value, th.ink);
+    let mut summary = col()
+        .key("details-runs-on")
+        .w_full()
+        .child(
+            text::para(th, t.title.clone(), ftll_design::theme::brand::PAGE_TITLE)
+                .wrap_anywhere()
+                .color(th.ink)
+                .pb(18.),
+        )
+        .child(reading(th, "details-status", th.tr("Status"), state, ink));
+    if let Some(project) = s.store.shell.projects.iter().find(|p| p.id == t.project) {
+        summary = summary.child(value("details-project", th.tr("Project"), project.name.clone()));
+    }
+    summary = summary
+        .child(value("details-machine", th.tr("Machine"), machine_name))
+        .child(value("details-agent", th.tr("Agent"), server))
+        .child(value("details-model", th.tr("Model"), model));
     let git = s.store.git.get(&t.id);
-    let branch = git
+    let mut branch = git
         .and_then(|g| g.branch.clone())
-        .or_else(|| t.pr.as_ref().map(|pr| pr.head.clone()).filter(|h| !h.is_empty()));
-    let mut work = vec![parts::panel_row(
-        th,
-        &icon::GIT_BRANCH,
-        fact(th, branch.unwrap_or_else(|| th.tr("No branch").into())),
-        git.filter(|g| g.ahead + g.behind > 0)
-            .and_then(|g| tail(th, format!("↑{} ↓{}", g.ahead, g.behind))),
-    )];
+        .or_else(|| t.pr.as_ref().map(|pr| pr.head.clone()).filter(|h| !h.is_empty()))
+        .unwrap_or_else(|| th.tr("No branch").into());
+    if let Some(g) = git.filter(|g| g.ahead + g.behind > 0) {
+        branch.push_str(&format!("  ↑{} ↓{}", g.ahead, g.behind));
+    }
+    summary = summary.child(value("details-work", th.tr("Branch"), branch));
+    if let Some(g) = git.filter(|g| !g.workspace.is_empty()) {
+        let label = if g.worktree {
+            th.tr("Worktree")
+        } else {
+            th.tr("Folder")
+        };
+        summary = summary.child(value("details-worktree", label, g.workspace.clone()));
+    }
     if let Some(pr) = &t.pr {
         let state = th.tr(match pr.state {
             ftll_protocol::git::PrState::Open => "open",
@@ -190,95 +216,73 @@ pub fn body(s: &State, th: &Theme) -> El {
             ftll_protocol::git::PrState::Merged => "merged",
             ftll_protocol::git::PrState::Draft => "draft",
         });
-        work.push(parts::panel_row(
-            th,
-            &icon::GIT_PULL_REQUEST,
-            fact(th, format!("#{} {}", pr.number, pr.title)),
-            tail(th, state),
+        summary = summary.child(value(
+            "details-pr",
+            th.tr("Pull request"),
+            format!("#{} {} · {state}", pr.number, pr.title),
         ));
     }
-    sections.push(parts::panel_section(
-        th,
-        "details-work",
-        th.tr("Work"),
-        false,
-        work,
+    summary = summary.child(value(
+        "details-started",
+        &localized!(th, "Started", "Inicio"),
+        started(s, th, t.created_at),
     ));
-
-    // What it cost, and how full the agent's context is.
-    let usages: Vec<&TokenUsage> = view
+    let mut context = match view.usage.filter(|u| u.context_tokens > 0) {
+        Some(usage) => match usage.context_window.filter(|w| *w > 0) {
+            Some(window) => localized!(
+                th,
+                "{} of {}",
+                "{} de {}",
+                tokens(usage.context_tokens),
+                tokens(window)
+            ),
+            None => tokens(usage.context_tokens),
+        },
+        None => th.tr("Nothing in context yet").to_owned(),
+    };
+    if view.session_from.is_some() {
+        context.push_str(" · ");
+        context.push_str(th.tr("since the session was cleared"));
+    }
+    summary = summary.child(value(
+        "details-context",
+        &localized!(th, "Context", "Contexto"),
+        context,
+    ));
+    let (input, output, cost) = view
         .items
         .iter()
         .filter_map(|i| match &i.body {
             TurnItemBody::Usage { usage } => Some(usage),
             _ => None,
         })
-        .collect();
-    // The context, as the composer folds it (zero after a fresh session), against the model's
-    // window when it is known.
-    let fresh = view.session_from.is_some();
-    let context = view.usage.filter(|u| u.context_tokens > 0);
-    let (input, output, cost) = usages.iter().fold((0, 0, 0.0), |(i, o, c), u| {
-        (i + u.input + u.cache_read, o + u.output + u.reasoning, c + u.cost)
-    });
-    let mut total = localized!(
-        th,
-        "{} in · {} out",
-        "{} de entrada · {} de salida",
-        k(input),
-        k(output)
-    );
+        .fold((0, 0, 0.0), |(i, o, c), u| {
+            (i + u.input + u.cache_read, o + u.output + u.reasoning, c + u.cost)
+        });
     if cost > 0.0 {
-        total.push_str(&format!(" · ${cost:.2}"));
+        summary = summary.child(value(
+            "details-cost",
+            &localized!(th, "Estimated cost", "Coste estimado"),
+            format!("${cost:.2}"),
+        ));
     }
     let turns = view.runs.len();
-    sections.push(parts::panel_section(
-        th,
+    let turns = match turns {
+        1 => localized!(th, "1 turn", "1 turno"),
+        _ => localized!(th, "{turns} turns", "{turns} turnos"),
+    };
+    summary = summary.child(value(
         "details-usage",
         th.tr("Usage"),
-        false,
-        vec![
-            parts::panel_row(
-                th,
-                &icon::MESSAGES_SQUARE,
-                fact(
-                    th,
-                    match context {
-                        Some(ftll_protocol::composer::Usage {
-                            context_tokens,
-                            context_window: Some(window),
-                        }) if window > 0 => localized!(
-                            th,
-                            "{} of {} tokens in context ({}%)",
-                            "{} de {} tokens en contexto ({}%)",
-                            k(context_tokens),
-                            k(window),
-                            context_tokens * 100 / window
-                        ),
-                        Some(usage) => localized!(
-                            th,
-                            "{} tokens in context",
-                            "{} tokens en contexto",
-                            k(usage.context_tokens)
-                        ),
-                        None => th.tr("Nothing in context yet").to_owned(),
-                    },
-                ),
-                fresh
-                    .then(|| tail(th, th.tr("since the session was cleared")))
-                    .flatten(),
-            ),
-            parts::panel_row(
-                th,
-                &icon::CLOCK,
-                fact(th, total),
-                tail(
-                    th,
-                    format!("{turns} {}", if turns == 1 { "turn" } else { "turns" }),
-                ),
-            ),
-        ],
+        localized!(
+            th,
+            "{} in · {} out · {turns}",
+            "{} de entrada · {} de salida · {turns}",
+            tokens(input),
+            tokens(output)
+        ),
     ));
+    sections.push(summary);
 
     // The agent's tasks, as its latest todo list left them.
     let todos = view.items.iter().rev().find_map(|i| match &i.body {
@@ -460,6 +464,8 @@ pub fn body(s: &State, th: &Theme) -> El {
 
     col()
         .key("details")
+        .padding(space::X6)
+        .gap(18.)
         .w_full()
         .grow(1.0)
         .scroll(Default::default())
@@ -468,36 +474,48 @@ pub fn body(s: &State, th: &Theme) -> El {
 
 /// The transcript's first line in a fork: where it came from, as a link.
 pub fn fork_link(s: &State, th: &Theme) -> Option<El> {
-    let origin = *s.thread()?.thread.forked_from.clone()?;
+    let thread = &s.thread()?.thread;
+    let origin = *thread.forked_from.clone()?;
     if origin.side_chat {
         // Its parent link is always in the bar, even away from the start.
         return None;
     }
     let label = localized!(th, "Forked from {}", "Bifurcación de {}", origin.title);
+    let action = localized!(th, "Open parent", "Abrir original");
     Some(
         row()
             .key("fork-origin")
             .w_full()
             .max_w(size::MEASURE)
-            .pb(space::X4)
-            .gap(space::X2)
+            .min_h(70.)
+            .border_sides(glass::TOP, th.line)
+            .gap(13.)
             .center_y()
+            .mb(space::X6)
             .child(icon::icon(&icon::GIT_FORK, th.ink3))
-            .child(text::line(th, th.tr("Forked from"), text::UI).color(th.ink3))
             .child(
-                crate::theme::motion::hover(
-                    row()
-                        .key("fork-origin-link")
-                        .role("link")
-                        .label(label)
-                        .focusable(true)
-                        .hit()
-                        .px(space::X1)
-                        .radius(crate::theme::radius::CHIP),
-                    th.hover,
-                )
-                .child(text::clipped(th, origin.title.clone(), text::UI_STRONG).color(th.ink))
-                .on_press(move |s: &mut State| s.open_fork_origin(&origin)),
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .gap(3.)
+                    .child(text::clipped(th, label.clone(), text::TURN_TITLE).color(th.ink))
+                    .child(
+                        text::clipped(th, started(s, th, thread.created_at), text::TURN_DETAIL)
+                            .color(th.ink3),
+                    ),
+            )
+            .child(
+                parts::Button::new(action)
+                    .tone(parts::Tone::Secondary)
+                    .build(th)
+                    .key("fork-origin-link")
+                    .role("link")
+                    .label(label)
+                    .on_press(move |s: &mut State| s.open_fork_origin(&origin)),
             ),
     )
+}
+
+fn started(s: &State, th: &Theme, at: ftll_protocol::Millis) -> String {
+    crate::organize::when::describe(th.language, at, s.sidebar.now(), &jiff::tz::TimeZone::system())
 }

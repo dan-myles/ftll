@@ -158,7 +158,7 @@ fn a_posted_visual_renders_at_its_width_and_again_when_the_theme_flips() {
     let asked = recorder.renders();
     assert_eq!(asked.len(), 1, "{asked:?}");
     let (id, source, dark, width) = asked[0].clone();
-    assert!(dark && width == 680, "{dark} {width}");
+    assert!(dark && width == 760, "{dark} {width}");
     assert_eq!(source.title(), "Release checks");
     step(&mut rt);
     assert!(recorder.renders().is_empty(), "a render is asked for once");

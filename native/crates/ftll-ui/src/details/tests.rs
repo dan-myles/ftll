@@ -51,6 +51,11 @@ fn frame(rt: &mut Runtime<State>) {
 }
 
 fn press(rt: &mut Runtime<State>, key: &str) {
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view(key);
+    });
+    frame(rt);
     rt.click(key);
     frame(rt);
 }
@@ -81,6 +86,53 @@ fn setup_drafts_a_request_for_this_project_and_only_send_starts_it() {
     assert!(sent.take().iter().any(|c| matches!(c,
         Command::MessageSend { thread, text, .. } if thread.as_str() == "t-stream" && text.contains("setup-t-stream") && text.contains("One task only.")
     )));
+}
+
+#[test]
+fn docked_details_keeps_permissions_and_send_beside_the_model() {
+    let mut state = State::default();
+    crate::details::scenes::details(&mut state);
+    let window = (1200., 800.);
+    assert!(state.git_panel_width(window) > 0.);
+    let mut rt = Runtime::new(
+        state,
+        view,
+        window,
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    rt.frame(0.);
+    rt.settle_all();
+    let rect = |key| rt.presented(key).unwrap().0;
+    let [_, y, _, height] = rect("model-chip");
+    for key in ["attach", "runtime-mode", "send"] {
+        let [_, top, _, h] = rect(key);
+        assert!((top + h / 2. - y - height / 2.).abs() < 1., "{key} left the row");
+    }
+    assert_eq!(rect("runtime-mode")[2], crate::theme::size::PILL);
+    press(&mut rt, "runtime-mode");
+    assert!(rt.find("runtime-mode-menu").is_some());
+}
+
+#[test]
+fn details_and_plan_read_the_selected_threads_snapshot() {
+    let (mut rt, _) = runtime(crate::details::scenes::details);
+    for fact in ["46.5k of 200k", "$0.25", "studio", "explore · Done in 1.4s"] {
+        assert!(
+            rt.elements().iter().any(|e| e.text.as_deref() == Some(fact)),
+            "missing {fact}"
+        );
+    }
+    rt.update(|s, _| s.git.tab = crate::git::Tab::Plan);
+    frame(&mut rt);
+    let tree = rt.elements();
+    assert!(
+        tree.iter()
+            .any(|e| e.key.as_deref() == Some("plan-progress") && e.label.as_deref() == Some("1 of 3"))
+    );
+    assert!(tree.iter().any(|e| e.text.as_deref() == Some("In progress")));
 }
 
 #[test]

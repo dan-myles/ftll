@@ -296,7 +296,7 @@ pub fn attach_button(th: &Theme) -> El {
             .radius(radius::CHIP),
         th.hover,
     )
-    .child(parts::glyph(parts::Glyph::Paperclip, th.ink2))
+    .child(crate::theme::icon::icon(&crate::theme::icon::PLUS, th.ink3))
     .on_press_tx(move |_: &mut State, tx: &mut Tx| {
         let options = FileDialogOptions {
             title: language.tr("Attach files").into(),

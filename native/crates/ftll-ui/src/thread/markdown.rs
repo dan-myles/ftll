@@ -193,7 +193,11 @@ fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
             Some((k, kit, style)) if *k == key => (Rc::clone(kit), style.clone()),
             _ => {
                 let kit = Rc::new(theme::kit::kit(th));
-                let style = theme::kit::markdown(th);
+                let style = theme::kit::markdown(th)
+                    .body_font(th.text(text::REPLY))
+                    .code_block_font(th.text(ftll_design::theme::brand::CODE))
+                    .code_block_radius(ftll_design::theme::brand::RADIUS_FIELD)
+                    .code_block_padding(16., 14.);
                 *cell = Some((key, Rc::clone(&kit), style.clone()));
                 (kit, style)
             }
@@ -204,7 +208,7 @@ fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
 /// `src` as Markdown. `marks` highlights find matches when the find bar is open; the first match
 /// of the current hit is keyed [`CURRENT_MATCH`].
 pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
-    styled(th, src, streaming, marks, styles(th), text::READ)
+    styled(th, src, streaming, marks, styles(th), text::REPLY)
 }
 
 /// Keep the summary's links, lists and code, but set it apart from the agent's reply.
@@ -238,7 +242,7 @@ fn styled(
         .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
         .code_frame_key(frames_key)
         // N2: a diagram's card on the radius scale, as a code block's is.
-        .diagram_frame(|card, _| card.radius(radius::CONTROL))
+        .diagram_frame(|card, _| card.radius(ftll_design::theme::brand::RADIUS_FIELD))
         .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if let Some(marks) = marks.filter(|m| !m.query.trim().is_empty()) {
@@ -280,7 +284,7 @@ pub fn view_lit(th: &Theme, src: &str, passages: &[Passage]) -> El {
         .selectable(true)
         .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
         .code_frame_key(frames_key)
-        .diagram_frame(|card, _| card.radius(radius::CONTROL))
+        .diagram_frame(|card, _| card.radius(ftll_design::theme::brand::RADIUS_FIELD))
         .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if whole {
@@ -609,9 +613,9 @@ fn reserve_inline_math(
 /// be taller than a long equation. Let wrapped or multiline source take any extra room.
 fn math_height(th: &Theme, source: &str) -> f32 {
     let has = |ops: &[&str]| ops.iter().any(|op| source.contains(op));
-    let line = th.text(text::READ).line_height;
+    let line = th.text(text::REPLY).line_height;
     if has(&[r"\sum", r"\prod", r"\bigcup", r"\bigcap"]) && source.contains('_') {
-        2.5 * line + space::X1
+        3.0 * line
     } else if has(&[r"\begin{", r"\int", r"\binom"])
         || (source.contains(r"\left") && source.contains(r"\frac"))
     {
@@ -663,7 +667,7 @@ fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals)
         .radius(radius::CONTROL)
         .fill(th.well)
         .border(1.0, th.line)
-        .clip_corners([radius::CONTROL; 4])
+        .clip_corners([ftll_design::theme::brand::RADIUS_FIELD; 4])
         .child(
             row()
                 .w_full()

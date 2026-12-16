@@ -288,6 +288,7 @@ pub const SCENES: &[Scene] = &[
     ),
     // Transcript
     ("thread-starting", crate::thread::scenes::starting),
+    ("thread-sent", crate::thread::scenes::sent),
     ("markdown", crate::thread::scenes::markdown),
     // N2: a Mermaid diagram and math, drawn natively.
     ("diagrams", crate::thread::scenes::diagrams),
@@ -309,6 +310,12 @@ pub const SCENES: &[Scene] = &[
     ("diff", crate::thread::scenes::diff),
     ("reasoning", crate::thread::scenes::reasoning),
     ("subagent", crate::thread::scenes::subagent),
+    ("subagent-plan", |s| {
+        crate::thread::scenes::subagent(s);
+        s.git.open = true;
+        s.git.tab = crate::git::Tab::Plan;
+        s.panel.width = Some(670.);
+    }),
     ("dividers", crate::thread::scenes::dividers),
     ("idle-compaction", crate::thread::scenes::idle_compaction),
     ("find", crate::thread::scenes::find),

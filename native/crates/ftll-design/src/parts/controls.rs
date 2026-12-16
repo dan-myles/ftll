@@ -686,16 +686,16 @@ pub fn picker(th: &Theme, label_text: &str) -> El {
 }
 
 /// The composer's round send button: an ink disc with an arrow when there is something to send,
-/// a quiet disc while there isn't, and a quiet disc with a square to stop a run.
+/// a quiet disc while there isn't, and an ink disc with a square to stop a run.
 pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
     if running {
-        send_disc(th, &icon::STOP, th.word("Stop"), false, true)
+        send_disc(th, &icon::STOP, th.word("Stop"), false, false)
     } else {
         send_disc(th, &icon::ARROW_UP, th.word("Send"), disabled, false)
     }
 }
 
-/// A 28 pt send disc holding `glyph`: ink with the glyph in `on_action` when it acts, quiet
+/// A send disc holding `glyph`: ink with the glyph in `on_action` when it acts, quiet
 /// (`select`, `ink3`) while `disabled`; `quiet` keeps the select fill with the glyph in `ink` (stop).
 pub fn send_disc(th: &Theme, glyph: &'static rune::Icon, label: &str, disabled: bool, quiet: bool) -> El {
     let b = row()
@@ -705,8 +705,14 @@ pub fn send_disc(th: &Theme, glyph: &'static rune::Icon, label: &str, disabled: 
         .hit()
         .size(size::SEND, size::SEND)
         .center()
-        .radius(radius::CONTROL)
-        .fill(if quiet || disabled { th.select } else { th.action })
+        .radius(radius::pill(size::SEND))
+        .fill(if disabled {
+            crate::theme::brand::palette(th).input
+        } else if quiet {
+            th.select
+        } else {
+            th.action
+        })
         // Motion (A1): send becoming queue or steer cross-fades its glyph; the fill springs.
         .child(motion::swap(
             "send-glyph",

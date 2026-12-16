@@ -12,7 +12,6 @@ use crate::app::State;
 use crate::sidebar::projects::chevron;
 use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
-/// A group longer than this shows its last few calls and folds the rest.
 /// Output lines a running command shows, and an expanded call shows before scrolling.
 const LIVE_TAIL: usize = 6;
 /// A line of the live tail is cut at this many characters.
@@ -157,6 +156,7 @@ fn lead(th: &Theme, item: &TurnItem, status: Status) -> El {
     let slot = rune::el().size(icon::SMALL, icon::SMALL).center();
     match status {
         Status::Done => slot.child(icon::small(kind(item), th.ink3)),
+        Status::Running => slot.child(parts::lamp(th, parts::Lamp::Live, 7.).key("running-lamp")),
         _ => slot.child(parts::mark(th, status)),
     }
 }
@@ -197,33 +197,32 @@ pub fn line_row(
     let detail = &in_workspace(s, item, detail);
     let status = status(item);
     let active = matches!(status, Status::Running | Status::Waiting);
-    let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
+    let width = |word| rune::text::measure(word, &[], th.text(text::ACTIVITY), None).0;
     let mut line = row()
         .key(format!("line-{}", item.id))
         .w_full()
-        .h(size::TOOL_LINE)
-        .px(space::X2)
-        .border_sides(glass::HORIZONTAL, th.line)
-        .gap(space::X2)
+        .h(47.)
+        .border_sides(glass::TOP, th.line)
+        .gap(10.)
         .center_y()
         .child(lead(th, item, status))
         .child(motion::words(
             th,
-            text::line(th, verb.to_owned(), text::UI_STRONG)
+            text::line(th, verb.to_owned(), text::ACTIVITY)
                 .key(format!("line-{}-verb", item.id))
                 .w(width(verb).max(width(alternate)).ceil())
-                .color(if active { th.status(status) } else { th.ink2 }),
+                .color(if active { th.status(status) } else { th.ink }),
         ))
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
-            text::clipped(th, detail.to_owned(), text::CODE)
+            text::clipped(th, detail.to_owned(), text::TURN_META)
                 .key(format!("line-{}-detail", item.id))
                 // The mark says it failed; the path stays readable.
                 .color(th.ink3)
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
-        .children(duration(item).map(|d| text::figure(th, d)));
+        .children(duration(item).map(|d| text::line(th, d, text::TURN_META).color(th.ink3)));
     if let Some(key) = toggle {
         line = motion::hover(
             line.role("button")
@@ -297,7 +296,7 @@ pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
 }
 
 /// The last `lines` lines of `text`, each cut to [`TAIL_LINE`] characters. Reads only the end.
-fn tail(text: &str, lines: usize) -> String {
+pub(super) fn tail(text: &str, lines: usize) -> String {
     let mut out: Vec<String> = text
         .trim_end()
         .rsplit('\n')
@@ -312,16 +311,19 @@ fn tail(text: &str, lines: usize) -> String {
 }
 
 fn output_block(th: &Theme, output: &str, key: &str) -> El {
-    col().key(key.to_owned()).w_full().pl(DETAIL_INDENT).child(
-        glass::well(th, col(), radius::CONTROL)
-            .w_full()
-            .px(space::X3)
-            .py(space::X2)
-            .child(
-                text::para(th, output.to_owned(), text::CODE)
-                    .color(th.ink2)
-                    .selectable(true),
-            ),
+    glass::well(
+        th,
+        col().key(key.to_owned()),
+        ftll_design::theme::brand::RADIUS_FIELD,
+    )
+    .w_full()
+    .px(space::X4)
+    .py(14.)
+    .child(
+        text::para(th, output.to_owned(), ftll_design::theme::brand::CODE)
+            .color(th.ink)
+            .wrap_anywhere()
+            .selectable(true),
     )
 }
 
@@ -378,7 +380,13 @@ fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
                 if let Some(calls) = metadata.get("toolCalls").and_then(Value::as_array) {
                     for (n, nested) in calls.iter().enumerate() {
                         let tool = nested.get("tool").and_then(Value::as_str).unwrap_or("tool");
-                        let state = nested.get("status").and_then(Value::as_str).unwrap_or_default();
+                        let status = match nested.get("status").and_then(Value::as_str) {
+                            Some("completed" | "success") => Some(Status::Done),
+                            Some("error" | "failed") => Some(Status::Failed),
+                            Some("running") => Some(Status::Running),
+                            Some("pending") => Some(Status::Idle),
+                            _ => None,
+                        };
                         let args = nested.get("input").map(Value::to_string).unwrap_or_default();
                         // Each call the code made, as a quiet line: the tool, its input in mono,
                         // and how it ended at the right.
@@ -392,11 +400,7 @@ fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
                                 .child(text::line(th, tool.to_owned(), text::UI).color(th.ink2))
                                 .child(text::clipped(th, args, text::CODE).color(th.ink3).shrink())
                                 .child(rune::el().grow(1.0))
-                                .child(text::caption(th, state).color(if state == "error" {
-                                    th.fail
-                                } else {
-                                    th.ink3
-                                })),
+                                .children(status.map(|state| parts::mark(th, state))),
                         );
                     }
                 }

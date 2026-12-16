@@ -2,13 +2,14 @@
 //! numbers, and "Open diff" for the Git pane.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::{FilePatch, ItemStatus, TurnItem};
 use rune::{El, col, row};
 
 use super::items::quiet;
 use super::{Intent, tools};
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, size, space, text};
 
 /// Lines shown before "Show all" on a long patch.
 const PREVIEW_LINES: usize = 14;
@@ -94,9 +95,9 @@ pub fn lines(patch: &str) -> Vec<Line<'_>> {
 /// `+3 −1`, in the colours the lines use.
 pub fn counts(th: &Theme, additions: u32, deletions: u32) -> El {
     row()
-        .gap(space::X2)
-        .child(text::figure(th, format!("+{additions}")).color(th.ok))
-        .child(text::figure(th, format!("−{deletions}")).color(th.fail))
+        .gap(10.)
+        .child(text::line(th, format!("+{additions}"), brand::CODE).color(th.live))
+        .child(text::line(th, format!("−{deletions}"), brand::CODE).color(th.fail))
 }
 
 /// A path as its file name and, when it has one, the folder it is in.
@@ -184,6 +185,22 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
     let fold = format!("changes-fold-{}", run.id);
     let folded = s.transcript.is_expanded(&fold);
     let label = localized!(th, "Edited {} {noun}", "Edición de {} {noun}", files.len());
+    let names = files
+        .iter()
+        .take(2)
+        .map(|f| name_and_folder(f.path).0)
+        .collect::<Vec<_>>();
+    let overview = match files.len() {
+        0 => None,
+        1 | 2 => Some(names.join(", ")),
+        n => Some(localized!(
+            th,
+            "{}, and {} more",
+            "{} y {} más",
+            names.join(", "),
+            n - 2
+        )),
+    };
     let mut card = col().key(format!("changes-{}", run.id)).w_full().child(
         motion::hover(
             row()
@@ -194,17 +211,21 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
                 .focusable(true)
                 .hit()
                 .w_full()
-                .h(size::BAR - space::X2)
-                .px(space::X2)
-                .border_sides(glass::HORIZONTAL, th.line_strong)
-                .fill(th.panel)
-                .gap(space::X2)
+                .min_h(70.)
+                .border_sides(glass::TOP, th.line)
+                .gap(13.)
                 .center_y(),
             th.hover,
         )
         .child(icon::icon(&icon::FILE_DIFF, th.action))
-        .child(text::line(th, label, text::UI_STRONG).color(th.ink))
-        .child(rune::el().grow(1.0))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(text::clipped(th, label, text::TURN_TITLE).color(th.ink))
+                .children(overview.map(|names| text::clipped(th, names, text::TURN_DETAIL).color(th.ink3))),
+        )
         .child(counts(th, added, removed))
         .child(parts::change_ratio(th, added, removed))
         .child(crate::sidebar::projects::chevron(th, !folded))
@@ -233,7 +254,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             .border_sides(glass::BOTTOM, th.line)
             .child(icon::small(&icon::FILE_TEXT, th.ink3))
             .child(
-                text::clipped(th, name.to_owned(), text::UI_STRONG)
+                text::clipped(th, name.to_owned(), brand::CODE)
                     .color(th.ink)
                     .shrink(),
             )
@@ -311,7 +332,6 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePat
 }
 
 fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePatch) -> El {
-    let (name, folder) = name_and_folder(&diff.path);
     let open = {
         let (item, path) = (item.id.clone(), diff.path.clone());
         quiet(
@@ -332,29 +352,27 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
     };
     let header = row()
         .w_full()
-        .h(size::BAR - space::X3)
-        .pl(space::X3)
+        .min_h(44.)
+        .pl(14.)
         .pr(space::X1)
-        .gap(space::X2)
+        .gap(space::X3)
         .center_y()
         .border_sides(glass::BOTTOM, th.line)
-        .child(text::line(th, name.to_owned(), text::CODE).color(th.ink))
         .child(
-            text::clipped(th, folder.unwrap_or_default().to_owned(), text::CODE)
-                .color(th.ink3)
-                .grow(1.0)
+            text::clipped(th, tools::in_workspace(s, item, &diff.path), brand::CODE)
+                .color(th.ink)
+                .grow(1.)
                 .shrink(),
         )
         .child(counts(th, diff.additions, diff.deletions))
         .child(open);
-    let card = glass::card(
-        th,
-        col()
-            .key(format!("diff-card-{}-{index}", item.id))
-            .w_full()
-            .clip_rounded(radius::CARD),
-    )
-    .child(header);
+    let card = col()
+        .key(format!("diff-card-{}-{index}", item.id))
+        .w_full()
+        .border(1., th.line)
+        .radius(brand::RADIUS_FIELD)
+        .clip_rounded(brand::RADIUS_FIELD)
+        .child(header);
     card.child(patch_body(s, th, item, index, diff, false))
 }
 
@@ -417,9 +435,17 @@ fn patch_body(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FileP
 
 pub fn line_view(th: &Theme, line: &Line<'_>) -> El {
     let (fill, sign, color) = match line.kind {
-        LineKind::Added => (Some(th.add_bg), "+", th.ink),
-        LineKind::Removed => (Some(th.del_bg), "−", th.ink),
-        LineKind::Context => (None, " ", th.ink2),
+        LineKind::Added => (
+            Some(th.live.alpha(crate::theme::tint::CHANGED_LINE)),
+            "+",
+            th.live,
+        ),
+        LineKind::Removed => (
+            Some(th.fail.alpha(crate::theme::tint::CHANGED_LINE)),
+            "−",
+            th.fail,
+        ),
+        LineKind::Context => (None, " ", th.ink),
         LineKind::Hunk => {
             return row()
                 .w_full()
@@ -431,19 +457,21 @@ pub fn line_view(th: &Theme, line: &Line<'_>) -> El {
         }
     };
     let number = |n: Option<u32>| {
-        text::line(th, n.map(|n| n.to_string()).unwrap_or_default(), text::CODE)
+        text::line(th, n.map(|n| n.to_string()).unwrap_or_default(), text::TURN_META)
             .color(th.ink3)
             .w(NUMBER_WIDTH)
     };
     let mut e = row()
         .w_full()
-        .px(space::X3)
+        .px(10.)
+        .py(1.)
+        .center_y()
         .gap(space::X2)
         .child(number(line.old))
         .child(number(line.new))
-        .child(text::line(th, sign, text::CODE).color(th.ink3).w(space::X2))
+        .child(text::line(th, sign, text::PATCH).color(color).w(space::X2))
         .child(
-            text::clipped(th, line.text.to_owned(), text::CODE)
+            text::clipped(th, line.text.to_owned(), text::PATCH)
                 .color(color)
                 .grow(1.0)
                 .shrink()

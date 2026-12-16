@@ -172,7 +172,7 @@ pub fn reading_glass(th: &Theme, e: El, radius: f32) -> El {
 }
 
 pub fn floating_composer(th: &Theme, e: El) -> El {
-    let r = radius::CARD;
+    let r = radius::COMPOSER;
     // Swap both layers in one frame. A fading layer would keep sampling an
     // image after the field had already switched to a solid backing.
     let top = reading_glass(th, rune::el().key("composer-frost"), r)
@@ -189,7 +189,10 @@ pub fn floating_composer(th: &Theme, e: El) -> El {
         .fill(th.raised);
     elevation::lift(
         th,
-        e.radius(r).border(1., th.line_strong).child(top).child(rest),
+        e.radius(r)
+            .border(1., super::brand::palette(th).input)
+            .child(top)
+            .child(rest),
         Lift::Pane,
     )
 }
