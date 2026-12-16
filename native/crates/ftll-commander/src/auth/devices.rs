@@ -319,7 +319,10 @@ impl Devices {
 
     /// A device presenting a pairing code with the token it made. Retrying with the same pair
     /// after the answer was lost admits the device the first try made.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the pairing's code, token and role with the device's name, key and fingerprint, checked together"
+    )]
     pub fn redeem(
         &mut self,
         code: &str,

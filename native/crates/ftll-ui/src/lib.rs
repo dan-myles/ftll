@@ -141,7 +141,10 @@ fn initial() -> State {
 #[derive(Default)]
 pub struct Platform {
     /// Makes the notifier once the window is up: the host's notifications and badge.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the host's notifier factory, named once in this field"
+    )]
     pub notifier: Option<Box<dyn FnOnce(&rune::WindowHandle, AppHandle<State>) -> Arc<dyn notify::Notifier>>>,
     /// N2: the host's speech, for read aloud and dictation; none hides both.
     pub speech: Option<Arc<dyn speech::Speech>>,

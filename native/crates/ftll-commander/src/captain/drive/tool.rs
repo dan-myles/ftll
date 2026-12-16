@@ -111,7 +111,10 @@ async fn run(ctx: &Ctx, action: Action) -> Done {
         .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the tool call's caller, thread, request and the change it asks for, checked together"
+)]
 fn change(
     core: &mut crate::core::Core,
     crew: bool,

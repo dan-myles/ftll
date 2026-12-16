@@ -885,7 +885,10 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
 }
 
 /// Writes entry `key`'s claim, with its event, in one transaction.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per column of the claim's row"
+)]
 pub(crate) fn record(
     core: &mut Core,
     key: &str,
@@ -910,7 +913,10 @@ pub(crate) fn record(
 }
 
 /// The claim's row, inside a caller's transaction.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per column of the claim's row"
+)]
 pub(crate) fn claim_in(
     tx: &rusqlite::Connection,
     key: &str,

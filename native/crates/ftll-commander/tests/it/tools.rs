@@ -1050,7 +1050,6 @@ fn local_via(commander: &Commander, addr: SocketAddr) -> Target {
     local(commander, addr)
 }
 
-#[allow(dead_code)]
 fn machine(id: &str) -> MachineId {
     MachineId(id.into())
 }

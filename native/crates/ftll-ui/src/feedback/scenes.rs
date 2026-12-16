@@ -11,7 +11,10 @@ const NOW: i64 = 1_765_800_000_000;
 const MINUTE: i64 = 60_000;
 
 /// One made-up issue: scenes only.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per field of a made-up issue in a scene"
+)]
 fn summary(
     seq: u64,
     title: &str,

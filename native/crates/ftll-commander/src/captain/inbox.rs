@@ -25,7 +25,10 @@ use crate::hub::breaker;
 const QUOTE: usize = 300;
 
 /// Adds one inbox event, unless one of the same origin is there already.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per column of the inbox row"
+)]
 pub fn insert(
     tx: &rusqlite::Connection,
     captain: &CaptainId,

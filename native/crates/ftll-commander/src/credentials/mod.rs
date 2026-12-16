@@ -466,7 +466,10 @@ async fn checker(commander: &Arc<Commander>, scope: &Scope) -> Option<MachineId>
 }
 
 /// Adds a key or an endpoint, after one machine checked it with the provider.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request and the account it adds: integration, label, kind, value, scope and endpoint"
+)]
 async fn add(
     commander: &Arc<Commander>,
     id: RequestId,

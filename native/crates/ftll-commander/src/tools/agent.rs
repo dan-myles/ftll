@@ -51,7 +51,10 @@ impl Outside {
 
 /// Whoever is calling. A thread's caller is large, but there is one per call.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one caller per tool call, never held in bulk: boxing would only cost a hop"
+)]
 pub enum Agent {
     Thread(Caller),
     Outside(Outside),

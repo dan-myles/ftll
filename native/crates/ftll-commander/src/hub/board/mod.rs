@@ -1961,7 +1961,10 @@ fn next_ready(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result
 
 /// `row` settles at `to` (done or cancelled, or done after review): its lease ends, its
 /// dependents whose last open dependency it was become ready.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the task's row, its new status and who moved it, settled in one transaction"
+)]
 fn settle(
     conn: &rusqlite::Connection,
     project: &ProjectId,
