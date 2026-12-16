@@ -291,7 +291,7 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         ),
         Entry::item("menu-project-import", s.tr("Import conversation…"), {
             let project = id.clone();
-            move |s: &mut State, tx: &mut Tx| s.pick_conversation(project.clone(), tx)
+            move |s: &mut State, _: &mut Tx| s.pick_conversation(project.clone())
         }),
         // New and publish (N1): the project's repository made on GitHub.
         Entry::item("menu-project-publish", s.tr("Publish to GitHub…"), {

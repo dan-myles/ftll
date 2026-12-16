@@ -256,7 +256,10 @@ pub fn overlay(s: &State, th: &Theme) -> El {
 }
 
 /// Escape closes the open dialog.
-pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if super::import::on_key(s, key, tx) {
+        return true;
+    }
     if key.key == Key::Escape && s.organize.dialog() {
         s.close_organize();
         return true;

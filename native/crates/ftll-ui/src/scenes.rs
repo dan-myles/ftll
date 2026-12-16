@@ -703,6 +703,7 @@ pub const SCENES: &[Scene] = &[
     ("thread-copy-menu", crate::organize::scenes::copy_menu),
     ("sidebar-working", crate::organize::scenes::working),
     ("sidebar-groups", crate::organize::scenes::groups),
+    ("import-sessions", crate::organize::import::picker_scene),
     ("import-conversation", crate::organize::import::scene),
     ("move-project", crate::organize::relocate::scene),
     ("group-dialog", crate::organize::scenes::group_dialog),

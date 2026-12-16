@@ -12,11 +12,27 @@ use ftll_client::{Update, session_file::Conversation};
 use ftll_protocol::{Command, LogId, ProjectId, Reply, RequestId, ThreadId, transcript::Role};
 use rune::{El, FileDialogOptions, Tx, col, row};
 
+mod picker;
+pub(crate) use picker::{on_key, poll, scene as picker_scene};
+
 #[derive(Debug, Default)]
 pub struct Import {
+    picker: Option<picker::Picker>,
     reading: Option<(RequestId, Target)>,
     pub(super) preview: Option<Preview>,
     sending: Option<(RequestId, Target, Option<String>)>,
+}
+
+impl Import {
+    pub(super) fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.picker = None;
+        self.reading = None;
+        self.preview = None;
+    }
 }
 
 #[derive(Debug)]
@@ -41,7 +57,11 @@ impl Target {
         self.log == s.store.log
             && self.selected == s.selected
             && self.draft == s.composer.generation
-            && s.store.shell.projects.iter().any(|p| p.id == self.project)
+            && s.store
+                .shell
+                .projects
+                .iter()
+                .any(|p| p.id == self.project && !p.sidebar.archived)
     }
 }
 
@@ -148,14 +168,27 @@ impl Preview {
 }
 
 impl State {
-    pub(crate) fn pick_conversation(&mut self, project: ProjectId, tx: &mut Tx) {
+    pub(crate) fn pick_conversation(&mut self, project: ProjectId) {
         let language = self.keys.remembered.language;
         self.sidebar.menu = None;
         if self.organize.import.sending.is_some() {
             self.notice = Some(language.tr("Wait for the current import to finish.").into());
             return;
         }
-        let target = Target::new(self, project);
+        self.organize_zone();
+        self.organize.import.cancel();
+        self.organize.import.picker = Some(picker::Picker::new(Target::new(self, project)));
+    }
+
+    fn pick_one_file(&mut self, tx: &mut Tx) {
+        let language = self.language();
+        let Some(picker) = self.organize.import.picker.take() else {
+            return;
+        };
+        let target = picker.target;
+        if !target.current(self) {
+            return;
+        }
         let id = ftll_client::new_request_id();
         self.organize.import.reading = Some((id.clone(), target));
         tx.open_file(
@@ -276,6 +309,9 @@ impl State {
 }
 
 pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
+    if let Some(picker) = &s.organize.import.picker {
+        return Some(picker::dialog(s, th, picker));
+    }
     let preview = s.organize.import.preview.as_ref()?;
     let name = s
         .store

@@ -248,6 +248,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let artifacts = crate::hub::artifacts::poll(s, tx);
     // Projects and scripts: the open thread's scripts and running clones, asked while live.
     let scripts = crate::scripts::poll(s, now, tx);
+    let sessions = crate::organize::import::poll(s, tx);
     s.poll_badge();
     // N2: announcements to say, and the window's title.
     crate::a11y::poll(s, tx);
@@ -290,6 +291,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || automations
         || search
         || scripts
+        || sessions
 }
 
 /// One line about the connection or the last failure, when there is something to say.

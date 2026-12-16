@@ -402,3 +402,104 @@ esac
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/projects.sh"]
+async fn review_a_session_from_a_chosen_folder() {
+    use crate::e2e_composer::run_desktop;
+    use ftll_protocol::{Request, StreamItem, TurnItemBody};
+    use serde_json::json;
+    use std::fs;
+
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let repo = root.path().join("repo");
+    let folder = root.path().join("exports");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("session.jsonl"), concat!(
+        r#"{"type":"user","message":{"role":"user","content":"Review the juniper diff"}}"#, "\n",
+        r#"{"type":"assistant","message":{"role":"assistant","content":"Only the label changed."}}"#, "\n",
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","text":"hidden metadata"}]}}"#
+    )).unwrap();
+    fs::write(
+        folder.join("other.jsonl"),
+        r#"{"type":"user","message":{"role":"user","content":"Check the relay"}}"#,
+    )
+    .unwrap();
+    git(root.path(), &["init", "-q", "-b", "main", "repo"]);
+    let (up, mut app, seed) = super::gateway_thread(&data, &repo).await;
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",seed.id),"wait_s":60},
+        {"t":0.2,"key":format!("project-menu-{}",seed.project),"wait_s":60},
+        {"t":0.3,"key":"menu-project-import","wait_s":60},
+        {"t":0.4,"key":"sessions-folder","wait_s":60},
+        {"t":0.5,"type":"file-dialog","path":folder},
+        {"t":0.6,"focus_key":"sessions-search","wait_s":60},
+        {"t":0.7,"type":"type","text":"juniper","every":0.005},
+        {"t":0.9,"type":"mark","name":"before"},
+        {"t":1.0,"key":"sessions-review","wait_s":60},
+        {"t":1.1,"type":"move","key":"session-preview","wait_s":60},
+        {"t":1.3,"type":"mark","name":"after"}
+    ]);
+    let (results, review) = run_desktop(&data, up.addr, script.clone()).await;
+    let listed = results
+        .iter()
+        .filter(|e| e["key"].as_str().is_some_and(|k| k.starts_with("session-")) && e["exiting"] != true)
+        .count();
+    assert_eq!(listed, 1);
+    assert!(review.iter().any(|e| {
+        e["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Only the label changed."))
+    }));
+    assert!(
+        !review
+            .iter()
+            .any(|e| e["text"].as_str().is_some_and(|t| t.contains("hidden metadata")))
+    );
+    let shell = async || {
+        let mut watch = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+        watch
+            .request(Request::SubscribeShell { after: None })
+            .await
+            .unwrap();
+        let StreamItem::Shell(shell) = watch.next_item_within(WAIT).await else {
+            panic!("shell")
+        };
+        shell
+    };
+    let before = shell().await;
+    assert!(
+        !before
+            .threads
+            .iter()
+            .any(|t| t.title == "Review the juniper diff")
+    );
+    let mut confirmed = script;
+    let steps = confirmed.as_array_mut().unwrap();
+    steps.pop();
+    steps.extend([
+        json!({"t":1.2,"key":"import-save","wait_s":60}),
+        json!({"t":1.3,"type":"move","key":"transcript-items","wait_s":60}),
+        json!({"t":1.5,"type":"mark","name":"after"}),
+    ]);
+    run_desktop(&data, up.addr, confirmed).await;
+    let after = shell().await;
+    assert_eq!(after.threads.len(), before.threads.len() + 1);
+    let imported = after
+        .threads
+        .iter()
+        .find(|t| t.title == "Review the juniper diff")
+        .unwrap();
+    assert_eq!(imported.project, seed.project);
+    let saved = snapshot(&mut app, &imported.id).await;
+    assert_eq!(saved.items.len(), 3);
+    assert!(
+        matches!(&saved.items[1].body, TurnItemBody::AssistantMessage { text, .. } if text == "Only the label changed.")
+    );
+    assert!(saved.runs.is_empty());
+    println!(
+        "The desktop searched two exports, reviewed just the chosen messages and imported them into one fresh thread with no agent turn."
+    );
+    up.stop();
+}

@@ -589,3 +589,102 @@ fn move_project_waits_for_the_destination_and_preserves_a_draft() {
     });
     assert_eq!(rt.state.selected, Some("moved".into()));
 }
+
+#[test]
+fn folder_import_is_local_until_review_and_cancels_when_the_target_changes() {
+    use ftll_client::session_file::{Batch, Conversation, Session, Sessions};
+    use ftll_protocol::transcript::{Message, Role};
+    use tokio::sync::oneshot;
+
+    #[derive(Default)]
+    struct Exports(Mutex<Option<oneshot::Sender<Result<Batch, String>>>>);
+    impl ftll_client::Device for Exports {
+        fn read(&self, _: u64, _: std::path::PathBuf, _: ftll_client::Budget) {}
+        fn save_prefs(&self, _: String) {}
+        fn install_cli(&self) {}
+        fn sessions(&self, path: std::path::PathBuf) -> Result<Sessions, String> {
+            assert_eq!(path, std::path::Path::new("/chosen"));
+            let (send, receive) = oneshot::channel();
+            *self.0.lock().unwrap() = Some(send);
+            Ok(receive)
+        }
+    }
+    let (mut rt, outbox) = runtime();
+    let exports = Arc::new(Exports::default());
+    let held = exports.clone();
+    rt.update(move |s, _| s.device = Some(held));
+    let choose = |rt: &mut Runtime<State>| {
+        press(rt, "project-menu-p-ftll");
+        press(rt, "menu-project-import");
+        assert!(rt.find("import-sessions").is_some());
+        assert!(rt.file_dialog().is_none(), "no scan at open");
+        press(rt, "sessions-folder");
+        assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Folder);
+        rt.resolve_file_dialog(Some("/chosen".into())).unwrap();
+        rt.frame(1. / 60.);
+        assert!(rt.find("sessions-loading").is_some());
+        exports.0.lock().unwrap().take().unwrap()
+    };
+    let cancelled = choose(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert!(cancelled.is_closed());
+    let stale = choose(&mut rt);
+    rt.update(|s, _| s.open_thread("t-idle".into()));
+    rt.frame(1. / 60.);
+    assert!(stale.is_closed());
+    let send = choose(&mut rt);
+    let session = |agent, text: &str| Session {
+        conversation: Conversation {
+            agent,
+            path: format!("{agent}.jsonl"),
+            messages: vec![Message {
+                role: Role::User,
+                text: text.into(),
+            }],
+            shortened: false,
+        },
+        modified: Some(NOW),
+    };
+    send.send(Ok(Batch {
+        sessions: vec![
+            session("Claude Code", "Run the tests"),
+            session("Codex", "Check search"),
+            session("Codex", "Review diffs"),
+        ],
+        partial: true,
+    }))
+    .unwrap();
+    rt.frame(1. / 60.);
+    assert!(rt.find("sessions-note").is_some());
+    press(&mut rt, "sessions-source");
+    press(&mut rt, "sessions-source-Codex");
+    press(&mut rt, "sessions-project");
+    press(&mut rt, "sessions-project-p-site");
+    press(&mut rt, "sessions-search");
+    key(&mut rt, Key::Text("DIFF".into()));
+    assert!(rt.find("session-1").is_none());
+    assert!(rt.find("session-2").is_some());
+    key(&mut rt, Key::Enter);
+    assert!(rt.find("session-preview").is_some());
+    assert!(
+        !outbox
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, Command::ThreadImport { .. }))
+    );
+    press(&mut rt, "import-save");
+    let commands = outbox.0.lock().unwrap();
+    let mut sent = commands.iter().filter_map(|c| match c {
+        Command::ThreadImport {
+            project, messages, ..
+        } => Some((project, messages)),
+        _ => None,
+    });
+    let (project, messages) = sent.next().unwrap();
+    assert_eq!(project.as_str(), "p-site");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].text, "Review diffs");
+    assert!(sent.next().is_none());
+}

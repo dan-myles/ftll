@@ -71,6 +71,7 @@ impl Organize {
         self.snooze.is_some()
             || self.group.is_some()
             || self.identity.is_some()
+            || self.import.picking()
             || self.import.preview.is_some()
             || self.relocate.picker.is_some()
     }
@@ -108,7 +109,7 @@ impl State {
             return;
         }
         self.organize.relocate.picker = None;
-        self.organize.import.preview = None;
+        self.organize.import.cancel();
         self.organize.identity = None;
         self.organize.snooze = None;
         self.organize.group = None;
