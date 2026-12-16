@@ -150,8 +150,8 @@ fn chat(s: &mut State) {
                 id: "r1".into(),
                 thread: LEAD.into(),
                 status: RunStatus::Completed,
-                started_at: 0,
-                ended_at: Some(1),
+                started_at: SCENE_EPOCH - 9 * 60_000,
+                ended_at: Some(SCENE_EPOCH - 9 * 60_000 + 18_000),
             }],
             items,
             log: None,
@@ -199,7 +199,7 @@ pub fn directory(s: &mut State) {
     s.store.hubs.captains[0].repositories = vec!["p-site".into()];
     let mut paused = captain();
     paused.id = "release".into();
-    paused.name = "Desktop release".into();
+    paused.name = "Installer checks".into();
     paused.settings.goal = Some("Check the desktop installer before release.".into());
     paused.thread = None;
     paused.sessions.clear();

@@ -524,7 +524,7 @@ fn history(s: &State, th: &Theme) -> El {
                 let mut hash = std::collections::hash_map::DefaultHasher::new();
                 (theme::key(th), &d.captain, &d.path, rev, src).hash(&mut hash);
                 let (theme, src) = (*th, src.clone());
-                rune::memo("drive-preview", hash.finish(), move || {
+                rune::memo("drive-revision-text", hash.finish(), move || {
                     col()
                         .key("drive-revision-text")
                         .w_full()
