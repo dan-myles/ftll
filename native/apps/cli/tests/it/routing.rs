@@ -983,3 +983,60 @@ async fn the_direct_path_dies_mid_turn_and_the_turn_finishes_once_through_the_co
     drop(proxy);
     fleet.stop().unwrap();
 }
+
+/// Search opens the command that produced the match. The side panel must not consume the draft.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/thread-reading.sh"]
+async fn desktop_finds_a_folded_command_and_retains_the_follow_up_in_details() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&thread.id);
+    client.command(send(&thread.id, "shell")).await.unwrap();
+    watcher.finished(&thread.id, 1);
+    let mut view = ftll_client::ThreadView::from_snapshot(watcher.snapshot(&thread.id));
+    for record in watcher.thread_events(&thread.id) {
+        view.apply(&record);
+    }
+    let run = &view.runs[0].id;
+    let draft = "Explain the file list";
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+        {"t": 0.2, "type": "move", "key": format!("byline-head-{run}"), "wait_s": 60},
+        {"t": 0.3, "type": "key", "cmd": true, "name": "f"},
+        {"t": 0.4, "focus_key": "find-input", "wait_s": 60},
+        {"t": 0.5, "type": "type", "text": "README.md", "every": 0.01},
+        {"t": 0.7, "type": "key", "name": "Enter"},
+        {"t": 0.9, "type": "move", "key": "find-current", "wait_s": 60},
+        {"t": 1.1, "type": "mark", "name": "before"},
+        {"t": 1.2, "key": "find-close"},
+        {"t": 1.4, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 1.5, "type": "type", "text": draft, "every": 0.005},
+        {"t": 1.8, "type": "key", "cmd": true, "name": "i"},
+        {"t": 2.0, "type": "move", "key": "details-machine", "wait_s": 60},
+        {"t": 2.6, "type": "mark", "name": "after"}
+    ]);
+    let (found, details) =
+        super::e2e_composer::run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x1000")
+            .await;
+    assert!(
+        found
+            .iter()
+            .any(|e| e["key"] == "find-count" && e["text"] == "1 of 1")
+    );
+    assert!(found.iter().any(|e| e["key"] == "find-current"));
+    assert!(
+        details
+            .iter()
+            .any(|e| e["key"] == "composer-input" && e["text"] == draft)
+    );
+    assert!(details.iter().any(|e| e["key"] == "details-status"));
+    assert!(!details.iter().any(|e| e["key"] == "find-input"));
+    println!("Found README.md inside a folded command on sat-0. Details opened with the follow-up intact.");
+    drop(watcher);
+    fleet.stop().unwrap();
+}

@@ -93,7 +93,8 @@ fn visibility_modes_hide_successful_then_all_tool_calls() {
 
 #[test]
 fn reasoning_folds_and_unfolds() {
-    let mut rt = runtime(scenes::reasoning);
+    // Both reasoning summaries stay in view while the first one expands.
+    let mut rt = scroll_window(scenes::reasoning, (1180., 1120.));
     assert!(
         rt.find("thinking-tail").is_some(),
         "streaming reasoning shows its last lines"
@@ -233,7 +234,10 @@ fn scrolled_up_offers_jump_to_latest() {
         // Reverse before the entrance settles, then interrupt the exit too.
         // Wheel over the pinned row, just outside the button.
         match frame {
-            6 => rt.wheel(930., 637., -700.),
+            6 => {
+                let [_, y, _, height] = rt.presented("jump-backing").unwrap().0;
+                rt.wheel(930., y + height * 0.5, -700.);
+            }
             12 => rt.wheel(900., 300., 340.),
             _ => {}
         }
@@ -384,6 +388,8 @@ fn scrolling_onto_a_picture_removes_both_blurs_on_the_first_frame() {
 #[test]
 fn streamed_command_output_grows_the_running_command() {
     let mut rt = runtime(scenes::tools);
+    assert!(rt.find("nested-0").is_some() && rt.find("nested-1").is_some());
+    assert!(!text_shown(&rt, "completed"), "nested calls use status marks");
     rt.update(|s, _| {
         s.apply(event(
             101,
@@ -1675,24 +1681,26 @@ fn hill() -> Runtime<State> {
 
 #[test]
 fn a_finished_turn_opens_from_its_head_and_folds_again() {
-    let mut rt = hill();
+    // Keep the head and the running turn visible together, including the expanded work.
+    let mut rt = scroll_window(crate::scenes::hill::hill, (1440., 1600.));
     assert!(rt.find("head-r1").is_some(), "the finished turn has a head");
+    assert!(rt.find("byline-head-r1").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("4 tool calls"))
+    );
     assert!(rt.find("line-x1").is_none(), "its tool calls are folded away");
     assert!(rt.find("item-a1").is_some(), "its last reply stays");
     assert!(rt.find("line-x5").is_some(), "the running turn shows its work");
-    rt.update(|_, tx| {
-        tx.instant();
-        tx.scroll_into_view("head-r1");
-    });
-    step(&mut rt);
     press(&mut rt, "toggle-turn-r1");
     assert!(rt.find("line-x1").is_some(), "opened, the calls show");
     assert!(rt.find("item-k1").is_some(), "and the reasoning");
-    rt.update(|_, tx| {
-        tx.instant();
-        tx.scroll_into_view("head-r1");
-    });
-    step(&mut rt);
+    assert!(rt.find("byline-head-r1").is_some());
+    assert!(
+        rt.find("byline-row-k1").is_none(),
+        "expanding does not repeat the author"
+    );
     press(&mut rt, "toggle-turn-r1");
     assert!(rt.find("line-x1").is_none(), "and fold away again");
 }
@@ -1936,7 +1944,7 @@ fn a_cold_inline_formula_keeps_its_paragraph_on_one_line() {
         let shown = line.text.as_deref().unwrap();
         assert_eq!(
             line.rect[3],
-            crate::theme::text::READ.line_height,
+            crate::theme::text::REPLY.line_height,
             "{shown} {:?}",
             line.rect
         );

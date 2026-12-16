@@ -221,27 +221,61 @@ fn plan(s: &State, th: &Theme) -> El {
     let Some(todos) = latest_plan(s) else {
         return placeholder(th, "Plan", th.tr("The agent hasn't made a plan in this thread."));
     };
-    let mut list = col().key("plan").w_full().padding(space::X5).gap(space::X1);
+    const CELLS: usize = 40;
+    let done = todos.iter().filter(|t| t.status == TodoStatus::Completed).count();
+    let active = (done * CELLS).checked_div(todos.len()).unwrap_or(0);
+    let title = s.thread().map_or("Plan", |v| v.thread.title.as_str());
+    let meter = row()
+        .key("plan-progress")
+        .role("img")
+        .label(localized!(th, "{done} of {}", "{done} de {}", todos.len()))
+        .w_full()
+        .gap(3.)
+        .children((0..CELLS).map(|i| {
+            el().grow(1.)
+                .h(12.)
+                .fill(if i < active { th.live } else { th.line_strong })
+        }));
+    let mut list = col()
+        .key("plan")
+        .w_full()
+        .padding(space::X6)
+        .grow(1.)
+        .scroll(Default::default())
+        .child(
+            text::para(th, title, ftll_design::theme::brand::PAGE_TITLE)
+                .wrap_anywhere()
+                .color(th.ink)
+                .pb(space::X3),
+        )
+        .child(meter.mb(18.));
     for (i, todo) in todos.iter().enumerate() {
-        let status = match todo.status {
-            TodoStatus::Completed => Status::Done,
-            TodoStatus::InProgress => Status::Running,
-            TodoStatus::Cancelled => Status::Failed,
-            TodoStatus::Pending => Status::Idle,
+        let (status, detail) = match todo.status {
+            TodoStatus::Completed => (Status::Done, localized!(th, "Completed", "Completada")),
+            TodoStatus::InProgress => (Status::Running, th.tr("In progress").into()),
+            TodoStatus::Cancelled => (Status::Offline, th.tr("Cancelled").into()),
+            TodoStatus::Pending => (Status::Idle, localized!(th, "Waiting", "En espera")),
         };
         list = list.child(
             row()
                 .key(format!("plan-{i}"))
                 .w_full()
-                .min_h(size::TOOL_LINE)
-                .gap(space::X2)
+                .min_h(68.)
+                .border_sides(glass::TOP, th.line)
+                .gap(13.)
                 .center_y()
                 .child(parts::mark(th, status))
                 .child(
-                    text::para(th, todo.content.clone(), text::UI)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .gap(3.)
+                        .child(
+                            text::para(th, todo.content.clone(), text::TURN_TITLE)
+                                .wrap_anywhere()
+                                .color(th.ink),
+                        )
+                        .child(text::line(th, detail, text::TURN_DETAIL).color(th.ink3)),
                 ),
         );
     }

@@ -573,13 +573,17 @@ fn today(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
     ]
 }
 
-/// Tokens in a short form: 840, 12k, 1.4M.
+/// Token counts share one decimal of precision, with whole units shown as 12k or 1M.
 pub(crate) fn tokens(n: u64) -> String {
-    match n {
-        0..1_000 => n.to_string(),
-        1_000..1_000_000 => format!("{}k", n / 1_000),
-        _ if n.is_multiple_of(1_000_000) => format!("{}M", n / 1_000_000),
-        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
+    if n < 1_000 {
+        return n.to_string();
+    }
+    let (step, suffix) = if n < 999_950 { (100, "k") } else { (100_000, "M") };
+    let tenths = n.saturating_add(step / 2) / step;
+    if tenths.is_multiple_of(10) {
+        format!("{}{suffix}", tenths / 10)
+    } else {
+        format!("{}.{}{suffix}", tenths / 10, tenths % 10)
     }
 }
 

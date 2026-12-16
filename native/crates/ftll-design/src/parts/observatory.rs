@@ -2,12 +2,9 @@
 use crate::theme::{Theme, glass, radius, size, space, text};
 use rune::{El, el, row};
 
-/// A prompt on the right keeps the square corner pointing at its author.
+/// Paper's outgoing prompt, aligned to the right of the reading column.
 pub fn message(th: &Theme, e: El) -> El {
-    e.px(space::X4)
-        .py(space::X3)
-        .corners([radius::CHIP, radius::PIXEL, radius::CHIP, radius::CHIP])
-        .fill(th.bubble)
+    e.px(17.).py(13.).radius(radius::BUBBLE).fill(th.bubble)
 }
 
 /// A rule between groups of controls.
@@ -63,20 +60,18 @@ pub fn level_meter(th: &Theme, used: u64, total: u64, ink: rune::Color) -> El {
         }))
 }
 
-/// A single panel with an inset control strip. The input and the toolbar share
-/// their outer corners so the menus can still open above the controls.
+/// The field and its controls share a single outline.
 pub fn console(th: &Theme, e: El) -> El {
-    glass::card_at(th, e, radius::CARD).border(1.0, th.line_strong)
+    glass::card_at(th, e, radius::COMPOSER).border(1., crate::theme::brand::palette(th).input)
 }
 
-/// The strip draws the panel's sides and foot itself: its fill reaches the panel's edge, so the
-/// one outline runs unbroken round the field and its controls.
+/// Keep the toolbar opaque even when the draft overlaps the transcript.
 pub fn console_controls(th: &Theme, e: El) -> El {
-    e.px(space::X2)
-        .py(space::X2)
-        .corners([radius::PIXEL, radius::PIXEL, radius::CARD, radius::CARD])
-        .fill(th.well)
-        .border(1.0, th.line_strong)
+    e.px(15.)
+        .pt(space::X2)
+        .pb(space::X3)
+        .corners([radius::PIXEL, radius::PIXEL, radius::COMPOSER, radius::COMPOSER])
+        .fill(th.raised)
 }
 
 /// Keep the signal and stop control distinct, even without colour.
@@ -90,7 +85,7 @@ pub fn stop(th: &Theme, named: bool) -> El {
         button
             .w(size::SEND + (width + space::X2).max(space::X10))
             .gap(space::X1)
-            .child(text::line(th, label, text::UI_STRONG).color(th.ink))
+            .child(text::line(th, label, text::UI_STRONG).color(th.on_action))
     } else {
         button
     }

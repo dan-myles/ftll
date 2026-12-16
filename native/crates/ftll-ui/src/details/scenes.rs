@@ -129,8 +129,7 @@ pub fn details(s: &mut State) {
     }
     s.git.open = true;
     s.git.tab = crate::git::Tab::Details;
-    // Room for the panel to dock beside the transcript at the snapshot's width.
-    s.sidebar.closed = true;
+    s.panel.width = Some(670.);
 }
 
 /// The thread's setup action drafts a request the user can edit.

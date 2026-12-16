@@ -103,7 +103,7 @@ pub fn send_help(s: &State) -> String {
 
 pub fn field(s: &State, th: &Theme, frost: bool) -> El {
     const MAX_HEIGHT: f32 = 260.;
-    let field = text_input(&s.composer.draft, th.text(text::READ))
+    let field = text_input(&s.composer.draft, th.text(text::EDITOR))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")
@@ -112,7 +112,7 @@ pub fn field(s: &State, th: &Theme, frost: bool) -> El {
         .color(th.ink)
         .w_full()
         .min_h(space::X12 + space::X2)
-        .px(space::X4)
+        .px(15.)
         .py(space::X4)
         .return_inserts_newline(s.composer.prefs.send_key == SendKey::ModEnter)
         // Keep the editor at its natural height. Spring only its viewport so

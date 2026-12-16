@@ -122,8 +122,6 @@ pub struct Composer {
     pub recall: Option<Recall>,
     /// A queued message being edited in the field; sending saves it back to the queue.
     pub editing: Option<QueuedId>,
-    /// The card's width at the last layout (0 before the first): a narrow one (a swarm's chat
-    /// beside a docked panel) lays its toolbar out on two rows.
     /// The card's width as last laid out. A Cell so the build where the side panel docks can
     /// hand it the width it is about to get (Motion, A1): the toolbar then folds or unfolds in
     /// the same frame as the conversation reflows, not a frame after.

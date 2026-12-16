@@ -18,6 +18,21 @@ pub fn starting(s: &mut State) {
         .apply(s, "Stream replies into the transcript");
 }
 
+/// The first prompt has arrived. The agent has yet to answer it.
+pub fn sent(s: &mut State) {
+    Script::default()
+        .run("r1", RunStatus::Running)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Keep the cursor in view when the diff changes."),
+        )
+        .apply(s, "Port the diff view");
+    let view = s.store.threads.get_mut(&THREAD.into()).unwrap();
+    view.thread.machine = Some("stapler".into());
+    view.thread.backend = "codex".into();
+}
+
 /// Builds one thread's items in order.
 #[derive(Default)]
 pub struct Script {
@@ -32,8 +47,9 @@ impl Script {
             id: id.into(),
             thread: THREAD.into(),
             status,
-            started_at: self.clock,
-            ended_at: (status != RunStatus::Running).then_some(self.clock + 48_200),
+            started_at: crate::scenes::SCENE_EPOCH + self.clock,
+            ended_at: (status != RunStatus::Running)
+                .then_some(crate::scenes::SCENE_EPOCH + self.clock + 48_200),
         });
         self
     }
@@ -58,7 +74,7 @@ impl Script {
         status: ItemStatus,
         body: TurnItemBody,
     ) -> &mut Self {
-        let started = self.clock;
+        let started = crate::scenes::SCENE_EPOCH + self.clock;
         self.clock += 1_350;
         self.items.push(TurnItem {
             id: id.into(),
@@ -69,7 +85,7 @@ impl Script {
             body,
             parent: parent.map(Into::into),
             started_at: Some(started),
-            ended_at: (status != ItemStatus::Running).then_some(self.clock),
+            ended_at: (status != ItemStatus::Running).then_some(crate::scenes::SCENE_EPOCH + self.clock),
         });
         self
     }
@@ -89,7 +105,8 @@ impl Script {
         } else {
             ThreadStatus::Idle
         };
-        let thread = crate::scenes::thread(THREAD, "p-ftll", title, status);
+        let mut thread = crate::scenes::thread(THREAD, "p-ftll", title, status);
+        thread.created_at = crate::scenes::SCENE_EPOCH;
         crate::scenes::projects_with_thread(s, thread.clone());
         s.select(thread.id.clone());
         s.apply(Update::Stream {

@@ -77,7 +77,7 @@ pub mod size {
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.
-    pub const MEASURE: f32 = 704.0;
+    pub const MEASURE: f32 = 770.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
     /// About 90 characters at 15 pt Geist.
     pub const PROSE: f32 = MEASURE;
@@ -85,7 +85,7 @@ pub mod size {
     /// The right panel shrinks to this before it stops docking.
     pub const PANEL_MIN: f32 = 360.0;
     /// The main column never gets narrower: the narrowest the conversation still reads at (a
-    /// 432 pt measure inside its padding), with the approval actions and the composer's two rows.
+    /// 432 pt measure inside its padding), with approval actions and a one-line composer toolbar.
     /// A docked side panel may narrow the column to this, never further; below it the panel
     /// floats over a scrim, so nothing reads half hidden under it.
     pub const MAIN_MIN: f32 = 480.0;
@@ -114,7 +114,7 @@ pub mod size {
     pub const TOAST: f32 = 360.0;
     pub const MENU: f32 = 200.0;
     /// The send button.
-    pub const SEND: f32 = 28.0;
+    pub const SEND: f32 = 30.0;
     /// An icon-only button in a bar or a toolbar.
     pub const ICON_BUTTON: f32 = 28.0;
     /// The block cursor's width.
@@ -143,8 +143,11 @@ pub mod radius {
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
     pub const MESSAGE: f32 = 14.;
-    pub const SCALE: [f32; 7] = [
+    pub const COMPOSER: f32 = MESSAGE;
+    pub const BUBBLE: f32 = 11.;
+    pub const SCALE: [f32; 8] = [
         MESSAGE,
+        BUBBLE,
         PIXEL,
         CONTROL,
         super::brand::RADIUS_CARD,
@@ -184,6 +187,9 @@ pub mod tint {
     /// Hover and press over a filled `action` control, in its own ink.
     pub const ON_ACTION_HOVER: f32 = 0.08;
     pub const ON_ACTION_PRESS: f32 = 0.14;
+    /// Inline edits and an expanded reasoning summary in the transcript.
+    pub const CHANGED_LINE: f32 = 0.09;
+    pub const REASONING: f32 = 0.16;
     /// A diff's changed words, over the changed line's tint.
     pub const CHANGED_WORDS: f32 = 0.28;
     /// The focus ring and a field's focus outline.

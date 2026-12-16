@@ -6,8 +6,8 @@ use rune::{Align, El, Side, col, row};
 
 use super::mode_label;
 use crate::app::State;
-use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, parts, space, text};
+use crate::theme::parts::Tone;
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
 const MENU_WIDTH: f32 = 340.0;
 
@@ -47,30 +47,29 @@ fn mark(mode: RuntimeMode) -> Status {
     }
 }
 
-/// The button showing the thread's mode, with its keys when `keys` (a narrow toolbar leaves them
-/// out); [`picker_menu`] is its menu.
-pub fn picker(s: &State, th: &Theme, keys: bool) -> El {
+/// Compact permissions keep the same menu and announce the current mode.
+pub fn picker(s: &State, th: &Theme, compact: bool) -> El {
     let mode = s.runtime_mode();
-    parts::key_open(
-        th,
-        parts::picker(th, th.tr(mode_label(mode))),
-        s.approvals.picker_open,
-    )
-    .key("runtime-mode")
-    .label(localized!(
-        th,
-        "Permissions: {}",
-        "Permisos: {}",
-        th.tr(mode_label(mode))
-    ))
-    .focusable(true)
-    .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
-    .help(localized!(
-        th,
-        "Permissions, {PICKER_KEYS}",
-        "Permisos, {PICKER_KEYS}"
-    ))
-    .on_press(|s: &mut State| s.toggle_mode_picker())
+    let name = th.tr(mode_label(mode));
+    let label = localized!(th, "Permissions: {name}", "Permisos: {name}");
+    let trigger = if compact {
+        parts::icon_button_at(th, &icon::SHIELD, &label, size::PILL).children(
+            (mode == RuntimeMode::FullAccess).then(|| {
+                rune::el()
+                    .absolute(size::PILL - 6., 2.)
+                    .size(5., 5.)
+                    .fill(th.fail)
+            }),
+        )
+    } else {
+        parts::picker(th, name)
+    };
+    parts::key_open(th, trigger, s.approvals.picker_open)
+        .key("runtime-mode")
+        .help(format!("{label} · {PICKER_KEYS}"))
+        .label(label)
+        .focusable(true)
+        .on_press(|s: &mut State| s.toggle_mode_picker())
 }
 
 /// The picker's menu while it is open, anchored to [`picker`]'s trigger: its own element, so a

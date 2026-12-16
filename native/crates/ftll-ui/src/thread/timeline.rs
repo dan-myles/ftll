@@ -65,7 +65,7 @@ pub enum Row {
     TurnEnd(usize),
     /// The head of a finished run's work: "Worked for 6m 34s", folding the run's tool calls,
     /// reasoning and interim replies away until it is opened.
-    TurnHead { run: usize, open: bool },
+    TurnHead { run: usize, open: bool, calls: usize },
     /// Every file a finished run changed, as one card with a row per file.
     Changes(usize),
 }
@@ -668,7 +668,8 @@ impl Timeline {
                 }
                 *self.heads.entry(at).or_default() += 1;
                 self.headed.insert(at);
-                rows.push(Row::TurnHead { run: at, open });
+                let calls = rest.iter().filter(|&&i| is_tool(body(i))).count();
+                rows.push(Row::TurnHead { run: at, open, calls });
             }
             self.emit(view, expanded, &shown, 0, &mut rows, &mut folded);
             if changes {
@@ -811,11 +812,12 @@ impl Timeline {
             Row::Fold { first, hidden, .. } => {
                 self.revision(&view.items[first].id).wrapping_add(hidden as u64)
             }
-            Row::TurnHead { run, open } => view.runs[run]
+            Row::TurnHead { run, open, calls } => view.runs[run]
                 .ended_at
                 .unwrap_or(0)
                 .unsigned_abs()
-                .wrapping_add(u64::from(open)),
+                .wrapping_mul(31)
+                .wrapping_add((calls as u64) * 2 + u64::from(open)),
             Row::Changes(run) => self.changes.get(&run).into_iter().flatten().fold(0u64, |h, &i| {
                 h.wrapping_mul(31).wrapping_add(self.revision(&view.items[i].id))
             }),
@@ -999,7 +1001,11 @@ mod tests {
         assert_eq!(
             timeline.rows,
             [
-                Row::TurnHead { run: 0, open: true },
+                Row::TurnHead {
+                    run: 0,
+                    open: true,
+                    calls: 3
+                },
                 tool_row(0, false),
                 tool_row(1, true),
                 item_row(3),
@@ -1062,7 +1068,11 @@ mod tests {
             timeline.rows,
             [
                 item_row(0),
-                Row::TurnHead { run: 0, open: false },
+                Row::TurnHead {
+                    run: 0,
+                    open: false,
+                    calls: 2
+                },
                 item_row(4),
                 item_row(5),
                 Row::Changes(0),

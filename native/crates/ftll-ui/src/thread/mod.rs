@@ -515,7 +515,7 @@ fn transcript(s: &State, th: &Theme) -> El {
         .shrink()
         .w_full()
         .px(if s.chief_selected() { 48. } else { space::X6 })
-        .pt(if s.chief_selected() { 58. } else { space::X6 })
+        .pt(if s.chief_selected() { 58. } else { space::X10 })
         .pb(space::X5)
         .mb(-overlap)
         .scroll_margin(overlap)
@@ -674,10 +674,21 @@ fn transcript(s: &State, th: &Theme) -> El {
 /// The mark and sweep stay in place as the action changes. Only the sweep
 /// needs rebuilding at the activity clock's cadence.
 fn live(s: &State, th: &Theme) -> El {
-    let writing = s
+    let last = s.thread().and_then(|view| view.items.last());
+    let writing =
+        last.is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+    let starting = s
         .thread()
-        .and_then(|view| view.items.last())
-        .is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+        .filter(|_| last.is_none_or(|i| matches!(i.body, TurnItemBody::UserMessage { .. })))
+        .map(|v| {
+            (
+                backend_name(&v.thread.backend),
+                v.thread
+                    .machine
+                    .as_ref()
+                    .map(|id| crate::machines::name_of(s, id)),
+            )
+        });
     row()
         .key("live")
         .w_full()
@@ -686,7 +697,26 @@ fn live(s: &State, th: &Theme) -> El {
         .h(LIVE_HEIGHT)
         .center_y()
         .gap(space::X2)
-        .child(memo("live-action", (theme::key(th), writing), || {
+        .child(memo("live-action", (theme::key(th), writing, &starting), || {
+            if let Some((name, host)) = &starting {
+                let label = if let Some(host) = host {
+                    localized!(th, "Starting {name} on {host}…", "Iniciando {name} en {host}…")
+                } else {
+                    localized!(th, "Starting {name}…", "Iniciando {name}…")
+                };
+                return row()
+                    .shrink()
+                    .min_w(0.)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
+                    .child(
+                        text::clipped(th, label, text::TURN_DETAIL)
+                            .key("live-verb")
+                            .color(th.ink3)
+                            .shrink(),
+                    );
+            }
             let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
             let label = if writing {
                 th.tr("Writing")
@@ -696,7 +726,7 @@ fn live(s: &State, th: &Theme) -> El {
             row()
                 .center_y()
                 .gap(space::X2)
-                .child(parts::mark(th, theme::Status::Running).key("live-mark"))
+                .child(parts::lamp(th, parts::Lamp::Live, 7.).key("live-mark"))
                 .child(
                     text::line(th, label, text::UI_STRONG)
                         .key("live-verb")
@@ -711,6 +741,87 @@ fn live(s: &State, th: &Theme) -> El {
             s.appearance.pacer.tick(),
             th.live,
         ))
+}
+
+/// Attach the byline to the first visible part of the reply. Expanding work keeps it
+/// above the disclosure, and filtering calls moves it with the first remaining row.
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct Byline<'a> {
+    backend: &'a str,
+    machine: Option<&'a str>,
+    started: Option<ftll_protocol::Millis>,
+}
+
+fn byline<'a>(s: &'a State, view: &'a ftll_client::ThreadView, i: usize) -> Option<Byline<'a>> {
+    let rows = &s.transcript.timeline.rows;
+    let &Row::Item { index, depth: 0 } = rows.get(i.checked_sub(1)?)? else {
+        return None;
+    };
+    if !matches!(view.items[index].body, TurnItemBody::UserMessage { .. }) || s.chief_selected() {
+        return None;
+    }
+    let started = match *rows.get(i)? {
+        Row::TurnHead { run, .. } => Some(view.runs[run].started_at),
+        Row::Item { index, depth: 0 }
+            if matches!(
+                view.items[index].body,
+                TurnItemBody::AssistantMessage { .. }
+                    | TurnItemBody::Reasoning { .. }
+                    | TurnItemBody::Subagent { .. }
+                    | TurnItemBody::TodoList { .. }
+                    | TurnItemBody::FileChange { .. }
+            ) =>
+        {
+            view.items[index].started_at
+        }
+        Row::Tool { index, depth: 0, .. }
+        | Row::Fold {
+            first: index,
+            depth: 0,
+            ..
+        } => view.items[index].started_at,
+        _ => return None,
+    };
+    let machine = view
+        .thread
+        .machine
+        .as_ref()
+        .map(|id| crate::machines::machine(s, id).map_or(id.as_str(), |m| m.machine.display_name()));
+    Some(Byline {
+        backend: &view.thread.backend,
+        machine,
+        started,
+    })
+}
+
+fn backend_name(backend: &str) -> &str {
+    match backend {
+        "opencode" => "OpenCode",
+        "codex" => "Codex",
+        other => other,
+    }
+}
+
+impl Byline<'_> {
+    fn view(self, th: &Theme, key: &str) -> El {
+        let name = backend_name(self.backend);
+        row()
+            .key(format!("byline-{key}"))
+            .w_full()
+            .center_y()
+            .gap(9.)
+            .children(ftll_design::theme::provider::mark(th, self.backend, 20.))
+            .child(text::clipped(th, name, text::AUTHOR).color(th.ink).shrink())
+            .children(
+                self.machine
+                    .map(|m| text::clipped(th, m, text::TURN_META).color(th.ink3).shrink()),
+            )
+            .child(el().grow(1.))
+            .children(
+                self.started
+                    .map(|at| text::line(th, crate::sidebar::threads::clock(at), text::TIME).color(th.ink3)),
+            )
+    }
 }
 
 /// One row, rebuilt only when what it shows changed.
@@ -758,7 +869,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     };
     let paused = matches!(*row_, Row::TurnHead { run, .. } | Row::TurnEnd(run)
         if run + 1 == view.runs.len() && recovery::limit_card(s));
-    let byline = match *row_ {
+    let chief = match *row_ {
         Row::Item { index, depth: 0 }
             if s.chief_thread() == Some(&view.thread.id)
                 && view.items[index].parent.is_none()
@@ -768,11 +879,13 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         }
         _ => None,
     };
+    let author = byline(s, view, i);
     let version = (
         (
             recovery,
             paused,
-            byline.is_some(),
+            chief.is_some(),
+            author,
             s.chief_thread() == Some(&view.thread.id),
         ),
         timeline.row_revision(view, row_),
@@ -795,14 +908,18 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                 Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
                 Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
                 Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run], paused), 0),
-                Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open, paused), 0),
+                Row::TurnHead { run, open, calls } => {
+                    (items::turn_head(th, &view.runs[run], open, paused, calls), 0)
+                }
                 Row::Changes(run) => (diff::changes(s, th, view, run), 0),
             };
             match depth {
                 0 => col()
                     .w_full()
                     .pt(lead)
-                    .children(byline.map(|item| crate::chief::view::byline(th, item)))
+                    .children(chief.map(|item| crate::chief::view::byline(th, item)))
+                    .gap(if author.is_some() { space::X6 } else { 0. })
+                    .children(author.map(|a| a.view(th, key)))
                     .child(content),
                 // A subagent's work hangs under its card on a hairline, one step in per level.
                 depth => col().w_full().pl(space::X4).child(
@@ -847,9 +964,7 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
     if user(i + 1) && i + 1 > 0 {
         return TURN_GAP;
     }
-    if user(i) {
-        return space::X5;
-    }
+
     match rows.get(i) {
         Some(Row::Tool { last: false, .. } | Row::Fold { .. }) => 0.0,
         Some(&Row::Item { index, depth: 0 })
@@ -862,7 +977,7 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
         {
             space::X2
         }
-        _ => space::X4,
+        _ => space::X6,
     }
 }
 
@@ -872,7 +987,7 @@ fn footer(s: &State, th: &Theme) -> El {
         .key("thread-footer")
         .w_full()
         .px(space::X6)
-        .pb(space::X5)
+        .pb(22.)
         .gap(space::X2)
         .items_center();
     // Pin the row itself. A shrinking, centred wrapper would carry the

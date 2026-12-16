@@ -12,7 +12,7 @@ use crate::sidebar::projects::chevron;
 use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// The widest a user message runs before it wraps.
-const USER_MESSAGE_MAX: f32 = size::MEASURE_MIN + space::X2;
+const USER_MESSAGE_MAX: f32 = size::MEASURE * 0.85;
 
 /// Reasoning shows this many lines while it streams collapsed.
 const THINKING_TAIL: usize = 3;
@@ -102,7 +102,7 @@ pub(super) fn view(
             .child(
                 // A pasted hash, URL or log line with no break opportunity breaks anywhere
                 // rather than running out of the bubble.
-                text::para(th, body.clone(), text::READ)
+                text::para(th, body.clone(), text::REPLY)
                     .color(th.ink)
                     .wrap_anywhere()
                     .selectable(true),
@@ -206,12 +206,54 @@ pub(super) fn view(
             };
             let toggle = format!("compaction-{}", item.id);
             let open = s.transcript.is_expanded(&toggle);
-            let mut e = col().key(key).w_full().gap(space::X2).child(divider(
-                th,
-                &label,
-                summary.is_some().then_some(toggle),
-                open,
-            ));
+            let status = match item.status {
+                ItemStatus::Running => Status::Running,
+                ItemStatus::Completed => Status::Done,
+                ItemStatus::Failed => Status::Failed,
+            };
+            let mut head = row()
+                .w_full()
+                .min_h(46.)
+                .gap(14.)
+                .center_y()
+                .child(parts::mark(th, status))
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .gap(3.)
+                        .child(text::para(th, label, text::TURN_TITLE).color(th.ink))
+                        .children((item.status == ItemStatus::Completed).then(|| {
+                            text::para(
+                                th,
+                                localized!(th, "Your files are unchanged.", "Tus archivos no han cambiado."),
+                                text::ACTIVITY,
+                            )
+                            .color(th.ink3)
+                        })),
+                );
+            if summary.is_some() {
+                let action = if open {
+                    localized!(th, "Hide summary", "Ocultar resumen")
+                } else {
+                    localized!(th, "Show summary", "Mostrar resumen")
+                };
+                head = head.child(
+                    parts::Button::new(action)
+                        .tone(parts::Tone::Secondary)
+                        .build(th)
+                        .key(toggle.clone())
+                        .expanded(open)
+                        .on_press(move |s: &mut State| s.toggle(&toggle)),
+                );
+            }
+            let mut e = col()
+                .key(key)
+                .w_full()
+                .gap(space::X2)
+                .py(18.)
+                .border_sides(glass::HORIZONTAL, th.line)
+                .child(head);
             if open && let Some(summary) = summary {
                 e = e.child(
                     col()
@@ -303,30 +345,6 @@ fn notice(key: String, th: &Theme, status: Status, message: &str) -> El {
         )
 }
 
-/// A hairline with a label in it; with `toggle`, a press opens what it summarises.
-fn divider(th: &Theme, label: &str, toggle: Option<String>, open: bool) -> El {
-    let rule = || el().h(1.0).grow(1.0).fill(th.line);
-    let mut e = row()
-        .w_full()
-        .h(size::TOOL_LINE)
-        .gap(space::X3)
-        .center_y()
-        .child(rule())
-        .children(toggle.as_ref().map(|_| chevron(th, open)))
-        .child(text::line(th, label.to_owned(), text::UI).color(th.ink3))
-        .child(rule());
-    if let Some(key) = toggle {
-        e = e
-            .role("button")
-            .key(key.clone())
-            .label(label.to_owned())
-            .focusable(true)
-            .hit()
-            .on_press(move |s: &mut State| s.toggle(&key));
-    }
-    e
-}
-
 fn reasoning(
     s: &State,
     th: &Theme,
@@ -342,23 +360,37 @@ fn reasoning(
         (false, Some(took)) => localized!(th, "Thought for {took}", "Pensó durante {took}"),
         (false, None) => th.tr("Thought").to_owned(),
     };
+    let title = if streaming {
+        th.tr("Thinking…")
+    } else {
+        th.tr("Thought")
+    };
     let header = motion::hover(
         row()
             .key(format!("reasoning-toggle-{}", item.id))
             .role("button")
-            .label(label.clone())
+            .label(label)
+            .expanded(open)
             .focusable(true)
             .hit()
-            .h(size::TOOL_LINE)
-            .px(space::X1)
-            .ml(-space::X1)
-            .gap(space::X2)
-            .center_y()
-            .radius(radius::CHIP),
+            .w_full()
+            .min_h(70.)
+            .border_sides(glass::TOP, th.line)
+            .gap(13.)
+            .center_y(),
         th.hover,
     )
     .child(chevron(th, open))
-    .child(text::line(th, label, text::UI).color(th.ink2))
+    .child(
+        col()
+            .grow(1.)
+            .shrink()
+            .gap(3.)
+            .child(text::clipped(th, title, text::TURN_TITLE).color(th.ink))
+            .children(
+                tools::duration(item).map(|took| text::line(th, took, text::TURN_DETAIL).color(th.ink3)),
+            ),
+    )
     .on_press(move |s: &mut State| s.toggle(&toggle));
     let mut e = col()
         .key(format!("item-{}", item.id))
@@ -369,14 +401,18 @@ fn reasoning(
         e = e.child(
             col()
                 .w_full()
-                .ml(space::X1)
-                .pl(space::X4)
-                .border_sides(glass::LEFT, th.line)
+                .px(15.)
+                .py(10.)
+                .fill(
+                    ftll_design::theme::brand::palette(th)
+                        .chart_3
+                        .alpha(crate::theme::tint::REASONING),
+                )
+                .border_sides([0., 0., 0., 2.], ftll_design::theme::brand::palette(th).chart_3)
                 .child(markdown::view(th, body, streaming, marks)),
         );
     } else if streaming {
-        let lines: Vec<&str> = body.trim_end().lines().collect();
-        let tail = lines[lines.len().saturating_sub(THINKING_TAIL)..].join("\n");
+        let tail = tools::tail(body, THINKING_TAIL);
         e = e.child(
             text::para(th, tail, text::UI)
                 .key("thinking-tail")
@@ -418,10 +454,14 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     } else {
         agent.clone()
     };
-    let steps = format!(
-        "{state} · {count} {}",
-        th.tr(if count == 1 { "step" } else { "steps" })
-    );
+    let steps = if count == 0 {
+        state
+    } else {
+        format!(
+            "{state} · {count} {}",
+            th.tr(if count == 1 { "step" } else { "steps" })
+        )
+    };
     let header = row()
         .key(format!("subagent-header-{}", item.id))
         .role("button")
@@ -433,31 +473,26 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
         .focusable(true)
         .hit()
         .w_full()
-        .h(size::ROW)
-        .gap(space::X2)
+        .min_h(70.)
+        .border_sides(glass::TOP, th.line)
+        .gap(13.)
         .center_y()
+        .expanded(open)
         .child(parts::mark(th, status))
-        .child(text::line(th, agent, text::CODE).color(th.ink3))
         .child(
-            text::clipped(th, description.clone(), text::UI_STRONG)
-                .color(th.ink)
-                .grow(1.0)
-                .shrink(),
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(text::clipped(th, description.clone(), text::TURN_TITLE).color(th.ink))
+                .child(text::clipped(th, format!("{agent} · {steps}"), text::TURN_DETAIL).color(th.ink3)),
         )
-        .child(text::figure(th, steps))
         .child(chevron(th, open))
         .on_press(move |s: &mut State| s.toggle(&toggle));
-    // A hairline card, open or closed; open, its work hangs beneath it on a rule.
-    let card = col()
-        .key(format!("item-{}", item.id))
-        .w_full()
-        .px(space::X4)
-        .py(space::X2);
+    let card = col().key(format!("item-{}", item.id)).w_full();
     // Grow the prompt's slot above the result, including the gap. Clear the prompt
     // as the slot closes so the moving result never passes through fading text.
-    let mut card = glass::card(th, card)
-        .growth(rune::GrowthSpec::default())
-        .child(header);
+    let mut card = card.growth(rune::GrowthSpec::default()).child(header);
     if open && !prompt.is_empty() {
         card = card.child(motion::screen(
             text::para(th, prompt.clone(), text::UI)
@@ -480,7 +515,11 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             col()
                 .key("subagent-result")
                 .w_full()
-                .py(space::X2)
+                .py(14.)
+                .px(space::X4)
+                .fill(th.well)
+                .border(1., th.line)
+                .radius(ftll_design::theme::brand::RADIUS_FIELD)
                 .child(markdown::view(th, result, false, None)),
         );
     }
@@ -489,19 +528,13 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
 
 /// `12.4k in · 1.3k out · $0.02`.
 fn usage_label(language: crate::theme::Language, usage: &TokenUsage) -> String {
-    let k = |n: u64| {
-        if n >= 1000 {
-            format!("{:.1}k", n as f64 / 1000.0)
-        } else {
-            n.to_string()
-        }
-    };
+    use crate::hub::overview::tokens;
     let mut label = localized!(
         language,
         "{} in · {} out",
         "{} entrada · {} salida",
-        k(usage.input + usage.cache_read),
-        k(usage.output + usage.reasoning)
+        tokens(usage.input + usage.cache_read),
+        tokens(usage.output + usage.reasoning)
     );
     if usage.cost > 0.0 {
         label.push_str(&format!(" · ${:.2}", usage.cost));
@@ -526,7 +559,7 @@ fn head_label(th: &Theme, run: &Run) -> String {
 
 /// The head of a finished run's work: its time and a chevron, on a hairline. A press opens the
 /// tool calls, reasoning and interim replies it folds away.
-pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
+pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool, calls: usize) -> El {
     let key = super::timeline::turn_key(&run.id);
     let label = if paused {
         th.tr("Paused at usage limit").into()
@@ -540,39 +573,43 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
         RunStatus::Completed => parts::mark(th, Status::Done),
         RunStatus::Running => parts::mark(th, Status::Running),
     };
-    row()
-        .key(format!("head-{}", run.id))
-        .w_full()
-        .center_y()
-        .gap(space::X3)
-        .child(
-            motion::hover(
-                row()
-                    .key(format!("toggle-{key}"))
-                    .role("button")
-                    .label(label.clone())
-                    .expanded(open)
-                    .focusable(true)
-                    .hit()
-                    .h(size::TOOL_LINE)
-                    .px(space::X1)
-                    .ml(-space::X1)
-                    .gap(space::X2)
-                    .center_y()
-                    .radius(radius::CHIP),
-                th.hover,
-            )
-            .child(mark)
-            .child(text::line(th, label, text::UI_STRONG).color(th.ink2))
-            .child(chevron(th, open))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                // Expanding the work should keep its disclosure under the pointer,
-                // even if the transcript was following the newest reply.
-                tx.keep_on_screen(format!("toggle-{key}"));
-                s.toggle(&key);
-            }),
+    let detail = match calls {
+        0 => None,
+        1 => Some(localized!(th, "1 tool call", "1 llamada a herramienta")),
+        n => Some(localized!(th, "{n} tool calls", "{n} llamadas a herramientas")),
+    };
+    row().key(format!("head-{}", run.id)).w_full().child(
+        motion::hover(
+            row()
+                .key(format!("toggle-{key}"))
+                .role("button")
+                .label(label.clone())
+                .expanded(open)
+                .focusable(true)
+                .hit()
+                .w_full()
+                .min_h(70.)
+                .border_sides(glass::TOP, th.line)
+                .gap(13.)
+                .center_y(),
+            th.hover,
         )
-        .child(el().grow(1.0).h(1.0).fill(th.line))
+        .child(mark)
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(text::clipped(th, label, text::TURN_TITLE).color(th.ink))
+                .children(detail.map(|detail| text::clipped(th, detail, text::TURN_DETAIL).color(th.ink3))),
+        )
+        .child(chevron(th, open))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            // Keep the disclosure under the pointer even when following the newest reply.
+            tx.keep_on_screen(format!("toggle-{key}"));
+            s.toggle(&key);
+        }),
+    )
 }
 
 /// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's

@@ -23,7 +23,17 @@ pub const UI: TextStyle = TextStyle::new(13.0, 470.0).lh(20.0).features(TNUM);
 pub const UI_STRONG: TextStyle = TextStyle::new(13.0, 610.0).lh(20.0).features(TNUM);
 /// A sidebar section's name (Swarms, Threads): a step over its rows.
 pub const SECTION: TextStyle = TextStyle::new(13.0, 660.0).lh(20.0).features(TNUM);
-/// Prose, decisions, the composer.
+/// Paper 13. Replies, the editor and activity rows have different line heights.
+pub const REPLY: TextStyle = super::brand::geist(15., 400., 23.);
+pub const EDITOR: TextStyle = super::brand::geist(16., 400., 24.);
+pub const ACTIVITY: TextStyle = super::brand::geist(14., 400., 21.);
+pub const TURN_TITLE: TextStyle = super::brand::geist(15., 500., 23.);
+pub const PATCH: TextStyle = super::brand::mono(13., 400., 23.);
+pub const AUTHOR: TextStyle = super::brand::geist(14., 550., 21.);
+pub const TIME: TextStyle = super::brand::geist(12., 400., 18.);
+pub const TURN_DETAIL: TextStyle = super::brand::geist(13., 400., 20.);
+pub const TURN_META: TextStyle = super::brand::mono(12., 400., 18.);
+/// Prose and decisions.
 pub const READ: TextStyle = TextStyle::new(15.0, 430.0).lh(24.0).features(TNUM);
 /// Option titles, plan steps that need you, markdown bold and h3.
 pub const READ_STRONG: TextStyle = TextStyle::new(15.0, 610.0).lh(24.0).tracking(-0.1).features(TNUM);

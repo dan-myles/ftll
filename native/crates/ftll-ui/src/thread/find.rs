@@ -10,8 +10,9 @@ use rune::{El, TextEdit, row, text_input};
 use super::timeline::{self, ToolVisibility};
 use super::{markdown, output};
 use crate::app::State;
-use crate::theme::parts::{Glyph, Keys, Tone, glyph};
-use crate::theme::{self, Theme, glass, size, space, text};
+use crate::theme::parts::{Glyph, glyph};
+use crate::theme::{self, Theme, motion, size, space, text};
+use ftll_design::theme::brand;
 
 #[derive(Debug, Default)]
 pub struct Find {
@@ -409,7 +410,7 @@ pub fn bar(find: &Find, th: &Theme) -> El {
         (0, false) => th.tr("No results").into(),
         (n, false) => localized!(th, "{} of {n}", "{} de {n}", find.current + 1),
     };
-    let field = text_input(&find.query, th.text(text::UI))
+    let field = text_input(&find.query, th.text(text::REPLY))
         .key("find-input")
         .label(th.tr("Find in thread"))
         .placeholder(th.tr("Find in thread"), th.ink3)
@@ -423,47 +424,49 @@ pub fn bar(find: &Find, th: &Theme) -> El {
         .on_submit(|s: &mut State, tx| s.find_step(false, tx))
         .on_escape(|s: &mut State, _| s.close_find())
         .autofocus();
-    glass::card(
-        th,
-        row()
-            .key("find-bar")
-            .w_full()
-            .max_w(size::MEASURE)
-            .h(size::BAR - space::X1)
-            .pl(space::X3)
-            .pr(space::X2)
-            .gap(space::X2)
-            .center_y(),
-    )
-    .child(glyph(Glyph::Search, th.ink3))
-    .child(field)
-    .children(crate::search::clear_button(th, "find-input", &find.query, |s| {
-        if let Some(find) = &mut s.transcript.find {
-            *find = Default::default();
-            s.transcript.epoch += 1;
-        }
-    }))
-    .child(
-        text::line(th, count, text::FIGURE)
-            .key("find-count")
-            .color(th.ink3),
-    )
-    .child(
-        theme::button(th, "find-prev", th.tr("Previous"), Tone::Quiet)
-            .on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
-    )
-    .child(
-        theme::button_keys(th, "find-next", th.tr("Next"), Tone::Quiet, Keys::Return)
-            .on_press_tx(|s: &mut State, tx| s.find_step(false, tx)),
-    )
-    .child(
-        theme::button_keys(
-            th,
-            "find-close",
-            th.tr("Done"),
-            Tone::Secondary,
-            Keys::Text("esc"),
+    let key = |key: &str, label: &str, hint: &str| {
+        motion::hover(
+            row()
+                .key(key.to_owned())
+                .role("button")
+                .label(label.to_owned())
+                .focusable(true)
+                .hit()
+                .min_w(size::CHIP)
+                .h(size::ICON_BUTTON)
+                .center(),
+            th.hover,
         )
-        .on_press(|s: &mut State| s.close_find()),
-    )
+        .child(text::line(th, hint, text::TURN_META).color(th.ink2))
+    };
+    row()
+        .key("find-bar")
+        .w_full()
+        .max_w(size::MEASURE)
+        .h(46.)
+        .px(14.)
+        .gap(space::X3)
+        .center_y()
+        .fill(th.well)
+        .border(1., brand::palette(th).input)
+        .radius(brand::RADIUS_FIELD)
+        .child(glyph(Glyph::Search, th.ink3))
+        .child(field)
+        .children(crate::search::clear_button(th, "find-input", &find.query, |s| {
+            if let Some(find) = &mut s.transcript.find {
+                *find = Default::default();
+                s.transcript.epoch += 1;
+            }
+        }))
+        .child(
+            text::clipped(th, count, text::TURN_META)
+                .shrink()
+                .key("find-count")
+                .color(th.ink3),
+        )
+        .child(
+            key("find-prev", th.tr("Previous"), "↑").on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
+        )
+        .child(key("find-next", th.tr("Next"), "↓").on_press_tx(|s: &mut State, tx| s.find_step(false, tx)))
+        .child(key("find-close", th.tr("Done"), "Esc").on_press(|s: &mut State| s.close_find()))
 }

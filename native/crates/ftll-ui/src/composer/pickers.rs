@@ -33,17 +33,9 @@ fn model_filter(search: &str) -> impl Fn(&ModelInfo) -> bool {
     }
 }
 
-/// `12k / 200k`, or just the tokens when the window is unknown.
+/// `12.3k / 200k`, or just the tokens when the window is unknown.
 pub fn usage_label(tokens: u64, window: Option<u64>) -> String {
-    let short = |n: u64| {
-        if n >= 1_000_000 {
-            format!("{:.1}M", n as f64 / 1_000_000.0)
-        } else if n >= 1_000 {
-            format!("{}k", n / 1_000)
-        } else {
-            n.to_string()
-        }
-    };
+    use crate::hub::overview::tokens as short;
     match window {
         Some(window) => format!("{} / {}", short(tokens), short(window)),
         None => format!("{} tokens", short(tokens)),
@@ -257,7 +249,7 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 /// chip pushes anything out.
 fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: bool) -> El {
     let chip = motion::hover(
-        parts::hairline_key(th, row())
+        row()
             .key(key.to_owned())
             .role("button")
             .hit()
@@ -270,13 +262,10 @@ fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: boo
             .center_y(),
         th.hover,
     );
-    parts::key_open(th, chip, open)
+    if open { chip.fill(th.select) } else { chip }
         .child(text::clipped(th, words, text::UI).color(ink).shrink())
         .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
 }
-
-/// Below this width the toolbar takes two rows: the chips, then access and the discs.
-const TWO_ROWS: f32 = 470.0;
 
 /// A model id read as a name, until the catalog says the real one.
 fn name_of(id: &str) -> String {
@@ -296,9 +285,8 @@ pub fn effort_label(variant: &str) -> String {
     })
 }
 
-/// The toolbar (DESIGN §11.1): attach, the model and its effort, the access chip; then
-/// the context meter and the send disc. As the card narrows the meter goes first, then the effort;
-/// the model's name stays readable. Below `MEASURE_MIN` (a swarm's chat) it takes two rows.
+/// As the card narrows, hide the context meter, then the effort and finally
+/// the permissions label. The model, machine and send controls stay on one row.
 pub fn toolbar(s: &State, th: &Theme) -> El {
     let thread = s.current_thread();
     let model = s.current_model();
@@ -309,8 +297,6 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         (None, None) => th.tr("Default model").into(),
     };
     let width = s.composer.width.get();
-    // Two rows only when one can't hold the chips and the discs: narrower than a swarm's chat.
-    let compact = width > 0.0 && width < TWO_ROWS;
     // A run adds the stop disc; the meter steps aside sooner.
     let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
     let model_chip = picker_chip(
@@ -349,9 +335,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .child(super::attachments::attach_button(th))
         // N2: dictation, through the host's speech.
         .children(crate::speech::dictate_button(s, th))
-        .child(parts::separator(th))
         .child(model_chip);
-    if model.is_some_and(|m| !m.variants.is_empty()) && (compact || roomy(600.0)) {
+    if model.is_some_and(|m| !m.variants.is_empty()) && roomy(600.0) {
         let effort = thread
             .and_then(|t| t.variant.as_deref())
             .map_or_else(|| th.tr("Default").to_owned(), effort_label);
@@ -391,15 +376,12 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         // while a new thread can still move.
         .children(crate::machines::host::chip(s, th).or_else(|| crate::machines::thread::chip(s, th)));
     // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.
-    let access = crate::approvals::picker(s, th, false);
-    let mut bar = row().w_full().gap(space::X1).center_y();
-    let mut above = None;
-    if compact {
-        above = Some(chips.w_full());
-        bar = bar.child(access).child(row().grow(1.0));
-    } else {
-        bar = bar.child(chips.child(access));
-    }
+    let access = crate::approvals::picker(s, th, !roomy(size::MEASURE_MIN));
+    let mut bar = row()
+        .w_full()
+        .gap(space::X1)
+        .center_y()
+        .child(chips.child(access));
     bar = bar.children(crate::approvals::picker_menu(s, th));
     // Host picker (U6)
     bar = bar.children(crate::machines::host::menu(s, th));
@@ -414,7 +396,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         );
     }
     if let Some(usage) = s.thread().and_then(|v| v.usage).filter(|u| u.context_tokens > 0)
-        && (compact || roomy(640.0))
+        && roomy(640.0)
     {
         let window = usage.context_window.or(model.and_then(|m| m.context));
         let full = window.is_some_and(|w| usage.context_tokens * 10 > w * 8);
@@ -436,8 +418,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         );
     }
     let bar = bar.child(send_buttons(s, th));
-    let toolbar = parts::console_controls(th, col().key("composer-toolbar").w_full().gap(space::X1));
-    toolbar.children(above).child(bar)
+    parts::console_controls(th, bar.key("composer-toolbar"))
 }
 
 /// The send disc (§11.1): ink with an arrow when there is something to send, quiet while there
@@ -468,7 +449,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     }
     row().gap(space::X1 + 2.0).center_y().child(send).child(
         // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
-        motion::enter(parts::stop(th, s.composer.width.get() >= size::MEASURE_MIN))
+        motion::enter(parts::stop(th, false))
             .key("stop")
             .help(th.tr("Stop the run"))
             .on_press(|s: &mut State| s.stop()),
@@ -741,8 +722,8 @@ mod tests {
 
     #[test]
     fn usage_reads_short() {
-        assert_eq!(usage_label(12_345, Some(200_000)), "12k / 200k");
-        assert_eq!(usage_label(1_500_000, Some(4_000_000)), "1.5M / 4.0M");
+        assert_eq!(usage_label(12_345, Some(200_000)), "12.3k / 200k");
+        assert_eq!(usage_label(1_500_000, Some(4_000_000)), "1.5M / 4M");
         assert_eq!(usage_label(900, None), "900 tokens");
     }
 }
