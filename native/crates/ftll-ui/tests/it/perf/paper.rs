@@ -253,6 +253,21 @@ fn onboarding_accounts_and_ready_pages_paint_and_rest() {
     }
 }
 
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::account_usage -- --nocapture --test-threads=1"
+)]
+fn account_usage_in_settings_and_setup_paints_and_rests() {
+    let _alone = budget_alone();
+    page_budget(
+        "settings-account-usage",
+        "account-usage-acc_work",
+        Activity::Still,
+    );
+    page_budget("ob-account-usage", "ob-manage-personal", Activity::Still);
+}
+
 /// A joined machine can sit beside a fresh invitation. The new invitation
 /// keeps the timer running until it expires, even with the join confirmed.
 #[test]
