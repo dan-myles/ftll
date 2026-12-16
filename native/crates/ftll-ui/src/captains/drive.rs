@@ -755,30 +755,48 @@ pub fn history_scene(s: &mut State) {
     use crate::motion::{Feed, Step};
     super::scenes::drive(s);
     s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    let history = Step::Answer(|s| {
+        let d = &s.hub.captains.drive;
+        let (id, _) = d.asked.iter().find(|(_, a)| matches!(a, Asked::History(..)))?;
+        Some(Update::Replied {
+            request: id.clone(),
+            reply: Reply::Captain(wire::Reply::History {
+                captain: d.captain.clone()?,
+                path: d.path.clone(),
+                revisions: (1..=3)
+                    .rev()
+                    .map(|revision| wire::DriveRevision {
+                        actor: Actor::User,
+                        thread: None,
+                        revision,
+                        at: crate::scenes::SCENE_EPOCH - (4 - revision) as i64 * 60_000,
+                        bytes: 120,
+                    })
+                    .collect(),
+            }),
+        })
+    });
+    let preview = Step::Answer(|s| {
+        let d = &s.hub.captains.drive;
+        let (id, _) = d.asked.iter().find(|(_, a)| matches!(a, Asked::Preview(..)))?;
+        Some(Update::Replied {
+            request: id.clone(),
+            reply: Reply::Captain(wire::Reply::File {
+                captain: d.captain.clone()?,
+                path: d.path.clone(),
+                revision: 2,
+                text: "## Before changing a shortcut\n\nCheck the keybindings table for conflicts on macOS and Linux.".into(),
+            }),
+        })
+    });
     s.motion.play(Feed::new(vec![
-        (0.4,Step::Act(State::drive_history)),
-        (0.9,Step::Answer(|s|{
-            let d=&s.hub.captains.drive;
-            let (id,_)=d.asked.iter().find(|(_,a)|matches!(a,Asked::History(..)))?;
-            Some(Update::Replied{request:id.clone(),reply:Reply::Captain(wire::Reply::History{
-                captain:d.captain.clone()?,path:d.path.clone(),
-                revisions:(1..=3).rev().map(|revision|wire::DriveRevision{
-                    actor:Actor::User,thread:None,revision,at:crate::scenes::SCENE_EPOCH-(4-revision) as i64 * 60_000,bytes:120,
-                }).collect(),
-            })})
-        })),
-        (1.6,Step::Act(|s|s.drive_preview(2))),
-        (2.1,Step::Answer(|s|{
-            let d=&s.hub.captains.drive;
-            let (id,_)=d.asked.iter().find(|(_,a)|matches!(a,Asked::Preview(..)))?;
-            Some(Update::Replied{request:id.clone(),reply:Reply::Captain(wire::Reply::File{
-                captain:d.captain.clone()?,path:d.path.clone(),revision:2,
-                text:"## Before changing a shortcut\n\nCheck the keybindings table for conflicts on macOS and Linux.".into(),
-            })})
-        })),
-        (2.8,Step::Act(|s|s.hub.captains.drive.preview=None)),
-        (3.5,Step::Act(|s|s.drive_pick(wire::CREW.into()))),
-        (4.2,Step::Act(|s|s.hub.captains.drive.files_open=true)),
-        (4.9,Step::Act(|s|s.drive_pick(wire::CREW.into()))),
+        (0.4, Step::Act(State::drive_history)),
+        (0.9, history),
+        (1.6, Step::Act(|s| s.drive_preview(2))),
+        (2.1, preview),
+        (2.8, Step::Act(|s| s.hub.captains.drive.preview = None)),
+        (3.5, Step::Act(|s| s.drive_pick(wire::CREW.into()))),
+        (4.2, Step::Act(|s| s.hub.captains.drive.files_open = true)),
+        (4.9, Step::Act(|s| s.drive_pick(wire::CREW.into()))),
     ]));
 }
