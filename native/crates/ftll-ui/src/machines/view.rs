@@ -1,12 +1,8 @@
-//! The Machines screen: what the fleet is doing, in the main column. A line of fleet state with
-//! the two ways in (pair a machine, connect to another commander), devices waiting for approval,
-//! then a tile per machine and a row per paired app.
-//!
-//! A tile reads top to bottom: its mark and name, what it is, its load over the last hour as the
-//! segmented meter, then its facts in
-//! words: how it reaches the commander, its agent backend, its loadout.
+//! The Machines screen. Each machine shows its roles and current load.
+//! Failures stay visible. Details holds load history and healthy services.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
 use rune::{El, ScrollSpec, col, el, row, text_input};
@@ -16,7 +12,9 @@ use crate::app::State;
 use crate::theme::parts::{Look, Tone};
 use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text};
 
-/// A tile's width: three across a wide main column, two in a narrow one.
+/// Two columns on a wide screen, one in a narrow window.
+const GUTTER: f32 = 28.;
+const INSET: f32 = 42.;
 const TILE: f32 = size::MACHINE;
 /// How many runs fill a meter's column: a busy machine reads full without one spike flattening
 /// the rest.
@@ -24,33 +22,37 @@ const FULL_LOAD: u32 = 4;
 /// The most machines that draw a meter: the dither ids [`dither::id::METER`] reserves.
 const METERS: usize = 64;
 
-/// The screen's title row in the L frame's top bar: its name and which machine is commander.
+/// Pair stays available even when the map is open.
+fn pair(s: &State, th: &Theme) -> Option<El> {
+    let fleet = fleet(s).filter(|f| f.admin)?;
+    let pending = fleet.devices.iter().any(|d| d.status == DeviceStatus::Pending);
+    Some(
+        theme::button(
+            th,
+            "pair-machine",
+            th.tr("Pair a machine"),
+            if pending { Tone::Secondary } else { Tone::Primary },
+        )
+        .on_press(State::pair_machine),
+    )
+}
+
 pub fn bar_title(s: &State, th: &Theme) -> El {
-    let commander = fleet(s).map(|f| f.commander.clone());
     row()
         .key("machines-title")
         .h_full()
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, th.tr("Machines"), text::UI_STRONG).color(th.ink))
-        .children(commander.map(|name| {
-            text::clipped(
-                th,
-                localized!(th, "{name} runs your construct", "{name} ejecuta tu constructo"),
-                text::UI,
-            )
-            .key("machines-commander")
-            .color(th.ink3)
-            .shrink()
-        }))
+        .child(text::line(th, th.tr("Machines"), brand::geist(14., 540., 21.)).color(th.ink))
+        .child(el().grow(1.))
+        .children(pair(s, th))
 }
 
 /// The screen, filling the main column.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let max_width = 3.0 * TILE + 2.0 * space::X4;
-    let width =
-        (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * space::X8).clamp(0.0, max_width);
+    let max_width = 1100.;
+    let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
     let home = fleet(s).and_then(|f| match f.machines.as_slice() {
         [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
@@ -58,21 +60,33 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     });
     // Build hosts and device mirrors (F1): which tab shows, Machines while no machine has a role.
     let fleet_tab = crate::fleet::view::shown_tab(s);
+    let map = fleet_tab == crate::fleet::Tab::Map;
+    let tabs = row()
+        .w_full()
+        .center_y()
+        .children(crate::fleet::view::switch(s, th).map(|strip| strip.grow(1.).shrink().w(0.)))
+        .children(
+            s.sidebar
+                .closed
+                .then(|| pair(s, th))
+                .flatten()
+                .map(|button| button.mr(space::X4)),
+        );
     let body = col()
         .key("machines-body")
         .w_full()
         .max_w(max_width)
         .gap(space::X6)
         // The page's fact leads, as on every screen; this Mac's tile follows it.
-        .child(head(s, th, home.is_some()))
+        .children(
+            (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some())),
+        )
         .children(no_runner(s, th))
         // The fleet map (V2) shows this Mac itself.
         .children(
             home.filter(|_| fleet_tab != crate::fleet::Tab::Map)
                 .map(|one| tile(s, th, 0, one).w(width.min(TILE + size::BAND))),
         )
-        // Build hosts and device mirrors (F1): Machines, Builds, Devices.
-        .children(crate::fleet::view::switch(s, th))
         .children(s.machines.error.as_ref().map(|error| {
             row()
                 .key("machines-error")
@@ -108,6 +122,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .map(|(i, (key, name, body))| {
                     // Motion (A1): a section that comes and goes (a join request) unfolds into
                     // its room and folds out of it, and the numbers after it change as words.
+                    if key == "machines-list" && i == 0 {
+                        return col().key(key).w_full().child(body);
+                    }
                     let section = col()
                         .key(key)
                         .w_full()
@@ -141,15 +158,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w_full()
                 .h(0.0)
-                .child(
-                    col()
-                        .w_full()
-                        .px(space::X8)
-                        .pt(space::X4)
-                        .pb(space::X4)
-                        .items_center()
-                        .child(body),
-                )
+                .child(tabs)
+                .child(body.px(space::X8))
                 .child(crate::fleet::map::view::view(s, th));
         }
     };
@@ -161,15 +171,23 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .shrink()
         .w_full()
         .h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .child(tabs)
         .child(
             col()
                 .w_full()
-                .px(space::X8)
-                .pt(space::X8)
-                .pb(space::X12)
-                .items_center()
-                .child(body),
+                .grow(1.)
+                .shrink()
+                .h(0.)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    col()
+                        .w_full()
+                        .px(INSET)
+                        .pt(36.)
+                        .pb(space::X12)
+                        .items_center()
+                        .child(body),
+                ),
         )
 }
 
@@ -291,16 +309,6 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
         )
         .on_press(State::open_connect)
     };
-    let pair = || {
-        let pending = fleet(s).is_some_and(|f| f.devices.iter().any(|d| d.status == DeviceStatus::Pending));
-        theme::button(
-            th,
-            "pair-machine",
-            th.tr("Pair a machine"),
-            if pending { Tone::Secondary } else { Tone::Primary },
-        )
-        .on_press(State::pair_machine)
-    };
     let ssh =
         || theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary).on_press(State::open_ssh);
     let actions = row()
@@ -312,7 +320,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
     // request arriving): the old clear, the new land readable.
     let title = col().key("machines-fact").child(theme::motion::words(
         th,
-        text::display(th, fact.clone())
+        text::para(th, fact.clone(), brand::FLEET_TITLE)
             .key(format!("machines-fact.{fact}"))
             .color(th.ink),
     ));
@@ -325,7 +333,7 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             .gap(space::X2)
             .child(theme::motion::words(
                 th,
-                text::para(th, line.clone(), text::READ)
+                text::para(th, line.clone(), brand::geist(16., 400., 24.))
                     .key(format!("machines-line.{line}"))
                     .color(th.ink2),
             ))
@@ -349,24 +357,21 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             .children(detail)
             .child(
                 actions
-                    .children(admin.then(pair))
                     .children(admin.then(ssh))
                     .children((!s.machines.fixed_commander).then(connect)),
             );
     }
     let mut actions = actions.children((!s.machines.fixed_commander).then(connect));
     if admin {
-        actions = actions
-            .children(super::update::all(s, th))
-            .child(ssh())
-            .child(pair());
+        actions = actions.children(super::update::all(s, th)).child(ssh());
     }
     row()
         .key("machines-head")
         .w_full()
-        .gap(space::X6)
+        .gap(21.)
         .flex_wrap()
-        .items_end()
+        .center_y()
+        .child(brand::construct(th, 94.))
         .child(
             col()
                 .grow(1.0)
@@ -376,6 +381,15 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
                 .child(title)
                 .children(detail),
         )
+        .children(s.store.link.as_ref().filter(|_| client).and_then(|link| {
+            let route = link.route?;
+            let words = crate::connection::route_chip(th, Some(route), link.rtt_ms);
+            Some(
+                text::line(th, words, brand::CODE)
+                    .key("machine-connection")
+                    .color(th.live),
+            )
+        }))
         .child(actions)
 }
 
@@ -493,21 +507,25 @@ fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
         return None;
     }
     // Size columns from the available width once. A partial row keeps the same tracks.
-    let columns = (width / TILE).floor().clamp(1.0, 3.0);
-    let tile_width = (width / columns).floor().min(TILE + size::BAND);
-    let tiles = row()
-        .key("machine-tiles")
-        .w_full()
-        .flex_wrap()
-        .items_start()
-        .children(f.machines.iter().enumerate().map(|(i, m)| {
-            let cell = tile(s, th, i, m).w(tile_width);
-            if i % columns as usize == 0 {
-                cell
-            } else {
-                cell.child(el().absolute(0., 0.).w(1.).h_full().fill(th.line))
-            }
-        }));
+    let columns = if width >= 2. * TILE + GUTTER { 2 } else { 1 };
+    let tile_width = if columns == 2 {
+        ((width - GUTTER) / 2.).floor()
+    } else {
+        width
+    };
+    let tiles =
+        col()
+            .key("machine-tiles")
+            .w_full()
+            .gap(22.)
+            .children(f.machines.chunks(columns).enumerate().map(|(r, machines)| {
+                row().w_full().gap(GUTTER).items_start().children(
+                    machines
+                        .iter()
+                        .enumerate()
+                        .map(|(i, m)| tile(s, th, columns * r + i, m).w(tile_width)),
+                )
+            }));
     Some(tiles)
 }
 
@@ -548,6 +566,18 @@ fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: run
         )
 }
 
+/// A label typed by an admin can match a job but cannot identify hardware.
+pub(crate) fn hardware(m: &FleetMachine) -> String {
+    m.host
+        .as_ref()
+        .and_then(|h| h.labels.iter().find(|l| l.detected && l.key == "hardware"))
+        .and_then(|l| l.value.as_deref())
+        .map_or_else(
+            || format!("{} {}", os_name(&m.machine.os), m.machine.arch),
+            |name| name.replace('-', " "),
+        )
+}
+
 pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let machine = &m.machine;
     let id = machine.id.clone();
@@ -568,20 +598,34 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             .border(1.0, th.line_strong)
             .on_edit(|s: &mut State| &mut s.machines.rename.as_mut().expect("renaming").1)
             .on_submit(|s: &mut State, _| s.save_machine_rename()),
-        None => text::clipped(th, machine.display_name(), text::READ_STRONG)
+        None => text::clipped(th, machine.display_name(), brand::geist(18., 550., 27.))
             .key(format!("machine-name-{id}"))
             .color(if online { th.ink } else { th.ink2 })
             .shrink(),
     };
-    let kind = format!("{} {}", os_name(&machine.os), machine.arch);
+    let system = hardware(m);
+    let kind = if home {
+        localized!(
+            th,
+            "{system} · Runs your construct",
+            "{system} · Ejecuta tu constructo"
+        )
+    } else {
+        format!("{system} · {}", th.tr("Satellite"))
+    };
     let head = row()
         .w_full()
         .h(size::CONTROL)
-        .gap(space::X2)
+        .gap(10.)
         .center_y()
-        .child(parts::mark(
+        .child(parts::lamp(
             th,
-            if online { Status::Online } else { Status::Offline },
+            if online {
+                parts::Lamp::Live
+            } else {
+                parts::Lamp::Offline
+            },
+            7.,
         ))
         .child(name)
         // Boat machines (V1): a rented machine is a satellite like any other; the chip says its
@@ -590,42 +634,37 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             crate::boat::rented_as(s, &machine.id)
                 .map(|_| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
         )
-        .child(el().grow(1.0))
-        .child(text::caption(th, kind).shrink());
-    // The meter: the last hour, or its empty baseline while the machine is away.
-    let meter = if online && index < METERS {
-        parts::load_meter(th, dither::id::METER + index as u32, &load(&m.history))
-    } else {
-        parts::load_meter(th, dither::id::METER + index.min(METERS - 1) as u32, &[])
-    };
-    let runs = machine.load.filter(|_| online).map(|l| l.running_runs);
-    let figures = row()
-        .w_full()
-        .gap(space::X3)
         .child(
-            text::caption(
-                th,
-                if online && runs.is_none() {
-                    localized!(th, "Load unavailable", "Carga no disponible")
-                } else if online {
-                    localized!(th, "Active runs", "Ejecuciones activas")
-                } else {
-                    localized!(
-                        th,
-                        "Offline for {}",
-                        "Sin conexión desde hace {}",
-                        ago(th.language, s.sidebar.now(), machine.last_seen)
-                    )
-                },
-            )
-            .key(format!("machine-load-{id}"))
-            .color(th.ink2),
+            text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
+                .help(kind)
+                .color(th.ink2)
+                .shrink(),
         )
-        .child(el().grow(1.0))
-        .children(online.then(|| text::caption(th, th.tr("last hour"))));
+        .child(el().grow(1.0));
+    let open = s.machines.details.contains(&id);
+    let load_words = if !online {
+        localized!(
+            th,
+            "Offline for {}",
+            "Sin conexión desde hace {}",
+            ago(th.language, s.sidebar.now(), machine.last_seen)
+        )
+    } else if let Some(load) = machine.load {
+        localized!(th, "{} running", "{} en curso", load.running_runs)
+    } else {
+        localized!(th, "Load unavailable", "Carga no disponible")
+    };
+    let mut figures = row().w_full().center_y().gap(12.);
     let mut facts = col().w_full().gap(space::X1);
-    // What holds and needs nothing: behind the tile's Details.
     let mut details: Vec<El> = Vec::new();
+    if open && index < METERS {
+        details.push(text::caption(th, th.tr("last hour")));
+        details.push(parts::load_meter(
+            th,
+            dither::id::METER + index as u32,
+            &load(&m.history),
+        ));
+    }
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
         // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
@@ -650,13 +689,25 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
                 .map_or(th.tr("Linked"), |route| th.tr(route_words(route)))
                 .to_owned(),
         };
-        facts = facts.child(fact(
-            th,
-            format!("machine-route-{id}"),
-            None,
-            route.to_owned(),
-            th.ink2,
-        ));
+        let link = s.store.flows.as_ref().and_then(|flows| {
+            let peer = if home {
+                ftll_protocol::flows::Peer::Viewer
+            } else {
+                ftll_protocol::flows::Peer::Machine(id.clone())
+            };
+            flows.link(&peer)
+        });
+        let reading = match link {
+            Some(l) if l.rtt_ms.is_some() => crate::connection::route_chip(th, l.route, l.rtt_ms),
+            _ => route.clone(),
+        };
+        figures = figures.child(
+            text::clipped(th, reading, brand::mono(12., 400., 18.))
+                .key(format!("machine-route-{id}"))
+                .help(route)
+                .color(th.ink2)
+                .shrink(),
+        );
         let quiet = m
             .backend
             .as_ref()
@@ -830,9 +881,12 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             }
         }
     }
-    // Details: one quiet disclosure per tile.
-    if !details.is_empty() || repos.len() > 1 {
-        let open = s.machines.details.contains(&machine.id);
+    let figures = figures.child(el().grow(1.)).child(
+        text::line(th, load_words, brand::geist(13., 400., 20.))
+            .key(format!("machine-load-{id}"))
+            .color(th.ink2),
+    );
+    let head = if index < METERS || !details.is_empty() || repos.len() > 1 {
         let toggle = {
             let id = machine.id.clone();
             theme::motion::hover(
@@ -868,7 +922,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             )
             .on_press(move |s: &mut State| s.toggle_machine_details(&id))
         };
-        facts = facts.child(toggle).children(open.then(|| {
+        facts = facts.children(open.then(|| {
             theme::motion::unfold(
                 col()
                     .key(format!("machine-details-body-{}", machine.id))
@@ -879,7 +933,10 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
                     .children(details),
             )
         }));
-    }
+        head.child(toggle)
+    } else {
+        head
+    };
     // Revoking is for paired machines: the commander's own satellite has no device to revoke.
     let device = fleet(s).and_then(|f| {
         f.devices
@@ -972,38 +1029,18 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         .key(format!("machine-{id}"))
         .role("group")
         .label(machine.display_name().to_owned())
-        .gap(space::X3)
-        .child(head.px(space::X4).mt(space::X3))
-        .child(
-            col()
-                .w_full()
-                .gap(space::X2)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X4)
-                        .center_y()
-                        .children(runs.map(|runs| {
-                            theme::instrument::number(th, runs as usize, theme::instrument::METER, th.ink)
-                        }))
-                        .child(meter.grow(1.).w(0.)),
-                )
-                .child(figures)
-                .px(space::X4)
-                .py(space::X3)
-                .fill(th.well)
-                .border_sides(glass::HORIZONTAL, th.line),
-        )
-        // Fleet roles: the channel strip, edge to edge under the meter.
+        .border_sides(glass::TOP, th.line)
+        .pt(17.)
+        .gap(16.)
+        .child(head)
         .children(strip)
-        .child(facts.px(space::X4))
+        .child(facts.gap(space::X2).child(figures))
         // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.
         .children(
             crate::boat::rented_as(s, &machine.id)
-                .map(|rented| crate::boat::view::in_fleet_tile(s, th, rented).px(space::X4)),
+                .map(|rented| crate::boat::view::in_fleet_tile(s, th, rented)),
         )
-        .child(foot.px(space::X4).pb(space::X3));
-    let card = card.border_sides(glass::BOTTOM, th.line_strong);
+        .child(foot);
     // Motion (A1): a rented machine that just registered unfolds into the grid as its tile in
     // Boat's strip folds away (`boat::view`).
     if crate::boat::rented_as(s, &machine.id).is_some() {

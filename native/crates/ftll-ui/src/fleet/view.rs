@@ -2,6 +2,7 @@
 //! machine's tile says about its roles.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::MachineId;
 use ftll_protocol::fleet::{self, Build, BuildState, Host, Lease, Tool};
 use ftll_protocol::machine::FleetMachine;
@@ -33,25 +34,93 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     tabs
 }
 
-/// Map, Machines, Builds, Devices: shown once the commander's fleet is here.
+/// The fleet stays visible in the count even when a tab hides the map.
 pub fn switch(s: &State, th: &Theme) -> Option<El> {
-    s.store.fleet.as_ref()?;
+    let fleet = s.store.fleet.as_ref()?;
     let shown = tabs(s);
-    let names: Vec<&str> = shown.iter().map(|t| th.tr(t.name())).collect();
-    let now = shown_tab(s);
-    let on = shown.iter().position(|t| *t == now).unwrap_or(0);
+    let active = shown_tab(s);
+    let ink = brand::palette(th);
+    let count = fleet.machines.len();
+    let running = fleet
+        .machines
+        .iter()
+        .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
+        .filter_map(|m| m.machine.load)
+        .map(|load| u64::from(load.running_runs))
+        .sum::<u64>();
+    let machines = if count == 1 {
+        localized!(th, "1 machine", "1 equipo")
+    } else {
+        localized!(th, "{count} machines", "{count} equipos")
+    };
+    let threads = if running == 1 {
+        localized!(th, "1 thread", "1 hilo")
+    } else {
+        localized!(th, "{running} threads", "{running} hilos")
+    };
+    let summary = format!("{machines} · {threads}");
+    let mut x = 0.;
+    let mut rule = el()
+        .key("fleet-tabs-rule")
+        .h(2.)
+        .fill(ink.foreground)
+        .motion(theme::motion::SNAP);
+    let mut choices = Vec::new();
+    let selected = brand::geist(14., 550., 21.);
+    for tab in shown {
+        let name = th.tr(tab.name());
+        let on = tab == active;
+        let width = rune::text::measure(name, &[], th.text(selected), None).0.ceil();
+        if on {
+            rule = rule.absolute(x, 52.).w(width);
+        }
+        x += width + 24.;
+        let style = if on {
+            selected
+        } else {
+            brand::geist(14., 400., 21.)
+        };
+        let button = row()
+            .w(width)
+            .h_full()
+            .center()
+            .role("tab")
+            .label(name)
+            .checked(on)
+            .key(format!("fleet-tabs-{name}"))
+            .focusable(true)
+            .press_on_return()
+            .hit()
+            .child(text::line(th, name, style).color(if on { ink.foreground } else { ink.muted_foreground }))
+            .on_press(move |s: &mut State| s.fleet_tab(tab));
+        choices.push(theme::motion::hover(button, th.hover));
+    }
     Some(
         row()
             .w_full()
-            .child(parts::segmented_on(th, "fleet-tabs", &names, on, pick_tab)),
+            .h(54.)
+            .px(34.)
+            .center_y()
+            .gap(12.)
+            .border_sides(glass::BOTTOM, ink.border)
+            .child(
+                row()
+                    .key("fleet-tabs")
+                    .role("tablist")
+                    .h_full()
+                    .gap(24.)
+                    .child(rule)
+                    .children(choices),
+            )
+            .child(el().grow(1.))
+            .child(
+                text::clipped(th, summary.clone(), brand::mono(12., 400., 18.))
+                    .key("fleet-summary")
+                    .help(summary)
+                    .shrink()
+                    .color(ink.muted_foreground),
+            ),
     )
-}
-
-/// The tab at `i` among the fleet's tabs.
-fn pick_tab(s: &mut State, i: usize) {
-    if let Some(tab) = tabs(s).get(i) {
-        s.fleet_tab(*tab);
-    }
 }
 
 /// The tab the screen shows: the one picked, while this fleet has it.
@@ -317,27 +386,22 @@ pub fn channel_lamp(th: &Theme, c: &Channel) -> El {
     }
 }
 
-/// Motion (A1): a channel's lamp that moves between its states rather than being redrawn. The
-/// square is one shape whose fill and edge settle as it turns on or off (filling, emptying), and
-/// a status mark (installing, failed, unavailable's dotted square) cross-fades with it in place.
-/// `key` is the lamp's own (`role-<machine>-<kind>-lamp`).
+/// Cross-fade changes to a lamp in place. The label and figure stay on their baselines.
 fn channel_lamp_moving(th: &Theme, c: &Channel, key: &str) -> El {
-    let lamp = row().key(key.to_owned()).size(size::MARK, size::MARK);
-    match c.mark {
-        Some(status) => lamp.child(theme::motion::appear(
-            parts::mark(th, status).key(format!("{key}.mark-{}", status as u8)),
-        )),
-        None => lamp.child(theme::motion::appear(theme::motion::settle(
-            el().key(format!("{key}.square"))
-                .size(size::MARK, size::MARK)
-                .fill(match (c.on, c.busy) {
-                    (true, true) => th.live,
-                    (true, false) => th.ink,
-                    (false, _) => rune::Color::TRANSPARENT,
-                })
-                .border(1.0, if c.on { th.ink } else { th.ink3 }),
-        ))),
-    }
+    let state = match c.mark {
+        Some(Status::Offline) => parts::Lamp::Unavailable,
+        Some(Status::Failed) => parts::Lamp::Fault,
+        Some(_) => parts::Lamp::Live,
+        None if c.busy => parts::Lamp::Live,
+        None if c.on => parts::Lamp::On,
+        None => parts::Lamp::Off,
+    };
+    row()
+        .key(key.to_owned())
+        .size(11., 11.)
+        .child(theme::motion::appear(
+            parts::lamp(th, state, 7.).key(format!("{key}.{state:?}")),
+        ))
 }
 
 pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Roles> {
@@ -359,7 +423,8 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
         .key(format!("roles-{machine}"))
         .w_full()
         .fill(th.well)
-        .border_sides(glass::BOTTOM, th.line)
+        .border(1., th.line)
+        .radius(brand::RADIUS_KEY)
         .children(
             channels
                 .iter()
@@ -477,25 +542,28 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
         .help(c.words.clone())
         .grow(1.0)
         .w(0.0)
-        .px(space::X1)
-        .py(space::X2)
-        .gap(space::X1 + 2.0)
-        .items_center()
-        // Motion (A1): the name's ink settles as the channel turns on, off or unavailable.
-        .child(theme::motion::settle(
-            text::caption(th, c.name.clone())
-                .key(format!("{key}-name"))
-                .color(ink),
-        ))
-        .child(lamp)
-        // Motion (A1): the figure ("1/4", "off", "n/a") changes as words.
+        .px(6.)
+        .pt(9.)
+        .pb(10.)
+        .gap(8.)
         .child(
-            row().key(format!("{key}-figure")).child(theme::motion::words(
-                th,
-                text::figure(th, c.figure.clone())
-                    .key(format!("{key}-figure.{}", c.figure))
-                    .color(if c.busy && !unavailable { th.live } else { th.ink3 }),
-            )),
+            text::clipped(th, c.name.clone(), brand::geist(13., 400., 16.))
+                .key(format!("{key}-name"))
+                .color(th.ink2),
+        )
+        .child(
+            row()
+                .key(format!("{key}-figure"))
+                .gap(4.)
+                .center_y()
+                .child(lamp)
+                .child(theme::motion::words(
+                    th,
+                    text::clipped(th, c.figure.clone(), brand::mono(11., 500., 17.))
+                        .key(format!("{key}-figure.{}", c.figure))
+                        .shrink()
+                        .color(ink),
+                )),
         );
     if rule {
         e = e.border_sides(glass::RIGHT, th.line);

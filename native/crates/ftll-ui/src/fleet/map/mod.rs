@@ -3,7 +3,7 @@
 //! by its route, and the traffic on each link drawn as it moves.
 //!
 //! - **Data**: the fleet snapshot for the nodes, and `fleet.flows` ([`ftll_protocol::flows`]) for
-//!   each link's route, round trip and rates, followed only while the Map shows.
+//!   each link's route, round trip and rates, followed while the Map or Machines list shows.
 //! - **Motion**: a busier lane carries more dots, moving faster. Each dot leaves a
 //!   short trail. Their places are a pure function of the map's clock, so nothing is kept per dot.
 //!   A burst (a rate that jumps) sends one pulse along the link. The camera eases to a selection.
@@ -240,8 +240,8 @@ pub fn you_name(s: &State) -> String {
         .map_or_else(|| s.tr("This app").to_owned(), |d| d.name.clone())
 }
 
-/// The commander, then the ring in stable order by kind and name. A fleet with
-/// fewer than two machines keeps a ghost place for the next.
+/// The commander, then the ring in stable order by kind and name. A lone Construct
+/// offers a shortcut to pair its first satellite.
 fn nodes(s: &State) -> Vec<Placed> {
     let Some(fleet) = s.store.fleet.as_ref() else {
         return Vec::new();
@@ -319,12 +319,12 @@ fn nodes(s: &State) -> Vec<Placed> {
             you: true,
         });
     }
-    if machines < 2 {
+    if machines == 0 && fleet.admin {
         ring.push(Placed {
             node: Node::Ghost,
             kind: Kind::Ghost,
             name: s.tr("Pair a machine").to_owned(),
-            detail: s.tr("to run more threads in parallel").to_owned(),
+            detail: String::new(),
             online: false,
             at: [0.0, 0.0],
             machine: None,
@@ -333,11 +333,11 @@ fn nodes(s: &State) -> Vec<Placed> {
     }
     let order = |k: Kind| match k {
         Kind::Machine => 0,
-        Kind::Ghost => 1,
+        Kind::Ghost => 5,
         Kind::Boat => 2,
         Kind::App => 3,
         Kind::You => 4,
-        Kind::Commander => 5,
+        Kind::Commander => 6,
     };
     ring.sort_by(|a, b| (order(a.kind), &a.name).cmp(&(order(b.kind), &b.name)));
     ring.insert(0, commander);
@@ -354,10 +354,10 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
     // As wide as the stage allows with each card inside it, so links run long enough to read.
     let (rx, ry) = (
         (half[0] - CARD_HALF[0] - 40.0).max(half[0] * 0.45),
-        (half[1] - CARD_HALF[1] - 64.0).max(half[1] * 0.4),
+        (half[1] - CARD_HALF[1] - 109.).max(half[1] * 0.32),
     );
     // The floating bar takes the stage's foot: the ring sits a little above the middle.
-    let lift = 18.0;
+    let lift = 58.0;
     for (i, p) in ring.iter_mut().enumerate() {
         // From the right, clockwise, so two nodes sit either side of the commander.
         let [x, y] = s.fleet.map.ring.at(&p.node, i, n);
@@ -408,14 +408,18 @@ fn node_of(peer: &Peer) -> Node {
     }
 }
 
-/// Follows `fleet.flows` while the Map shows; notes bursts in each new sample; and runs the
+/// Follows `fleet.flows` for the map and the list. Only the map samples bursts and runs the
 /// clock while dots flow, a pulse travels or the camera glides.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let shown = tx.window_visible() && shown(s);
-    if shown != s.fleet.map.watching {
-        s.fleet.map.watching = shown;
+    let watching = shown
+        || (tx.window_visible()
+            && s.machines.open
+            && crate::fleet::view::shown_tab(s) == crate::fleet::Tab::Machines);
+    if watching != s.fleet.map.watching {
+        s.fleet.map.watching = watching;
         if let Some(outbox) = &s.outbox {
-            outbox.watch_flows(shown);
+            outbox.watch_flows(watching);
         }
     }
     let reduced = s.motion.reduced();
@@ -426,7 +430,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         map.pulses.clear();
         map.last.clear();
         map.sample_at = None;
-        if !shown {
+        if !watching {
             s.store.flows = None;
         }
         if !shown || reduced {

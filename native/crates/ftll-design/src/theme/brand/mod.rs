@@ -16,6 +16,7 @@ pub const RADIUS_FIELD: f32 = 7.;
 pub const RADIUS_PHRASE: f32 = 10.;
 pub const RADIUS_SHEET: f32 = 12.;
 
+pub const FLEET_TITLE: TextStyle = geist(30., 480., 45.).tracking(-1.05);
 pub const PAGE_TITLE: TextStyle = geist(32., 450., 40.).tracking(-1.12);
 pub const SECTION: TextStyle = geist(16., 550., 24.);
 pub const PANEL_TITLE: TextStyle = geist(21., 500., 32.);
@@ -156,6 +157,25 @@ pub fn symbol(_th: &Theme, size: f32) -> El {
         artwork!("lorenz-112")
     };
     image(p).size(size, size)
+}
+
+/// Paper's fleet artwork. Only the links and traffic depend on live samples.
+#[derive(Clone, Copy)]
+pub enum FleetArt {
+    Field,
+    Direct,
+    Relay,
+    Viewer,
+}
+
+pub fn fleet(art: FleetArt) -> El {
+    let pixels = match art {
+        FleetArt::Field => artwork!("fleet-field"),
+        FleetArt::Direct => artwork!("fleet-direct"),
+        FleetArt::Relay => artwork!("fleet-relay"),
+        FleetArt::Viewer => artwork!("fleet-viewer"),
+    };
+    el().role("presentation").pixels(pixels)
 }
 
 /// Paper uses a separate pixel drawing for compact avatars. The larger wisp

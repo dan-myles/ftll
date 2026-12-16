@@ -220,6 +220,7 @@ pub mod tint {
     /// Key hints inside a button, against its label.
     pub const KEYS_IN_LABEL: f32 = 0.6;
     /// The fleet map's live and quiet links, and the short trail behind each dot.
+    pub const MAP_FIELD: f32 = 0.34;
     pub const MAP_ACTIVE: f32 = 0.8;
     pub const MAP_IDLE: f32 = 0.7;
     pub const MAP_TRAIL: f32 = 0.3;

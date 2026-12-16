@@ -20,6 +20,29 @@ pub(super) struct Ring {
 
 /// Unit coordinates keep the same path if the window changes size mid-glide.
 fn position(i: usize, n: usize) -> [f32; 2] {
+    if n == 1 {
+        return [1., -0.7];
+    }
+    if n == 2 {
+        return [[-0.96, -0.65], [0.96, 0.72]][i];
+    }
+    if n == 3 {
+        return [[-0.82, -0.65], [0.82, -0.65], [-0.77, 0.75]][i];
+    }
+    // Paper places four peers around the Construct in two staggered rows.
+    if n == 4 {
+        return [[-0.67, -0.76], [-0.74, 0.88], [0.63, -0.77], [0.71, 0.77]][i];
+    }
+    // Leave the lower centre clear for the Construct label and the two lower links.
+    if n == 5 {
+        return [
+            [-0.91, -0.63],
+            [0.92, -0.6],
+            [-0.84, 0.86],
+            [0., -1.],
+            [0.83, 0.87],
+        ][i];
+    }
     let angle = (i as f32 + 0.5) / n as f32 * TAU - FRAC_PI_4;
     [angle.cos(), angle.sin()]
 }
