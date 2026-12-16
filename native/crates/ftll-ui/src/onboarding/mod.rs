@@ -74,7 +74,7 @@ const TOUR: &[Tour] = &[
     Tour::Devices,
     Tour::Scenes,
     Tour::Review,
-    // Autopilot follows Review once pull requests support it.
+    Tour::Autopilot,
     Tour::Dreams,
     Tour::Sharing,
     Tour::Brief,

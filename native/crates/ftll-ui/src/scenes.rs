@@ -39,6 +39,7 @@ pub const SCENES: &[Scene] = &[
     ("ob-tour-devices", crate::onboarding::scenes::tour_devices),
     ("ob-tour-scenes", crate::onboarding::scenes::tour_scenes),
     ("ob-tour-review", crate::onboarding::scenes::tour_review),
+    ("ob-tour-autopilot", crate::onboarding::scenes::tour_autopilot),
     ("ob-tour-dreams", crate::onboarding::scenes::tour_dreams),
     ("ob-tour-sharing", crate::onboarding::scenes::tour_sharing),
     ("ob-tour-brief", crate::onboarding::scenes::tour_brief),

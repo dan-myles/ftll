@@ -16,6 +16,7 @@ pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
         Tour::Devices => el().child(layer!("floating").absolute(24., 25.).size(865., 855.)),
         Tour::Scenes => scenes(th),
         Tour::Review => review(th, scale),
+        Tour::Autopilot => autopilot(th, scale),
         Tour::Dreams => el()
             .child(brand::construct(th, 674.).absolute(118., 38.))
             .child(label(
@@ -423,6 +424,102 @@ fn scenes(th: &Theme) -> El {
     el().child(last.absolute(246., 172.).size(418., 418.))
         .child(frames)
         .child(note(th, 455., 710., "Lighthouse / Take 6 of 6", th.ink2))
+}
+
+/// A sample pull request. Even the switch is part of the illustration.
+fn autopilot(th: &Theme, scale: f32) -> El {
+    use crate::parts::{self, Lamp};
+    let small = brand::mono(12., 400., 18.);
+    let body = brand::geist(14., 400., 21.);
+    let key = |label| {
+        row()
+            .h(30.)
+            .px(12.)
+            .center_y()
+            .radius(brand::RADIUS_CARD)
+            .border(1., th.line_strong)
+            .child(text::line(th, label, brand::geist(13., 500., 20.)).color(th.ink))
+    };
+    let mut example = sheet(140., 230.)
+        .gap(20.)
+        .inert()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.)
+                .child(symbol(
+                    rune::icon(&icon::GIT_BRANCH, icon::RAIL).color(th.ink2),
+                    scale,
+                ))
+                .child(
+                    text::line(
+                        th,
+                        "Fix the reconnect loop",
+                        brand::geist(25., 480., 37.).tracking(-0.7),
+                    )
+                    .color(th.ink),
+                )
+                .child(el().grow(1.))
+                .child(text::line(th, "#128", brand::mono(16., 400., 24.)).color(th.ink2)),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.)
+                .child(parts::lamp(th, Lamp::Live, 7.))
+                .child(text::line(th, "Autopilot is working", brand::geist(13., 400., 20.)).color(th.ink2))
+                .child(el().grow(1.))
+                .child(key("Pause"))
+                .child(key("Settings"))
+                .child(
+                    parts::switch(th, "example-ap-switch", true)
+                        .role("presentation")
+                        .focusable(false),
+                ),
+        );
+    for (state, what, when) in [
+        (Lamp::Live, "Fixed the failing test", "10:12 AM"),
+        (Lamp::Live, "Addressed two review comments", "10:16 AM"),
+        (Lamp::Live, "Rebased onto main", "10:18 AM"),
+        (Lamp::Signal, "Running checks again", "7 of 8"),
+    ] {
+        example = example.child(
+            row()
+                .w_full()
+                .h(47.)
+                .center_y()
+                .gap(10.)
+                .border_sides(crate::theme::glass::TOP, th.line)
+                .child(parts::lamp(th, state, 7.))
+                .child(text::line(th, what, body).color(th.ink))
+                .child(el().grow(1.))
+                .child(text::line(th, when, small).color(th.ink2)),
+        );
+    }
+    el().child(
+        example.child(
+            row()
+                .w_full()
+                .h(64.)
+                .center_y()
+                .gap(12.)
+                .border_sides(crate::theme::glass::TOP, th.line)
+                .child(symbol(icon::icon(&icon::CLOCK, th.ink2), scale))
+                .child(text::line(th, "Next up", body).color(th.ink2))
+                .child(text::line(th, "Ready for your review", brand::geist(16., 490., 24.)).color(th.ink))
+                .child(el().grow(1.))
+                .child(
+                    row()
+                        .px(8.)
+                        .py(3.)
+                        .border(1., th.line)
+                        .radius(brand::RADIUS_CARD)
+                        .child(text::line(th, "Auto-merge off", small).color(th.ink2)),
+                ),
+        ),
+    )
 }
 
 fn review(th: &Theme, scale: f32) -> El {

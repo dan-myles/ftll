@@ -166,6 +166,7 @@ pub enum Tour {
     Devices,
     Scenes,
     Review,
+    Autopilot,
     Dreams,
     Sharing,
     Brief,

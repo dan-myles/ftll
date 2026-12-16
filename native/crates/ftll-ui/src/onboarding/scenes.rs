@@ -30,6 +30,7 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-tour-devices", tour_devices),
     ("ob-tour-scenes", tour_scenes),
     ("ob-tour-review", tour_review),
+    ("ob-tour-autopilot", tour_autopilot),
     ("ob-tour-dreams", tour_dreams),
     ("ob-tour-sharing", tour_sharing),
     ("ob-tour-brief", tour_brief),
@@ -707,6 +708,7 @@ tour_scene!(tour_issues, Issues);
 tour_scene!(tour_devices, Devices);
 tour_scene!(tour_scenes, Scenes);
 tour_scene!(tour_review, Review);
+tour_scene!(tour_autopilot, Autopilot);
 tour_scene!(tour_dreams, Dreams);
 tour_scene!(tour_sharing, Sharing);
 tour_scene!(tour_brief, Brief);

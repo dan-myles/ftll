@@ -417,6 +417,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         "tour-Devices",
         "tour-Scenes",
         "tour-Review",
+        "tour-Autopilot",
         "tour-Dreams",
         "tour-Sharing",
         "tour-Brief",
@@ -424,6 +425,20 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         enter(&mut rt);
         assert!(rt.find(page).is_some(), "{page}");
         assert_eq!(rt.find("tour-coming-soon").is_some(), page == "tour-Sharing");
+        if page == "tour-Autopilot" {
+            let before = rec.asked().len();
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("example-ap-switch") && e.inert)
+            );
+            rt.click("onboarding-back");
+            rt.frame(1. / 60.);
+            assert!(rt.find("tour-Review").is_some());
+            enter(&mut rt);
+            assert!(rt.find("tour-Autopilot").is_some());
+            assert_eq!(rec.asked().len(), before);
+        }
         assert!(!rec.saved().unwrap().finished);
     }
     enter(&mut rt);
