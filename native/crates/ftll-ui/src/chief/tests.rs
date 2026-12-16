@@ -162,3 +162,19 @@ fn asking_from_swarms_waits_for_the_thread_and_leaves_an_unsent_draft() {
     press(&mut rt, "swarms-ask-commander");
     assert_eq!(rt.state.composer.draft.text, "I’m still writing");
 }
+
+#[test]
+fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts() {
+    let (mut rt, sent) = runtime(scenes::memory);
+    press(&mut rt, "chief-promote-12");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Review {
+            proposal: 12,
+            revision: Some(2)
+        }))
+    ));
+    let (mut rt, _) = runtime(scenes::catch_up);
+    press(&mut rt, "chief-brief-read");
+    assert!(rt.find("queue-brief-page").is_some());
+}

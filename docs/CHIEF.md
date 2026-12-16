@@ -459,9 +459,22 @@ What is reuse (the captain machinery, §4) and what is new:
   `AGENTS.md` through the Drive with the revision the user opened. Only a person may change
   either file after setup. Commander owns its Outbox notices across session rotations and
   receives each answer once. Swarms can open an unsent draft. The catch-up brief and memory
-  proposals follow in 4.
+  proposals are part of 4.
 - **4. The commander dream and the catch-up brief.** Test: a dream run proposes a `USER.md` change
-  and a standing order; a brief is posted on return.
+  and a standing order. A brief is posted on return.
+  *As built:* after a person opens Commander, its scratch project gets a nightly slot at
+  04:00 local time. A missed slot runs once after restart or Resume. This uses the existing
+  dream worker, cap, memory revisions and revert command. The worker sees the newest
+  project summaries, changed issues with report counts, batch outcomes, fleet status,
+  inbox events, the audit log, follow-ups and excerpts from the Drive. Each source has
+  a size limit. The worker can write facts and topics and update the index in `MEMORY.md`.
+  The wake block includes the index as observations. Proposed profile and order additions
+  stay in Memory for a person to promote or dismiss. Promotion checks the displayed Drive
+  revision and records the decision with the write. A revert withdraws pending proposals
+  and leaves human edits alone.
+  When the Inbox makes a brief after an absence or do-not-disturb, Commander shows the
+  same facts at the top of the conversation. Unless paused, it also gets one immediate
+  wake to summarize them. Dismissing the facts in either place clears them in both.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
 ## 15. The real e2e
@@ -476,7 +489,8 @@ model through BYOK:
 4. Ask it to merge a PR to the default branch: a decision appears in the queue with its
    recommendation.
 5. Pause: the next message is held, no delegation happens; Resume.
-6. Trigger the nightly dream by hand: `memory/USER.md` gains a revision by `dream`.
+6. Trigger the nightly dream by hand. Check that the worker wrote to the cross-project
+   index or a fact or topic. Only a person can promote a proposal into `memory/USER.md`.
 
 ## 16. Review
 

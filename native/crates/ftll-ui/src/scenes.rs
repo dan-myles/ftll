@@ -108,6 +108,7 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::worker_tools_motion,
     ),
     ("commander", crate::chief::scenes::today),
+    ("commander-catch-up", crate::chief::scenes::catch_up),
     ("commander-memory", crate::chief::scenes::memory),
     ("commander-activity", crate::chief::scenes::activity),
     ("commander-pause", crate::chief::scenes::pause),

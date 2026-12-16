@@ -186,9 +186,45 @@ pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     .grow(1.)
                     .w(0.)
                     .shrink()
+                    .children(catch_up(s, th))
                     .child(crate::thread::view(s, th, window))
             }))
             .children(panel.then(|| inspector(s, th, narrow))),
+    )
+}
+
+fn catch_up(s: &State, th: &Theme) -> Option<El> {
+    let brief = s.store.queue.as_ref()?.brief.as_ref()?;
+    let summary = col()
+        .w(0.)
+        .grow(1.)
+        .shrink()
+        .gap(space::X1)
+        .child(
+            text::line(
+                th,
+                th.tr(crate::queue::view::brief_title(brief)),
+                text::READ_STRONG,
+            )
+            .color(th.ink),
+        )
+        .child(text::para(th, crate::queue::view::counts(th, brief), text::UI).color(th.ink2));
+    Some(
+        row()
+            .w_full()
+            .padding(space::X4)
+            .gap(space::X2)
+            .center_y()
+            .border_sides(glass::BOTTOM, th.line)
+            .child(summary)
+            .child(
+                theme::button(th, "chief-brief-read", th.tr("Read"), Tone::Secondary)
+                    .on_press(State::open_brief),
+            )
+            .child(
+                theme::button(th, "chief-brief-dismiss", th.tr("Dismiss"), Tone::Quiet)
+                    .on_press(State::dismiss_brief),
+            ),
     )
 }
 
@@ -479,6 +515,64 @@ fn memory(s: &State, th: &Theme) -> El {
                 file
             };
             group = group.child(text::para(th, words, text::UI).color(th.ink2));
+        }
+        if let Some((revision, _)) = &s.chief.files[i]
+            && let Some(snapshot) = &s.chief.snapshot
+        {
+            let revision = *revision;
+            for proposal in snapshot.proposals.iter().filter(|p| p.path == super::FILES[i]) {
+                let id = proposal.id;
+                group = group.child(
+                    section()
+                        .pt(space::X2)
+                        .child(
+                            text::line(
+                                th,
+                                localized!(
+                                    th,
+                                    "Dream {} · revision {revision}",
+                                    "Sueño {} · revisión {revision}",
+                                    proposal.run
+                                ),
+                                text::UI,
+                            )
+                            .color(th.ink3),
+                        )
+                        .child(text::para(th, &proposal.text, text::UI).color(th.ink))
+                        .children((s.chief.edit.is_none() && s.chief.control.is_none()).then(|| {
+                            row()
+                                .gap(space::X2)
+                                .child(
+                                    theme::button(
+                                        th,
+                                        &format!("chief-promote-{id}"),
+                                        th.tr("Promote"),
+                                        Tone::Secondary,
+                                    )
+                                    .on_press(move |s: &mut State| {
+                                        s.control_chief(wire::Command::Review {
+                                            proposal: id,
+                                            revision: Some(revision),
+                                        })
+                                    }),
+                                )
+                                .child(
+                                    theme::button(
+                                        th,
+                                        &format!("chief-dismiss-{id}"),
+                                        th.tr("Dismiss"),
+                                        Tone::Quiet,
+                                    )
+                                    .on_press(move |s: &mut State| {
+                                        s.control_chief(wire::Command::Review {
+                                            proposal: id,
+                                            revision: None,
+                                        })
+                                    }),
+                                )
+                        })),
+                );
+            }
         }
         body = body.child(group);
     }

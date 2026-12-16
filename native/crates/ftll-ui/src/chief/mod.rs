@@ -285,6 +285,9 @@ impl State {
         match reply {
             Ok(Reply::Chief(wire::Reply::Chief(snapshot))) => {
                 ui.snapshot = Some((**snapshot).clone());
+                if control && self.chief.tab == Tab::Memory {
+                    self.refresh_tab();
+                }
                 if self.chief.opening
                     && self.chief_visible()
                     && let Some(thread) = self.chief_thread().cloned()

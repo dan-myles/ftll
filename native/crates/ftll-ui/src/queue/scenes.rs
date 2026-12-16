@@ -239,7 +239,7 @@ pub fn push_hooks(s: &mut State) {
     s.open_entry("ask:push:test".into());
 }
 
-fn brief() -> Brief {
+pub(crate) fn brief() -> Brief {
     let line = |text: &str, thread: Option<&str>| Line {
         text: text.into(),
         thread: thread.map(Into::into),

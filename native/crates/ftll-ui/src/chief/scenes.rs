@@ -44,6 +44,7 @@ pub fn today(s: &mut State) {
         thread: Some(thread.id.clone()),
         project: Some(thread.project.clone()),
         machine: thread.machine.clone(),
+        proposals: Vec::new(),
         at: SCENE_EPOCH,
         today: Today {
             running: vec![("ftll".into(), 3)],
@@ -92,6 +93,12 @@ pub fn today(s: &mut State) {
 pub fn memory(s: &mut State) {
     today(s);
     s.chief.tab = Tab::Memory;
+    s.chief.snapshot.as_mut().unwrap().proposals = vec![ftll_protocol::chief::Proposal {
+        id: 12,
+        run: 8,
+        path: ftll_protocol::chief::PROFILE.into(),
+        text: "Include the simulator version when reporting a failing build.".into(),
+    }];
     s.chief.files = [
         Some((2, "Use forge for Linux builds. The macOS simulator only runs on stapler.\n\nFor UI changes, include a short test summary and a screenshot.".into())),
         Some((1, "Wait for all checks to pass and ask me before merging.\n\nHold routine updates between 9 PM and 7 AM Central.".into())),
@@ -143,4 +150,9 @@ pub fn activity(s: &mut State) {
 pub fn pause(s: &mut State) {
     today(s);
     s.chief.pause = true;
+}
+
+pub fn catch_up(s: &mut State) {
+    today(s);
+    s.store.queue.as_mut().unwrap().brief = Some(crate::queue::scenes::brief());
 }

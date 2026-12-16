@@ -68,7 +68,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
-fn counts(th: &Theme, brief: &Brief) -> String {
+pub(crate) fn counts(th: &Theme, brief: &Brief) -> String {
     [
         (brief.completed.len(), "finished"),
         (brief.blocked.len(), "waiting"),
@@ -84,7 +84,7 @@ fn counts(th: &Theme, brief: &Brief) -> String {
     .join(" · ")
 }
 
-fn brief_title(brief: &Brief) -> &'static str {
+pub(crate) fn brief_title(brief: &Brief) -> &'static str {
     if brief.dnd {
         "While notifications were paused"
     } else {
