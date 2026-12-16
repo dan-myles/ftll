@@ -532,7 +532,6 @@ impl Command {
 }
 
 // A reply is built once per request and serialized at once; a whole `Thread` inline is fine.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {

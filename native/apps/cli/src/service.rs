@@ -21,10 +21,22 @@
 
 // Both managers build everywhere, so a build and lint on either platform checks both.
 pub mod files;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "launchd builds everywhere so a lint on either platform checks it"
+    )
+)]
 mod launchd;
 pub mod rotate;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(
+        dead_code,
+        reason = "systemd builds everywhere so a lint on either platform checks it"
+    )
+)]
 mod systemd;
 
 use std::collections::BTreeMap;

@@ -39,7 +39,10 @@ pub(crate) struct Session {
     /// Boxed so its address, the callback's refcon, stays put while the session lives.
     output: Box<Mutex<Output>>,
     /// Pictures shown in a surface so far, each one's frame id.
-    #[cfg_attr(not(feature = "surface"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "surface"),
+        allow(dead_code, reason = "counted only when pictures go to a surface")
+    )]
     shown: u64,
 }
 

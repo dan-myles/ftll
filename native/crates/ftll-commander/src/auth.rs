@@ -586,7 +586,10 @@ impl Trust {
     }
 
     /// As [`Trust::pair_over`], for a satellite that starts with `fleet`'s roles (fleet roles).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a pairing's issuer, role, scopes, lifetime, host, transport and fleet roles, each its own choice"
+    )]
     pub fn pair_with(
         &self,
         issuer: &Identity,

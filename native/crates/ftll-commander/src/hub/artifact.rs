@@ -874,7 +874,10 @@ fn publish(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the comment's artifact, version, anchor, text and thread, written in one transaction"
+)]
 fn comment(
     tx: &rusqlite::Transaction<'_>,
     core: &Core,

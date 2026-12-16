@@ -356,7 +356,10 @@ pub fn batch(conn: &rusqlite::Connection, events: &[InboxEvent]) -> crate::Resul
 
 /// Claims a wake for `waiting`, in one transaction: its row with its text, its events marked as
 /// its own, and for a rotation the fresh PM thread to make first.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wake's row, thread, waiting events and rotation, read in one transaction"
+)]
 fn claim(
     core: &mut Core,
     row: &Row,

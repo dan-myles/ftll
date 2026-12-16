@@ -168,6 +168,8 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# A suppression says why (docs/slop/PATTERNS.md 4).
+allow_attributes_without_reason = "warn"
 
 # Rune ships patched copies of these; apps that build Rune must patch them too.
 # See https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md

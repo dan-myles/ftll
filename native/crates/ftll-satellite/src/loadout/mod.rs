@@ -193,7 +193,10 @@ fn base(user_file: Option<&Path>) -> Option<serde_json::Value> {
 
 /// `opencode.json` for `items`, with each secret available only if the running backend has the
 /// value the bundle wants.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "everything one rendered config file is made of, from the bundle and the machine"
+)]
 fn render_file(
     dir: &Path,
     user_file: Option<&Path>,
@@ -233,7 +236,6 @@ fn render_file(
 impl Applier {
     /// The applier for the folder `dir`, keeping skill files in `blobs`. Blocking (reads the
     /// folder's state).
-    #[allow(clippy::too_many_arguments)]
     pub fn open(
         dir: PathBuf,
         blobs: Blobs,
