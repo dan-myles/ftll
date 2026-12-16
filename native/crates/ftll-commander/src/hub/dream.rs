@@ -1071,7 +1071,8 @@ pub fn stop(core: &mut Core, project: &ProjectId, id: u64, now: Millis) -> Resul
     Ok(())
 }
 
-/// A dream has one worker turn. Never interrupt a later message in that thread.
+/// Match the brief in the mirror. Stop can beat the reply, and other messages in this
+/// thread belong to the user. The first copy of the brief identifies the dream's turn.
 fn stopped_workers(core: &Core, now: Millis, plan: &mut Plan) -> crate::Result<()> {
     let mut query = core
         .conn()
@@ -1082,23 +1083,25 @@ fn stopped_workers(core: &Core, now: Millis, plan: &mut Plan) -> crate::Result<(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (run, thread, at) in stops {
-        let first = if let Some(store) = core.thread_store(&thread)? {
+        let brief = if let Some(store) = core.thread_store(&thread)? {
             store
                 .conn()
                 .query_row(
-                    "SELECT id, status FROM runs WHERE thread = ?1 ORDER BY rowid LIMIT 1",
-                    [thread.as_str()],
+                    "SELECT r.id, r.status FROM items i JOIN runs r ON r.id = i.run AND r.thread = i.thread
+                     WHERE i.thread = ?1 AND json_extract(i.json, '$.body.type') = 'user_message'
+                     AND instr(json_extract(i.json, '$.body.text'), ?2) = 1 ORDER BY i.ordinal LIMIT 1",
+                    params![thread.as_str(), format!("<ftll-dream run=\"{run}\">\n")],
                     |r| Ok((RunId(r.get(0)?), r.get::<_, String>(1)?)),
                 )
                 .optional()?
         } else {
             None
         };
-        match first {
+        match brief {
             Some((turn, status)) if status == "running" => {
                 plan.jobs.push(Job::Stop { run, thread, turn });
             }
-            None if now - at < DAY => plan.at(at + DAY),
+            None if now < at.saturating_add(DAY) => plan.at(at.saturating_add(DAY)),
             _ => {
                 core.conn()
                     .execute("DELETE FROM dream_stops WHERE run = ?1", [run])?;

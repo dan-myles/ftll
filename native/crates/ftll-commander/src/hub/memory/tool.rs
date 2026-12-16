@@ -227,9 +227,8 @@ async fn read(
             let actor = role(core, &project, &thread)?;
             let now = core.now();
             // Dreaming (H8)
-            if actor == Actor::Dream
-                && let Ok(run) = crate::hub::dream::open_run(core, &project, &thread)
-            {
+            if actor == Actor::Dream {
+                let run = crate::hub::dream::open_run(core, &project, &thread)?;
                 crate::hub::dream::reading(core, &run, path.as_deref(), now)?;
             }
             f(core, &project, now)

@@ -136,6 +136,17 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    if matches!(
+        command,
+        Command::Memory(
+            ftll_protocol::hub::memory::Command::HabitAdd { .. }
+                | ftll_protocol::hub::memory::Command::HabitEdit { .. }
+        ) | Command::Dream(ftll_protocol::hub::dream::Command::Stop { .. })
+    ) {
+        return Err(ToolResult::error(
+            "Only a person can edit habits or stop a dream. Agents can propose habits through project_memory.",
+        ));
+    }
     if matches!(command, Command::Hub(ftll_protocol::hub::Command::Pause { .. })) {
         return Err(ToolResult::error(
             "Only a person can pause or resume a project swarm.",
