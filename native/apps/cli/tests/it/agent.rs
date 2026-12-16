@@ -276,19 +276,22 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         {"t":0.2,"key":"rail-settings","wait_s":60},
         {"t":0.4,"key":"settings-nav-threads","wait_s":60},
         {"t":0.6,"key":"choice-threads.group-By time","wait_s":60},
-        {"t":0.8,"key":"settings-nav-source-control","wait_s":60},
+        {"t":0.7,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-source-control","wait_s":60},
         {"t":1.0,"key":context,"wait_s":60},
         {"t":1.2,"focus_key":"field-git.branch_prefix","wait_s":60},
         {"t":1.3,"type":"key","cmd":true,"name":"a"},
         {"t":1.4,"type":"type","text":"review/","every":0.005},
         {"t":1.6,"key":"save-git.branch_prefix","wait_s":60},
         {"t":1.8,"type":"move","key":"reset-git.branch_prefix","wait_s":60},
+        {"t":1.9,"key":"settings-all","wait_s":60},
         {"t":2.0,"type":"mark","name":"before"},
-        {"t":2.2,"key":"settings-nav-general"},
+        {"t":2.2,"key":"settings-go-general","wait_s":60},
         {"t":2.4,"key":"interface-language-Español","wait_s":60},
+        {"t":2.5,"key":"settings-find","wait_s":60},
         {"t":2.6,"focus_key":"settings-search","wait_s":60},
         {"t":2.7,"type":"type","text":"prefijo de rama","every":0.005},
-        {"t":3.0,"type":"move","key":"setting-git.branch_prefix","wait_s":60},
+        {"t":3.0,"type":"move","key":"result-git.branch_prefix","wait_s":60},
         {"t":3.1,"type":"mark","name":"after"}
     ]);
     let (edited, spanish) = run_desktop(data.path(), up.1, script).await;
@@ -296,7 +299,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         assert!(
             edited
                 .iter()
-                .any(|e| e["key"] == format!("settings-nav-{}", page.slug())),
+                .any(|e| e["key"] == format!("settings-go-{}", page.slug())),
             "{page:?}"
         );
     }
@@ -313,7 +316,7 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
     assert!(
         spanish
             .iter()
-            .any(|e| e["key"] == "field-git.branch_prefix" && e["label"] == "Prefijo de rama")
+            .any(|e| e["key"] == "open-setting-git.branch_prefix" && e["label"] == "Abrir Prefijo de rama")
     );
     let settings = data.path().join("client/settings.json");
     let device = settings::Values::device(&std::fs::read_to_string(settings).unwrap());
@@ -376,7 +379,8 @@ async fn desktop_and_mcp_share_project_settings_but_not_device_preferences() {
         {"t":0.3,"type":"move","key":"interface-language-English","wait_s":60},
         {"t":0.4,"type":"mark","name":"before"},
         {"t":0.5,"key":"interface-language-English"},
-        {"t":0.7,"key":"settings-nav-source-control","wait_s":60},
+        {"t":0.6,"key":"settings-all","wait_s":60},
+        {"t":0.7,"key":"settings-go-source-control","wait_s":60},
         {"t":0.9,"key":context,"wait_s":60},
         {"t":1.1,"key":"reset-git.branch_prefix","wait_s":60},
         {"t":1.3,"type":"move","key":"source-text-git.branch_prefix","wait_s":60},

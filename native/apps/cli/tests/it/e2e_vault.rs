@@ -486,7 +486,8 @@ async fn exercise(
 async fn history(root: &Path, addr: SocketAddr, recent: &[secret::Use]) {
     let script = serde_json::json!([
         {"t":0.1,"key":"rail-settings","wait_s":60},
-        {"t":0.3,"key":"settings-nav-secrets","wait_s":60},
+        {"t":0.2,"key":"settings-all","wait_s":60},
+        {"t":0.3,"key":"settings-go-secrets","wait_s":60},
         {"t":0.5,"focus_key":"secret-history-name","wait_s":60},
         {"t":0.6,"type":"type","text":"FIXTURE","every":0.01},
         {"t":0.8,"key":"secret-history","wait_s":60},

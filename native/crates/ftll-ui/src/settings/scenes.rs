@@ -192,6 +192,11 @@ pub fn swarms(s: &mut State) {
     crate::hub::scenes::with_hubs(s, vec![hub]);
 }
 
+pub fn directory(s: &mut State) {
+    general(s);
+    s.settings.directory = Some(TextEdit::default());
+}
+
 pub fn general(s: &mut State) {
     on(s, Page::General);
 }
@@ -846,7 +851,7 @@ pub fn appearance(s: &mut State) {
 /// A search that finds a setting two pages deep.
 pub fn search(s: &mut State) {
     on(s, Page::General);
-    s.settings.query = TextEdit::new("branch".to_owned());
+    s.settings.query = Some(TextEdit::new("worktree"));
 }
 
 // Accounts (BYOK, K1)
@@ -1207,7 +1212,6 @@ pub fn prices(s: &mut State) {
 
 pub fn slack(s: &mut State) {
     on(s, Page::Notifications);
-    s.settings.query = TextEdit::new("slack".to_owned());
 }
 
 pub fn slack_picker(s: &mut State) {
@@ -1220,7 +1224,6 @@ pub fn slack_picker(s: &mut State) {
     );
     s.settings.slack = Some(super::slack::Picker {
         list: SlackList::Channels,
-        query: s.settings.query.text.clone(),
         draft: String::new(),
         pending: None,
         choices: [

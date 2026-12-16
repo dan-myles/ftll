@@ -1,5 +1,5 @@
-//! Settings: a screen in the main column the rail's gear (or ⌘,) opens. A section list beside
-//! the page, and every row rendered from the one schema in `ftll_protocol::settings`, so search
+//! Settings: the rail’s gear (or ⌘,) opens a group of related pages. Settings rows
+//! use the schema in `ftll_protocol::settings`, so search
 //! and where a value comes from work the same for every setting.
 //!
 //! - **Device** settings change here at once, and are kept beside the app's data through
@@ -32,6 +32,7 @@ pub mod this_mac;
 pub mod usage;
 // Dogfood follow-ups (F3)
 pub mod first_model;
+mod navigation;
 pub mod providers;
 mod repositories;
 pub mod scenes;
@@ -66,8 +67,12 @@ pub struct Settings {
     next_minute: Option<f64>,
     clock: Option<i64>,
     pub page: Page,
-    /// The search field. With text in it, the page shows every setting it finds.
-    pub query: TextEdit,
+    /// An empty field keeps Search open until Escape or navigation.
+    pub(crate) query: Option<TextEdit>,
+    /// A shortcut may open a specific control before its page has mounted.
+    reveal: Option<&'static str>,
+    /// All settings has its own field so Escape returns to the previous search.
+    directory: Option<TextEdit>,
     /// The commander's values, as it last confirmed them; `None` until it answered.
     pub commander: Option<Values>,
     /// This device's values.
@@ -106,6 +111,10 @@ pub struct Settings {
 }
 
 impl Settings {
+    fn searching(&self) -> bool {
+        self.query.is_some()
+    }
+
     /// Motion (A1): whether `request` is a setting saved, not one read.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         matches!(self.asked.get(request), Some(Asked::Set { .. }))
@@ -113,7 +122,7 @@ impl Settings {
 
     /// Whether the Accounts page is the page Settings shows.
     pub fn accounts_page(&self) -> bool {
-        self.page == Page::Accounts
+        self.page == Page::Accounts && !self.searching()
     }
 }
 
@@ -281,6 +290,7 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.close_sign_in();
+        self.settings.directory = None;
         self.settings.secrets.dismiss();
         self.sidebar.settings = false;
         self.close_account_sheet();
@@ -302,7 +312,7 @@ impl State {
             .and_then(|t| t.machine.clone())
             .map_or(Level::Global, |machine| Level::Machine { machine });
         self.open_settings_page(Page::Providers);
-        self.settings.query = TextEdit::new(self.tr("Text model"));
+        self.settings.reveal = Some("setting-models.text");
     }
 
     /// Older satellites sent OpenCode's response body in place of the explanation.
@@ -349,9 +359,11 @@ impl State {
         self.settings.accounts.subscriptions = false;
         self.settings.adding_repository = false;
         self.settings.page = page;
+        self.settings.reveal = None;
+        self.settings.directory = None;
         self.settings.github_request = None;
         self.settings.github_budget = None;
-        self.settings.query = TextEdit::default();
+        self.settings.query = None;
         self.settings.error = None;
         self.keys.page = page == Page::Keybindings;
         self.keys.recording = None;
@@ -668,6 +680,22 @@ impl State {
 /// Refresh visible timestamps once a minute and apply theme changes.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     const MINUTE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"settings"));
+    if let Some(key) = s.settings.reveal.take() {
+        tx.scroll_into_view(key);
+    }
+    let mut moved_search = false;
+    if !s.sidebar.settings {
+        s.settings.directory = None;
+    } else if s
+        .settings
+        .directory
+        .as_ref()
+        .is_some_and(|input| !input.text.is_empty())
+    {
+        s.settings.query = s.settings.directory.take();
+        tx.focus("settings-search", false);
+        moved_search = true;
+    }
     backups::poll(s, now, tx);
     let saved = backups::poll_save(s, now, tx);
     // Only live clients need a timer. Static previews have no outbox and scenes
@@ -675,7 +703,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let visible = s.sidebar.settings
         && s.outbox.is_some()
         && s.sidebar.clock.is_none()
-        && s.settings.query.text.trim().is_empty()
+        && !s.settings.searching()
         && matches!(
             s.settings.page,
             Page::Accounts | Page::Backups | Page::Diagnostics | Page::ThisMac | Page::Updates
@@ -697,15 +725,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Rail navigation and search can hide the page without calling close_settings.
     if s.settings.usage.edit.is_some()
-        && (!s.sidebar.settings || s.settings.page != Page::Usage || !s.settings.query.text.trim().is_empty())
+        && (!s.sidebar.settings || s.settings.page != Page::Usage || s.settings.searching())
     {
         s.close_price();
         return true;
     }
     if s.settings.secrets.editing()
-        && (!s.sidebar.settings
-            || s.settings.page != Page::Secrets
-            || !s.settings.query.text.trim().is_empty())
+        && (!s.sidebar.settings || s.settings.page != Page::Secrets || s.settings.searching())
     {
         s.settings.secrets.dismiss();
         return true;
@@ -719,7 +745,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             s.set_scheme(scheme, tx);
             true
         }
-        None => tick || saved,
+        None => tick || saved || moved_search,
     }
 }
 
@@ -758,7 +784,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
     }
-    if s.settings.secrets.editing() {
+    if s.settings.directory.take().is_some() || s.settings.query.take().is_some() {
+        return true;
+    } else if s.settings.secrets.editing() {
         s.settings.secrets.dismiss();
     } else if s.settings.providers.sign_in.is_some() {
         s.close_sign_in();
@@ -779,8 +807,6 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         if !s.settings.this_mac.switching {
             s.settings.this_mac.changing = false;
         }
-    } else if !s.settings.query.text.is_empty() {
-        s.settings.query = TextEdit::default();
     } else if s.settings.page == Page::Backups && s.settings.backups.dismiss_retention() {
         return true;
     } else {

@@ -944,7 +944,8 @@ async fn gateway_usage_counts_two_turns_and_reprices_them_in_settings() {
     let script = serde_json::json!([
         {"t":0.1,"type":"move","key":format!("thread-{}", thread.id),"wait_s":60},
         {"t":0.2,"key":"rail-settings","wait_s":60},
-        {"t":0.3,"key":"settings-nav-usage","wait_s":60},
+        {"t":0.25,"key":"settings-all","wait_s":60},
+        {"t":0.3,"key":"settings-go-usage","wait_s":60},
         {"t":0.4,"type":"move","key":"price-edit-0","wait_s":60},
         {"t":0.5,"type":"mark","name":"before"},
         {"t":0.6,"key":"price-edit-0"},

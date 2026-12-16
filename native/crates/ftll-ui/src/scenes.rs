@@ -632,6 +632,7 @@ pub const SCENES: &[Scene] = &[
     ("board-task", crate::hub::board::scenes::task_detail),
     ("board-empty", crate::hub::board::scenes::empty),
     // Settings and providers
+    ("settings-directory", crate::settings::scenes::directory),
     ("settings-general", crate::settings::scenes::general),
     // Hub finish (H11)
     ("settings-swarms", crate::settings::scenes::swarms),

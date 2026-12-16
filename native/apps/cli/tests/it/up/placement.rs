@@ -68,7 +68,7 @@ async fn preferences(data: &Path, up: &Up) {
         {"t":2.0,"type":"key","name":"j","cmd":true,"shift":true},
         {"t":2.2,"type":"key","name":"Escape"},
         {"t":2.4,"type":"key","name":"j","cmd":true,"shift":true},
-        {"t":2.6,"type":"move","key":"settings-search","wait_s":60},
+        {"t":2.6,"type":"move","key":"settings-find","wait_s":60},
         {"t":2.8,"type":"mark","name":"after"}
     ]);
     let (before, after) = run_desktop(data, up.addr, script).await;
@@ -179,7 +179,7 @@ async fn place_by_load_then_pick_the_other_host() {
         {"t":0.2,"key":format!("thread-{}",empty.id),"wait_s":60},
         {"t":0.4,"type":"move","key":"host-chip","wait_s":60},
         {"t":0.6,"type":"key","name":"j","cmd":true,"shift":true},
-        {"t":0.8,"type":"move","key":"settings-search","wait_s":60},
+        {"t":0.8,"type":"move","key":"settings-find","wait_s":60},
         {"t":1.0,"type":"key","name":"Escape"},
         {"t":1.2,"type":"move","key":"host-chip","wait_s":60},
         {"t":1.3,"type":"mark","name":"before"},

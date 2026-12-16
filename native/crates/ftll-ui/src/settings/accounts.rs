@@ -376,7 +376,6 @@ impl State {
     pub(crate) fn shows_account_listing(&self, request: &RequestId) -> bool {
         self.sidebar.settings
             && self.settings.accounts_page()
-            && self.settings.query.text.trim().is_empty()
             && (self.settings.accounts.loading.as_ref() == Some(request) || self.shows_usage(request))
     }
 
@@ -402,7 +401,7 @@ impl State {
     }
 
     fn accounts_visible(&self) -> bool {
-        (self.sidebar.settings && self.settings.accounts_page() && self.settings.query.text.trim().is_empty())
+        (self.sidebar.settings && self.settings.accounts_page())
             || (self.onboarding.open && self.onboarding.connect())
     }
 

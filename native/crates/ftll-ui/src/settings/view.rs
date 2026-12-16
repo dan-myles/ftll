@@ -1,7 +1,4 @@
-//! The Settings screen: the section list (220 pt, with search at its top) beside the page, in
-//! the main column (docs/DESIGN.md §6.7). A page is a title and its cards; a card is rows; a row
-//! is a setting's name and what it does, its control on the right and, for a commander setting,
-//! where its value comes from with the way back to the level below.
+//! Settings pages and sheets. Group navigation stays put as the page scrolls.
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
@@ -21,10 +18,8 @@ use crate::widgets;
 
 /// The key of the sheets' glass, as the blur slot knows it.
 pub const SETTINGS_GLASS: &str = "settings-glass";
-/// The section list's width.
-const NAV: f32 = 220.0;
-/// The page's measure.
-const MEASURE: f32 = 760.0;
+/// Paper's reading measure, independent of the window width.
+const MEASURE: f32 = 842.0;
 /// The most providers "Add a provider" lists at once.
 const ADD_LISTED: usize = 8;
 /// The most model suggestions under a model field.
@@ -32,7 +27,8 @@ const SUGGESTIONS: usize = 5;
 
 impl State {
     pub(crate) fn settings_sheet_visible(&self) -> bool {
-        self.settings.providers.sign_in.is_some()
+        (self.sidebar.settings && self.settings.directory.is_some())
+            || self.settings.providers.sign_in.is_some()
             || self.settings.secrets.replacing.is_some()
             || self.settings.usage.edit.is_some()
             || self.settings.tools.form.is_some()
@@ -53,6 +49,9 @@ impl State {
     }
 
     fn close_settings_sheet(&mut self) {
+        if self.settings.directory.take().is_some() {
+            return;
+        }
         if self.settings.secrets.replacing.is_some() {
             self.settings.secrets.dismiss();
             return;
@@ -65,195 +64,100 @@ impl State {
 }
 
 /// The screen's title row in the L frame's top bar.
-pub fn bar_title(s: &State, th: &Theme) -> El {
-    let page = if !s.settings.query.text.trim().is_empty() {
-        th.tr("Search").to_owned()
-    } else {
-        th.tr(s.settings.page.title()).to_owned()
-    };
+pub fn bar_title(_s: &State, th: &Theme) -> El {
     row()
         .key("settings-title")
         .h_full()
         .px(space::X5)
-        .gap(space::X3)
         .center_y()
-        .child(text::line(th, th.tr("Settings"), text::UI_STRONG).color(th.ink))
-        .child(text::clipped(th, page, text::UI).color(th.ink3).shrink())
+        .child(text::line(th, th.tr("Settings"), brand::geist(14., 530., 21.)).color(th.ink))
 }
 
-/// The screen, filling the main column.
+/// Keep a scroll offset per page. Changing sections starts at the top.
 pub fn view(s: &State, th: &Theme) -> El {
-    // Motion (A1): each page is its own screen, keyed by it: a new page fades in, the old goes.
-    let shown = if s.settings.query.text.trim().is_empty() {
-        s.settings.page.slug()
-    } else {
+    let shown = if s.settings.searching() {
         "search"
+    } else {
+        s.settings.page.slug()
     };
-    let wide =
-        matches!(s.settings.page, Page::Backups | Page::Secrets) && s.settings.query.text.trim().is_empty();
+    let device = !s.settings.searching()
+        && matches!(s.settings.page, Page::ThisMac | Page::WorkerTools | Page::Updates);
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
-        .grow(1.0)
-        .shrink()
-        .w(0.0)
-        .max_w(if wide { 842. } else { MEASURE })
-        .pt(if wide { 42. - space::X8 } else { 0. })
-        .gap(if wide { 23. } else { space::X8 })
+        .w_full()
+        .max_w(MEASURE)
+        .pt(if device { 46. } else { 42. })
+        .pb(space::X12)
+        .gap(if device { 30. } else { 23. })
         .children(page(s, th));
     col()
         .key("settings")
         .role("main")
         .label(th.tr("Settings"))
-        .grow(1.0)
+        .grow(1.)
         .shrink()
         .w_full()
-        .h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .h(0.)
+        .px(34.)
+        .child(super::navigation::bar(s, th))
         .child(
-            row()
-                .w_full()
-                .px(space::X6)
-                .pt(space::X8)
-                .pb(space::X12)
-                .gap(space::X8)
-                .items_start()
-                .child(nav(s, th))
-                .child(content),
-        )
-}
-
-fn nav(s: &State, th: &Theme) -> El {
-    let searching = !s.settings.query.text.trim().is_empty();
-    let search = glass::well(th, row(), theme::radius::CONTROL)
-        .w_full()
-        .min_h(size::CONTROL)
-        .px(space::X2)
-        .gap(space::X2)
-        .center_y()
-        .child(icon::small(&icon::SEARCH, th.ink3))
-        .child(
-            text_input(&s.settings.query, th.text(text::UI))
-                .key("settings-search")
-                .label(th.tr("Search settings"))
-                .placeholder(th.tr("Search settings"), th.ink3)
-                .color(th.ink)
-                .grow(1.0)
+            col()
+                .key(format!("settings-scroll-{shown}"))
+                .grow(1.)
                 .shrink()
-                .single_line()
-                .on_edit(|s: &mut State| &mut s.settings.query),
-        )
-        .children(crate::search::clear_button(
-            th,
-            "settings-search",
-            &s.settings.query,
-            |s| s.settings.query = Default::default(),
-        ));
-    col()
-        .key("settings-nav")
-        .role("navigation")
-        .label(th.tr("Settings sections"))
-        .w(NAV)
-        .gap(2.0)
-        .pr(space::X4)
-        .border_sides(glass::RIGHT, th.line)
-        .child(search.mb(space::X3))
-        .children(Page::ALL.into_iter().map(|page| {
-            // Accounts sits before Providers: what you sign in with, then what it gives you.
-            let on = !searching && s.settings.page == page;
-            nav_row(th, page, on).on_press(move |s: &mut State| s.settings_page(page))
-        }))
-}
-
-/// One entry of the section list.
-fn nav_row(th: &Theme, page: Page, on: bool) -> El {
-    let title = th.tr(page.title());
-    let key = format!("settings-nav-{}", page.slug());
-    let glyph = match page {
-        Page::General => &icon::SETTINGS,
-        Page::Usage => &icon::GAUGE,
-        Page::Chat => &icon::MESSAGES_SQUARE,
-        Page::Threads => &icon::LIST_TREE,
-        Page::Accounts => &icon::GLOBE,
-        // Portable secrets (K2)
-        Page::Secrets => &icon::PIN,
-        Page::Providers => &icon::BOT,
-        Page::Tools => &icon::WRENCH,
-        Page::SourceControl => &icon::GIT_PULL_REQUEST,
-        Page::Diffs => &icon::FILE_DIFF,
-        Page::Worktrees => &icon::GIT_BRANCH,
-        Page::Machines => &icon::SERVER,
-        // Worker tools (B1.6)
-        Page::WorkerTools => &icon::WRENCH,
-        Page::ThisMac => &icon::LAPTOP,
-        Page::Swarms => &icon::COLUMNS_2,
-        Page::Backups => &icon::ARCHIVE,
-        // Auto-updates (U7)
-        Page::Updates => &icon::DOWNLOAD,
-        Page::Notifications => &icon::INBOX,
-        Page::Keybindings => &icon::TERMINAL,
-        Page::Appearance => &icon::PANEL_LEFT,
-        Page::Diagnostics => &icon::FILE_SEARCH,
-    };
-    let base = row()
-        .key(key)
-        .role("tab")
-        .label(title)
-        .checked(on)
-        .focusable(true)
-        .hit()
-        .w_full()
-        .h(size::ROW)
-        .px(space::X2)
-        .center_y()
-        .radius(theme::radius::CONTROL);
-    let base = if on {
-        base.fill(th.select)
-    } else {
-        theme::motion::hover(base, th.hover)
-    };
-    let divider = matches!(
-        page,
-        Page::Accounts | Page::SourceControl | Page::Machines | Page::Notifications
-    );
-    base.gap(space::X2)
-        .mt(if divider { space::X2 } else { 0.0 })
-        .child(icon::small(glyph, if on { th.action } else { th.ink3 }))
-        .child(
-            text::line(th, title, if on { text::UI_STRONG } else { text::UI }).color(if on {
-                th.action
-            } else {
-                th.ink2
-            }),
+                .w_full()
+                .h(0.)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(row().w_full().justify_center().child(content)),
         )
 }
 
 /// The page's title, its line, the last error, and its cards.
 fn page(s: &State, th: &Theme) -> Vec<El> {
-    let query = s.settings.query.text.trim();
-    let (title, about) = if query.is_empty() {
-        (
-            th.tr(s.settings.page.title()),
-            th.tr(s.settings.page.about()).to_owned(),
-        )
-    } else {
-        let found = search(th, query).len() + usize::from(matches_language(query));
-        (
-            th.tr("Search"),
-            match found {
-                0 => localized!(th, "Nothing matches “{query}”.", "Sin resultados para «{query}»."),
-                1 => th.tr("1 setting").into(),
-                n => localized!(th, "{n} settings", "{n} ajustes"),
-            },
-        )
-    };
+    let query = s.settings.query.as_ref().map_or("", |edit| edit.text.trim());
     let mut out = Vec::new();
-    if !query.is_empty() || !matches!(s.settings.page, Page::Accounts | Page::Backups | Page::Secrets) {
+    let found = if query.is_empty() {
+        Vec::new()
+    } else {
+        search(th, query)
+    };
+    let language = matches_language(query);
+    if s.settings.searching() || !matches!(s.settings.page, Page::Accounts | Page::Backups | Page::Secrets) {
+        let (title, about) = if s.settings.searching() {
+            let count = found.len() + usize::from(language);
+            (
+                th.tr("Search settings"),
+                match count {
+                    _ if query.is_empty() => localized!(
+                        th,
+                        "Find a setting on any page.",
+                        "Busca un ajuste en cualquier página."
+                    ),
+                    0 => localized!(th, "Look in all categories.", "Busca en todas las categorías."),
+                    1 => th.tr("1 setting").into(),
+                    n => localized!(
+                        th,
+                        "{n} matches across all settings.",
+                        "{n} coincidencias en todos los ajustes."
+                    ),
+                },
+            )
+        } else {
+            (
+                th.tr(s.settings.page.title()),
+                th.tr(s.settings.page.about()).to_owned(),
+            )
+        };
         out.push(
             col()
                 .w_full()
-                .gap(space::X2)
-                .child(text::display(th, title).color(th.ink))
-                .child(text::para(th, about, text::READ).color(th.ink2).wrap_anywhere()),
+                .gap(6.)
+                .child(text::line(th, title, brand::PAGE_TITLE).color(th.ink))
+                .child(
+                    text::para(th, about, brand::geist(15., 400., 23.))
+                        .color(th.ink2)
+                        .wrap_anywhere(),
+                ),
         );
     }
     if let Some(sheet) = &s.git.actions.sheet {
@@ -270,8 +174,11 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     if let Some(error) = &s.settings.error {
         out.push(failure(th, "settings-error", error));
     }
-    if !query.is_empty() {
-        out.extend(search_results(s, th, query));
+    if let Some(edit) = &s.settings.query {
+        out.push(super::navigation::search(th, edit));
+        if !query.is_empty() {
+            out.push(search_results(th, &found, language));
+        }
         return out;
     }
     // Accounts are the commander's, for every machine: no place to show them for.
@@ -694,26 +601,85 @@ fn search(th: &Theme, query: &str) -> Vec<&'static Def> {
     found
 }
 
-fn search_results(s: &State, th: &Theme, query: &str) -> Vec<El> {
-    let found = search(th, query);
-    let mut cards: Vec<(String, Vec<El>)> = Vec::new();
-    if matches_language(query) {
-        cards.push((
-            format!("{} › {}", th.tr(Page::General.title()), th.tr("This app")),
-            vec![language_row(th)],
-        ));
+fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
+    if found.is_empty() && !language {
+        return row()
+            .key("settings-no-results")
+            .w_full()
+            .center_y()
+            .gap(14.)
+            .py(18.)
+            .border_sides(glass::HORIZONTAL, th.line)
+            .child(parts::lamp(th, parts::Lamp::Offline, 7.))
+            .child(
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .gap(3.)
+                    .child(
+                        text::line(
+                            th,
+                            localized!(th, "No matching settings", "Ningún ajuste coincide"),
+                            brand::geist(15., 510., 23.),
+                        )
+                        .color(th.ink),
+                    )
+                    .child(
+                        text::para(
+                            th,
+                            localized!(th, "Try “theme” or “editor”.", "Prueba con «tema» o «editor»."),
+                            brand::geist(14., 400., 21.),
+                        )
+                        .color(th.ink2),
+                    ),
+            )
+            .child(
+                theme::button(
+                    th,
+                    "settings-clear-results",
+                    th.tr("Clear search"),
+                    Tone::Secondary,
+                )
+                .on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
+                    s.settings.query = Some(rune::TextEdit::default());
+                    tx.focus("settings-search", false);
+                }),
+            );
     }
-    for def in found {
-        let heading = format!("{} › {}", th.tr(def.page.title()), th.tr(def.section));
-        match cards.iter_mut().find(|(h, _)| *h == heading) {
-            Some((_, rows)) => rows.push(setting_row(s, th, def)),
-            None => cards.push((heading, vec![setting_row(s, th, def)])),
-        }
-    }
-    cards
-        .into_iter()
-        .map(|(heading, rows)| card(th, &heading, rows))
-        .collect()
+    let hit = |key: &'static str, title: &'static str, page: Page| {
+        let title = th.tr(title);
+        row()
+            .key(format!("result-{key}"))
+            .w_full()
+            .center_y()
+            .min_h(68.)
+            .gap(13.)
+            .border_sides(glass::TOP, th.line)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(3.)
+                    .child(text::para(th, title, brand::geist(15., 500., 23.)).color(th.ink))
+                    .child(text::line(th, th.tr(page.title()), brand::geist(13., 400., 20.)).color(th.ink2)),
+            )
+            .child(
+                theme::button(th, &format!("open-setting-{key}"), th.tr("Open"), Tone::Secondary)
+                    .label(format!("{} {title}", th.tr("Open")))
+                    .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                        s.settings_page(page);
+                        if key == ftll_protocol::usage::PRICES {
+                            tx.scroll_into_view("usage-prices");
+                        } else {
+                            tx.scroll_into_view(format!("setting-{key}"));
+                        }
+                    }),
+            )
+    };
+    col()
+        .w_full()
+        .children(language.then(|| hit("interface-language", "Language", Page::General)))
+        .children(found.iter().map(|def| hit(def.key, def.title, def.page)))
 }
 
 // Where values come from
@@ -893,7 +859,7 @@ fn current(s: &State, def: &Def) -> Value {
 
 fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
     if def.control == Control::Repositories {
-        return super::repositories::view(s, th, def);
+        return super::repositories::view(s, th, def).key(format!("setting-{}", def.key));
     }
     let below = match () {
         () if def.page == Page::Worktrees && def.scope == Scope::Device => {
@@ -1186,6 +1152,7 @@ fn language_row(th: &Theme) -> El {
             },
         ),
     )
+    .key("setting-interface-language")
 }
 
 fn matches_language(query: &str) -> bool {
@@ -1221,6 +1188,7 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
             th.tr("This app"),
             vec![
                 language_row(th),
+                setting_row(s, th, settings::def("editor.default").expect("editor setting")),
                 action_row(
                     th,
                     th.tr("Construct"),
@@ -1352,20 +1320,23 @@ fn providers_page(s: &State, th: &Theme) -> Vec<El> {
             .iter()
             .filter(|p| p.ready || !p.accounts.is_empty() || off.contains(&p.id))
             .collect();
-        out.push(card(
-            th,
-            th.tr("Your providers"),
-            if ready.is_empty() {
-                vec![action_row(
-                    th,
-                    th.tr("No provider yet"),
-                    th.tr("Add an account for one below. OpenCode's own free models need no account."),
-                    el(),
-                )]
-            } else {
-                ready.into_iter().map(|p| provider_row(s, th, p, &off)).collect()
-            },
-        ));
+        out.push(
+            card(
+                th,
+                th.tr("Your providers"),
+                if ready.is_empty() {
+                    vec![action_row(
+                        th,
+                        th.tr("No provider yet"),
+                        th.tr("Add an account for one below. OpenCode's own free models need no account."),
+                        el(),
+                    )]
+                } else {
+                    ready.into_iter().map(|p| provider_row(s, th, p, &off)).collect()
+                },
+            )
+            .key("setting-providers.disabled"),
+        );
         out.push(add_provider(s, th, catalog));
     }
     let models: Vec<&'static Def> = settings::on_page(Page::Providers)
@@ -1877,6 +1848,31 @@ pub(super) fn panel(th: &Theme, key: &'static str, title: String, close: fn(&mut
 
 /// Keep the layer until the outgoing sheet releases the glass.
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
+    if s.sidebar.settings
+        && let Some(edit) = &s.settings.directory
+    {
+        let th = &glass::admitted(th, s.appearance.settings);
+        let top = (window.1 * 0.168).min(151.);
+        let content = super::navigation::directory(s, th, edit, (window.0, window.1 - top));
+        let panel = glass::dialog(
+            th,
+            el().key(SETTINGS_GLASS)
+                .on_mount(|s: &mut State, _: &mut rune::Tx| s.admit_settings()),
+        )
+        .child(
+            col()
+                .key("settings-directory-body")
+                .padding(16.)
+                .modal(true, State::close_settings_sheet)
+                .child(content),
+        );
+        return Some(
+            glass::float_layer(th, "settings-layer", Some(panel), |place| {
+                place.absolute(0., 0.).w_full().h_full().items_center().pt(top)
+            })
+            .raise(),
+        );
+    }
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
     if !leaving && !s.settings_sheet_visible() {
         return None;

@@ -53,7 +53,7 @@ impl State {
     pub(crate) fn shows_check(&self, request: &RequestId) -> bool {
         self.sidebar.settings
             && self.settings.page == ftll_protocol::settings::Page::Diagnostics
-            && self.settings.query.text.trim().is_empty()
+            && !self.settings.searching()
             && self.settings.diagnostics.asked.get(request).is_some_and(|id| {
                 crate::machines::fleet(self).map_or_else(
                     || self.settings.diagnostics.found.contains_key(id),

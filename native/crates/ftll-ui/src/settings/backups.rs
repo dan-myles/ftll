@@ -68,16 +68,16 @@ impl Backups {
     }
 }
 
+fn visible(s: &State) -> bool {
+    s.sidebar.settings && s.settings.page == ftll_protocol::settings::Page::Backups && !s.settings.searching()
+}
+
 /// A step is one completed database. Wait for each answer before polling again.
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     const PROGRESS: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"backupdb"));
+    let visible = visible(s);
     let backups = &mut s.settings.backups;
-    if !s.sidebar.settings
-        || s.settings.page != ftll_protocol::settings::Page::Backups
-        || !s.settings.query.text.trim().is_empty()
-        || s.outbox.is_none()
-        || !backups.running()
-        || backups.asked.values().any(|asked| !asked.now)
+    if !visible || s.outbox.is_none() || !backups.running() || backups.asked.values().any(|asked| !asked.now)
     {
         if backups.next_poll.take().is_some() {
             tx.cancel_wake(PROGRESS);
@@ -95,14 +95,12 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
 
 pub(super) fn poll_save(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
     const SAVE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"backsave"));
+    let visible = visible(s);
     let backups = &mut s.settings.backups;
     let Some(saving) = &mut backups.saving else {
         return false;
     };
-    if !s.sidebar.settings
-        || s.settings.page != ftll_protocol::settings::Page::Backups
-        || !s.settings.query.text.trim().is_empty()
-    {
+    if !visible {
         tx.cancel_wake(SAVE);
         return false;
     }
@@ -288,11 +286,7 @@ impl State {
                     )
                 });
                 // A failed backup changes what the commander says (its error): read it again.
-                if asked.now
-                    && self.sidebar.settings
-                    && self.settings.page == ftll_protocol::settings::Page::Backups
-                    && self.settings.query.text.trim().is_empty()
-                {
+                if asked.now && visible(self) {
                     self.read_backups();
                 }
             }

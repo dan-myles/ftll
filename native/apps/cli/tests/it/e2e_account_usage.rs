@@ -111,7 +111,8 @@ async fn settings_shows_the_reported_rate_only_on_its_own_login() {
     let script = json!([
         {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
         {"t":0.2,"key":"rail-settings","wait_s":60},
-        {"t":0.4,"key":"settings-nav-accounts","wait_s":60},
+        {"t":0.3,"key":"settings-all","wait_s":60},
+        {"t":0.4,"key":"settings-go-accounts","wait_s":60},
         {"t":0.5,"type":"move","key":key("metered"),"wait_s":60},
         {"t":0.7,"type":"mark","name":"before"},
         {"t":0.9,"type":"move","key":key("quiet"),"wait_s":60},

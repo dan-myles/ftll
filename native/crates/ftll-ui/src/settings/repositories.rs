@@ -275,17 +275,11 @@ fn editor(s: &State, th: &Theme, d: &Draft) -> El {
 
 pub(super) fn view(s: &State, th: &Theme, def: &'static Def) -> El {
     if !matches!(s.settings.context, Level::Project { .. }) {
-        let open = if s.settings.query.text.trim().is_empty() {
-            el()
-        } else {
-            theme::button(th, "repo-open", th.tr("Worktrees"), Tone::Secondary)
-                .on_press(|s: &mut State| s.settings_page(settings::Page::Worktrees))
-        };
         return action_row(
             th,
             th.tr(def.title),
             th.tr("Choose a project above to group repositories in new threads."),
-            open,
+            el(),
         );
     }
     let members = saved(s);

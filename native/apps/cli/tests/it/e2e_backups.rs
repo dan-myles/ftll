@@ -48,7 +48,8 @@ async fn a_mac_saves_an_older_backup_and_cli_restores_it() {
     let script = json!([
         {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
         {"t":0.2,"key":"rail-settings","wait_s":60},
-        {"t":0.4,"key":"settings-nav-backups","wait_s":60},
+        {"t":0.3,"key":"settings-all","wait_s":60},
+        {"t":0.4,"key":"settings-go-backups","wait_s":60},
         {"t":0.6,"type":"move","key":format!("backup-export-{first}"),"wait_s":60},
         {"t":0.8,"type":"mark","name":"before"},
         {"t":1.0,"key":format!("backup-export-{first}"),"wait_s":60},

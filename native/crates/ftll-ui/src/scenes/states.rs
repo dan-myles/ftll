@@ -94,7 +94,7 @@ pub fn provider_empty(s: &mut State) {
 
 pub fn settings_empty(s: &mut State) {
     crate::settings::scenes::general(s);
-    s.settings.query = rune::TextEdit::new("transcription");
+    s.settings.query = Some(rune::TextEdit::new("shell theme"));
 }
 
 pub fn palette_empty(s: &mut State) {

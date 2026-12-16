@@ -205,18 +205,25 @@ fn search_finds_a_nested_setting_and_device_settings_change_at_once_and_are_kept
         Command::Settings(settings::Command::Get)
     ));
     // Search reaches a setting two pages away, by a word only its page and card hold.
+    press(&mut rt, "settings-find");
     rt.click("settings-search");
     rt.paste("branch");
     step(&mut rt);
     assert!(
-        rt.find("setting-git.branch_prefix").is_some(),
+        rt.find("result-git.branch_prefix").is_some(),
         "Source control's prefix is found"
     );
-    assert!(rt.find("setting-appearance.theme").is_none());
+    assert!(rt.find("result-appearance.theme").is_none());
     press(&mut rt, "settings-search-clear");
-    assert!(rt.state.settings.query.text.is_empty());
+    rt.paste("shell theme");
+    step(&mut rt);
+    assert!(rt.find("settings-no-results").is_some());
+    press(&mut rt, "settings-clear-results");
+    assert!(rt.find("settings-no-results").is_none());
     rt.paste("dither");
     step(&mut rt);
+    press(&mut rt, "open-setting-appearance.texture");
+    assert_eq!(rt.state.settings.page, Page::Appearance);
     // A device setting changes now, and is kept in the app's settings file.
     press(&mut rt, "choice-appearance.texture-Quiet");
     assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
@@ -228,16 +235,6 @@ fn search_finds_a_nested_setting_and_device_settings_change_at_once_and_are_kept
         Some(&json!("quiet"))
     );
     // Light or dark goes through the window's scheme, as the palette's actions do.
-    rt.key(KeyEvent {
-        key: Key::Escape,
-        mods: Mods::default(),
-    });
-    step(&mut rt);
-    assert!(
-        rt.state.settings.query.text.is_empty(),
-        "Escape leaves the search first"
-    );
-    press(&mut rt, "settings-nav-appearance");
     press(&mut rt, "choice-appearance.theme-Light");
     assert_eq!(rt.state.keys.remembered.scheme, crate::keys::Scheme::Light);
     rt.key(KeyEvent {
@@ -1058,9 +1055,9 @@ fn a_visible_backup_polls_once_per_answer_and_a_late_poll_never_restarts_it() {
         busy.progress
     );
     rt.update(|s, tx| {
-        s.settings.query = rune::TextEdit::new("search");
+        s.settings.query = Some(rune::TextEdit::new("search"));
         super::poll(s, 3.4, tx);
-        s.settings.query = Default::default();
+        s.settings.query = None;
         s.close_settings();
         super::poll(s, 4.0, tx);
         super::poll(s, 5.0, tx);
@@ -1606,14 +1603,17 @@ fn language_changes_live_searches_spanish_and_keeps_the_command_ids() {
         Remembered::parse(r#"{"language":"unknown"}"#).language,
         Language::English
     );
+    press(&mut rt, "settings-find");
     rt.click("settings-search");
     rt.paste("prefijo de rama");
     step(&mut rt);
-    assert!(rt.find("setting-git.branch_prefix").is_some());
+    assert!(rt.find("result-git.branch_prefix").is_some());
     press(&mut rt, "settings-nav-general");
+    press(&mut rt, "settings-find");
     rt.click("settings-search");
     rt.paste("idioma");
     step(&mut rt);
+    press(&mut rt, "open-setting-interface-language");
     press(&mut rt, "interface-language-English");
     rt.state.palette_refresh();
     assert_eq!(settings(&rt.state), "Settings");
@@ -1963,7 +1963,8 @@ fn secrets_add_with_initial_access_wipes_on_save_cancel_and_navigation() {
     answer(&mut rt, id, Err(RpcError::new(ErrorCode::Conflict, "Name taken")));
     assert!(rt.find("secrets-error").is_some());
     fill(&mut rt, "RELEASE");
-    press(&mut rt, "settings-nav-general");
+    press(&mut rt, "settings-all");
+    press(&mut rt, "settings-go-general");
     assert!(rt.state.settings.secrets.value.text.is_empty());
 
     let (mut rt, sent, _) = runtime_sized(super::scenes::secrets_moved, (1180.0, 1400.0));
@@ -2529,4 +2530,40 @@ fn on_first_use_backups_exposes_retention_and_then_real_copy_progress() {
     rt.update(|s, _| s.settings.backups.status = Some(super::scenes::backups_status(true, None)));
     step(&mut rt);
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("62%")));
+}
+
+#[test]
+fn the_directory_switches_groups_and_search_returns_to_the_current_tab() {
+    let (mut rt, _, _) = runtime(super::scenes::general);
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "settings-all");
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    step(&mut rt);
+    assert!(rt.find("palette-query").is_none());
+    press(&mut rt, "settings-go-this-mac");
+    press(&mut rt, "settings-nav-updates");
+    press(&mut rt, "settings-all");
+    rt.click("settings-filter");
+    rt.paste("editor");
+    step(&mut rt);
+    step(&mut rt);
+    assert!(rt.find("result-editor.default").is_some());
+    let escape = || KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    press(&mut rt, "settings-all");
+    rt.key(escape());
+    step(&mut rt);
+    assert!(rt.find("settings-directory").is_none());
+    assert!(rt.find("result-editor.default").is_some());
+    rt.key(escape());
+    step(&mut rt);
+    assert!(rt.find("settings-page-updates").is_some());
 }

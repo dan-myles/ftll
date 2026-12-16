@@ -10,7 +10,6 @@ use rune::{El, ScrollSpec, col, row};
 
 pub(super) struct Picker {
     pub list: SlackList,
-    pub query: String,
     pub draft: String,
     pub pending: Option<RequestId>,
     pub choices: Vec<SlackChoice>,
@@ -24,7 +23,7 @@ fn draft(s: &State, list: SlackList) -> &str {
 
 impl Picker {
     pub(super) fn current(&self, s: &State) -> bool {
-        s.sidebar.settings && self.query == s.settings.query.text && self.draft == draft(s, self.list)
+        s.sidebar.settings && !s.settings.searching() && self.draft == draft(s, self.list)
     }
 }
 
@@ -36,7 +35,6 @@ impl State {
             .then(|| self.tr("Connect to the construct to browse Slack.").to_owned());
         self.settings.slack = Some(Picker {
             list,
-            query: self.settings.query.text.clone(),
             draft: draft(self, list).to_owned(),
             pending,
             choices: Vec::new(),
