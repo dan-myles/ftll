@@ -167,7 +167,7 @@ fn worker(n: u64) -> Who {
 fn holder(who: &Who) -> Option<&ThreadId> {
     match who {
         Who::Agent { thread, .. } => Some(thread),
-        Who::User => None,
+        Who::User | Who::Commander => None,
     }
 }
 
