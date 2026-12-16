@@ -6,6 +6,7 @@ use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{self, Theme, parts, parts::Tone, space, text};
 use ftll_client::Update;
+use ftll_design::theme::brand;
 use ftll_protocol::settings::{self, Level};
 use ftll_protocol::usage::{PRICES, Price, Spending};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId};
@@ -27,6 +28,8 @@ pub struct Edit {
     model: String,
     fields: [TextEdit; 4],
     custom: bool,
+    choosing: bool,
+    revision: u64,
 }
 
 fn prices(s: &State) -> Vec<Price> {
@@ -98,7 +101,10 @@ impl State {
     }
 
     pub(super) fn edit_price(&mut self, model: &str) {
-        if saving(self) || self.settings.commander.is_none() {
+        let Some(revision) = self.settings.commander.as_ref().map(|v| v.rev) else {
+            return;
+        };
+        if saving(self) {
             return;
         }
         let p = prices(self).into_iter().find(|p| p.model == model);
@@ -110,17 +116,38 @@ impl State {
             model: model.into(),
             fields,
             custom: p.is_some(),
+            choosing: false,
+            revision,
         });
         self.settings.error = None;
     }
 
-    fn save_price(&mut self, reset: bool) {
-        if saving(self) || self.settings.commander.is_none() {
+    pub(super) fn close_price(&mut self) {
+        if self.settings.usage.edit.take().is_some() {
+            self.settings.error = None;
+        }
+    }
+
+    pub(super) fn save_price(&mut self, reset: bool) {
+        if saving(self) {
             return;
         }
         let Some(edit) = &self.settings.usage.edit else {
             return;
         };
+        if self
+            .settings
+            .commander
+            .as_ref()
+            .is_none_or(|v| v.rev != edit.revision)
+        {
+            self.settings.error = Some(localized!(
+                self,
+                "Settings changed. Reopen Custom prices to review the latest rates.",
+                "Los ajustes cambiaron. Vuelve a abrir Precios personalizados para revisar las tarifas actuales."
+            ));
+            return;
+        }
         let mut list = prices(self);
         list.retain(|p| p.model != edit.model);
         if !reset {
@@ -148,22 +175,33 @@ impl State {
     }
 }
 
-fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
+fn price_models(s: &State) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    s.settings
+        .usage
+        .models
+        .iter()
+        .flatten()
+        .filter_map(|m| m.model.clone())
+        .chain(prices(s).into_iter().map(|p| p.model))
+        .filter(|model| settings::is_model(model) && seen.insert(model.clone()))
+        .collect()
+}
+
+pub(super) fn editor(s: &State, th: &Theme, edit: &Edit, window: (f32, f32)) -> El {
     let busy = saving(s);
     let fields = [
-        th.tr("Input"),
-        th.tr("Output"),
-        th.tr("Cache read"),
-        th.tr("Cache write"),
+        localized!(th, "Input per million tokens", "Entrada por millón de tokens"),
+        localized!(th, "Output per million tokens", "Salida por millón de tokens"),
+        th.tr("Cache read").to_owned(),
+        th.tr("Cache write").to_owned(),
     ]
     .into_iter()
     .enumerate()
     .map(|(i, name)| {
         col()
             .gap(space::X1)
-            .grow(1.0)
-            .shrink()
-            .child(text::line(th, name, text::UI).color(th.ink2))
+            .child(text::para(th, &name, brand::geist(14., 500., 21.)).color(th.ink))
             .child(
                 text_input(&edit.fields[i], th.text(text::UI))
                     .key(format!("price-{i}"))
@@ -178,26 +216,71 @@ fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
                     .py(space::X2)
                     .border(1.0, th.line_strong)
                     .disabled(busy)
-                    .on_edit(move |s: &mut State| {
-                        &mut s.settings.usage.edit.as_mut().expect("open editor").fields[i]
-                    })
+                    .on_edit_opt(move |s: &mut State| Some(&mut s.settings.usage.edit.as_mut()?.fields[i]))
                     .on_submit(|s: &mut State, _| s.save_price(false)),
             )
     });
-    col()
-        .gap(space::X3)
-        .w_full()
-        .px(space::X5)
-        .py(space::X4)
-        .child(
-            text::para(
-                th,
-                th.tr("US dollars per million tokens. Output includes reasoning."),
-                text::UI,
-            )
-            .color(th.ink2),
+    let width = (window.0 - 96.).clamp(210., 464.);
+    let mut fields = fields;
+    let choices = edit.choosing.then(|| {
+        theme::motion::unfold(
+            col()
+                .key("price-models")
+                .w_full()
+                .max_h(130.)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(price_models(s).into_iter().enumerate().map(|(i, model)| {
+                    theme::button(th, &format!("price-model-{i}"), &model, Tone::Quiet)
+                        .on_press(move |s: &mut State| s.edit_price(&model))
+                })),
         )
-        .child(row().w_full().gap(space::X3).children(fields))
+    });
+    let title = localized!(th, "Custom prices", "Precios personalizados");
+    let details = localized!(
+        th,
+        "Estimates apply to completed runs. Prices are in US dollars per million tokens. Output includes reasoning.",
+        "Las estimaciones se aplican a ejecuciones terminadas. Precios en dólares por millón de tokens. La salida incluye el razonamiento."
+    );
+    let picker = parts::picker(th, &edit.model)
+        .key("price-model")
+        .w_full()
+        .min_h(42.)
+        .disabled(busy)
+        .focusable(true)
+        .on_press(|s: &mut State| {
+            if let Some(edit) = s.settings.usage.edit.as_mut() {
+                edit.choosing = !edit.choosing;
+            }
+        });
+    col()
+        .key("price-editor")
+        .role("dialog")
+        .label(title.clone())
+        .w(width)
+        .gap(18.)
+        .child(text::line(th, title, brand::geist(24., 480., 36.)).color(th.ink))
+        .child(
+            col()
+                .gap(8.)
+                .w_full()
+                .child(text::line(th, th.tr("Model"), brand::geist(14., 500., 21.)).color(th.ink))
+                .child(picker)
+                .children(choices),
+        )
+        .children(fields.by_ref().take(2).map(|field| field.w_full()))
+        .child(
+            row()
+                .w_full()
+                .gap(12.)
+                .children(fields.map(|field| field.w(0.).grow(1.).shrink())),
+        )
+        .child(text::para(th, details, brand::geist(14., 400., 21.)).color(th.ink2))
+        .children(
+            s.settings
+                .error
+                .as_ref()
+                .map(|error| super::view::failure(th, "price-error", error)),
+        )
         .child(
             row()
                 .w_full()
@@ -212,16 +295,16 @@ fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
                 .child(
                     theme::button(th, "price-cancel", th.tr("Cancel"), Tone::Quiet)
                         .disabled(busy)
-                        .on_press(|s: &mut State| s.settings.usage.edit = None),
+                        .on_press(State::close_price),
                 )
                 .child(
                     theme::button(
                         th,
                         "price-save",
-                        if busy {
-                            th.tr("Saving…")
+                        &if busy {
+                            th.tr("Saving…").to_owned()
                         } else {
-                            th.tr("Save price")
+                            localized!(th, "Save prices", "Guardar precios")
                         },
                         Tone::Primary,
                     )
@@ -328,8 +411,10 @@ fn limits(s: &State, th: &Theme) -> Option<El> {
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let data = &s.settings.usage;
     let i = DAYS.iter().position(|d| *d == data.days).unwrap_or(1);
+    let first = price_models(s).into_iter().next();
     let mut out = vec![
         row()
+            .flex_wrap()
             .w_full()
             .center_y()
             .gap(space::X2)
@@ -346,6 +431,20 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 |s: &mut State, i| s.load_usage(DAYS[i]),
             ))
             .child(el().grow(1.0))
+            .child(
+                theme::button(
+                    th,
+                    "usage-prices",
+                    &localized!(th, "Custom prices", "Precios personalizados"),
+                    Tone::Secondary,
+                )
+                .disabled(first.is_none() || s.settings.commander.is_none() || saving(s))
+                .on_press(move |s: &mut State| {
+                    if let Some(model) = &first {
+                        s.edit_price(model)
+                    }
+                }),
+            )
             .child(
                 theme::button(th, "usage-refresh", th.tr("Refresh"), Tone::Quiet)
                     .disabled(data.pending.is_some())
@@ -466,9 +565,6 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         }
     } else {
         out.push(text::line(th, th.tr("Reading usage…"), text::UI).color(th.ink2));
-    }
-    if let Some(edit) = &data.edit {
-        out.insert(1, card(th, &edit.model, vec![editor(s, th, edit)]));
     }
     out.extend(limits(s, th));
     out

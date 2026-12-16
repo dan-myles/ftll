@@ -40,6 +40,7 @@ impl State {
     fn close_settings_sheet(&mut self) {
         self.close_sign_in();
         self.close_account_sheet();
+        self.close_price();
         self.settings.tools.form = None;
     }
 }
@@ -1712,6 +1713,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
     let open = s.settings.providers.sign_in.is_some()
+        || s.settings.usage.edit.is_some()
         || s.settings.tools.form.is_some()
         || s.settings.accounts.sheet.is_some();
     if !open && !leaving {
@@ -1721,7 +1723,13 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let th = &th;
     let content = match (&s.settings.providers.sign_in, &s.settings.tools.form) {
         (Some(flow), _) => Some(super::accounts_view::sign_in(s, th, flow)),
-        (None, Some(form)) => Some(tool_form(th, form)),
+        (None, Some(form)) => Some(tool_form(s, th, form)),
+        (None, None) if s.settings.usage.edit.is_some() => s
+            .settings
+            .usage
+            .edit
+            .as_ref()
+            .map(|edit| super::usage::editor(s, th, edit, window)),
         _ => super::accounts_view::sheet(s, th),
     };
     Some(widgets::sheet(
@@ -1921,65 +1929,195 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow) -> El {
     body
 }
 
-fn tool_form(th: &Theme, form: &tools::Form) -> El {
+fn tool_form(s: &State, th: &Theme, form: &tools::Form) -> El {
+    use super::accounts;
+    use ftll_design::theme::brand;
+    let adding = form.editing.is_none();
+    let saving = form.saving.is_some();
     let title = match &form.editing {
-        Some(name) => localized!(th, "Edit {name}", "Editar {name}"),
-        None => th.tr("Add a server").to_owned(),
+        Some(entry) => localized!(th, "Edit {}", "Editar {}", entry.server.name),
+        None => localized!(th, "Add an MCP server", "Añadir un servidor MCP"),
     };
     let input = |edit: &rune::TextEdit, key: &str, label: &str, placeholder: &str| {
-        text_input(edit, th.text(text::CODE))
-            .key(key.to_owned())
-            .label(label.to_owned())
-            .placeholder(placeholder, th.ink3)
-            .color(th.ink)
-            .w_full()
-            .px(space::X3)
-            .py(space::X2)
-            .radius(theme::radius::CONTROL)
-            .fill(th.well)
-            .border(1.0, th.line_strong)
+        text_input(
+            edit,
+            th.text(if key == "tool-form-name" {
+                brand::geist(14., 400., 22.)
+            } else {
+                brand::mono(14., 400., 22.)
+            }),
+        )
+        .key(key.to_owned())
+        .single_line()
+        .label(label.to_owned())
+        .placeholder(placeholder, th.ink3)
+        .color(th.ink)
+        .w_full()
+        .min_h(44.)
+        .px(14.)
+        .py(11.)
+        .radius(brand::RADIUS_FIELD)
+        .fill(th.well)
+        .border(1., th.line_strong)
     };
+    let field = |label: &str, control: El| {
+        col()
+            .w_full()
+            .gap(8.)
+            .child(text::line(th, label, brand::geist(14., 500., 21.)).color(th.ink))
+            .child(control)
+            .disabled(saving)
+    };
+    let (target, example) = if form.remote {
+        (th.tr("Server URL"), "https://tools.example.com/mcp")
+    } else {
+        (th.tr("Command"), "npx -y @modelcontextprotocol/server-github")
+    };
+    let machines = accounts::fleet_machines(s);
     col()
         .key("tool-form")
         .role("dialog")
         .label(title.clone())
-        .w(size::DIALOG)
-        .gap(space::X3)
-        .child(text::line(th, title, text::TITLE).color(th.ink))
-        .child(text::label(th, th.tr("Name")).color(th.ink3))
+        .w(500.)
+        .padding(4.)
+        .gap(21.)
         .child(
-            input(&form.name, "tool-form-name", th.tr("Name"), "github")
-                .on_edit(|s: &mut State| &mut s.settings.tools.form.as_mut().expect("open").name),
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.)
+                .child(
+                    text::para(th, title, brand::geist(24., 480., 36.))
+                        .color(th.ink)
+                        .grow(1.)
+                        .shrink()
+                        .wrap_anywhere(),
+                )
+                .child(
+                    parts::icon_button(th, &icon::X, th.tr("Close"))
+                        .key("tool-form-close")
+                        .on_press(State::close_settings_sheet),
+                ),
         )
-        .child(text::label(th, th.tr("Command or address")).color(th.ink3))
-        .child(
-            input(&form.target, "tool-form-target", th.tr("Command or address"), "npx -y @modelcontextprotocol/server-github")
-                .on_edit(|s: &mut State| &mut s.settings.tools.form.as_mut().expect("open").target)
+        .children(adding.then(|| {
+            field(
+                th.tr("Name"),
+                input(&form.name, "tool-form-name", th.tr("Name"), "github")
+                    .on_edit_opt(|s: &mut State| Some(&mut s.settings.tools.form.as_mut()?.name)),
+            )
+        }))
+        .child(field(
+            th.tr("Transport"),
+            parts::segmented_on(
+                th,
+                "tool-transport",
+                &["HTTP", "Local"],
+                usize::from(!form.remote),
+                |s: &mut State, index| {
+                    if let Some(form) = &mut s.settings.tools.form {
+                        form.remote = index == 0;
+                        form.error = None;
+                    }
+                },
+            ),
+        ))
+        .child(field(
+            target,
+            input(&form.target, "tool-form-target", target, example)
+                .on_edit_opt(|s: &mut State| Some(&mut s.settings.tools.form.as_mut()?.target))
                 .on_submit(|s: &mut State, _| s.save_tool()),
-        )
+        ))
+        .children((adding && !machines.is_empty()).then(|| {
+            col()
+                .w_full()
+                .gap(13.)
+                .disabled(saving)
+                .children(machines.into_iter().map(|(id, name)| {
+                    let on = form.machines.contains(&id);
+                    row()
+                        .key(format!("tool-machine-{id}"))
+                        .role("checkbox")
+                        .checked(on)
+                        .label(name.clone())
+                        .focusable(true)
+                        .hit()
+                        .center_y()
+                        .gap(10.)
+                        .w_full()
+                        .child(
+                            row()
+                                .size(16., 16.)
+                                .center()
+                                .radius(theme::radius::CHIP)
+                                .border(1., if on { th.ink } else { th.line_strong })
+                                .children(on.then(|| {
+                                    row()
+                                        .size(16., 16.)
+                                        .center()
+                                        .radius(theme::radius::CHIP)
+                                        .fill(th.ink)
+                                        .child(icon::small(&icon::CHECK, th.base))
+                                })),
+                        )
+                        .child(
+                            text::clipped(th, name, brand::geist(14., 400., 22.))
+                                .color(th.ink)
+                                .grow(1.)
+                                .shrink()
+                                .w(0.),
+                        )
+                        .on_press(move |s: &mut State| {
+                            if let Some(form) = &mut s.settings.tools.form {
+                                if let Some(i) = form.machines.iter().position(|m| m == &id) {
+                                    form.machines.remove(i);
+                                } else {
+                                    form.machines.push(id.clone());
+                                }
+                            }
+                        })
+                }))
+        }))
         .child(
             text::para(
                 th,
-                "A command runs on each machine that uses the server; an https:// address is reached over the network. Keys go in as construct secrets (ftll secret set), never here.",
+                localized!(
+                    th,
+                    "Keep keys in your construct’s secrets. Leave them out of the URL or command.",
+                    "Guarda las claves en los secretos del constructo. Omítelas en la URL o el comando."
+                ),
                 text::UI,
             )
             .color(th.ink3),
         )
-        .children(form.error.as_ref().map(|error| failure(th, "tool-form-error", error)))
+        .children(
+            form.error
+                .as_ref()
+                .map(|error| failure(th, "tool-form-error", error)),
+        )
         .child(
             parts::sheet_actions(th)
                 .child(
-                    theme::button_keys(th, "tool-form-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                        .on_press(|s: &mut State| s.settings.tools.form = None),
+                    theme::button_keys(
+                        th,
+                        "tool-form-cancel",
+                        th.tr("Cancel"),
+                        Tone::Quiet,
+                        Keys::Text("esc"),
+                    )
+                    .on_press(State::close_settings_sheet),
                 )
                 .child(
-                    parts::Button::new(th.tr("Save"))
-                        .tone(Tone::Primary)
-                        .keys(Keys::Return)
-                        .look(if form.saving.is_some() { Look::Busy } else { Look::Rest })
-                        .build(th)
-                        .key("tool-form-save")
-                        .on_press(State::save_tool),
+                    parts::Button::new(if adding {
+                        th.tr("Add server")
+                    } else {
+                        th.tr("Save")
+                    })
+                    .tone(Tone::Primary)
+                    .keys(Keys::Return)
+                    .look(if saving { Look::Busy } else { Look::Rest })
+                    .build(th)
+                    .key("tool-form-save")
+                    .on_press(State::save_tool),
                 ),
         )
 }

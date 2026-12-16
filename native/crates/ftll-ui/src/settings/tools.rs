@@ -14,7 +14,7 @@ use ftll_client::Update;
 use ftll_protocol::catalog::{self, Exposed};
 use ftll_protocol::config::{self, Catalogued, Expect, McpServer, Transport};
 use ftll_protocol::settings::{self, Assignments, Level};
-use ftll_protocol::{Command, Reply, RequestId};
+use ftll_protocol::{Command, MachineId, Reply, RequestId};
 use rune::TextEdit;
 
 use crate::app::State;
@@ -38,8 +38,11 @@ pub struct Tools {
 /// Adding or editing a server.
 #[derive(Debug, Default)]
 pub struct Form {
-    /// The server being edited, by name; `None` adds one.
-    pub editing: Option<String>,
+    /// Pin the revision and retained fields to the entry the user actually opened.
+    pub editing: Option<Catalogued>,
+    /// Only a new server has initial assignments. Editing keeps existing loadouts.
+    pub machines: Vec<MachineId>,
+    pub remote: bool,
     pub name: TextEdit,
     /// A command to run, or an `https://` address.
     pub target: TextEdit,
@@ -53,7 +56,8 @@ enum Asked {
     List,
     Assignments,
     Exposed,
-    Save,
+    Save { name: String, machines: Vec<MachineId> },
+    Initial { name: String, machines: Vec<MachineId> },
     Remove(String),
     Assign(String),
     Test(String),
@@ -90,7 +94,10 @@ impl State {
     }
 
     pub fn add_tool(&mut self) {
-        self.settings.tools.form = Some(Form::default());
+        self.settings.tools.form = Some(Form {
+            remote: true,
+            ..Form::default()
+        });
     }
 
     pub fn edit_tool(&mut self, name: &str) {
@@ -105,7 +112,8 @@ impl State {
             return;
         };
         self.settings.tools.form = Some(Form {
-            editing: Some(name.to_owned()),
+            editing: Some(server.clone()),
+            remote: matches!(server.server.transport, Transport::Remote { .. }),
             name: TextEdit::new(name.to_owned()),
             target: TextEdit::new(target(&server.server)),
             ..Form::default()
@@ -119,18 +127,37 @@ impl State {
         let Some(form) = &self.settings.tools.form else {
             return;
         };
+        if form.saving.is_some() {
+            return;
+        }
+        let machines = form.machines.clone();
         let name = form.name.text.trim().to_owned();
         let typed = form.target.text.trim().to_owned();
-        let existing = form.editing.as_ref().and_then(|editing| {
-            self.settings
-                .tools
-                .servers
-                .iter()
-                .flatten()
-                .find(|entry| &entry.server.name == editing)
-                .cloned()
+        let existing = form.editing.clone();
+        let expect = existing.as_ref().map_or(Expect::New, |entry| Expect::At {
+            revision: entry.revision,
         });
-        let transport = if typed.starts_with("http://") || typed.starts_with("https://") {
+        let http = typed.starts_with("http://") || typed.starts_with("https://");
+        if form.remote != http {
+            let message = if form.remote {
+                localized!(
+                    language,
+                    "Enter an HTTP server URL.",
+                    "Introduce la URL del servidor HTTP."
+                )
+            } else {
+                localized!(
+                    language,
+                    "Choose HTTP to use a server URL.",
+                    "Elige HTTP para usar una URL de servidor."
+                )
+            };
+            if let Some(form) = &mut self.settings.tools.form {
+                form.error = Some(message);
+            }
+            return;
+        }
+        let transport = if http {
             let headers = match existing.as_ref().map(|e| &e.server.transport) {
                 Some(Transport::Remote { headers, .. }) => headers.clone(),
                 _ => BTreeMap::new(),
@@ -155,7 +182,6 @@ impl State {
             }
             return;
         }
-        let editing = existing.is_some();
         let server = McpServer {
             name,
             transport,
@@ -168,14 +194,50 @@ impl State {
             }
             return;
         }
-        let expect = if editing { Expect::Any } else { Expect::New };
+        let name = server.name.clone();
         let request = self.ask_tools(
             Command::Config(config::Command::McpPut { server, expect }),
-            Asked::Save,
+            Asked::Save { name, machines },
         );
         if let Some(form) = &mut self.settings.tools.form {
             form.saving = request;
-            form.error = None;
+            form.error = form.saving.is_none().then(|| {
+                self.notice
+                    .take()
+                    .unwrap_or_else(|| language.tr("Not connected yet.").into())
+            });
+        }
+    }
+
+    /// Each reply is a full snapshot. Keep requests in order so an earlier
+    /// assignment cannot overwrite a later one in the UI.
+    fn assign_initial(&mut self, name: String, mut machines: Vec<MachineId>) {
+        let Some(machine) = machines.pop() else {
+            self.settings.tools.busy.remove(&name);
+            return;
+        };
+        self.settings.tools.busy.insert(name.clone());
+        let command = Command::Settings(settings::Command::McpAssign {
+            server: name.clone(),
+            level: Level::Machine { machine },
+            on: true,
+        });
+        if self
+            .ask_tools(
+                command,
+                Asked::Initial {
+                    name: name.clone(),
+                    machines,
+                },
+            )
+            .is_none()
+        {
+            self.settings.tools.busy.remove(&name);
+            self.settings.tools.error = Some(localized!(
+                self,
+                "{name} was saved. Reconnect to finish assigning machines.",
+                "Se guardó {name}. Vuelve a conectarte para terminar de asignar equipos."
+            ));
         }
     }
 
@@ -249,6 +311,7 @@ impl State {
             t.busy.remove(name);
         }
         let mut again = false;
+        let mut next = None;
         match (asked, outcome) {
             (Asked::List, Ok(Reply::Config(config::Reply::McpServers { servers }))) => {
                 t.servers = Some(servers.clone());
@@ -273,22 +336,72 @@ impl State {
             (Asked::ToExecutor(name), Ok(Reply::Catalog(catalog::Reply::Exposed { exposed, .. }))) => {
                 t.exposed.insert(name, exposed.clone());
             }
-            (Asked::Save, outcome) => {
-                let Some(form) = t.form.as_mut().filter(|f| f.saving.as_ref() == Some(request)) else {
-                    return;
-                };
-                form.saving = None;
+            (Asked::Save { name, machines }, outcome) => {
+                let current = t.form.as_mut().filter(|f| f.saving.as_ref() == Some(request));
                 match outcome {
-                    Ok(_) => {
-                        t.form = None;
+                    Ok(Reply::Config(config::Reply::Changed { .. })) => {
+                        if current.is_some() {
+                            t.form = None;
+                        }
+                        t.error = None;
                         again = true;
+                        if !machines.is_empty() {
+                            next = Some((name, machines));
+                        }
                     }
-                    Err(error) => form.error = Some(error.message.clone()),
+                    Err(error) => {
+                        if let Some(form) = current {
+                            form.error = Some(error.message.clone());
+                            form.saving = None;
+                        } else {
+                            t.error = Some(error.message.clone());
+                        }
+                    }
+                    Ok(_) => {
+                        if let Some(form) = current {
+                            form.saving = None;
+                            form.error = Some(localized!(
+                                self.keys.remembered.language,
+                                "The construct did not confirm the save.",
+                                "El constructo no confirmó el guardado."
+                            ));
+                        }
+                    }
                 }
+            }
+            (
+                Asked::Initial { name, machines },
+                Ok(Reply::Settings(settings::Reply::Assignments { assignments })),
+            ) => {
+                t.assignments = assignments.clone();
+                again = machines.is_empty();
+                next = Some((name, machines));
+            }
+            (Asked::Initial { name, .. }, Err(error)) => {
+                t.busy.remove(&name);
+                t.error = Some(localized!(
+                    self.keys.remembered.language,
+                    "{name} was saved. Some machines couldn’t be assigned. {}",
+                    "Se guardó {name}. No se pudo asignar a todos los equipos. {}",
+                    error.message
+                ));
+                again = true;
+            }
+            (Asked::Initial { name, .. }, Ok(_)) => {
+                t.busy.remove(&name);
+                t.error = Some(localized!(
+                    self.keys.remembered.language,
+                    "{name} was saved. The construct didn’t confirm the machine assignments.",
+                    "Se guardó {name}. El constructo no confirmó las asignaciones de equipos."
+                ));
+                again = true;
             }
             (Asked::Remove(_), Ok(_)) => again = true,
             (_, Err(error)) => t.error = Some(error.message.clone()),
             _ => {}
+        }
+        if let Some((name, machines)) = next {
+            self.assign_initial(name, machines);
         }
         if again {
             // The catalog's own view (which loadouts use each server) moved too.

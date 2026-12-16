@@ -284,6 +284,7 @@ impl State {
         self.settings.secrets.dismiss();
         self.sidebar.settings = false;
         self.close_account_sheet();
+        self.close_price();
         self.settings.slack = None;
         self.settings.repositories = None;
         self.settings.adding_repository = false;
@@ -692,6 +693,12 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.open_sign_in_page(tx);
     }
     // Rail navigation and search can hide the page without calling close_settings.
+    if s.settings.usage.edit.is_some()
+        && (!s.sidebar.settings || s.settings.page != Page::Usage || !s.settings.query.text.trim().is_empty())
+    {
+        s.close_price();
+        return true;
+    }
     if s.settings.secrets.editing()
         && (!s.sidebar.settings
             || s.settings.page != Page::Secrets
@@ -728,6 +735,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
+        if s.settings.usage.edit.is_some() {
+            s.save_price(false);
+            return true;
+        }
         if s.settings.tools.form.is_some() {
             s.save_tool();
             return true;
@@ -746,6 +757,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.close_sign_in();
     } else if s.settings.accounts.sheet.is_some() {
         s.close_account_sheet();
+    } else if s.settings.usage.edit.is_some() {
+        s.close_price();
     } else if s.settings.tools.form.is_some() {
         s.settings.tools.form = None;
     } else if s.settings.repositories.take().is_some() {
