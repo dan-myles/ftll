@@ -232,6 +232,7 @@ fn a_repo_is_picked_added_through_the_commander_and_a_running_clone_followed() {
         name: "octocat/Hello-World".into(),
         url: "https://github.com/octocat/Hello-World".into(),
         private: false,
+        ..Default::default()
     }];
     answer(
         &mut rt,

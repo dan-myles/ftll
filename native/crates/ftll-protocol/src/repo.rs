@@ -262,6 +262,12 @@ pub struct HostRepo {
     pub description: String,
     pub url: String,
     pub private: bool,
+    /// Present when the listing supplied a default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    /// GitHub's repository update time, independent of the last push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Millis>,
 }
 
 /// What `git.pull` did.

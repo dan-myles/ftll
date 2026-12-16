@@ -700,6 +700,7 @@ impl<B: Backend> Orchestrator<B> {
                 description: bounded(r.description.as_deref().unwrap_or_default()),
                 url: r.url,
                 private: r.is_private,
+                ..Default::default()
             })
             .collect();
         (repos, None)

@@ -145,6 +145,8 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
     const REPOS: &str = r#"[{
         "full_name": "org/app",
         "clone_url": "https://github.com/org/app.git",
+        "default_branch": "trunk",
+        "updated_at": "2025-01-01T00:00:00Z",
         "private": true
     }]"#;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -266,6 +268,8 @@ async fn the_github_client_asks_conditionally_and_waits_out_a_limit_without_aski
     assert_eq!(repos[0].name, "org/app");
     assert_eq!(repos[0].url, "https://github.com/org/app.git");
     assert!(repos[0].private);
+    assert_eq!(repos[0].default_branch.as_deref(), Some("trunk"));
+    assert_eq!(repos[0].updated_at, Some(1_735_689_600_000));
     {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.requests.len(), 2);

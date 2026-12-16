@@ -306,6 +306,10 @@ pub(crate) async fn github_repos(commander: &Commander) -> Reply {
                         description: description.chars().take(256).collect(),
                         url: url.to_owned(),
                         private: repo.get("private").and_then(|p| p.as_bool()).unwrap_or(false),
+                        default_branch: repo.get("default_branch").and_then(|b| b.as_str())
+                            .filter(|b| !b.is_empty() && b.len() <= 256).map(str::to_owned),
+                        updated_at: repo.get("updated_at").and_then(|d| d.as_str())
+                            .and_then(|d| d.parse::<jiff::Timestamp>().ok()).map(|t| t.as_millisecond()),
                     })
                 })
                 .take(MAX_GITHUB_REPOS)
