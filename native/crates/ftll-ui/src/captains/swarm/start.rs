@@ -39,6 +39,7 @@ enum Picker {
 pub struct Start {
     /// The swarm it belongs to: a project and its own swarm or a named one.
     pub owner: Option<(ProjectId, Owner)>,
+    pub advanced: bool,
     pub title: TextEdit,
     pub repositories: Vec<ProjectId>,
     machine: Option<MachineId>,
@@ -140,6 +141,7 @@ impl State {
             machine: None,
             picker: None,
             owner,
+            advanced: false,
             title: TextEdit::default(),
             brief: TextEdit::default(),
             items: TextEdit::default(),
@@ -222,7 +224,11 @@ impl State {
             return;
         }
         let Some((project, owner)) = start.owner.clone() else {
-            start.error = Some(language.tr("Start a swarm first: a batch belongs to one.").into());
+            start.error = Some(localized!(
+                language,
+                "Start a swarm first.",
+                "Inicia un enjambre primero."
+            ));
             return;
         };
         let items = match tasks {
@@ -232,7 +238,19 @@ impl State {
                 return;
             }
         };
-        let title = start.title.text.trim().to_owned();
+        let title = if start.title.text.trim().is_empty() {
+            start
+                .brief
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(wire::MAX_TITLE)
+                .collect()
+        } else {
+            start.title.text.trim().to_owned()
+        };
         let launch = wire::Launch {
             batch: new_id(if title.is_empty() { "batch" } else { &title }, now),
             project,
@@ -259,11 +277,7 @@ impl State {
         };
         // The commander checks it again; this catches what the sheet can say at once.
         if let Err(error) = launch.planned() {
-            let mut chars = error.chars();
-            start.error = Some(match chars.next() {
-                Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
-                None => error,
-            });
+            start.error = Some(text::sentence(&error));
             return;
         }
         start.error = None;
@@ -536,13 +550,6 @@ fn options(s: &State, th: &Theme, start: &Start) -> El {
             })
             .collect()
     });
-    let tries = parts::segmented_with(
-        th,
-        "batch-start-tries",
-        &["1", "2", "3"],
-        (start.tries - 1) as usize,
-        |s: &mut State, i| s.start_tries(TRIES[i]),
-    );
     row()
         .w_full()
         .gap(space::X3)
@@ -554,14 +561,15 @@ fn options(s: &State, th: &Theme, start: &Start) -> El {
         .child(
             group(th, &localized!(th, "Run at once", "En paralelo"), parallel)
                 .grow(0.)
-                .w(150.),
+                .w(182.),
         )
-        .child(group(th, th.tr("Tries each"), tries).grow(0.).w(120.))
 }
 
 fn collect(th: &Theme, start: &Start) -> El {
+    let per_repo = localized!(th, "One report per repo", "Un informe por repositorio");
     let label = |kind| match kind {
         Collect::None => th.tr("Counts"),
+        Collect::Report if start.items.text.trim().is_empty() => per_repo.as_str(),
         Collect::Report => th.tr("Report"),
         Collect::Review => th.tr("Review"),
     };
@@ -591,11 +599,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     );
     let help = match start.collect {
         Collect::None => localized!(th, "Show counts only.", "Mostrar solo los totales."),
-        Collect::Report => localized!(
-            th,
-            "Collect the answers in one report.",
-            "Reunir las respuestas en un informe."
-        ),
+        Collect::Report => String::new(),
         Collect::Review => localized!(
             th,
             "Up to {n} more threads will review successful results.",
@@ -639,38 +643,95 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         |s| &mut s.hub.batches.start.as_mut().expect("open sheet").brief,
         State::start_submit,
     );
+    let tries = parts::segmented_with(
+        th,
+        "batch-start-tries",
+        &["1", "2", "3"],
+        (start.tries - 1) as usize,
+        |s: &mut State, i| s.start_tries(TRIES[i]),
+    );
+    let more = if start.advanced {
+        localized!(th, "Fewer options", "Menos opciones")
+    } else {
+        localized!(th, "More options", "Más opciones")
+    };
+    let repos = attached(s, start);
+    let runs_on = named(s, start).map(|c| &c.runs_on);
+    let hosts = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .filter(|p| repos.contains(&p.id))
+        .flat_map(|p| &p.checkouts)
+        .map(|checkout| &checkout.machine)
+        .filter(
+            |machine| !matches!(runs_on, Some(RunsOn::Machines { machines }) if !machines.contains(machine)),
+        )
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let summary = match repos.len() {
+        1 => localized!(th, "1 repo", "1 repositorio"),
+        n => localized!(th, "{n} repos", "{n} repositorios"),
+    };
+    let machines = match hosts {
+        1 => localized!(th, "1 machine", "1 equipo"),
+        n => localized!(th, "{n} machines", "{n} equipos"),
+    };
     let form = col()
         .key("batch-start-form")
-        .w(594.)
-        .max_h(570.)
-        .gap(18.)
+        .w(602.)
+        .max_h(572.)
+        .gap(20.)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(heading)
         .child(
             row()
                 .w_full()
                 .gap(space::X3)
-                .child(group(th, th.tr("Swarm"), owner_picker(s, th, start)))
-                .child(group(th, th.tr("Title"), title)),
+                .center_y()
+                .child(owner_picker(s, th, start).w(0.).grow(1.).min_w(0.))
+                .child(
+                    text::line(th, format!("{summary} · {machines}"), text::CAPTION)
+                        .color(p.muted_foreground),
+                ),
         )
-        .child(
-            row()
+        .children(start.advanced.then(|| {
+            col()
+                .key("batch-advanced")
                 .w_full()
                 .gap(space::X3)
-                .child(group(
-                    th,
-                    &localized!(th, "Repos", "Repositorios"),
-                    repo_picker(s, th, start),
-                ))
-                .child(group(
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X3)
+                        .child(group(th, th.tr("Title"), title))
+                        .child(group(th, th.tr("Tries each"), tries).grow(0.).w(152.)),
+                )
+                .child(label(
                     th,
                     &localized!(
                         th,
                         "Tasks per repo (optional)",
                         "Tareas por repositorio (opcional)"
                     ),
-                    items,
-                )),
+                ))
+                .child(items)
+                .child(
+                    text::para(
+                        th,
+                        th.tr("{key} becomes each item's name. Write an item as name: text to fill {input}."),
+                        text::UI,
+                    )
+                    .color(p.muted_foreground),
+                )
+        }))
+        .child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(label(th, &localized!(th, "Repos", "Repositorios")))
+                .child(repo_picker(s, th, start)),
         )
         .child(
             col()
@@ -684,15 +745,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                         "Instrucciones para cada repositorio"
                     ),
                 ))
-                .child(brief)
-                .child(
-                    text::para(
-                        th,
-                        th.tr("{key} becomes each item's name. Write an item as name: text to fill {input}."),
-                        text::UI,
-                    )
-                    .color(p.muted_foreground),
-                ),
+                .child(brief),
         )
         .child(options(s, th, start))
         .child(
@@ -734,8 +787,18 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         .key("batch-start-go")
         .on_press(State::start_submit);
     Some(
-        col().w(594.).gap(space::X4).child(form).child(
+        col().w(602.).gap(space::X4).child(form).child(
             parts::sheet_actions(th)
+                .child(
+                    theme::button(th, "batch-advanced-toggle", &more, Tone::Quiet)
+                        .expanded(start.advanced)
+                        .on_press(|s: &mut State| {
+                            if let Some(start) = s.start_mut() {
+                                start.advanced = !start.advanced;
+                                start.picker = None;
+                            }
+                        }),
+                )
                 .children(start.error.as_ref().map(|error| {
                     motion::screen(
                         text::para(th, error.clone(), text::UI)

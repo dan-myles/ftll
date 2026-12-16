@@ -1,8 +1,8 @@
-//! Drive the installed desktop executable against two disposable scripted satellites.
+//! Drive the desktop executable against two disposable scripted satellites.
 use super::{MachineStatus, StreamItem, WAIT, fleet, thread_on, until_status};
 use crate::e2e_bootstrap::git;
 use crate::e2e_composer::{run_desktop_at_size, snapshot};
-use ftll_protocol::Request;
+use ftll_protocol::{Command, Request, settings};
 use serde_json::json;
 
 #[tokio::test]
@@ -22,6 +22,22 @@ async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
     let mut client = fleet.commander().client().await;
     let (home, thread) = thread_on(&mut client, &init("app"), "sat-0").await;
     let (docs, _) = thread_on(&mut client, &init("docs"), "sat-1").await;
+    // The interactive layout includes a repository this swarm cannot use.
+    let (other, _) = thread_on(&mut client, &init("unrelated"), "sat-1").await;
+    client
+        .command(Command::Settings(settings::Command::Set {
+            key: settings::REPOSITORIES.into(),
+            level: settings::Level::Project {
+                project: docs.id.clone(),
+            },
+            value: Some(json!([
+                {"project":docs.id, "folder":"docs"},
+                {"project":other.id, "folder":"unrelated"}
+            ])),
+            expect: None,
+        }))
+        .await
+        .unwrap();
     let script = json!([
         {"t":0.1,"type":"move","key":format!("thread-{}",thread.id),"wait_s":60},
         {"t":0.2,"key":"rail-swarms","wait_s":60},
@@ -38,8 +54,6 @@ async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
         {"t":2.8,"key":"batch-repos","wait_s":60},
         {"t":3.0,"key":format!("batch-repo-{}",docs.id),"wait_s":60},
         {"t":3.1,"key":"batch-repos","wait_s":60},
-        {"t":3.3,"key":"batch-start-title","wait_s":60},
-        {"t":3.4,"paste":"Release checks"},
         {"t":3.6,"key":"batch-start-brief","wait_s":60},
         {"t":3.7,"paste":"say Checked {key}"},
         {"t":4.0,"type":"mark","name":"before"},

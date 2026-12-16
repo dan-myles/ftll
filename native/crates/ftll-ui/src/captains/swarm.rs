@@ -505,13 +505,9 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         .border_sides(glass::BOTTOM, th.line)
         .child(parts::mark(th, state))
         .child(
-            text::clipped(
-                th,
-                batch.title.clone(),
-                brand::geist(32., 450., 40.).tracking(-1.12),
-            )
-            .color(th.ink)
-            .shrink(),
+            text::clipped(th, batch.title.clone(), brand::PAGE_TITLE)
+                .color(th.ink)
+                .shrink(),
         )
         .child(el().grow(1.0));
     if !batch.settled() {

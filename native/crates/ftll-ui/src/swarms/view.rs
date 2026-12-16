@@ -13,7 +13,7 @@ use crate::theme::{self, Status, Theme, glass, icon, motion, space, text};
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::swarm::BatchState;
 
-const TITLE: rune::TextStyle = brand::geist(32., 450., 40.).tracking(-1.12);
+const TITLE: rune::TextStyle = brand::PAGE_TITLE;
 const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
 
 /// What a swarm is, in one line (K2's words, C1).

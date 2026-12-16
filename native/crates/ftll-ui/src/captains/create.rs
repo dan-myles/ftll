@@ -207,7 +207,7 @@ impl State {
         let name = match wire::check_name(&create.name.text) {
             Ok(name) => name,
             Err(error) => {
-                create.error = Some(format!("{}{}.", error[..1].to_uppercase(), &error[1..]));
+                create.error = Some(text::sentence(&error));
                 return;
             }
         };

@@ -1,9 +1,9 @@
 //! Fields shared by the New swarm and Start a batch sheets.
 use ftll_design::theme::brand::{self, palette};
-use rune::{El, ScrollSpec, TextEdit, col, row, text_input};
+use rune::{Align, El, ScrollSpec, Side, TextEdit, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::{Theme, icon, space, text};
+use crate::theme::{Theme, icon, parts, space, text};
 
 pub(super) fn label(th: &Theme, words: &str) -> El {
     text::line(th, words, brand::geist(14., 500., 21.)).color(palette(th).foreground)
@@ -72,14 +72,13 @@ pub(super) fn select(
         )
         .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
         .on_press(toggle);
-    col().w_full().gap(space::X1).child(face).children(open.then(|| {
-        col()
-            .key(format!("{key}-items"))
-            .w_full()
-            .max_h(156.)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .border(1., p.border)
-            .radius(brand::RADIUS_CARD)
-            .children(choices())
+    col().w_full().child(face).children(open.then(|| {
+        let menu = parts::menu(&th.solid(true), &format!("{key}-items"), choices())
+            .w(300.)
+            .max_h(220.)
+            .scroll(ScrollSpec { stick_bottom: false });
+        crate::widgets::below_picker(th, menu)
+            .anchored_fit(key, Side::Bottom, Align::Start, space::X1)
+            .raise()
     }))
 }

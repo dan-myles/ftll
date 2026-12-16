@@ -84,9 +84,11 @@ fn a_batch_starts_from_its_swarms_overview_and_its_view_opens_once_the_stream_ha
     press(&mut rt, "batch-start-go");
     assert!(rt.find("batch-start-error").is_some());
     assert!(sent(&recorder).is_empty());
+    press(&mut rt, "batch-advanced-toggle");
     type_into(&mut rt, "batch-start-title", "Bump deps");
-    type_into(&mut rt, "batch-start-brief", "Bump {key}'s dependencies: {input}");
     type_into(&mut rt, "batch-start-items", "api: minor only, web, cli");
+    press(&mut rt, "batch-advanced-toggle");
+    type_into(&mut rt, "batch-start-brief", "Bump {key}'s dependencies: {input}");
     press(&mut rt, "batch-collect");
     press(&mut rt, "batch-collect-Review");
     press(&mut rt, "batch-start-go");
@@ -185,7 +187,7 @@ fn a_batch_uses_only_confirmed_repositories_and_one_worktree_per_item() {
     rt.frame(1. / 60.);
     press(&mut rt, &key);
     press(&mut rt, "batch-repos");
-    type_into(&mut rt, "batch-start-title", "Update Rust");
+    assert!(rt.find("batch-start-title").is_none());
     type_into(
         &mut rt,
         "batch-start-brief",
@@ -199,6 +201,7 @@ fn a_batch_uses_only_confirmed_repositories_and_one_worktree_per_item() {
     let Some(Command::Swarm(wire::Command::Launch(launch))) = sent(&recorder).last().cloned() else {
         panic!("no batch");
     };
+    assert_eq!(launch.title, "Update the toolchain and run the tests.");
     let tasks = launch.planned().unwrap();
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].project, launch.project);

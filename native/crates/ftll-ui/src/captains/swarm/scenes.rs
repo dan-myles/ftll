@@ -214,6 +214,7 @@ pub fn start(s: &mut State) {
     crate::captains::scenes::page(s);
     s.start_batch(None);
     if let Some(start) = s.hub.batches.start.as_mut() {
+        start.advanced = true;
         start.title = TextEdit::new(TITLE);
         start.brief = TextEdit::new("Move {key} to edition 2024 and fix what breaks");
         start.items = TextEdit::new("ftll-store, ftll-link, ftll-mcp, ftll-ui, ftll-client");
