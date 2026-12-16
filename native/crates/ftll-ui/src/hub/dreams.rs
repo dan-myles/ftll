@@ -24,6 +24,7 @@ use crate::app::State;
 use crate::theme::parts::{self, Dream, DreamStep, Tone};
 use crate::theme::{self, Status, Theme, glass, space, text};
 
+mod progress;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ mod tests;
 enum Asked {
     Start(ProjectId),
     Revert(ProjectId, u64),
+    Stop(ProjectId),
     Configure(ProjectId),
 }
 
@@ -162,6 +164,24 @@ impl State {
         );
     }
 
+    fn dream_stop(&mut self, project: ProjectId, run: u64) {
+        if self.hub.dreams.busy.is_some()
+            || self.hub.memory.project.as_ref() != Some(&project)
+            || self.hub_of(&project).and_then(|h| h.dream.live()).map(|r| r.id) != Some(run)
+        {
+            return;
+        }
+        self.hub.dreams.busy = Some(format!("stop-{run}"));
+        self.hub.dreams.error = None;
+        self.dream_ask(
+            wire::Command::Stop {
+                project: project.clone(),
+                run,
+            },
+            Asked::Stop(project),
+        );
+    }
+
     /// Reverts dream `run` of the Memory tab's swarm.
     pub fn dream_revert(&mut self, run: u64) {
         let Some(project) = self.hub.memory.project.clone() else {
@@ -214,11 +234,11 @@ impl State {
             return;
         };
         let dreams = &mut self.hub.dreams;
-        if matches!(asked, Asked::Start(_) | Asked::Revert(..)) {
+        if matches!(asked, Asked::Start(_) | Asked::Stop(_) | Asked::Revert(..)) {
             dreams.busy = None;
         }
         let project = match &asked {
-            Asked::Start(p) | Asked::Revert(p, _) | Asked::Configure(p) => p,
+            Asked::Start(p) | Asked::Stop(p) | Asked::Revert(p, _) | Asked::Configure(p) => p,
         };
         if self.hub.memory.project.as_ref() != Some(project) {
             return;
@@ -330,6 +350,9 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     let project = s.hub.memory.project.as_ref()?;
     let dreams = &s.hub_of(project)?.dream;
     let run = shown(s, project, dreams)?;
+    if s.hub.memory.pick == super::memory::Pick::Dreams {
+        return Some(progress::view(s, th, run));
+    }
     let live = run.state.live();
     let words: Vec<(String, String)> = run.steps.iter().map(|step| step_words(th, run, step)).collect();
     let steps: Vec<DreamStep> = run
@@ -546,7 +569,7 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             if starting {
                 th.tr("Starting")
             } else {
-                th.tr("Dream now")
+                th.tr("Run now")
             },
             Tone::Secondary,
         )
@@ -561,7 +584,33 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
         ));
     }
-    let mut out = vec![super::memory::reader_head(th, th.tr("Dreams"), meta, now_button)];
+    let mut out = vec![super::memory::reader_head(
+        th,
+        th.tr("Dreams"),
+        localized!(
+            th,
+            "Shared with agents in this swarm.",
+            "Compartido con los agentes de este enjambre."
+        ),
+        now_button,
+    )];
+    if let Some(error) = &s.hub.dreams.error {
+        out.push(
+            text::para(th, error.clone(), text::UI)
+                .key("dream-error")
+                .color(th.ink2)
+                .pb(space::X3),
+        );
+    }
+    let featured = shown(s, &project, dreams).map(|r| r.id);
+    out.extend(
+        dreams
+            .runs
+            .iter()
+            .filter(|run| Some(run.id) != featured)
+            .map(|run| run_row(s, th, run)),
+    );
+    out.push(text::para(th, meta, text::UI).color(th.ink3).py(space::X3));
     let config = &dreams.config;
     out.push(
         row()
@@ -596,14 +645,6 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
                 .on_press(|s: &mut State| s.dream_toggle(false)),
             ),
     );
-    if let Some(error) = &s.hub.dreams.error {
-        out.push(
-            text::para(th, error.clone(), text::UI)
-                .key("dream-error")
-                .color(th.ink2)
-                .pb(space::X3),
-        );
-    }
     if dreams.runs.is_empty() {
         out.push(super::memory::quiet(
             th,
@@ -614,6 +655,5 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             ),
         ));
     }
-    out.extend(dreams.runs.iter().map(|run| run_row(s, th, run)));
     out
 }

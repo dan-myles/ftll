@@ -436,30 +436,7 @@ fn tabs(s: &State, th: &Theme) -> El {
         }
         let project = captain.project.clone();
         let title = th.tr(title);
-        let mut tab = row()
-            .key(format!("drive-tab-{key}"))
-            .role("tab")
-            .label(title)
-            .checked(selected)
-            .hit()
-            .focusable(true)
-            .h(54.)
-            .center_y()
-            .child(
-                text::line(
-                    th,
-                    title,
-                    brand::geist(14., if selected { 550. } else { 400. }, 21.),
-                )
-                .color(if selected {
-                    p.foreground
-                } else {
-                    p.muted_foreground
-                }),
-            );
-        if selected {
-            tab = tab.border_sides([0., 0., 2., 0.], p.foreground);
-        }
+        let mut tab = crate::hub::memory::tab(th, format!("drive-tab-{key}"), title, selected);
         if project_tab {
             tab = tab.help(localized!(
                 th,
@@ -467,31 +444,29 @@ fn tabs(s: &State, th: &Theme) -> El {
                 "Abrir memoria del proyecto"
             ));
         }
-        tabs = tabs.child(
-            theme::motion::hover(tab, p.accent).on_press(move |s: &mut State| match key {
-                "rules" => s.drive_pick(wire::CREW.to_owned()),
-                "notes" => s.drive_pick(wire::NOTES.to_owned()),
-                "history" => s.drive_history(),
-                "files" => {
-                    let d = &mut s.hub.captains.drive;
-                    d.files_open = !d.files_open;
-                }
-                _ => {
-                    use crate::hub::memory::Pick;
-                    s.open_hub(project.clone());
-                    s.close_batch();
-                    s.close_artifacts();
-                    s.show_threads(false);
-                    s.show_board(false);
-                    s.open_memory();
-                    s.memory_pick(if key == "habits" {
-                        Pick::Habits
-                    } else {
-                        Pick::Dreams
-                    });
-                }
-            }),
-        );
+        tabs = tabs.child(tab.on_press(move |s: &mut State| match key {
+            "rules" => s.drive_pick(wire::CREW.to_owned()),
+            "notes" => s.drive_pick(wire::NOTES.to_owned()),
+            "history" => s.drive_history(),
+            "files" => {
+                let d = &mut s.hub.captains.drive;
+                d.files_open = !d.files_open;
+            }
+            _ => {
+                use crate::hub::memory::Pick;
+                s.open_hub(project.clone());
+                s.close_batch();
+                s.close_artifacts();
+                s.show_threads(false);
+                s.show_board(false);
+                s.open_memory();
+                s.memory_pick(if key == "habits" {
+                    Pick::Habits
+                } else {
+                    Pick::Dreams
+                });
+            }
+        }));
     }
     tabs
 }

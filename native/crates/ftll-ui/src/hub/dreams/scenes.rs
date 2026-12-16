@@ -92,8 +92,8 @@ fn finished() -> Run {
         title: "Pin the cargo toolchain".into(),
     }];
     run.habits = vec![ProposedHabit {
-        id: 4,
-        text: "Read facts/build.md before starting a build.".into(),
+        id: 2,
+        text: "Read facts/build.md before starting a build. It lists the flags this machine needs.".into(),
     }];
     run
 }
@@ -148,6 +148,7 @@ fn memory(s: &mut State, runs: Vec<Run>) {
     s.apply(update);
     // The visit begins once the dreams are known, as the tab opening does.
     s.dreams_visit(&PROJECT.into());
+    s.hub.memory.pick = Pick::Dreams;
 }
 
 /// A dream running: its inputs read, two files revised, the third being rewritten.
@@ -164,6 +165,7 @@ pub fn motion(s: &mut State) {
     start[0].inputs = 0;
     start.extend(older());
     memory(s, start);
+    s.hub.memory.pick = Pick::default();
     let at = |done: usize, reading: bool| {
         let mut runs = vec![moment(done, reading)];
         runs.extend(older());
@@ -211,5 +213,4 @@ pub fn reverted(s: &mut State) {
     let mut runs = vec![back];
     runs.extend(older());
     memory(s, runs);
-    s.hub.memory.pick = Pick::Dreams;
 }
