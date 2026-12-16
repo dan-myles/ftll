@@ -2,7 +2,7 @@
 //! the Machines screen's "Add over SSH").
 //!
 //! An add is a job the Machines screen follows in [`Fleet::ssh`](ftll_protocol::machine::Fleet),
-//! one per target at a time; a second add of the same target joins the one running.
+//! one per target at a time; a second add joins only with the same copy and service options.
 //!
 //! 1. **Reach.** One `ssh` session runs a small `sh` script that says the machine's system, host
 //!    name, the name its FTLL already goes by, and the checksum and version of the `ftll` in its
@@ -142,13 +142,22 @@ pub async fn add(commander: &Arc<Commander>, add: SshAdd) -> Result<(), RpcError
     {
         // Checked and claimed under one lock: two adds of one target never both run.
         let mut jobs = lock(&commander.ssh().jobs);
-        if jobs.iter().any(|job| job.target == shown && !job.done) {
+        if let Some(job) = jobs.iter().find(|job| job.target == shown && !job.done) {
+            if job.install != add.install || job.no_copy != add.no_copy {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "{shown} is already being added with different SSH options. Wait for it to finish."
+                    ),
+                ));
+            }
             return Ok(());
         }
         jobs.retain(|job| job.target != shown);
         jobs.push(SshJob {
             target: shown.clone(),
             install: add.install,
+            no_copy: add.no_copy,
             steps: Vec::new(),
             machine: None,
             done: false,
@@ -171,6 +180,7 @@ pub async fn add(commander: &Arc<Commander>, add: SshAdd) -> Result<(), RpcError
     let plan = Plan {
         remote: Remote::new(target, port, dir.map(str::to_owned)),
         install: add.install,
+        no_copy: add.no_copy,
         name: name.map(str::to_owned),
     };
     tokio::spawn(async move {
@@ -202,6 +212,7 @@ pub async fn remove(commander: &Arc<Commander>, machine: &MachineId) -> Result<(
 struct Plan {
     remote: Remote,
     install: bool,
+    no_copy: bool,
     name: Option<String>,
 }
 
@@ -424,7 +435,13 @@ async fn run(job: &Job, plan: &Plan) -> Result<(), SshFailure> {
     let (sum, size) = checksum(build.clone()).await?;
     let ours = crate::server::SOFTWARE;
     if probe.sha256.as_deref() == Some(sum.as_str()) {
-        job.done(format!("{name} has this construct's {ours} already"));
+        job.change(|job| {
+            if let Some(line) = job.steps.last_mut() {
+                line.step = SshStep::Verified;
+                line.state = StepState::Done;
+                line.text = format!("{name} has this construct's {ours} already");
+            }
+        });
     } else {
         if let Some(theirs) = probe.version.as_deref()
             && remote::version_of(theirs) > remote::version_of(ours)
@@ -433,6 +450,14 @@ async fn run(job: &Job, plan: &Plan) -> Result<(), SshFailure> {
                 SshProblem::RemoteNewer,
                 format!("{name} has {theirs}, which is newer than this construct's {ours}."),
                 "Update FTLL on this machine first, then add it again.",
+                None,
+            ));
+        }
+        if plan.no_copy {
+            return Err(failure(
+                SshProblem::NoBinary,
+                format!("{name} needs this construct's {ours}. Copying FTLL is off."),
+                "Install the matching build there or allow FTLL to copy it, then try again.",
                 None,
             ));
         }
@@ -584,6 +609,40 @@ async fn online_gone(commander: &Commander, machine: &MachineId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn simultaneous_adds_must_agree_on_copy_and_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let commander = Commander::open(dir.path(), "hq").await.unwrap();
+        let original: SshAdd = serde_json::from_str(r#"{"target":"forge"}"#).unwrap();
+        lock(&commander.ssh().jobs).push(SshJob {
+            target: original.target.clone(),
+            install: false,
+            no_copy: false,
+            steps: Vec::new(),
+            machine: None,
+            done: false,
+            failure: None,
+            started: ftll_store::now(),
+        });
+        add(&commander, original.clone()).await.unwrap();
+        for change in [
+            SshAdd {
+                no_copy: true,
+                ..original.clone()
+            },
+            SshAdd {
+                install: true,
+                ..original
+            },
+        ] {
+            assert_eq!(
+                add(&commander, change).await.unwrap_err().code,
+                ErrorCode::Conflict
+            );
+        }
+        assert_eq!(commander.ssh().jobs().len(), 1);
+    }
 
     #[test]
     fn names_are_host_names() {

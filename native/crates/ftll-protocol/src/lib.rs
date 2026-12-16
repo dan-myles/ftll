@@ -334,7 +334,8 @@ use serde::{Deserialize, Serialize};
 /// 143: name a Boat rental and cancel setup before it finishes.
 /// 144: create a GitHub repository and push its first branch through the Construct.
 /// 145: Settings usage includes daily input and output on the Construct's calendar.
-pub const PROTOCOL_VERSION: u32 = 145;
+/// 146: SSH adds can require an existing matching binary independently of service installation.
+pub const PROTOCOL_VERSION: u32 = 146;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

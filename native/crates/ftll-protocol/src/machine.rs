@@ -482,6 +482,9 @@ pub struct SshAdd {
     /// instead of linking over the session.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub install: bool,
+    /// Require the same build to be present already. Never copy a binary to this target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_copy: bool,
     /// The name it joins as; the name its FTLL already goes by, else its host name, when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -558,6 +561,9 @@ pub struct SshJob {
     /// The target as it was asked for; one add runs per target at a time.
     pub target: String,
     pub install: bool,
+    /// Require the same build to be present already. Never copy a binary to this target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_copy: bool,
     /// The steps so far, in order; the last one is running until the add ends.
     pub steps: Vec<SshLine>,
     /// The machine it joins as, once known.
@@ -577,6 +583,8 @@ pub struct SshJob {
 pub enum SshStep {
     /// Reaching the machine and finding its system and what FTLL it has.
     Reach,
+    /// The remote build matched, so nothing was copied.
+    Verified,
     /// Copying `ftll` there.
     Copy,
     /// Opening the link over the SSH session.

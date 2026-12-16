@@ -48,6 +48,7 @@ while [ $# -gt 0 ]; do
 done
 target="$1"; shift
 case "$target" in
+  *probe-only*) case "$*" in *probed=1*) ;; *) echo "unexpected write" >&2; exit 1 ;; esac ;;
   *unreachable*) echo "ssh: Could not resolve hostname ${target#*@}: nodename nor servname provided, or not known" >&2; exit 255 ;;
 esac
 export HOME="$SHIM_HOME" PATH="$SHIM_PATH"
@@ -180,6 +181,29 @@ async fn a_machine_added_over_ssh_joins_takes_projects_and_stays_linked_until_re
     let forge = root.join("forge");
     let forge_dir = forge.to_str().unwrap();
 
+    // An install request cannot override the copy opt-out or create a service on a bare target.
+    let blocked = setup.machines(
+        addr,
+        &[
+            "add",
+            "--ssh",
+            "dan@probe-only",
+            "--name",
+            "forge",
+            "--remote-dir",
+            forge_dir,
+            "--no-copy",
+            "--install",
+        ],
+    );
+    assert_eq!(blocked.status.code(), Some(1), "{}", said(&blocked));
+    assert!(
+        said(&blocked).contains("Copying FTLL is off"),
+        "{}",
+        said(&blocked)
+    );
+    assert!(!forge.exists(), "the refused add must leave the target untouched");
+
     // Added: probed, copied, linked, online.
     let added = setup.machines(
         addr,
@@ -238,6 +262,7 @@ async fn a_machine_added_over_ssh_joins_takes_projects_and_stays_linked_until_re
         addr,
         &[
             "add",
+            "--no-copy",
             "--ssh",
             "dan@forge",
             "--name",

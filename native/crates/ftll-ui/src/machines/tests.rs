@@ -840,6 +840,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
         Command::Machine(machine::Command::SshAdd(machine::SshAdd {
             target: "dan@forge.lan".into(),
             install: true,
+            no_copy: false,
             name: None,
             dir: None,
         }))
@@ -850,6 +851,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     let job = |steps: Vec<SshLine>, failure: Option<SshFailure>| SshJob {
         target: "dan@forge.lan".into(),
         install: true,
+        no_copy: false,
         steps,
         machine: Some("forge".into()),
         done: failure.is_some(),

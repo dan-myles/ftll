@@ -129,6 +129,7 @@ impl State {
         let add = SshAdd {
             target: target.clone(),
             install: sheet.install,
+            no_copy: false,
             name: None,
             dir: None,
         };

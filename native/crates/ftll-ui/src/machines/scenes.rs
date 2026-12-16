@@ -675,6 +675,7 @@ fn ssh_job(steps: &[(SshStep, StepState, &str)], failure: Option<SshFailure>) ->
     SshJob {
         target: "dan@forge.lan".into(),
         install: false,
+        no_copy: false,
         steps: steps
             .iter()
             .map(|(step, state, text)| SshLine {

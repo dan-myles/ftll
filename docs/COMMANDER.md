@@ -1220,7 +1220,7 @@ ftll satellite --stdio          a satellite speaking the link on stdin/stdout (f
 
 ftll pair [--role client|satellite] [--ttl 15m] [--scopes ...]   print a pairing link and QR
 ftll join <ftll://link>         pair this machine as a satellite and remember the construct
-ftll machines [add --ssh user@host [--install] | rm ID | status]
+ftll machines [add --ssh user@host [--no-copy] [--install] | rm ID | status]
 ftll devices [approve ID | revoke ID]
 
 ftll service install [--role up|commander|satellite] | uninstall | status | logs
@@ -1244,7 +1244,7 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
   - **The construct does it** (`machine.ssh_add`, admin), so `ftll machines add --ssh`, the
     Machines screen's "Add over SSH" sheet and onboarding's "Add another machine" add machines
     the same way, and a machine linked over SSH stays linked after the CLI exits. An add is a
-    job, one per target at a time (a second add of the same target joins it); its steps and
+    job, one per target at a time (a second add joins it with the same copy and service options); its steps and
     outcome ride `subscribe_fleet` as `Fleet::ssh`. The CLI prints them as they end.
   - **The system `ssh`**, in batch mode with the user's config, agent and known hosts
     (`-o BatchMode=yes ConnectTimeout=10 RemoteCommand=none RequestTTY=no ServerAliveInterval=15`,
@@ -1255,7 +1255,9 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
     its FTLL already goes by, and the SHA-256 and version of `<data>/bin/ftll`. A different
     checksum copies the build for that system (this construct's own binary, or
     `bin/ftll-<os>-<arch>` in the construct's folder) on stdin, checked there and renamed into
-    place. A newer `ftll` there is left alone and the add fails.
+    place. A newer `ftll` there is left alone and the add fails. With `--no-copy`, a missing
+    or different build stops the add before linking or installing a service. The same checksum
+    check applies with or without `--install`.
   - **Linked over SSH** (the default): `ssh … ftll satellite --stdio --name N`. The satellite
     registers with the construct on the other end of its stdin and stdout (`--stdio` no longer
     serves a client); the construct trusts it as the SSH user and only as `N`. The session is

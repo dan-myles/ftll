@@ -1,7 +1,7 @@
 //! SSH bootstrap (P2): `ftll machines add --ssh` and `ftll machines rm`.
 //!
 //! ```text
-//! ftll machines add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] [--port N] [--data-dir PATH]
+//! ftll machines add --ssh [USER@]HOST[:PORT] [--no-copy] [--install] [--name NAME] [--remote-dir PATH] [--port N] [--data-dir PATH]
 //! ftll machines rm MACHINE [--port N] [--data-dir PATH]
 //! ```
 //!
@@ -36,6 +36,7 @@ fn parse(args: Vec<String>) -> Result<(Local, Vec<String>, SshAdd), Failure> {
         };
         match arg.as_str() {
             "--ssh" => add.target = value("--ssh")?,
+            "--no-copy" => add.no_copy = true,
             "--install" => add.install = true,
             "--name" => add.name = Some(value("--name")?),
             "--remote-dir" => add.dir = Some(value("--remote-dir")?),
