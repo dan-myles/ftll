@@ -445,20 +445,21 @@ pub fn scene_motion(s: &mut State) {
     };
     s.motion.play(Feed::new(vec![
         (0.35, Step::Act(|s| s.offline.card = true)),
-        (1.0, Step::Act(|s| s.offline.card = false)),
+        // Read the card at rest before closing it. The test below also closes it mid-flight.
+        (1.45, Step::Act(|s| s.offline.card = false)),
         (
-            1.65,
+            2.25,
             Step::update(Update::Disconnected {
                 reason: "connection refused".into(),
             }),
         ),
         (
-            2.3,
+            2.9,
             Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER)),
         ),
-        (3.0, Step::update(connected)),
+        (3.6, Step::update(connected)),
         (
-            5.05,
+            5.65,
             Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER + BACK_FOR)),
         ),
     ]));
@@ -616,6 +617,25 @@ mod tests {
                 .any(|e| e.text.as_deref() == Some(line.as_str())),
             "{line}"
         );
+
+        // Click again before the card finishes opening. Runtime::click would settle it first.
+        let (x, y) = rt.find("connection-lamp").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.offline.card);
+        for _ in 0..45 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.key.as_deref() == Some("sidebar-sheet"))
+                    .count(),
+                1,
+                "the list stays mounted through a quick second press"
+            );
+        }
+        assert!(rt.find("connection-card").is_none());
 
         // A switch: another commander is a new connection, never "Back".
         apply(
