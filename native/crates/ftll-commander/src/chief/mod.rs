@@ -186,6 +186,7 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
         batches,
         waiting_on_you: queue.total,
         cleanup: crate::feedback::cleanup::counts(core.conn())?,
+        open_issues: page.stats.open,
         issues: page
             .issues
             .into_iter()
