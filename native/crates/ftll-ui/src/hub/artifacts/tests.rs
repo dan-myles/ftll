@@ -707,6 +707,17 @@ fn an_html_artifact_runs_live_and_closes_when_hidden() {
             .all(|(_, c)| !matches!(c, wire::Command::Kv { set: Some(s), .. } if s.key == "x"))
     );
 
+    // Expanding and restoring the reader must never mount two copies of the live page.
+    rt.settle_all();
+    for expanded in [true, false] {
+        press(&mut rt, "artifact-expand");
+        assert_eq!(rt.state.hub.artifacts.expanded, expanded);
+        for _ in 0..30 {
+            assert_eq!(rt.native_views().len(), 1);
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
     // The theme flips in place: no new webview.
     rt.set_system_dark(false);
     rt.frame(9.0 / 60.0);

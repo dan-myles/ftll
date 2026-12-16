@@ -13,7 +13,7 @@ use rune::{El, col, row};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, glass, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, space, text};
 
 /// A link lost this long reads as offline rather than reconnecting.
 pub const OFFLINE_AFTER: i64 = 30_000;
@@ -143,7 +143,14 @@ pub fn lamp(s: &State, th: &Theme) -> El {
             .px(space::X4)
             .border_sides(glass::BOTTOM, th.line)
             .child(parts::mark(th, status))
-            .child(text::caption(th, line).color(th.ink2).shrink()),
+            // Round-trip samples change in place. Only a new state moves the line.
+            .child(motion::words(
+                th,
+                text::caption(th, line)
+                    .key(format!("lamp-line.{status:?}"))
+                    .color(th.ink2)
+                    .shrink(),
+            )),
         th.hover,
     )
     .on_press(|s: &mut State| s.offline.card = !s.offline.card)
@@ -228,7 +235,7 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
             )
     });
     Some(
-        col()
+        motion::unfold_late(col())
             .key("connection-card")
             .w_full()
             .px(space::X4)
@@ -427,6 +434,37 @@ pub fn scene_back(s: &mut State) {
     });
 }
 
+/// Inspect the link, lose it long enough to go offline, and reconnect to the same commander.
+pub fn scene_motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    use ftll_client::Update;
+    scene_client(s);
+    let connected = Update::Connected {
+        machine: "stapler".into(),
+        log: s.store.log.clone().unwrap(),
+    };
+    s.motion.play(Feed::new(vec![
+        (0.35, Step::Act(|s| s.offline.card = true)),
+        // Read the card at rest before closing it. The test below also closes it mid-flight.
+        (1.45, Step::Act(|s| s.offline.card = false)),
+        (
+            2.25,
+            Step::update(Update::Disconnected {
+                reason: "connection refused".into(),
+            }),
+        ),
+        (
+            2.9,
+            Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER)),
+        ),
+        (3.6, Step::update(connected)),
+        (
+            5.65,
+            Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER + BACK_FOR)),
+        ),
+    ]));
+}
+
 pub fn scene_here(s: &mut State) {
     scene_base(s, None);
 }
@@ -579,6 +617,25 @@ mod tests {
                 .any(|e| e.text.as_deref() == Some(line.as_str())),
             "{line}"
         );
+
+        // Click again before the card finishes opening. Runtime::click would settle it first.
+        let (x, y) = rt.find("connection-lamp").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.offline.card);
+        for _ in 0..45 {
+            rt.frame(1.0 / 60.0);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.key.as_deref() == Some("sidebar-sheet"))
+                    .count(),
+                1,
+                "the list stays mounted through a quick second press"
+            );
+        }
+        assert!(rt.find("connection-card").is_none());
 
         // A switch: another commander is a new connection, never "Back".
         apply(

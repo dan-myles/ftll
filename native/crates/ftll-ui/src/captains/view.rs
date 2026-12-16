@@ -1,6 +1,6 @@
 //! A named swarm's page, on the swarm page's frame: its overview at the left (what it's for,
 //! where things stand, its agents, its wakes, where it runs, its actions), and at the right its
-//! chat with Issues and Drive as tabs over it. Parts from `ftll-design`; amber only for what waits
+//! chat with Board and Drive as tabs over it. Parts from `ftll-design`; amber only for what waits
 //! on you.
 
 use crate::i18n::Translate;
@@ -72,7 +72,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         )
 }
 
-/// The page: the overview, then the chat (or Issues, or the Drive) filling the rest.
+/// The page: the overview, then the chat (or Board, or the Drive) filling the rest.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(captain) = s.open_captain_page() else {
         return crate::thread::view(s, th, window);
@@ -86,7 +86,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let shown = s.batch_shown(&project, &owner);
     let body = match tab {
         _ if shown.is_some() => crate::captains::swarm::view(s, th, shown.expect("checked")),
-        Tab::Issues => crate::hub::board::view::view(s, th, &project),
+        Tab::Board => crate::hub::board::view::view(s, th, &project),
         Tab::Drive => super::drive::view(s, th),
         Tab::Chat if s.selected.is_some() => crate::thread::view(s, th, window),
         Tab::Chat => col().key("hub-chat-waiting").grow(1.0).w_full().center().child(
@@ -134,7 +134,7 @@ fn tabs(s: &State, th: &Theme) -> El {
         },
         PanelTab {
             key: "named-issues",
-            name: th.tr("Issues"),
+            name: th.tr("Board"),
             icon: &icon::LIST_TREE,
         },
         PanelTab {
@@ -161,21 +161,20 @@ fn tabs(s: &State, th: &Theme) -> El {
     let on = match s.hub.captains.tab {
         _ if batch => 3,
         Tab::Chat => 0,
-        Tab::Issues => 1,
+        Tab::Board => 1,
         Tab::Drive => 2,
     };
     let strip = parts::panel_tabs(th, &specs, on, s.git.open, |tab, n| {
+        if n == 1 {
+            return tab.on_press(State::open_swarm_board);
+        }
         if n == 3 {
             // Motion (A1): the open batch's crumb; it is where you are.
             return tab;
         }
         tab.on_press(move |s: &mut State| {
             s.close_batch();
-            s.captain_tab(match n {
-                0 => Tab::Chat,
-                1 => Tab::Issues,
-                _ => Tab::Drive,
-            })
+            s.captain_tab(if n == 0 { Tab::Chat } else { Tab::Drive })
         })
     })
     .key("named-tabs");
@@ -201,8 +200,8 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
     if captain.issues > 0 {
         standing.push(plural(
             captain.issues as usize,
-            th.tr("open issue"),
-            th.tr("open issues"),
+            th.tr("open task"),
+            th.tr("open tasks"),
         ));
     }
     if waiting > 0 {

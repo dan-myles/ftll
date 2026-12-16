@@ -122,13 +122,29 @@ fn a_named_swarms_row_opens_its_page_whose_tabs_and_buttons_send_its_commands() 
     assert_eq!((path.as_str(), expected_revision), ("CREW.md", 2));
     assert!(text.contains("Then report."), "{text}");
 
-    // Issues: its Board tasks, by its label.
+    // The stable key still opens the Board with just this swarm's tasks.
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("panel-tab-named-issues") && e.label.as_deref() == Some("Board")
+    }));
     press(&mut rt, "panel-tab-named-issues");
     assert!(rt.state.hub.board.shown);
     assert_eq!(rt.state.hub.board.labels, vec![wire::label(&ID.into())]);
     press(&mut rt, "panel-tab-named-chat");
     assert!(!rt.state.hub.board.shown && rt.state.hub.board.labels.is_empty());
 
+    // The Board action in ⌘K applies the same filter as the tab.
+    rt.poll = Some(app::poll);
+    rt.update(|s, tx| s.open_palette(tx));
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text(">Open swarm Board".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "palette-action-swarm.board");
+    assert!(rt.state.hub.board.shown);
+    assert_eq!(rt.state.hub.board.labels, vec![wire::label(&ID.into())]);
+    press(&mut rt, "panel-tab-named-chat");
     press(&mut rt, "named-wake");
     assert_eq!(
         last(&recorder),

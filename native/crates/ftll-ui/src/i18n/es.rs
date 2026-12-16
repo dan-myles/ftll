@@ -956,6 +956,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Inicia sesión en GitLab con glab auth login en este equipo."
         }
         "Issues" => "Incidencias",
+        "Repository issues" => "Incidencias del repositorio",
         "It clones on the machine you choose, then opens as a project there. Closing this keeps it going." => {
             "Se clonará en el equipo que elijas y se abrirá allí como proyecto. Puedes cerrar esta ventana sin interrumpir la descarga."
         }
@@ -1424,6 +1425,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Open the chat" => "Abrir el chat",
         "Open the file in the favourite editor" => "Abrir el archivo en el editor preferido",
         "Open the page" => "Abrir la página",
+        "Open swarm Board" => "Abrir el tablero del enjambre",
         "Open this project's swarm" => "Abrir el enjambre del proyecto",
         "Open thread 1" => "Abrir hilo 1",
         "Open thread 2" => "Abrir hilo 2",
@@ -2531,8 +2533,8 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "on its way" => "en camino",
         "on probation" => "a prueba",
         "online" => "en línea",
-        "open issue" => "incidencia abierta",
-        "open issues" => "incidencias abiertas",
+        "open task" => "tarea abierta",
+        "open tasks" => "tareas abiertas",
         "open" => "abierta",
         "outdated" => "desactualizado",
         "paused" => "en pausa",

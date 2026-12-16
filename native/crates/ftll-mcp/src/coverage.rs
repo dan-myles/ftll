@@ -482,6 +482,7 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("setup.again", ONBOARDING),
     ("swarm.start", Action("swarm", "enable")),
     ("swarm.open", Action("swarm", "list")),
+    ("swarm.board", Action("project_board", "list_tasks")),
     ("swarm.wake", Action("swarm", "wake")),
     ("swarm.resume", Action("swarm", "reset")),
     ("swarm.stop", Action("swarm", "disable")),

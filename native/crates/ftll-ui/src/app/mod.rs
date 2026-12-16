@@ -299,7 +299,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
         && let Some((status, words)) = crate::connection::strip_words(s, th)
     {
         return Some(
-            row()
+            motion::unfold(row())
                 .key("banner")
                 .w_full()
                 .min_h(theme::size::BAR)
@@ -310,7 +310,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                 .border_sides(glass::BOTTOM, th.line)
                 .child(parts::mark(th, status))
                 .child(
-                    text::para(th, words, text::UI)
+                    motion::words(th, text::para(th, words, text::UI))
                         .key("connection-back")
                         .color(th.ink2),
                 ),
@@ -332,7 +332,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
             )
         });
         return Some(
-            col()
+            motion::unfold(col())
                 .key("banner")
                 .w_full()
                 .border_sides(glass::BOTTOM, th.line)
@@ -340,7 +340,7 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
                 .py(space::X2)
                 .gap(space::X2)
                 .child(
-                    row()
+                    motion::words(th, row().key(format!("connection-state.{status:?}")))
                         .w_full()
                         .center_y()
                         .gap(space::X2)

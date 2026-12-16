@@ -480,7 +480,13 @@ fn pr_parts(url: &str) -> Option<(String, u64)> {
 }
 
 fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
-    board_row(th, key, title, None, text::caption(th, meta).color(th.ink3), None)
+    let caption = motion::words(
+        th,
+        text::caption(th, &meta)
+            .key(format!("{key}-meta.{meta}"))
+            .color(th.ink3),
+    );
+    board_row(th, key, title, None, caption, None)
 }
 
 /// One task's detail, in place of the list.
@@ -516,12 +522,18 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .center_y()
             // Not started draws no mark, as in the rows (`parts::two_line_row`).
             .children((status != Status::Idle).then(|| parts::mark(th, status)))
-            .child(text::caption(th, facts.join(" · ")).color(th.ink2).shrink()),
+            .child(motion::words(
+                th,
+                text::caption(th, facts.join(" · "))
+                    .key(format!("board-status.{word}"))
+                    .color(th.ink2)
+                    .shrink(),
+            )),
     ];
     if let Some(review) = task.review.as_ref().filter(|r| r.waiting) {
         body.push(
             // Waiting on you looks the same everywhere: the approval's bracketed card.
-            crate::approvals::waiting_request(th, "board-grant-card".into())
+            motion::unfold(crate::approvals::waiting_request(th, "board-grant-card".into()))
             .child(
                 text::para(
                     th,
@@ -668,7 +680,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
         .w_full()
         .gap(space::X3)
         .children(body)
-        .child(col().w_full().children(sections))
+        .child(col().key("board-sections").w_full().children(sections))
         .children(actions.map(|a| row().pt(space::X3).child(a)))
 }
 
@@ -689,7 +701,7 @@ fn empty(th: &Theme) -> El {
 /// The Board tab of `project`'s swarm.
 pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
     let now = s.sidebar.now();
-    // Motion (A1): the list and a task's detail replace each other as screens.
+    // Keep the list visible until the requested detail arrives.
     let page_key = match (s.board_page().and_then(|p| p.detail.as_ref()), s.hub.board.open) {
         (Some(d), Some(open)) if d.task.seq == open => format!("board-column-task-{open}"),
         _ => "board-column".to_owned(),
@@ -750,7 +762,7 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
         .h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(
-            motion::screen(col())
+            motion::page(th, col())
                 .key(page_key)
                 .w_full()
                 .max_w(WIDTH)

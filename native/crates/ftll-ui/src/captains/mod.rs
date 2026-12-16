@@ -4,7 +4,7 @@
 //! - Each one not archived is a row in the sidebar's Swarms section, under the project swarms,
 //!   filled from `subscribe_hub` ([`ftll_protocol::hub::Hubs::captains`]).
 //! - Pressing it opens its page on the swarm page's frame ([`view`]): the overview (its goal, its
-//!   threads, its wakes, where it runs) beside its chat, with Issues (its Board tasks) and its
+//!   threads, its wakes, where it runs) beside its chat, with its Board and
 //!   Drive as tabs over the chat.
 //! - The create sheet ([`create`]) makes one, or makes a thread one (promote), from a project's
 //!   or a thread's menu.
@@ -35,7 +35,7 @@ use crate::theme::Status;
 pub enum Tab {
     #[default]
     Chat,
-    Issues,
+    Board,
     Drive,
 }
 
@@ -97,8 +97,8 @@ impl State {
         let label = captain.label();
         self.hub.captains.tab = tab;
         self.hub.captains.confirm_delete = false;
-        // Issues are its Board tasks, by its label.
-        if tab == Tab::Issues {
+        // The swarm's label selects its tasks on the project Board.
+        if tab == Tab::Board {
             self.board_opened(&captain.project);
             self.hub.board.labels = vec![label];
             self.hub.board.offset = 0;
