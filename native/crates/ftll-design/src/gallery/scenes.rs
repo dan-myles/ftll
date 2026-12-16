@@ -724,6 +724,12 @@ scenes! {
             .child(brand::construct(th, 110.))
             .child(brand::construct(th, 360.))
             .child(brand::maya(th, 205.)))),
+    "brand/network-devices" => |th, _, _| {
+        use crate::theme::onboarding::Device::*;
+        hug(th, On::Base, row().gap(space::X6).children([Server, Studio, Mac, Vm, Terminal].map(|device| {
+            col().items_center().gap(space::X6).children([128., 84., 48.].map(|size| device.icon(size)))
+        })))
+    },
     "brand/type" => |th, _, _| type_sample(th),
     "brand/wind" => |th, _, _| brand::launch(th, 0.1 / brand::LAUNCH_SECONDS as f32, false),
     "brand/storm" => |th, _, _| brand::launch(th, 0.4 / brand::LAUNCH_SECONDS as f32, false),

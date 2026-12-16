@@ -149,6 +149,9 @@ pub fn world(th: &Theme) -> El {
 
 mod examples;
 
+/// The illustrated host in Welcome and the tour. Pairing uses the actual machine name.
+pub const EXAMPLE_CONSTRUCT: &str = "Iris";
+
 pub fn tour_title(th: &Theme, title: String) -> El {
     text::para(th, title, brand::geist(40., 300., 44.).tracking(-1.2)).color(th.ink)
 }
@@ -186,7 +189,7 @@ pub enum Diagram {
 use rune::{ImageFilter, LineCap, Shape, canvas};
 
 #[derive(Clone, Copy)]
-enum Device {
+pub(crate) enum Device {
     Server,
     Studio,
     Terminal,
@@ -195,17 +198,19 @@ enum Device {
 }
 
 impl Device {
-    fn at(self, x: f32, y: f32, size: f32) -> El {
+    pub(crate) fn icon(self, size: f32) -> El {
         match self {
-            Self::Mac => layer!("retro-mac"),
-            Self::Server => layer!("retro-server"),
-            Self::Studio => layer!("retro-studio"),
-            Self::Terminal => layer!("retro-terminal"),
-            Self::Vm => layer!("retro-vm"),
+            Self::Mac => layer!("particle-mac"),
+            Self::Server => layer!("particle-server"),
+            Self::Studio => layer!("particle-studio"),
+            Self::Terminal => layer!("particle-terminal"),
+            Self::Vm => layer!("particle-vm"),
         }
-        .image_filter(ImageFilter::Nearest)
-        .absolute(x - size / 2., y - size / 2.)
         .size(size, size)
+    }
+
+    fn at(self, x: f32, y: f32, size: f32) -> El {
+        self.icon(size).absolute(x - size / 2., y - size / 2.)
     }
 }
 
@@ -307,12 +312,12 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
 fn radial(th: &Theme, name: &str) -> El {
     use Device::*;
     let nodes: &[(Device, f32, f32, &str)] = &[
-        (Server, 180., 197., "Build host"),
-        (Studio, 707., 195., "Mac Studio"),
-        (Terminal, 798., 468., "Satellite"),
-        (Vm, 678., 720., "VM"),
-        (Studio, 188., 680., "Mac"),
-        (Server, 101., 413., "Server"),
+        (Server, 180., 197., "forge"),
+        (Studio, 707., 195., "studio"),
+        (Terminal, 798., 468., "atlas"),
+        (Vm, 678., 720., "boat-1"),
+        (Studio, 188., 680., "cedar"),
+        (Server, 101., 413., "swift"),
     ];
     let mut picture = el().child(trail(layer!("stream-fleet"), 0.27));
     let mut lines = Shape::new();
@@ -335,7 +340,7 @@ fn radial(th: &Theme, name: &str) -> El {
         );
         picture = picture
             .child(device.at(x, y, 54.))
-            .child(caption(th, x, y + 36., th.word(label), ""));
+            .child(caption(th, x, y + 36., label, ""));
     }
     picture
         .child(paths(lines))
@@ -351,7 +356,14 @@ fn anchor(mark: El) -> El {
 
 /// The 910 × 900 artboard scales as a single illustration, preserving the
 /// alignment of the native paths, type, and embedded artwork at every size.
-pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, commander: &str) -> El {
+pub fn topology(
+    th: &Theme,
+    diagram: Diagram,
+    (w, h): (f32, f32),
+    mac: &str,
+    commander: &str,
+    strand: impl FnOnce() -> El,
+) -> El {
     use Diagram::*;
     let th = &Theme {
         text_scale: 1.,
@@ -360,28 +372,28 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
     let scale = (w / 910.).min(h / 900.);
     let picture = match diagram {
         Welcome => el()
-            .child(trail(layer!("stream-idle"), 0.21))
-            .child(paths(
-                Shape::new()
-                    .line(
-                        [530., 450.],
-                        [708., 450.],
-                        1.9,
-                        LineCap::Round,
-                        th.live.alpha(0.9),
-                    )
-                    .rect([560., 448.5, 11., 3.], th.ink),
-            ))
+            .child(trail(layer!("stream-idle"), 0.105))
+            .child(strand().absolute(503., 429.).size(210., 42.).opacity(0.98))
             .child(anchor(mark(th, 396., 450., 340.).opacity(0.86)))
-            .child(caption(
-                th,
-                396.,
-                594.,
-                th.word("Construct"),
-                th.word("Another machine"),
-            ))
-            .child(Device::Mac.at(750., 450., 68.))
-            .child(caption(th, 750., 484., mac, "")),
+            .child(
+                col()
+                    .absolute(276., 592.)
+                    .w(240.)
+                    .items_center()
+                    .gap(4.)
+                    .child(text::line(th, EXAMPLE_CONSTRUCT, brand::geist(16., 510., 24.)).color(th.ink))
+                    .child(
+                        text::line(th, th.word("Construct · Another machine"), brand::CODE).color(th.ink2),
+                    ),
+            )
+            .child(Device::Mac.at(750., 447., 84.))
+            .child(
+                row()
+                    .absolute(685., 484.)
+                    .w(130.)
+                    .justify_center()
+                    .child(text::line(th, mac, brand::geist(15., 400., 18.)).color(th.ink)),
+            ),
         Local => el().child(anchor(mark(th, 466., 450., 340.))).child(caption(
             th,
             466.,

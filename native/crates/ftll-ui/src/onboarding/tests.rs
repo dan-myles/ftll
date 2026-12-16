@@ -129,8 +129,7 @@ fn scan() -> Scan {
     }
 }
 
-/// A connected app that hasn't opened onboarding yet; the machine is `forge`, not the prototype's
-/// `stapler`, so every name on screen has to come from the commander.
+/// The real host is `forge`. Keep it distinct from Iris in the illustrations.
 fn connected(s: &mut State) {
     s.store.connection = Connection::Connected {
         machine: MachineId("forge".into()),
@@ -188,6 +187,76 @@ fn first_launch_settles_and_returns_to_the_role_choice() {
     hidden.set_live_visible(true);
     hidden.frame(1. / 60.);
     assert!(hidden.find("welcome").is_some());
+}
+
+/// The poster is available before the decoder and under Reduce Motion. The
+/// animated texture can cross a loop boundary without committing the form.
+#[test]
+fn welcome_strand_only_plays_on_the_visible_remote_choice() {
+    let (mut rt, _) = runtime_sized(super::scenes::welcome, (1440., 900.));
+    rt.poll = Some(crate::app::poll);
+    assert!(rt.find("mercury-still").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Iris")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Construct · Another machine"))
+    );
+    let image = rt.state.onboarding.mercury.image().unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !image.is_ready() {
+        assert!(std::time::Instant::now() < limit, "strand did not decode");
+        std::thread::yield_now();
+    }
+    let ends = image.frame_ends().expect("animated WebP");
+    assert_eq!(ends.len(), 72);
+    for (i, end) in ends.iter().enumerate() {
+        assert!((end - (i + 1) as f64 * 0.05).abs() < 1e-6);
+    }
+    rt.frame(0.);
+    rt.settle_all();
+    rt.frame(1.);
+    assert!(rt.find("mercury").is_some());
+    let commits = rt.stats.commits;
+    let start = rt.wake_deadline().expect("the first frame has a deadline");
+    for i in 1..=73 {
+        let due = start + f64::from(i) * 0.05;
+        // Sample one millisecond after each frame boundary.
+        rt.frame(start + f64::from(i - 1) * 0.05 + 0.001 - rt.clock());
+        assert!((rt.wake_deadline().unwrap() - due).abs() < 1e-6);
+    }
+    assert_eq!(rt.stats.commits, commits);
+
+    let idle = |rt: &mut Runtime<State>| {
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(1.);
+        assert_eq!(rt.next_wake(), None);
+        assert!(!rt.frame(1.));
+    };
+    rt.set_live_visible(false);
+    idle(&mut rt);
+    rt.set_live_visible(true);
+    rt.frame(0.1);
+    assert!(rt.next_wake().is_some());
+    rt.set_system_reduced_motion(true);
+    idle(&mut rt);
+    assert!(rt.find("mercury-still").is_some());
+    rt.set_system_reduced_motion(false);
+    rt.set_viewport((640., 760.), 2.);
+    idle(&mut rt);
+    assert!(rt.find("onboarding-panel").is_none());
+    rt.set_viewport((1440., 900.), 2.);
+    rt.frame(0.);
+    assert!(rt.find("mercury").is_some());
+    key(&mut rt, Key::Down, Mods::default());
+    idle(&mut rt);
+    assert!(rt.find("topology-Local").is_some());
+    key(&mut rt, Key::Up, Mods::default());
+    enter(&mut rt);
+    idle(&mut rt);
+    assert!(rt.state.onboarding.mercury.image().is_none());
+    assert!(rt.find("topology-Pair").is_some());
 }
 
 /// Welcome to Done with keys only: each step's real command goes out, its answer settles its

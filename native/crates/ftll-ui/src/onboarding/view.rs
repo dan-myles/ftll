@@ -127,7 +127,9 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
             .key("onboarding-panel")
             .absolute(0., 0.)
             .size(panel_w, h)
-            .child(paper::topology(th, scene, (panel_w, h), &mac, &commander))
+            .child(paper::topology(th, scene, (panel_w, h), &mac, &commander, || {
+                ob.mercury.strand(th, s.motion.waker.as_ref())
+            }))
             .child(
                 row()
                     .key("onboarding-panel-drag")

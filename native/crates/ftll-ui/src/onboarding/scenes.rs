@@ -2,6 +2,7 @@
 //! commander's answers would, so the views draw what a real run draws.
 
 use ftll_client::Connection;
+use ftll_design::theme::onboarding::EXAMPLE_CONSTRUCT as MACHINE;
 use ftll_protocol::executor::{self, Mode};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::Pairing;
@@ -74,8 +75,6 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-done-installing", done_installing),
 ];
 
-const MACHINE: &str = "stapler";
-
 fn base(s: &mut State, step: Step, settled: &[(Step, &str)]) {
     s.appearance.look = crate::APP_LOOK;
     s.store.connection = Connection::Connected {
@@ -100,9 +99,9 @@ fn busy(id: &str) -> Ask {
     }
 }
 
-const COMMANDER: (Step, &str) = (Step::Commander, "stapler is the commander");
+const COMMANDER: (Step, &str) = (Step::Commander, "Iris is the commander");
 const AGENT: (Step, &str) = (Step::Agent, "OpenCode 2.4.6 is ready");
-const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from stapler");
+const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from Iris");
 const TOOLS: (Step, &str) = (Step::Tools, "Executor holds your tools");
 const PROJECT: (Step, &str) = (Step::Project, "ftll is the first project");
 
@@ -128,7 +127,7 @@ pub fn connect(s: &mut State) {
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
     s.open_connect();
     for (seed, name, addr, ms) in [
-        (3, "stapler", "192.168.1.20:7421", 4),
+        (3, MACHINE, "192.168.1.20:7421", 4),
         (9, "orbit", "192.168.1.31:7421", 11),
     ] {
         let mut n = ftll_client::Nearby::sample(seed, name, "macos", addr.parse().unwrap());
@@ -137,7 +136,7 @@ pub fn connect(s: &mut State) {
     }
 }
 
-/// Asked `stapler`: the words to compare there, and the wait.
+/// Asked `Iris`: the words to compare there, and the wait.
 pub fn connect_asking(s: &mut State) {
     connect(s);
     s.ask_nearby(0);
@@ -148,7 +147,7 @@ pub fn connect_asking(s: &mut State) {
     }
 }
 
-/// `stapler` refused this Mac: what happened, and Ask again.
+/// `Iris` refused this Mac: what happened, and Ask again.
 pub fn connect_refused(s: &mut State) {
     connect_asking(s);
     s.joined(1, Err("The construct denied this device.".into()));
@@ -189,7 +188,7 @@ fn report(ok: bool) -> Report {
         Check {
             id: "server".into(),
             verdict: Verdict::Ok,
-            sentence: "OpenCode 2.4.6 answers on stapler, with its own password.".into(),
+            sentence: "OpenCode 2.4.6 answers on Iris, with its own password.".into(),
             next: None,
             fix: None,
         },
@@ -214,7 +213,7 @@ fn report(ok: bool) -> Report {
         checks[1] = Check {
             id: "server".into(),
             verdict: Verdict::Fail,
-            sentence: "OpenCode could not start on stapler.".into(),
+            sentence: "OpenCode could not start on Iris.".into(),
             next: Some("It starts once OpenCode is installed.".into()),
             fix: None,
         };
@@ -285,8 +284,7 @@ pub fn agent_missing(s: &mut State) {
             Check {
                 id: "server".into(),
                 verdict: Verdict::Fail,
-                sentence: "OpenCode isn't running on stapler: it didn't start (opencode: no such file)."
-                    .into(),
+                sentence: "OpenCode isn't running on Iris: it didn't start (opencode: no such file).".into(),
                 next: Some("It starts once OpenCode is installed.".into()),
                 fix: None,
             },
@@ -511,7 +509,7 @@ pub fn done(s: &mut State) {
             IMPORT,
             TOOLS,
             PROJECT,
-            (Step::Machines, "Only stapler, for now"),
+            (Step::Machines, "Only Iris, for now"),
         ],
     );
     s.onboarding.project = Some(ftll_project());
