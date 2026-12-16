@@ -331,7 +331,11 @@ impl State {
         self.sidebar.settings
             && self.settings.accounts_page()
             && self.settings.query.text.trim().is_empty()
-            && self.settings.accounts.loading.as_ref() == Some(request)
+            && (self.settings.accounts.loading.as_ref() == Some(request) || self.shows_usage(request))
+    }
+
+    pub(crate) fn shows_usage(&self, request: &RequestId) -> bool {
+        self.settings.accounts.usage_request.as_ref() == Some(request)
     }
 
     /// Asks the commander for every account. Without a connection, nothing is asked.

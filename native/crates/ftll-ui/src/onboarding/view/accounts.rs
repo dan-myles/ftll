@@ -133,7 +133,7 @@ fn usage(s: &State, th: &Theme, a: &Account) -> El {
     } else {
         (reading.clone(), th.ink2)
     };
-    text::para(th, words.clone(), brand::geist(13., 400., 18.))
+    let detail = text::para(th, words.clone(), brand::geist(13., 400., 18.))
         .key(format!("ob-usage-{}", a.id))
         .label(if available(a) {
             reading.clone()
@@ -141,7 +141,14 @@ fn usage(s: &State, th: &Theme, a: &Account) -> El {
             format!("{words}. {reading}")
         })
         .help(reading)
-        .color(color)
+        .color(color);
+    motion::words(
+        th,
+        col()
+            .w_full()
+            .key(format!("ob-detail-{}", rune::memo::digest(&words).0))
+            .child(motion::cut(detail)),
+    )
 }
 
 pub(super) fn managing(s: &State) -> bool {

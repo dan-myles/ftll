@@ -1299,13 +1299,16 @@ fn tools(s: &State, th: &Theme) -> Page {
 pub(super) fn can_add_account(s: &State) -> bool {
     s.onboarding.connect()
         && !s.onboarding.more_accounts
-        && accounts::choosing(s)
-        && !accounts::managing(s)
+        && shows_saved_accounts(s)
         && s.settings
             .accounts
             .list
             .as_ref()
             .is_some_and(|list| !list.is_empty())
+}
+
+pub(super) fn shows_saved_accounts(s: &State) -> bool {
+    accounts::choosing(s) && !accounts::managing(s)
 }
 
 fn connect(s: &State, th: &Theme) -> Page {

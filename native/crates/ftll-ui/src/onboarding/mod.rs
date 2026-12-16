@@ -321,7 +321,8 @@ impl State {
             return false;
         }
         let settings = &self.settings;
-        settings.accounts.loading.as_ref() == Some(request)
+        (ob.connect() && view::shows_saved_accounts(self) && self.shows_usage(request))
+            || settings.accounts.loading.as_ref() == Some(request)
             || settings.providers.loading.as_ref() == Some(request)
             || (ob.connect()
                 && matches!(

@@ -797,6 +797,9 @@ fn the_beats_spring_without_snapping() {
                     "login-detail-",
                     "machine-online/",
                 ],
+                "motion-usage" | "motion-setup-usage" => {
+                    &["reading-", "account-usage-", "ob-detail-", "ob-saved-"]
+                }
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
