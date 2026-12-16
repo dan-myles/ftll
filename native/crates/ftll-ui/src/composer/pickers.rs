@@ -521,7 +521,6 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
             move |_: &State, at| format!("model-{}", keys[at].id).into(),
             move |s: &State, at| {
                 let model = &rows[at];
-                let first = at == 0 || rows[at - 1].provider != model.provider;
                 let id = model.id.clone();
                 let chosen = s.composer.compare.as_ref().map(|v| v.contains(&id));
                 let label = format!("{} · {}", model.provider_name, model.name);
@@ -567,13 +566,12 @@ fn model_rows(th: &Theme, models: Vec<ModelInfo>, selected: usize, current: Opti
                         .child(box_)
                         .child(text::clipped(&th, label, text::ACTIVITY).color(th.ink).shrink())
                 } else {
-                    let mut owner =
-                        text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
-                            .color(th.ink)
-                            .shrink();
-                    if first {
-                        owner = owner.key(format!("picker-provider-{}", model.provider));
-                    }
+                    // The model row owns its provider line. A filter can make
+                    // this the first visible row without replacing its label.
+                    let owner = text::clipped(&th, model.provider_name.clone(), brand::geist(15., 480., 23.))
+                        .key(format!("picker-provider-{}", model.provider))
+                        .color(th.ink)
+                        .shrink();
                     let account = crate::settings::accounts::active_label(s, &model.provider);
                     option
                         .child(
@@ -736,11 +734,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         }
     };
     Some(
-        glass::submenu(th, col())
-            .key("picker")
+        crate::widgets::above_composer(th, glass::submenu(th, col()).key("picker"))
             .motion(motion::GLIDE)
-            .transition(motion::float_in(th))
-            .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
             .w(440.)
             .max_h(420.)
             .padding(space::X3)
