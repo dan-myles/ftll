@@ -28,9 +28,11 @@ pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
     desktop.wait("main", key).await;
     if let Some(dir) = std::env::var_os("FTLL_KEEP_UI_RUN") {
         std::fs::create_dir_all(&dir).unwrap();
-        let path = Path::new(&dir).join(format!("construct-{name}.png"));
-        desktop.call("snap", json!({"window":"main","path":path})).await;
-        assert!(path.is_file());
+        // Covered windows still process input but may never present another
+        // frame. Keep the live tree here and render the visual scenes separately.
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        let path = Path::new(&dir).join(format!("construct-{name}.json"));
+        std::fs::write(path, serde_json::to_vec_pretty(&tree["tree"]).unwrap()).unwrap();
     }
     println!("Construct {name} showed {key}");
 }
@@ -170,7 +172,10 @@ async fn route_an_idea_and_review_the_brief() {
     let entry = timeout(WAIT, async {
         loop {
             if let StreamItem::Queue(queue) = app.next_item().await
-                && let Some(entry) = queue.entries.into_iter().find(|e| e.key.starts_with("notice:"))
+                && let Some(entry) = queue
+                    .entries
+                    .into_iter()
+                    .find(|e| e.title == "Publish the website today?")
             {
                 break entry;
             }
