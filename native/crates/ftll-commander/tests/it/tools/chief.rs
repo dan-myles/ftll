@@ -720,7 +720,7 @@ async fn commander_owns_its_notices_and_the_user_owns_its_orders() {
         &chief,
         "project_hub",
         json!({
-            "action": "notify_user", "title": "Ship today?", "options": ["Ship", "Wait"],
+            "action": "notify_user", "title": "Ship today?", "options": ["Ship", "Wait"], "recommended": 0,
             "reason": "The release is ready"
         }),
     )
