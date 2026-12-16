@@ -70,6 +70,10 @@ pub enum Request {
     BlobGet {
         blob: BlobId,
     },
+    /// Download a private backup archive on a blob lane. Only admins may request one.
+    BackupGet {
+        blob: BlobId,
+    },
     /// Store a blob. The client opens a lane, sends its ticket here, and writes the bytes once the
     /// machine accepts it. The reply ([`crate::Reply::Accepted`]) comes once the bytes are stored and
     /// their SHA-256 matched `blob`. Storing a blob the machine already has is a no-op.

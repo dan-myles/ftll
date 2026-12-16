@@ -19,6 +19,7 @@
 //!   ([`PENDING`]): a restore cut short is finished the next time anything takes the folder's
 //!   lock, so the folder is never half one and half the other.
 
+mod archive;
 pub mod bundle;
 pub mod snapshot;
 
@@ -211,6 +212,10 @@ fn link_blobs(from: &Path, to: &Path) -> io::Result<()> {
 /// Takes a backup of the commander in `dir` (running or not) and keeps the newest `keep`.
 /// Blocking.
 pub fn take(dir: &Path, reason: Reason, keep: u32) -> io::Result<Backup> {
+    take_reporting(dir, reason, keep, |_| {})
+}
+
+fn take_reporting(dir: &Path, reason: Reason, keep: u32, report: impl FnMut(wire::Progress)) -> io::Result<Backup> {
     let backups = folder(dir);
     std::fs::create_dir_all(&backups)?;
     // A backup cut short by a crash; backups in one commander are taken one at a time.
@@ -223,7 +228,7 @@ pub fn take(dir: &Path, reason: Reason, keep: u32) -> io::Result<Backup> {
     let name = name_for(&backups, at, reason);
     let staging = backups.join(format!(".tmp-{name}"));
     let taken = (|| -> io::Result<u64> {
-        let snapshot = snapshot::databases(dir, &staging)?;
+        let snapshot = snapshot::with_progress(dir, &staging, report)?;
         link_blobs(
             &dir.join(crate::blobs::FOLDER),
             &staging.join(crate::blobs::FOLDER),
@@ -359,11 +364,7 @@ pub fn restore(dir: &Path, name: &str, at_swap: impl FnOnce()) -> io::Result<Res
             format!("no backup named {name:?}"),
         ));
     }
-    let _lock = crate::lock(dir).map_err(|_| {
-        io::Error::other(
-            "a restore needs the construct stopped: quit FTLL, or stop its service, and restore again",
-        )
-    })?;
+    let _lock = restore_lock(dir)?;
     let restored = list(dir)?
         .into_iter()
         .find(|backup| backup.name == name)
@@ -374,6 +375,24 @@ pub fn restore(dir: &Path, name: &str, at_swap: impl FnOnce()) -> io::Result<Res
             )
         })?;
     let source = folder(dir).join(name);
+    restore_from(dir, &source, restored, at_swap)
+}
+
+fn restore_lock(dir: &Path) -> io::Result<crate::CommanderLock> {
+    crate::lock(dir).map_err(|_| io::Error::other(
+        "a restore needs the construct stopped: quit FTLL, or stop its service, and restore again",
+    ))
+}
+
+/// Restore an exported backup only on the Construct that owns its databases and keys.
+pub fn restore_archive(dir: &Path, file: &Path) -> io::Result<Restored> {
+    let _lock = restore_lock(dir)?;
+    let source = tempfile::tempdir_in(dir)?;
+    let restored = archive::extract(dir, file, source.path())?;
+    restore_from(dir, source.path(), restored, || {})
+}
+
+fn restore_from(dir: &Path, source: &Path, restored: Backup, at_swap: impl FnOnce()) -> io::Result<Restored> {
     // Nothing rotated away now, so the backup being restored stays; the next backup rotates.
     let before = take(dir, Reason::BeforeRestore, u32::MAX)?;
     let stage_name = format!(".restore-{}", ftll_store::now());
@@ -411,22 +430,35 @@ pub fn restore(dir: &Path, name: &str, at_swap: impl FnOnce()) -> io::Result<Res
 // The running commander
 
 /// Backups' live state beside the core.
-#[derive(Default)]
 pub struct Live {
-    /// Held while a backup is taken: one at a time.
+    /// Coalesce backup requests, but never count an export as a new backup.
     taking: tokio::sync::Mutex<()>,
-    state: Mutex<State>,
+    /// Rotation cannot remove a backup while an admin is exporting it.
+    rotation: Arc<tokio::sync::Mutex<()>>,
+    state: Arc<Mutex<State>>,
+    pub(crate) exports: crate::blobs::Blobs,
 }
 
 #[derive(Default)]
 struct State {
     running: bool,
+    progress: Option<wire::Progress>,
     error: Option<String>,
     /// Recent `backup.now` requests.
     answered: std::collections::VecDeque<RequestId>,
+    exported: std::collections::VecDeque<(RequestId, wire::Archive)>,
 }
 
 impl Live {
+    pub(crate) fn new(dir: &Path) -> Self {
+        Self {
+            taking: Default::default(),
+            rotation: Default::default(),
+            state: Default::default(),
+            exports: crate::blobs::Blobs::new(dir.join(archive::EXPORTS)),
+        }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -463,20 +495,25 @@ async fn dir_of(commander: &Commander) -> PathBuf {
 pub async fn status(commander: &Commander) -> Result<Status, RpcError> {
     let dir = dir_of(commander).await;
     let (nightly, keep) = policy(commander).await;
+    // Observe activity before listing. If the copy finishes during the read the
+    // client will poll once more, instead of accepting an old list as final.
+    let (running, progress, error) = {
+        let state = commander.backups().state();
+        (state.running, state.progress, state.error.clone())
+    };
     let listed = dir.clone();
     let backups = tokio::task::spawn_blocking(move || list(&listed))
         .await
         .map_err(internal)?
         .map_err(internal)?;
-    let live = commander.backups();
-    let state = live.state();
     Ok(Status {
         folder: folder(&dir).display().to_string(),
         backups,
         keep,
         nightly,
-        running: state.running,
-        error: state.error.clone(),
+        running,
+        progress,
+        error,
     })
 }
 
@@ -494,13 +531,21 @@ pub async fn now(commander: &Commander, reason: Reason) -> Result<bool, RpcError
     }
     let dir = dir_of(commander).await;
     let (_, keep) = policy(commander).await;
+    let rotation = live.rotation.clone().lock_owned().await;
     live.state().running = true;
-    let taken = tokio::task::spawn_blocking(move || take(&dir, reason, keep))
+    let state = live.state.clone();
+    let taken = tokio::task::spawn_blocking(move || {
+        let _rotation = rotation;
+        take_reporting(&dir, reason, keep, |progress| {
+            state.lock().unwrap_or_else(PoisonError::into_inner).progress = Some(progress);
+        })
+    })
         .await
-        .map_err(internal)?;
+        .unwrap_or_else(|error| Err(io::Error::other(error)));
     let result = {
         let mut state = live.state();
         state.running = false;
+        state.progress = None;
         match taken {
             Ok(backup) => {
                 tracing::info!(backup = %backup.name, bytes = backup.bytes, "took a backup");
@@ -541,6 +586,29 @@ pub async fn command(
     id: RequestId,
     command: Command,
 ) -> Result<ftll_protocol::Reply, RpcError> {
+    if let Command::Export { name } = command {
+        let dir = dir_of(commander).await;
+        let rotation = commander.backups().rotation.clone().lock_owned().await;
+        let live = commander.backups();
+        let cached = live.state().exported.iter()
+            .find(|(request, archive)| request == &id && archive.name == name)
+            .map(|(_, archive)| archive.clone());
+        if let Some(archive) = cached {
+            return Ok(ftll_protocol::Reply::Backup(Reply::Exported { archive }));
+        }
+        let state = live.state.clone();
+        let archive = tokio::task::spawn_blocking(move || {
+            let _rotation = rotation;
+            let archive = archive::export(&dir, &name)?;
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.exported.push_back((id, archive.clone()));
+            while state.exported.len() > REMEMBERED {
+                state.exported.pop_front();
+            }
+            Ok::<_, io::Error>(archive)
+        }).await.map_err(internal)?.map_err(internal)?;
+        return Ok(ftll_protocol::Reply::Backup(Reply::Exported { archive }));
+    }
     if command == Command::Now {
         let resent = commander.backups().state().answered.contains(&id);
         if !resent {

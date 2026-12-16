@@ -47,6 +47,12 @@ fn no_commander(dir: &Path) -> io::Error {
 /// Copies the commander's databases in `dir` into `into` (made if missing): `commander.sqlite`,
 /// every mirror it lists under `mirrors/`, and `reach.json`. Blocking.
 pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
+    with_progress(dir, into, |_| {})
+}
+
+pub(super) fn with_progress(dir: &Path, into: &Path, mut report: impl FnMut(ftll_protocol::backup::Progress)) -> io::Result<Snapshot> {
+    use ftll_protocol::backup::Progress;
+
     let source = dir.join(DATABASE);
     if !source.is_file() {
         return Err(no_commander(dir));
@@ -78,20 +84,24 @@ pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
             .map_err(io::Error::other)?;
         (LogId(log), mirrors)
     };
-    if !mirrors.is_empty() {
+    let mut copies = Vec::with_capacity(mirrors.len());
+    for (mirror, relayed) in mirrors {
+        let from = crate::mirror::path(&dir.join(MIRRORS), &LogId(mirror)).map_err(io::Error::other)?;
+        // A missing empty mirror can be recreated. A relayed mirror must be copied.
+        if relayed != 0 || from.try_exists()? {
+            copies.push(from);
+        }
+    }
+    let total = 1 + copies.len() as u64;
+    report(Progress { completed: 1, total });
+    if !copies.is_empty() {
         std::fs::create_dir_all(into.join(MIRRORS))?;
     }
-    for (mirror, relayed) in mirrors {
-        let log = LogId(mirror);
-        let from = crate::mirror::path(&dir.join(MIRRORS), &log).map_err(io::Error::other)?;
-        // An empty mirror can be recreated. Once the commander has relayed a batch,
-        // a missing file would leave the restored commander ahead of its mirror.
-        if relayed == 0 && !from.try_exists()? {
-            continue;
-        }
+    for from in copies {
         let relative = Path::new(MIRRORS).join(from.file_name().expect("a mirror file has a name"));
         bytes += online_copy(&from, &into.join(&relative))?;
         files.push(relative);
+        report(Progress { completed: files.len() as u64, total });
     }
     match std::fs::read(dir.join(REACH)) {
         Ok(reach) => {
@@ -184,5 +194,30 @@ pub fn sync_dir(dir: &Path) -> io::Result<()> {
     {
         let _ = dir;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ftll_protocol::backup::Progress;
+
+    #[test]
+    fn progress_counts_finished_database_copies_and_skips_absent_empty_mirrors() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        drop(crate::Core::open(dir).unwrap());
+        let db = Connection::open(dir.join(DATABASE)).unwrap();
+        db.execute("INSERT INTO mirrors (log, machine) VALUES ('present', 'one'), ('missing', 'two')", []).unwrap();
+        let mirror = Path::new(MIRRORS).join("present.sqlite");
+        Connection::open(dir.join(&mirror)).unwrap().execute("CREATE TABLE example (value TEXT)", []).unwrap();
+        let dest = dir.join("snapshot");
+        let mut steps = Vec::new();
+        with_progress(dir, &dest, |step| {
+            assert!(dest.join(DATABASE).is_file());
+            assert_eq!(dest.join(&mirror).is_file(), step.completed == 2);
+            steps.push(step);
+        }).unwrap();
+        assert_eq!(steps, [Progress { completed: 1, total: 2 }, Progress { completed: 2, total: 2 }]);
     }
 }

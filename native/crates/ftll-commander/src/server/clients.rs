@@ -124,6 +124,10 @@ async fn handle(
             return;
         }
         // Loadouts: skill files go to the commander's blob store before a loadout names them.
+        Request::BackupGet { blob } => {
+            commander.backups().exports.get(incoming, link.clone(), blob);
+            return;
+        }
         Request::BlobGet { blob } => {
             let link = link.clone();
             commander.loadouts().blobs().get(incoming, link, blob);

@@ -255,7 +255,7 @@ impl Commander {
             // SSH bootstrap (P2)
             ssh: crate::ssh::Ssh::new(&data),
             // Export, import, backup (P3)
-            backups: crate::backup::Live::default(),
+            backups: crate::backup::Live::new(&data),
             // Thread transfer (H9)
             transfers: crate::transfer::Runs::new(&data),
             // Builds (F2)

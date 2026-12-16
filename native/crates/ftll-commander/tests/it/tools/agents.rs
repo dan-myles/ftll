@@ -284,7 +284,7 @@ async fn delegate_returns_a_result_checked_against_its_schema() {
 }
 
 /// A client linked as a device named `name`, paired with `scopes`, and its token.
-async fn device(commander: &Commander, addr: SocketAddr, name: &str, scopes: Vec<Scope>) -> (Client, String) {
+pub(super) async fn device(commander: &Commander, addr: SocketAddr, name: &str, scopes: Vec<Scope>) -> (Client, String) {
     let pairing = commander
         .trust()
         .pair_over(

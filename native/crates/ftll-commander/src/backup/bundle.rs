@@ -186,7 +186,7 @@ pub enum Step {
     Staged,
 }
 
-fn invalid(message: impl Into<String>) -> io::Error {
+pub(super) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
@@ -244,6 +244,11 @@ pub fn key_account(log: &LogId) -> String {
 
 /// Whether `path` may be in a bundle, and so in an imported folder.
 fn allowed(path: &str) -> bool {
+    snapshot_path(path) || path == SECRETS || path.split_once('/') == Some((VAULT, VAULT_DB))
+}
+
+/// Files common to full bundles and backups. Identity and Vault data are full-bundle only.
+pub(super) fn snapshot_path(path: &str) -> bool {
     let blob = |name: &str| {
         name.len() == 64
             && name
@@ -260,11 +265,9 @@ fn allowed(path: &str) -> bool {
         })
     };
     match path.split_once('/') {
-        None => [DATABASE, snapshot::REACH, SECRETS].contains(&path),
+        None => [DATABASE, snapshot::REACH].contains(&path),
         Some((folder, name)) if folder == MIRRORS => mirror(name),
         Some((folder, name)) if folder == crate::blobs::FOLDER => blob(name),
-        // The FTLL Vault (K3): its database, sealed already.
-        Some((folder, name)) if folder == VAULT => name == VAULT_DB,
         Some(_) => false,
     }
 }
@@ -334,7 +337,7 @@ fn private_folder(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-fn file_hash(path: &Path) -> io::Result<(u64, String)> {
+pub(super) fn file_hash(path: &Path) -> io::Result<(u64, String)> {
     let mut file = std::fs::File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0u8; CHUNK];
@@ -493,46 +496,7 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     let partial = parent.join(format!(".{name}.partial-{}", std::process::id()));
     let written = (|| -> io::Result<u64> {
         let file = std::fs::File::create(&partial)?;
-        let mut out = Hashing {
-            inner: io::BufWriter::with_capacity(CHUNK, file),
-            hash: Sha256::new(),
-        };
-        out.write_all(MAGIC)?;
-        serde_json::to_writer(&mut out, &manifest)?;
-        out.write_all(b"\n")?;
-        let mut buffer = vec![0u8; CHUNK];
-        let mut bytes = 0u64;
-        for (entry, path) in &sources {
-            let mut file = std::fs::File::open(path)?;
-            let mut hash = Sha256::new();
-            let mut left = entry.size;
-            while left > 0 {
-                let want = usize::try_from(left.min(CHUNK as u64)).expect("a chunk fits");
-                let n = file.read(&mut buffer[..want])?;
-                if n == 0 {
-                    return Err(io::Error::other(format!(
-                        "{} changed while it was exported",
-                        entry.path
-                    )));
-                }
-                hash.update(&buffer[..n]);
-                out.write_all(&buffer[..n])?;
-                left -= n as u64;
-            }
-            if hex(&hash.finalize()) != entry.sha256 {
-                return Err(io::Error::other(format!(
-                    "{} is damaged on disk: its contents don't match its name",
-                    entry.path
-                )));
-            }
-            bytes += entry.size;
-        }
-        let total = hex(&out.hash.clone().finalize());
-        let mut inner = out.inner;
-        writeln!(inner, "END {total}")?;
-        let file = inner.into_inner().map_err(|error| error.into_error())?;
-        file.sync_all()?;
-        Ok(bytes)
+        write_contents(file, MAGIC, &manifest, &sources).map(|(bytes, _)| bytes)
     })();
     let bytes = match written {
         Ok(bytes) => bytes,
@@ -556,18 +520,67 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
     })
 }
 
+/// The file checksum covers the footer too, so a saved backup can use it as a blob id.
+pub(super) fn write_contents(file: std::fs::File, magic: &[u8], manifest: &impl Serialize, sources: &[(Entry, PathBuf)]) -> io::Result<(u64, String)> {
+    let mut out = Hashing {
+        inner: io::BufWriter::with_capacity(CHUNK, file),
+        hash: Sha256::new(),
+    };
+    out.write_all(magic)?;
+    let header = serde_json::to_vec(manifest)?;
+    if header.len() as u64 >= MAX_MANIFEST {
+        return Err(invalid("the bundle lists too many files to restore"));
+    }
+    out.write_all(&header)?;
+    drop(header);
+    out.write_all(b"\n")?;
+    let mut buffer = vec![0u8; CHUNK];
+    let mut bytes = 0u64;
+    for (entry, path) in sources {
+        let mut file = std::fs::File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut left = entry.size;
+        while left > 0 {
+            let want = usize::try_from(left.min(CHUNK as u64)).expect("a chunk fits");
+            let n = file.read(&mut buffer[..want])?;
+            if n == 0 {
+                return Err(io::Error::other(format!(
+                    "{} changed while it was exported",
+                    entry.path
+                )));
+            }
+            hash.update(&buffer[..n]);
+            out.write_all(&buffer[..n])?;
+            left -= n as u64;
+        }
+        if hex(&hash.finalize()) != entry.sha256 {
+            return Err(io::Error::other(format!(
+                "{} is damaged on disk: its contents don't match its name",
+                entry.path
+            )));
+        }
+        bytes += entry.size;
+    }
+    let total = hex(&out.hash.clone().finalize());
+    writeln!(out, "END {total}")?;
+    let inner = out.inner;
+    let file = inner.into_inner().map_err(|error| error.into_error())?;
+    file.sync_all()?;
+    Ok((bytes, hex(&out.hash.finalize())))
+}
+
 /// Reads the manifest of the bundle at `path`, without checking its entries.
 pub fn manifest(path: &Path) -> io::Result<Manifest> {
     let mut reader = BufReader::new(std::fs::File::open(path)?);
     read_head(&mut reader, &mut Sha256::new())
 }
 
-fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manifest> {
-    let mut magic = vec![0u8; MAGIC.len()];
+pub(super) fn read_manifest<T: serde::de::DeserializeOwned>(reader: &mut impl BufRead, total: &mut Sha256, expected: &[u8]) -> io::Result<T> {
+    let mut magic = vec![0u8; expected.len()];
     reader
         .read_exact(&mut magic)
         .map_err(|_| invalid("this isn't an FTLL bundle"))?;
-    if magic != MAGIC {
+    if magic != expected {
         return Err(invalid("this isn't an FTLL bundle"));
     }
     total.update(&magic);
@@ -577,19 +590,17 @@ fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manife
         return Err(invalid("the bundle is cut short: its manifest is incomplete"));
     }
     total.update(&line);
-    let manifest: Manifest = serde_json::from_slice(&line)
+    let manifest: T = serde_json::from_slice(&line)
         .map_err(|error| invalid(format!("the bundle's manifest is damaged: {error}")))?;
-    if manifest.format > FORMAT {
-        return Err(invalid(format!(
-            "this bundle is format {}, from ftll {}; this ftll reads up to format {FORMAT}. Update ftll first",
-            manifest.format, manifest.ftll
-        )));
-    }
-    if manifest.entries.len() > MAX_ENTRIES {
+    Ok(manifest)
+}
+
+pub(super) fn validate_entries(entries: &[Entry], allowed: impl Fn(&str) -> bool) -> io::Result<()> {
+    if entries.len() > MAX_ENTRIES {
         return Err(invalid("the bundle lists too many entries"));
     }
     let mut seen = std::collections::HashSet::new();
-    for entry in &manifest.entries {
+    for entry in entries {
         if !allowed(&entry.path) || !seen.insert(entry.path.as_str()) {
             return Err(invalid(format!(
                 "the bundle names a file it may not: {:?}",
@@ -607,8 +618,20 @@ fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manife
             )));
         }
     }
+    Ok(())
+}
+
+fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manifest> {
+    let manifest: Manifest = read_manifest(reader, total, MAGIC)?;
+    if manifest.format > FORMAT {
+        return Err(invalid(format!(
+            "this bundle is format {}, from ftll {}; this ftll reads up to format {FORMAT}. Update ftll first",
+            manifest.format, manifest.ftll
+        )));
+    }
+    validate_entries(&manifest.entries, allowed)?;
     if manifest.entries.first().map(|entry| entry.path.as_str()) != Some(SECRETS)
-        || !seen.contains(DATABASE)
+        || !manifest.entries.iter().any(|entry| entry.path == DATABASE)
         || manifest.entries[0].size > MAX_SECRETS
     {
         return Err(invalid(
@@ -616,6 +639,56 @@ fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manife
         ));
     }
     Ok(manifest)
+}
+
+pub(super) fn read_entry(reader: &mut impl Read, total: &mut Sha256, buffer: &mut [u8], entry: &Entry, file: &mut std::fs::File) -> io::Result<Option<Vec<u8>>> {
+    let mut hash = Sha256::new();
+    let mut left = entry.size;
+    let mut kept = (entry.path == SECRETS).then(Vec::new);
+    while left > 0 {
+        let want = usize::try_from(left.min(buffer.len() as u64)).expect("a chunk fits");
+        let read = reader.read(&mut buffer[..want])?;
+        if read == 0 {
+            return Err(invalid(format!(
+                "the bundle is cut short: it ends inside {} (truncated)",
+                entry.path
+            )));
+        }
+        hash.update(&buffer[..read]);
+        total.update(&buffer[..read]);
+        match &mut kept {
+            Some(kept) => kept.extend_from_slice(&buffer[..read]),
+            None => file.write_all(&buffer[..read])?,
+        }
+        left -= read as u64;
+    }
+    if hex(&hash.finalize()) != entry.sha256 {
+        return Err(invalid(format!(
+            "the bundle is damaged: {} doesn't match its checksum. Nothing was imported",
+            entry.path
+        )));
+    }
+    Ok(kept)
+}
+
+pub(super) fn check_end(reader: &mut impl BufRead, total: Sha256) -> io::Result<()> {
+    let mut end = Vec::new();
+    reader.by_ref().take(80).read_until(b'\n', &mut end)?;
+    let expected = format!("END {}\n", hex(&total.finalize()));
+    if end.is_empty() || !end.starts_with(b"END ") || end.last() != Some(&b'\n') {
+        return Err(invalid(
+            "the bundle is cut short: its last line is missing (truncated)",
+        ));
+    }
+    if end != expected.as_bytes() {
+        return Err(invalid(
+            "the bundle is damaged: it doesn't match its checksum. Nothing was imported",
+        ));
+    }
+    if reader.read(&mut [0])? != 0 {
+        return Err(invalid("the bundle is damaged: there is more after its end"));
+    }
+    Ok(())
 }
 
 /// Whether `dir` is absent or an empty folder.
@@ -689,32 +762,7 @@ pub fn import(
             std::fs::create_dir_all(folder)?;
         }
         let mut file = std::fs::File::create(&path)?;
-        let mut hash = Sha256::new();
-        let mut left = entry.size;
-        let mut kept = (entry.path == SECRETS).then(Vec::new);
-        while left > 0 {
-            let want = usize::try_from(left.min(CHUNK as u64)).expect("a chunk fits");
-            let read = reader.read(&mut buffer[..want])?;
-            if read == 0 {
-                return Err(invalid(format!(
-                    "the bundle is cut short: it ends inside {} (truncated)",
-                    entry.path
-                )));
-            }
-            hash.update(&buffer[..read]);
-            total.update(&buffer[..read]);
-            match &mut kept {
-                Some(kept) => kept.extend_from_slice(&buffer[..read]),
-                None => file.write_all(&buffer[..read])?,
-            }
-            left -= read as u64;
-        }
-        if hex(&hash.finalize()) != entry.sha256 {
-            return Err(invalid(format!(
-                "the bundle is damaged: {} doesn't match its checksum. Nothing was imported",
-                entry.path
-            )));
-        }
+        let kept = read_entry(&mut reader, &mut total, &mut buffer, entry, &mut file)?;
         if let Some(sealed) = kept {
             let plain = Zeroizing::new(sealer.open(&aad(&manifest.log), &sealed).map_err(|_| {
                 io::Error::new(
@@ -732,22 +780,7 @@ pub fn import(
         bytes += entry.size;
         at(Step::Entries(n + 1));
     }
-    let mut end = Vec::new();
-    reader.by_ref().take(80).read_until(b'\n', &mut end)?;
-    let expected = format!("END {}\n", hex(&total.finalize()));
-    if end.is_empty() || !end.starts_with(b"END ") || end.last() != Some(&b'\n') {
-        return Err(invalid(
-            "the bundle is cut short: its last line is missing (truncated)",
-        ));
-    }
-    if end != expected.as_bytes() {
-        return Err(invalid(
-            "the bundle is damaged: it doesn't match its checksum. Nothing was imported",
-        ));
-    }
-    if reader.read(&mut buffer[..1])? != 0 {
-        return Err(invalid("the bundle is damaged: there is more after its end"));
-    }
+    check_end(&mut reader, total)?;
     let secrets = secrets.ok_or_else(|| invalid("the bundle has no secrets"))?;
 
     // The identity, private to this user.

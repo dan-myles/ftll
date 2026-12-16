@@ -28,6 +28,7 @@ const LISTED: usize = 12;
 pub struct Backups {
     /// The commander's answer, newest request first; `None` until it answered.
     pub status: Option<Status>,
+    next_poll: Option<f64>,
     /// Requests in flight, and the order they were sent in.
     asked: HashMap<RequestId, Asked>,
     /// The order of the newest answer applied, so an older one never replaces it.
@@ -58,6 +59,25 @@ impl Backups {
     /// A backup is being taken, as far as the page knows.
     pub fn running(&self) -> bool {
         self.taking() || self.status.as_ref().is_some_and(|status| status.running)
+    }
+}
+
+/// A step is one completed database. Wait for each answer before polling again.
+pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
+    let backups = &mut s.settings.backups;
+    if !s.sidebar.settings || s.settings.page != ftll_protocol::settings::Page::Backups
+        || !s.settings.query.text.trim().is_empty() || s.outbox.is_none()
+        || !backups.running() || backups.asked.values().any(|asked| !asked.now)
+    {
+        backups.next_poll = None;
+        return;
+    }
+    let due = *backups.next_poll.get_or_insert(now + 0.5);
+    if now >= due {
+        backups.next_poll = None;
+        s.read_backups();
+    } else {
+        tx.wake_at(due);
     }
 }
 
@@ -106,8 +126,10 @@ impl State {
         };
         match outcome {
             Ok(Reply::Backup(wire::Reply::Status { status })) => {
-                if asked.order >= backups.shown {
-                    backups.shown = asked.order;
+                // A poll sent after Now may have observed a partial copy. Its late reply
+                // must not replace the final list, even though its request was newer.
+                if asked.now || asked.order >= backups.shown {
+                    backups.shown = if asked.now { backups.sent + 1 } else { asked.order };
                     backups.status = Some(status.clone());
                 }
                 if asked.now {
@@ -115,6 +137,7 @@ impl State {
                 }
             }
             Ok(_) => {}
+            Err(_) if !asked.now && asked.order < backups.shown => {}
             Err(error) => {
                 backups.error = Some(if asked.now {
                     localized!(
@@ -132,7 +155,8 @@ impl State {
                     )
                 });
                 // A failed backup changes what the commander says (its error): read it again.
-                if asked.now {
+                if asked.now && self.sidebar.settings && self.settings.page == ftll_protocol::settings::Page::Backups
+                    && self.settings.query.text.trim().is_empty() {
                     self.read_backups();
                 }
             }

@@ -604,6 +604,7 @@ pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protoco
         keep: 7,
         nightly: true,
         running,
+        progress: None,
         error: error.map(str::to_owned),
     }
 }

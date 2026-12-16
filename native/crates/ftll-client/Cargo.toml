@@ -17,7 +17,7 @@ jiff.workspace = true
 # Organize (N1): what `ftll path install --json` said.
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 uuid.workspace = true
 

@@ -44,7 +44,7 @@ pub fn required(request: &Request) -> Scope {
         | Request::SubscribeFlows => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
-        Request::SubscribeLog { .. } => Scope::Admin,
+        Request::SubscribeLog { .. } | Request::BackupGet { .. } => Scope::Admin,
         Request::Command(command) => command_scope(command),
         // terminal: listing and watching a terminal are reading. Starting one, resizing or closing
         // it, and typing into it (which the relay drops without `operate`) are operating.
@@ -256,6 +256,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Dream(_) => Scope::Read,
         // Export, import, backup (P3): the list is reading; a backup writes only into the
         // commander's own backup folder, so operating is enough.
+        Command::Backup(ftll_protocol::backup::Command::Export { .. }) => Scope::Admin,
         Command::Backup(command) if command.changes() => Scope::Operate,
         Command::Backup(_) => Scope::Read,
         // Thread transfer (H9): moving a thread is operating; the steps are the commander's own
@@ -295,6 +296,7 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeThread { .. } => "follow a thread".into(),
         Request::Unsubscribe { .. } => "unsubscribe".into(),
         Request::BlobGet { .. } => "read blobs".into(),
+        Request::BackupGet { .. } => "download a backup".into(),
         Request::BlobPut { .. } => "store blobs".into(),
         Request::SubscribeLog { .. } => "follow a machine's log".into(),
         Request::SubscribeLive { .. } => "follow a thread's live status".into(),

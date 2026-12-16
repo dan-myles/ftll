@@ -667,6 +667,7 @@ impl State {
 /// Refresh visible timestamps once a minute and apply theme changes.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     const MINUTE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"settings"));
+    backups::poll(s, now, tx);
     // Only live clients need a timer. Static previews have no outbox and scenes
     // can pin the sidebar clock to a fixed time.
     let visible = s.sidebar.settings
