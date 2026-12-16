@@ -251,8 +251,14 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     {
         return true;
     }
-    if s.shows_account_listing(request)
-        || s.shows_setup_answer(request)
+    // The tour covers Ready even if a sign-in is still refreshing its list.
+    let accounts = if s.onboarding.open {
+        s.shows_setup_answer(request)
+    } else {
+        s.shows_account_listing(request)
+            || (s.settings.accounts.list.is_some() && s.settings.accounts.loading.as_ref() == Some(request))
+    };
+    if accounts
         || s.artifact_beat(request, reply.is_some())
         || s.shows_root_listing(request)
         || s.composer.popover.expects_results(request)
@@ -375,8 +381,6 @@ fn saves_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
             .and_then(|b| b.sent.as_ref())
             .map(|(r, _)| r))
         || is(s.settings.accounts.saving.as_ref())
-        // The accounts read again over a list shown (a sign-in landing, a machine's copy).
-        || (s.settings.accounts.list.is_some() && is(s.settings.accounts.loading.as_ref()))
         || is(s.settings.tools.form.as_ref().and_then(|f| f.saving.as_ref()))
         || is(s.hub.automations.editor.as_ref().and_then(|e| e.saving.as_ref()))
 }
