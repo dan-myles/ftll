@@ -117,7 +117,10 @@ fn decode(
                     wake();
                 }
             }
-            ScreenEvent::Interrupted => {}
+            ScreenEvent::Interrupted => {
+                interrupted = true;
+                publish(&latest, &fed, wake.as_ref(), |l| l.interrupted = true);
+            }
             ScreenEvent::Failed(error) => return fail(error.message),
         }
     }

@@ -183,22 +183,19 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             && f.admin
             && !f.machines.is_empty()
     });
-    let max_width = if overview || updates.is_some() {
-        940.
-    } else {
-        1100.
-    };
+    let fleet_tab = crate::fleet::view::shown_tab(s);
+    let devices = fleet_tab == crate::fleet::Tab::Devices;
+    let compact = overview || updates.is_some() || devices;
+    let max_width = if compact { 940. } else { 1100. };
     let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
-    let home =
-        fleet(s)
-            .filter(|_| !overview && updates.is_none())
-            .and_then(|f| match f.machines.as_slice() {
-                [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
-                _ => None,
-            });
+    let home = fleet(s)
+        .filter(|_| !compact)
+        .and_then(|f| match f.machines.as_slice() {
+            [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
+            _ => None,
+        });
     // Build hosts and device mirrors (F1): which tab shows, Machines while no machine has a role.
-    let fleet_tab = crate::fleet::view::shown_tab(s);
     let map = fleet_tab == crate::fleet::Tab::Map;
     let tabs = row()
         .w_full()
@@ -233,6 +230,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .children(if let Some(f) = updates {
             Some(super::update::page(s, th, f))
+        } else if devices {
+            None
         } else {
             (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some()))
         })
@@ -307,7 +306,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // Build hosts and device mirrors (F1): the Builds and Devices tabs take the place of the list.
     let body = match fleet_tab {
         crate::fleet::Tab::Builds => body.child(crate::fleet::view::builds(s, th)),
-        crate::fleet::Tab::Devices => body.child(crate::fleet::view::devices(s, th, width)),
+        crate::fleet::Tab::Devices => body.child(crate::fleet::view::devices(s, th, width, window.1)),
         crate::fleet::Tab::Machines => body,
         // The fleet map (V2): full bleed below the header, in place of the scrolling page.
         crate::fleet::Tab::Map => {
@@ -340,7 +339,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .h(0.)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .key(if overview {
+                .key(if devices {
+                    if s.fleet.focus.is_some() {
+                        "device-focus-scroll"
+                    } else {
+                        "devices-scroll"
+                    }
+                } else if overview {
                     "overview-scroll"
                 } else if updates.is_some() {
                     "updates-scroll"
@@ -351,7 +356,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     col()
                         .w_full()
                         .px(INSET)
-                        .pt(if overview || updates.is_some() { 32. } else { 36. })
+                        .pt(if compact { 32. } else { 36. })
                         .pb(space::X12)
                         .items_center()
                         .child(body),
@@ -481,7 +486,6 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
             .key(format!("machines-fact.{fact}"))
             .color(th.ink),
     ));
-    // Build hosts and device mirrors (F1): Builds and Devices say how busy they are instead.
     let line = crate::fleet::view::tab_line(s, th).unwrap_or(line);
     let detail = (!line.is_empty()).then(|| {
         col()

@@ -161,13 +161,15 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
+    pub const DEVICE: f32 = 22.;
     pub const MESSAGE: f32 = 14.;
     pub const COMPOSER: f32 = MESSAGE;
     pub const BUBBLE: f32 = 11.;
     pub const EXCERPT: f32 = 5.;
     pub const ATTACHMENT: f32 = EXCERPT;
     pub const CHECKBOX: f32 = 4.;
-    pub const SCALE: [f32; 11] = [
+    pub const SCALE: [f32; 12] = [
+        DEVICE,
         CHART,
         CHECKBOX,
         EXCERPT,

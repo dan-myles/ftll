@@ -76,8 +76,8 @@ pub fn fit(width: f32, height: f32, picture_w: f32, picture_h: f32) -> (f32, f32
 /// How big a screen draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Size {
-    /// This wide, as tall as the device's shape makes it.
-    Width(f32),
+    /// A row of devices shares a height, even across different aspect ratios.
+    Height(f32),
     /// All the room its parent gives it; the picture fits inside.
     Fill,
 }
@@ -91,7 +91,10 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
         .fill(th.well)
         .border(1.0, th.line_strong);
     let frame = match size {
-        Size::Width(width) => frame.w(width).h((width / aspect(lease.platform)).round()),
+        Size::Height(height) => frame
+            .w((height * aspect(lease.platform)).round())
+            .h(height)
+            .radius(theme::radius::DEVICE),
         Size::Fill => frame.w_full().grow(1.0).h(0.0).min_h(0.0),
     };
     let words = |frame: El, child: El| {
@@ -181,17 +184,17 @@ pub enum Key {
 }
 
 /// Its system and host: "iOS 18.4 · mac-studio".
-pub fn system(lease: &Lease) -> String {
+pub fn system(s: &State, lease: &Lease) -> String {
     let os = match lease.platform {
         Platform::Ios => format!("iOS {}", lease.os),
         Platform::Android => format!("Android {}", lease.os),
     };
-    format!("{os} · {}", lease.host)
+    format!("{os} · {}", crate::machines::name_of(s, &lease.host))
 }
 
 /// The one line that names a lease: model, system and host.
-pub fn caption(lease: &Lease) -> String {
-    format!("{} · {}", lease.model, system(lease))
+pub fn caption(s: &State, lease: &Lease) -> String {
+    format!("{} · {}", lease.model, system(s, lease))
 }
 
 /// The thread's Device tab: its mirror, the keys, and the lease.
@@ -231,7 +234,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 .center_y()
                 .child(parts::mark(th, Status::Online))
                 .child(
-                    text::clipped(th, caption(lease), text::UI_STRONG)
+                    text::clipped(th, caption(s, lease), text::UI_STRONG)
                         .key("device-caption")
                         .color(th.ink)
                         .shrink(),

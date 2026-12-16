@@ -296,12 +296,28 @@ pub fn builds(s: &mut State) {
 }
 
 pub fn devices(s: &mut State) {
-    machines(s);
+    devices_preview(s);
+    s.fleet.pictures.clear();
+}
+
+pub fn devices_preview(s: &mut State) {
+    setup_studio(s);
+    let fleet = s.store.fleet.as_mut().unwrap();
+    for lease in &mut fleet.activity.leases {
+        lease.host = "studio".into();
+    }
+    for machine in &mut fleet.machines {
+        if let Some(host) = &mut machine.host {
+            host.devices_leased = if machine.machine.id.as_str() == "studio" {
+                2
+            } else {
+                0
+            };
+        }
+    }
     s.fleet.tab = Tab::Devices;
 }
 
-/// Paper's setup examples use a Mac Studio. The build and mirror examples
-/// keep their Linux host with the Android SDK.
 fn setup_studio(s: &mut State) {
     machines(s);
     let fleet = s.store.fleet.as_mut().unwrap();
@@ -487,7 +503,7 @@ pub fn devices_live(s: &mut State) {
 
 /// One device filling the Devices tab.
 pub fn device_focus(s: &mut State) {
-    devices(s);
+    devices_preview(s);
     s.fleet.focus = Some("ftll-t-stream-1".into());
 }
 

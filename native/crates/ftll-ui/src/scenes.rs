@@ -97,6 +97,7 @@ pub const SCENES: &[Scene] = &[
     ("fleet-machines", crate::fleet::scenes::machines),
     ("fleet-builds", crate::fleet::scenes::builds),
     ("fleet-devices", crate::fleet::scenes::devices),
+    ("fleet-devices-preview", crate::fleet::scenes::devices_preview),
     ("fleet-device-focus", crate::fleet::scenes::device_focus),
     (
         "fleet-thread-device-live",

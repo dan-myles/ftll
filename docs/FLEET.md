@@ -426,9 +426,14 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
    header shows a device chip while the lease lives.
 2. **Machines screen.** A tile shows its roles and labels, then one row per build running and per
    device leased, with the thread that holds it.
-3. **Devices view**, a tab of the Machines screen beside Machines and Builds: a grid of every
-   leased and idle device across hosts, each a small live mirror only while it is on screen,
-   with Release and Open thread. Builds is the same for builds: queue, running, recent, logs.
+3. **Machines › Devices** shows each lease beside its mirror and the thread that holds it.
+   Connecting changes to Live on the first decoded frame. If the link drops, the last picture
+   stays marked Interrupted until a fresh frame arrives. Focus enlarges one mirror and stops the other
+   streams in the grid. All devices brings them back. Release returns the selected lease.
+   Manage host opens that machine's controls. When leases span machines, each host has its own
+   action below the grid. The desktop test uses two loopback Simlock leases. Run
+   `scripts/e2e/macos.sh up::construct::device_mirrors`.
+4. **Machines › Builds** lists queued, running and recent builds with their logs.
 
 ## 6. Security
 

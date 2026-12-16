@@ -54,14 +54,18 @@ pub(super) async fn open_desktop(root: &Path, addr: std::net::SocketAddr) -> Des
 }
 
 /// The model follows the scripted satellite. The native client and all links are real.
-pub(super) async fn fleet(
-    root: &Path,
-) -> (
+type Fleet = (
     std::sync::Arc<ftll_commander::Commander>,
     Daemon,
     Client,
     std::net::SocketAddr,
-) {
+);
+
+pub(super) async fn fleet(root: &Path) -> Fleet {
+    fleet_with(root, |_| {}).await
+}
+
+async fn fleet_with(root: &Path, configure: impl FnOnce(&mut Daemon)) -> Fleet {
     let commander = ftll_commander::Commander::open_with(&root.join("commander"), "hq", Some("sat-1".into()))
         .await
         .unwrap();
@@ -83,6 +87,7 @@ pub(super) async fn fleet(
         },
     )
     .await;
+    configure(&mut sat);
     let auth = commander.trust().local_credential();
     sat.dial_commander(
         "sat-1",
@@ -803,5 +808,122 @@ async fn ssh_setup() {
     assert!(target.join("bin/ftll").is_file());
     desktop.click("main", "ssh-done").await;
     desktop.wait("main", "machine-studio").await;
+    desktop.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::device_mirrors"]
+async fn device_mirrors() {
+    use ftll_protocol::fleet::{self, DeviceAsk, Platform};
+    use ftll_protocol::{settings, setup};
+    use ftll_testkit::simlock::Simlock;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let simlock = Simlock::start().await;
+    let (commander, _sat, mut app, addr) = fleet_with(&root, |sat| sat.use_simlock(&simlock)).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let host = ftll_protocol::MachineId::from("sat-1");
+    for (key, value) in [
+        (fleet::DEVICES, json!(true)),
+        (fleet::LABELS, json!("os=macos xcode=16.4 android-sdk=35")),
+    ] {
+        app.command(Command::Settings(settings::Command::Set {
+            key: key.into(),
+            level: settings::Level::Machine {
+                machine: host.clone(),
+            },
+            value: Some(value),
+            expect: None,
+        }))
+        .await
+        .unwrap();
+    }
+    let project = project(&mut app, &root.join("app")).await;
+    let mut ids = Vec::new();
+    for (platform, title) in [
+        (Platform::Ios, "Review the layout"),
+        (Platform::Android, "Test navigation"),
+    ] {
+        let Reply::Thread { thread } = app
+            .command(Command::ThreadCreate {
+                project: project.id.clone(),
+                title: Some(title.into()),
+                model: None,
+                workspace: Default::default(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("device thread")
+        };
+        let lease = ftll_commander::devices::lease(
+            &commander,
+            &thread.id,
+            &host,
+            DeviceAsk {
+                platform,
+                model: None,
+                os: None,
+                physical: false,
+            },
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        ids.push(lease.id);
+    }
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "fleet-tabs-Devices").await;
+    for id in &ids {
+        desktop.wait("main", &format!("device-status-{id}.Live")).await;
+    }
+    capture(&mut desktop, "device-cards", "mirrors").await;
+    assert_eq!(simlock.open_streams(), 2);
+    desktop.click("main", &format!("device-open-{}", ids[1])).await;
+    capture(&mut desktop, "device-focus-status.Live", "focused").await;
+    desktop.click("main", "device-focus-keys-back").await;
+    timeout(WAIT, async {
+        while simlock.inputs().is_empty() || simlock.open_streams() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("only the focused mirror streams and receives input");
+    assert_eq!(
+        simlock.inputs(),
+        [fleet::Input::Button {
+            button: fleet::Button::Back
+        }
+        .simlock()]
+    );
+    desktop.click("main", "device-focus-release").await;
+    desktop
+        .wait("main", "device-summary.1 active lease on sat-1")
+        .await;
+    capture(
+        &mut desktop,
+        &format!("device-status-{}.Live", ids[0]),
+        "remaining",
+    )
+    .await;
+    timeout(WAIT, async {
+        while simlock.held() != ids[..1] {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("only the iPhone remains leased");
+    desktop.click("main", "device-manage-sat-1").await;
+    capture(&mut desktop, "role-sat-1-devices-figure.1", "host-controls").await;
     desktop.quit().await;
 }

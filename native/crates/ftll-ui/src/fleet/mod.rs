@@ -327,6 +327,14 @@ impl State {
                 ..
             } => {
                 self.fleet.map.fleet_changed();
+                if self
+                    .fleet
+                    .focus
+                    .as_ref()
+                    .is_some_and(|id| !fleet.activity.leases.iter().any(|l| &l.id == id))
+                {
+                    self.fleet.focus = None;
+                }
                 self.read_build_log(Some(&fleet.activity.builds));
             }
             Update::Replied {

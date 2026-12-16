@@ -11,15 +11,9 @@ use rune::{El, col, el, row};
 use super::Tab;
 use super::mirror;
 use crate::app::State;
-use crate::theme::parts::Tone;
+use crate::theme::parts::{Lamp, Tone};
 use crate::theme::{self, Status, Theme, glass, parts, size, space, text};
 
-/// A device card's screen width.
-const CARD_SCREEN: f32 = 168.0;
-/// A device card's width: its screen and the room around it.
-const CARD: f32 = CARD_SCREEN + 2.0 * space::X5;
-/// A focused device's screen width.
-const FOCUS_SCREEN: f32 = 240.0;
 /// Recent builds shown at most.
 const RECENT: usize = 8;
 /// Lines an open build log shows.
@@ -134,10 +128,10 @@ pub fn shown_tab(s: &State) -> Tab {
     }
 }
 
-/// The header's line on the Builds and Devices tabs: how busy they are.
+/// How busy the Builds tab is.
 pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
     match shown_tab(s) {
-        Tab::Map | Tab::Machines => None,
+        Tab::Map | Tab::Machines | Tab::Devices => None,
         Tab::Builds => {
             let builds = super::builds(s);
             let running = builds
@@ -157,29 +151,6 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
                     th,
                     "{running} running, {queued} queued",
                     "{running} en curso, {queued} en cola"
-                ),
-            })
-        }
-        Tab::Devices => {
-            let leased = super::leases(s).len();
-            let capacity: u32 = super::hosts(s)
-                .iter()
-                .filter(|(_, h)| h.roles.devices)
-                .map(|(_, h)| h.device_capacity)
-                .sum();
-            Some(match leased {
-                0 => th
-                    .tr("No devices leased. Agents lease one with ftll_device.")
-                    .to_owned(),
-                1 => localized!(
-                    th,
-                    "1 device leased of {capacity}",
-                    "1 dispositivo asignado de {capacity}"
-                ),
-                n => localized!(
-                    th,
-                    "{n} devices leased of {capacity}",
-                    "{n} dispositivos asignados de {capacity}"
                 ),
             })
         }
@@ -216,6 +187,15 @@ pub struct Channel {
     pub words: String,
     /// Whether a person may switch it here.
     pub switchable: bool,
+}
+
+fn leased(th: &Theme, host: &Host) -> String {
+    let n = host.devices_leased;
+    match host.device_capacity {
+        0 if n == 1 => localized!(th, "1 leased", "1 asignado"),
+        0 => localized!(th, "{n} leased", "{n} asignados"),
+        total => localized!(th, "{n} of {total} leased", "{n} de {total} asignados"),
+    }
 }
 
 /// The roles on a machine's tile as channels, like a mixer's: name, lamp, figure. Pressing one
@@ -294,18 +274,14 @@ pub fn channels(s: &State, th: &Theme, machine: &MachineId, host: &Host, admin: 
             on: r.devices,
             busy: host.devices_leased > 0,
             mark: None,
-            figure: if r.devices {
-                format!("{}/{}", host.devices_leased, host.device_capacity)
-            } else {
+            figure: if !r.devices {
                 on_off(false)
+            } else if host.device_capacity == 0 {
+                host.devices_leased.to_string()
+            } else {
+                format!("{}/{}", host.devices_leased, host.device_capacity)
             },
-            words: localized!(
-                th,
-                "Devices, {} of {} leased",
-                "Dispositivos, {} de {} asignados",
-                host.devices_leased,
-                host.device_capacity
-            ),
+            words: format!("{}, {}", th.tr("Devices"), leased(th, host)),
             switchable: admin,
         },
         Channel {
@@ -1013,142 +989,268 @@ pub fn remaining(s: &State, th: &Theme, lease: &Lease) -> String {
     localized!(th, "{minutes} min left", "quedan {minutes} min")
 }
 
-/// One leased device: its live screen, which opens it large, what it is, who holds it.
-fn device_card(s: &State, th: &Theme, lease: &Lease) -> El {
-    let picture = mirror::picture(s, &lease.id);
+fn signal(th: &Theme, picture: &mirror::Picture) -> (Lamp, &'static str) {
+    match picture {
+        mirror::Picture::Waiting => (Lamp::Signal, th.tr("Connecting")),
+        mirror::Picture::Live {
+            interrupted: true, ..
+        } => (Lamp::Offline, th.tr("Interrupted")),
+        mirror::Picture::Failed(_) => (Lamp::Fault, th.tr("Failed")),
+        mirror::Picture::Live { .. } | mirror::Picture::StandIn(_) => (Lamp::Live, th.tr("Live")),
+    }
+}
+
+fn release(th: &Theme, key: &str, lease: &Lease, tone: Tone) -> El {
     let id = lease.id.clone();
+    theme::button(th, key, th.tr("Release"), tone).on_press(move |s: &mut State| s.release_device(id.clone()))
+}
+
+fn device_card(s: &State, th: &Theme, lease: &Lease, height: f32) -> El {
+    let p = brand::palette(th);
+    let picture = mirror::picture(s, &lease.id);
+    let (lamp, status) = signal(th, &picture);
+    let id = &lease.id;
+    let focus = {
+        let id = id.clone();
+        move |s: &mut State| s.focus_device(Some(id.clone()))
+    };
+    let thread = thread_title(s, &lease.thread);
     col()
-        .key(format!("device-{}", lease.id))
-        .w(CARD)
-        .padding(space::X5)
-        .gap(space::X3)
+        .key(format!("device-{id}"))
+        .w(0.)
+        .grow(1.)
+        .items_center()
+        .gap(13.)
+        .child(
+            row()
+                .w_full()
+                .center()
+                .gap(10.)
+                .child(parts::lamp(th, lamp, 7.))
+                .child(
+                    text::clipped(th, lease.model.clone(), brand::BODY.lh(23.))
+                        .shrink()
+                        .color(p.foreground),
+                )
+                .child(
+                    el().border(1., p.border)
+                        .radius(theme::radius::EXCERPT)
+                        .py(3.)
+                        .px(8.)
+                        .child(theme::motion::words(
+                            th,
+                            text::line(th, status, text::TURN_META)
+                                .key(format!("device-status-{id}.{status}"))
+                                .color(p.muted_foreground),
+                        )),
+                ),
+        )
         .child(
             mirror::screen(
                 th,
-                &format!("device-screen-{}", lease.id),
+                &format!("device-screen-{id}"),
                 lease,
                 picture,
-                mirror::Size::Width(CARD_SCREEN),
+                mirror::Size::Height(height),
             )
             .hit()
             .role("button")
-            .on_press(move |s: &mut State| s.focus_device(Some(id.clone()))),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(space::X1)
-                .child(text::clipped(th, lease.model.clone(), text::UI_STRONG).color(th.ink))
-                .child(text::caption(th, mirror::system(lease)).color(th.ink2))
-                .child(text::clipped(th, thread_title(s, &lease.thread), text::UI).color(th.ink2)),
+            .on_press(focus.clone()),
         )
         .child(
             row()
                 .w_full()
-                .gap(space::X2)
-                .center_y()
+                .center()
+                .gap(10.)
                 .child(
-                    text::caption(th, remaining(s, th, lease))
-                        .key(format!("device-left-{}", lease.id))
-                        .color(th.ink3)
-                        .grow(1.0),
+                    text::clipped(th, thread.clone(), brand::geist(14., 400., 21.))
+                        .help(thread)
+                        .shrink()
+                        .color(p.muted_foreground),
                 )
-                .child({
-                    let id = lease.id.clone();
+                .child(
                     theme::button(
                         th,
-                        &format!("device-release-{}", lease.id),
-                        th.tr("Release"),
+                        &format!("device-open-{id}"),
+                        &localized!(th, "Focus", "Ampliar"),
                         Tone::Secondary,
                     )
-                    .on_press(move |s: &mut State| s.release_device(id.clone()))
-                }),
-        )
-}
-
-/// One device filling the tab: its screen at size, the keys, the lease, and the way back.
-fn focused(s: &State, th: &Theme, lease: &Lease) -> El {
-    let picture = mirror::picture(s, &lease.id);
-    row()
-        .key("device-focus")
-        .w_full()
-        .gap(space::X8)
-        .items_start()
-        .child(mirror::screen(
-            th,
-            "device-focus-screen",
-            lease,
-            picture,
-            mirror::Size::Width(FOCUS_SCREEN),
-        ))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .gap(space::X4)
-                .child(
-                    col()
-                        .gap(space::X1)
-                        .child(text::line(th, lease.model.clone(), text::TITLE).color(th.ink))
-                        .child(text::caption(th, mirror::system(lease)).color(th.ink2))
-                        .child(text::para(th, thread_title(s, &lease.thread), text::UI).color(th.ink2))
-                        .child(text::caption(th, remaining(s, th, lease)).color(th.ink3)),
-                )
-                .child(mirror::keys(th, "device-focus-keys", lease))
-                .child(
-                    row()
-                        .gap(space::X2)
-                        .child(
-                            theme::button(th, "device-focus-back", th.tr("All devices"), Tone::Secondary)
-                                .on_press(|s: &mut State| s.focus_device(None)),
-                        )
-                        .child(theme::button(
-                            th,
-                            "device-focus-release",
-                            th.tr("Release"),
-                            Tone::Quiet,
-                        )),
+                    .on_press(focus),
                 ),
         )
+        .child(
+            row()
+                .w_full()
+                .center()
+                .gap(8.)
+                .child(
+                    text::clipped(
+                        th,
+                        format!("{} · {}", mirror::system(s, lease), remaining(s, th, lease)),
+                        text::LIST_META,
+                    )
+                    .key(format!("device-left-{id}"))
+                    .shrink()
+                    .color(p.muted_foreground),
+                )
+                .child(release(th, &format!("device-release-{id}"), lease, Tone::Quiet)),
+        )
 }
 
-/// The Devices tab: every leased device as a live card, then each device host and its room.
-pub fn devices(s: &State, th: &Theme, width: f32) -> El {
+fn focused(s: &State, th: &Theme, lease: &Lease, height: f32) -> El {
+    let p = brand::palette(th);
+    let picture = mirror::picture(s, &lease.id);
+    let (lamp, status) = signal(th, &picture);
+    let caption = format!("{} · {status}", lease.model);
+    theme::motion::page(
+        th,
+        col()
+            .key("device-focus")
+            .w_full()
+            .items_center()
+            .gap(21.)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(10.)
+                    .child(
+                        theme::button(th, "device-focus-back", th.tr("All devices"), Tone::Secondary)
+                            .on_press(|s: &mut State| s.focus_device(None)),
+                    )
+                    .child(
+                        row()
+                            .grow(1.)
+                            .w(0.)
+                            .gap(8.)
+                            .center()
+                            .child(parts::lamp(th, lamp, 7.))
+                            .child(theme::motion::words(
+                                th,
+                                text::clipped(th, caption.clone(), brand::geist(13., 400., 20.))
+                                    .key(format!("device-focus-status.{status}"))
+                                    .help(caption)
+                                    .shrink()
+                                    .color(p.muted_foreground),
+                            )),
+                    )
+                    .child(release(th, "device-focus-release", lease, Tone::Secondary)),
+            )
+            .child(mirror::screen(
+                th,
+                "device-focus-screen",
+                lease,
+                picture,
+                mirror::Size::Height(height),
+            ))
+            .child(mirror::keys(th, "device-focus-keys", lease))
+            .child(
+                text::para(
+                    th,
+                    format!(
+                        "{} · {} · {}",
+                        thread_title(s, &lease.thread),
+                        mirror::system(s, lease),
+                        remaining(s, th, lease)
+                    ),
+                    text::LIST_META,
+                )
+                .color(p.muted_foreground),
+            ),
+    )
+}
+
+fn manage(s: &State, th: &Theme, id: &MachineId) -> El {
+    let can_manage =
+        crate::machines::fleet(s).is_some_and(|f| f.admin) && !crate::machines::is_offline(s, id);
+    let label = if can_manage {
+        localized!(th, "Manage host", "Gestionar equipo")
+    } else {
+        th.tr("Details").to_owned()
+    };
+    let id = id.clone();
+    theme::button(th, &format!("device-manage-{id}"), &label, Tone::Secondary)
+        .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.manage_host(&id, tx))
+}
+
+pub fn devices(s: &State, th: &Theme, width: f32, window_height: f32) -> El {
     let leases = super::leases(s);
+    // Paper sizes the mirrors at a 900 pt window. Keep controls in view as the window shrinks.
+    let height = |full: f32| (full + window_height - 900.).clamp(260., full);
     if let Some(lease) = s
         .fleet
         .focus
         .as_ref()
         .and_then(|id| leases.iter().find(|l| &l.id == id))
     {
-        return focused(s, th, lease);
+        return focused(s, th, lease, height(627.));
     }
-    let mut hosts: Vec<(&MachineId, &Host)> = super::hosts(s)
+    let mut hosts: Vec<_> = super::hosts(s)
         .into_iter()
         .filter(|(_, h)| h.roles.devices)
         .collect();
     hosts.sort_by(|a, b| a.0.cmp(b.0));
-    if hosts.is_empty() {
-        return empty(
-            th,
-            "devices-empty",
-            th.tr("No device hosts"),
-            th.tr("A Mac with Xcode or a machine with the Android SDK can host simulators through Simlock. Turn on Devices on its tile."),
-        );
+    if hosts.is_empty() && leases.is_empty() {
+        return empty(th, "devices-empty", th.tr("No device hosts"),
+            th.tr("A Mac with Xcode or a machine with the Android SDK can host simulators through Simlock. Turn on Devices on its tile."));
     }
-    let columns = ((width / CARD).floor() as usize).max(1);
-    let cards = row()
+    let single = leases
+        .first()
+        .map(|l| &l.host)
+        .filter(|id| leases.iter().all(|l| &l.host == *id));
+    let count = leases.len();
+    let summary = match (count, single) {
+        (0, _) => th
+            .tr("No devices leased. Agents lease one with ftll_device.")
+            .to_owned(),
+        (n, Some(id)) => {
+            let host = crate::machines::name_of(s, id);
+            if n == 1 {
+                localized!(th, "1 active lease on {host}", "1 dispositivo asignado en {host}")
+            } else {
+                localized!(
+                    th,
+                    "{n} active leases on {host}",
+                    "{n} dispositivos asignados en {host}"
+                )
+            }
+        }
+        (n, None) => localized!(th, "{n} active leases", "{n} dispositivos asignados"),
+    };
+    let p = brand::palette(th);
+    let header = row()
+        .w_full()
+        .center_y()
+        .gap(12.)
+        .child(
+            col()
+                .w(0.)
+                .grow(1.)
+                .gap(6.)
+                .child(text::line(th, th.tr("Devices"), brand::PAGE_TITLE).color(p.foreground))
+                .child(theme::motion::words(
+                    th,
+                    text::para(th, summary.clone(), brand::BODY.lh(23.))
+                        .key(format!("device-summary.{summary}"))
+                        .color(p.muted_foreground),
+                )),
+        )
+        .children(
+            single
+                .filter(|id| crate::machines::machine(s, id).is_some())
+                .map(|id| manage(s, th, id)),
+        );
+    let columns = if width >= 580. { 2 } else { 1 };
+    let height = height(488.);
+    let cards = col()
         .key("device-cards")
         .w_full()
-        .flex_wrap()
-        .items_start()
-        .children(leases.iter().enumerate().map(|(i, lease)| {
-            let card = device_card(s, th, lease);
-            if i % columns == 0 {
-                card
-            } else {
-                card.child(el().absolute(0., 0.).w(1.).h_full().fill(th.line))
-            }
+        .gap(21.)
+        .children(leases.chunks(columns).map(|pair| {
+            row()
+                .w_full()
+                .gap(18.)
+                .children(pair.iter().map(|lease| device_card(s, th, lease, height)))
         }));
     let host_rows = col().w_full().children(hosts.into_iter().map(|(id, host)| {
         let labels: Vec<String> = host
@@ -1165,33 +1267,33 @@ pub fn devices(s: &State, th: &Theme, width: f32) -> El {
             .gap(space::X3)
             .center_y()
             .border_sides(theme::glass::BOTTOM, th.line)
-            .child(parts::mark(th, Status::Online))
-            .child(text::line(th, id.to_string(), text::UI_STRONG).color(th.ink))
+            .child(parts::lamp(
+                th,
+                if crate::machines::is_offline(s, id) {
+                    Lamp::Offline
+                } else {
+                    Lamp::Live
+                },
+                7.,
+            ))
             .child(
-                text::caption(
-                    th,
-                    localized!(
-                        th,
-                        "{} of {} leased",
-                        "{} de {} asignados",
-                        host.devices_leased,
-                        host.device_capacity
-                    ),
-                )
-                .color(th.ink2),
+                text::clipped(th, crate::machines::name_of(s, id), text::UI_STRONG)
+                    .color(th.ink)
+                    .shrink(),
             )
+            .child(text::caption(th, leased(th, host)).color(th.ink2))
             .child(el().grow(1.0))
             .child(text::caption(th, labels.join("  ")).color(th.ink3).shrink())
+            .children((single != Some(id)).then(|| manage(s, th, id)))
     }));
-    let mut sections = Vec::new();
-    if !leases.is_empty() {
-        sections.push(("devices-leased", th.tr("Leased"), cards));
-    }
-    sections.push(("devices-hosts", th.tr("Hosts"), host_rows));
-    col().key("devices").w_full().gap(space::X6).children(
-        sections
-            .into_iter()
-            .enumerate()
-            .map(|(i, (key, name, body))| section(th, key, i + 1, name, body)),
+    theme::motion::page(
+        th,
+        col()
+            .key("devices")
+            .w_full()
+            .gap(21.)
+            .child(header)
+            .children((!leases.is_empty()).then_some(cards))
+            .child(section(th, "devices-hosts", 1, th.tr("Hosts"), host_rows)),
     )
 }

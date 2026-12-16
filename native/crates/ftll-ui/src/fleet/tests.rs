@@ -160,11 +160,36 @@ fn a_tile_switch_sets_the_role_for_that_machine_alone() {
 #[test]
 fn a_device_card_opens_its_mirror_large_and_goes_back() {
     let mut rt = runtime(scenes::devices);
+    assert!(rt.find("device-summary.2 active leases on studio").is_some());
+    assert!(rt.find("device-status-ftll-t-copy-1.Connecting").is_some());
     press(&mut rt, "device-screen-ftll-t-copy-1");
     assert_eq!(rt.state.fleet.focus.as_deref(), Some("ftll-t-copy-1"));
     assert!(rt.find("device-focus-screen").is_some());
     press(&mut rt, "device-focus-back");
     assert!(rt.find("device-cards").is_some());
+
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "device-open-ftll-t-stream-1");
+    assert!(rt.find("device-focus-status.Connecting").is_some());
+    let mut fleet = rt.state.store.fleet.clone().unwrap();
+    fleet
+        .activity
+        .leases
+        .retain(|lease| lease.id != "ftll-t-stream-1");
+    rt.update(|s, _| {
+        s.apply(ftll_client::Update::Stream {
+            topic: ftll_client::Topic::Fleet,
+            item: ftll_protocol::StreamItem::Fleet(Box::new(fleet)),
+        });
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("device-summary.1 active lease on studio").is_some());
+    assert!(
+        rt.state.fleet.focus.is_none(),
+        "the remaining device needs its own watch"
+    );
+    press(&mut rt, "device-manage-studio");
+    assert!(rt.find("role-studio-devices").is_some());
 }
 
 #[test]
@@ -175,6 +200,15 @@ fn release_sends_the_commanders_release_for_that_lease() {
         sent.0.lock().unwrap().last(),
         Some(&Command::Fleet(ftll_protocol::fleet::Command::Release {
             lease: "ftll-t-copy-1".into()
+        }))
+    );
+    press(&mut rt, "device-open-ftll-t-stream-1");
+    press(&mut rt, "device-focus-release");
+    assert!(rt.find("device-cards").is_some());
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&Command::Fleet(ftll_protocol::fleet::Command::Release {
+            lease: "ftll-t-stream-1".into()
         }))
     );
 }
@@ -719,6 +753,13 @@ impl Outbox for Glitch {
             if resume.recv().is_ok() {
                 let _ = events.blocking_send(ftll_client::ScreenEvent::Bytes(after));
             }
+            if resume.recv().is_ok() {
+                let _ = events.blocking_send(ftll_client::ScreenEvent::Interrupted);
+            }
+            if resume.recv().is_ok() {
+                let _ = events.blocking_send(ftll_client::ScreenEvent::Watching);
+                let _ = events.blocking_send(ftll_client::ScreenEvent::Bytes(stream));
+            }
             while input.blocking_recv().is_some() {}
         });
         Some((handle, rx))
@@ -761,6 +802,13 @@ fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
         rt.find("device-screen-interrupted").is_some(),
         "no mark on the mirror"
     );
+    resume.send(()).unwrap();
+    until(&mut rt, false);
+    assert!(rt.find("device-screen-interrupted").is_none());
+
+    resume.send(()).unwrap();
+    until(&mut rt, true);
+    assert!(rt.find("device-screen-interrupted").is_some());
     resume.send(()).unwrap();
     until(&mut rt, false);
     assert!(rt.find("device-screen-interrupted").is_none());

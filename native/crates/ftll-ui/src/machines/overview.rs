@@ -18,6 +18,12 @@ pub(super) enum Page {
 }
 
 impl State {
+    pub(crate) fn manage_host(&mut self, id: &ftll_protocol::MachineId, tx: &mut Tx) {
+        self.fleet_tab(crate::fleet::Tab::Machines);
+        self.machines.page = Page::Controls;
+        tx.scroll_into_view(format!("machine-{id}"));
+    }
+
     pub(crate) fn show_fleet_overview(&mut self) {
         self.fleet_tab(crate::fleet::Tab::Machines);
         self.machines.page = Page::Overview;
@@ -234,8 +240,7 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                 Tone::Secondary,
             )
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                s.machines.page = Page::Controls;
-                tx.scroll_into_view(format!("machine-{id}"));
+                s.manage_host(&id, tx);
             }),
         )
 }
