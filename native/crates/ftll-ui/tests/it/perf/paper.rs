@@ -215,21 +215,45 @@ fn onboarding_first_run_hands_off_the_wordmark_and_pairs() {
 )]
 fn onboarding_pairing_pages_only_tick_while_waiting() {
     let _alone = budget_alone();
-    for (name, key, waiting) in [
-        ("ob-connect", "connect-nearby", false),
-        ("ob-connect-link", "connect-link", false),
-        ("ob-connect-asking", "connect-phrase", true),
-        ("ob-connect-refused", "connect-ask-again", false),
-        ("ob-connecting", "connecting", true),
-        ("ob-paired", "step-Done", false),
+    for (name, key, activity) in [
+        ("ob-connect", "connect-nearby", Activity::Still),
+        ("ob-connect-link", "connect-link", Activity::Still),
+        ("ob-connect-asking", "connect-phrase", Activity::Pairing),
+        ("ob-connect-refused", "connect-ask-again", Activity::Still),
+        ("ob-connecting", "connecting", Activity::Pairing),
+        ("ob-paired", "step-Done", Activity::Still),
     ] {
-        page_budget(name, key, waiting);
+        page_budget(name, key, activity);
     }
+}
+
+#[derive(Clone, Copy)]
+enum Activity {
+    Still,
+    Pairing,
+    Thread,
+    Clone,
+}
+
+fn finish_thread(rt: &mut Runtime<State>) {
+    assert!(rt.state.running());
+    let view = rt.state.thread().unwrap();
+    let thread = view.thread.id.clone();
+    let done = ftll_ui::motion::event(
+        ftll_client::Topic::Thread(thread.clone()),
+        view.seq.0 + 1,
+        ftll_protocol::Event::ThreadStatusChanged {
+            thread,
+            status: ftll_protocol::ThreadStatus::Idle,
+        },
+    );
+    rt.update(move |s, tx| ftll_ui::motion::apply(s, done, tx));
+    assert!(!rt.state.running());
 }
 
 /// Time first paint separately so one slow frame cannot disappear among the
 /// settling frames. Only pages with visible activity may run the 12 Hz clock.
-fn page_budget(name: &str, key: &str, waiting: bool) {
+fn page_budget(name: &str, key: &str, activity: Activity) {
     let setup = ftll_ui::scenes::SCENES
         .iter()
         .find(|(scene, _)| *scene == name)
@@ -250,15 +274,28 @@ fn page_budget(name: &str, key: &str, waiting: bool) {
         assert!(rt.find(key).is_some(), "{name} never drew {key}");
         emit(&format!("{name}.first"), 1, first);
         *run = first.max(emit_spread(name, 1, &mut frames).1);
-        if waiting {
+        // A clone has its own progress edge. Isolate it from the sweep behind the sheet.
+        if matches!(activity, Activity::Clone) {
+            finish_thread(&mut rt);
+            rt.frame(FRAME);
+        }
+        if !matches!(activity, Activity::Still) {
             let tick = rt.state.appearance.pacer.tick();
             for _ in 0..120 {
                 rt.frame(FRAME);
             }
             assert_eq!(rt.state.appearance.pacer.tick() - tick, 12, "{name}");
-            rt.set_system_reduced_motion(true);
+        }
+        match activity {
+            Activity::Still => {}
+            Activity::Pairing => rt.set_system_reduced_motion(true),
+            Activity::Thread => finish_thread(&mut rt),
+            Activity::Clone => rt.update(|s, _| {
+                s.scripts.clones[0].state = ftll_protocol::repo::CloneState::Done;
+            }),
         }
         rests(&mut rt, name);
+        assert!(rt.find(key).is_some(), "{name} closed before the idle check");
         if !rt.state.onboarding.open {
             pinned_mark(&rt);
         }
@@ -286,7 +323,7 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("fleet-issues-off", "issue-cleanup-off"),
         ("commander", "chief-cleanup"),
     ] {
-        page_budget(name, key, false);
+        page_budget(name, key, Activity::Still);
     }
 }
 
@@ -298,7 +335,24 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
 fn map_hub_opens_within_a_frame_and_rests_without_remote_traffic() {
     let _alone = budget_alone();
     for name in ["machines-map-local", "machines-map-quiet"] {
-        page_budget(name, "map-construct", false);
+        page_budget(name, "map-construct", Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::add_repo_ -- --nocapture --test-threads=1"
+)]
+fn add_repo_sheets_rest_after_the_thread_and_clone_finish() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("clone-dialog", "clone-preview", Activity::Thread),
+        ("clone-github", "clone-repo-octocat/Hello-World", Activity::Thread),
+        ("clone-limited", "clone-repos-note", Activity::Thread),
+        ("clone-progress", "clone-progress", Activity::Clone),
+    ] {
+        page_budget(name, key, activity);
     }
 }
 
@@ -417,7 +471,7 @@ fn search_and_command_results_paint_within_a_frame_and_rest() {
         ("palette-action", "palette-action-sidebar.toggle"),
         ("palette-no-command", "palette-no-command"),
     ] {
-        page_budget(scene, key, false);
+        page_budget(scene, key, Activity::Still);
     }
 }
 
