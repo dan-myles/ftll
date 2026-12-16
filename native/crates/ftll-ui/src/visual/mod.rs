@@ -366,6 +366,27 @@ impl State {
         source(&found.body)
     }
 
+    fn request_render(&mut self, key: Key, source: Source, retry: bool) -> bool {
+        match self.visuals.renders.get(&key) {
+            None => {}
+            Some(Render::Failed(_)) if retry => {}
+            Some(Render::Shown { image, .. }) if retry && image.error().is_some() => {}
+            _ => return false,
+        }
+        let command = Command::Visual(VisualCommand::Render {
+            source,
+            dark: key.dark,
+            width: key.width,
+            retry,
+        });
+        let Some(id) = self.send(command) else {
+            return false;
+        };
+        self.visuals.asked.insert(id, Asked::Render(key.clone()));
+        self.visuals.renders.insert(key, Render::Asked);
+        true
+    }
+
     /// Opens the visual full size, or closes it.
     pub fn expand_visual(&mut self, item: Option<TurnItemId>) {
         self.visuals.expanded = item.and_then(|id| {
@@ -431,20 +452,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let wanted: Vec<(Key, Source)> = s.visuals.wanted.borrow_mut().drain(..).collect();
     for (key, source) in wanted {
-        if s.visuals.renders.contains_key(&key) {
-            continue;
-        }
-        let command = Command::Visual(VisualCommand::Render {
-            retry: false,
-            source,
-            dark: key.dark,
-            width: key.width,
-        });
-        if let Some(id) = s.send(command) {
-            s.visuals.asked.insert(id, Asked::Render(key.clone()));
-            s.visuals.renders.insert(key, Render::Asked);
-            changed = true;
-        }
+        changed |= s.request_render(key, source, false);
     }
     let fetched: Vec<_> =
         std::mem::take(&mut *s.visuals.fetched.lock().unwrap_or_else(PoisonError::into_inner));
@@ -704,8 +712,8 @@ fn controls(s: &State, th: &Theme, id: &TurnItemId, source: &Source, table: bool
         )
         .on_press(move |s: &mut State| s.save_visual(save.clone(), dark)),
     );
-    if !table && matches!(source, Source::Html { .. }) {
-        let key = format!("visual-source-{id}");
+    let key = format!("visual-source-{id}");
+    if matches!(source, Source::Html { .. }) && (!table || s.transcript.is_expanded(&key)) {
         bar = bar.child(
             source_button(th, &key, s.transcript.is_expanded(&key))
                 .on_press(move |s: &mut State| s.toggle(&key)),
@@ -742,16 +750,27 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
                 s.visuals.width = rect[2];
             }
         });
+    let key = s.visual_key(id, VisualUi::bucket(width), th.dark);
     let content = match item.status {
         ItemStatus::Running => placeholder(th, &source, th.tr("Posting")),
-        ItemStatus::Failed => failed(
-            s,
-            th,
-            id,
-            output.as_deref().unwrap_or(th.tr("The agent's call failed.")),
-            &source,
-        ),
-        ItemStatus::Completed => match &source {
+        // A failed tool call has no local render until the reader requests one.
+        // Its recorded outcome stays intact even if the preview later succeeds.
+        ItemStatus::Failed if s.visuals.shown(&key).is_none() => {
+            if let Some(why) = s.visuals.failed(th, &key) {
+                failed(s, th, id, &why, &source)
+            } else if s.visuals.renders.contains_key(&key) {
+                placeholder(th, &source, th.tr("Rendering"))
+            } else {
+                failed(
+                    s,
+                    th,
+                    id,
+                    output.as_deref().unwrap_or(th.tr("The agent's call failed.")),
+                    &source,
+                )
+            }
+        }
+        ItemStatus::Failed | ItemStatus::Completed => match &source {
             Source::Chart { spec, title } => match ftll_chart::Spec::checked(spec) {
                 Err(why) => failed(s, th, id, &why, &source),
                 Ok(spec) => {
@@ -784,7 +803,6 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
                 }
             },
             Source::Html { html, .. } => {
-                let key = s.visual_key(id, VisualUi::bucket(width), th.dark);
                 if let Some(why) = s.visuals.failed(th, &key) {
                     failed(s, th, id, &why, &source)
                 } else {
@@ -894,34 +912,47 @@ fn failed(s: &State, th: &Theme, id: &TurnItemId, why: &str, source: &Source) ->
         .child(message.child(source_button(th, &key, open).on_press(move |s: &mut State| s.toggle(&key))))
         .children(open.then(|| {
             let raw = source_text(source);
+            let retry = s.visual_key(id, VisualUi::bucket(s.visuals.inline_width()), th.dark);
             col()
                 .w_full()
-                .gap(16.)
+                .gap(24.)
                 .child(code(th, format!("visual-code-{id}"), source))
                 .child(
-                    row().child(
-                        crate::theme::button(
-                            th,
-                            &format!("visual-copy-{id}"),
-                            th.tr("Copy source"),
-                            parts::Tone::Secondary,
+                    row()
+                        .gap(10.)
+                        .child(
+                            crate::theme::button(
+                                th,
+                                &format!("visual-copy-{id}"),
+                                th.tr("Copy source"),
+                                parts::Tone::Secondary,
+                            )
+                            .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(raw.clone())),
                         )
-                        .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(raw.clone())),
-                    ),
+                        .child(
+                            crate::theme::button(
+                                th,
+                                &format!("visual-retry-{id}"),
+                                th.tr("Try again"),
+                                parts::Tone::Secondary,
+                            )
+                            .on_press(move |s: &mut State| {
+                                if let Some(source) = s.visual_source(&retry.item) {
+                                    s.request_render(retry.clone(), source, true);
+                                }
+                            }),
+                        ),
                 )
         }))
 }
 
 /// What a visual card's memo must change with: its render's state and the card's width.
 pub fn memo_key(s: &State, item: &TurnItem, dark: bool) -> Option<(u8, u32, u32)> {
-    let source = source(&item.body)?;
+    source(&item.body)?;
     let width = s.visuals.inline_width();
-    let state = match source {
-        Source::Html { .. } => s
-            .visuals
-            .state_of(&s.visual_key(&item.id, VisualUi::bucket(width), dark)),
-        Source::Chart { .. } => 0,
-    };
+    let state = s
+        .visuals
+        .state_of(&s.visual_key(&item.id, VisualUi::bucket(width), dark));
     Some((state, VisualUi::bucket(width), width.round() as u32))
 }
 

@@ -340,6 +340,10 @@ async fn review_thread_visuals() {
             json!({"action":"html","title":"Data flow","html":"<div class=\"flow\"><div class=\"node\">Device</div> → <div class=\"node\">Construct</div></div>"}),
         ),
         (
+            "retry",
+            json!({"action":"html","title":"Retry preview","html":"<p>Recovered preview</p>"}),
+        ),
+        (
             "failed",
             json!({"action":"chart","title":"Incomplete chart","spec":{"kind":"bar","series":[]}}),
         ),
@@ -397,12 +401,19 @@ async fn review_thread_visuals() {
         examples.push((case, thread.id, item.id));
     }
     let mut desktop = open_desktop(&root, addr).await;
+    let staging = root.join("commander/blobs/tmp");
+    let saved = root.join("saved-staging");
     for (case, thread, item) in examples {
+        if case == "retry" {
+            // Posting warmed the tool width. Block storage for the desktop's wider PNG.
+            std::fs::rename(&staging, &saved).unwrap();
+            std::fs::write(&staging, b"staging unavailable").unwrap();
+        }
         desktop.click("main", &format!("thread-{thread}")).await;
         desktop.wait("main", &format!("title-of-{thread}")).await;
         let target = match case {
             "counts" => "visual-totals",
-            "failed" => "visual-failed",
+            "failed" | "retry" => "visual-failed",
             _ => "visual-picture",
         };
         capture(&mut desktop, &format!("{target}-{item}"), case).await;
@@ -448,6 +459,43 @@ async fn review_thread_visuals() {
                 })
                 .await
                 .expect("close the expanded visual");
+            }
+            "retry" => {
+                let tree = desktop.call("tree", json!({"window":"main"})).await;
+                assert!(
+                    tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+                        e["exiting"] != true && e["text"].as_str().is_some_and(|t| t.contains("storing it"))
+                    }),
+                    "expected the real PNG storage failure"
+                );
+                std::fs::remove_file(&staging).unwrap();
+                std::fs::rename(&saved, &staging).unwrap();
+                desktop.click("main", &format!("visual-source-{item}")).await;
+                let retry = format!("visual-retry-{item}");
+                // The button enters the tree while the growing transcript row still clips it.
+                timeout(WAIT, async {
+                    loop {
+                        desktop.wait("main", &retry).await;
+                        let tree = desktop.call("tree", json!({"window":"main"})).await;
+                        let elements = tree["tree"]["elements"].as_array().unwrap();
+                        let button = elements
+                            .iter()
+                            .find(|e| e["key"] == retry && e["exiting"] != true);
+                        if let Some(path) = button.and_then(|e| e["path"].as_str())
+                            && !elements.iter().any(|e| {
+                                e["moving"] == true && e["path"].as_str().is_some_and(|p| path.starts_with(p))
+                            })
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("the retry button and its transcript row settle");
+                capture(&mut desktop, &retry, "retry-source").await;
+                desktop.click("main", &retry).await;
+                capture(&mut desktop, &format!("visual-picture-{item}"), "retry-recovered").await;
+                desktop.wait("main", &format!("visual-expand-{item}")).await;
             }
             "failed" => {
                 desktop.click("main", &format!("visual-source-{item}")).await;

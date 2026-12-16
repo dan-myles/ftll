@@ -175,13 +175,15 @@ Tables offer **Open in browser** below the preview. Diagrams show the title and 
   served beside it.
 
 While it renders the card holds a quiet placeholder of the height the agent hinted. A failed
-render explains why. View source opens a selectable preview. Copy source keeps the full text.
+render explains why. **View source** opens a selectable preview. **Copy source** keeps the
+full text. **Try again** renders the same source without repeating the agent's tool call.
 A theme flip or a resize (in 40 pt steps) asks for a new
 render; results are bound to the item, theme and width they were asked for. Visuals never fold
 into a finished turn's "Worked for" log: they stay, like the run's last reply.
 
-Run `scripts/e2e/macos.sh up::artifacts::review_thread_visuals` to post a chart, a table,
-a diagram and a failed visual in disposable threads and inspect them in the desktop app.
+Run `scripts/e2e/macos.sh up::artifacts::review_thread_visuals` to inspect a chart, a table,
+a diagram and a failed visual in disposable desktop threads. The test also blocks PNG storage,
+restores it and clicks **Try again** to check that the preview appears.
 Set `FTLL_BRIEF_MOTION=1` to run with the system motion preference.
 
 ## Cost

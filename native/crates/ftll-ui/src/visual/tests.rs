@@ -69,6 +69,22 @@ impl Recorder {
             .collect()
     }
 
+    fn retry(&self, expected: &Source) -> RequestId {
+        let mut sent = std::mem::take(&mut *self.sent.lock().unwrap());
+        assert_eq!(sent.len(), 1, "only the explicit retry should be sent");
+        let (id, command) = sent.remove(0);
+        assert_eq!(
+            command,
+            Command::Visual(VisualCommand::Render {
+                source: expected.clone(),
+                dark: true,
+                width: 760,
+                retry: true,
+            })
+        );
+        id
+    }
+
     fn opens(&self) -> Vec<(RequestId, bool)> {
         let sent = std::mem::take(&mut *self.sent.lock().unwrap());
         sent.into_iter()
@@ -228,6 +244,38 @@ fn a_posted_visual_renders_at_its_width_and_again_when_the_theme_flips() {
         .take_copy_request()
         .expect("Copy source still works while folded");
     assert_eq!(copied.content().text(), scenes::TABLE_HTML);
+
+    rt.set_system_reduced_motion(true);
+    rt.click("visual-source-v1");
+    step(&mut rt);
+    assert!(recorder.renders().is_empty(), "opening source must not retry");
+    rt.click("visual-retry-v1");
+    step(&mut rt);
+    assert!(rt.find("visual-placeholder").is_some());
+    assert!(rt.find("visual-retry-v1").is_none());
+    let retry = recorder.retry(&source);
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request: retry,
+            command: None,
+            error: RpcError::new(ErrorCode::BadRequest, "Storage unavailable"),
+        })
+    });
+    step(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Storage unavailable"))
+    );
+    assert!(rt.find("visual-code-v1").is_some());
+    rt.click("visual-retry-v1");
+    step(&mut rt);
+    rendered(&mut rt, &recorder, recorder.retry(&source), DARK);
+    until_shown(&mut rt, &wakes, "visual-picture-v1");
+    assert!(rt.find("visual-failed-v1").is_none());
+    rt.click("visual-source-v1");
+    step(&mut rt);
+    assert!(rt.find("visual-code-v1").is_none());
 }
 
 #[test]

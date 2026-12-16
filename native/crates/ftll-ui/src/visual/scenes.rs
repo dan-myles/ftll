@@ -145,7 +145,9 @@ pub fn failed_source(s: &mut State) {
 }
 
 pub fn failed(s: &mut State) {
-    let crowded = "<div class=\"grid\">".repeat(3) + "<p>Too deep to lay out in time</p>";
+    let diagram = r#"<div class="flow">
+  <div class="node">Client</div> → <div class="node">Construct</div>
+</div>"#;
     let mut script = Script::default();
     script
         .run("r1", RunStatus::Completed)
@@ -153,7 +155,7 @@ pub fn failed(s: &mut State) {
         .item(
             "v1",
             ItemStatus::Completed,
-            visual(json!({ "action": "html", "title": "Dependency graph", "html": crowded })),
+            visual(json!({ "action": "html", "title": "Dependency graph", "html": diagram })),
         );
     script.apply(s, "Dependency graph");
     let reason = "The render took more than 10 seconds.";
