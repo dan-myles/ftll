@@ -5,6 +5,7 @@
 //! - The GitHub client: a repeated GET is conditional and its 304 answers from what was kept; a 429
 //!   with `retry-after` stops every call until then, without sending any.
 
+mod fleet;
 mod issues;
 mod review;
 
@@ -156,6 +157,7 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
 /// What the fake GitHub saw.
 #[derive(Default)]
 struct Seen {
+    connections: usize,
     requests: Vec<(String, Option<String>, Option<String>)>,
     created: bool,
     branch_tip: Option<String>,
@@ -180,6 +182,7 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                 return;
             };
             let seen = serving.clone();
+            seen.lock().unwrap().connections += 1;
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(
                     move |request: hyper::Request<hyper::body::Incoming>| {
@@ -199,6 +202,7 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                 header("if-none-match"),
                             ));
                             let reply = hyper::Response::builder()
+                                .header("connection", "close")
                                 .header("x-ratelimit-limit", "5000")
                                 .header("x-ratelimit-remaining", "4999")
                                 .header("x-ratelimit-reset", "4102444800");

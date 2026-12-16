@@ -92,7 +92,7 @@ async fn fetch(
     let branch = upstream
         .strip_prefix("origin/")
         .filter(|b| ftll_protocol::repos::branch_ok(b))
-        .ok_or_else(|| conflict("Managed repositories pull from origin"))?;
+        .ok_or_else(|| conflict("The Construct pulls from origin"))?;
     let reference = ftll_protocol::repos::FetchRef::Branch(branch.into());
     let oid = fetch_tip(link, project, reference, refresh).await?;
     let tracking = format!("refs/remotes/{upstream}");
@@ -147,7 +147,7 @@ impl<B: Backend> Orchestrator<B> {
             ))
         })?;
         let before = head(&target.dir).await?;
-        let args = if let Some(link) = self.git.managed_link(&target.common).await? {
+        let args = if let Some(link) = self.git.upstream_link(&target.dir, &target.common).await? {
             fetch(&link, &target.project, &target.dir, &upstream, true).await?;
             ["merge", "--ff-only", "--quiet", "@{u}"]
         } else {
@@ -293,7 +293,12 @@ impl<B: Backend> Orchestrator<B> {
         if default_branch(&root).await.as_deref() != Some(branch.as_str()) {
             return Err("not on its default branch".into());
         }
-        if let Some(link) = self.git.managed_link(&common).await.map_err(|e| e.message)? {
+        if let Some(link) = self
+            .git
+            .upstream_link(&root, &common)
+            .await
+            .map_err(|e| e.message)?
+        {
             fetch(&link, &project.id, &root, upstream, false)
                 .await
                 .map_err(|e| e.message)?;

@@ -417,6 +417,6 @@ esac
         })
         .await
         .unwrap_err();
-    assert!(err.message.contains("GitHub CLI"), "{err:?}");
+    assert!(err.message.contains("no origin"), "{err:?}");
     up.stop();
 }

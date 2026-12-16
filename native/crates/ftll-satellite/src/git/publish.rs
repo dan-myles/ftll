@@ -1,5 +1,5 @@
-//! A checkout under the satellite's managed repository directory sends its push through the
-//! commander. The repository lock stays held from the hook review through the tracking update.
+//! FTLL clones and existing GitHub folders push through the Construct.
+//! Keep the repository lock from hook review through the tracking update.
 //! Worktrees share their repository's common git directory.
 
 use ftll_backend::Backend;
@@ -55,7 +55,7 @@ impl<B: Backend> Orchestrator<B> {
         request: RequestId,
         pr: bool,
     ) -> Result<Option<Managed>, RpcError> {
-        let Some(link) = self.git.managed_link(&target.common).await? else {
+        let Some(link) = self.git.upstream_link(&target.dir, &target.common).await? else {
             return Ok(None);
         };
         let project = target.project.clone();
@@ -105,7 +105,17 @@ impl Managed {
             .output()
             .await
             .map_err(git_error)?;
-        if url.trim() != self.origin
+        let pushes = git(&target.dir, ["remote", "get-url", "--push", "--all", "origin"])
+            .output()
+            .await
+            .map_err(git_error)?;
+        let same = |url: &str| {
+            url == self.origin
+                || RepoKey::remote(url).is_some_and(|key| Some(key) == RepoKey::remote(&self.origin))
+        };
+        if pushes.lines().count() != 1
+            || !same(pushes.trim())
+            || url.trim() != self.origin
             || status.remote.as_deref() != Some("origin")
             || status
                 .upstream
@@ -169,6 +179,7 @@ impl Managed {
             .await
             .ok();
         dry_run(target, branch, previous.as_deref(), &plan, approved, false).await?;
+        self.check(target, status).await?;
         done.pushed = self.publish(target, source, branch, &head, None).await?.pushed;
         let tracking_error = |e: RpcError| {
             conflict(format!(

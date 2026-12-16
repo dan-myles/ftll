@@ -1056,7 +1056,7 @@ impl<B: Backend> Orchestrator<B> {
             .await;
         if verified.is_err() {
             // The bundle leaves out what `origin` has: fetch it, then try again.
-            if let Some(link) = self.git.managed_link(&common).await? {
+            if let Some(link) = self.git.upstream_link(&root, &common).await? {
                 crate::git::pull::fetch_tip(
                     &link,
                     &project.id,

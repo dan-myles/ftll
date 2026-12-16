@@ -73,6 +73,10 @@ pub(super) fn satellite(root: &Path, name: &str, commander: std::net::SocketAddr
         .arg("--data-dir")
         .arg(root.join(name))
         .env("RUST_LOG", "warn,ftll_satellite::mcp=debug");
+    // The Autopilot rehearsal maps GitHub to a local bare repo on the Construct alone.
+    if std::env::var_os("FTLL_AP_TEST").is_some() {
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     let (child, _) = spawn(command, LISTENING, name).expect("the satellite starts");
     Stopping(child)
 }

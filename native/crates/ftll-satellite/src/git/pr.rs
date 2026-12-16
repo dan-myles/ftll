@@ -34,7 +34,7 @@ use crate::store::prs::Row;
 use crate::store::{Batch, now};
 
 impl super::Git {
-    /// A managed copy reads through the commander. Keep the local forge for existing checkouts.
+    /// Read GitHub through the Construct, including folders opened before FTLL managed copies.
     async fn read_pr(
         &self,
         project: &ProjectId,
@@ -44,7 +44,7 @@ impl super::Git {
         fresh: bool,
     ) -> Result<(Option<String>, Option<Detail>), ForgeError> {
         let link = self
-            .managed_link(common)
+            .upstream_link(dir, common)
             .await
             .map_err(|e| ForgeError::Failed(e.message))?;
         if let Some(link) = link {
@@ -63,7 +63,11 @@ impl super::Git {
                 PullRead::Limited => Err(ForgeError::GatewayLimited),
             };
         }
-        let forge = self.forge_for(dir).await;
+        let forge = match self.local_forge(dir).await {
+            Ok(forge) => forge,
+            Err(_) if matches!(selector, PullSelector::Branch(_)) => return Ok((None, None)),
+            Err(error) => return Err(ForgeError::Failed(error.message)),
+        };
         let login = match forge.status().await {
             ftll_protocol::git::Forge::Ready { login } => login,
             _ if matches!(selector, PullSelector::Branch(_)) => return Ok((None, None)),

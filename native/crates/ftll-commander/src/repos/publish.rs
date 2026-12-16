@@ -124,6 +124,8 @@ pub(crate) async fn run(
     let mut done = GitActionDone::default();
     if let (Some(text), Some(base)) = (pr, step.base.as_deref()) {
         let mirrors = &commander.repos().mirrors;
+        // A folder opened on an already-pushed branch may have no mirror yet.
+        mirrors.fetch(&key, &url).await.map_err(internal)?;
         let _held = mirrors.state(&key).lock_owned().await;
         let head = format!("refs/heads/{}", step.branch);
         let oid = super::mirror::git(&mirrors.path(&key), &["rev-parse", "--verify", &head])
