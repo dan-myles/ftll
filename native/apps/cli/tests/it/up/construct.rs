@@ -32,8 +32,8 @@ pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
         // frame. Keep the live tree here and render the visual scenes separately.
         let tree = desktop.call("tree", json!({"window":"main"})).await;
         println!(
-            "Native {name} frame {} at animation time {}",
-            tree["frame"], tree["tree"]["anim_t"]
+            "Native {name} frame {} at animation time {}, reduce motion {}",
+            tree["frame"], tree["tree"]["anim_t"], tree["tree"]["reduced_motion"]
         );
         let path = Path::new(&dir).join(format!("construct-{name}.json"));
         std::fs::write(path, serde_json::to_vec_pretty(&tree["tree"]).unwrap()).unwrap();
@@ -41,34 +41,16 @@ pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
     println!("Construct {name} showed {key}");
 }
 
-/// A covered macOS window can stop presenting halfway through a transition.
-/// Focus and Space still reach the control even when its pointer target is moving.
-pub(super) async fn activate(desktop: &mut Desktop, key: &str) {
-    desktop.wait("main", key).await;
+/// Covered windows process events without advancing their animation clock.
+/// Use the window's own accessibility preference in unattended runs.
+pub(super) async fn open_desktop(root: &Path, addr: std::net::SocketAddr) -> Desktop {
+    let mut desktop = Desktop::open_at(root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    if std::env::var_os("FTLL_BRIEF_MOTION").is_none() {
+        desktop
+            .call("input", json!({"window":"main","prefer":{"reduce_motion":true}}))
+            .await;
+    }
     desktop
-        .call("input", json!({"window":"main", "focus_key":key}))
-        .await;
-    timeout(WAIT, async {
-        loop {
-            let tree = desktop.call("tree", json!({"window":"main"})).await;
-            if tree["tree"]["elements"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["key"] == key && e["exiting"] != true && e["focused"] == true)
-            {
-                break;
-            }
-            desktop
-                .call("input", json!({"window":"main","focus_key":key}))
-                .await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("could not focus {key}"));
-    desktop
-        .call("input", json!({"window":"main","type":"type","text":" "}))
-        .await;
 }
 
 /// The model follows the scripted satellite. The native client and all links are real.
@@ -132,7 +114,7 @@ async fn route_an_idea_and_review_the_brief() {
     .await
     .unwrap();
 
-    let mut desktop = Desktop::open_at(&root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", "chief-open").await;
     desktop.wait("main", "chief-ideas").await;
     let thread = snapshot(&mut app).await.thread.unwrap();
@@ -229,21 +211,17 @@ async fn route_an_idea_and_review_the_brief() {
         .await
         .unwrap();
     capture(&mut desktop, "chief-brief-read", "catch-up").await;
-    if std::env::var_os("FTLL_CHECK_BRIEF_POINTER").is_some() {
-        desktop.dock("1").await;
-        check_read_target(&mut desktop).await;
-    } else {
-        activate(&mut desktop, "chief-brief-read").await;
-    }
+    desktop.dock("1").await;
+    check_read_target(&mut desktop).await;
     desktop.wait("main", "brief-construct").await;
     capture(&mut desktop, "decision-diagram-0", "brief").await;
-    activate(&mut desktop, "brief-review-decision").await;
+    desktop.click("main", "brief-review-decision").await;
     let key = entry.key;
-    activate(&mut desktop, &format!("option-{key}-0-0")).await;
-    activate(&mut desktop, &format!("option-{key}-0-1")).await;
+    desktop.click("main", &format!("option-{key}-0-0")).await;
+    desktop.click("main", &format!("option-{key}-0-1")).await;
     let submit = format!("submit-{key}");
     capture(&mut desktop, &submit, "decision").await;
-    activate(&mut desktop, &submit).await;
+    desktop.click("main", &submit).await;
     let answer = timeout(WAIT, async {
         loop {
             if let Some(answer) = commander
@@ -268,12 +246,12 @@ async fn route_an_idea_and_review_the_brief() {
     desktop.quit().await;
 }
 
-/// Repeat the pointer path in an exposed desktop window. Escape returns
+/// Click the center of the painted control three times. Escape returns
 /// to the conversation without dismissing the brief.
 async fn check_read_target(desktop: &mut Desktop) {
     for pass in 1..=3 {
         desktop.wait("main", "chief-brief-read").await;
-        let mut initial = None;
+        let mut first = true;
         let mut last = None;
         let (frame, rect) = timeout(WAIT, async {
             loop {
@@ -288,11 +266,11 @@ async fn check_read_target(desktop: &mut Desktop) {
                 let rect = &button["rect"];
                 let target = &button["target"];
                 let alpha = button["opacity"].as_f64().unwrap();
-                if initial.is_none() {
+                if first {
                     println!(
                         "Read {pass} started on frame {frame}, rect {rect}, target {target}, opacity {alpha}"
                     );
-                    initial = Some(frame);
+                    first = false;
                 }
                 last = Some((frame, rect.clone(), target.clone(), alpha));
                 if alpha >= 0.99 && (target.is_null() || target == rect) {

@@ -14,8 +14,8 @@ touch "$root/out" "$root/err"
 environment=(--env FTLL_KEYCHAIN=file --env "FTLL_DATA_DIR=$FTLL_DATA_DIR" --env "FTLL_CONFIG_DIR=$FTLL_CONFIG_DIR")
 if [[ ${1:-} == up::construct::* ]]; then
     environment+=(--env "HOME=$root" --env FTLL_PORT=0)
-    if [[ -n ${FTLL_CHECK_BRIEF_POINTER:-} ]]; then
-        environment+=(--env FTLL_CHECK_BRIEF_POINTER=1)
+    if [[ -n ${FTLL_BRIEF_MOTION:-} ]]; then
+        environment+=(--env FTLL_BRIEF_MOTION=1)
     fi
     if [[ -n ${FTLL_KEEP_UI_RUN:-} ]]; then
         environment+=(--env "FTLL_KEEP_UI_RUN=$FTLL_KEEP_UI_RUN")

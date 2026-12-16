@@ -524,8 +524,9 @@ What is reuse (the captain machinery, §4) and what is new:
   `scripts/e2e/macos.sh up::construct::route_an_idea_and_review_the_brief` to open the
   desktop, withdraw an idea, edit and discard a profile, pause and resume, then change a
   decision in the brief. Set `FTLL_KEEP_UI_RUN` to an absolute directory to save each live UI tree.
-  With the window visible, set `FTLL_CHECK_BRIEF_POINTER=1` to open the brief three times
-  by clicking the center of Read. The test logs AppKit visibility and the frame numbers.
+  The test clicks the center of Read three times and logs AppKit visibility and frame numbers.
+  It uses reduced motion so the path also works behind another window. Set `FTLL_BRIEF_MOTION=1`
+  with the window visible to check the animated transition.
   The keyboard path works even when macOS stops presenting a covered window.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
