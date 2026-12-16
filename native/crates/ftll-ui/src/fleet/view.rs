@@ -34,6 +34,15 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     tabs
 }
 
+pub(crate) fn running_threads(fleet: &ftll_protocol::machine::Fleet) -> Option<u64> {
+    fleet
+        .machines
+        .iter()
+        .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
+        .map(|m| m.machine.load.map(|load| u64::from(load.running_runs)))
+        .sum::<Option<u64>>()
+}
+
 /// The fleet stays visible in the count even when a tab hides the map.
 pub fn switch(s: &State, th: &Theme) -> Option<El> {
     let fleet = s.store.fleet.as_ref()?;
@@ -41,12 +50,7 @@ pub fn switch(s: &State, th: &Theme) -> Option<El> {
     let active = shown_tab(s);
     let ink = brand::palette(th);
     let count = fleet.machines.len();
-    let running = fleet
-        .machines
-        .iter()
-        .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
-        .map(|m| m.machine.load.map(|load| u64::from(load.running_runs)))
-        .sum::<Option<u64>>();
+    let running = running_threads(fleet);
     let machines = if count == 1 {
         localized!(th, "1 machine", "1 equipo")
     } else {

@@ -11,7 +11,7 @@ use super::fleet;
 use crate::app::State;
 use crate::theme::dither;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, icon, parts, size, space, text};
+use crate::theme::{self, Theme, glass, icon, parts, size, space, text};
 use crate::widgets;
 
 /// The key of the sheet's glass, as the blur slot knows it.
@@ -121,146 +121,214 @@ fn pair_roles(th: &Theme, pair: &super::Pair) -> El {
     block
 }
 
-fn pair(s: &State, th: &Theme) -> Option<El> {
-    let pair = s.machines.pair.as_ref()?;
-    let app = pair.role == Role::Client;
-    let picker = parts::segmented_on(
-        th,
-        "pair-role",
-        &[th.tr("Machine"), th.tr("App")],
-        usize::from(app),
-        |s: &mut State, i| s.pair(if i == 0 { Role::Satellite } else { Role::Client }),
-    );
-    let how = if app {
-        th.tr(
-            "In the app on the other device, choose Connect to a construct and paste this link, or scan it.",
-        )
-    } else {
-        th.tr("Copy this command and run it on the other machine, then start its satellite there. It joins under the name it runs as.")
-    };
-    let body = match (&pair.pairing, &pair.error) {
-        (Some(pairing), _) => {
-            let link = pairing.link.clone();
-            let minutes = (pairing.expires - s.sidebar.now()).max(0) / 60_000;
-            let expires = match minutes {
-                0 => th.tr("Works once, for less than a minute more.").to_owned(),
-                1 => th.tr("Works once, for the next minute.").to_owned(),
-                n => localized!(
-                    th,
-                    "Works once, for the next {n} minutes.",
-                    "Un solo uso durante los próximos {n} minutos."
-                ),
-            };
-            let copied = if app {
-                link.clone()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PairView {
+    Link,
+    Options,
+    Code,
+}
+
+impl State {
+    fn copy_pair(&mut self, tx: &mut Tx, command: bool) {
+        if let Some(pairing) = self.machines.pair.as_ref().and_then(|p| p.pairing.as_ref())
+            && pairing.expires > self.sidebar.now()
+        {
+            tx.copy(if command {
+                format!("ftll join '{}'", pairing.link)
             } else {
-                format!("ftll join '{link}'")
-            };
-            col()
-                .w_full()
-                .gap(space::X4)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X5)
-                        .child(parts::qr(th, &link, parts::QR_MODULE).unwrap_or_else(el))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(0.0)
-                                .gap(space::X3)
-                                .child(text::para(th, how, text::READ).color(th.ink2))
-                                .child(parts::link_text(th, &link))
-                                .child(
-                                    text::para(th, expires, text::UI)
-                                        .key("pair-expires")
-                                        .color(th.ink3),
-                                )
-                                .children(pairing.warning.as_ref().map(|warning| {
-                                    row()
-                                        .w_full()
-                                        .gap(space::X2)
-                                        .child(parts::mark(th, Status::Failed))
-                                        .child(
-                                            text::para(th, warning.clone(), text::UI)
-                                                .color(th.ink)
-                                                .grow(1.0)
-                                                .shrink(),
-                                        )
-                                })),
-                        ),
-                )
-                .child(parts::sheet_actions(th).children(vec![
-                    theme::button(
-                        th,
-                        "pair-copy",
-                        if app { th.tr("Copy link") } else { th.tr("Copy command") },
-                        Tone::Secondary,
-                    )
-                    .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copied.clone())),
-                    theme::button_keys(th, "pair-done", th.tr("Done"), Tone::Primary, Keys::Text("esc"))
-                        .on_press(State::close_pair),
-                ]))
+                pairing.link.clone()
+            });
         }
-        (None, Some(error)) => col()
-            .w_full()
-            .gap(space::X3)
-            .child(
-                row()
-                    .key("pair-error")
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, Status::Failed))
-                    .child(
-                        text::para(th, error.clone(), text::READ)
-                            .color(th.ink)
-                            .grow(1.0)
-                            .shrink(),
-                    ),
-            )
-            .child(parts::sheet_actions(th).children(vec![
-                theme::button(th, "pair-done", th.tr("Close"), Tone::Secondary).on_press(State::close_pair),
-            ])),
-        (None, None) => col().w_full().child(
-            text::para(th, th.tr("Asking the construct for a link…"), text::READ)
-                .key("pair-asking")
-                .color(th.ink3),
+    }
+}
+
+fn toggle_pair(th: &Theme, key: &str, label: &str, target: PairView) -> El {
+    theme::button(th, key, label, Tone::Quiet).on_press(move |s: &mut State| {
+        if let Some(pair) = &mut s.machines.pair {
+            pair.view = if pair.view == target {
+                PairView::Link
+            } else {
+                target
+            };
+        }
+    })
+}
+
+fn pair_field(th: &Theme, pairing: &ftll_protocol::machine::Pairing, remaining: i64, reveal: bool) -> El {
+    let p = brand::palette(th);
+    let minutes = remaining / 60_000;
+    let expires = match minutes {
+        0 => th.tr("Works once, for less than a minute more.").to_owned(),
+        1 => th.tr("Works once, for the next minute.").to_owned(),
+        n => localized!(
+            th,
+            "Works once, for the next {n} minutes.",
+            "Un solo uso durante los próximos {n} minutos."
         ),
     };
-    Some(
-        col()
-            .key("pair-dialog")
-            .role("dialog")
-            .label(if app {
-                th.tr("Pair an app")
-            } else {
-                th.tr("Pair a machine")
-            })
-            .w(size::DIALOG + space::X12 * 2.0)
-            .gap(space::X4)
+    let link = &pairing.link;
+    let app = pairing.role == Role::Client;
+    let reveal_label = if reveal {
+        th.tr("Hide").to_owned()
+    } else {
+        localized!(th, "Show link and QR", "Ver enlace y QR")
+    };
+    let mut field = col().w_full().gap(8.).child(
+        row()
+            .w_full()
+            .center_y()
             .child(
-                row()
-                    .w_full()
-                    .gap(space::X3)
-                    .center_y()
-                    .child(
-                        title(
-                            th,
-                            if app {
-                                th.tr("Pair an app")
-                            } else {
-                                th.tr("Pair a machine")
-                            },
-                        )
-                        .grow(1.0),
-                    )
-                    .child(picker),
+                text::line(th, th.tr("Pairing link"), brand::geist(14., 500., 21.))
+                    .color(p.foreground)
+                    .grow(1.),
             )
-            .children((!app).then(|| pair_roles(th, pair)))
-            .child(body),
+            .children((!app).then(|| {
+                theme::button(th, "pair-command", th.tr("Copy command"), Tone::Quiet)
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_pair(tx, true))
+            }))
+            .child(toggle_pair(th, "pair-reveal", &reveal_label, PairView::Code)),
+    );
+    field = if reveal {
+        field
+            .child(row().w_full().center().children(parts::qr(th, link, 3.)))
+            .child(parts::link_text(th, link))
+    } else {
+        field.child(
+            row()
+                .key("pair-masked")
+                .w_full()
+                .center_y()
+                .min_h(44.)
+                .py(11.)
+                .px(14.)
+                .radius(brand::RADIUS_FIELD)
+                .fill(p.well)
+                .border(1., p.input)
+                .child(
+                    text::line(th, "ftll://••••••••••••••••", brand::mono(14., 400., 22.))
+                        .color(p.foreground),
+                ),
+        )
+    };
+    let how = if app {
+        localized!(
+            th,
+            "Choose Connect to a construct on the other device and paste this link.",
+            "Elige Conectar a un constructo en el otro dispositivo y pega este enlace."
+        )
+    } else {
+        localized!(
+            th,
+            "On the other machine, run ftll join with this link, then start its satellite.",
+            "En el otro equipo, ejecuta ftll join con este enlace e inicia su satélite."
+        )
+    };
+    col().w_full().gap(12.).child(field).child(
+        text::para(th, format!("{how} {expires}"), brand::geist(14., 400., 21.))
+            .key("pair-expires")
+            .color(p.muted_foreground),
     )
+}
+
+fn pair(s: &State, th: &Theme) -> Option<El> {
+    let pair = s.machines.pair.as_ref()?;
+    let p = brand::palette(th);
+    let app = pair.role == Role::Client;
+    let title = if app {
+        th.tr("Pair an app")
+    } else {
+        th.tr("Pair a machine")
+    };
+    let mut sheet = panel(th, "pair-dialog", title.to_owned());
+    if pair.view == PairView::Options {
+        let picker = parts::segmented_on(
+            th,
+            "pair-role",
+            &[th.tr("Machine"), th.tr("App")],
+            usize::from(app),
+            |s: &mut State, i| {
+                s.pair(if i == 0 { Role::Satellite } else { Role::Client });
+                if let Some(pair) = &mut s.machines.pair {
+                    pair.view = PairView::Options;
+                }
+            },
+        );
+        sheet = sheet.child(picker).children((!app).then(|| pair_roles(th, pair)));
+    }
+    let mut actions = parts::sheet_actions(th)
+        .pt(18.)
+        .gap(9.)
+        .flex_wrap()
+        .child(toggle_pair(
+            th,
+            "pair-options",
+            if pair.view == PairView::Options {
+                th.tr("Done")
+            } else {
+                th.tr("Options")
+            },
+            PairView::Options,
+        ))
+        .child(el().grow(1.))
+        .child(
+            parts::Button::new(th.tr("Cancel"))
+                .large()
+                .tone(Tone::Quiet)
+                .build(th)
+                .key("pair-done")
+                .on_press(State::close_pair),
+        );
+    if let Some(pairing) = &pair.pairing {
+        let remaining = pairing.expires - s.sidebar.now();
+        if remaining <= 0 {
+            return Some(
+                sheet
+                    .child(
+                        text::para(
+                            th,
+                            localized!(th, "This link has expired.", "Este enlace ha caducado."),
+                            text::UI,
+                        )
+                        .color(p.muted_foreground),
+                    )
+                    .child(
+                        actions.child(
+                            theme::button(
+                                th,
+                                "pair-refresh",
+                                &localized!(th, "New link", "Nuevo enlace"),
+                                Tone::Primary,
+                            )
+                            .on_press(State::ask_pair),
+                        ),
+                    ),
+            );
+        }
+        if pair.view != PairView::Options {
+            sheet = sheet.child(pair_field(th, pairing, remaining, pair.view == PairView::Code));
+        }
+        if let Some(warning) = &pairing.warning {
+            sheet = sheet.child(parts::failure(th, warning.clone()).key("pair-warning"));
+        }
+        actions = actions.child(
+            parts::Button::new(th.tr("Copy link"))
+                .large()
+                .tone(Tone::Primary)
+                .keys(Keys::Return)
+                .build(th)
+                .key("pair-copy")
+                .on_press_tx(|s: &mut State, tx: &mut Tx| s.copy_pair(tx, false)),
+        );
+    } else if let Some(error) = &pair.error {
+        sheet = sheet.child(parts::failure(th, error.clone()).key("pair-error"));
+    } else {
+        sheet = sheet.child(
+            text::para(th, th.tr("Asking the construct for a link…"), text::READ)
+                .key("pair-asking")
+                .color(p.muted_foreground),
+        );
+    }
+    Some(sheet.child(actions))
 }
 
 fn approve(s: &State, th: &Theme) -> Option<El> {
@@ -747,7 +815,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         content,
         State::close_machines_dialog,
         State::admit_machines,
-        if s.machines.action.is_some() || s.connect_dialog() {
+        if s.machines.action.is_some() || s.connect_dialog() || s.machines.pair.is_some() {
             glass::dialog
         } else {
             glass::sheet
@@ -770,6 +838,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     match key.key {
         Key::Escape => {
             s.close_machines_dialog();
+            true
+        }
+        Key::Enter if s.machines.pair.is_some() => {
+            s.copy_pair(tx, false);
             true
         }
         Key::Enter if s.connect_dialog() => {

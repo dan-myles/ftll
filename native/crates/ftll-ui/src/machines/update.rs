@@ -4,15 +4,16 @@
 //! its own after a rollback, which the commander's answer and the build it announces show).
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::machine::{Machine, MachineStatus};
 use ftll_protocol::update::build_of;
 use ftll_protocol::{Command, MachineId};
-use rune::El;
+use rune::{El, col, row};
 
 use super::{Asked, fleet};
 use crate::app::State;
-use crate::theme::parts::Tone;
-use crate::theme::{self, Theme};
+use crate::theme::parts::{Lamp, Tone};
+use crate::theme::{self, Theme, glass, motion, parts, text};
 
 /// Whether `machine` runs another build than its commander: both name one, and they differ.
 pub fn behind(s: &State, machine: &Machine) -> bool {
@@ -66,31 +67,29 @@ impl State {
 
     /// Hands `machine` the commander's build.
     pub fn update_machine(&mut self, machine: MachineId) {
-        if self.machines.updating.insert(machine.clone(), false).is_some() {
+        if !eligible(self).any(|m| m.id == machine) {
             return;
         }
-        self.ask(
+        self.send_update(machine);
+    }
+
+    fn send_update(&mut self, machine: MachineId) {
+        let request = self.ask(
             Command::Update(ftll_protocol::update::Command::Machine {
                 machine: machine.clone(),
             }),
-            Asked::Update(machine),
+            Asked::Update(machine.clone()),
         );
+        if request.is_some() {
+            self.machines.updating.insert(machine, false);
+        }
     }
 
     /// Hands every online machine on another build the commander's.
     pub fn update_all(&mut self) {
-        let behind: Vec<MachineId> = fleet(self)
-            .map(|f| {
-                f.machines
-                    .iter()
-                    .map(|m| &m.machine)
-                    .filter(|m| m.status == MachineStatus::Online && behind(self, m))
-                    .map(|m| m.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let behind: Vec<_> = eligible(self).map(|m| m.id.clone()).collect();
         for machine in behind {
-            self.update_machine(machine);
+            self.send_update(machine);
         }
     }
 
@@ -129,13 +128,17 @@ pub fn button(s: &State, th: &Theme, machine: &Machine) -> Option<El> {
             theme::button(th, &format!("update-{id}"), th.tr("Updating"), Tone::Quiet).disabled(true),
         );
     }
-    let online = machine.status == MachineStatus::Online;
-    Some(
-        theme::button(th, &format!("update-{id}"), th.tr("Update"), Tone::Secondary)
-            .help(th.tr("Install this construct's build on it and restart it; it goes back to its own if the new one doesn't start").to_owned())
-            .disabled(!online)
-            .on_press(move |s: &mut State| s.update_machine(id.clone())),
-    )
+    let button = theme::button(th, &format!("update-{id}"), th.tr("Update"), Tone::Secondary);
+    Some(if machine.status == MachineStatus::Online {
+        button.help(th.tr("Install this construct's build on it and restart it; it goes back to its own if the new one doesn't start").to_owned())
+            .on_press(move |s: &mut State| s.update_machine(id.clone()))
+    } else {
+        button.disabled(true).opacity(0.55).help(localized!(
+            th,
+            "Reconnect this machine to update it.",
+            "Vuelve a conectar este equipo para actualizarlo."
+        ))
+    })
 }
 
 /// "Install OpenCode 2.4.6" on a card whose OpenCode isn't one FTLL supports, or that it is.
@@ -166,20 +169,133 @@ pub fn opencode_button(s: &State, th: &Theme, m: &ftll_protocol::machine::FleetM
     )
 }
 
-/// "Update all", for the screen's header, when two or more online machines are on another build.
+fn eligible(s: &State) -> impl Iterator<Item = &Machine> {
+    fleet(s)
+        .filter(|f| f.admin)
+        .into_iter()
+        .flat_map(|f| &f.machines)
+        .map(|m| &m.machine)
+        .filter(|m| {
+            m.status == MachineStatus::Online && behind(s, m) && !s.machines.updating.contains_key(&m.id)
+        })
+}
+
 pub fn all(s: &State, th: &Theme) -> Option<El> {
-    let count = fleet(s)?
-        .machines
-        .iter()
-        .filter(|m| m.machine.status == MachineStatus::Online && behind(s, &m.machine))
-        .count();
+    let count = eligible(s).count();
     (count >= 2).then(|| {
-        theme::button(
-            th,
-            "update-all",
-            &localized!(th, "Update {count} machines", "Actualizar {count} equipos"),
-            Tone::Secondary,
-        )
-        .on_press(State::update_all)
+        let title = if count == 2 {
+            localized!(th, "Update both", "Actualizar ambos")
+        } else {
+            localized!(th, "Update {count} machines", "Actualizar {count} equipos")
+        };
+        theme::button(th, "update-all", &title, Tone::Primary).on_press(State::update_all)
     })
+}
+
+pub(super) fn page(s: &State, th: &Theme, fleet: &ftll_protocol::machine::Fleet) -> El {
+    let p = brand::palette(th);
+    let name = &fleet.commander;
+    let build = fleet.software.as_deref().and_then(build_of);
+    let line = match build {
+        Some(id) => localized!(th, "{name} runs build {id}.", "{name} usa la versión {id}."),
+        None => localized!(
+            th,
+            "{name} hasn’t reported a build.",
+            "{name} no ha indicado su versión."
+        ),
+    };
+    let header = row()
+        .w_full()
+        .gap(12.)
+        .center_y()
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .gap(6.)
+                .child(
+                    text::para(
+                        th,
+                        localized!(th, "Update machines", "Actualizar equipos"),
+                        brand::PAGE_TITLE,
+                    )
+                    .color(p.foreground),
+                )
+                .child(
+                    text::para(th, line, brand::BODY.lh(23.))
+                        .key("fleet-build")
+                        .color(p.muted_foreground),
+                ),
+        )
+        .children(all(s, th));
+    let mut rows = col().w_full();
+    let mut machines: Vec<_> = fleet.machines.iter().collect();
+    machines.sort_by_key(|m| (m.machine.status != MachineStatus::Online, !behind(s, &m.machine)));
+    for m in machines {
+        let machine = &m.machine;
+        let id = &machine.id;
+        let online = machine.status == MachineStatus::Online;
+        let different = behind_words(s, machine);
+        let current = build.is_some() && build == build_of(&machine.software);
+        let (lamp, label) = if !online {
+            (Lamp::Offline, th.tr("Offline").to_owned())
+        } else if let Some(reason) = different {
+            (Lamp::Signal, reason)
+        } else if current {
+            (Lamp::Live, localized!(th, "Current", "Actual"))
+        } else {
+            (
+                Lamp::Unavailable,
+                localized!(th, "Build unknown", "Versión desconocida"),
+            )
+        };
+        let action = button(s, th, machine).or_else(|| {
+            (current && online).then(|| {
+                row()
+                    .px(8.)
+                    .py(3.)
+                    .radius(theme::radius::EXCERPT)
+                    .border(1., p.border)
+                    .child(
+                        text::line(th, th.tr("Up to date"), brand::mono(12., 400., 18.))
+                            .color(p.muted_foreground),
+                    )
+            })
+        });
+        rows = rows.child(
+            row()
+                .w_full()
+                .min_h(68.)
+                .center_y()
+                .gap(13.)
+                .border_sides(glass::TOP, p.border)
+                .key(format!("fleet-version-{id}"))
+                .child(parts::lamp(th, lamp, 7.))
+                .child(
+                    col()
+                        .w(0.)
+                        .grow(1.)
+                        .gap(3.)
+                        .child(
+                            text::clipped(th, machine.display_name(), brand::geist(15., 500., 23.))
+                                .color(p.foreground),
+                        )
+                        .child(
+                            text::para(th, label, brand::geist(13., 400., 20.))
+                                .key(format!("build-status-{id}"))
+                                .color(p.muted_foreground),
+                        ),
+                )
+                .children(action),
+        );
+    }
+    motion::page(
+        th,
+        col()
+            .key("fleet-updates")
+            .w_full()
+            .gap(21.)
+            .child(header)
+            .child(rows),
+    )
 }

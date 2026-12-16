@@ -168,6 +168,10 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         Some("3 machines · 4 threads")
     );
     press(&mut rt, "fleet-tabs-Machines");
+    assert_eq!(text(&rt, "overview-online").as_deref(), Some("2 / 3"));
+    assert_eq!(text(&rt, "overview-threads").as_deref(), Some("4"));
+    assert_eq!(label(&rt, "manage-pi").as_deref(), Some("Details"));
+    press(&mut rt, "manage-studio");
     // O2: the page leads with the connection; the count follows it.
     assert_eq!(
         text(&rt, "machines-fact").as_deref(),
@@ -317,6 +321,7 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
         Some("1 machine · 0 threads")
     );
     press(&mut rt, "fleet-tabs-Machines");
+    press(&mut rt, "manage-this-mac");
     assert!(
         text(&rt, "machines-count").is_some_and(|count| count.contains("1 machine · Iris runs your threads")),
         "{:?}",
@@ -365,8 +370,25 @@ fn pairing_shows_the_commanders_link_and_drops_a_stale_answer() {
             pairing: pairing(new),
         },
     );
+    assert!(rt.find("pair-masked").is_some());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some(new) || e.text.as_deref() == Some(new))
+    );
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.take_copy_request().as_deref(), Some(new));
+    press(&mut rt, "pair-reveal");
     assert!(rt.find("pairing-qr").is_some(), "the link as a QR code");
     assert_eq!(label(&rt, "pairing-link").as_deref(), Some(new));
+    press(&mut rt, "pair-reveal");
+    assert!(element(&rt, "pairing-link").is_none());
+    rt.update(|s, _| s.sidebar.clock = Some(crate::scenes::SCENE_EPOCH + 6 * 3_600_000));
+    rt.frame(0.);
+    key(&mut rt, Key::Enter);
+    assert!(rt.take_copy_request().is_none());
+    press(&mut rt, "pair-refresh");
+    assert!(rt.find("pair-asking").is_some());
     key(&mut rt, Key::Escape);
     assert!(rt.state.machines.pair.is_none(), "Escape closes it");
 }
@@ -499,6 +521,7 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
     assert!(rt.find("preparing-checkout").is_some());
     press(&mut rt, "rail-machines");
     press(&mut rt, "fleet-tabs-Machines");
+    press(&mut rt, "manage-studio");
     assert_eq!(
         text(&rt, "machine-preparing-studio").as_deref(),
         Some("Preparing acme/website")
@@ -590,6 +613,48 @@ fn a_machine_on_another_build_updates_and_says_so_until_it_is_back() {
     rt.frame(3.0 / 60.0);
     assert!(rt.find("update-studio").is_none(), "on the construct's build");
     assert!(rt.state.machines.updating.is_empty());
+}
+
+#[test]
+fn overview_counts_live_work_and_updates_only_online_mismatches() {
+    let (mut rt, recorder) = runtime(crate::fleet::scenes::machines);
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "fleet-overview");
+    assert_eq!(text(&rt, "overview-builds").as_deref(), Some("2"));
+    assert_eq!(text(&rt, "overview-devices").as_deref(), Some("2"));
+    rt.update(|s, _| {
+        scenes::versions(s);
+        s.show_fleet_overview();
+        s.store.fleet.as_mut().unwrap().machines[1].machine.load = None;
+    });
+    rt.frame(0.);
+    assert_eq!(text(&rt, "overview-threads").as_deref(), Some("–"));
+    recorder.sent.lock().unwrap().clear();
+    press(&mut rt, "show-updates");
+    let top = element(&rt, "fleet-updates").unwrap().rect;
+    rt.frame(0.25);
+    assert_eq!(top, element(&rt, "fleet-updates").unwrap().rect);
+    assert_eq!(text(&rt, "build-status-this-mac").as_deref(), Some("Current"));
+    assert_eq!(text(&rt, "build-status-pi").as_deref(), Some("Offline"));
+    assert_eq!(label(&rt, "update-all").as_deref(), Some("Update both"));
+    press(&mut rt, "update-all");
+    assert_eq!(
+        *recorder.sent.lock().unwrap(),
+        ["studio", "forge"]
+            .map(|id| Command::Update(ftll_protocol::update::Command::Machine { machine: id.into() }))
+    );
+    assert!(element(&rt, "update-all").is_none());
+    press(&mut rt, "update-pi");
+    assert_eq!(
+        recorder.sent.lock().unwrap().len(),
+        2,
+        "offline machines stay disabled"
+    );
+    assert_eq!(label(&rt, "update-forge").as_deref(), Some("Updating"));
+    press(&mut rt, "fleet-overview");
+    rt.update(|s, _| s.store.fleet.as_mut().unwrap().admin = false);
+    rt.frame(0.);
+    assert!(element(&rt, "pair-machine").is_none() && element(&rt, "show-updates").is_none());
 }
 
 // Host picker (U6)
@@ -1080,6 +1145,30 @@ fn the_pair_sheet_offers_presets_and_custom_roles_each_with_its_own_link() {
     rt.frame(0.);
     rt.settle_all();
     press(&mut rt, "pair-machine");
+    let link = "ftll://local/#example";
+    reply(
+        &mut rt,
+        "r1",
+        Reply::Pairing {
+            pairing: machine::Pairing {
+                role: Role::Satellite,
+                link: link.into(),
+                scopes: Vec::new(),
+                expires: crate::scenes::SCENE_EPOCH + 5 * 3_600_000,
+                fingerprint: String::new(),
+                warning: Some("Loopback only".into()),
+            },
+        },
+    );
+    assert!(rt.find("pair-warning").is_some());
+    press(&mut rt, "pair-command");
+    assert_eq!(
+        rt.take_copy_request().as_deref(),
+        Some("ftll join 'ftll://local/#example'")
+    );
+    press(&mut rt, "pair-copy");
+    assert_eq!(rt.take_copy_request().as_deref(), Some(link));
+    press(&mut rt, "pair-options");
     let fleet = |recorder: &Recorder| match last(recorder) {
         Command::Machine(machine::Command::DevicePair { fleet, .. }) => fleet,
         other => panic!("{other:?}"),
@@ -1110,8 +1199,7 @@ fn the_pair_sheet_offers_presets_and_custom_roles_each_with_its_own_link() {
         Some(vec![Duty::Threads, Duty::Builds, Duty::ThreeD])
     );
     // An app's link carries no roles, and the sheet shows none.
-    rt.update(|s: &mut State, _| s.pair(Role::Client));
-    rt.frame(1.0 / 60.0);
+    press(&mut rt, "pair-role-App");
     assert_eq!(fleet(&recorder), None);
     assert!(rt.find("pair-roles").is_none());
 }

@@ -448,6 +448,7 @@ pub const SCENES: &[Scene] = &[
         "boat-settings-unconnected",
         crate::boat::scenes::settings_unconnected,
     ),
+    ("machines-pair-link", crate::machines::scenes::pair_link),
     ("machines-pair", crate::machines::scenes::pair),
     ("machines-approve", crate::machines::scenes::approve),
     // O2: the connection lamp in each state.
@@ -836,6 +837,7 @@ pub const SCENES: &[Scene] = &[
     // Host picker (U6)
     ("host-picker", crate::machines::scenes::host_picker),
     // Self-update (U6)
+    ("machines-versions", crate::machines::scenes::versions),
     ("machines-update", crate::machines::scenes::update),
     ("composer-models", crate::composer::scenes::models),
     ("composer-queue", crate::composer::scenes::queue),

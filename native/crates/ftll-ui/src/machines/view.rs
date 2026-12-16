@@ -7,6 +7,7 @@ use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
 use rune::{El, ScrollSpec, col, el, row};
 
+use super::overview;
 use super::{ago, fleet};
 use crate::app::State;
 use crate::theme::parts::{Look, Tone};
@@ -23,7 +24,7 @@ const FULL_LOAD: u32 = 4;
 const METERS: usize = 64;
 
 /// Pair stays available even when the map is open.
-fn pair(s: &State, th: &Theme) -> Option<El> {
+pub(super) fn pair(s: &State, th: &Theme) -> Option<El> {
     let fleet = fleet(s).filter(|f| f.admin)?;
     let pending = fleet.devices.iter().any(|d| d.status == DeviceStatus::Pending);
     Some(
@@ -46,7 +47,11 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .center_y()
         .child(text::line(th, th.tr("Machines"), brand::geist(14., 540., 21.)).color(th.ink))
         .child(el().grow(1.))
-        .children((!first_worker(s)).then(|| pair(s, th)).flatten())
+        .children(
+            (!first_worker(s) && !overview::shown(s))
+                .then(|| pair(s, th))
+                .flatten(),
+        )
 }
 
 /// Keep approvals, paired apps, rental and recovery controls reachable even without a worker.
@@ -140,7 +145,7 @@ fn arrival(s: &State, th: &Theme) -> El {
         }))
 }
 
-fn change_construct(s: &State, th: &Theme, primary: bool) -> El {
+pub(super) fn change_construct(s: &State, th: &Theme, primary: bool) -> El {
     let label = if let Some(ask) = s
         .machines
         .connect
@@ -171,13 +176,27 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     if first_worker(s) {
         return arrival(s, th);
     }
-    let max_width = 1100.;
+    let overview = overview::shown(s);
+    let updates = fleet(s).filter(|f| {
+        s.fleet.tab == crate::fleet::Tab::Machines
+            && s.machines.page == overview::Page::Updates
+            && f.admin
+            && !f.machines.is_empty()
+    });
+    let max_width = if overview || updates.is_some() {
+        940.
+    } else {
+        1100.
+    };
     let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
-    let home = fleet(s).and_then(|f| match f.machines.as_slice() {
-        [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
-        _ => None,
-    });
+    let home =
+        fleet(s)
+            .filter(|_| !overview && updates.is_none())
+            .and_then(|f| match f.machines.as_slice() {
+                [one] if f.home.as_ref() == Some(&one.machine.id) => Some(one),
+                _ => None,
+            });
     // Build hosts and device mirrors (F1): which tab shows, Machines while no machine has a role.
     let fleet_tab = crate::fleet::view::shown_tab(s);
     let map = fleet_tab == crate::fleet::Tab::Map;
@@ -186,8 +205,22 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .center_y()
         .children(crate::fleet::view::switch(s, th).map(|strip| strip.grow(1.).shrink().w(0.)))
         .children(
-            s.sidebar
-                .closed
+            (fleet_tab == crate::fleet::Tab::Machines
+                && !overview
+                && fleet(s).is_some_and(|f| !f.machines.is_empty()))
+            .then(|| {
+                theme::button(
+                    th,
+                    "fleet-overview",
+                    &localized!(th, "Overview", "Resumen"),
+                    Tone::Quiet,
+                )
+                .mr(space::X3)
+                .on_press(State::show_fleet_overview)
+            }),
+        )
+        .children(
+            (s.sidebar.closed && !overview)
                 .then(|| pair(s, th))
                 .flatten()
                 .map(|button| button.mr(space::X4)),
@@ -196,12 +229,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .key("machines-body")
         .w_full()
         .max_w(max_width)
-        .gap(space::X6)
+        .gap(if overview { 21. } else { space::X6 })
         // The page's fact leads, as on every screen; this Mac's tile follows it.
-        .children(
-            (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some())),
-        )
-        .children(no_runner(s, th))
+        .children(if let Some(f) = updates {
+            Some(super::update::page(s, th, f))
+        } else {
+            (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some()))
+        })
+        .children(updates.is_none().then(|| no_runner(s, th)).flatten())
         // The fleet map (V2) shows this Mac itself.
         .children(
             home.filter(|_| fleet_tab != crate::fleet::Tab::Map)
@@ -222,14 +257,20 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 )
         }))
         .children(
-            (fleet_tab == crate::fleet::Tab::Machines)
+            (fleet_tab == crate::fleet::Tab::Machines && updates.is_none())
                 .then_some(())
                 .into_iter()
                 .flat_map(|()| {
                     [
                         waiting(s, th).map(|body| ("machines-waiting", th.tr("Waiting for you"), body)),
                         home.is_none()
-                            .then(|| machines(s, th, width))
+                            .then(|| {
+                                if overview {
+                                    fleet(s).map(|f| overview::list(s, th, f))
+                                } else {
+                                    machines(s, th, width)
+                                }
+                            })
                             .flatten()
                             .map(|body| ("machines-list", th.tr("Machines"), body)),
                         // Boat machines (V1): rented Linux machines, after the fleet's own.
@@ -299,11 +340,18 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .h(0.)
                 .scroll(ScrollSpec { stick_bottom: false })
+                .key(if overview {
+                    "overview-scroll"
+                } else if updates.is_some() {
+                    "updates-scroll"
+                } else {
+                    "machines-scroll"
+                })
                 .child(
                     col()
                         .w_full()
                         .px(INSET)
-                        .pt(36.)
+                        .pt(if overview || updates.is_some() { 32. } else { 36. })
                         .pb(space::X12)
                         .items_center()
                         .child(body),
@@ -358,6 +406,14 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
                     "Guarda tus proyectos e hilos. {itself}"
                 )
             };
+            if overview::shown(s) {
+                let line = if home.is_some_and(|m| runs(&m)) {
+                    localized!(th, "Your construct runs threads.", "Tu constructo ejecuta hilos.")
+                } else {
+                    who
+                };
+                return overview::header(s, th, f, fact, line);
+            }
             let n = f.machines.len();
             let online = f
                 .machines
@@ -708,6 +764,47 @@ pub(crate) fn machine_icon(s: &State, m: &FleetMachine) -> MachineIcon {
     }
 }
 
+pub(super) fn route_reading(
+    s: &State,
+    th: &Theme,
+    machine: &ftll_protocol::machine::Machine,
+    home: bool,
+) -> (String, String) {
+    // O2: on a client, "local" is the commander's machine, not this one.
+    let route = match machine.route {
+        Some(Route::Local) if home && super::remote_commander(s).is_none() => {
+            localized!(
+                th,
+                "This Mac runs your construct",
+                "Este Mac ejecuta tu constructo"
+            )
+        }
+        Some(Route::Local) if super::remote_commander(s).is_some() => {
+            localized!(
+                th,
+                "The machine running your construct",
+                "El equipo del propio constructo"
+            )
+        }
+        route => route
+            .map_or(th.tr("Linked"), |route| th.tr(route_words(route)))
+            .to_owned(),
+    };
+    let link = s.store.flows.as_ref().and_then(|flows| {
+        let peer = if home {
+            ftll_protocol::flows::Peer::Viewer
+        } else {
+            ftll_protocol::flows::Peer::Machine(machine.id.clone())
+        };
+        flows.link(&peer)
+    });
+    let reading = match link {
+        Some(l) if l.rtt_ms.is_some() => crate::connection::route_chip(th, l.route, l.rtt_ms),
+        _ => route.clone(),
+    };
+    (reading, route)
+}
+
 pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let machine = &m.machine;
     let id = machine.id.clone();
@@ -788,38 +885,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         // Route, backend, configuration, and (for a paired device) who approved it.
         // Boat machines (V1): a rented machine's Boat block follows its facts at once, so its
         // tile doesn't hold the room that lines up plain tiles' feet.
-        // O2: on a client, "local" is the commander's machine, not this one.
-        let route = match machine.route {
-            Some(Route::Local) if home && super::remote_commander(s).is_none() => {
-                localized!(
-                    th,
-                    "This Mac runs your construct",
-                    "Este Mac ejecuta tu constructo"
-                )
-            }
-            Some(Route::Local) if super::remote_commander(s).is_some() => {
-                localized!(
-                    th,
-                    "The machine running your construct",
-                    "El equipo del propio constructo"
-                )
-            }
-            route => route
-                .map_or(th.tr("Linked"), |route| th.tr(route_words(route)))
-                .to_owned(),
-        };
-        let link = s.store.flows.as_ref().and_then(|flows| {
-            let peer = if home {
-                ftll_protocol::flows::Peer::Viewer
-            } else {
-                ftll_protocol::flows::Peer::Machine(id.clone())
-            };
-            flows.link(&peer)
-        });
-        let reading = match link {
-            Some(l) if l.rtt_ms.is_some() => crate::connection::route_chip(th, l.route, l.rtt_ms),
-            _ => route.clone(),
-        };
+        let (reading, route) = route_reading(s, th, machine, home);
         figures = figures.child(
             text::clipped(th, reading, brand::mono(12., 400., 18.))
                 .key(format!("machine-route-{id}"))

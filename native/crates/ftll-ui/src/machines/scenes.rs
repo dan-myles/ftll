@@ -329,7 +329,7 @@ pub(crate) fn fleet_projects(s: &mut State) {
 pub fn screen(s: &mut State) {
     fleet_projects(s);
     s.open_machines();
-    // The fleet map (V2) is the default tab; these scenes show the tiles.
+    s.machines.page = super::overview::Page::Controls;
     s.fleet.tab = crate::fleet::Tab::Machines;
 }
 
@@ -398,9 +398,20 @@ pub fn update(s: &mut State) {
     with_fleet(s, fleet);
 }
 
+pub fn versions(s: &mut State) {
+    update(s);
+    let fleet = s.store.fleet.as_mut().unwrap();
+    let mut forge = fleet.machines[1].clone();
+    forge.machine.id = "forge".into();
+    forge.machine.name = "forge".into();
+    fleet.machines.push(forge);
+    s.machines.page = super::overview::Page::Updates;
+}
+
 pub fn pair(s: &mut State) {
     screen(s);
     s.machines.pair = Some(super::Pair {
+        view: super::dialogs::PairView::Code,
         preset: 0,
         duties: ftll_protocol::fleet::PRESETS[0].1.to_vec(),
         role: Role::Satellite,
@@ -423,6 +434,12 @@ pub fn pair(s: &mut State) {
             },
         },
     });
+}
+
+pub fn pair_link(s: &mut State) {
+    pair(s);
+    s.machines.pair.as_mut().unwrap().view = super::dialogs::PairView::Link;
+    s.show_fleet_overview();
 }
 
 pub fn approve(s: &mut State) {
@@ -571,6 +588,7 @@ pub fn preparing(s: &mut State) {
     s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
     s.place_picked();
     s.open_machines();
+    s.machines.page = super::overview::Page::Controls;
     s.fleet.tab = crate::fleet::Tab::Machines;
 }
 

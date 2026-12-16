@@ -19,6 +19,7 @@ pub const RESULT_VALUE: TextStyle = super::brand::mono(28., 400., 42.).tracking(
 pub const CONTACT: TextStyle = super::brand::geist(30., 480., 45.).tracking(-0.84);
 pub const DIAL: TextStyle = super::brand::geist(26., 450., 39.).tracking(-0.65);
 pub const DEVICE_TITLE: TextStyle = super::brand::PANEL_TITLE.tracking(-0.42);
+pub const FLEET_HEAD: TextStyle = super::brand::geist(29., 480., 43.).tracking(-0.812);
 /// Modal sheet heading in Paper 06.
 pub const SHEET_TITLE: TextStyle = super::brand::geist(25., 510., 37.).tracking(-0.7);
 /// The document name in the artifact reader.

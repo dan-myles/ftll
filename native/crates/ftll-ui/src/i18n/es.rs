@@ -1502,6 +1502,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Offline. Moves need both machines online." => {
             "Sin conexión. Ambos equipos deben estar conectados para mover un hilo."
         }
+        "Online" => "En línea",
         "Offline" => "Sin conexión",
         "Older version" => "Versión anterior",
         "Oldest" => "Más antiguos",
@@ -1634,6 +1635,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Pair machines, see their load and backend, approve devices and connect to another construct." => {
             "Vincula equipos, consulta su carga y su motor, autoriza dispositivos y conéctate a otro constructo."
         }
+        "Options" => "Opciones",
         "Pairing link" => "Enlace de vinculación",
         "Panel" => "Panel",
         "Paper or dark ground. System follows macOS." => "Fondo claro u oscuro. Sistema sigue macOS.",

@@ -17,6 +17,7 @@ use crate::i18n::Translate;
 mod actions;
 mod connect;
 pub mod dialogs;
+mod overview;
 // Host picker (U6)
 pub mod host;
 pub mod picker;
@@ -94,6 +95,7 @@ pub trait Connector {
 pub struct Machines {
     /// The screen is showing in the main column.
     pub open: bool,
+    page: overview::Page,
     pub pair: Option<Pair>,
     /// A pending device whose phrase is being compared.
     pub approve: Option<DeviceId>,
@@ -144,6 +146,7 @@ pub struct Machines {
 /// The pairing dialog: which kind of device, and the link once the commander made one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pair {
+    view: dialogs::PairView,
     pub role: Role,
     // Fleet roles (F1)
     /// For a machine: which preset (thread satellite, build and simulator machine, custom).
@@ -313,6 +316,7 @@ impl State {
     /// as a thread satellite.
     pub fn pair(&mut self, role: Role) {
         self.machines.pair = Some(Pair {
+            view: dialogs::PairView::Link,
             role,
             preset: 0,
             duties: ftll_protocol::fleet::PRESETS[0].1.to_vec(),
@@ -360,6 +364,9 @@ impl State {
         let Some(pair) = &mut self.machines.pair else {
             return;
         };
+        if pair.view == dialogs::PairView::Code {
+            pair.view = dialogs::PairView::Link;
+        }
         pair.pairing = None;
         pair.error = None;
         let role = pair.role;

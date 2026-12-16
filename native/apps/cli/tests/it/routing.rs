@@ -487,6 +487,7 @@ fn the_app_pairs_a_third_satellite_and_runs_a_thread_on_it() {
     let script = serde_json::json!([
         {"t": 0.5, "key": "rail-machines", "wait_s": 30},
         {"t": 1.0, "key": "pair-machine", "wait_s": 10},
+        {"t": 1.3, "key": "pair-reveal", "wait_s": 15},
         {"t": 1.5, "type": "move", "key": "pairing-link", "wait_s": 15},
         {"t": 1.6, "type": "mark", "name": "link"},
         {"t": 2.5, "key": "pair-done"},

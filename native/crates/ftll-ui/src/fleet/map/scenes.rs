@@ -168,7 +168,7 @@ pub fn four(s: &mut State) {
 
 pub fn list(s: &mut State) {
     four(s);
-    s.fleet.tab = Tab::Machines;
+    s.show_fleet_overview();
 }
 
 /// The Map with studio open in the side card.

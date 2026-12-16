@@ -501,6 +501,19 @@ async fn machine_actions() {
     let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", "rail-machines").await;
     desktop.click("main", "fleet-tabs-Machines").await;
+    capture(&mut desktop, "overview-online.1 / 1", "fleet-overview").await;
+    desktop.click("main", "show-updates").await;
+    capture(&mut desktop, "build-status-sat-1", "fleet-updates").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    assert!(
+        elements
+            .iter()
+            .any(|e| e["key"] == "build-status-sat-1" && e["text"] == "Current")
+    );
+    assert!(!elements.iter().any(|e| e["key"] == "update-sat-1"));
+    desktop.click("main", "fleet-overview").await;
+    desktop.click("main", "manage-sat-1").await;
     desktop.click("main", "machine-actions-sat-1").await;
     capture(&mut desktop, "machine-actions-menu", "machine-actions").await;
     desktop.click("main", "rename-sat-1").await;
@@ -584,6 +597,31 @@ async fn machine_actions() {
     )
     .await
     .unwrap();
+    desktop.click("main", "pair-machine").await;
+    desktop.wait("main", "pair-masked").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(
+        !tree["tree"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["key"] == "pairing-qr" || e["key"] == "pairing-link")
+    );
+    desktop.click("main", "pair-reveal").await;
+    desktop.wait("main", "pairing-qr").await;
+    let revealed = desktop.call("tree", json!({"window":"main"})).await;
+    let link = revealed["tree"]["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["key"] == "pairing-link")
+        .unwrap()["label"]
+        .as_str()
+        .unwrap();
+    assert!(link.starts_with("ftll://") && link.contains('#'));
+    assert!(!tree.to_string().contains(link));
+    desktop.click("main", "pair-done").await;
+    println!("Construct issued a masked pairing link and revealed its QR on request");
     let target = ftll_link::pairing::IrohTarget {
         id: network.endpoint().id(),
         relay: ftll_link::pairing::RelayHint::Off,
