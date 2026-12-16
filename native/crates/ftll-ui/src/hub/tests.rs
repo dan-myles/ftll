@@ -308,6 +308,13 @@ fn a_swarm_never_started_starts_from_its_page() {
 #[test]
 fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_question() {
     let (mut rt, recorder) = runtime(super::scenes::overview);
+    let elements = rt.elements();
+    let words = elements
+        .iter()
+        .filter_map(|e| e.text.as_deref())
+        .collect::<Vec<_>>();
+    assert!(rt.find("activity-key").is_some() && words.contains(&"Running") && words.contains(&"Finished"));
+    assert!(words.iter().any(|t| t.contains("rpc.rs") && !t.contains('`')));
     press(&mut rt, "workspace-pause");
     assert!(
         matches!(last(&recorder), Command::Hub(hub::Command::Pause { project, paused: true, expected_revision: 0 }) if project.as_str() == "p-ftll")

@@ -1,7 +1,7 @@
 //! The full project overview, a question from this swarm, or the recent activity list.
 //! The orchestrator conversation keeps the same thread when switching views.
 
-use super::{activity, overview::ago};
+use super::activity;
 use crate::{
     app::State,
     i18n::Translate,
@@ -161,10 +161,11 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
     let p = palette(th);
     let key = entry.key.clone();
     let inbox = key.clone();
-    let title = entry
+    let summary = entry
         .decision_card
         .as_ref()
-        .map_or(entry.detail.as_str(), |card| card.context.as_str());
+        .map_or(entry.detail.as_str(), |card| card.context.as_str())
+        .replace('`', "");
     let mut buttons = row().center_y().gap(10.).flex_wrap();
     if !answering && !entry.options.is_empty() && entry.kind == Kind::Notice {
         buttons = buttons.child(
@@ -192,7 +193,7 @@ fn notice(th: &Theme, entry: &Entry, answering: bool) -> El {
                 .gap(3.)
                 .child(text::para(th, &entry.title, brand::geist(15., 510., 23.)).color(p.foreground))
                 .children(
-                    (!title.is_empty()).then(|| text::para(th, title, LABEL).color(p.muted_foreground)),
+                    (!summary.is_empty()).then(|| text::para(th, summary, LABEL).color(p.muted_foreground)),
                 ),
         )
         .child(buttons)
@@ -295,12 +296,22 @@ pub(super) fn agent(s: &State, th: &Theme, worker: &Worker) -> El {
         detail.push(host.to_string());
     }
     if let Some(t) = record.filter(|t| t.created_at > 0) {
-        detail.push(ago(s.sidebar.now(), t.created_at));
+        let at = clock(t.created_at);
+        detail.push(localized!(th, "Started {at}", "Inicio a las {at}"));
     }
     let (mark, word) = match worker.status {
         ThreadStatus::Running => (Status::Running, "Running"),
         ThreadStatus::NeedsInput | ThreadStatus::NeedsApproval => (Status::Waiting, "Answer"),
-        ThreadStatus::Idle => (Status::Done, "Settled"),
+        ThreadStatus::Idle
+            if s.store
+                .threads
+                .get(&thread)
+                .and_then(|v| v.runs.last())
+                .is_some_and(|run| run.status == ftll_protocol::RunStatus::Completed) =>
+        {
+            (Status::Done, "Finished")
+        }
+        ThreadStatus::Idle => (Status::Idle, "Idle"),
         ThreadStatus::Failed => (Status::Failed, "Failed"),
         ThreadStatus::Interrupted => (Status::Idle, "Stopped"),
     };

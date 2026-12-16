@@ -19,7 +19,41 @@ const WINDOW: i64 = 15 * 60_000;
 const HISTORY: usize = 64;
 const SMALL: rune::TextStyle = brand::geist(12., 400., 18.);
 
-fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64) -> El {
+#[derive(Default)]
+struct Legend {
+    running: bool,
+    finished: bool,
+    interrupted: bool,
+    failed: bool,
+    event: bool,
+}
+
+impl Legend {
+    fn view(&self, th: &Theme) -> El {
+        let p = palette(th);
+        let mut key = row().key("activity-key").center_y().gap(16.).flex_wrap();
+        for (shown, label, color, width) in [
+            (self.running, th.tr("Running"), p.live, 16.),
+            (self.finished, th.tr("Finished"), p.chart_3, 16.),
+            (self.interrupted, th.tr("Interrupted"), p.muted_foreground, 16.),
+            (self.failed, th.tr("Failed"), p.destructive, 16.),
+            (self.event, th.tr("Event"), p.muted_foreground, 3.),
+        ] {
+            if shown {
+                key = key.child(
+                    row()
+                        .center_y()
+                        .gap(6.)
+                        .child(el().size(width, 8.).radius(brand::RADIUS_KEY).fill(color))
+                        .child(text::line(th, label, SMALL).color(p.muted_foreground)),
+                );
+            }
+        }
+        key
+    }
+}
+
+fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64, legend: &mut Legend) -> El {
     let p = palette(th);
     let from = now - WINDOW;
     let mut segments = Vec::new();
@@ -34,12 +68,13 @@ fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64) -> El {
             };
             let end = end.min(now);
             if end > start {
-                let fill = match run.status {
-                    RunStatus::Running => p.live,
-                    RunStatus::Completed => p.chart_3,
-                    RunStatus::Interrupted => p.muted_foreground,
-                    RunStatus::Failed => p.destructive,
+                let (present, fill) = match run.status {
+                    RunStatus::Running => (&mut legend.running, p.live),
+                    RunStatus::Completed => (&mut legend.finished, p.chart_3),
+                    RunStatus::Interrupted => (&mut legend.interrupted, p.muted_foreground),
+                    RunStatus::Failed => (&mut legend.failed, p.destructive),
                 };
+                *present = true;
                 segments.push((start, end, fill));
             }
         }
@@ -59,6 +94,7 @@ fn lane(s: &State, th: &Theme, hub: &Hub, worker: &Worker, now: i64) -> El {
             )
             .chain(s.store.shell.thread(&worker.thread).map(|t| t.updated_at));
         for at in points.filter(|at| (from..=now).contains(at)) {
+            legend.event = true;
             segments.push(((at - 3000).max(from), (at + 3000).min(now), p.muted_foreground));
         }
     }
@@ -136,6 +172,7 @@ pub(super) fn chart(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
             }),
         );
     }
+    let mut legend = Legend::default();
     col()
         .key("hub-activity-chart")
         .w_full()
@@ -146,9 +183,10 @@ pub(super) fn chart(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
                 hub.workers
                     .iter()
                     .take(if full { 50 } else { 5 })
-                    .map(|worker| lane(s, th, hub, worker, now)),
+                    .map(|worker| lane(s, th, hub, worker, now, &mut legend)),
             ),
         )
+        .child(legend.view(th))
 }
 
 pub(super) fn events(s: &State, th: &Theme, hub: &Hub, full: bool) -> El {
