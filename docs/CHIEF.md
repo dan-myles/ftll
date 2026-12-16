@@ -527,7 +527,6 @@ What is reuse (the captain machinery, §4) and what is new:
   The test clicks the center of Read three times and logs AppKit visibility and frame numbers.
   It uses reduced motion so the path also works behind another window. Set `FTLL_BRIEF_MOTION=1`
   with the window visible to check the animated transition.
-  The keyboard path works even when macOS stops presenting a covered window.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
 ## 15. The real e2e
