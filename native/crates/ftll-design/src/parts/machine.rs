@@ -29,6 +29,31 @@ pub fn progress(th: &Theme, id: u32, value: f32, live: bool, tick: u64) -> El {
         .h(5.0 * size::PIXEL)
 }
 
+/// Forty segments with one moving edge. Only the dither slot follows the live clock.
+pub fn segmented_progress(th: &Theme, id: u32, percent: u8, tick: u64) -> El {
+    const SEGMENTS: usize = 40;
+    let count = (usize::from(percent.min(100)) * SEGMENTS + 50) / 100;
+    let unfilled = crate::theme::brand::palette(th).input;
+    row()
+        .w_full()
+        .role("progressbar")
+        .label(format!("{percent}%"))
+        .gap(3.)
+        .children((0..SEGMENTS).map(|index| {
+            let segment = if index == count.saturating_sub(1) {
+                let edge = Spec {
+                    lo: th.live,
+                    hi: th.live,
+                    ..Spec::progress(th, if count == 0 { 0. } else { 0.85 }, true, tick)
+                };
+                dither::slot(th, id, edge)
+            } else {
+                el().fill(if index < count { th.live } else { unfilled })
+            };
+            segment.grow(1.).w(0.).h(space::X3)
+        }))
+}
+
 /// The thinking strip: 28 by 3 pixels, a dense head walking across, stepping with the host's
 /// tick. Drawn in `c`.
 pub fn thinking(th: &Theme, id: u32, tick: u64, c: Color) -> El {

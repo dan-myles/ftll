@@ -86,6 +86,16 @@ pub(super) fn sheet(s: &State, th: &Theme, dialog: &CloneDialog, window: (f32, f
             parts::sheet_actions(th)
                 .pt(18.)
                 .gap(10.)
+                .children(s.scripts.clones.iter().find(|job| !job.state.ended()).map(|job| {
+                    let id = job.id.clone();
+                    theme::button(th, "clone-show", th.tr("Show progress"), Tone::Quiet)
+                        .on_press(move |s: &mut State| s.follow_clone(id.clone()))
+                }))
+                .child(
+                    theme::button(th, "clone-into", th.tr("Clone into…"), Tone::Quiet)
+                        .on_press(State::choose_clone_folder),
+                )
+                .child(el().grow(1.))
                 .child(
                     theme::button(th, "clone-cancel", th.tr("Cancel"), Tone::Quiet)
                         .on_press(State::close_clone),
@@ -125,7 +135,7 @@ fn tab(th: &Theme, key: &'static str, name: String, selected: bool, github: bool
     }
 }
 
-fn field(th: &Theme) -> El {
+pub(super) fn field(th: &Theme) -> El {
     row()
         .w_full()
         .center_y()

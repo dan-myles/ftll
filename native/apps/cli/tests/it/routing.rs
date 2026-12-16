@@ -793,6 +793,60 @@ async fn desktop_repo_picker_keeps_the_address_separate_from_github_search() {
     fleet.stop().unwrap();
 }
 
+/// The upstream accepts the Construct's connection and deliberately stays silent.
+/// This keeps the progress sheet open until Cancel reaches the selected satellite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/repo-picker.sh"]
+async fn desktop_repo_picker_clones_into_a_selected_folder_and_cancels() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("git://{}/example/app.git", upstream.local_addr().unwrap());
+    let path = root.path().canonicalize().unwrap().join("selected");
+    let script = serde_json::json!([
+        {"t":0.1,"type":"move","key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"key":"add-project","wait_s":60},
+        {"t":0.5,"focus_key":"clone-url","wait_s":60},
+        {"t":0.6,"type":"type","text":url,"every":0.005},
+        {"t":1.1,"key":"clone-into","wait_s":60},
+        {"t":1.4,"key":"checkout-path","wait_s":60},
+        {"t":1.5,"type":"type","text":path,"every":0.005},
+        {"t":2.3,"type":"mark","name":"before"},
+        {"t":2.4,"key":"checkout-go"},
+        {"t":2.7,"type":"move","key":"clone-hide","wait_s":60},
+        {"t":3.1,"key":"clone-stop","wait_s":60},
+        {"t":3.3,"type":"move","key":"clone-dismiss","wait_s":60},
+        {"t":3.6,"type":"mark","name":"after"}
+    ]);
+    let (form, stopped) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    assert!(
+        form.iter()
+            .any(|e| e["key"] == "checkout-dialog" && e["inert"] != true)
+    );
+    assert!(stopped.iter().any(|e| e["text"] == "Stopped cloning app"));
+    let Reply::Repo(ftll_protocol::repo::Reply::Clones { jobs }) = client
+        .command(Command::Repo(ftll_protocol::repo::Command::CloneList {
+            machine: Some("sat-0".into()),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("expected clone jobs");
+    };
+    let job = jobs.iter().find(|job| job.url == url).expect("the new checkout");
+    assert_eq!(Path::new(&job.path), path);
+    assert_eq!(job.state, ftll_protocol::repo::CloneState::Cancelled);
+    assert!(!path.exists());
+    println!(
+        "Chose a destination in the desktop, followed the job and cancelled it. The selected folder was removed."
+    );
+    fleet.stop().unwrap();
+}
+
 /// Start on the more recent of two conversations. Send once to move down the sidebar,
 /// then use the palette to send again and start a fresh thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

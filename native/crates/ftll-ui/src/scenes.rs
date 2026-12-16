@@ -813,6 +813,7 @@ pub const SCENES: &[Scene] = &[
     ("clone-dialog", crate::scripts::scenes::clone_dialog),
     ("clone-github", crate::scripts::scenes::clone_github),
     ("clone-limited", crate::scripts::scenes::clone_limited),
+    ("clone-destination", crate::scripts::scenes::clone_destination),
     ("clone-progress", crate::scripts::scenes::clone_progress),
     ("scripts-menu", crate::scripts::scenes::menu),
     ("script-running", crate::scripts::scenes::running),
