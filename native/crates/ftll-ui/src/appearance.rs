@@ -168,6 +168,7 @@ impl State {
             }
             Some(crate::scripts::GLASS) => self.scripts.dialog(),
             Some(crate::git::actions_view::SHEET_GLASS) => self.visible_sheet().is_some(),
+            Some(crate::captains::swarm::start::GLASS) => self.hub.batches.start.is_some(),
             _ => false,
         };
         if !mounted || self.onboarding.open {
