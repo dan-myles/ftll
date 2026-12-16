@@ -867,6 +867,7 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     assert!(issue().task.is_none());
     world.restart();
     assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    report(world.core(), "extra", "Compiler cache misses", 1, None);
     let cards = queue::snapshot(world.core(), now).unwrap().0.entries;
     assert_eq!(
         cards
@@ -877,6 +878,19 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     );
     let activation = cards.iter().find(|e| e.key == key).unwrap();
     assert!(activation.detail.contains("#1 Slow CI"));
+    assert!(activation.detail.contains("#3 Compiler cache misses"));
+    feedback::apply_in(
+        world.core(),
+        "withdraw".into(),
+        Op::Triage {
+            seq: 3,
+            triage: ftll_protocol::feedback::Triage {
+                status: Some(ftll_protocol::feedback::Status::Closed),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
     let approve = Answer::Text {
         text: activation.options[0].clone(),
     };
@@ -971,6 +985,22 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         },
     )
     .unwrap();
+    // The worker's last turn and the PR mirror can arrive in either order.
+    let (_, run) = world.sats[at].running.pop().unwrap();
+    world.append(
+        at,
+        vec![Event::RunFinished {
+            thread: thread.clone(),
+            run,
+            outcome: RunOutcome::Completed,
+        }],
+    );
+    world.deliver_all();
+    swarm::plan::plan(world.core(), now).unwrap();
+    swarm::plan::plan(world.core(), now).unwrap();
+    let Some(Cleanup::NeedsYou { entry: stale }) = issue().cleanup else {
+        panic!("missing review decision")
+    };
     world.append(
         at,
         vec![Event::ThreadPrLinked {
@@ -981,6 +1011,8 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     world.deliver_all();
     swarm::plan::plan(world.core(), now).unwrap();
     assert!(issue().status.is_open());
+    assert!(matches!(issue().cleanup, Some(Cleanup::Fixing { .. })));
+    assert!(queue::answer(world.core(), &stale, Answer::Dismiss, now).is_err());
     world.append(
         at,
         vec![Event::ThreadPrUpdated {
@@ -1034,13 +1066,28 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         (today.cleanup.fixed, today.cleanup.queued, today.cleanup.needs_you),
         (1, 1, 1)
     );
-    assert!(feedback::issue(&db, 4).unwrap().unwrap().summary.task.is_none());
+    assert!(feedback::issue(&db, 5).unwrap().unwrap().summary.task.is_none());
     assert!(
         queue::snapshot(world.core(), now)
             .unwrap()
             .0
             .entries
             .iter()
-            .any(|e| e.key.starts_with("cleanup:4:") && e.options.iter().any(|o| o == "Try tomorrow"))
+            .any(|e| e.key.starts_with("cleanup:5:") && e.options.iter().any(|o| o == "Try tomorrow"))
     );
+    feedback::apply_in(
+        world.core(),
+        "close-before-create".into(),
+        Op::Triage {
+            seq: 4,
+            triage: ftll_protocol::feedback::Triage {
+                status: Some(ftll_protocol::feedback::Status::Closed),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    assert!(swarm::running(&db).unwrap().is_empty());
 }

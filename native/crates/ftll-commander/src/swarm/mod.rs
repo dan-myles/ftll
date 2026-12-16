@@ -697,6 +697,17 @@ pub async fn run(commander: Weak<Commander>) {
 
 /// Carries out one step and records how it went. Returns whether it went (false: back off).
 async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
+    // Pause, cancellation or a repository setting may have changed since planning.
+    if let Job::Create { batch, .. } | Job::Brief { batch, .. } = &job {
+        let batch = batch.clone();
+        if !commander
+            .read(move |core| crate::feedback::cleanup::may_start(core.conn(), &batch))
+            .await
+            .unwrap_or(false)
+        {
+            return false;
+        }
+    }
     let (request, command, delivery) = job.command();
     let outcome = crate::server::router::command(commander, request, command, delivery).await;
     if let Err(error) = &outcome {

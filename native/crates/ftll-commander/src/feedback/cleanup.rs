@@ -30,6 +30,7 @@ pub(super) const STEP_2: &str = "
     ALTER TABLE issues ADD COLUMN risk TEXT;
     ALTER TABLE issues ADD COLUMN route TEXT;
     ALTER TABLE issues ADD COLUMN decision TEXT;
+    ALTER TABLE issues ADD COLUMN budget_reason TEXT;
     ALTER TABLE issues ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE issues ADD COLUMN due INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE issues ADD COLUMN batch TEXT;
@@ -160,7 +161,6 @@ pub(super) fn consider(tx: &Connection, seq: u64, op: &Op, now: Millis) -> crate
     tx.execute(
         "UPDATE issues SET risk = coalesce(risk, ?2),
         route = CASE
-            WHEN fixed_pr IS NOT NULL THEN 'fixed'
             WHEN status = 'closed' OR merged_into IS NOT NULL THEN NULL
             WHEN task_seq IS NOT NULL OR route IN ('manual', 'waiting') THEN route
             WHEN status IN ('blocked','in_progress') THEN NULL
@@ -261,7 +261,7 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
          WHERE i.route IN ('pending', 'assigned') AND i.due <= ?1 AND i.repo IS NOT NULL
            AND coalesce(s.enabled,1) AND (i.risk IS NOT NULL OR a.id IS NULL OR a.approved)
            AND i.status IN ('triage','todo')
-         ORDER BY i.priority, i.seq LIMIT 32",
+         ORDER BY i.due, i.priority, i.seq LIMIT 32",
         )?
         .query_map([now], |r| {
             Ok((
@@ -273,16 +273,27 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Drain a full page before sleeping, even if every row belongs to an offline project.
+    changed |= pending.len() == 32;
     for (seq, project, key, risk, approved) in pending {
         if let Some(reason) = risk {
-            decision::ask(core, seq, &reason, now)?;
+            decision::ask(core, seq, &reason, None, now)?;
             changed = true;
             continue;
         }
+        // Move unavailable projects behind the current page so they cannot starve other repos.
+        let retry = || {
+            core.conn().execute(
+                "UPDATE issues SET due = ?2 WHERE seq = ?1",
+                params![seq, now + 30_000],
+            )
+        };
         let Some(p) = core.project(&project)? else {
+            retry()?;
             continue;
         };
         if p.sidebar.archived || p.sidebar.scratch || p.git == Some(false) || repo(core, &project)? != key {
+            retry()?;
             continue;
         }
         let held = hub::load(core.conn(), &project)?;
@@ -290,6 +301,7 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
             .as_ref()
             .is_some_and(|h| h.alert.as_ref().is_some_and(|a| a.kind.stops()))
         {
+            retry()?;
             continue;
         }
         let starts: u32 = core.conn().query_row(
@@ -297,8 +309,15 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
             params![key, now - now.rem_euclid(DAY)],
             |r| r.get(0),
         )?;
-        if starts >= STARTS || guard::check(core, guard::Launch::Threads(1), now).is_err() {
-            decision::ask(core, seq, "budget", now)?;
+        let limit = if starts >= STARTS {
+            Some(format!(
+                "This repository has used {starts} of {STARTS} cleanup starts today (UTC)."
+            ))
+        } else {
+            guard::check(core, guard::Launch::Threads(1), now).err()
+        };
+        if let Some(reason) = limit {
+            decision::ask(core, seq, "budget", Some(&reason), now)?;
             changed = true;
             continue;
         }
@@ -308,11 +327,12 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
             continue;
         }
         if !core.checkouts(&project)?.iter().any(|h| h.online) {
+            retry()?;
             continue;
         }
         if let Err(error) = assign(core, seq, &project, held, now) {
             tracing::warn!(seq, %error, "could not assign cleanup");
-            decision::ask(core, seq, "blocked", now)?;
+            decision::ask(core, seq, "blocked", None, now)?;
         }
         changed = true;
     }
@@ -339,6 +359,18 @@ fn assign(
         }
     };
     let task = super::command::make_task(core, seq, project, true)?;
+    if !core
+        .conn()
+        .query_row(
+            "SELECT route IS 'assigned' FROM issues WHERE seq = ?1",
+            [seq],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(db)?
+    {
+        // Repairing an older manual Board receipt must never start a worker.
+        return Ok(());
+    }
     let batch = BatchId(
         core.conn()
             .query_row("SELECT 'cleanup-' || lower(hex(randomblob(16)))", [], |r| {
@@ -427,10 +459,11 @@ pub(crate) fn quiet(conn: &Connection, project: &ProjectId) -> rusqlite::Result<
 pub(crate) fn may_start(conn: &Connection, batch: &BatchId) -> crate::Result<bool> {
     let enabled: Option<bool> = conn
         .query_row(
-            "SELECT coalesce(s.enabled,1) AND h.enabled
-        AND i.route IN ('queued','active') AND i.status != 'closed' AND t.status != 'cancelled'
+            "SELECT coalesce(coalesce(s.enabled,1) AND h.enabled AND i.route IN ('queued','active')
+                AND i.status != 'closed' AND t.status != 'cancelled' AND b.state = 'running', 0)
         FROM issues i LEFT JOIN cleanup_settings s ON s.repo = i.repo
-        JOIN hubs h ON h.project = i.owner JOIN board_tasks t ON t.project = i.owner AND t.seq = i.task_seq
+        LEFT JOIN hubs h ON h.project = i.owner LEFT JOIN board_tasks t ON t.project = i.owner AND t.seq = i.task_seq
+        LEFT JOIN swarm_batches b ON b.id = i.batch
         WHERE i.batch = ?1",
             [batch.as_str()],
             |r| r.get(0),
@@ -481,13 +514,22 @@ pub(crate) fn stop(core: &mut Core, now: Millis) -> crate::Result<()> {
 /// can close it. Re-read both projections after a restart, regardless of event order.
 fn reconcile(core: &mut Core, now: Millis) -> crate::Result<bool> {
     use ftll_protocol::git::PrState;
+    let obsolete = core.conn().prepare_cached(
+        "SELECT b.id FROM swarm_batches b JOIN issues i ON i.batch = b.id
+         LEFT JOIN board_tasks t ON t.project = i.owner AND t.seq = i.task_seq
+         WHERE b.state = 'running' AND (i.status = 'closed' AND i.fixed_pr IS NULL OR t.status = 'cancelled')"
+    )?.query_map([], |r| Ok(BatchId(r.get(0)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = !obsolete.is_empty();
+    for batch in obsolete {
+        swarm::cancel(core, &batch, now).map_err(|e| std::io::Error::other(e.message))?;
+    }
     let rows = core
         .conn()
         .prepare_cached(
-            "SELECT i.seq, i.owner, i.task_seq, i.worker, b.state, item.state
+            "SELECT i.seq, i.owner, i.task_seq, i.worker, b.state, i.repo, i.route = 'waiting'
          FROM issues i JOIN swarm_batches b ON b.id = i.batch
-         JOIN swarm_items item ON item.batch = b.id AND item.idx = 0
-         WHERE i.route IN ('active','queued') AND i.status != 'closed'",
+         WHERE (i.route IN ('active','queued') OR (i.route = 'waiting' AND i.decision = 'blocked' AND i.worker IS NOT NULL))
+           AND i.status != 'closed'",
         )?
         .query_map([], |r| {
             Ok((
@@ -497,11 +539,11 @@ fn reconcile(core: &mut Core, now: Millis) -> crate::Result<bool> {
                 r.get::<_, Option<String>>(3)?.map(ThreadId),
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, bool>(6)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut changed = false;
-    for (seq, project, task, thread, batch, item) in rows {
+    for (seq, project, task, thread, batch, repo, waiting) in rows {
         let Some(row) = hub::board::load(core.conn(), &project, task)? else {
             continue;
         };
@@ -513,10 +555,7 @@ fn reconcile(core: &mut Core, now: Millis) -> crate::Result<bool> {
         let matching = pr.filter(|pr| {
             matches!(row.status, TaskStatus::InReview | TaskStatus::Done)
                 && !pr.head.is_empty()
-                && pr.number > 0
-                && pr.url.starts_with("https://")
-                && !pr.url.chars().any(|c| c.is_whitespace() || c.is_control())
-                && pr.url.len() <= 1024
+                && reviewed_url(&repo, pr)
                 && row.review.pr.as_deref() == Some(&pr.url)
                 && row.review.branch.as_deref() == Some(&pr.head)
         });
@@ -535,19 +574,56 @@ fn reconcile(core: &mut Core, now: Millis) -> crate::Result<bool> {
                 )
                 .is_err()
             {
-                decision::ask(core, seq, "blocked", now)?;
+                if waiting {
+                    continue;
+                }
+                decision::ask(core, seq, "blocked", None, now)?;
             } else {
                 core.write(Vec::new(), |tx| {
-                    tx.execute("UPDATE issues SET route = 'fixed', status = 'closed', fixed_pr = ?2, updated = ?3 WHERE seq = ?1",
+                    tx.execute("UPDATE issues SET route = 'fixed', status = 'closed', decision = NULL, fixed_pr = ?2, updated = ?3 WHERE seq = ?1",
                         params![seq, pr.url, now])?;
                     audit(tx, seq, "Closed", &format!("Merged {}", pr.url), now)
                 })?;
             }
             changed = true;
-        } else if batch != "running" && (item != "done" || matching.is_none_or(|pr| !pr.state.is_open())) {
-            decision::ask(core, seq, "blocked", now)?;
+        } else if waiting && matching.as_ref().is_some_and(|pr| pr.state.is_open()) {
+            core.conn().execute(
+                "UPDATE issues SET route = 'active', decision = NULL, updated = ?2 WHERE seq = ?1",
+                params![seq, now],
+            )?;
+            changed = true;
+        } else if !waiting && batch != "running" && matching.is_none_or(|pr| !pr.state.is_open()) {
+            decision::ask(core, seq, "blocked", None, now)?;
             changed = true;
         }
     }
+    if changed {
+        core.queue_signal().bump();
+    }
     Ok(changed)
+}
+
+fn reviewed_url(repo: &str, pr: &ftll_protocol::git::ThreadPr) -> bool {
+    if pr.number == 0
+        || pr.url.len() > 1024
+        || !pr.url.starts_with("https://")
+        || pr.url.contains('@')
+        || pr.url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Some((base, number)) = pr.url.rsplit_once('/') else {
+        return false;
+    };
+    let Some(remote) = base
+        .strip_suffix("/pull")
+        .or_else(|| base.strip_suffix("/-/merge_requests"))
+    else {
+        return false;
+    };
+    let Some(key) = ftll_protocol::repos::RepoKey::parse(remote) else {
+        return false;
+    };
+    number == pr.number.to_string()
+        && (repo.starts_with("project:") || repo.starts_with("local/") || key.as_str() == repo)
 }

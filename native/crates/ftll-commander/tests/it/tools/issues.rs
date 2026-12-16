@@ -92,7 +92,8 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
                 "`mise run test` failed on build-07 in /srv/ftll/cache/x.lock: 401 with Authorization: Bearer \
         abcdefghijklmnopqrstuvwxyz0123 and key {CANARY} and {LOADOUT}"
             ),
-            "tags": ["ci", "mise"],
+            "cause": format!("{title} {CANARY}"),
+            "tags": ["ci", "mise", LOADOUT],
         });
         if let Some(workaround) = workaround {
             args["workaround"] = json!(workaround);
@@ -302,7 +303,7 @@ async fn agents_file_issues_that_dedupe_scrub_and_triage() {
     let conn = rusqlite::Connection::open(root.path().join("commander").join("commander.sqlite")).unwrap();
     let mut stored = Vec::new();
     for sql in [
-        "SELECT title || intent || details || IFNULL(workaround, '') FROM issues",
+        "SELECT title || intent || details || IFNULL(workaround, '') || IFNULL(cause, '') || tags FROM issues",
         "SELECT body FROM issue_comments",
         "SELECT IFNULL(checkout, '') || health FROM issue_reports",
     ] {

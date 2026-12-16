@@ -15,7 +15,7 @@
 //!   thread, project, swarm, backend and model come from the link and the commander's state,
 //!   never from the agent. The conversation is never attached.
 
-pub mod cleanup;
+pub(crate) mod cleanup;
 pub mod command;
 pub mod scrub;
 pub mod tool;
@@ -231,7 +231,9 @@ pub fn apply_in(core: &mut Core, request: RequestId, op: Op) -> Result<Outcome, 
             }
         };
         tx.execute_batch("RELEASE filing")?;
-        if let Some(seq) = outcome.seq() {
+        if let Some(seq) = outcome.seq()
+            && !matches!(outcome, Outcome::Fixed { .. })
+        {
             cleanup::consider(tx, seq, &op, now)?;
         }
         // A new issue tells its project's swarm (when its hub is on) and fires the
@@ -420,7 +422,7 @@ fn decide(tx: &Transaction, op: &Op, repo: &str, now: Millis) -> Result<Outcome,
             open_issue(tx, *seq)?;
             open_issue(tx, *into)?;
             let can_merge: bool = tx.query_row(
-                "SELECT a.seq != b.seq AND (a.repo = b.repo OR (a.owner = b.owner AND (a.repo IS NULL OR b.repo IS NULL)))
+                "SELECT a.seq != b.seq AND (coalesce(a.repo = b.repo,0) OR (a.owner = b.owner AND (a.repo IS NULL OR b.repo IS NULL)))
                    AND a.task_seq IS NULL AND a.fixed_pr IS NULL AND b.status != 'closed'
                    FROM issues a JOIN issues b ON b.seq = ?2 WHERE a.seq = ?1",
                 params![seq, into], |row| row.get(0),
@@ -938,7 +940,7 @@ pub fn page(conn: &Connection, query: &Query) -> rusqlite::Result<Page> {
     })
 }
 
-/// The open issues most like `text`, best first.
+/// The open issues and merged fixes most like `text`, best first.
 pub fn search(
     conn: &Connection,
     repo: &str,
