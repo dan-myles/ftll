@@ -1,0 +1,296 @@
+//! Transcript frames with the sidebar open, a second pane, or speech controls.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ftll_client::Update;
+use ftll_protocol::{ForkOrigin, StreamItem};
+use ftll_ui::speech::Recorder;
+use rune::{Key, KeyEvent, Mods};
+
+use super::super::{connected, shell, transcript};
+use super::{Activity, FRAME, budget_alone, emit, emit_spread, page_budget, page_budget_at, rests, window};
+
+const NARROW: (f32, f32) = (940., 760.);
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn narrow_thread_pages_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key, activity) in [
+        ("thread-sent", "item-u1", Activity::Thread),
+        ("tools-folded", "line-t7", Activity::Still),
+        ("find", "find-input", Activity::Still),
+        ("composer-models", "model-search", Activity::Still),
+        ("composer-queue", "model-chip", Activity::Thread),
+    ] {
+        page_budget_at(name, key, activity, NARROW);
+    }
+    // Dock Details beside the thread, leaving less room for the toolbar.
+    page_budget_at(
+        "thread-details",
+        "details-runs-on",
+        Activity::Still,
+        (1200., 800.),
+    );
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn folded_turns_scroll_and_accept_typing_within_a_frame() {
+    const TURNS: usize = 5_000;
+    let _alone = budget_alone();
+    let mut scroll = [Duration::ZERO; 3];
+    let mut typing = [Duration::ZERO; 3];
+    for run in 0..3 {
+        let mut rt = window(|s| {
+            connected(s);
+            s.apply(shell(100));
+            s.select("t1".into());
+            s.apply(transcript(1, TURNS));
+        });
+        rt.set_viewport(NARROW, 2.);
+        rt.frame(0.);
+        rests(&mut rt, "folded transcript");
+        let mut frames = Vec::with_capacity(240);
+        for step in 0..240 {
+            let start = Instant::now();
+            rt.wheel(650., 350., if step < 120 { 240. } else { -240. });
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            if step == 119 {
+                assert!(rt.find("jump-latest").is_some(), "still at the tail");
+            }
+        }
+        scroll[run] = emit_spread("thread.narrow.scroll", TURNS, &mut frames).1;
+        rests(&mut rt, "after scrolling");
+        // A tall Markdown reply can fill several screens. Land on a known
+        // folded turn to check both labels without depending on wheel alignment.
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_center("head-r4900");
+        });
+        rt.frame(FRAME);
+        rests(&mut rt, "folded turn");
+        assert!(rt.find("byline-head-r4900").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("3 tool calls") && e.visible[3] > 0.)
+        );
+        rt.click("composer-input");
+        rt.frame(FRAME);
+        frames.clear();
+        let message = "Keep the toolbar on one line. ".repeat(4);
+        for c in message.chars() {
+            let start = Instant::now();
+            rt.key(KeyEvent {
+                key: Key::Text(c.to_string()),
+                mods: Mods::default(),
+            });
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        assert_eq!(rt.state.composer.draft.text, message);
+        typing[run] = emit_spread("thread.narrow.type", TURNS, &mut frames).1;
+        rests(&mut rt, "after typing");
+    }
+    scroll.sort();
+    typing.sort();
+    assert!(scroll[1] < Duration::from_millis(2), "scroll p99 {scroll:?}");
+    assert!(typing[1] < Duration::from_millis(8), "typing p99 {typing:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn side_chats_quotes_and_thread_windows_paint_and_rest() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("side-chat", "side-history"),
+        ("side-nested", "side-parent"),
+        ("side-slash", "slash-side"),
+        ("quote", "quote-selection"),
+        ("quote-chip", "context-1"),
+        ("focus-transcript", "transcript-focus"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("thread-window", "composer-input", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn read_aloud_only_wakes_while_playing() {
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let recorder = Arc::new(Recorder::default());
+        let mut rt = window(|s| {
+            ftll_ui::thread::scenes::diagrams(s);
+            s.speech.sink = Some(recorder.clone());
+            s.read_aloud("r1".into());
+        });
+        let start = Instant::now();
+        rt.frame(0.);
+        let first = start.elapsed();
+        emit("read-aloud.first", 1, first);
+        assert!(rt.find("reading-transport").is_some());
+        let mut frames = Vec::with_capacity(240);
+        for _ in 0..240 {
+            let start = Instant::now();
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        *run = first.max(emit_spread("read-aloud", 1, &mut frames).1);
+        assert!(rt.next_wake().is_some_and(|d| d <= Duration::from_millis(250)));
+        for action in ["pause", "resume", "finish"] {
+            let start = Instant::now();
+            if action == "finish" {
+                recorder.finish();
+            } else {
+                rt.click("reading-pause");
+            }
+            rt.frame(FRAME);
+            let elapsed = start.elapsed();
+            emit(&format!("read-aloud.{action}"), 1, elapsed);
+            *run = (*run).max(elapsed);
+            if action == "resume" {
+                assert!(rt.next_wake().is_some_and(|d| d <= Duration::from_millis(250)));
+            } else {
+                rests(&mut rt, action);
+            }
+            assert_eq!(rt.find("reading-transport").is_some(), action != "finish");
+            assert_eq!(rt.state.speech.reading.is_some(), action != "finish");
+        }
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "Read aloud {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread:: -- --nocapture --test-threads=1"
+)]
+fn scrolling_a_long_fork_history_leaves_the_conversation_in_place() {
+    const COPIED: usize = 5_000;
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(|s| {
+            connected(s);
+            s.apply(shell(100));
+            s.select("t1".into());
+            let mut update = transcript(1, COPIED + 1);
+            let Update::Stream {
+                item: StreamItem::Thread(snapshot),
+                ..
+            } = &mut update
+            else {
+                unreachable!()
+            };
+            // A fork inherits items, but only the local turn has a RunStarted.
+            snapshot.runs.drain(..COPIED);
+            snapshot.thread.forked_from = Some(Box::new(ForkOrigin {
+                side_chat: true,
+                thread: "t0".into(),
+                title: "Parent".into(),
+                item: None,
+            }));
+            s.apply(update);
+            s.sidebar.closed = true;
+        });
+        rt.frame(0.);
+        rests(&mut rt, "split history");
+        let [x, y, w, h] = rt.presented("side-history-scroll").unwrap().0;
+        let answer = rt.presented("item-5000-6").unwrap().0;
+        assert!(answer[0] > x + w);
+        assert!(rt.find("item-4999-6").is_some());
+        let mut frames = Vec::with_capacity(240);
+        for step in 0..240 {
+            let start = Instant::now();
+            rt.wheel(x + w / 2., y + h / 2., if step < 120 { 240. } else { -240. });
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            if step == 119 {
+                assert!(rt.find("item-4999-6").is_none(), "history did not scroll");
+                assert_eq!(rt.presented("item-5000-6").unwrap().0, answer);
+            }
+        }
+        *run = emit_spread("thread.split.scroll", COPIED, &mut frames).1;
+        rests(&mut rt, "split history after scrolling");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(2), "split scroll p99 {runs:?}");
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::sent_images -- --nocapture --test-threads=1"
+)]
+fn sent_images_and_the_viewer_rest_between_actions() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("sent-images", "thumb-u1-0"),
+        ("sent-image-loading", "thumb-status-u1-1"),
+        ("sent-image-missing", "thumb-retry-u1-1"),
+        ("image-zoom", "image-scale"),
+        ("image-pixels", "zoomed-image"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+
+    // The second zoom covers enough of this window to require a solid sheet.
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::thread::scenes::sent_images);
+        rt.set_viewport((900., 700.), 2.);
+        rt.frame(0.);
+        rests(&mut rt, "image thumbnails");
+        for (key, width) in [
+            ("thumb-u1-0", 128.),
+            ("image-scale", 256.),
+            ("image-scale", 512.),
+            ("image-next", 128.),
+            ("image-previous", 128.),
+            ("image-close", 0.),
+        ] {
+            let start = Instant::now();
+            rt.click(key);
+            rt.frame(FRAME);
+            let elapsed = start.elapsed();
+            emit(key, width as usize, elapsed);
+            *run = (*run).max(elapsed);
+            rt.state.transcript.images.wait();
+            rests(&mut rt, key);
+            if width == 0. {
+                assert!(rt.find("image-sheet").is_none());
+                continue;
+            }
+            assert_eq!(rt.presented("zoomed-image").unwrap().0[2], width);
+            if width == 512. {
+                let sheet = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some("image-sheet"))
+                    .unwrap();
+                assert_eq!(sheet.backdrop_blur, 0.);
+            }
+        }
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "image viewer {runs:?}");
+}
