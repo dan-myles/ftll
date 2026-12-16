@@ -244,3 +244,107 @@ fn sidebar_scrolls_moves_rows_and_rests() {
         );
     }
 }
+
+/// Time the first paint separately. A single slow result should not disappear
+/// among the following animation frames, most of which do very little work.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::search_ -- --nocapture --test-threads=1"
+)]
+fn search_and_command_results_paint_within_a_frame_and_rest() {
+    let _alone = budget_alone();
+    for (scene, key) in [
+        ("search-pull", "pulls-open-github"),
+        ("state-searching", "search-pending"),
+        ("state-no-matches", "search-recent-0"),
+        ("search-message", "find-count"),
+        ("palette", "palette-thread-t-approve"),
+        ("search-palette", "palette-message-3"),
+        ("palette-action", "palette-action-sidebar.toggle"),
+        ("palette-no-command", "palette-no-command"),
+    ] {
+        let setup = ftll_ui::scenes::SCENES
+            .iter()
+            .find(|(name, _)| *name == scene)
+            .unwrap()
+            .1;
+        let mut worst = [Duration::ZERO; 3];
+        for time in &mut worst {
+            let mut rt = window(setup);
+            let start = Instant::now();
+            rt.frame(0.);
+            let first = start.elapsed();
+            let mut frames = Vec::with_capacity(120);
+            for _ in 0..120 {
+                let start = Instant::now();
+                rt.frame(FRAME);
+                frames.push(start.elapsed());
+            }
+            assert!(rt.find(key).is_some(), "{scene} never drew {key}");
+            emit(&format!("{scene}.first"), 1, first);
+            *time = first.max(emit_spread(scene, 1, &mut frames).1);
+            rests(&mut rt, scene);
+        }
+        worst.sort();
+        assert!(worst[1] < Duration::from_millis(8), "{scene} {worst:?}");
+    }
+}
+
+/// A missing title forces local search to reach the last of 50k rows. Each
+/// keystroke arrives before the Construct has answered the previous one.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::search_ -- --nocapture --test-threads=1"
+)]
+fn search_keeps_typing_while_fleet_results_are_pending() {
+    use rune::{Key, KeyEvent, Mods};
+
+    struct Delayed;
+    impl ftll_client::Outbox for Delayed {
+        fn send(&self, _: ftll_protocol::Command) -> ftll_protocol::RequestId {
+            ftll_client::new_request_id()
+        }
+        fn watch(&self, _: ftll_protocol::ThreadId) {}
+        fn unwatch(&self, _: ftll_protocol::ThreadId) {}
+    }
+    let _alone = budget_alone();
+    let mut rt = sidebar(50_000);
+    rt.update(|s, _| s.outbox = Some(std::sync::Arc::new(Delayed)));
+    rt.frame(0.);
+    rt.click("rail-search");
+    rt.frame(FRAME);
+    rests(&mut rt, "Search");
+    assert!(rt.find("sidebar-search").is_some());
+    rt.key(KeyEvent {
+        key: Key::Text("no-hit".into()),
+        mods: Mods::default(),
+    });
+    rt.frame(FRAME);
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut frames = Vec::with_capacity(120);
+        for i in 0..120 {
+            let (key, query) = match i % 4 {
+                0 => (Key::Text("x".into()), "no-hitx"),
+                1 => (Key::Text("y".into()), "no-hitxy"),
+                2 => (Key::Backspace, "no-hitx"),
+                _ => (Key::Backspace, "no-hit"),
+            };
+            let start = Instant::now();
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            assert_eq!(rt.state.sidebar.search.sent, query);
+        }
+        assert!(rt.find("search-pending").is_some());
+        *run = emit_spread("sidebar.search_miss", 50_000, &mut frames).1;
+    }
+    rests(&mut rt, "Local search");
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "search p99 {runs:?}");
+}
