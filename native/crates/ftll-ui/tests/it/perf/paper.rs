@@ -612,6 +612,70 @@ fn swarms_batch_sheets_only_tick_with_a_visible_running_thread() {
     page_budget("batch-review", "batch-collect", Activity::Thread);
 }
 
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::project_workspace -- --nocapture --test-threads=1"
+)]
+fn project_workspace_rests_while_the_chat_is_hidden() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("hub-overview", "workspace-overview"),
+        ("hub-threads", "hub-threads"),
+        ("hub-decision", "workspace-choice-1"),
+        ("hub-empty", "hub-start-state"),
+        ("hub-activity", "hub-activity-chart"),
+        ("hub-activity-tools", "workspace-filter"),
+        ("hub-paused", "workspace-resume"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("hub", "hub-chat", Activity::Thread);
+    page_budget("hub-split", "hub-split-grip", Activity::Thread);
+
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::hub::scenes::split);
+        rt.frame(0.);
+        for _ in 0..120 {
+            rt.frame(FRAME);
+        }
+        let (x, y) = rt.find("hub-split-grip").unwrap();
+        let width = ftll_ui::hub::split_width(&rt.state, super::WINDOW.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        let mut frames = Vec::with_capacity(120);
+        for step in 1..=120 {
+            let start = Instant::now();
+            rt.pointer_move(x + step as f32, y);
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        rt.pointer_up(x + 120., y);
+        rt.frame(FRAME);
+        assert_eq!(rt.state.hub.split, Some(width - 120.));
+        *run = emit_spread("hub.split.drag", 120, &mut frames).1;
+
+        // The chat keeps running while the full overview covers it.
+        rt.click("hub-full-overview");
+        rt.frame(FRAME);
+        rests(&mut rt, "full overview");
+        assert!(rt.state.running() && rt.find("workspace-overview").is_some());
+        rt.click("panel-tab-swarm-chat");
+        rt.frame(FRAME);
+        assert!(rt.find("hub-chat").is_some());
+        let tick = rt.state.appearance.pacer.tick();
+        for _ in 0..120 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(rt.state.appearance.pacer.tick() - tick, 12);
+        finish_thread(&mut rt);
+        rests(&mut rt, "finished swarm chat");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "split drag p99 {runs:?}");
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
