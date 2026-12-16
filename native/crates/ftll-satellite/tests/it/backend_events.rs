@@ -385,3 +385,85 @@ async fn text_streamed_in_the_same_batch_survives_a_sparse_update() {
     assert_eq!(streamed.len(), 1, "{:?}", snapshot.items);
     assert_eq!(streamed[0].status, ItemStatus::Completed);
 }
+
+#[tokio::test]
+async fn the_shell_follows_activity_without_a_transcript_and_reconnects_mid_call() {
+    use ftll_protocol::{Event, Request, StreamItem, ThreadStatus};
+
+    let data = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let (thread, session, run) = running(&daemon).await;
+    let mut shell = Client::connect(daemon.addr).await;
+    shell
+        .request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let StreamItem::Shell(snapshot) = shell.next_item().await else {
+        panic!("expected the shell")
+    };
+    let updated = snapshot.threads[0].updated_at;
+    let next = async |shell: &mut Client, expected: &str| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let StreamItem::Event(record) = shell
+                .next_item_within(deadline.saturating_duration_since(tokio::time::Instant::now()))
+                .await
+            else {
+                continue;
+            };
+            assert!(record.event.in_shell());
+            if let Event::ThreadStatusChanged {
+                activity: Some(line), ..
+            } = record.event
+            {
+                assert!(!line.contains("private"));
+                if line == expected {
+                    break;
+                }
+            }
+        }
+    };
+    if snapshot.threads[0].activity.as_deref() != Some("Writing") {
+        next(&mut shell, "Writing").await;
+    }
+    let tool = |key: &str, name: &str| {
+        event(
+            &session,
+            BackendEventKind::Item {
+                key: key.into(),
+                status: ItemStatus::Running,
+                body: TurnItemBody::Tool {
+                    name: name.into(),
+                    input: serde_json::json!({"file_path": "/private/panel.rs", "query":"private"}),
+                    output: None,
+                    images: vec![],
+                    metadata: serde_json::Value::Null,
+                },
+                parent: None,
+            },
+        )
+    };
+    daemon
+        .orchestrator
+        .on_backend(vec![tool("a", "grep"), tool("b", "read")])
+        .await;
+    next(&mut shell, "Reading panel.rs").await;
+    let current = crate::sidebar::shell_thread(&daemon, &thread).await.unwrap();
+    assert_eq!(current.activity.as_deref(), Some("Reading panel.rs"));
+    assert_eq!(current.updated_at, updated);
+    daemon
+        .orchestrator
+        .on_backend(vec![
+            tool("c", "fetch"),
+            BackendEvent {
+                session: session.clone(),
+                run: Some(run),
+                kind: BackendEventKind::RunFinished {
+                    outcome: RunOutcome::Completed,
+                },
+            },
+        ])
+        .await;
+    let done = crate::sidebar::shell_thread(&daemon, &thread).await.unwrap();
+    assert_eq!((done.status, done.activity), (ThreadStatus::Idle, None));
+}

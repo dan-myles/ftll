@@ -241,9 +241,11 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                 }
                 Some(thread)
             }
-            Event::ThreadStatusChanged { thread, status }
-                if matches!(status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput) =>
-            {
+            Event::ThreadStatusChanged {
+                thread,
+                status,
+                activity: None,
+            } if matches!(status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput) => {
                 if let Some(captain) = crew_of(conn, thread)?
                     .filter(|c| active(conn, c).unwrap_or(false))
                     // Batches (H10): the batch's card says it waits; the user's Inbox has it.
@@ -271,7 +273,11 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                 None
             }
             Event::RunStarted { run } => Some(&run.thread),
-            Event::ThreadStatusChanged { thread, .. }
+            Event::ThreadStatusChanged {
+                thread,
+                activity: None,
+                ..
+            }
             | Event::ThreadRenamed { thread, .. }
             | Event::ThreadTitled { thread, .. } => Some(thread),
             Event::ThreadDeleted { thread } => {

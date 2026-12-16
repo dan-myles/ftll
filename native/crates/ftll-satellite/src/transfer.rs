@@ -927,6 +927,7 @@ impl<B: Backend> Orchestrator<B> {
         let mut thread = manifest.thread;
         thread.workspace = workspace.map(Box::new);
         thread.machine = None;
+        thread.activity = None;
         thread.project_config = project_config;
         thread.sidebar.can = crate::manage::abilities(backend.capabilities());
         if workspace::busy(thread.status) {

@@ -52,8 +52,15 @@ impl Store {
 /// Applies the events this module adds to the projections.
 pub(super) fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
     match event {
-        Event::ThreadStatusChanged { thread, status } => {
-            projections::update_thread(tx, thread.as_str(), at, |t| t.status = *status)?;
+        Event::ThreadStatusChanged {
+            thread,
+            status,
+            activity: None,
+        } => {
+            projections::update_thread(tx, thread.as_str(), at, |t| {
+                t.status = *status;
+                t.activity = None;
+            })?;
         }
         Event::ThreadRuntimeModeSet { thread, mode } => {
             projections::update_thread(tx, thread.as_str(), at, |t| t.runtime_mode = *mode)?;

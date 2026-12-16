@@ -320,6 +320,7 @@ fn status_for<'a>(waiting: impl Iterator<Item = &'a TurnItem>, running: bool) ->
 fn changed_to(store: &Store, thread: &ThreadId, status: ThreadStatus) -> Option<Event> {
     let current = store.thread(thread).ok()??.status;
     (status != current).then(|| Event::ThreadStatusChanged {
+        activity: None,
         thread: thread.clone(),
         status,
     })
@@ -480,6 +481,7 @@ pub fn expire_all(store: &Store) -> Result<Vec<Event>, StoreError> {
         })
         .collect();
     events.extend(threads.into_iter().map(|thread| Event::ThreadStatusChanged {
+        activity: None,
         thread,
         status: ThreadStatus::Idle,
     }));

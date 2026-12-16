@@ -878,6 +878,7 @@ mod tests {
             pr: Default::default(),
             issue: None,
             resume_at: None,
+            activity: None,
             forked_from: None,
         };
         let project = Project {

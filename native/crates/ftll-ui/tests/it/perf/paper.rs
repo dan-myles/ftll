@@ -319,6 +319,7 @@ fn finish_thread(rt: &mut Runtime<State>) {
         ftll_client::Topic::Thread(thread.clone()),
         view.seq.0 + 1,
         ftll_protocol::Event::ThreadStatusChanged {
+            activity: None,
             thread,
             status: ftll_protocol::ThreadStatus::Idle,
         },

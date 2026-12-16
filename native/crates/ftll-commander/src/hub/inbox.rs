@@ -186,7 +186,11 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                 Some(thread)
             }
             Event::RunStarted { run } => Some(&run.thread),
-            Event::ThreadStatusChanged { thread, .. }
+            Event::ThreadStatusChanged {
+                thread,
+                activity: None,
+                ..
+            }
             | Event::ThreadRenamed { thread, .. }
             | Event::ThreadTitled { thread, .. }
             | Event::ThreadDeleted { thread } => Some(thread),

@@ -130,6 +130,7 @@ fn thread_meta(n: usize) -> Thread {
         sidebar: Default::default(),
         machine: None,
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }
@@ -465,6 +466,7 @@ fn open_over_thread() -> Duration {
             seq: Seq(50),
             at: 0,
             event: ftll_protocol::Event::ThreadStatusChanged {
+                activity: None,
                 thread: "t100".into(),
                 status: ThreadStatus::Running,
             },
@@ -568,6 +570,7 @@ fn approval_cutoff() {
                 seq: Seq(seq),
                 at: latest + seq as i64,
                 event: ftll_protocol::Event::ThreadStatusChanged {
+                    activity: None,
                     thread: "t9".into(),
                     status: if waiting {
                         ThreadStatus::NeedsApproval
@@ -621,6 +624,7 @@ fn backdated_replay() {
                     seq: Seq(2 + i),
                     at: 1_700_000_000_000 + (25_000 + (i * 37 % 1000) as i64) * 61_000,
                     event: ftll_protocol::Event::ThreadStatusChanged {
+                        activity: None,
                         thread: format!("t{}", i % 120).as_str().into(),
                         status: if (i / 120) % 2 == 0 {
                             ThreadStatus::NeedsApproval
@@ -938,6 +942,7 @@ fn status_events(
                     seq: Seq(seq),
                     at: 1_800_000_000_000 + seq as i64,
                     event: ftll_protocol::Event::ThreadStatusChanged {
+                        activity: None,
                         thread: format!("t{}", thread(i)).as_str().into(),
                         status: status(i),
                     },

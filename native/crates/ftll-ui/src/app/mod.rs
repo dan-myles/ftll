@@ -253,7 +253,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // N2: announcements to say, and the window's title.
     crate::a11y::poll(s, tx);
     // N2: dictation to start, a reading that ended.
-    let speech = crate::speech::poll(s, tx);
+    let speech = crate::speech::poll(s, now, tx);
     // Deep links (N1): a linked thread, once the commander's threads are here.
     let links = s.links_poll();
     // N2: a prompt link's new thread, started once the projects are here.

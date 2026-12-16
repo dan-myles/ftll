@@ -60,6 +60,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 grants: Vec::new(),
                 project_config: true,
                 resume_at: None,
+                activity: None,
                 forked_from: None,
             },
         });
@@ -127,6 +128,7 @@ fn a_resumed_feed_replays_unwatched_events_then_publishes_only_new_ones() {
         [ThreadStatus::NeedsInput, ThreadStatus::Idle]
             .into_iter()
             .map(|status| Event::ThreadStatusChanged {
+                activity: None,
                 thread: thread.clone(),
                 status,
             })
@@ -234,6 +236,7 @@ fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
     let log = sat.log().clone();
     let thread = ftll_protocol::ThreadId::from("t0");
     sat.append_events(vec![Event::ThreadStatusChanged {
+        activity: None,
         thread: thread.clone(),
         status: ThreadStatus::NeedsInput,
     }])

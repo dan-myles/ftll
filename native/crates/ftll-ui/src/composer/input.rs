@@ -51,6 +51,12 @@ fn placeholder(s: &State) -> String {
     }
     if s.chief_selected() {
         s.tr("Message your construct").into()
+    } else if s
+        .current_thread()
+        .and_then(|t| t.forked_from.as_ref())
+        .is_some_and(|o| o.side_chat)
+    {
+        localized!(s, "Ask a side question…", "Haz una pregunta aparte…")
     } else if s.thread().is_some_and(|v| !v.items.is_empty()) {
         s.tr("Ask for follow-up changes").into()
     } else {

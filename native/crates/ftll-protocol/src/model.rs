@@ -89,6 +89,9 @@ pub struct Thread {
     #[serde(default)]
     pub variant: Option<String>,
     pub status: ThreadStatus,
+    /// The current run's short activity line, safe to show outside the transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     pub created_at: Millis,
     pub updated_at: Millis,
     // Sidebar & thread management

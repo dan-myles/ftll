@@ -196,6 +196,7 @@ impl Shell {
                     .push(run.id.clone());
                 self.touch(&run.thread, record.at, |t| {
                     t.status = ThreadStatus::Running;
+                    t.activity = None;
                     t.sidebar.wake();
                 })
             }
@@ -210,6 +211,7 @@ impl Shell {
                     if idle {
                         t.status = ThreadStatus::after(outcome);
                     }
+                    t.activity = None;
                     t.sidebar.run_finished(outcome);
                 })
             }
@@ -224,8 +226,18 @@ impl Shell {
             | Event::ThreadGroupSet { .. }
             | Event::ThreadDeleted { .. } => self.apply_sidebar(&record.event, record.at),
             // Approvals
-            Event::ThreadStatusChanged { thread, status } => {
-                self.touch(thread, record.at, |t| t.status = *status)
+            Event::ThreadStatusChanged { thread, activity: Some(line), .. } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread)
+                    && t.status == ThreadStatus::Running
+                {
+                    t.activity = Some(line.clone());
+                }
+            }
+            Event::ThreadStatusChanged { thread, status, activity: None } => {
+                self.touch(thread, record.at, |t| {
+                    t.status = *status;
+                    t.activity = None;
+                })
             }
             Event::ThreadRuntimeModeSet { thread, mode } => {
                 self.touch(thread, record.at, |t| t.runtime_mode = *mode)
@@ -410,8 +422,10 @@ impl ThreadView {
             Event::RunStarted { run } => {
                 self.runs.push(run.clone());
                 self.thread.status = ThreadStatus::Running;
+                self.thread.activity = None;
             }
             Event::RunFinished { run, outcome, .. } => {
+                self.thread.activity = None;
                 if let Some(stored) = self.runs.iter_mut().find(|r| &r.id == run) {
                     stored.status = outcome.status();
                     stored.ended_at = Some(record.at);
@@ -438,7 +452,16 @@ impl ThreadView {
             Event::ThreadUnreadSet { unread, .. } => self.thread.sidebar.unread = *unread,
             Event::ProjectUpdated { .. } | Event::ThreadsReordered { .. } | Event::ThreadDeleted { .. } => {}
             // Approvals
-            Event::ThreadStatusChanged { status, .. } => self.thread.status = *status,
+            Event::ThreadStatusChanged { status, activity, .. } => {
+                if let Some(line) = activity {
+                    if self.thread.status == ThreadStatus::Running {
+                        self.thread.activity = Some(line.clone());
+                    }
+                } else {
+                    self.thread.status = *status;
+                    self.thread.activity = None;
+                }
+            }
             Event::ThreadRuntimeModeSet { mode, .. } => self.thread.runtime_mode = *mode,
             Event::DefaultRuntimeModeSet { .. } => {}
             Event::ThreadPermissionsGranted { grants, .. } => {

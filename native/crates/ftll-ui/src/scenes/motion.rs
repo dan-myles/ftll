@@ -18,6 +18,7 @@ fn status(seq: u64, thread: &str, status: ThreadStatus) -> Step {
         Topic::Shell,
         seq,
         Event::ThreadStatusChanged {
+            activity: None,
             thread: thread.into(),
             status,
         },
@@ -250,6 +251,7 @@ pub fn approval(s: &mut State) {
                 thread(),
                 21,
                 Event::ThreadStatusChanged {
+                    activity: None,
                     thread: a::THREAD.into(),
                     status: ThreadStatus::Running,
                 },

@@ -47,6 +47,7 @@ fn beats_are_the_changes_a_user_sees_happen() {
     assert!(super::beat(
         &store,
         &shell(Event::ThreadStatusChanged {
+            activity: None,
             thread: "t".into(),
             status: ThreadStatus::NeedsApproval,
         })
@@ -254,6 +255,7 @@ fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
         Topic::Thread("t-stream".into()),
         11,
         Event::ThreadStatusChanged {
+            activity: None,
             thread: "t-stream".into(),
             status: ThreadStatus::Failed,
         },
@@ -906,6 +908,7 @@ fn a_kept_row_clears_its_clock_and_a_new_row_rises_in() {
                 seq: ftll_protocol::Seq(900 + n as u64),
                 at,
                 event: Event::ThreadStatusChanged {
+                    activity: None,
                     thread: top.clone(),
                     status,
                 },
@@ -996,6 +999,7 @@ fn a_thread_moving_between_home_sections_keeps_one_identity() {
             Topic::Shell,
             990 + n,
             Event::ThreadStatusChanged {
+                activity: None,
                 thread: id.clone(),
                 status,
             },
@@ -2117,6 +2121,7 @@ fn a_crossing_row_stays_lifted_until_it_lands() {
             (
                 901,
                 Event::ThreadStatusChanged {
+                    activity: None,
                     thread: sqlite.clone(),
                     status: ThreadStatus::Running,
                 },
