@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Real macOS desktop, local Construct and OpenCode. Use the test vault for both ready and locked states.
+# Real macOS desktop, local Construct and OpenCode. Includes the test vault and daily usage by provider.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Darwin ]] || { echo "Settings UI requires macOS" >&2; exit 1; }
+case "${1:-}" in
+  "") tests=e2e_settings:: ;;
+  usage) tests=e2e_settings::usage_changes_the_chart_and_provider_totals_together ;;
+  *) echo "Usage: $0 [usage]" >&2; exit 2 ;;
+esac
 command -v opencode >/dev/null
 command -v python3 >/dev/null
 cargo build -p ftll-cli -p ftll-desktop
@@ -13,4 +18,4 @@ export HOME="$run/home" FTLL_DATA_DIR="$run/data" FTLL_CONFIG_DIR="$run/config" 
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
 export FTLL_UPDATE_SOURCE=http://127.0.0.1:9/repos/none
 mkdir -p "$HOME"
-cargo test -p ftll-cli --test it e2e_settings:: -- --ignored --nocapture --test-threads=1
+cargo test -p ftll-cli --test it "$tests" -- --ignored --nocapture --test-threads=1

@@ -154,6 +154,7 @@ pub mod size {
 pub mod radius {
     pub const CHOICE: f32 = super::brand::RADIUS_FIELD;
     pub const PIXEL: f32 = 0.0;
+    pub const CHART: f32 = 1.0;
     pub const CHIP: f32 = 2.0;
     pub const CONTROL: f32 = CHIP;
     pub const BOARD: f32 = PIXEL;
@@ -166,7 +167,8 @@ pub mod radius {
     pub const EXCERPT: f32 = 5.;
     pub const ATTACHMENT: f32 = EXCERPT;
     pub const CHECKBOX: f32 = 4.;
-    pub const SCALE: [f32; 10] = [
+    pub const SCALE: [f32; 11] = [
+        CHART,
         CHECKBOX,
         EXCERPT,
         MESSAGE,

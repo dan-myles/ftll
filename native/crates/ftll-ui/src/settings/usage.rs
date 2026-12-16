@@ -1,6 +1,8 @@
 //! Usage is a snapshot. The commander does the sums off the UI thread.
 //! A price edit goes through the usual revision-checked settings command.
 
+mod chart;
+
 use super::view::{action_row, card};
 use crate::app::State;
 use crate::i18n::Translate;
@@ -8,7 +10,7 @@ use crate::theme::{self, Theme, parts, parts::Tone, space, text};
 use ftll_client::Update;
 use ftll_design::theme::brand;
 use ftll_protocol::settings::{self, Level};
-use ftll_protocol::usage::{PRICES, Price, Spending};
+use ftll_protocol::usage::{Day, PRICES, Price, Spending};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId};
 use rune::{El, TextEdit, col, el, row, text_input};
 
@@ -18,9 +20,10 @@ const DAYS: [u8; 4] = [1, 7, 30, 90];
 pub struct Dashboard {
     pub days: u8,
     pub models: Option<Vec<Spending>>,
+    pub daily: Vec<Day>,
     pub project: Option<ProjectId>,
     pub edit: Option<Edit>,
-    pending: Option<RequestId>,
+    pub(super) pending: Option<RequestId>,
     error: Option<String>,
 }
 
@@ -80,6 +83,7 @@ impl State {
         data.pending = request;
         data.error = None;
         data.models = None;
+        data.daily.clear();
     }
 
     pub(super) fn usage_update(&mut self, update: &Update) {
@@ -87,9 +91,10 @@ impl State {
         match update {
             Update::Replied {
                 request,
-                reply: Reply::Settings(settings::Reply::Usage { days, models, .. }),
+                reply: Reply::Settings(settings::Reply::Usage { days, models, daily }),
             } if data.pending.as_ref() == Some(request) && *days == data.days => {
                 data.models = Some(models.clone());
+                data.daily.clone_from(daily);
                 data.pending = None;
             }
             Update::Failed { request, error, .. } if data.pending.as_ref() == Some(request) => {
@@ -412,7 +417,46 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let data = &s.settings.usage;
     let i = DAYS.iter().position(|d| *d == data.days).unwrap_or(1);
     let first = price_models(s).into_iter().next();
+    let header = row()
+        .w_full()
+        .gap(12.)
+        .center_y()
+        .flex_wrap()
+        .child(
+            col()
+                .grow(1.)
+                .min_w(180.)
+                .gap(6.)
+                .child(text::line(th, th.tr("Usage"), brand::PAGE_TITLE).color(th.ink))
+                .child(
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Finished runs across all machines. Costs are estimates.",
+                            "Ejecuciones terminadas en todos los equipos. Los costes son estimados."
+                        ),
+                        brand::geist(15., 400., 23.),
+                    )
+                    .color(th.ink2),
+                ),
+        )
+        .child(
+            theme::button(
+                th,
+                "usage-prices",
+                &localized!(th, "Custom prices", "Precios personalizados"),
+                Tone::Secondary,
+            )
+            .disabled(first.is_none() || s.settings.commander.is_none() || saving(s))
+            .on_press(move |s: &mut State| {
+                if let Some(model) = &first {
+                    s.edit_price(model)
+                }
+            }),
+        );
     let mut out = vec![
+        header,
         row()
             .flex_wrap()
             .w_full()
@@ -432,20 +476,6 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             ))
             .child(el().grow(1.0))
             .child(
-                theme::button(
-                    th,
-                    "usage-prices",
-                    &localized!(th, "Custom prices", "Precios personalizados"),
-                    Tone::Secondary,
-                )
-                .disabled(first.is_none() || s.settings.commander.is_none() || saving(s))
-                .on_press(move |s: &mut State| {
-                    if let Some(model) = &first {
-                        s.edit_price(model)
-                    }
-                }),
-            )
-            .child(
                 theme::button(th, "usage-refresh", th.tr("Refresh"), Tone::Quiet)
                     .disabled(data.pending.is_some())
                     .on_press(|s: &mut State| {
@@ -460,14 +490,15 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     if let Some(error) = &data.error {
         out.push(super::view::failure(th, "usage-error", error));
     } else if let Some(models) = &data.models {
-        let mut total = 0.0;
+        if !models.is_empty() {
+            out.extend(chart::report(s, th, models, &data.daily));
+        }
         let mut tokens = 0u64;
         let mut cached = 0u64;
         let mut prompt = 0u64;
         let mut rows = Vec::new();
         for (index, m) in models.iter().enumerate() {
             let u = m.usage;
-            total += m.cost;
             let cache = u.cache_read.saturating_add(u.cache_write);
             let output = u.output.saturating_add(u.reasoning);
             prompt = prompt.saturating_add(u.input).saturating_add(cache);
@@ -537,6 +568,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     th.tr("No finished runs reported usage in this period."),
                     text::READ,
                 )
+                .key("usage-empty")
                 .color(th.ink2),
             );
         } else {
@@ -550,14 +582,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     cached as f64 * 100.0 / prompt as f64
                 )
             };
-            out.push(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X4)
-                    .child(text::line(th, format!("${total:.2}"), text::SECTION).color(th.ink))
-                    .child(text::figure(th, format!("{} tokens · {hit}", count(tokens))).color(th.ink2)),
-            );
+            out.push(text::figure(th, format!("{} tokens · {hit}", count(tokens))).color(th.ink2));
             out.push(card(th, th.tr("By model"), rows));
         }
         if !inactive.is_empty() {

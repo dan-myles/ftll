@@ -1209,6 +1209,24 @@ pub fn usage(s: &mut State) {
         cost,
         custom: false,
     };
+    s.settings.providers.catalog = Some(catalog());
+    s.settings.usage.daily = [
+        (226_000, 31_000),
+        (470_000, 80_000),
+        (389_000, 59_000),
+        (623_000, 110_000),
+        (375_000, 48_000),
+        (296_000, 62_000),
+        (733_680, 125_671),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (input, output))| ftll_protocol::usage::Day {
+        date: format!("2026-12-{:02}", i + 9),
+        input,
+        output,
+    })
+    .collect();
     s.settings.usage.models = Some(vec![
         spending(
             "anthropic/claude-sonnet-4-5",
@@ -1222,6 +1240,15 @@ pub fn usage(s: &mut State) {
         spending("openai/gpt-5", 21, 876_000, 194_080, 2_941_410, 0, 3.41),
         spending("opencode/big-pickle", 6, 94_625, 8724, 13_216, 0, 0.0),
     ]);
+}
+
+pub fn usage_empty(s: &mut State) {
+    usage(s);
+    s.settings.usage.models = Some(Vec::new());
+    for day in &mut s.settings.usage.daily {
+        day.input = 0;
+        day.output = 0;
+    }
 }
 
 pub fn prices(s: &mut State) {

@@ -131,7 +131,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     if s.settings.searching()
         || !matches!(
             s.settings.page,
-            Page::Accounts | Page::Backups | Page::Secrets | Page::ThisMac | Page::Updates
+            Page::Accounts | Page::Backups | Page::Secrets | Page::ThisMac | Page::Updates | Page::Usage
         )
     {
         let (title, about) = if s.settings.searching() {

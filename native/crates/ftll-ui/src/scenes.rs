@@ -779,6 +779,7 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::this_mac_confirm,
     ),
     ("settings-usage", crate::settings::scenes::usage),
+    ("settings-usage-empty", crate::settings::scenes::usage_empty),
     ("settings-prices", crate::settings::scenes::prices),
     // Dogfood follow-ups (F3)
     ("settings-machines-fixed", crate::settings::scenes::machines_fixed),

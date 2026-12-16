@@ -1413,6 +1413,12 @@ fn diagnostics_saves_a_local_receiver_and_reset_stops_export() {
 fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::usage, (1280.0, 1000.0));
     let models = rt.state.settings.usage.models.clone().unwrap();
+    let daily = rt.state.settings.usage.daily.clone();
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("2026-12-15 · 733680 in · 125671 out"))
+    );
     press(&mut rt, "usage-prices");
     press(&mut rt, "price-model");
     press(&mut rt, "price-model-1");
@@ -1433,8 +1439,17 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
     press(&mut rt, "price-cancel");
     assert!(rt.state.settings.usage.edit.is_none());
     let next = rt.state.store.shell.projects[1].id.clone();
+    let scroll = |rt: &mut Runtime<State>, key: &str| {
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_into_view(key);
+        });
+        step(rt);
+    };
+    scroll(&mut rt, "usage-next");
     press(&mut rt, "usage-next");
     assert_eq!(sent.last().1, Command::UsageLimits { project: next });
+    scroll(&mut rt, "usage-period-Today");
     press(&mut rt, "usage-period-Today");
     let (first, cmd) = sent.last();
     assert_eq!(cmd, Command::Settings(settings::Command::Usage { days: 1 }));
@@ -1444,12 +1459,15 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
         Ok(Reply::Settings(settings::Reply::Usage {
             days,
             models: models.clone(),
-            daily: Vec::new(),
+            daily: daily.clone(),
         }))
     };
     answer(&mut rt, first, result(1));
     assert!(rt.state.settings.usage.models.is_none());
+    assert!(rt.find("usage-chart").is_none());
     answer(&mut rt, last, result(30));
+    assert!(rt.find("usage-day-2026-12-15").is_some());
+    scroll(&mut rt, "price-edit-0");
     press(&mut rt, "price-edit-0");
     press(&mut rt, "price-save");
     assert!(rt.state.settings.error.is_some());
@@ -1498,6 +1516,8 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
             daily: Vec::new(),
         })),
     );
+    assert!(rt.find("usage-empty").is_some());
+    assert!(rt.find("usage-day-2026-12-15").is_none());
     press(&mut rt, "price-inactive-0");
     press(&mut rt, "price-reset");
     assert!(matches!(

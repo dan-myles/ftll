@@ -329,3 +329,88 @@ async fn this_mac_and_update_policy_then_a_provider_vault_before_and_after_locki
         "This Mac showed local storage and connection details after cancelling Change role. Construct saved At 3 AM. The fixture vault went from Ready to Vault locked. Check again kept the lock and the recovery options. No value appeared in the trees."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh"]
+async fn usage_changes_the_chart_and_provider_totals_together() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+
+    // Seed the disposable mirror's spending index instead of billing a provider for test turns.
+    let mirror = std::fs::read_dir(data.path().join("commander/mirrors"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "sqlite"))
+        .unwrap();
+    let db = rusqlite::Connection::open(mirror).unwrap();
+    let now = ftll_store::now();
+    for (model, age, input, cost) in [("local/a", 2, 120, 1.25), ("local/b", 12, 400, 2.5)] {
+        let usage = ftll_protocol::TokenUsage {
+            input,
+            output: 25,
+            reasoning: 5,
+            cost,
+            ..Default::default()
+        };
+        db.execute(
+            "INSERT INTO usage_by_run(run,model,ended,usage) VALUES (?1,?1,?2,?3)",
+            rusqlite::params![model, now - age * 86_400_000_i64, json!(usage).to_string()],
+        )
+        .unwrap();
+    }
+    drop(db);
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-usage","wait_s":60},
+        {"t":1.1,"type":"move","key":"usage-providers","wait_s":60},
+        {"t":1.4,"type":"mark","name":"before"},
+        {"t":1.6,"key":"usage-period-30 days","wait_s":60},
+        {"t":1.9,"type":"move","key":"price-edit-1","wait_s":60},
+        {"t":2.3,"type":"mark","name":"after"}
+    ]);
+    let (week, month) = run_desktop_at_size(data.path(), up.1, script, "1440x1150").await;
+    for (tree, days, values) in [
+        (week, 7, ["1", "120", "30", "$1.25"]),
+        (month, 30, ["2", "520", "60", "$3.75"]),
+    ] {
+        let bars: Vec<_> = tree
+            .iter()
+            .filter(|e| e["key"].as_str().is_some_and(|key| key.starts_with("usage-day-")))
+            .collect();
+        assert_eq!(bars.len(), days);
+        assert_eq!(
+            bars.iter()
+                .filter(|e| e["label"].as_str().is_some_and(|l| l.ends_with(" · 30 out")))
+                .count(),
+            if days == 7 { 1 } else { 2 }
+        );
+        let cells: Vec<_> = tree
+            .iter()
+            .filter(|e| {
+                e["path"]
+                    .as_str()
+                    .is_some_and(|p| p.contains("/usage-providers/"))
+            })
+            .filter_map(|e| e["text"].as_str())
+            .collect();
+        assert!(
+            cells.ends_with(&["local", values[0], values[1], values[2], values[3]]),
+            "{cells:?}"
+        );
+        for (i, value) in values.iter().enumerate() {
+            assert!(
+                tree.iter()
+                    .any(|e| e["key"] == format!("usage-total-{i}") && e["text"] == *value),
+                "{value}"
+            );
+        }
+        println!(
+            "Usage over {days} days and one provider: {values:?}, {} calendar bars",
+            bars.len()
+        );
+    }
+}

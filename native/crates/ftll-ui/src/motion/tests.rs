@@ -2081,6 +2081,13 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("settings-source-control", "project-prefix", project_override),
         ("settings-worktrees", "project-layout", project_override),
         ("settings-diffs", "split", |s, _| s.set_split(!s.git.split())),
+        ("settings-usage", "empty-period", |s, _| {
+            if s.settings.usage.models.as_ref().is_some_and(Vec::is_empty) {
+                crate::settings::scenes::usage(s);
+            } else {
+                crate::settings::scenes::usage_empty(s);
+            }
+        }),
         // Settings › Backups: a backup running and done, a new one arriving as the oldest kept
         // is pruned, and a failure.
         ("settings-backups", "running", |s, _| {

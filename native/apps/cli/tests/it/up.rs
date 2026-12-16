@@ -975,7 +975,8 @@ async fn gateway_usage_counts_two_turns_and_reprices_them_in_settings() {
         {"t":1.9,"key":"price-cancel"},
         {"t":2.0,"type":"mark","name":"after"}
     ]);
-    let (before, after) = super::e2e_composer::run_desktop(data.path(), up.addr, script).await;
+    let (before, after) =
+        super::e2e_composer::run_desktop_at_size(data.path(), up.addr, script, "1180x1050").await;
     let edited = gateway_spending(&mut app).await;
     assert!(edited.custom);
     assert_eq!(edited.model, thread.model);
