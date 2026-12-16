@@ -896,6 +896,7 @@ impl State {
                             generation,
                             link,
                             expires,
+                            ..
                         })) => {
                             panel.generation.clone_from(generation);
                             panel.link.clone_from(link);

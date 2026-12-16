@@ -474,6 +474,51 @@ async fn agents_publish_versions_and_the_user_reviews_them() {
         reqwest::StatusCode::NOT_FOUND
     );
 
+    // Sharing comments is opt-in and scoped to what the user reviewed.
+    // Neither a comment on another revision nor a later one can hitch a ride.
+    let Reply::Artifact(wire::Reply::Share { generation, .. }) =
+        artifact(&mut app, share(wire::Share::Check)).await.unwrap()
+    else {
+        panic!("revoked")
+    };
+    let include = |through| {
+        share(wire::Share::CreateWithComments {
+            generation: generation.clone(),
+            through,
+        })
+    };
+    assert!(artifact(&mut app, include(asked)).await.is_err());
+    let later = artifact(
+        &mut app,
+        wire::Command::Comment {
+            project: project.id.clone(),
+            slug: "login-plan".into(),
+            version: 1,
+            anchor: Anchor::Document,
+            text: "password = synthetic-test-value".into(),
+            parent: None,
+        },
+    )
+    .await
+    .unwrap();
+    let Reply::Artifact(wire::Reply::Commented { comment: last, .. }) = later else {
+        panic!("new review")
+    };
+    let refused = artifact(&mut app, include(last)).await.unwrap_err();
+    assert!(refused.contains("secret") && !refused.contains("synthetic-test-value"));
+    let Reply::Artifact(wire::Reply::Share {
+        link: Some(link),
+        comments: 1,
+        ..
+    }) = artifact(&mut app, include(comment)).await.unwrap()
+    else {
+        panic!("shared review")
+    };
+    assert_eq!(
+        http.get(&link).send().await.unwrap().text().await.unwrap(),
+        format!("{plan_v1}\n\nReview comments\n\nShould the API come first?")
+    );
+
     let (published, error) = agent(
         &mut app,
         &commander,

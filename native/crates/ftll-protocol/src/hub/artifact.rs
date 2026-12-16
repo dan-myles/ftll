@@ -483,8 +483,18 @@ pub fn occurrence_at(kind: Kind, text: &str, quote: &str, at: usize) -> u32 {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Share {
     Check,
-    Create { generation: String },
-    Revoke { generation: String },
+    Create {
+        generation: String,
+    },
+    /// Include the comments written on this revision, through the last one
+    /// the person reviewed. Newer comments never become part of the link.
+    CreateWithComments {
+        generation: String,
+        through: u64,
+    },
+    Revoke {
+        generation: String,
+    },
 }
 
 /// Artifact commands a client sends its commander. Each changes something only as the user.
@@ -636,6 +646,8 @@ pub enum Reply {
         generation: String,
         link: Option<String>,
         expires: Option<crate::Millis>,
+        /// How many comments were included in the immutable page.
+        comments: u32,
     },
     #[serde(rename = "artifact.listing")]
     Listing {
