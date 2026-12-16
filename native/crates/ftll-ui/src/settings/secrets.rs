@@ -293,7 +293,7 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
     } else if info.label.is_empty() {
         localized!(th, "Version {}", "Versión {}", info.version)
     } else {
-        localized!(th, "{}. Version {}", "{}. Versión {}", info.label, info.version)
+        localized!(th, "{} · Version {}", "{} · Versión {}", info.label, info.version)
     };
     let removing = secrets.removing.as_deref() == Some(info.name.as_str());
     let remove_name = name.clone();
