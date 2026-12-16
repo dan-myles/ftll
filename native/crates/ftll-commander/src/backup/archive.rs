@@ -9,7 +9,7 @@ use ftll_protocol::backup::{Archive, Backup};
 use ftll_protocol::lane::BlobId;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use super::bundle::{self, Entry, invalid};
 use super::{DATABASE, INFO, Info, MIRRORS, folder, plain, snapshot};
