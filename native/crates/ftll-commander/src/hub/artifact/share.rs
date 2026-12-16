@@ -22,6 +22,7 @@ struct Page {
     token: String,
     mime: &'static str,
     body: Bytes,
+    comments: u32,
 }
 
 struct Slot {
@@ -104,7 +105,11 @@ fn sensitive(text: &str) -> bool {
     })
 }
 
-fn page(blobs: &crate::blobs::Blobs, version: &wire::Version) -> Result<Page, Refused> {
+fn page(
+    blobs: &crate::blobs::Blobs,
+    version: &wire::Version,
+    comments: Vec<wire::Comment>,
+) -> Result<Page, Refused> {
     let Some(text) = super::body_text(blobs, version)? else {
         return Err(Refused::bad("Images cannot be checked for secrets."));
     };
@@ -113,22 +118,48 @@ fn page(blobs: &crate::blobs::Blobs, version: &wire::Version) -> Result<Page, Re
             "This version may contain a secret. Remove it and publish a new version.",
         ));
     }
+    // Share only the comment text. A quote or thread link could expose
+    // another revision or a path that the person did not choose to share.
+    let mut review = String::new();
+    for comment in &comments {
+        if sensitive(&comment.text) {
+            return Err(Refused::bad(
+                "A review comment may contain a secret. Share without comments.",
+            ));
+        }
+        if review.is_empty() {
+            review.push_str("\n\nReview comments");
+        }
+        review.push_str("\n\n");
+        review.push_str(&comment.text);
+    }
     let (body, mime) = match version.kind {
         Kind::Html => {
-            let doc = ftll_visual::html_document(&text, ftll_visual::Theme::Light)
+            let mut doc = ftll_visual::html_document(&text, ftll_visual::Theme::Light)
                 .map_err(|_| Refused::bad("This HTML version cannot be displayed."))?;
+            if !review.is_empty() {
+                let escaped = review
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                let Some(end) = doc.rfind("</body>") else {
+                    return Err(Refused::bad("This HTML version cannot be displayed."));
+                };
+                doc.insert_str(end, &format!("<pre>{escaped}</pre>"));
+            }
             (
                 ftll_visual::page::browser_page(&version.title, &doc),
                 "text/html; charset=utf-8",
             )
         }
-        Kind::Markdown | Kind::Json => (text, "text/plain; charset=utf-8"),
+        Kind::Markdown | Kind::Json => (text + &review, "text/plain; charset=utf-8"),
         _ => return Err(Refused::bad("Share a Markdown, HTML or JSON version.")),
     };
     Ok(Page {
         token: random().map_err(|e| Refused::new(e.code, e.message))?,
         mime,
         body: body.into(),
+        comments: comments.len() as u32,
     })
 }
 
@@ -143,13 +174,30 @@ pub async fn command(
     let base = super::page::base(commander)?;
     let key = (project, slug, version);
     let wanted = key.clone();
-    let shown = commander
-        .read(move |core| super::version(core.conn(), &wanted.0, &wanted.1, Some(wanted.2)))
+    let through = match &share {
+        Share::CreateWithComments { through, .. } => Some(*through),
+        _ => None,
+    };
+    let (shown, comments) = commander
+        .read(move |core| {
+            let shown = super::version(core.conn(), &wanted.0, &wanted.1, Some(wanted.2))?;
+            let mut review = Vec::new();
+            if let Some(last) = through {
+                review = super::comments(core.conn(), &wanted.0, &wanted.1)?;
+                review.retain(|comment| comment.version == wanted.2 && comment.id <= last);
+                if review.last().map(|c| c.id) != Some(last) {
+                    return Err(Refused::bad(
+                        "Review the comments on this revision before sharing.",
+                    ));
+                }
+            }
+            Ok::<_, Refused>((shown, review))
+        })
         .await?;
-    let prepared = if matches!(share, Share::Create { .. }) {
+    let prepared = if matches!(share, Share::Create { .. } | Share::CreateWithComments { .. }) {
         let blobs = super::tool::blobs(commander);
         Some(
-            tokio::task::spawn_blocking(move || page(&blobs, &shown))
+            tokio::task::spawn_blocking(move || page(&blobs, &shown, comments))
                 .await
                 .map_err(|_| RpcError::new(ErrorCode::Internal, "Could not scan the artifact."))??,
         )
@@ -199,7 +247,9 @@ pub async fn command(
     let slot = entries.get_mut(&key).expect("inserted");
     match share {
         Share::Check => {}
-        Share::Create { generation } | Share::Revoke { generation } => {
+        Share::Create { generation }
+        | Share::CreateWithComments { generation, .. }
+        | Share::Revoke { generation } => {
             if slot.changed_by.as_ref() != Some(&id) {
                 if slot.generation != generation {
                     return Err(RpcError::new(
@@ -223,6 +273,7 @@ pub async fn command(
         generation: slot.generation.clone(),
         link: slot.page.as_ref().map(|p| format!("{base}{PREFIX}{}", p.token)),
         expires: slot.page.as_ref().map(|_| slot.expires),
+        comments: slot.page.as_ref().map_or(0, |page| page.comments),
     }))
 }
 

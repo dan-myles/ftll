@@ -242,6 +242,7 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         &mut rt,
         check,
         wire::Reply::Share {
+            comments: 0,
             generation: "first".into(),
             link: None,
             expires: None,
@@ -256,6 +257,7 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         &mut rt,
         create,
         wire::Reply::Share {
+            comments: 0,
             generation: "second".into(),
             link: Some("http://local/shared/example".into()),
             expires: Some(i64::MAX / 2),
@@ -302,6 +304,7 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         &mut rt,
         revoke,
         wire::Reply::Share {
+            comments: 0,
             generation: "third".into(),
             link: None,
             expires: None,
