@@ -114,7 +114,9 @@ impl Cache {
                 return Ok(());
             }
             tx.execute(
-                "INSERT OR REPLACE INTO github_cache(key,scope,at,etag,modified,body) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO github_cache(key,scope,at,etag,modified,body) VALUES(?,?,?,?,?,?)
+                 ON CONFLICT(key) DO UPDATE SET at=excluded.at, etag=excluded.etag,
+                    modified=excluded.modified,body=excluded.body WHERE excluded.at>=github_cache.at",
                 params![key, scope, entry.at, entry.etag, entry.modified, entry.body],
             )?;
             tx.execute(

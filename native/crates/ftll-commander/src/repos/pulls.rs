@@ -5,33 +5,7 @@ use ftll_protocol::repos::{PullRead, PullSelector, RepoKey};
 use ftll_protocol::{ErrorCode, RpcError};
 use serde_json::{Value, json};
 
-use super::github::{Error, GitHub};
-
-const NUMBER: &str = r#"query ThreadPull($owner:String!, $repo:String!, $number:Int!) {
-  viewer { login }
-  repository(owner:$owner,name:$repo) { pullRequest(number:$number) { ...ThreadFields } }
-}"#;
-const BRANCH: &str = r#"query ThreadPull($owner:String!, $repo:String!, $branch:String!) {
-  viewer { login }
-  repository(owner:$owner,name:$repo) {
-    pullRequests(states:OPEN, headRefName:$branch, first:5) { nodes { ...ThreadFields } }
-  }
-}"#;
-const FIELDS: &str = r#"
-fragment ThreadFields on PullRequest {
-  number url title state isDraft headRefName baseRefName headRefOid reviewDecision
-  author { login } body isCrossRepository additions deletions changedFiles
-  commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
-    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
-    ... on StatusContext { context state targetUrl }
-  } } } } } }
-  reviewRequests(first:8) { nodes { requestedReviewer {
-    ... on User { login }
-    ... on Team { slug }
-  } } }
-  reviews(last:50) { nodes { id author { login } body state submittedAt } }
-  comments(last:50) { nodes { id author { login } body createdAt url } }
-}"#;
+use super::github::{Class, Error, GitHub, Shape};
 
 /// Flatten connection edges to the same records the satellite already reads from gh.
 pub async fn read(
@@ -69,17 +43,22 @@ pub async fn read(
     } else {
         selector
     };
-    let (query, variables) = match selector {
-        PullSelector::Number(number) if (1..=i32::MAX as u64).contains(number) => {
-            (NUMBER, json!({"owner":owner, "repo":repo, "number":number}))
-        }
+    let (shape, variables) = match selector {
+        PullSelector::Number(number) if (1..=i32::MAX as u64).contains(number) => (
+            if fresh { Shape::Inspect } else { Shape::Pull },
+            json!({"owner":owner, "repo":repo, "number":number}),
+        ),
         PullSelector::Branch(branch) if ftll_protocol::repos::branch_ok(branch) => {
-            (BRANCH, json!({"owner":owner, "repo":repo, "branch":branch}))
+            (Shape::Head, json!({"owner":owner, "repo":repo, "branch":branch}))
         }
         _ => return Err(RpcError::new(ErrorCode::BadRequest, "Invalid pull request")),
     };
     let response = match github
-        .read_graphql(&format!("{query}{FIELDS}"), variables, fresh)
+        .pull(
+            shape,
+            variables,
+            if fresh { Class::Interactive } else { Class::Watch },
+        )
         .await
     {
         Ok(value) => value,
@@ -131,6 +110,9 @@ pub async fn read(
     for field in ["reviews", "comments"] {
         let nodes = pr[field].get_mut("nodes").map(Value::take).unwrap_or(Value::Null);
         pr[field] = nodes;
+    }
+    if let Some(fields) = pr.as_object_mut() {
+        fields.retain(|name, _| !name.starts_with("signal"));
     }
     let view = pr.to_string();
     if view.len() > 2 * 1024 * 1024 {

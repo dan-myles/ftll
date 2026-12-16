@@ -1,7 +1,10 @@
 //! Shared GitHub request gateway for the Construct. Reads may share a flight.
 //! Publication checks and mutations always get their own request.
 
+mod batch;
 mod cache;
+mod conditional;
+pub(crate) use batch::Shape;
 mod policy;
 #[cfg(test)]
 mod tests;
@@ -59,7 +62,7 @@ pub type Token = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 type Answer = Result<Arc<Value>, Error>;
 type Flight = OnceCell<Answer>;
-type Flights = HashMap<(Key, u64, bool), Weak<Flight>>;
+type Flights = HashMap<(Key, u64, Class), Weak<Flight>>;
 
 #[derive(Default)]
 struct Account {
@@ -73,6 +76,7 @@ struct Accounts {
     by_key: HashMap<Key, Arc<Account>>,
 }
 
+#[derive(Clone)]
 struct Request {
     account: Arc<Account>,
     scope: Key,
@@ -83,6 +87,16 @@ struct Request {
     payload: Option<Value>,
 }
 
+impl Request {
+    fn cache_key(&self) -> Key {
+        Sha256::new()
+            .chain_update(self.scope)
+            .chain_update(&self.url)
+            .finalize()
+            .into()
+    }
+}
+
 pub struct GitHub {
     base: Mutex<String>,
     http: reqwest::Client,
@@ -91,7 +105,10 @@ pub struct GitHub {
     cache: Cache,
     accounts: Mutex<Accounts>,
     flights: Mutex<Flights>,
+    batches: batch::Batches,
     sent: AtomicU64,
+    #[cfg(test)]
+    cost: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -131,7 +148,10 @@ impl GitHub {
             cache: Cache::default(),
             accounts: Mutex::default(),
             flights: Mutex::default(),
+            batches: batch::Batches::default(),
             sent: AtomicU64::new(0),
+            #[cfg(test)]
+            cost: AtomicU64::new(0),
         }
     }
 
@@ -181,12 +201,29 @@ impl GitHub {
         self.get_for(Class::Interactive, path).await
     }
 
+    pub(crate) async fn compare(&self, class: Class, path: &str) -> Answer {
+        let request = self.request(class, path, None).await;
+        if class == Class::Action {
+            return self.send(&request, None).await;
+        }
+        // The caller compares two full commit IDs, so these counts are immutable.
+        let key = request.cache_key();
+        if let Some(entry) = self.cache.get(request.scope, key, ftll_store::now()).await.entry
+            && let Ok(value) = serde_json::from_slice::<Value>(&entry.body)
+            && value["ahead_by"].is_u64()
+            && value["behind_by"].is_u64()
+        {
+            return Ok(Arc::new(value));
+        }
+        self.read(request).await
+    }
+
     pub(crate) async fn get_for(&self, class: Class, path: &str) -> Answer {
         let request = self.request(class, path, None).await;
         if class == Class::Action {
             return self.send(&request, None).await;
         }
-        self.read(request, true).await
+        self.read(request).await
     }
 
     /// Publication preflights and mutations must never join an earlier read.
@@ -207,9 +244,6 @@ impl GitHub {
                 Some(json!({ "query": query, "variables": variables })),
             )
             .await;
-        if class == Class::Watch && query.trim_start().starts_with("query") {
-            return self.read(request, true).await.map(|v| (*v).clone());
-        }
         let result = self.send(&request, None).await;
         if query.trim_start().starts_with("mutation") {
             // Even a lost response may have changed the repository.
@@ -217,24 +251,6 @@ impl GitHub {
             request.account.revision.fetch_add(1, Ordering::Release);
         }
         result.map(|v| (*v).clone())
-    }
-
-    /// A manual refresh replaces the snapshot shared by background readers.
-    pub(super) async fn read_graphql(
-        &self,
-        query: &str,
-        variables: Value,
-        fresh: bool,
-    ) -> Result<Value, Error> {
-        let class = if fresh { Class::Interactive } else { Class::Watch };
-        let request = self
-            .request(
-                class,
-                "/graphql",
-                Some(json!({ "query": query, "variables": variables })),
-            )
-            .await;
-        self.read(request, fresh).await.map(|v| (*v).clone())
     }
 
     /// Reading the secret store or gh can block.
@@ -275,43 +291,41 @@ impl GitHub {
         }
     }
 
-    async fn read(&self, request: Request, fresh: bool) -> Answer {
-        let mut hash = Sha256::new()
-            .chain_update(request.scope)
-            .chain_update(&request.url);
-        if let Some(payload) = &request.payload {
-            hash.update(payload.to_string());
-        }
-        let key: Key = hash.finalize().into();
+    async fn read(&self, request: Request) -> Answer {
+        let key = request.cache_key();
         let revision = request.account.revision.load(Ordering::Acquire);
-        let flight = {
-            let mut flights = lock(&self.flights);
-            flights.retain(|_, f| f.strong_count() != 0);
-            let slot = flights.entry((key, revision, fresh)).or_default();
-            slot.upgrade().unwrap_or_else(|| {
-                let flight = Arc::new(OnceCell::new());
-                *slot = Arc::downgrade(&flight);
-                flight
-            })
-        };
+        let flight = self.flight(key, revision, request.class);
         flight
             .get_or_init(|| async {
                 let now = ftll_store::now();
                 let cached = self.cache.get(request.scope, key, now).await;
-                if !fresh
-                    && let Some(entry) = &cached.entry
-                    && now - entry.at < 60_000 * self.interval_scale()
-                    && let Ok(value) = serde_json::from_slice(&entry.body)
-                {
-                    return Ok(Arc::new(value));
-                }
                 self.send(&request, Some((key, cached))).await
             })
             .await
             .clone()
     }
 
+    fn flight(&self, key: Key, revision: u64, class: Class) -> Arc<Flight> {
+        let mut flights = lock(&self.flights);
+        flights.retain(|_, f| f.strong_count() != 0);
+        let slot = flights.entry((key, revision, class)).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let flight = Arc::new(OnceCell::new());
+            *slot = Arc::downgrade(&flight);
+            flight
+        })
+    }
+
     async fn send(&self, request: &Request, cached: Option<(Key, cache::Snapshot)>) -> Answer {
+        self.send_record(request, cached, &mut 0).await
+    }
+
+    async fn send_record(
+        &self,
+        request: &Request,
+        cached: Option<(Key, cache::Snapshot)>,
+        code: &mut u16,
+    ) -> Answer {
         let slot = self.slots.acquire().await.expect("GitHub slots stay open");
         let mut builder = if let Some(payload) = &request.payload {
             self.http.post(&request.url).json(payload)
@@ -344,6 +358,7 @@ impl GitHub {
             .await
             .map_err(|e| Error::Unreachable(e.to_string()))?;
         let status = response.status().as_u16();
+        *code = status;
         let headers = response.headers().clone();
         lock(policy).observe(request.resource, &headers, status, ftll_store::now());
         let bytes = body(response).await;
@@ -391,9 +406,11 @@ impl GitHub {
             return Err(Error::Http { status, message });
         }
         let value = parse(status, parsed)?;
-        if let Some((key, snapshot)) = cached
-            && (request.payload.is_none() || value.get("errors").is_none())
-        {
+        #[cfg(test)]
+        if let Some(cost) = value.pointer("/data/rateLimit/cost").and_then(Value::as_u64) {
+            self.cost.fetch_add(cost, Ordering::Relaxed);
+        }
+        if let Some((key, snapshot)) = cached {
             let header = |name: &str| headers.get(name)?.to_str().ok().map(str::to_owned);
             let entry = Entry {
                 at: now,
