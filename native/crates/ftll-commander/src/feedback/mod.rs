@@ -213,7 +213,24 @@ pub fn apply_in(core: &mut Core, request: RequestId, op: Op) -> Result<Outcome, 
     let now = core.now();
     let repo = match &op {
         Op::Report { report, .. } => cleanup::repo(core, &report.project).map_err(db)?,
-        _ => String::new(),
+        Op::Triage { seq, .. } | Op::Merge { into: seq, .. } => {
+            // Old issue rows have an owner but no repository until a fresh report or triage.
+            let legacy = core
+                .conn()
+                .query_row(
+                    "SELECT owner FROM issues WHERE seq = ?1 AND repo IS NULL",
+                    [seq],
+                    |r| Ok(ProjectId(r.get(0)?)),
+                )
+                .optional()
+                .map_err(db)?;
+            legacy
+                .map(|owner| cleanup::repo(core, &owner))
+                .transpose()
+                .map_err(db)?
+                .unwrap_or_default()
+        }
+        Op::Comment { .. } => String::new(),
     };
     let mut answer: Option<(Outcome, bool)> = None;
     let mut fired = crate::scheduler::fire::BoardFires::default();
@@ -234,6 +251,12 @@ pub fn apply_in(core: &mut Core, request: RequestId, op: Op) -> Result<Outcome, 
         if let Some(seq) = outcome.seq()
             && !matches!(outcome, Outcome::Fixed { .. })
         {
+            if !repo.is_empty() && !matches!(op, Op::Report { .. }) {
+                tx.execute(
+                    "UPDATE issues SET repo = ?2 WHERE seq = ?1 AND repo IS NULL",
+                    params![seq, repo],
+                )?;
+            }
             cleanup::consider(tx, seq, &op, now)?;
         }
         // A new issue tells its project's swarm (when its hub is on) and fires the
@@ -432,7 +455,8 @@ fn decide(tx: &Transaction, op: &Op, repo: &str, now: Millis) -> Result<Outcome,
                     "Keep the issue with a task and merge only open issues in the same repository.".into(),
                 );
             }
-            tx.execute("UPDATE issues SET risk = coalesce(risk, (SELECT risk FROM issues WHERE seq = ?1)) WHERE seq = ?2",
+            tx.execute("UPDATE issues SET risk = coalesce(risk, (SELECT risk FROM issues WHERE seq = ?1)),
+                risk_context = coalesce(risk_context, (SELECT risk_context FROM issues WHERE seq = ?1)) WHERE seq = ?2",
                 params![seq, into]).map_err(sql)?;
             for table in ["issue_reports", "issue_comments"] {
                 tx.execute(

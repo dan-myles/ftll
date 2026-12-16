@@ -28,6 +28,7 @@ pub(super) const STEP_2: &str = "
     ALTER TABLE issues ADD COLUMN repo TEXT;
     ALTER TABLE issues ADD COLUMN cause TEXT;
     ALTER TABLE issues ADD COLUMN risk TEXT;
+    ALTER TABLE issues ADD COLUMN risk_context TEXT;
     ALTER TABLE issues ADD COLUMN route TEXT;
     ALTER TABLE issues ADD COLUMN decision TEXT;
     ALTER TABLE issues ADD COLUMN budget_reason TEXT;
@@ -160,15 +161,32 @@ pub(super) fn consider(tx: &Connection, seq: u64, op: &Op, now: Millis) -> crate
     };
     tx.execute(
         "UPDATE issues SET risk = coalesce(risk, ?2),
+        risk_context = CASE WHEN risk IS NULL AND ?2 IS NOT NULL THEN ?4 ELSE risk_context END,
         route = CASE
             WHEN status = 'closed' OR merged_into IS NOT NULL THEN NULL
+            WHEN coalesce(risk, ?2) IS NOT NULL AND (
+                (route = 'waiting' AND decision = 'budget') OR route = 'assigned' OR
+                (route IN ('queued','active') AND EXISTS (
+                  SELECT 1 FROM swarm_items WHERE batch = issues.batch AND idx = 0 AND NOT briefed
+                    AND state IN ('queued','starting')))) THEN 'pending'
             WHEN task_seq IS NOT NULL OR route IN ('manual', 'waiting') THEN route
             WHEN status IN ('blocked','in_progress') THEN NULL
             WHEN coalesce(risk, ?2) IS NOT NULL OR priority <= 1 OR
               (SELECT count(DISTINCT thread) FROM issue_reports WHERE issue = ?1) >= 3 THEN 'pending'
             ELSE NULL END,
         updated = ?3 WHERE seq = ?1 AND fixed_pr IS NULL",
-        params![seq, choice, now],
+        params![
+            seq,
+            choice,
+            now,
+            match op {
+                Op::Report { filed, .. } if choice.is_some() => Some(crate::swarm::cut(
+                    &format!("{}\n{}", filed.title, filed.details),
+                    400
+                )),
+                _ => None,
+            }
+        ],
     )?;
     tx.execute("DELETE FROM cleanup_activation WHERE approved = 0 AND repo = (SELECT repo FROM issues WHERE seq = ?1)
         AND NOT EXISTS(SELECT 1 FROM issues WHERE repo = cleanup_activation.repo AND route = 'pending' AND risk IS NULL)", [seq])?;
@@ -181,7 +199,8 @@ fn entry_key(seq: u64, generation: u64) -> String {
 
 pub(super) fn summary(conn: &Connection, seq: u64) -> rusqlite::Result<(ProjectId, bool, Option<Cleanup>)> {
     conn.query_row(
-        "SELECT owner, coalesce(enabled, 1), route, worker, fixed_pr, generation, a.id
+        "SELECT owner, coalesce(enabled, 1), route, worker, fixed_pr, generation, a.id,
+           EXISTS(SELECT 1 FROM chief WHERE project IS NOT NULL)
         FROM issues i LEFT JOIN cleanup_settings s ON s.repo = i.repo
         LEFT JOIN cleanup_activation a ON a.repo = i.repo AND a.approved = 0 AND i.risk IS NULL
         WHERE seq = ?1",
@@ -200,12 +219,14 @@ pub(super) fn summary(conn: &Connection, seq: u64) -> rusqlite::Result<(ProjectI
                 Some("waiting") if enabled => Some(Cleanup::NeedsYou {
                     entry: entry_key(seq, r.get(5)?),
                 }),
-                Some("pending") if enabled => Some(match r.get::<_, Option<u64>>(6)? {
-                    Some(id) => Cleanup::Activation {
-                        entry: format!("cleanup:activate:{id}"),
-                    },
-                    None => Cleanup::Queued,
-                }),
+                Some("pending") if enabled && r.get::<_, bool>(7)? => {
+                    Some(match r.get::<_, Option<u64>>(6)? {
+                        Some(id) => Cleanup::Activation {
+                            entry: format!("cleanup:activate:{id}"),
+                        },
+                        None => Cleanup::Queued,
+                    })
+                }
                 Some("assigned" | "queued") if enabled => Some(Cleanup::Queued),
                 _ => None,
             };
@@ -482,8 +503,9 @@ pub(crate) fn may_start(conn: &Connection, batch: &BatchId) -> crate::Result<boo
 
 pub(crate) fn created(tx: &Connection, batch: &BatchId, thread: &ThreadId, now: Millis) -> crate::Result<()> {
     if tx.execute(
-        "UPDATE issues SET worker = ?2, route = 'active', updated = ?3
-        WHERE batch = ?1 AND route IN ('queued','active')",
+        "UPDATE issues SET worker = ?2,
+            route = CASE WHEN route = 'queued' THEN 'active' ELSE route END, updated = ?3
+        WHERE batch = ?1 AND route IN ('queued','active','pending','waiting')",
         params![batch.as_str(), thread.as_str(), now],
     )? != 0
     {
@@ -528,7 +550,7 @@ fn reconcile(core: &mut Core, now: Millis) -> crate::Result<bool> {
          LEFT JOIN hubs h ON h.project = i.owner
          JOIN swarm_items item ON item.batch = b.id AND item.idx = 0
          WHERE b.state = 'running' AND ((i.status = 'closed' AND i.fixed_pr IS NULL) OR t.status = 'cancelled'
-           OR (NOT item.briefed AND (NOT coalesce(s.enabled,1) OR NOT h.enabled)))",
+           OR (NOT item.briefed AND (i.route = 'manual' OR NOT coalesce(s.enabled,1) OR NOT h.enabled)))",
         )?
         .query_map([], |r| Ok(BatchId(r.get(0)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;

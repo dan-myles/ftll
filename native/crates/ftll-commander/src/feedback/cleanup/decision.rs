@@ -120,7 +120,7 @@ pub(super) fn ask(
 
 pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
     let mut statement = conn.prepare(
-        "SELECT seq, generation, title, updated, owner, decision, worker, budget_reason
+        "SELECT seq, generation, title, updated, owner, decision, worker, budget_reason, risk_context
         FROM issues i LEFT JOIN cleanup_settings s ON s.repo = i.repo
         WHERE route = 'waiting' AND coalesce(enabled,1) AND status != 'closed'
         ORDER BY priority, updated, seq LIMIT 50",
@@ -178,7 +178,10 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
                 thread,
             });
         }
-        let context = format!("Issue #{seq} · {count}\n{}", crate::swarm::cut(&title, 800));
+        let mut context = format!("Issue #{seq} · {count}\n{}", crate::swarm::cut(&title, 480));
+        if let Some(details) = row.get::<_, Option<String>>(8)? {
+            context.push_str(&format!("\n{details}"));
+        }
         explain(
             &mut entry,
             context,
@@ -311,7 +314,12 @@ pub(crate) fn answer(core: &mut Core, key: &str, answer: &Answer, now: Millis) -
             );
         }
         tx.execute(
-            "UPDATE issues SET route = ?2, due = ?3, decision = NULL, risk = CASE WHEN decision = 'budget' THEN risk END,
+            "UPDATE issues SET route = CASE
+                WHEN ?2 = 'manual' OR task_seq IS NULL THEN ?2
+                WHEN batch IS NULL THEN 'assigned'
+                WHEN worker IS NULL THEN 'queued'
+                ELSE 'active' END,
+            due = ?3, decision = NULL, risk = NULL, risk_context = NULL,
             status = CASE WHEN ?4 THEN 'closed' ELSE 'todo' END, updated = ?5 WHERE seq = ?1",
             params![
                 seq,

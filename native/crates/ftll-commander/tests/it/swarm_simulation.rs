@@ -945,6 +945,35 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         panic!("no worker")
     };
     let at = world.made[&thread];
+    // A cost concern that joined after assignment must still hold back the first brief.
+    report(world.core(), "expense", "Paid CI cache costs $20", 1, slow);
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    let Some(Cleanup::NeedsYou { entry: spending }) = issue().cleanup else {
+        panic!("no cost decision")
+    };
+    let decision = queue::snapshot(world.core(), now)
+        .unwrap()
+        .0
+        .entries
+        .into_iter()
+        .find(|e| e.key == spending)
+        .unwrap();
+    assert!(decision.decision_card.as_ref().unwrap().context.contains("$20"));
+    assert!(
+        decision.decision_card.as_ref().unwrap().options[1]
+            .consequence
+            .contains("no-cost")
+    );
+    queue::answer(
+        world.core(),
+        &spending,
+        Answer::Text {
+            text: decision.options[1].clone(),
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(issue().task.unwrap().seq, task);
     db.execute("UPDATE chief SET paused = 1", []).unwrap();
     assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
     db.execute("UPDATE chief SET paused = 0", []).unwrap();
