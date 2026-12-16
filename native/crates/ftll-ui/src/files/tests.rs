@@ -245,6 +245,24 @@ fn cmd_p_finds_a_file_and_opens_it_in_the_panel() {
 fn the_panel_switches_between_name_and_content_search_without_reusing_stale_hits() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'f', false, true);
+    let root = recorder.files();
+    let [(request, files::Command::List { .. })] = root.as_slice() else {
+        panic!("the root listing");
+    };
+    reply(
+        &mut rt,
+        request,
+        files::Reply::Entries {
+            dir: String::new(),
+            entries: vec![Entry {
+                name: "src".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                ignored: false,
+            }],
+            truncated: false,
+        },
+    );
     press(&mut rt, "files-goto");
     assert!(rt.state.files.goto.open);
     key(&mut rt, Key::Escape, Mods::default());
@@ -490,6 +508,61 @@ fn the_tree_loads_each_folder_when_it_opens() {
     assert!(rt.find("tree-src/main.rs").is_none());
     press(&mut rt, "tree-src");
     assert!(rt.find("tree-src/main.rs").is_some());
+    assert!(recorder.files().is_empty());
+}
+
+#[test]
+fn empty_and_failed_folders_stay_inside_the_checkout_and_can_be_retried() {
+    let (mut rt, recorder, _) = runtime();
+    chord(&mut rt, 'f', false, true);
+    let listing = || {
+        let requests = recorder.files();
+        let [(id, files::Command::List { dir, .. })] = requests.as_slice() else {
+            panic!("one folder request: {requests:?}");
+        };
+        (id.clone(), dir.clone())
+    };
+    let entries = |dir: &str, entries| files::Reply::Entries {
+        dir: dir.into(),
+        entries,
+        truncated: false,
+    };
+    let (root, _) = listing();
+    reply(&mut rt, &root, entries("", vec![]));
+    assert!(rt.find("files-up").is_none());
+    press(&mut rt, "files-refresh");
+    let (root, dir) = listing();
+    assert!(dir.is_empty());
+    reply(
+        &mut rt,
+        &root,
+        entries(
+            "",
+            vec![Entry {
+                name: "docs".into(),
+                kind: EntryKind::Dir,
+                size: 0,
+                ignored: false,
+            }],
+        ),
+    );
+    press(&mut rt, "tree-docs");
+    let (request, _) = listing();
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: RpcError::new(ErrorCode::Unreachable, "Machine offline"),
+        })
+    });
+    frame(&mut rt);
+    press(&mut rt, "files-retry");
+    let (retry, dir) = listing();
+    assert_eq!(dir, "docs");
+    reply(&mut rt, &retry, entries("docs", vec![]));
+    assert!(rt.find("files-empty").is_some());
+    press(&mut rt, "files-up");
+    assert!(rt.find("tree-docs").is_some());
     assert!(recorder.files().is_empty());
 }
 

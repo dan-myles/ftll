@@ -14,6 +14,7 @@
 //! - [`goto`]: Go to file, over the window.
 
 use crate::i18n::Translate;
+mod folder;
 pub mod goto;
 pub mod keys;
 pub mod scenes;
@@ -133,6 +134,8 @@ pub struct FilesUi {
     pub dirs: HashMap<String, Dir>,
     pub expanded: BTreeSet<String>,
     pub collapsed: bool,
+    /// The last folder opened. A late result for another branch only updates its row.
+    inspecting: Option<String>,
     pub last_path: Option<String>,
     /// The tree's rows, built again when a folder loads or opens.
     pub rows: Vec<Row>,
@@ -311,7 +314,10 @@ impl State {
 
     /// Opens or closes folder `path` in the tree, loading it the first time.
     pub fn files_toggle_dir(&mut self, path: &str) {
-        if !self.files.expanded.remove(path) {
+        if self.files.expanded.remove(path) {
+            self.files.inspecting = None;
+        } else {
+            self.files.inspecting = Some(path.to_owned());
             self.files.expanded.insert(path.to_owned());
             self.files_load(path);
         }
@@ -326,6 +332,7 @@ impl State {
             self.git.tab = Tab::Files;
         }
         let Some(scope) = self.files_scope() else { return };
+        self.files.inspecting = None;
         self.files.last_path = Some(path.to_owned());
         self.files.next_file += 1;
         let file = self.files.next_file;

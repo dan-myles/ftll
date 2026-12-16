@@ -48,12 +48,23 @@ pub fn tab(s: &State, th: &Theme, width: f32) -> El {
         return body.child(motion::screen(tree(s, th)));
     }
     let searching = !s.files.search.query.text.trim().is_empty();
-    let mut body = body.key("files-tab").child(search_bar(s, th));
+    let state = if searching {
+        None
+    } else {
+        super::folder::state(s, th)
+    };
+    let mut body = body.key("files-tab");
+    if state.is_none() || s.files.search.contents {
+        body = body.child(search_bar(s, th));
+    }
     if searching || s.files.search.contents {
         body = body.child(search_mode(s, th));
     }
     if searching {
         return body.child(results(s, th));
+    }
+    if let Some(state) = state {
+        return body.child(motion::screen(state));
     }
     if matches!(s.files.dirs.get(""), Some(Dir::Loaded { entries, .. }) if !entries.is_empty()) {
         body = body.child(root(s, th));
@@ -94,7 +105,10 @@ fn root(s: &State, th: &Theme) -> El {
             .color(p.muted_foreground),
     )
     .child(icon::small(glyph, p.muted_foreground))
-    .on_press(|s: &mut State| s.files.collapsed = !s.files.collapsed);
+    .on_press(|s: &mut State| {
+        s.files.inspecting = None;
+        s.files.collapsed = !s.files.collapsed;
+    });
     row()
         .w_full()
         .center_y()
@@ -272,77 +286,49 @@ fn tree(s: &State, th: &Theme) -> El {
             .color(th.ink2)
             .padding(space::X5)
     };
-    match s.files.dirs.get("") {
-        None | Some(Dir::Loading) => return note("files-loading", th.tr("Loading files…")),
-        Some(Dir::MissingRoot) => {
-            let Some(thread) = s.thread().map(|view| &view.thread) else {
-                return note("files-missing", th.tr("This folder is no longer available."));
-            };
-            // A worktree can disappear while its project and sibling threads remain healthy.
-            let project = thread.project.clone();
-            let private = thread.workspace.is_some()
-                || s.store
-                    .shell
-                    .projects
-                    .iter()
-                    .find(|p| p.id == project)
-                    .is_none_or(|p| p.checkouts.len() > 1 || p.sidebar.archived);
-            let (reason, action) = if private {
-                (
-                    th.tr("Move this thread to a project with a working checkout."),
-                    crate::theme::button(
-                        th,
-                        "files-move-thread",
-                        th.tr("Move to project"),
-                        crate::theme::parts::Tone::Primary,
-                    )
-                    .on_press(|s: &mut State| {
-                        if let Some(thread) = s.selected.clone() {
-                            s.choose_project(thread);
-                        }
-                    }),
+    if let Some(Dir::MissingRoot) = s.files.dirs.get("") {
+        let Some(thread) = s.thread().map(|view| &view.thread) else {
+            return note("files-missing", th.tr("This folder is no longer available."));
+        };
+        // A worktree can disappear while its project and sibling threads remain healthy.
+        let project = thread.project.clone();
+        let private = thread.workspace.is_some()
+            || s.store
+                .shell
+                .projects
+                .iter()
+                .find(|p| p.id == project)
+                .is_none_or(|p| p.checkouts.len() > 1 || p.sidebar.archived);
+        let (reason, action) = if private {
+            (
+                th.tr("Move this thread to a project with a working checkout."),
+                crate::theme::button(
+                    th,
+                    "files-move-thread",
+                    th.tr("Move to project"),
+                    crate::theme::parts::Tone::Primary,
                 )
-            } else {
-                (
-                    th.tr("Archive the project to hide it from the sidebar. Its threads are kept."),
-                    crate::theme::button(
-                        th,
-                        "files-archive-project",
-                        th.tr("Archive project"),
-                        crate::theme::parts::Tone::Primary,
-                    )
-                    .on_press(move |s: &mut State| s.archive_project(project.clone(), true)),
-                )
-            };
-            return crate::widgets::recovery(
-                th,
-                th.tr("This folder is no longer available."),
-                reason,
-                action,
+                .on_press(|s: &mut State| {
+                    if let Some(thread) = s.selected.clone() {
+                        s.choose_project(thread);
+                    }
+                }),
             )
+        } else {
+            (
+                th.tr("Archive the project to hide it from the sidebar. Its threads are kept."),
+                crate::theme::button(
+                    th,
+                    "files-archive-project",
+                    th.tr("Archive project"),
+                    crate::theme::parts::Tone::Primary,
+                )
+                .on_press(move |s: &mut State| s.archive_project(project.clone(), true)),
+            )
+        };
+        return crate::widgets::recovery(th, th.tr("This folder is no longer available."), reason, action)
             .key("files-missing")
             .padding(space::X5);
-        }
-        Some(Dir::Failed(message)) => {
-            return crate::widgets::retry(
-                th,
-                "files-retry",
-                th.tr("Couldn't list this folder"),
-                message,
-                |s| {
-                    if matches!(s.files.dirs.get(""), Some(Dir::Failed(_))) && s.outbox.is_some() {
-                        s.files.dirs.remove("");
-                        s.files_load("");
-                    }
-                },
-            )
-            .key("files-failed")
-            .padding(space::X5);
-        }
-        Some(Dir::Loaded { entries, .. }) if entries.is_empty() => {
-            return note("files-empty", th.tr("This thread's folder is empty."));
-        }
-        _ => {}
     }
     let theme = *th;
     let version = (s.files.rows_version, s.files.last_path.as_deref(), theme::key(th));
