@@ -175,13 +175,23 @@ impl Index {
     /// The items `query` (already folded with [`fold_into`]) matches, best first, at most
     /// [`LIMIT`], into `out` as `(score, item)`.
     pub fn search(&self, query: &[u8], out: &mut Vec<(u32, u32)>) {
+        self.search_in(query, 0..self.entries.len(), out);
+    }
+
+    /// Apply the result cap only after narrowing the search to its eligible entries.
+    pub(super) fn search_in(
+        &self,
+        query: &[u8],
+        entries: impl Iterator<Item = usize>,
+        out: &mut Vec<(u32, u32)>,
+    ) {
         out.clear();
         if query.is_empty() {
             return;
         }
         let required = required_bytes(query);
-        for (i, e) in self.entries.iter().enumerate() {
-            if let Some(score) = self.match_score(e, query, required) {
+        for i in entries {
+            if let Some(score) = self.match_score(&self.entries[i], query, required) {
                 out.push((score, i as u32));
             }
         }

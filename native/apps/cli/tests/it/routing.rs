@@ -695,6 +695,64 @@ async fn desktop_frame_opens_a_search_hit_as_a_tab_and_inspects_its_machine() {
     fleet.stop().unwrap();
 }
 
+/// A word that appears only in the transcript must come from the mirror, not the local
+/// title index. After the jump the same result stays visible until the sidebar is hidden.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/search.sh"]
+async fn desktop_search_jumps_to_a_mirrored_message_and_runs_a_command() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let id = thread.id;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&id);
+    client.command(send(&id, "say tourmaline")).await.unwrap();
+    watcher.finished(&id, 1);
+    client
+        .command(Command::ThreadRename {
+            thread: id.clone(),
+            title: "Mineral samples".into(),
+        })
+        .await
+        .unwrap();
+    let script = serde_json::json!([
+        {"t": 0.1, "type": "move", "key": format!("thread-{id}"), "wait_s": 60},
+        {"t": 0.2, "key": "rail-search"},
+        {"t": 0.3, "focus_key": "sidebar-search", "wait_s": 60},
+        {"t": 0.4, "type": "type", "text": "tourmaline", "every": 0.01},
+        {"t": 0.6, "key": format!("hit-{id}"), "wait_s": 60},
+        {"t": 0.8, "type": "move", "key": "find-count", "wait_s": 60},
+        {"t": 1.1, "type": "mark", "name": "before"},
+        {"t": 1.2, "type": "key", "cmd": true, "name": "k"},
+        {"t": 1.3, "focus_key": "palette-query", "wait_s": 60},
+        {"t": 1.4, "type": "type", "text": ">hide all panes", "every": 0.01},
+        {"t": 1.7, "type": "move", "key": "palette-no-command", "wait_s": 60},
+        {"t": 1.8, "key": "palette-query-clear"},
+        {"t": 2.0, "focus_key": "palette-query", "wait_s": 60},
+        {"t": 2.1, "type": "type", "text": ">hide sidebar", "every": 0.01},
+        {"t": 2.4, "key": "palette-action-sidebar.toggle", "wait_s": 60},
+        {"t": 2.6, "type": "move", "key": format!("tab-{id}"), "wait_s": 60},
+        {"t": 3.1, "type": "mark", "name": "after"}
+    ]);
+    let (results, tabs) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    for key in [format!("hit-{id}"), "find-count".into(), "find-next".into()] {
+        assert!(
+            results.iter().any(|e| e["key"] == key && e["inert"] != true),
+            "missing {key}"
+        );
+    }
+    let tab = format!("tab-{id}");
+    assert!(
+        tabs.iter()
+            .any(|e| e["key"] == tab && e["label"] == "Mineral samples" && e["inert"] != true)
+    );
+    assert!(!tabs.iter().any(|e| e["key"] == "palette-new-draft"));
+    fleet.stop().unwrap();
+}
+
 /// Start on the more recent of two conversations. Send once to move down the sidebar,
 /// then use the palette to send again and start a fresh thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

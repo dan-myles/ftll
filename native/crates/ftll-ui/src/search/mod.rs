@@ -291,29 +291,47 @@ fn reveal(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// The palette's rows for its message hits, after its own: one per hit, under Messages.
+/// A title that matched locally already has a row. Keep its full-text message hits
+/// because opening one of them also jumps to a specific passage.
 pub fn palette_items(s: &State) -> Vec<crate::palette::Item> {
+    use crate::palette::{Item, Pick, Section};
+    if s.search_ui.palette_sent != s.palette.query.text.trim() {
+        return Vec::new();
+    }
     s.search_ui
         .palette_hits
         .iter()
         .enumerate()
-        .map(|(n, hit)| crate::palette::Item {
-            pick: crate::palette::Pick::Message(n),
-            label: hit.snippet.clone().unwrap_or_else(|| hit.title.clone()),
-            kind: hit.title.as_str().into(),
-            status: None,
-            section: crate::palette::Section::Messages,
+        .filter(|(_, hit)| {
+            hit.field != SearchField::Title || !s.palette.shown.iter().any(|&(_, i)|
+            matches!(&s.palette.items[i as usize].pick, Pick::Thread(id) if id == &hit.thread))
+        })
+        .map(|(n, hit)| {
+            let message = hit.field == SearchField::Message;
+            let detail = if message {
+                hit.snippet.clone().unwrap_or_else(|| place(s, hit))
+            } else {
+                view::detail(s, hit)
+            };
+            Item {
+                pick: Pick::Message(n),
+                label: headline(hit).0.to_owned(),
+                kind: detail.into(),
+                status: None,
+                section: if message {
+                    Section::Messages
+                } else {
+                    Section::Threads
+                },
+            }
         })
         .collect()
 }
 
-/// The matched words of the palette's message hit `n`, in its label.
 pub fn palette_marks(s: &State, n: usize) -> Vec<Range<usize>> {
-    let Some(hit) = s.search_ui.palette_hits.get(n) else {
-        return Vec::new();
-    };
-    match &hit.snippet {
-        Some(snippet) => ranges(snippet, &hit.marks),
-        None => ranges(&hit.title, &hit.title_marks),
-    }
+    s.search_ui
+        .palette_hits
+        .get(n)
+        .map(|hit| headline(hit).1)
+        .unwrap_or_default()
 }

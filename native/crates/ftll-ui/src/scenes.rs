@@ -274,6 +274,7 @@ pub const SCENES: &[Scene] = &[
     ("palette-query", crate::palette::scenes::query),
     ("palette-thread", crate::palette::scenes::thread),
     ("palette-action", crate::palette::scenes::action),
+    ("palette-no-command", crate::palette::scenes::no_command),
     ("keybindings", crate::palette::scenes::keybindings),
     (
         "keybindings-conflict",

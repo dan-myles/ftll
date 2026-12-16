@@ -25,8 +25,10 @@ pub const SIZE: f32 = 16.0;
 pub const SMALL: f32 = 14.0;
 /// A key's glyph (return, shift) inside a key cap or a button's key hint: the hint's text size.
 pub const KEY: f32 = 13.0;
+/// Search fields and command rows share a 17 pt icon column.
+pub const QUERY: f32 = 17.0;
 /// Every size an icon may be drawn at. Pixel marks (`size::MARK`) are the other icon role.
-pub const SIZES: [f32; 4] = [SIZE, SMALL, KEY, RAIL];
+pub const SIZES: [f32; 5] = [SIZE, SMALL, KEY, QUERY, RAIL];
 /// The stroke, in grid units (24 to the icon): 1.75, which is 1.17 pt at 16 pt and 1.02 pt at
 /// 14 pt. Lucide's own 2 read a little heavy beside Geist at 13 pt.
 pub const STROKE: &str = "1.75";

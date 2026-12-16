@@ -1344,6 +1344,15 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No pull requests linked to this swarm in the first 100 matches. Try a narrower search." => {
             "Las primeras 100 coincidencias no incluyen solicitudes de cambio de este enjambre. Acota la búsqueda."
         }
+        "Threads and branches" => "Hilos y ramas",
+        "No matching command" => "No hay comandos que coincidan",
+        "Clear the search to see recent threads and commands." => {
+            "Borra la búsqueda para ver hilos y comandos recientes."
+        }
+        "Search threads or run a command" => "Busca hilos o ejecuta un comando",
+        "↑ ↓ Navigate" => "↑ ↓ Navegar",
+        "↵ Run" => "↵ Ejecutar",
+        "↵ Open" => "↵ Abrir",
         "Across all machines" => "En todos los equipos",
         "Waiting for results" => "Esperando resultados",
         "Check your connection and try again." => "Comprueba la conexión y vuelve a intentarlo.",

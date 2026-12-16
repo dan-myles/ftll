@@ -10,7 +10,8 @@ use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
 use crate::search::view;
-use crate::theme::{Theme, brand, icon, motion, text};
+use crate::theme::{Theme, icon, motion, text};
+use ftll_design::theme::brand;
 
 pub const RESULT_LIMIT: u32 = 50;
 

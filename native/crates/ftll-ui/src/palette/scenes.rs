@@ -36,6 +36,10 @@ pub fn action(s: &mut State) {
     s.palette_move(1);
 }
 
+pub fn no_command(s: &mut State) {
+    open(s, ">hide all panes");
+}
+
 /// Settings on its keybindings page.
 pub fn keybindings(s: &mut State) {
     crate::scenes::sidebar_statuses(s);

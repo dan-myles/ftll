@@ -90,8 +90,8 @@ impl Section {
     pub fn title(self) -> &'static str {
         match self {
             Section::Recent => "Recent",
-            Section::Waiting => "Waiting on you",
-            Section::Threads => "Threads",
+            Section::Waiting => "Needs you",
+            Section::Threads => "Threads and branches",
             Section::Projects => "Projects",
             Section::Commands => "Commands",
             Section::Machines => "Machines",
@@ -492,16 +492,25 @@ impl Palette {
             if !same_query {
                 self.folded.clear();
                 index::fold_into(&mut self.folded, query);
-                self.index.search(&self.folded, &mut self.hits);
+                if commands_only {
+                    let commands = self
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| item.section == Section::Commands)
+                        .map(|(i, _)| self.threads.len() + i);
+                    self.index.search_in(&self.folded, commands, &mut self.hits);
+                    // Thread promotions cannot change a command-only result.
+                    self.folded.clear();
+                } else {
+                    self.index.search(&self.folded, &mut self.hits);
+                }
             }
             // Each section where its best match ranks, its items by score within it.
             let mut rank = [u8::MAX; 8];
             let mut next = 0;
             for &(_, i) in self.hits.iter().take(index::LIMIT) {
                 let section = self.section(i as usize);
-                if commands_only && section != Section::Commands {
-                    continue;
-                }
                 if rank[section as usize] == u8::MAX {
                     rank[section as usize] = next;
                     next += 1;
@@ -641,15 +650,39 @@ impl State {
             return false;
         }
         let own = self.palette.own;
+        // A late fleet answer can insert a branch ahead of a highlighted command.
+        // Keep Return on the same local item, regardless of how the sections grew.
+        let selected = (!filtered)
+            .then(|| self.palette.shown.get(self.palette.cursor).copied())
+            .flatten();
         self.palette.items.truncate(own);
-        self.palette
-            .shown
-            .retain(|(section, _)| *section != Section::Messages);
+        self.palette.shown.retain(|&(_, i)| (i as usize) < own);
         let hits = crate::search::palette_items(self);
-        for n in 0..hits.len() {
-            self.palette.shown.push((Section::Messages, (own + n) as u32));
+        for (n, hit) in hits.iter().enumerate() {
+            let shown = &mut self.palette.shown;
+            let at = if hit.section == Section::Threads {
+                shown
+                    .iter()
+                    .rposition(|&(section, _)| section == Section::Threads)
+                    .map(|last| last + 1)
+                    .or_else(|| {
+                        shown
+                            .iter()
+                            .position(|&(section, _)| section == Section::Messages)
+                    })
+                    .unwrap_or(shown.len())
+            } else {
+                shown.len()
+            };
+            shown.insert(at, (hit.section, (own + n) as u32));
         }
         self.palette.items.extend(hits);
+        if let Some(row) = selected
+            && (row.1 as usize) < own
+            && let Some(at) = self.palette.shown.iter().position(|r| *r == row)
+        {
+            self.palette.cursor = at;
+        }
         self.palette.messages = Some(revision);
         self.palette.rows_version = self.palette.rows_version.wrapping_add(1);
         self.palette.cursor = self

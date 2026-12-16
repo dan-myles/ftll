@@ -142,10 +142,11 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
-    pub const SCALE: [f32; 5] = [
+    pub const SCALE: [f32; 6] = [
         PIXEL,
         CONTROL,
         super::brand::RADIUS_CARD,
+        super::brand::RADIUS_FIELD,
         super::brand::RADIUS_PHRASE,
         super::brand::RADIUS_SHEET,
     ];
@@ -165,6 +166,9 @@ pub mod blur {
 /// How much of a role colour shows where it tints rather than fills: the only alphas the parts
 /// and the kit bridge apply.
 pub mod tint {
+    /// Fleet search tints the current message and dims the window behind the palette.
+    pub const MATCH: f32 = 0.06;
+    pub const PALETTE_SCRIM: f32 = 0.52;
     /// A status colour behind its own text, in the kit's callouts.
     pub const WASH: f32 = 0.14;
     /// That status colour's border around the wash.

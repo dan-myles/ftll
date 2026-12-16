@@ -5,7 +5,8 @@ use rune::{El, Span, TextStyle, col, row};
 
 use crate::app::State;
 use crate::i18n::Translate;
-use crate::theme::{Theme, brand, icon, motion, text};
+use crate::theme::{Theme, icon, motion, text};
+use ftll_design::theme::brand;
 
 pub(crate) const QUERY: TextStyle = brand::geist(15., 400., 23.);
 pub(crate) const TITLE: TextStyle = brand::geist(14., 410., 21.);
@@ -20,10 +21,10 @@ pub(crate) fn field(th: &Theme, input: El, clear: Option<El>, hint: Option<&str>
         .px(14.)
         .gap(12.)
         .center_y()
-        .radius(7.)
+        .radius(brand::RADIUS_FIELD)
         .fill(p.well)
         .border(1., p.input)
-        .child(rune::icon(&icon::SEARCH, 17.).color(p.muted_foreground))
+        .child(rune::icon(&icon::SEARCH, icon::QUERY).color(p.muted_foreground))
         .child(input.grow(1.).shrink().min_w(0.))
         .children(clear)
         .children(hint.map(|keys| text::line(th, keys, KEY).color(p.muted_foreground)))
@@ -65,20 +66,7 @@ pub(crate) fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> 
             .map(|r| Span::new(r.start, r.end).weight(text::UI_STRONG.weight))
             .collect::<Vec<_>>(),
     );
-    let detail = match hit.field {
-        SearchField::Title => super::place(s, hit),
-        field => {
-            let kind = match field {
-                SearchField::Branch => th.tr("Branch").to_owned(),
-                SearchField::PullRequest => super::pull(hit).map_or_else(
-                    || th.tr("Pull request").to_owned(),
-                    |(number, _)| format!("{} #{number}", th.tr("Pull request")),
-                ),
-                _ => th.tr("Message").to_owned(),
-            };
-            super::with_machine(s, hit, kind)
-        }
-    };
+    let detail = detail(s, hit);
     let item = lines(th, headline, &detail)
         .key(format!("hit-{}", hit.thread))
         .role("option")
@@ -91,4 +79,17 @@ pub(crate) fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> 
     } else {
         motion::hover(item, th.hover)
     }
+}
+
+pub(super) fn detail(s: &State, hit: &SearchHit) -> String {
+    let kind = match hit.field {
+        SearchField::Title => return super::place(s, hit),
+        SearchField::Branch => s.tr("Branch").to_owned(),
+        SearchField::PullRequest => super::pull(hit).map_or_else(
+            || s.tr("Pull request").to_owned(),
+            |(number, _)| format!("{} #{number}", s.tr("Pull request")),
+        ),
+        SearchField::Message => s.tr("Message").to_owned(),
+    };
+    super::with_machine(s, hit, kind)
 }
