@@ -275,6 +275,8 @@ impl State {
         self.files = FilesUi {
             thread: self.selected.clone(),
             generation,
+            // The highlighter and preview cache survive a switch. Never reuse a file id.
+            next_file: self.files.next_file,
             favorite,
             work,
             ..FilesUi::default()

@@ -1,6 +1,6 @@
 //! One file in the Files tab.
 //!
-//! Text draws as chunks of [`CHUNK`] lines in a virtual list, each a rune-kit `CodeView` with
+//! Text draws as chunks of [`CHUNK`] lines in a virtual list, each with
 //! its line numbers, so a frame builds only the chunks near the viewport and a 50,000-line file
 //! costs what a short one does. Colour comes from Rune's own highlighter (Pierre's Highlights,
 //! the lexers OpenCode's desktop app and FTLL's diffs use), run over the whole file on a thread
@@ -380,8 +380,8 @@ fn code(th: &Theme, v: &Viewer, width: f32) -> El {
                     move |s: &State, i| {
                         let Some(v) = &s.files.viewer else { return el() };
                         memo(
-                            format!("code-{}-{i}", v.file),
-                            (v.version, theme::key(&theme)),
+                            format!("chunk-{i}"),
+                            (v.file, v.version, theme::key(&theme)),
                             || chunk(&theme, v, i, digits, gutter),
                         )
                     },
@@ -414,7 +414,6 @@ fn chunk(th: &Theme, v: &Viewer, i: usize, digits: usize, gutter: f32) -> El {
     }
     numbers.pop();
     row()
-        .key(format!("chunk-{i}"))
         .items_start()
         .child(
             text::line(th, numbers, GUTTER)
@@ -478,14 +477,9 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
                 .min_h(0.0)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .child(memo(
-                    format!("markdown-{}", v.file),
-                    (v.version, theme::key(&theme)),
-                    || {
-                        col()
-                            .key("files-markdown")
-                            .w_full()
-                            .child(crate::thread::markdown::file(&theme, text))
-                    },
+                    "files-markdown",
+                    (v.file, v.version, theme::key(&theme)),
+                    || col().w_full().child(crate::thread::markdown::file(&theme, text)),
                 ))
         }
         Shown::Text | Shown::Markdown => {

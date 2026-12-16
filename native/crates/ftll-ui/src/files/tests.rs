@@ -358,8 +358,21 @@ fn a_content_search_streams_results_and_a_new_query_stops_the_old_one() {
         .files()
         .into_iter()
         .find(|(_, c)| matches!(c, files::Command::Read { .. }));
-    assert!(read.is_some());
-    assert_eq!(rt.state.files.viewer.as_ref().and_then(|v| v.line), Some(3));
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_eq!(viewer.line, Some(3));
+    let old_file = viewer.file;
+    let (old_read, _) = read.unwrap();
+    rt.update(|s, _| s.open_thread("t-sqlite".into()));
+    frame(&mut rt);
+    rt.update(|s, _| s.files_open("src/b.rs", None));
+    frame(&mut rt);
+    reply(&mut rt, &old_read, content("src/b.rs", "old checkout"));
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_ne!(
+        viewer.file, old_file,
+        "late highlights cannot match the new checkout"
+    );
+    assert!(viewer.text.is_none(), "the old read was dropped");
 }
 
 #[test]
