@@ -251,7 +251,8 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 }
 
 /// Apply scroll reports and redraw finished images and math.
-pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let lease = crate::fleet::mirror::poll_clock(s, now, tx);
     // Scroll reports have no input transaction. Apply the last edge in a poll
     // so even a single wheel step can ask Rune to animate the button.
     let jump = s.transcript.pending_bottom.take();
@@ -271,7 +272,7 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     if sent && tx.window_visible() && !s.motion.reduced() {
         tx.animated();
     }
-    images || math || jump.is_some()
+    lease || images || math || jump.is_some()
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
@@ -1262,7 +1263,10 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
     let transfer = crate::machines::transfer::line(s, th);
     let offline = crate::machines::thread::strip(s, th);
     let script = crate::scripts::running::view(s, th);
-    let over_text = frost && transfer.is_none() && offline.is_none() && script.is_none();
+    let device = s
+        .thread_lease()
+        .map(|lease| crate::fleet::mirror::lease_row(s, th, lease));
+    let over_text = frost && transfer.is_none() && offline.is_none() && script.is_none() && device.is_none();
     let measure = if start {
         size::NEW_THREAD_WIDTH
     } else {
@@ -1272,6 +1276,7 @@ fn footer(s: &State, th: &Theme, start: bool) -> El {
         .children(transfer)
         .children(offline)
         .children(script)
+        .children(device)
         .children(crate::speech::transport(s, th))
         .child(composer::view(s, th, over_text, measure))
 }

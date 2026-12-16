@@ -215,7 +215,6 @@ fn release_sends_the_commanders_release_for_that_lease() {
 
 #[test]
 fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
-    // Tall enough for the whole tile, the confirmation at its foot included.
     let (mut rt, sent) = runtime_sized(scenes::simlock_missing, (1180.0, 1000.0));
     press(&mut rt, "simlock-setup-studio");
     assert!(
@@ -226,6 +225,32 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
         sent.0.lock().unwrap().is_empty(),
         "nothing is sent before the confirmation"
     );
+    press(&mut rt, "simlock-cancel-studio");
+    assert!(!rt.state.machines_dialog());
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, "tools-manage");
+    press(&mut rt, "simlock-setup-studio");
+    assert!(rt.state.machines_dialog());
+    let online = rt.state.store.fleet.clone().unwrap();
+    let mut offline = online.clone();
+    offline
+        .machines
+        .iter_mut()
+        .find(|m| m.machine.id.as_str() == "studio")
+        .unwrap()
+        .machine
+        .status = ftll_protocol::machine::MachineStatus::Offline;
+    rt.update(move |s, _| crate::machines::scenes::with_fleet(s, offline));
+    rt.frame(1. / 60.);
+    assert!(!rt.state.machines_dialog());
+    assert!(rt.find("simlock-setup-studio").is_none());
+    assert!(sent.0.lock().unwrap().is_empty());
+    rt.update(move |s, _| crate::machines::scenes::with_fleet(s, online));
+    rt.frame(1. / 60.);
+    press(&mut rt, "fleet-overview");
+    press(&mut rt, "show-tools-studio");
+    rt.frame(1. / 60.);
+    press(&mut rt, "simlock-setup-studio");
     press(&mut rt, "simlock-go-studio");
     let id = {
         let sent = sent.0.lock().unwrap();
@@ -250,6 +275,12 @@ fn setting_simlock_up_asks_first_then_sends_and_shows_what_it_did() {
     });
     rt.frame(1.0 / 60.0);
     assert!(rt.find("simlock-said-studio").is_some());
+    press(&mut rt, "tools-builds");
+    assert!(
+        matches!(sent.0.lock().unwrap().last(), Some(Command::Settings(settings::Command::Set {
+        key, level: Level::Machine { machine }, value: Some(serde_json::Value::Bool(false)), ..
+    })) if key == ftll_protocol::fleet::BUILD && machine.as_str() == "studio")
+    );
 }
 
 #[test]
@@ -273,16 +304,37 @@ fn a_machine_without_roles_shows_no_build_or_device_tab() {
 
 #[test]
 fn a_thread_holding_a_device_gets_a_device_tab_until_the_lease_ends() {
-    let mut rt = runtime(scenes::thread_device);
+    let (mut rt, sent) = runtime_with(scenes::thread_device_waiting);
+    assert!(rt.find("device-stream.Waiting for the first frame").is_some());
     assert!(
         rt.find("device-screen").is_some(),
         "the mirror shows in the panel"
     );
     assert!(rt.find("panel-tab-device").is_some());
 
-    rt.update(|s, _| s.store.fleet.as_mut().unwrap().activity.leases.clear());
+    press(&mut rt, "device-copy");
+    assert_eq!(rt.take_copy_request().as_deref(), Some("iPhone 16 Pro · Iris"));
+    press(&mut rt, "device-collapse");
+    assert!(!rt.state.git.open);
+    press(&mut rt, "thread-device");
+    press(&mut rt, "device-release");
+    assert_eq!(
+        sent.0.lock().unwrap().last(),
+        Some(&Command::Fleet(ftll_protocol::fleet::Command::Release {
+            lease: "ftll-t-stream-1".into()
+        }))
+    );
+    assert!(
+        rt.state.thread_lease().is_some(),
+        "wait for the fleet to confirm release"
+    );
+    let mut fleet = rt.state.store.fleet.clone().unwrap();
+    fleet.activity.leases.retain(|l| l.id != "ftll-t-stream-1");
+    rt.update(move |s, _| crate::machines::scenes::with_fleet(s, fleet));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("panel-tab-device").is_none(), "no lease, no tab");
+    assert!(rt.find("thread-device").is_none());
+    assert!(!rt.state.git.open, "the empty inspector closes after release");
 }
 
 // Builds (F2)
@@ -463,6 +515,7 @@ fn the_device_tab_mirrors_the_screen_takes_a_touch_and_stops_watching_when_close
     }
     assert_eq!(rt.state.fleet.watches["ftll-t-stream-1"].size, (360, 780));
     assert!(ftll_video::live_sessions() >= 1, "the watch decodes");
+    assert!(rt.find("device-stream.Live · 10 fps").is_some());
 
     rt.click("device-screen");
     rt.frame(1.0 / 60.0);
@@ -572,6 +625,10 @@ fn a_short_window_scales_the_mirror_down_between_the_keys_and_the_footer() {
     // The picture fits inside: a 1206 × 2622 screen scaled to the box shows whole.
     let (_, _, scale) = super::mirror::fit(screen[2], screen[3], 1206.0, 2622.0);
     assert!(scale > 0.0 && 2622.0 * scale <= screen[3] + 0.5 && 1206.0 * scale <= screen[2] + 0.5);
+    press(&mut rt, "device-expand");
+    assert_eq!(rt.state.fleet.focus.as_deref(), Some("ftll-t-stream-1"));
+    assert!(rt.find("device-focus-screen").is_some());
+    assert!(!rt.state.git.open);
 }
 
 /// A thread with builds gets a Builds tab in its panel, where its builds' logs open as in the
@@ -784,7 +841,8 @@ fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
     let mut rt = Runtime::new(state, view, (1440.0, 904.0), env);
     rt.poll = Some(crate::app::poll);
     rt.frame(0.0);
-    let until = |rt: &mut Runtime<State>, want: bool| {
+    use super::mirror::Interruption;
+    let until = |rt: &mut Runtime<State>, want: Option<Interruption>| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             rt.frame(1.0 / 60.0);
@@ -793,24 +851,26 @@ fn a_bad_picture_marks_the_mirror_interrupted_until_the_next_keyframe() {
                 super::mirror::Picture::Failed(why) => panic!("the mirror ended: {why}"),
                 _ => {}
             }
-            assert!(std::time::Instant::now() < deadline, "never interrupted={want}");
+            assert!(std::time::Instant::now() < deadline, "never interrupted={want:?}");
             std::thread::yield_now();
         }
     };
-    until(&mut rt, true);
+    until(&mut rt, Some(Interruption::Frame));
+    assert!(rt.find("device-wait-keyframe").is_some());
     assert!(
         rt.find("device-screen-interrupted").is_some(),
         "no mark on the mirror"
     );
     resume.send(()).unwrap();
-    until(&mut rt, false);
+    until(&mut rt, None);
     assert!(rt.find("device-screen-interrupted").is_none());
 
     resume.send(()).unwrap();
-    until(&mut rt, true);
+    until(&mut rt, Some(Interruption::Connection));
+    assert!(rt.find("device-reconnecting").is_some());
     assert!(rt.find("device-screen-interrupted").is_some());
     resume.send(()).unwrap();
-    until(&mut rt, false);
+    until(&mut rt, None);
     assert!(rt.find("device-screen-interrupted").is_none());
 }
 

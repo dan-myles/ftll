@@ -83,16 +83,14 @@ pub struct Fleet {
     pub watches: HashMap<String, watch::Watch>,
     /// Wakes the window when a mirror has a new picture.
     pub waker: Option<rune::Waker>,
-    /// Setting Simlock up: the machine whose tile asks to confirm, and what each one did or is
-    /// doing.
+    pub(super) lease_tick: Option<f64>,
+    /// Worker tool installations and their results, by machine.
     pub setup: Setup,
 }
 
 /// Setting Simlock up on device hosts, from their tiles.
 #[derive(Debug, Clone, Default)]
 pub struct Setup {
-    /// The machine whose tile shows the confirmation, and what it would install.
-    pub confirm: Option<(MachineId, Tool)>,
     /// Requests in flight, by the machine and tool they set up.
     pub asked: HashMap<ftll_protocol::RequestId, (MachineId, Tool)>,
     /// What the last setup of each tool on each machine said: its steps, or why it failed.
@@ -217,14 +215,8 @@ impl State {
         }
     }
 
-    /// Asks to confirm setting `tool` up on a machine, or stops asking.
-    pub fn confirm_setup(&mut self, what: Option<(MachineId, Tool)>) {
-        self.fleet.setup.confirm = what;
-    }
-
     /// Sets `tool` (Simlock, or Baku for B1) up on `machine`, as its tile's confirmation said.
     pub fn setup_tool(&mut self, machine: MachineId, tool: Tool) {
-        self.fleet.setup.confirm = None;
         if self.fleet.setup.running(&machine, tool) {
             return;
         }
@@ -327,6 +319,17 @@ impl State {
                 ..
             } => {
                 self.fleet.map.fleet_changed();
+                if self.git.open
+                    && self.git.tab == crate::git::Tab::Device
+                    && let Some(held) = self.thread_lease()
+                    && !fleet
+                        .activity
+                        .leases
+                        .iter()
+                        .any(|lease| lease.thread == held.thread)
+                {
+                    self.git.open = false;
+                }
                 if self
                     .fleet
                     .focus

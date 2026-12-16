@@ -18,6 +18,7 @@ mod actions;
 mod connect;
 pub mod dialogs;
 mod overview;
+pub(crate) mod tools;
 // Host picker (U6)
 pub mod host;
 pub mod picker;

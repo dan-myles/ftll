@@ -388,7 +388,6 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
     use fleet::CapState;
     let host = m.host.as_ref()?;
     let machine = &m.machine.id;
-    let r = &host.roles;
     let channels = channels(s, th, machine, host, admin);
     // What a person must act on: a failed 3D install, and whether Retry can help.
     let baku = host.capabilities.iter().find(|c| c.key == "baku");
@@ -424,12 +423,15 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
                 .child(text::caption(th, problem.clone()).color(th.ink).shrink()),
         ));
     }
-    let simlock = (admin && r.devices)
-        .then(|| setup(s, th, machine, host, Tool::Simlock))
-        .flatten();
-    let setting_up =
-        simlock.is_some() || failed || retrying || baku.is_some_and(|b| b.state == CapState::Installing);
-    exceptions.extend(simlock);
+    let offer = crate::machines::tools::offer(s, th, m, Tone::Secondary);
+    let progress = crate::machines::tools::progress(s, th, machine);
+    let setting_up = offer.is_some()
+        || progress.is_some()
+        || failed
+        || retrying
+        || baku.is_some_and(|b| b.state == CapState::Installing);
+    exceptions.extend(progress);
+    exceptions.extend(offer);
     if failed {
         let cause = baku.and_then(|b| b.reason.clone()).unwrap_or_default();
         let id = machine.clone();
@@ -563,91 +565,6 @@ fn channel(th: &Theme, machine: &MachineId, c: &Channel, rule: bool) -> El {
         e = e.role("group");
     }
     e
-}
-
-/// Setting Simlock up from a device host's tile: an offer while it is missing, a confirmation
-/// that says what happens, then what it did. (Baku installs by itself: [`three_d`].)
-fn setup(s: &State, th: &Theme, machine: &MachineId, host: &Host, tool: Tool) -> Option<El> {
-    let setup = &s.fleet.setup;
-    let (key, missing_words, running, go, offer) = match tool {
-        Tool::Simlock => (
-            "simlock",
-            "Simlock isn't installed",
-            th.tr("Setting Simlock up…"),
-            th.tr("Set up Simlock"),
-            th.tr("Set up Simlock…"),
-        ),
-        Tool::Baku => return None,
-    };
-    let missing = host.problems.iter().any(|p| p == missing_words);
-    if setup.running(machine, tool) {
-        return Some(
-            row()
-                .key(format!("{key}-running-{machine}"))
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Running))
-                .child(text::caption(th, running).color(th.live)),
-        );
-    }
-    if let Some(said) = setup.said.get(&(machine.clone(), tool)) {
-        let (status, words) = match said {
-            Ok(steps) => (Status::Done, steps.last().cloned().unwrap_or_default()),
-            Err(why) => (Status::Failed, why.clone()),
-        };
-        return Some(
-            row()
-                .key(format!("{key}-said-{machine}"))
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, status))
-                .child(text::caption(th, words).wrap().color(th.ink2).shrink()),
-        );
-    }
-    if setup.confirm.as_ref() == Some(&(machine.clone(), tool)) {
-        let id = machine.clone();
-        let what = match tool {
-            Tool::Simlock => localized!(
-                th,
-                "Install Simlock {} on {machine} with npm and start it at login. It needs Node 22 or later.",
-                "Instalar Simlock {} en {machine} con npm e iniciarlo al arrancar. Necesita Node 22 o posterior.",
-                ftll_protocol::fleet::SIMLOCK_VERSION
-            ),
-            Tool::Baku => return None,
-        };
-        return Some(
-            col()
-                .key(format!("{key}-confirm-{machine}"))
-                .w_full()
-                .gap(space::X2)
-                .padding(space::X3)
-                .fill(th.well)
-                .child(text::para(th, what, text::UI).color(th.ink))
-                .child(
-                    row()
-                        .gap(space::X2)
-                        .child(
-                            theme::button(
-                                th,
-                                &format!("{key}-cancel-{machine}"),
-                                th.tr("Cancel"),
-                                Tone::Quiet,
-                            )
-                            .on_press(|s: &mut State| s.confirm_setup(None)),
-                        )
-                        .child(
-                            theme::button(th, &format!("{key}-go-{machine}"), go, Tone::Primary)
-                                .on_press(move |s: &mut State| s.setup_tool(id.clone(), tool)),
-                        ),
-                ),
-        );
-    }
-    missing.then(|| {
-        let id = machine.clone();
-        theme::button(th, &format!("{key}-setup-{machine}"), offer, Tone::Secondary)
-            .on_press(move |s: &mut State| s.confirm_setup(Some((id.clone(), tool))))
-    })
 }
 
 /// Something this machine can't do, as every tile row shows it: the offline machine's dotted
@@ -993,14 +910,14 @@ fn signal(th: &Theme, picture: &mirror::Picture) -> (Lamp, &'static str) {
     match picture {
         mirror::Picture::Waiting => (Lamp::Signal, th.tr("Connecting")),
         mirror::Picture::Live {
-            interrupted: true, ..
+            interrupted: Some(_), ..
         } => (Lamp::Offline, th.tr("Interrupted")),
         mirror::Picture::Failed(_) => (Lamp::Fault, th.tr("Failed")),
         mirror::Picture::Live { .. } | mirror::Picture::StandIn(_) => (Lamp::Live, th.tr("Live")),
     }
 }
 
-fn release(th: &Theme, key: &str, lease: &Lease, tone: Tone) -> El {
+pub(super) fn release(th: &Theme, key: &str, lease: &Lease, tone: Tone) -> El {
     let id = lease.id.clone();
     theme::button(th, key, th.tr("Release"), tone).on_press(move |s: &mut State| s.release_device(id.clone()))
 }

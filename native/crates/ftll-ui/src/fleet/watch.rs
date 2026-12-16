@@ -3,7 +3,7 @@
 //! ([`ftll_client::Outbox::screen`]), and a thread of its own decodes them (`ftll-video`) straight
 //! into the mirror's `rune::NativeSurface` and wakes the window. On macOS the surface takes
 //! VideoToolbox's own buffers, so a picture is never copied on the CPU; elsewhere it gets NV12
-//! the GPU converts. The UI thread does nothing for a new picture but draw it: only a new size,
+//! the GPU converts. The UI thread does nothing for a new picture but draw it: only a new size or rate,
 //! "interrupted" or a failure reaches [`poll`]. A mirror that leaves the screen drops its watch,
 //! which ends the stream and the host's capture.
 
@@ -14,14 +14,15 @@ use std::sync::{Arc, Mutex};
 use ftll_client::{ScreenEvent, ScreenEvents, ScreenHandle};
 use ftll_protocol::fleet::{Input, Touch};
 
+use super::mirror::Interruption;
 use crate::app::State;
 
 /// What the view needs to know of the stream: the picture's size, and why there will be none.
 #[derive(Default)]
 struct Latest {
     size: Option<(u32, u32)>,
-    /// A picture failed to decode and the next good keyframe hasn't come yet.
-    interrupted: bool,
+    fps: Option<f64>,
+    interrupted: Option<Interruption>,
     failed: Option<String>,
 }
 
@@ -38,8 +39,9 @@ pub struct Watch {
     /// The picture's size in device pixels, for mapping a pointer onto the device.
     pub size: (u32, u32),
     pub failed: Option<String>,
-    /// A bad picture: the last good one shows, marked, until a keyframe decodes.
-    pub interrupted: bool,
+    /// Frames per second declared by the stream's metadata.
+    pub fps: Option<f64>,
+    pub interrupted: Option<Interruption>,
     /// Turned to landscape by Rotate.
     pub landscape: bool,
 }
@@ -75,7 +77,7 @@ fn decode(
     let mut splitter = ftll_video::FrameSplitter::new();
     let mut decoder = ftll_video::Decoder::for_surface(surface.clone());
     let fail = |why: String| publish(&latest, &fed, wake.as_ref(), |l| l.failed = Some(why));
-    let (mut interrupted, mut size) = (false, None);
+    let (mut interrupted, mut size, mut fps) = (None, None, None);
     while let Some(event) = events.blocking_recv() {
         match event {
             ScreenEvent::Watching => {
@@ -87,13 +89,15 @@ fn decode(
                     Ok(frames) => frames,
                     Err(error) => return fail(format!("The device's screen couldn't be read: {error}")),
                 };
-                let (mut drew, was, before) = (false, interrupted, size);
+                let mut drew = false;
+                let before = (size, fps, interrupted);
                 for frame in &frames {
                     match decoder.push(frame) {
                         Ok(Some(picture)) => {
                             drew = true;
                             size = Some((picture.width, picture.height));
-                            interrupted = false;
+                            fps = decoder.meta().map(|m| m.fps).filter(|n| n.is_finite() && *n > 0.);
+                            interrupted = None;
                         }
                         Ok(None) => {}
                         Err(ftll_video::Error::Ended(reason)) => {
@@ -101,15 +105,16 @@ fn decode(
                         }
                         // A bad picture: the last good one stays, marked, until the decoder picks
                         // up again at the next keyframe.
-                        Err(error) if error.recoverable() => interrupted = true,
+                        Err(error) if error.recoverable() => interrupted = Some(Interruption::Frame),
                         Err(error) => {
                             return fail(format!("The device's screen couldn't be decoded: {error}"));
                         }
                     }
                 }
-                if size != before || interrupted != was {
+                if (size, fps, interrupted) != before {
                     publish(&latest, &fed, wake.as_ref(), |l| {
                         l.size = size;
+                        l.fps = fps;
                         l.interrupted = interrupted;
                     });
                 } else if drew && let Some(wake) = &wake {
@@ -118,8 +123,8 @@ fn decode(
                 }
             }
             ScreenEvent::Interrupted => {
-                interrupted = true;
-                publish(&latest, &fed, wake.as_ref(), |l| l.interrupted = true);
+                interrupted = Some(Interruption::Connection);
+                publish(&latest, &fed, wake.as_ref(), |l| l.interrupted = interrupted);
             }
             ScreenEvent::Failed(error) => return fail(error.message),
         }
@@ -265,7 +270,8 @@ pub fn poll(s: &mut State) -> bool {
                 shown: false,
                 size: (0, 0),
                 failed: None,
-                interrupted: false,
+                fps: None,
+                interrupted: None,
                 landscape: false,
             },
         );
@@ -281,14 +287,13 @@ pub fn poll(s: &mut State) -> bool {
             .latest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // New pictures of the same size never come here: they are in the surface already (Q2).
-        // Only what the view reads (the first picture, its size, interrupted, failed) rebuilds it.
         if let Some(size) = latest.size {
             changed |= watch.size != size || !watch.shown;
             watch.size = size;
             watch.shown = true;
         }
-        changed |= watch.interrupted != latest.interrupted;
+        changed |= watch.interrupted != latest.interrupted || watch.fps != latest.fps;
+        watch.fps = latest.fps;
         watch.interrupted = latest.interrupted;
         if let Some(failed) = latest.failed.take() {
             watch.failed = Some(failed);

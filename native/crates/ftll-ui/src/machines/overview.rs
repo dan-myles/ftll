@@ -15,6 +15,7 @@ pub(super) enum Page {
     Overview,
     Controls,
     Updates,
+    Tools(ftll_protocol::MachineId),
 }
 
 impl State {
@@ -228,6 +229,16 @@ fn machine(s: &State, th: &Theme, m: &FleetMachine) -> El {
                         .shrink(),
                 ),
         )
+        .children(m.host.as_ref().filter(|h| h.roles.devices).map(|_| {
+            let id = id.clone();
+            theme::button(
+                th,
+                &format!("show-tools-{id}"),
+                th.tr("Worker tools"),
+                Tone::Quiet,
+            )
+            .on_press(move |s: &mut State| s.show_worker_tools(id.clone()))
+        }))
         .child(
             theme::button(
                 th,

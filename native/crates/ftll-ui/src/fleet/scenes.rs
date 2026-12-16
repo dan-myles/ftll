@@ -345,9 +345,10 @@ fn setup_studio(s: &mut State) {
     }
 }
 
-/// studio is a device host without Simlock: its tile offers to set it up.
+/// A device host with two free build slots and no Simlock.
 pub fn simlock_missing(s: &mut State) {
     setup_studio(s);
+    s.fleet.open_log = None;
     if let Some(fleet) = s.store.fleet.as_mut()
         && let Some(studio) = fleet
             .machines
@@ -357,11 +358,25 @@ pub fn simlock_missing(s: &mut State) {
     {
         host.labels.retain(|l| l.key != "simlock");
         host.devices_leased = 0;
+        host.roles.build_slots = 3;
+        host.roles.three_d = true;
+        for c in &mut host.capabilities {
+            match c.key.as_str() {
+                "baku" | "3d" => c.state = CapState::Available,
+                "simlock" => {
+                    c.state = CapState::Unavailable;
+                    c.version = None;
+                    c.reason = Some("Simlock isn't installed".into());
+                }
+                _ => {}
+            }
+        }
         host.problems = vec!["Simlock isn't installed".into()];
     }
     if let Some(fleet) = s.store.fleet.as_mut() {
         fleet.activity.leases.retain(|l| l.host.as_str() != "studio");
     }
+    s.show_worker_tools("studio".into());
 }
 
 // Baku (B1)
@@ -435,12 +450,12 @@ pub fn baku_failed(s: &mut State) {
 /// The same, asking to confirm.
 pub fn simlock_confirm(s: &mut State) {
     simlock_missing(s);
-    s.fleet.setup.confirm = Some(("studio".into(), ftll_protocol::fleet::Tool::Simlock));
+    s.ask_simlock("studio".into());
 }
 
 /// A frame of the recorded h264 screen, decoded by `ftll-video` into a surface as a live
 /// mirror's are: the first picture, or the `n`th.
-fn decoded_h264(n: usize) -> Option<rune::NativeSurface> {
+fn decoded_h264(n: usize) -> Option<Picture> {
     let stream = ftll_video::simlock_frames_from_annexb(
         include_bytes!("../../../ftll-video/tests/fixtures/screen.h264"),
         360,
@@ -454,34 +469,31 @@ fn decoded_h264(n: usize) -> Option<rune::NativeSurface> {
         .iter()
         .filter_map(|f| decoder.push(f).ok().flatten())
         .nth(n)?;
-    Some(surface)
+    Some(Picture::Live {
+        surface,
+        fps: decoder.meta().map(|m| m.fps),
+        interrupted: None,
+    })
+}
+
+pub fn thread_device_waiting(s: &mut State) {
+    thread_device(s);
+    s.fleet.pictures.clear();
 }
 
 /// The thread's Device tab drawing a decoded h264 frame, as a live mirror does.
 pub fn thread_device_live(s: &mut State) {
     thread_device(s);
-    if let Some(surface) = decoded_h264(12) {
-        s.fleet.pictures.insert(
-            "ftll-t-stream-1".into(),
-            Picture::Live {
-                surface,
-                interrupted: false,
-            },
-        );
+    if let Some(picture) = decoded_h264(12) {
+        s.fleet.pictures.insert("ftll-t-stream-1".into(), picture);
     }
 }
 
-/// The same after a bad picture: the last good one, marked, until a keyframe comes.
+/// The last good picture while the connection recovers.
 pub fn thread_device_interrupted(s: &mut State) {
-    thread_device(s);
-    if let Some(surface) = decoded_h264(12) {
-        s.fleet.pictures.insert(
-            "ftll-t-stream-1".into(),
-            Picture::Live {
-                surface,
-                interrupted: true,
-            },
-        );
+    thread_device_live(s);
+    if let Some(Picture::Live { interrupted, .. }) = s.fleet.pictures.get_mut("ftll-t-stream-1") {
+        *interrupted = Some(super::mirror::Interruption::Connection);
     }
 }
 
@@ -489,14 +501,8 @@ pub fn thread_device_interrupted(s: &mut State) {
 pub fn devices_live(s: &mut State) {
     devices(s);
     for (lease, n) in [("ftll-t-stream-1", 3), ("ftll-t-copy-1", 20)] {
-        if let Some(surface) = decoded_h264(n) {
-            s.fleet.pictures.insert(
-                lease.into(),
-                Picture::Live {
-                    surface,
-                    interrupted: false,
-                },
-            );
+        if let Some(picture) = decoded_h264(n) {
+            s.fleet.pictures.insert(lease.into(), picture);
         }
     }
 }

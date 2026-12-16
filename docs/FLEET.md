@@ -397,8 +397,9 @@ decodes straight into the mirror's `rune::NativeSurface` (`Decoder::for_surface`
 420v `CVPixelBuffer`s that the surface hands to Metal as they are: no CPU copy and no colour
 conversion (`PixelBuffer::from_raw` is the one new unsafe call, in `vt.rs`). OpenH264 writes NV12
 bytes, which the GPU converts (BGRA when a side is odd). The UI thread does nothing for a new
-picture but draw it: only a new size, "interrupted" or a failure reaches its poll and rebuilds
-the view. An ALIVE frame redraws nothing, so a still screen draws zero frames. Decode-thread cost
+picture but draw it. The view rebuilds when the picture size, declared frame rate or stream
+status changes. An ALIVE frame redraws nothing. A visible conversation with a lease updates its
+elapsed time once a second. Decode-thread cost
 per 360 × 780 picture in release: VideoToolbox 0.42 ms into the surface against 0.75 ms to RGBA,
 OpenH264 0.21 ms against 0.46 ms (`surface::a_picture_reaches_the_surface_in_under_4_ms`); the
 UI thread no longer uploads 1.1 MB of RGBA a picture.
@@ -421,11 +422,15 @@ Input needs the `operate` scope; `read` devices can watch. The view shows when S
 
 ### 5.4 Where it lives
 
-1. **Thread side panel.** A thread holding a lease gets a Device tab in its side panel beside
-   Changes and Files: the mirror, its toolbar, and one line with model, OS and host. The thread
-   header shows a device chip while the lease lives.
+1. **Thread side panel.** The lease above the composer shows the model, platform, host and
+   elapsed time. Press it to open Device. Live shows the frame rate Simlock declares once the
+   first picture decodes. A dropped link or bad frame leaves the last good picture in place
+   until the stream recovers. Expand opens the device in Machines. Release closes the inspector
+   when the Construct confirms the last lease on that thread has ended.
 2. **Machines screen.** A tile shows its roles and labels, then one row per build running and per
-   device leased, with the thread that holds it.
+   device leased, with the thread that holds it. From Overview, open Worker tools on a device
+   host to check Simlock, Baku and build capacity. An admin can switch Builds on or off and
+   confirm Simlock setup on an online host. The desktop test cancels before installation.
 3. **Machines › Devices** shows each lease beside its mirror and the thread that holds it.
    Connecting changes to Live on the first decoded frame. If the link drops, the last picture
    stays marked Interrupted until a fresh frame arrives. Focus enlarges one mirror and stops the other

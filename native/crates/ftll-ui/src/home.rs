@@ -32,8 +32,12 @@ const CONTACT_WAIT: f64 = 5.0;
 
 /// Whether the main column shows Home, including behind the palette.
 pub(crate) fn visible(s: &State) -> bool {
-    s.selected.is_none()
-        && !s.onboarding.open
+    s.selected.is_none() && conversation_visible(s)
+}
+
+/// Home or a conversation occupies the main column.
+pub(crate) fn conversation_visible(s: &State) -> bool {
+    !s.onboarding.open
         && !s.sidebar.settings
         && !s.feedback.open
         && !s.swarms.open

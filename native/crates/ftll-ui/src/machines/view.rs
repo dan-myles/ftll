@@ -185,7 +185,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     });
     let fleet_tab = crate::fleet::view::shown_tab(s);
     let devices = fleet_tab == crate::fleet::Tab::Devices;
-    let compact = overview || updates.is_some() || devices;
+    let tools = match &s.machines.page {
+        overview::Page::Tools(id) if fleet_tab == crate::fleet::Tab::Machines => {
+            super::machine(s, id).and_then(|m| m.host.as_ref().map(|h| super::tools::page(s, th, m, h)))
+        }
+        _ => None,
+    };
+    let detail = updates.is_some() || tools.is_some();
+    let compact = overview || detail || devices;
     let max_width = if compact { 940. } else { 1100. };
     let width = (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * INSET).clamp(0.0, max_width);
     // A standalone commander need not have its own registered machine.
@@ -230,12 +237,12 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // The page's fact leads, as on every screen; this Mac's tile follows it.
         .children(if let Some(f) = updates {
             Some(super::update::page(s, th, f))
-        } else if devices {
-            None
+        } else if devices || tools.is_some() {
+            tools
         } else {
             (!map || fleet(s).is_none_or(|f| f.machines.is_empty())).then(|| head(s, th, home.is_some()))
         })
-        .children(updates.is_none().then(|| no_runner(s, th)).flatten())
+        .children((!detail).then(|| no_runner(s, th)).flatten())
         // The fleet map (V2) shows this Mac itself.
         .children(
             home.filter(|_| fleet_tab != crate::fleet::Tab::Map)
@@ -256,7 +263,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 )
         }))
         .children(
-            (fleet_tab == crate::fleet::Tab::Machines && updates.is_none())
+            (fleet_tab == crate::fleet::Tab::Machines && !detail)
                 .then_some(())
                 .into_iter()
                 .flat_map(|()| {
@@ -349,6 +356,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     "overview-scroll"
                 } else if updates.is_some() {
                     "updates-scroll"
+                } else if detail {
+                    "worker-tools-scroll"
                 } else {
                     "machines-scroll"
                 })

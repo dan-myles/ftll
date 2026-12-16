@@ -848,6 +848,7 @@ async fn device_mirrors() {
     }
     let project = project(&mut app, &root.join("app")).await;
     let mut ids = Vec::new();
+    let mut threads = Vec::new();
     for (platform, title) in [
         (Platform::Ios, "Review the layout"),
         (Platform::Android, "Test navigation"),
@@ -880,6 +881,7 @@ async fn device_mirrors() {
         .await
         .unwrap();
         ids.push(lease.id);
+        threads.push(thread.id);
     }
     let mut desktop = open_desktop(&root, addr).await;
     desktop.click("main", "rail-machines").await;
@@ -925,5 +927,58 @@ async fn device_mirrors() {
     .expect("only the iPhone remains leased");
     desktop.click("main", "device-manage-sat-1").await;
     capture(&mut desktop, "role-sat-1-devices-figure.1", "host-controls").await;
+    let thread = format!("thread-{}", threads[0]);
+    desktop.click("main", &thread).await;
+    desktop.wait("main", "thread-location").await;
+    capture(&mut desktop, "thread-device", "leased-thread").await;
+    desktop.click("main", "thread-device").await;
+    capture(&mut desktop, "device-tab", "thread-inspector").await;
+    capture(&mut desktop, "device-stream.Live · 10 fps", "thread-mirror").await;
+    desktop.click("main", "device-expand").await;
+    desktop.wait("main", "device-focus-status.Live").await;
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "thread-device").await;
+    desktop.wait("main", "device-stream.Live · 10 fps").await;
+    desktop.click("main", "device-release").await;
+    timeout(WAIT, async {
+        while !simlock.held().is_empty() || simlock.open_streams() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("releasing from the thread ends the last lease and stream");
+
+    // Report a missing tool independently of the test Mac's installed software.
+    commander.fleet().labels(
+        &host,
+        fleet::parse_labels("os=macos arch=arm64 xcode=16.4").unwrap(),
+    );
+    desktop.click("main", "rail-machines").await;
+    desktop.click("main", "fleet-tabs-Machines").await;
+    desktop.click("main", "fleet-overview").await;
+    desktop.click("main", "show-tools-sat-1").await;
+    capture(&mut desktop, "simlock-setup-sat-1", "missing-simlock").await;
+    desktop.click("main", "simlock-setup-sat-1").await;
+    capture(&mut desktop, "simlock-confirm-sat-1", "install-confirmation").await;
+    desktop.click("main", "simlock-cancel-sat-1").await;
+    // Manage stays in the tree under the modal, even while its scrim takes clicks.
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "tools-manage").await;
+            let tree = desktop.call("tree", json!({"window": "main"})).await;
+            if !tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["key"] == "machines-dialog-scrim")
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Cancel dismissed the Simlock sheet");
+    desktop.click("main", "tools-manage").await;
+    desktop.wait("main", "role-sat-1-devices-figure.0").await;
     desktop.quit().await;
 }

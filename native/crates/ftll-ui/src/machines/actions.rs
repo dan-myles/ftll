@@ -18,6 +18,7 @@ pub(super) enum Action {
     Menu(MachineId),
     Rename(MachineId, Box<TextEdit>),
     Remirror(MachineId),
+    Simlock(MachineId),
     Threads(MachineId),
 }
 
@@ -25,6 +26,13 @@ impl Action {
     pub(super) fn available(&self, fleet: &Fleet) -> bool {
         match self {
             Self::Menu(id) | Self::Threads(id) => fleet.machine(id).is_some(),
+            Self::Simlock(id) => {
+                fleet.admin
+                    && fleet.machine(id).is_some_and(|m| {
+                        m.machine.status == ftll_protocol::machine::MachineStatus::Online
+                            && m.host.as_ref().is_some_and(super::tools::missing)
+                    })
+            }
             Self::Rename(id, _) => fleet.admin && fleet.machine(id).is_some(),
             Self::Remirror(id) => {
                 fleet.admin && fleet.machine(id).is_some_and(|m| m.machine.diverged.is_some())
@@ -179,6 +187,7 @@ pub(super) fn confirm(s: &mut State) -> bool {
                 );
             }
         }
+        Action::Simlock(id) => s.setup_tool(id.clone(), ftll_protocol::fleet::Tool::Simlock),
         Action::Remirror(id) => {
             s.ask(
                 Command::Machine(machine::Command::Remirror { machine: id.clone() }),
@@ -191,7 +200,7 @@ pub(super) fn confirm(s: &mut State) -> bool {
     true
 }
 
-fn buttons(th: &Theme, cancel: String, accept: String, label: &str) -> El {
+pub(super) fn buttons(th: &Theme, cancel: String, accept: String, label: &str) -> El {
     parts::sheet_actions(th)
         .pt(18.)
         .gap(9.)
@@ -222,6 +231,7 @@ pub(super) fn sheet(s: &State, th: &Theme) -> Option<El> {
     Some(match s.machines.action.as_ref()? {
         Action::Menu(_) => return None,
         Action::Threads(id) => threads(s, th, id),
+        Action::Simlock(id) => super::tools::sheet(s, th, id)?,
         Action::Rename(id, edit) => {
             let m = &machine(s, id)?.machine;
             let name = m.display_name();

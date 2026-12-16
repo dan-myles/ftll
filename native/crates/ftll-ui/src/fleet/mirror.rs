@@ -10,8 +10,15 @@ use ftll_protocol::fleet::{Button, Lease, Platform};
 use rune::{El, col, el, row};
 
 use crate::app::State;
-use crate::theme::parts::Tone;
+use crate::theme::parts::{Lamp, Tone};
 use crate::theme::{self, Status, Theme, parts, space, text};
+use ftll_design::theme::brand;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruption {
+    Frame,
+    Connection,
+}
 
 /// What a mirror shows.
 #[derive(Debug, Clone)]
@@ -24,7 +31,8 @@ pub enum Picture {
     /// while a bad picture keeps the next ones from decoding, until a keyframe comes.
     Live {
         surface: rune::NativeSurface,
-        interrupted: bool,
+        interrupted: Option<Interruption>,
+        fps: Option<f64>,
     },
     /// The screen can't be shown, and why.
     Failed(String),
@@ -41,6 +49,7 @@ pub fn picture(s: &State, lease: &str) -> Picture {
             (None, true) => Picture::Live {
                 surface: watch.surface.clone(),
                 interrupted: watch.interrupted,
+                fps: watch.fps,
             },
             (None, false) => Picture::Waiting,
         },
@@ -113,7 +122,9 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
             &super::scenes::frame(n, lease.platform, 0.0, 0.0),
             rune::SurfaceFit::Fit,
         ), // design: a device's own screen, not texture
-        Picture::Live { surface, interrupted } => {
+        Picture::Live {
+            surface, interrupted, ..
+        } => {
             let id = lease.id.clone();
             let (typing, scrolling) = (id.clone(), id.clone());
             frame
@@ -126,7 +137,7 @@ pub fn screen(th: &Theme, key: &str, lease: &Lease, picture: Picture, size: Size
                     s.mirror_scroll(&scrolling, &wheel)
                 })
                 .native_surface(&surface, rune::SurfaceFit::Fit) // design: a device's own screen, not texture
-                .children(interrupted.then(|| {
+                .children(interrupted.filter(|_| size != Size::Fill).map(|_| {
                     row()
                         .key(format!("{key}-interrupted"))
                         .absolute(0.0, 0.0)
@@ -197,7 +208,174 @@ pub fn caption(s: &State, lease: &Lease) -> String {
     format!("{} · {}", lease.model, system(s, lease))
 }
 
-/// The thread's Device tab: its mirror, the keys, and the lease.
+/// Only a visible conversation with a lease needs a second hand.
+pub fn poll_clock(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
+    const TICK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"leaseAge"));
+    let visible = s.outbox.is_some()
+        && s.sidebar.clock.is_none()
+        && tx.window_visible()
+        && s.thread_lease().is_some()
+        && crate::home::conversation_visible(s)
+        && s.git.overview.is_none();
+    if !visible {
+        if s.fleet.lease_tick.take().is_some() {
+            tx.cancel_wake(TICK);
+        }
+        return false;
+    }
+    let due = s.fleet.lease_tick.get_or_insert(now + 1.);
+    let tick = now >= *due;
+    if tick {
+        *due = now + 1.;
+    }
+    tx.wake_at_key(TICK, *due);
+    tick
+}
+
+pub fn lease_row(s: &State, th: &Theme, lease: &Lease) -> El {
+    let p = brand::palette(th);
+    let host = crate::machines::name_of(s, &lease.host);
+    let os = match lease.platform {
+        Platform::Ios => "iOS",
+        Platform::Android => "Android",
+    };
+    let secs = s.sidebar.now().saturating_sub(lease.since).max(0) / 1000;
+    let on = super::ran_on(s, &lease.thread, &lease.host, ftll_protocol::fleet::Work::Device);
+    theme::motion::press(theme::motion::hover(
+        row()
+            .key("thread-device")
+            .w_full()
+            .max_w(theme::size::MEASURE)
+            .h(70.)
+            .gap(13.)
+            .center_y()
+            .border_sides(theme::glass::TOP, p.border)
+            .role("button")
+            .label(caption(s, lease))
+            .help(localized!(
+                th,
+                "On {on}. Released when the thread settles.",
+                "En {on}. Se libera cuando el hilo termina."
+            ))
+            .hit()
+            .focusable(true)
+            .child(parts::lamp(th, Lamp::Live, 7.))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .gap(3.)
+                    .child(text::clipped(th, &lease.model, brand::geist(15., 500., 23.)).color(p.foreground))
+                    .child(
+                        text::clipped(
+                            th,
+                            localized!(th, "{os} · Leased on {host}", "{os} · Asignado en {host}"),
+                            brand::geist(13., 400., 20.),
+                        )
+                        .color(p.muted_foreground),
+                    ),
+            )
+            .child(
+                text::line(
+                    th,
+                    format!("{:02}:{:02}", secs / 60, secs % 60),
+                    brand::mono(12., 400., 18.),
+                )
+                .color(p.muted_foreground),
+            ),
+        th.hover,
+    ))
+    .on_press(|s: &mut State| s.toggle_panel(crate::git::Tab::Device))
+}
+
+fn stream_status(th: &Theme, picture: &Picture, host: &str, lease: &Lease) -> (Lamp, String, Option<El>) {
+    let p = brand::palette(th);
+    match picture {
+        Picture::Waiting => {
+            let message = match (lease.physical, lease.platform) {
+                (true, _) => localized!(
+                    th,
+                    "Connecting to the device on {host}.",
+                    "Conectando con el dispositivo en {host}."
+                ),
+                (_, Platform::Ios) => localized!(
+                    th,
+                    "The simulator is starting on {host}.",
+                    "El simulador se está iniciando en {host}."
+                ),
+                (_, Platform::Android) => localized!(
+                    th,
+                    "The emulator is starting on {host}.",
+                    "El emulador se está iniciando en {host}."
+                ),
+            };
+            (
+                Lamp::Signal,
+                localized!(th, "Waiting for the first frame", "Esperando el primer fotograma"),
+                Some(text::para(th, message, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+            )
+        }
+        Picture::Live {
+            interrupted: Some(reason),
+            ..
+        } => {
+            let (key, title) = match reason {
+                Interruption::Connection => (
+                    "device-reconnecting",
+                    localized!(th, "Reconnecting to {host}", "Reconectando con {host}"),
+                ),
+                Interruption::Frame => (
+                    "device-wait-keyframe",
+                    localized!(th, "Waiting for a keyframe", "Esperando un fotograma clave"),
+                ),
+            };
+            let note = row()
+                .key("device-screen-interrupted")
+                .w_full()
+                .gap(14.)
+                .py(18.)
+                .center_y()
+                .border_sides([1., 0., 1., 0.], p.border)
+                .child(parts::lamp(th, Lamp::Signal, 7.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .w(0.)
+                        .gap(3.)
+                        .child(
+                            text::para(th, title, brand::geist(15., 510., 23.))
+                                .key(key)
+                                .color(p.foreground),
+                        )
+                        .child(
+                            text::para(
+                                th,
+                                localized!(
+                                    th,
+                                    "The preview will resume when a fresh frame arrives.",
+                                    "La vista previa se reanudará cuando llegue otro fotograma."
+                                ),
+                                brand::geist(14., 400., 21.),
+                            )
+                            .color(p.muted_foreground),
+                        ),
+                );
+            (
+                Lamp::Signal,
+                localized!(
+                    th,
+                    "Interrupted · Last good frame",
+                    "Interrumpido · Último fotograma válido"
+                ),
+                Some(note),
+            )
+        }
+        Picture::Failed(_) => (Lamp::Fault, th.tr("Failed").to_owned(), None),
+        Picture::Live { fps: Some(fps), .. } => (Lamp::Live, format!("{} · {fps} fps", th.tr("Live")), None),
+        Picture::Live { .. } | Picture::StandIn(_) => (Lamp::Live, th.tr("Live").to_owned(), None),
+    }
+}
+
 pub fn tab(s: &State, th: &Theme) -> El {
     let Some(lease) = s.thread_lease() else {
         return col()
@@ -215,62 +393,84 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 .color(th.ink2),
             );
     };
+    let p = brand::palette(th);
+    let host = crate::machines::name_of(s, &lease.host);
+    let caption = format!("{} · {host}", lease.model);
     let picture = picture(s, &lease.id);
-    let now = s.sidebar.now();
-    let held = crate::machines::ago(th.language, now, lease.since);
-    // Fleet roles (F1): which machine the device is on, and why.
-    let on = super::ran_on(s, &lease.thread, &lease.host, ftll_protocol::fleet::Work::Device);
-    let body = col()
-        .key("device-tab")
+    let (lamp, status, note) = stream_status(th, &picture, &host, lease);
+    let id = lease.id.clone();
+    let head = row()
         .w_full()
-        .grow(1.0)
-        .h(0.0)
-        .padding(space::X5)
-        .gap(space::X4)
+        .gap(10.)
+        .center_y()
+        .child(parts::lamp(th, lamp, 7.))
+        .child(theme::motion::words(
+            th,
+            text::para(th, status.clone(), brand::geist(13., 400., 20.))
+                .key(format!("device-stream.{status}"))
+                .color(p.muted_foreground)
+                .grow(1.)
+                .shrink(),
+        ))
+        .child(super::view::release(th, "device-release", lease, Tone::Secondary))
         .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, Status::Online))
-                .child(
-                    text::clipped(th, caption(s, lease), text::UI_STRONG)
-                        .key("device-caption")
-                        .color(th.ink)
-                        .shrink(),
-                ),
-        )
-        .child(keys(th, "device-keys", lease))
-        // Whatever room is left between the keys and the lease: the whole screen, fitted.
-        .child(screen(th, "device-screen", lease, picture, Size::Fill));
-    // The lease in its own row under a rule, always in view.
+            parts::icon_button(
+                th,
+                &theme::icon::MAXIMIZE_2,
+                &localized!(th, "Open in Devices", "Abrir en Dispositivos"),
+            )
+            .key("device-expand")
+            .on_press(move |s: &mut State| {
+                s.git.open = false;
+                s.open_machines();
+                s.fleet_tab(super::Tab::Devices);
+                s.focus_device(Some(id.clone()));
+            }),
+        );
     let foot = row()
         .key("device-foot")
         .w_full()
-        .px(space::X5)
-        .py(space::X3)
-        .gap(space::X3)
         .center_y()
-        .border_sides(theme::glass::TOP, th.line)
+        .gap(10.)
         .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "On {on}. Leased to this thread for {held}. Released when the thread settles.",
-                    "En {on}. Asignado a este hilo desde hace {held}. Se libera cuando el hilo termina."
-                ),
-                text::UI,
-            )
-            .color(th.ink2)
-            .grow(1.0)
-            .shrink(),
+            text::clipped(th, caption.clone(), brand::mono(12., 400., 18.))
+                .key("device-caption")
+                .help(caption.clone())
+                .grow(1.)
+                .shrink()
+                .color(p.muted_foreground),
         )
-        .child(theme::button(
-            th,
-            "device-release",
-            th.tr("Release"),
-            Tone::Secondary,
-        ));
-    col().w_full().grow(1.0).h(0.0).child(body).child(foot)
+        .child(
+            parts::icon_button(th, &theme::icon::COPY, th.tr("Copy"))
+                .key("device-copy")
+                .on_press_tx(move |_: &mut State, tx: &mut rune::Tx| tx.copy(caption.clone())),
+        )
+        .child(
+            parts::icon_button(th, &theme::icon::PANEL_RIGHT, th.tr("Close"))
+                .key("device-collapse")
+                .on_press(|s: &mut State| s.git.open = false),
+        );
+    let ratio = s
+        .fleet
+        .watches
+        .get(&lease.id)
+        .filter(|w| w.shown)
+        .map_or_else(|| aspect(lease.platform), |w| w.size.0 as f32 / w.size.1 as f32);
+    let preview = screen(th, "device-screen", lease, picture, Size::Fill)
+        .aspect_fit(ratio)
+        .max_h(540.)
+        .radius(theme::radius::DEVICE);
+    col()
+        .key("device-tab")
+        .w_full()
+        .grow(1.)
+        .h(0.)
+        .padding(24.)
+        .gap(18.)
+        .items_center()
+        .child(head)
+        .child(keys(th, "device-keys", lease))
+        .child(preview)
+        .children(note)
+        .child(foot)
 }
