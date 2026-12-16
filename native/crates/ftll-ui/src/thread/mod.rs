@@ -68,14 +68,15 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .children(header)
         .children(goal::panel(s, th));
     if let Some(find) = &s.transcript.find {
-        thread = thread.child(
+        thread = thread.child(theme::motion::screen(
             col()
+                .key("find-slot")
                 .w_full()
                 .px(space::X6)
                 .pt(space::X3)
                 .items_center()
                 .child(find::bar(find, th)),
-        );
+        ));
     }
     let missing = s
         .selected
@@ -99,9 +100,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
         let footer = (!missing).then(|| footer(s, th, false));
         thread = if split {
-            thread.child(
+            // Both columns replace the single transcript at once. Let each
+            // rewrap once at its landing width as the sidebar moves.
+            thread.child(theme::motion::page(
+                th,
                 row()
                     .key("side-panes")
+                    .hold_landing_width()
                     .w_full()
                     .grow(1.)
                     .shrink()
@@ -117,8 +122,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                             .child(transcript)
                             .children(footer),
                     ),
-            )
+            ))
         } else {
+            let transcript = if s.transcript.timeline.inherited_rows > 0 {
+                theme::motion::page(th, transcript.hold_landing_width())
+            } else {
+                transcript
+            };
             thread
                 .child(transcript)
                 .children(request.map(|card| {
@@ -251,7 +261,11 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     s.ask_sent_images();
     // N2: math finished rendering, so the rows that drew it build again.
     let math = s.transcript.math.changed();
-    s.transcript.images.poll() || math || jump.is_some()
+    let (images, sent) = s.transcript.images.poll_changes();
+    if sent && tx.window_visible() && !s.motion.reduced() {
+        tx.animated();
+    }
+    images || math || jump.is_some()
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.

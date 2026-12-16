@@ -667,6 +667,72 @@ fn the_beats_spring_without_snapping() {
             assert_eq!(grids, [1, 0, 1, 0], "only the current phrase should be visible");
             assert!(run.rt.find("connect-link").is_some());
         }
+        if name == "motion-images" {
+            let track = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/zoomed-image"))
+                .unwrap();
+            assert!(
+                track
+                    .frames
+                    .iter()
+                    .any(|(_, f)| (134.0..250.0).contains(&f.rect[2])),
+                "image snapped to twice its width"
+            );
+            assert!(run.rt.state.transcript.zoomed.is_none());
+        }
+        if name == "motion-image-retry" {
+            assert!(
+                run.rec
+                    .tracks
+                    .iter()
+                    .any(|t| t.path.ends_with("/thumb-retry-u1-1"))
+            );
+            assert!(run.rt.find("thumb-u1-1").is_some());
+        }
+        if name == "motion-side" {
+            for key in [
+                "/side-history",
+                "/reading-pause",
+                "/reading-speed",
+                "/reading-toggle.true",
+                "/reading-stop",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("reading-transport").is_none());
+            assert!(run.rt.find("side-history").is_some());
+        }
+        if name == "motion-reading" {
+            for key in ["/reasoning-body", "/details", "/find-input", "/find-count"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("find-bar").is_none());
+        }
+        if name == "motion-pickers" {
+            let field = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/model-search"))
+                .unwrap();
+            assert!(field.frames.len() > 120);
+            assert!(field.frames.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+            for key in ["/model-search-empty", "/effort-high", "/runtime-mode-menu"] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+        }
         if name == "motion-tour" {
             assert!(run.rt.find("tour-Brief").is_some());
         }
@@ -743,6 +809,12 @@ fn the_beats_spring_without_snapping() {
             // Rolling digits can share a cell. A result or summary must never
             // share its line with the words it replaces, even for one frame.
             let labels: &[&str] = match name {
+                "motion-images" => &["image-zoom/", "image-sheet/", "image-controls/"],
+                "motion-image-retry" => &["thumb-caption-", "thumb-u1-1", "thumb-retry-"],
+                "motion-side" => &["reading-transport/", "side-parent/", "side-history-items/"],
+                "motion-reading" => &["find-slot/", "reasoning-body/", "line-c/", "toggle-turn-"],
+                "motion-pickers" => &["picker-list/", "model-search-empty", "mode-approval", "mode-auto"],
+                "motion-details" => &["details-runs-on/", "details-related/", "details-actions/"],
                 "motion-thread" => &["item-", "line-", "/b0", "thread-title-words."],
                 "motion-approval" => &["approval-", "needs-attention", "thread-state", "outcome-"],
                 "motion-terminal-tabs" => &["terminal-tabs/"],

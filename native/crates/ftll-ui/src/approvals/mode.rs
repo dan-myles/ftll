@@ -55,10 +55,13 @@ pub fn picker(s: &State, th: &Theme, compact: bool) -> El {
     let trigger = if compact {
         parts::icon_button_at(th, &icon::SHIELD, &label, size::PILL).children(
             (mode == RuntimeMode::FullAccess).then(|| {
-                rune::el()
-                    .absolute(size::PILL - 6., 2.)
-                    .size(5., 5.)
-                    .fill(th.fail)
+                motion::screen(
+                    rune::el()
+                        .key("mode-warning")
+                        .absolute(size::PILL - 6., 2.)
+                        .size(5., 5.)
+                        .fill(th.fail),
+                )
             }),
         )
     } else {
@@ -83,6 +86,9 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         th,
         col()
             .key("runtime-mode-menu")
+            .motion(motion::GLIDE)
+            .transition(motion::float_in(th))
+            .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
             .role("menu")
             .w(MENU_WIDTH)
             .py(space::X1)
@@ -94,6 +100,8 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         let item = col()
             .key(format!("mode-{}", slug(mode)))
             .role("menuitemradio")
+            .checked(chosen)
+            .press_fill(th.select)
             .label(th.tr(mode_label(mode)))
             .focusable(true)
             .w_full()

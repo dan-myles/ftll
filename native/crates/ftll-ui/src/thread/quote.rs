@@ -26,6 +26,7 @@ pub fn on_selection(s: &mut State, change: &SelectionChange, tx: &mut Tx) {
             .is_some_and(|sel| !sel.text().trim().is_empty());
     if s.transcript.quoting != settled {
         s.transcript.quoting = settled;
+        tx.animated();
     } else {
         tx.live_only();
     }

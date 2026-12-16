@@ -264,7 +264,14 @@ fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color, open: boo
         th.hover,
     );
     if open { chip.fill(th.select) } else { chip }
-        .child(text::clipped(th, words, text::UI).color(ink).shrink())
+        .press_fill(th.select)
+        .child(motion::words(
+            th,
+            text::clipped(th, &words, text::UI)
+                .key(format!("choice-{words}"))
+                .color(ink)
+                .shrink(),
+        ))
         .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
 }
 
@@ -468,6 +475,7 @@ fn option_row(
     let row = row()
         .key(key)
         .role("option")
+        .press_fill(th.select)
         .w_full()
         .h(size::ROW)
         .px(space::X3)
@@ -612,7 +620,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             if s.current_project()
                 .is_some_and(|p| !s.composer.models.contains_key(&p))
             {
-                list = list.child(
+                list = list.key("model-search-loading").child(
                     text::line(th, th.tr("Loading models…"), text::UI)
                         .color(th.ink3)
                         .padding(space::X2),
@@ -650,7 +658,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         ),
                     )
                 };
-                list = list.child(
+                list = list.key(format!("picker-{key}")).child(
                     text::para(th, hint, ftll_design::theme::brand::geist(12., 540., 18.))
                         .key(key)
                         .role("status")
@@ -729,6 +737,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     Some(
         glass::submenu(th, col())
             .key("picker")
+            .motion(motion::GLIDE)
+            .transition(motion::float_in(th))
+            .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
             .w(440.)
             .max_h(420.)
             .padding(space::X3)
@@ -751,7 +762,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .shrink()
                     .min_h(0.0)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(list),
+                    .child(motion::screen(list)),
             )
             .children(providers.filter(|_| s.composer.compare.is_none()).map(|count| {
                 let caption = if count == 1 {

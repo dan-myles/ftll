@@ -21,6 +21,7 @@ pub const MAX_SPOKEN: usize = 20_000;
 
 /// How often a reading is checked for having ended, while one is on.
 const CHECK: Duration = Duration::from_millis(250);
+const READING: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"read-out"));
 
 /// What the platform does for speech. Calls come on the UI thread.
 pub trait Speech: Send + Sync {
@@ -95,6 +96,7 @@ pub struct SpeechUi {
     /// The turn being read aloud.
     pub reading: Option<RunId>,
     playback: Playback,
+    check_at: Option<f64>,
     /// Dictate was pressed: dictation starts once the field has focus, on the next frame.
     dictate: bool,
 }
@@ -321,6 +323,23 @@ impl State {
         self.transcript.epoch += 1;
     }
 
+    fn toggle_reading(&mut self) {
+        if let Some(sink) = &self.speech.sink {
+            let p = &mut self.speech.playback;
+            p.paused = !p.paused;
+            p.last = None;
+            sink.pause(p.paused);
+        }
+    }
+
+    fn cycle_reading_speed(&mut self) {
+        if let Some(sink) = &self.speech.sink {
+            let p = &mut self.speech.playback;
+            p.speed = (p.speed + 1) % SPEEDS.len();
+            sink.set_rate(p.base_rate * SPEEDS[p.speed]);
+        }
+    }
+
     /// Dictate: the field takes focus now, and dictation starts on the next frame.
     pub fn dictate(&mut self, tx: &mut Tx) {
         if self.speech.sink.is_none() {
@@ -340,15 +359,19 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if std::mem::take(&mut s.speech.dictate) {
         sink.dictate();
     }
-    if s.speech.reading.is_none() {
+    if s.speech.reading.is_none() || s.speech.playback.paused {
+        if s.speech.check_at.take().is_some() {
+            tx.cancel_wake(READING);
+        }
         return false;
     }
     let playback = &mut s.speech.playback;
-    if playback.paused {
-        return false;
-    }
     if sink.speaking() {
-        tx.wake_after(CHECK);
+        if s.speech.check_at.is_none_or(|due| now >= due) {
+            let due = now + CHECK.as_secs_f64();
+            s.speech.check_at = Some(due);
+            tx.wake_at_key(READING, due);
+        }
         let before = (playback.elapsed as u64, playback.progress());
         if let Some(last) = playback.last.replace(now) {
             let dt = (now - last).max(0.);
@@ -358,6 +381,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return (playback.elapsed as u64, playback.progress()) != before;
     }
     s.speech.reading = None;
+    s.speech.check_at = None;
+    tx.cancel_wake(READING);
     // The turn's end row draws Read aloud again. Motion (A1): Stop gives way to it as motion,
     // though no input caused it.
     s.transcript.epoch += 1;
@@ -396,26 +421,19 @@ pub fn transport(s: &State, th: &Theme) -> Option<El> {
             .center(),
         th.hover,
     )
-    .child(parts::glyph_sized(glyph, th.ink3, 16.))
-    .on_press(|s: &mut State| {
-        if let Some(sink) = &s.speech.sink {
-            let p = &mut s.speech.playback;
-            p.paused = !p.paused;
-            p.last = None;
-            sink.pause(p.paused);
-        }
-    });
+    .press_fill(th.select)
+    .child(motion::swap(
+        "reading-toggle",
+        p.paused,
+        parts::glyph_sized(glyph, th.ink3, 16.),
+    ))
+    .on_press(State::toggle_reading);
     let speed = parts::Button::new(format!("{}×", SPEEDS[p.speed]))
         .build(th)
         .key("reading-speed")
-        .on_press(|s: &mut State| {
-            if let Some(sink) = &s.speech.sink {
-                let p = &mut s.speech.playback;
-                p.speed = (p.speed + 1) % SPEEDS.len();
-                sink.set_rate(p.base_rate * SPEEDS[p.speed]);
-            }
-        });
-    Some(
+        .on_press(State::cycle_reading_speed);
+    Some(motion::above_controls(
+        th,
         row()
             .key("reading-transport")
             .w_full()
@@ -425,9 +443,11 @@ pub fn transport(s: &State, th: &Theme) -> Option<El> {
             .child(pause)
             .child(text::line(th, time(p.elapsed as u64), text::TURN_META).color(th.ink3))
             .child(row().grow(1.).shrink().gap(3.).children((0..BARS).map(|i| {
-                el().grow(1.)
-                    .h(12.)
-                    .fill(if i < filled { th.live } else { th.line_strong })
+                el().grow(1.).h(12.).motion(motion::SNAP).fill(if i < filled {
+                    th.live
+                } else {
+                    th.line_strong
+                })
             })))
             .child(
                 text::line(
@@ -443,7 +463,7 @@ pub fn transport(s: &State, th: &Theme) -> Option<El> {
                     .key("reading-stop")
                     .on_press(move |s: &mut State| s.read_aloud(run.clone())),
             ),
-    )
+    ))
 }
 
 /// Read aloud, or Stop while this turn is read, for a turn's end; none without speech.
@@ -490,6 +510,23 @@ pub fn scene_reading(s: &mut State) {
     crate::thread::scenes::diagrams(s);
     s.speech.sink = Some(Arc::new(Recorder::default()));
     s.read_aloud("r1".into());
+}
+
+/// Listen while the sidebar opens and the fork returns to one column.
+/// Pause the clock, change rate, resume, then stop with the split restored.
+pub fn side_playback(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    crate::windows::nested_scene(s);
+    s.speech.sink = Some(Arc::new(Recorder::default()));
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.read_aloud("local".into()))),
+        (1.1, Step::Act(State::toggle_reading)),
+        (1.8, Step::Act(State::cycle_reading_speed)),
+        (2.5, Step::Act(State::toggle_sidebar)),
+        (3.2, Step::Act(State::toggle_reading)),
+        (3.9, Step::Act(State::toggle_sidebar)),
+        (4.6, Step::Act(|s| s.read_aloud("local".into()))),
+    ]));
 }
 
 #[cfg(test)]

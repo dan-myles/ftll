@@ -665,3 +665,29 @@ pub fn mixed_mentions(s: &mut State) {
         });
     }
 }
+
+/// Losing the last search result leaves the cursor in the same field.
+/// Dismiss each picker without sending a change to the thread.
+pub fn pickers(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    models(s);
+    s.composer.picker = None;
+    fn filter(s: &mut State, query: &str) {
+        let Some(Picker::Model { search, selected }) = &mut s.composer.picker else {
+            return;
+        };
+        **search = rune::TextEdit::new(query);
+        *selected = 0;
+    }
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(State::open_model_picker)),
+        (1.1, Step::Act(|s| filter(s, "muse"))),
+        (1.8, Step::Act(|s| filter(s, "muse x"))),
+        (2.5, Step::Act(|s| filter(s, ""))),
+        (3.2, Step::Act(|s| s.composer.picker = None)),
+        (3.9, Step::Act(State::open_effort_picker)),
+        (4.6, Step::Act(|s| s.composer.picker = None)),
+        (5.3, Step::Act(State::toggle_mode_picker)),
+        (6.0, Step::Act(State::toggle_mode_picker)),
+    ]));
+}

@@ -33,6 +33,7 @@ pub const THUMB_BUDGET: usize = 32 * 1024 * 1024;
 
 struct Thumb {
     image: Image,
+    sent: bool,
     last_drawn: u64,
     /// Whether the app has been told it is ready.
     announced: bool,
@@ -163,6 +164,7 @@ impl Images {
             key,
             Thumb {
                 image: image.clone(),
+                sent: uri.starts_with("sent:"),
                 last_drawn: draw,
                 announced: false,
             },
@@ -210,8 +212,14 @@ impl Images {
     /// True once since each thumbnail finished decoding, so the app redraws the rows waiting on
     /// it. Also keeps the budget once sizes are known.
     pub fn poll(&mut self) -> bool {
-        // Images in messages (U6): bytes that arrived redraw the rows that want them.
-        let mut changed = std::mem::take(&mut self.sent.arrived);
+        self.poll_changes().0
+    }
+
+    /// Sent images replace a loading or error row. A tool thumbnail and a
+    /// higher resolution decode only repaint pixels inside the same box.
+    pub(super) fn poll_changes(&mut self) -> (bool, bool) {
+        let mut sent = std::mem::take(&mut self.sent.arrived);
+        let mut changed = sent;
         if let Some((_, image, announced)) = &mut self.full
             && !*announced
             && image.is_ready()
@@ -223,13 +231,14 @@ impl Images {
         for thumb in thumbs.values_mut() {
             if !thumb.announced && thumb.image.is_ready() {
                 thumb.announced = true;
+                sent |= thumb.sent;
                 changed = true;
             }
         }
         if changed {
             Self::evict(&mut thumbs, self.budget, 0);
         }
-        changed
+        (changed, sent)
     }
 
     /// Bytes the decoded thumbnails hold.
@@ -457,7 +466,7 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
                 .px(space::X2)
                 .child(text::clipped(th, label, text::FIGURE).color(th.ink3)),
         };
-        strip = strip.child(thumb);
+        strip = strip.child(motion::press_only(thumb));
     }
     strip
 }
@@ -491,14 +500,16 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
         let thumb = match picture {
             Some(picture) if picture.is_ready() && picture.error().is_none() => {
                 let owner = item.clone();
-                el().key(format!("thumb-{item}-{position}"))
-                    .size(THUMB, THUMB)
-                    .role("button")
-                    .label(localized!(th, "Open {}", "Abrir {}", attachment.name))
-                    .focusable(true)
-                    .hit()
-                    .on_press(move |s: &mut State| open_at(s, &owner, at))
-                    .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: show the whole attachment
+                motion::screen(motion::press_only(
+                    el().key(format!("thumb-{item}-{position}"))
+                        .size(THUMB, THUMB)
+                        .role("button")
+                        .label(localized!(th, "Open {}", "Abrir {}", attachment.name))
+                        .focusable(true)
+                        .hit()
+                        .on_press(move |s: &mut State| open_at(s, &owner, at))
+                        .pixels_fit(picture.pixels(), SurfaceFit::Fit), // design: show the whole attachment
+                ))
             }
             _ => {
                 let machine = s
@@ -548,8 +559,10 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                         .border_sides(glass::TOP, th.line)
                         .child(icon::icon(&icon::CLOCK, th.ink3))
                 };
-                line = line.child(
+                line = line.child(motion::words(
+                    th,
                     col()
+                        .key(format!("thumb-caption-{failed}"))
                         .grow(1.)
                         .shrink()
                         .min_w(0.)
@@ -569,7 +582,7 @@ pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[Attac
                             .color(th.ink3)
                             .wrap_anywhere(),
                         ),
-                );
+                ));
                 if failed {
                     let owner = item.clone();
                     line.child(
@@ -744,8 +757,16 @@ pub(crate) fn magnify(s: &mut State, scale: f32) {
     s.transcript.images.magnification = [1., 2., 4.].into_iter().find(|&step| step > scale);
 }
 
+/// Leave the scrim and sheet on separate layers as the viewer closes.
+pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    glass::float_layer(th, "image-viewer", viewer(s, th, window), |place| {
+        place.absolute(0., 0.).w_full().h_full().center()
+    })
+    .raise()
+}
+
 /// Keep the whole image visible until the reader asks to inspect its pixels.
-pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
+fn viewer(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let uri = s.transcript.zoomed.as_ref()?;
     let picture = s.transcript.images.full(uri).cloned().or_else(|| {
         s.transcript
@@ -769,6 +790,7 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         Some(picture) => {
             let mut shown = el()
                 .key("zoomed-image")
+                .motion(motion::GLIDE)
                 .size(w, h)
                 .radius(radius::CARD)
                 .clip_rounded(radius::CARD)
@@ -817,7 +839,7 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     } else {
         localized!(th, "Zoom in", "Ampliar")
     };
-    let zoom = motion::hover(
+    let zoom = motion::press_only(motion::hover(
         row()
             .key("image-scale")
             .role("button")
@@ -828,9 +850,15 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .px(space::X2)
             .h(size::CONTROL)
             .center()
-            .child(text::line(th, percent, text::TURN_META).color(th.ink3)),
+            .child(motion::count(
+                th,
+                "image-percent",
+                percent,
+                text::TURN_META,
+                th.ink3,
+            )),
         th.hover,
-    )
+    ))
     .on_press(move |s: &mut State| magnify(s, scale));
     let nav = |next, key: &'static str, label| {
         let enabled = neighbor(s, next).is_some();
@@ -851,7 +879,9 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let sheet = glass::dialog(
         &th.solid(solid),
         col()
-            .key("image-sheet")
+            .key("image-zoom")
+            .role("dialog")
+            .label(title.to_owned())
             .w(width)
             .padding(28.)
             .gap(21.)
@@ -876,9 +906,11 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     .on_press(close),
             ),
     )
-    .child(content)
+    .child(col().key("image-sheet").motion(motion::GLIDE).child(content))
     .child(
         row()
+            .key("image-controls")
+            .motion(motion::GLIDE)
             .w_full()
             .center_y()
             .gap(10.)
@@ -888,20 +920,52 @@ pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .child(el().grow(1.))
             .child(nav(true, "image-next", th.tr("Next"))),
     );
-    Some(
-        col()
-            .key("image-zoom")
-            .role("dialog")
-            .label(title.to_owned())
-            .absolute(0., 0.)
-            .w_full()
-            .h_full()
-            .center()
-            .fill(th.scrim)
-            .on_press(close)
-            .child(sheet)
-            .raise(),
-    )
+    Some(sheet)
+}
+
+/// A failed read, a retry and the returned thumbnail. Only this scripted
+/// fixture waits for the decode, so the frame of arrival is repeatable.
+pub fn recover(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    crate::composer::scenes::image_loading(s);
+    s.transcript
+        .set_image_cache(ImageCache::new(std::sync::Arc::new(|| {})));
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::Act(|s| {
+                s.transcript
+                    .images
+                    .sent_arrived(&"u1".into(), 1, Err(ErrorCode::NotFound))
+            }),
+        ),
+        (1.1, Step::Act(|s| s.transcript.images.retry(&"u1".into(), 1))),
+        (
+            1.8,
+            Step::Act(|s| {
+                let bytes = super::scenes::header_png(false);
+                s.transcript
+                    .images
+                    .sent_arrived(&"u1".into(), 1, Ok(bytes.into()));
+                s.transcript.images.wait();
+            }),
+        ),
+    ]));
+}
+
+/// Zoom, change pictures, return to fit and dismiss the sheet.
+pub fn inspect(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    super::scenes::sent_images(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| open_at(s, &"u1".into(), 0))),
+        (1.1, Step::Act(|s| magnify(s, 1.))),
+        (1.8, Step::Act(|s| step(s, true))),
+        (2.5, Step::Act(|s| magnify(s, 1.))),
+        (3.2, Step::Act(|s| magnify(s, 2.))),
+        (3.9, Step::Act(|s| magnify(s, 4.))),
+        (4.6, Step::Act(|s| s.transcript.zoom(None))),
+    ]));
 }
 
 #[cfg(test)]
