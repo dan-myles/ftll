@@ -668,6 +668,7 @@ impl State {
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     const MINUTE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"settings"));
     backups::poll(s, now, tx);
+    let saved = backups::poll_save(s, now, tx);
     // Only live clients need a timer. Static previews have no outbox and scenes
     // can pin the sidebar clock to a fixed time.
     let visible = s.sidebar.settings
@@ -717,7 +718,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             s.set_scheme(scheme, tx);
             true
         }
-        None => tick,
+        None => tick || saved,
     }
 }
 

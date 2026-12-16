@@ -238,7 +238,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         )
     };
     let mut out = Vec::new();
-    if !query.is_empty() || s.settings.page != Page::Accounts {
+    if !query.is_empty() || !matches!(s.settings.page, Page::Accounts | Page::Backups) {
         out.push(
             col()
                 .w_full()
@@ -328,7 +328,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
-        Page::Backups => out.extend(super::backups::page(s, th, schema_cards(s, th, page))),
+        Page::Backups => out.extend(super::backups::page(s, th)),
         // Auto-updates (U7): the commander's version and update, the channel, the machines.
         Page::Updates => out.extend(super::updates::page(s, th, schema_cards(s, th, page))),
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
@@ -837,7 +837,7 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
 }
 
 /// A setting's control, and anything it shows under its row (a list of choices).
-fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
+pub(super) fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
     let value = current(s, def);
     let key = def.key;
     match def.control {
