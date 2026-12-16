@@ -107,11 +107,7 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
             ),
         ),
         Phase::Connected | Phase::Back => {
-            let mut parts = vec![localized!(
-                th,
-                "Connected to your construct on {name}",
-                "Conectado a tu constructo en {name}"
-            )];
+            let mut parts = vec![name];
             if let Some(link) = &s.store.link {
                 if let Some(route) = link.route {
                     parts.push(route_word(th, route));
@@ -137,12 +133,21 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
 /// The lamp in the sidebar's header: the mark and the line, pressed for the card.
 pub fn lamp(s: &State, th: &Theme) -> El {
     let (status, line) = lamp_line(s, th);
-    // Its own row under the wordmark, so the whole sentence fits.
+    let description = if matches!(phase(s), Phase::Connected | Phase::Back) {
+        localized!(
+            th,
+            "Connected to your construct on {line}",
+            "Conectado a tu constructo en {line}"
+        )
+    } else {
+        line.clone()
+    };
     theme::motion::hover(
         row()
             .key("connection-lamp")
             .role("button")
-            .label(line.clone())
+            .label(description.clone())
+            .help(description)
             .hit()
             .w_full()
             .min_h(32.0)
@@ -566,6 +571,10 @@ mod tests {
         assert_eq!(
             says(&rt, "connection-lamp").as_deref(),
             Some("Connected to your construct on stapler · LAN · 4 ms")
+        );
+        assert_eq!(
+            says(&rt, "lamp-line.Online").as_deref(),
+            Some("stapler · LAN · 4 ms")
         );
         assert!(says(&rt, "connection-strip").is_none());
 
