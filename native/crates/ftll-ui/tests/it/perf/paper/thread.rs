@@ -1,6 +1,5 @@
 //! A narrow thread with the rail and sidebar still visible.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods};
@@ -55,28 +54,32 @@ fn folded_turns_scroll_and_accept_typing_within_a_frame() {
         rt.set_viewport(NARROW, 2.);
         rt.frame(0.);
         rests(&mut rt, "folded transcript");
-        let mut authors = HashSet::new();
-        let mut counts = 0;
         let mut frames = Vec::with_capacity(240);
         for step in 0..240 {
             let start = Instant::now();
             rt.wheel(650., 350., if step < 120 { 240. } else { -240. });
             rt.frame(FRAME);
             frames.push(start.elapsed());
-            if step % 10 == 0 {
-                for e in rt.elements() {
-                    if (100.0..570.).contains(&e.rect[1]) {
-                        if let Some(key) = e.key.filter(|k| k.starts_with("byline-head-")) {
-                            authors.insert(key);
-                        }
-                        counts += usize::from(e.text.as_deref() == Some("3 tool calls"));
-                    }
-                }
+            if step == 119 {
+                assert!(rt.find("jump-latest").is_some(), "still at the tail");
             }
         }
-        assert!(authors.len() > 1 && counts > 1, "no new bylines or folded counts");
         scroll[run] = emit_spread("thread.narrow.scroll", TURNS, &mut frames).1;
         rests(&mut rt, "after scrolling");
+        // A tall Markdown reply can fill several screens. Land on a known
+        // folded turn to check both labels without depending on wheel alignment.
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_center("head-r4900");
+        });
+        rt.frame(FRAME);
+        rests(&mut rt, "folded turn");
+        assert!(rt.find("byline-head-r4900").is_some());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("3 tool calls") && e.visible[3] > 0.)
+        );
         rt.click("composer-input");
         rt.frame(FRAME);
         frames.clear();
