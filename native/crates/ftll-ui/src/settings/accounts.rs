@@ -773,9 +773,11 @@ impl State {
                 match outcome {
                     Ok(_) => {
                         self.close_account_sheet();
-                        // Onboarding's step keeps its form for the next account.
+                        // Return to the list after saving an endpoint or a key.
                         if self.onboarding.open && self.onboarding.connect() {
+                            self.settings.accounts.path = Path::SignIn;
                             self.settings.accounts.sheet = Some(Sheet::Add);
+                            self.onboarding.more_accounts = false;
                         }
                         self.list_accounts();
                         // Continue added it: now it moves on.
