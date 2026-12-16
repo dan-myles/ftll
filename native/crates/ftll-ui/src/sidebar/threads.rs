@@ -505,9 +505,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let two = meta || s.sidebar.bare == Bare::TimeLeft;
     let time = text::line(th, when, text::LIST_META).color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
+    let pilot = crate::git::autopilot::status(s, &thread.id)
+        .filter(|v| thread.pr.as_ref().is_some_and(|pr| pr.number == v.number));
     let (time_up, time_down) = if two {
         (None, Some(time))
-    } else if glance.is_some_and(Glance::shows_mark) {
+    } else if glance.is_some_and(Glance::shows_mark) || pilot.is_some() {
         (None, None)
     } else {
         (Some(time), None)
@@ -519,6 +521,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         let mark = glance
             .filter(|g| g.shows_mark())
             .map(|g| g.mark(th))
+            .or_else(|| pilot.map(|v| parts::mark(th, crate::git::autopilot::mark(v.state))))
             .or_else(|| if two { shelf_mark() } else { None });
         el().size(icon::SIZE, LINE).center().children(mark)
     };

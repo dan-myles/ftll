@@ -11,7 +11,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 const GH: &str = r#"#!/bin/sh
 set -eu
 issue='{"number":42,"title":"Check the first launch","state":"OPEN","url":"https://github.com/fixture/app/issues/42","body":"Start with an empty folder."}'
-linked='{"number":12,"title":"First launch","state":"OPEN","headRefName":"start","baseRefName":"main","url":"https://github.com/fixture/app/pull/12"}'
+linked='{"number":12,"title":"First launch","state":"OPEN","headRefName":"start","baseRefName":"main","url":"https://github.com/fixture/app/pull/12","reviewRequests":[{"login":"ana"}],"statusCheckRollup":[{"name":"Lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-01T09:00:00Z","completedAt":"2026-12-01T09:00:52Z"}]}'
 other='{"number":14,"title":"Other work","state":"OPEN","headRefName":"other","baseRefName":"main","url":"https://github.com/fixture/app/pull/14"}'
 case "$1 $2" in
     "auth status") exit 0 ;;
@@ -90,6 +90,49 @@ async fn setup(root: &Path) -> (Up, Client, Thread) {
         panic!("seed thread")
     };
     (up, app, seed)
+}
+
+/// Exercise the same subscription a person sees. There is no Git remote and
+/// every forge read goes to the read-only fixture above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Git, OpenCode and ftll-desktop. Run scripts/e2e/forge.sh"]
+async fn inspect_unlink_and_relink_a_pull_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (up, mut app, seed) = setup(&root).await;
+    app.command(Command::GitPrLink {
+        thread: seed.id.clone(),
+        pr: "12".into(),
+    })
+    .await
+    .unwrap();
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",seed.id),"wait_s":60},
+        {"t":0.2,"key":"git-pr","wait_s":60},
+        {"t":1.2,"type":"move","key":"pr-check-0","wait_s":60},
+        {"t":1.4,"type":"mark","name":"before"},
+        {"t":1.6,"key":"pr-unlink","wait_s":60},
+        {"t":2.0,"key":"pr-link-field","wait_s":60},
+        {"t":2.2,"type":"type","text":"14","every":0.01},
+        {"t":2.4,"key":"pr-link","wait_s":60},
+        {"t":2.8,"type":"move","key":"pr-checks","wait_s":60},
+        {"t":3.0,"type":"mark","name":"after"}
+    ]);
+    let (before, after) =
+        crate::e2e_composer::run_desktop_at_size(&root.join("data"), up.addr, script, "1600x1000").await;
+    for key in ["pr-check-0", "pr-review", "pr-files", "pr-watch"] {
+        assert!(contains(&before, key), "missing {key} in linked inspector");
+    }
+    assert!(
+        !contains(&before, "ap-switch"),
+        "Autopilot needs a managed GitHub repository"
+    );
+    assert!(contains(&after, "pr-checks") && !contains(&after, "pr-check-0"));
+    assert_eq!(snapshot(&mut app, &seed.id).await.thread.pr.unwrap().number, 14);
+    println!(
+        "The desktop opened #12 with its CI row, review and Watch. Unlink and Link moved the same thread to #14."
+    );
+    up.stop();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

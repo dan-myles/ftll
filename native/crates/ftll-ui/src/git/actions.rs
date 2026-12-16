@@ -225,6 +225,9 @@ pub struct Sheet {
     pub body: TextEdit,
     pub title: TextEdit,
     pub pr_body: TextEdit,
+    pub base: TextEdit,
+    pub default_base: String,
+    pub bases: Option<Vec<String>>,
     pub draft: bool,
     /// The model is writing; its answer fills only fields still untouched.
     pub writing: bool,
@@ -251,6 +254,9 @@ impl Sheet {
             body: TextEdit::default(),
             title: TextEdit::default(),
             pr_body: TextEdit::default(),
+            base: TextEdit::default(),
+            default_base: String::new(),
+            bases: None,
             draft: false,
             writing: false,
             generation: 0,
@@ -304,18 +310,43 @@ pub struct Said {
 
 #[derive(Debug, Clone)]
 enum Pending {
-    HookPreview { digest: String, index: u32 },
-    Message { thread: ThreadId, generation: u64 },
-    Run { thread: ThreadId, generation: u64 },
-    Forge { thread: ThreadId },
-    Link { thread: ThreadId },
-    Change { thread: ThreadId },
-    Resolve { query: String },
-    Make { brief: String },
+    HookPreview {
+        digest: String,
+        index: u32,
+    },
+    Message {
+        thread: ThreadId,
+        generation: u64,
+    },
+    Bases {
+        thread: ThreadId,
+        generation: u64,
+        remote: String,
+    },
+    Run {
+        thread: ThreadId,
+        generation: u64,
+    },
+    Forge {
+        thread: ThreadId,
+    },
+    Link {
+        thread: ThreadId,
+    },
+    Change {
+        thread: ThreadId,
+    },
+    Resolve {
+        query: String,
+    },
+    Make {
+        brief: String,
+    },
 }
 
 #[derive(Debug, Default)]
 pub struct Actions {
+    pub autopilot: super::autopilot::Controls,
     pub menu: bool,
     pub hook_preview: Option<(String, u32, String)>,
     pub sheet: Option<Sheet>,
@@ -424,6 +455,22 @@ impl State {
             .unwrap_or_default()
     }
 
+    pub(super) fn check_forge_again(&mut self) {
+        if let Some(thread) = &self.selected {
+            if self
+                .git
+                .actions
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::Forge { thread: t } if t == thread))
+            {
+                return;
+            }
+            self.git.actions.forge_asked.remove(thread);
+            self.ask_forge();
+        }
+    }
+
     /// Asks the selected thread's machine about pull requests, once per thread.
     pub fn ask_forge(&mut self) {
         if !self.repositories().is_empty() {
@@ -500,7 +547,20 @@ impl State {
             }
             return;
         }
-        self.git.actions.sheet = Some(Sheet::new(thread, action));
+        let mut sheet = Sheet::new(thread, action);
+        if action == GitAction::CreatePr
+            && let Some(status) = self.git_status()
+            && let Some(base) = &status.base
+        {
+            let name = status
+                .remote
+                .as_deref()
+                .and_then(|r| base.strip_prefix(&format!("{r}/")))
+                .unwrap_or(base);
+            sheet.base = TextEdit::new(name);
+            sheet.default_base = name.to_owned();
+        }
+        self.git.actions.sheet = Some(sheet);
         self.write_again();
     }
 
@@ -566,6 +626,32 @@ impl State {
         self.git.actions.generation += 1;
     }
 
+    pub(super) fn choose_pr_base(&mut self) {
+        let Some(remote) = self.git_status().and_then(|s| s.remote.clone()) else {
+            return;
+        };
+        let Some(sheet) = self.git.actions.sheet.as_mut() else {
+            return;
+        };
+        if sheet.bases.take().is_some() {
+            return;
+        }
+        let thread = sheet.thread.clone();
+        let generation = sheet.generation;
+        self.actions_send(
+            Command::GitRefs {
+                thread: thread.clone(),
+                query: None,
+                limit: 200,
+            },
+            Pending::Bases {
+                thread,
+                generation,
+                remote,
+            },
+        );
+    }
+
     pub fn toggle_pr_draft(&mut self) {
         if let Some(sheet) = &mut self.git.actions.sheet {
             sheet.draft = !sheet.draft;
@@ -619,7 +705,7 @@ impl State {
             body: sheet.body.text.trim().to_owned(),
         });
         let pr = sheet.action.opens_pr().then(|| PrText {
-            base: None,
+            base: (!sheet.base.text.trim().is_empty()).then(|| sheet.base.text.trim().to_owned()),
             title: sheet.title.text.trim().to_owned(),
             body: sheet.pr_body.text.trim().to_owned(),
             draft: sheet.draft,
@@ -668,7 +754,7 @@ impl State {
         );
     }
 
-    fn pr_change(&mut self, make: impl FnOnce(ThreadId) -> Command) {
+    pub(super) fn pr_change(&mut self, make: impl FnOnce(ThreadId) -> Command) {
         let Some(thread) = self.selected.clone() else {
             return;
         };
@@ -762,6 +848,7 @@ impl State {
             Update::Failed { request, error, .. } => (request, Err(error.message.clone())),
             _ => return,
         };
+        super::autopilot::replied(self, request, &reply);
         let Some(pending) = self.git.actions.pending.remove(request) else {
             return;
         };
@@ -788,6 +875,37 @@ impl State {
                     a.forge_asked.remove(&thread);
                 }
             },
+            Pending::Bases {
+                thread,
+                generation,
+                remote,
+            } => {
+                let Some(sheet) = a
+                    .sheet
+                    .as_mut()
+                    .filter(|s| s.thread == thread && s.generation == generation)
+                else {
+                    return;
+                };
+                match reply {
+                    Ok(Reply::GitRefs { refs, .. }) => {
+                        let prefix = format!("{remote}/");
+                        let mut names = vec![sheet.default_base.clone()];
+                        for r in refs.iter().filter(|r| !r.current) {
+                            if let Some(name) = r.upstream.as_deref().unwrap_or(&r.name).strip_prefix(&prefix)
+                                && ftll_protocol::repos::branch_ok(name)
+                                && !names.iter().any(|v| v == name)
+                            {
+                                names.push(name.into());
+                            }
+                        }
+                        names.retain(|n| !n.is_empty());
+                        sheet.bases = Some(names);
+                    }
+                    Err(message) => sheet.error = Some(message),
+                    _ => {}
+                }
+            }
             Pending::Message { thread, generation } => {
                 let unwritten = match &reply {
                     Ok(Reply::GitMessage { message }) => message.unwritten.as_deref(),

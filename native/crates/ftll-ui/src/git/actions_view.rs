@@ -3,6 +3,7 @@
 //! request, and the line saying how an action went. Every value comes from the design tokens.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use rune::{El, Tx, col, el, row, text_input};
 
@@ -39,6 +40,7 @@ pub struct ActionsInfo {
     /// The linked pull request's number and state.
     pub pr: Option<(u64, PrState)>,
     pub compact: bool,
+    pub autopilot: Option<bool>,
 }
 
 impl State {
@@ -50,6 +52,7 @@ impl State {
             label: self.tr(quick.label),
             ready: quick.action.is_some(),
             pr: facts.pr.map(|p| (p.number, p.state)),
+            autopilot: super::autopilot::eligible(self).then(|| super::autopilot::active(self)),
             compact: false,
         })
     }
@@ -92,6 +95,21 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
                     s.toggle_panel(Tab::Pr);
                 }
             }),
+        );
+    }
+    if let Some(on) = info.autopilot {
+        out = out.child(
+            row()
+                .key("ap-bar")
+                .gap(space::X2)
+                .center_y()
+                .px(space::X2)
+                .child(text::line(th, th.tr("Autopilot"), text::UI).color(th.ink2))
+                .child(
+                    parts::switch(th, "ap-header", on)
+                        .label(th.tr("Autopilot"))
+                        .on_press(super::autopilot::toggle),
+                ),
         );
     }
     // The quick action and its menu are one split pill: the action's words, a hairline, the
@@ -309,6 +327,13 @@ fn title_seat(s: &mut State) -> &mut rune::TextEdit {
     }
 }
 
+fn base_seat(s: &mut State) -> &mut rune::TextEdit {
+    match &mut s.git.actions.sheet {
+        Some(sheet) => &mut sheet.base,
+        None => &mut s.git.scratch,
+    }
+}
+
 fn pr_body_seat(s: &mut State) -> &mut rune::TextEdit {
     match &mut s.git.actions.sheet {
         Some(sheet) => &mut sheet.pr_body,
@@ -473,20 +498,34 @@ fn sheet(s: &State, th: &Theme) -> El {
     let panel = s.visible_sheet().map(|sheet| {
         let title = if sheet.hooks.is_some() {
             th.tr("Run Git hooks for this push?")
+        } else if sheet.action == ftll_protocol::git::GitAction::CreatePr {
+            th.tr("Create pull request")
         } else {
             th.tr(actions::label(sheet.action))
         };
+        let create = sheet.action == ftll_protocol::git::GitAction::CreatePr && sheet.hooks.is_none();
         let writing = sheet.writing;
         let hint = if writing { th.tr("Writing") } else { "" };
         let mut body = col()
             .key("git-sheet")
             .role("dialog")
             .label(title)
-            .w(SHEET_WIDTH)
+            .w(if create { 576. } else { SHEET_WIDTH })
             .padding(space::X6)
             .gap(space::X3)
             .modal(true, |s: &mut State| s.close_sheet())
-            .child(text::para(th, title, text::TITLE).color(th.ink));
+            .child(
+                text::para(
+                    th,
+                    title,
+                    if create {
+                        brand::geist(24., 480., 36.)
+                    } else {
+                        text::TITLE
+                    },
+                )
+                .color(th.ink),
+            );
         if let Some(hooks) = &sheet.hooks {
             let body = body.child(hook_prompt(
                 s,
@@ -508,7 +547,7 @@ fn sheet(s: &State, th: &Theme) -> El {
             )
             .child(body);
         }
-        if let Some(line) = branch_line(s, sheet.action.opens_pr()) {
+        if !create && let Some(line) = branch_line(s, sheet.action.opens_pr()) {
             body = body.child(
                 row()
                     .key("git-sheet-branch")
@@ -546,7 +585,14 @@ fn sheet(s: &State, th: &Theme) -> El {
         }
         if sheet.action.opens_pr() {
             body = body
-                .child(section(th, th.tr("Pull request")))
+                .child(section(
+                    th,
+                    if create {
+                        th.tr("Title")
+                    } else {
+                        th.tr("Pull request")
+                    },
+                ))
                 .child(field(
                     th,
                     "git-pr-title",
@@ -555,7 +601,49 @@ fn sheet(s: &State, th: &Theme) -> El {
                     if writing { hint } else { th.tr("Title") },
                     None,
                     title_seat,
-                ))
+                ));
+            if create {
+                body = body.child(section(th, th.tr("Base branch"))).child(
+                    row()
+                        .key("git-sheet-branch")
+                        .w_full()
+                        .gap(space::X2)
+                        .center_y()
+                        .child(el().grow(1.).shrink().child(field(
+                            th,
+                            "git-pr-base",
+                            th.tr("Base branch"),
+                            &sheet.base,
+                            th.tr("Repository default"),
+                            None,
+                            base_seat,
+                        )))
+                        .child(
+                            parts::icon_button(th, &icon::CHEVRON_DOWN, th.tr("Choose a base branch"))
+                                .key("git-pr-bases")
+                                .on_press(State::choose_pr_base),
+                        ),
+                );
+                if let Some(bases) = &sheet.bases {
+                    let mut options = col().w_full().scroll(Default::default()).max_h(space::X12 * 2.);
+                    for (i, name) in bases.iter().enumerate() {
+                        let value = name.clone();
+                        options = options.child(
+                            theme::button(th, &format!("git-pr-base-{i}"), name, Tone::Quiet).on_press(
+                                move |s: &mut State| {
+                                    if let Some(sheet) = &mut s.git.actions.sheet {
+                                        sheet.base = rune::TextEdit::new(&value);
+                                        sheet.bases = None;
+                                    }
+                                },
+                            ),
+                        );
+                    }
+                    body = body.child(options);
+                }
+                body = body.child(section(th, th.tr("Description")));
+            }
+            body = body
                 .child(field(
                     th,
                     "git-pr-body",
@@ -572,10 +660,10 @@ fn sheet(s: &State, th: &Theme) -> El {
                         .center_y()
                         .child(
                             parts::switch(th, "git-pr-draft", sheet.draft)
-                                .label(th.tr("Open as a draft"))
+                                .label(th.tr("Create as draft"))
                                 .on_press(|s: &mut State| s.toggle_pr_draft()),
                         )
-                        .child(text::line(th, th.tr("Open as a draft"), text::UI).color(th.ink2)),
+                        .child(text::line(th, th.tr("Create as draft"), text::UI).color(th.ink2)),
                 );
         }
         let status = if writing {
@@ -859,9 +947,8 @@ fn said_toast(s: &State, th: &Theme, message: &str, failed: bool) -> El {
         .raise()
 }
 
-/// One labelled line of the Pull request tab.
 /// One fact of the pull request: its name at the left, the value at the right.
-fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
+pub(super) fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -875,7 +962,7 @@ fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
 }
 
 /// Facts in one quiet card, a hairline between each.
-fn facts(th: &Theme, key: &str, rows: Vec<El>) -> El {
+pub(super) fn facts(th: &Theme, key: &str, rows: Vec<El>) -> El {
     let mut card = glass::card(th, col().key(key.to_owned()).w_full());
     for (at, row_) in rows.into_iter().enumerate() {
         card = card.child(if at == 0 {
@@ -900,211 +987,276 @@ fn review_of(review: PrReview) -> &'static str {
     match review {
         PrReview::Approved => "Approved",
         PrReview::ChangesRequested => "Changes requested",
-        PrReview::None => "No decision yet",
+        PrReview::None => "No review yet",
     }
 }
 
-/// The Pull request tab: the linked one's state, checks, review and watch, or how to link one.
+fn check_row(th: &Theme, key: &str, mark: Status, name: &str, detail: String) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(47.)
+        .border_sides(glass::TOP, th.line)
+        .gap(10.)
+        .center_y()
+        .child(parts::mark(th, mark))
+        .child(
+            text::clipped(th, name, brand::geist(14., 400., 21.))
+                .color(th.ink)
+                .grow(1.)
+                .shrink(),
+        )
+        .child(text::line(th, detail, brand::mono(12., 400., 18.)).color(th.ink2))
+}
+
+fn check_detail(th: &Theme, check: &ftll_protocol::git::ThreadCheck, now: i64) -> (Status, String) {
+    use ftll_protocol::pulls::CheckOutcome;
+    let (mark, label) = match check.outcome {
+        CheckOutcome::Passed => (Status::Done, "Passed"),
+        CheckOutcome::Failed => (Status::Failed, "Failed"),
+        CheckOutcome::Pending => (Status::Running, "Running"),
+        CheckOutcome::Quiet => (Status::Idle, "Skipped or neutral"),
+    };
+    let mut detail = th.tr(label).to_owned();
+    let end = check
+        .completed
+        .or((check.outcome == CheckOutcome::Pending).then_some(now));
+    if let (Some(start), Some(end)) = (check.started, end)
+        && let Some(ms) = end.checked_sub(start).filter(|t| *t >= 0)
+    {
+        let sec = ms / 1000;
+        if sec < 60 {
+            detail.push_str(&format!(" · {sec}s"));
+        } else {
+            detail.push_str(&format!(" · {}m {}s", sec / 60, sec % 60));
+        }
+    }
+    (mark, detail)
+}
+
+fn unlinked(s: &State, th: &Theme) -> El {
+    use ftll_protocol::git::Forge;
+    let forge = s.thread_forge();
+    let (title, hint) = match forge {
+        Forge::Ready { .. } => (
+            "No linked pull request",
+            "Link an existing pull request or create one from this branch.",
+        ),
+        Forge::Unknown => ("Pull requests", "Checking availability on this machine."),
+        Forge::GlabMissing | Forge::GlabSignedOut => ("Connect GitLab", forge.why().unwrap_or_default()),
+        Forge::CommanderSignedOut => (
+            "Connect GitHub",
+            "Sign in to GitHub on the Construct or set github.token in Settings.",
+        ),
+        _ => ("Connect GitHub", forge.why().unwrap_or_default()),
+    };
+    let mut body = col()
+        .key("pr-unlinked")
+        .w_full()
+        .grow(1.)
+        .center()
+        .gap(space::X4)
+        .pb(space::X10)
+        .child(icon::icon(&icon::GIT_PULL_REQUEST, th.ink2).size(icon::RAIL, icon::RAIL))
+        .child(text::para(th, th.tr(title), brand::PAGE_TITLE).color(th.ink))
+        .child(
+            text::para(th, th.tr(hint), brand::geist(15., 400., 23.))
+                .color(th.ink2)
+                .max_w(505.),
+        );
+    if !forge.ready() {
+        return body.child(
+            theme::button(th, "pr-recheck", th.tr("Check again"), Tone::Secondary)
+                .on_press(State::check_forge_again),
+        );
+    }
+    if let Some(item) = s
+        .action_facts()
+        .and_then(|f| actions::items(&f).into_iter().find(|a| a.action.opens_pr()))
+    {
+        if let Some(reason) = item.disabled {
+            body = body.child(text::para(th, th.tr(reason), text::UI).color(th.ink2));
+        } else {
+            body = body.child(
+                theme::button(th, "pr-create", th.tr("Create pull request"), Tone::Secondary)
+                    .on_press(move |s: &mut State| s.git_act(item.action)),
+            );
+        }
+    }
+    body.child(
+        row()
+            .w_full()
+            .max_w(360.)
+            .gap(space::X2)
+            .center_y()
+            .child(
+                glass::well(
+                    th,
+                    row()
+                        .key("pr-link-well")
+                        .grow(1.)
+                        .shrink()
+                        .h(size::FIELD)
+                        .center_y(),
+                    radius::CONTROL,
+                )
+                .child(
+                    text_input(&s.git.actions.link, th.text(text::UI))
+                        .key("pr-link-field")
+                        .label(th.tr("Pull request number or URL"))
+                        .placeholder(th.tr("Number or URL"), th.ink3)
+                        .color(th.ink)
+                        .w_full()
+                        .px(space::X3)
+                        .single_line()
+                        .on_edit(link_seat)
+                        .on_submit(|s: &mut State, _| s.link_pr()),
+                ),
+            )
+            .child(theme::button(th, "pr-link", th.tr("Link"), Tone::Secondary).on_press(State::link_pr)),
+    )
+    .children(s.git.actions.link_error.as_ref().map(|error| {
+        text::para(th, error.clone(), text::UI)
+            .key("pr-link-error")
+            .color(th.fail)
+    }))
+    .child(
+        theme::button(th, "pr-work", th.tr("Work on a pull request"), Tone::Quiet)
+            .on_press(State::open_work_on_pr),
+    )
+}
+
+/// The linked PR from the last sync. Nothing here starts an extra GitHub read on mount.
 pub fn tab(s: &State, th: &Theme) -> El {
     let language = th.language;
     let mut out = col()
         .key("pr-tab")
+        .scroll(Default::default())
         .w_full()
-        .grow(1.0)
-        .padding(space::X5)
-        .gap(space::X2);
-    let forge = s.thread_forge();
+        .grow(1.)
+        .padding(space::X6)
+        .gap(18.);
     let Some(pr) = s.thread_pr() else {
-        out = out
-            .child(text::line(th, language.tr("No pull request"), text::UI_STRONG).color(th.ink))
-            .child(
-                text::para(
-                    th,
-                    forge.why().map(|reason| th.tr(reason)).unwrap_or(
-                        language.tr("Link one by its number or URL, or open one from the git actions menu."),
-                    ),
-                    text::UI,
-                )
-                .color(th.ink2),
-            );
-        if forge.ready() {
-            out = out.child(
-                row()
-                    .w_full()
-                    .pt(space::X2)
-                    .gap(space::X2)
-                    .center_y()
-                    .child(
-                        glass::well(
-                            th,
-                            row().key("pr-link-well").grow(1.0).h(size::FIELD).center_y(),
-                            radius::CONTROL,
-                        )
-                        .child(
-                            text_input(&s.git.actions.link, th.text(text::UI))
-                                .key("pr-link-field")
-                                .label(language.tr("Pull request number or URL"))
-                                .placeholder(language.tr("Number or URL"), th.ink3)
-                                .color(th.ink)
-                                .w_full()
-                                .px(space::X3)
-                                .single_line()
-                                .on_edit(link_seat)
-                                .on_submit(|s: &mut State, _| s.link_pr()),
-                        ),
-                    )
-                    .child(
-                        theme::button(th, "pr-link", language.tr("Link"), Tone::Secondary)
-                            .on_press(|s: &mut State| s.link_pr()),
-                    ),
-            );
-            if let Some(error) = &s.git.actions.link_error {
-                out = out.child(
-                    text::para(th, error.clone(), text::UI)
-                        .key("pr-link-error")
-                        .color(th.fail),
-                );
-            }
-            out = out.child(
-                row().pt(space::X3).child(
-                    theme::button(th, "pr-work", language.tr("Work on a pull request"), Tone::Quiet)
-                        .on_press(|s: &mut State| s.open_work_on_pr()),
-                ),
-            );
-        }
-        return out;
+        return out.child(unlinked(s, th));
     };
-    let (mark, checks) = checks_of(pr.checks);
-    let watch = pr.watch;
+    if let Some(settings) = super::autopilot::settings_panel(s, th) {
+        return out.child(settings);
+    }
+    let mut branch = format!("#{}", pr.number);
+    if pr.state != PrState::Open {
+        branch.push_str(&format!(" · {}", th.tr(actions::state_text(pr.state))));
+    }
+    if !pr.head.is_empty() {
+        branch.push_str(&format!(" · {} → {}", pr.head, pr.base));
+    }
+    out = out
+        .child(
+            text::para(th, pr.title.clone(), brand::geist(24., 480., 36.))
+                .key("pr-head")
+                .color(th.ink),
+        )
+        .child(
+            text::clipped(th, branch, brand::mono(12., 400., 18.))
+                .key("pr-branch")
+                .color(th.ink2),
+        );
+    let now = s.sidebar.now();
+    for (i, check) in pr.check_rows.iter().enumerate() {
+        let (mark, detail) = check_detail(th, check, now);
+        out = out.child(check_row(th, &format!("pr-check-{i}"), mark, &check.name, detail));
+    }
+    if pr.check_rows.is_empty() || pr.more_checks > 0 {
+        let (mark, label) = checks_of(pr.checks);
+        let name = if pr.more_checks == 0 {
+            th.tr("Checks").to_owned()
+        } else {
+            localized!(th, "{} more checks", "{} comprobaciones más", pr.more_checks)
+        };
+        out = out.child(check_row(th, "pr-checks", mark, &name, th.tr(label).into()));
+    }
+    let requested = !pr.requested.is_empty();
+    let (mark, title) = match pr.review {
+        PrReview::Approved => (Status::Done, review_of(pr.review)),
+        PrReview::ChangesRequested => (Status::Waiting, review_of(pr.review)),
+        PrReview::None if requested => (Status::Running, "Review requested"),
+        PrReview::None => (Status::Idle, review_of(pr.review)),
+    };
     let url = pr.url.clone();
-    let ink = number_ink(th, pr.state);
-    // The head: what it is in the transcript's voice, then its number, state and branches.
-    out = out.gap(space::X4).child(
-        col()
-            .key("pr-head")
+    out = out.child(
+        row()
+            .key("pr-review")
             .w_full()
-            .gap(space::X1)
-            .child(text::para(th, pr.title.clone(), text::READ_STRONG).color(th.ink))
+            .min_h(70.)
+            .border_sides(glass::TOP, th.line)
+            .gap(space::X3)
+            .center_y()
+            .child(parts::mark(th, mark))
             .child(
-                row()
-                    .w_full()
-                    .gap(space::X1)
-                    .center_y()
-                    .child(icon::small(&icon::GIT_PULL_REQUEST, ink).mr(2.0))
-                    .child(text::line(th, format!("#{}", pr.number), text::FIGURE).color(ink))
-                    .child(
-                        text::line(
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .child(text::para(th, th.tr(title), brand::geist(15., 500., 23.)).color(th.ink))
+                    .children(requested.then(|| {
+                        let names = pr.requested.join(", ");
+                        text::clipped(
                             th,
-                            format!("· {}", th.tr(actions::state_text(pr.state))),
-                            text::FIGURE,
+                            localized!(th, "Waiting for {names}", "Esperando a {names}"),
+                            brand::geist(13., 400., 20.),
                         )
-                        .key("pr-state")
-                        .color(th.ink3),
-                    )
-                    .children((!pr.head.is_empty()).then(|| {
-                        text::clipped(th, format!("· {} → {}", pr.head, pr.base), text::FIGURE)
-                            .key("pr-branch")
-                            .color(th.ink3)
-                            .shrink()
+                        .color(th.ink2)
                     })),
+            )
+            .child(
+                theme::button(th, "pr-open", th.tr("Open PR"), Tone::Secondary).on_press_tx(
+                    move |s: &mut State, tx: &mut Tx| {
+                        if tx.open_url(&url).is_err() {
+                            tx.copy(url.clone());
+                            s.transcript.toast = Some(localized!(language, "Copied {url}", "Se copió {url}"));
+                        }
+                    },
+                ),
             ),
     );
-    out = out
-        .child(facts(
-            th,
-            "pr-facts",
-            vec![
-                fact(
-                    th,
-                    "pr-checks",
-                    language.tr("Checks"),
-                    row()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(parts::mark(th, mark))
-                        .child(text::line(th, th.tr(checks), text::UI).color(
-                            if pr.checks == PrChecks::Failing {
-                                th.fail
-                            } else {
-                                th.ink
-                            },
-                        )),
-                ),
-                fact(
-                    th,
-                    "pr-review",
-                    language.tr("Review"),
-                    text::line(th, th.tr(review_of(pr.review)), text::UI).color(th.ink),
-                ),
-            ],
-        ))
-        .child(facts(
-            th,
-            "pr-watch-card",
-            vec![
-                row()
-                    .key("pr-watch-row")
-                    .w_full()
-                    .px(space::X3)
-                    .py(space::X3)
-                    .gap(space::X3)
-                    .center_y()
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .shrink()
-                            .gap(2.0)
-                            .child(text::line(th, language.tr("Watch for the agent"), text::UI).color(th.ink))
-                            .child(
-                                text::para(
-                                    th,
-                                    language.tr("Failing checks and new comments reach the agent."),
-                                    text::FIGURE,
-                                )
-                                .color(th.ink3),
-                            ),
-                    )
-                    .child(
-                        parts::switch(th, "pr-watch", watch)
-                            .label(language.tr("Watch for the agent"))
-                            .on_press(|s: &mut State| s.toggle_pr_watch()),
-                    ),
-            ],
-        ))
+    let number = pr.number;
+    let mut actions = row()
+        .key("pr-actions")
+        .w_full()
+        .center_y()
+        .gap(space::X2)
+        .border_sides(glass::TOP, th.line)
+        .pt(18.)
+        .child(el().grow(1.))
         .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    theme::button(th, "pr-open", language.tr("Open in browser"), Tone::Secondary)
-                        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                            if tx.open_url(&url).is_err() {
-                                tx.copy(url.clone());
-                                s.transcript.toast =
-                                    Some(localized!(language, "Copied {url}", "Se copió {url}"));
-                            }
-                        }),
-                )
-                .child(
-                    theme::button(th, "pr-refresh", language.tr("Refresh"), Tone::Quiet)
-                        .on_press(|s: &mut State| s.refresh_pr()),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    theme::button(th, "pr-unlink", language.tr("Unlink"), Tone::Quiet)
-                        .on_press(|s: &mut State| s.unlink_pr()),
-                ),
-        )
-        // Pull requests (N3): every pull request of the project, to review and merge.
-        .child(
-            theme::button(th, "pr-all", language.tr("All pull requests"), Tone::Quiet).on_press(
-                |s: &mut State| {
-                    if let Some(project) = s.selected_project() {
-                        s.open_pulls(project);
-                    }
-                },
-            ),
+            theme::button(th, "pr-files", th.tr("View files"), Tone::Quiet).on_press(move |s: &mut State| {
+                s.pulls.kind = crate::pulls::Kind::Pulls;
+                s.open_pulls_here();
+                s.pulls_select(number);
+                s.pulls_tab(crate::pulls::Tab::Files);
+            }),
         );
-    out
+    if !super::autopilot::active(s) && (pr.state.is_open() || pr.watch) {
+        let label = if pr.watch { "Stop watching" } else { "Watch checks" };
+        actions = actions.child(
+            theme::button(th, "pr-watch", th.tr(label), Tone::Primary)
+                .label(th.tr("Send failing checks and new comments to the agent"))
+                .on_press(State::toggle_pr_watch),
+        );
+    }
+    out.child(actions).children(super::autopilot::panel(s, th)).child(
+        row()
+            .w_full()
+            .gap(space::X1)
+            .center_y()
+            .child(
+                theme::button(th, "pr-all", th.tr("All pull requests"), Tone::Quiet).on_press(
+                    |s: &mut State| {
+                        s.pulls.kind = crate::pulls::Kind::Pulls;
+                        s.open_pulls_here();
+                    },
+                ),
+            )
+            .child(el().grow(1.))
+            .child(theme::button(th, "pr-refresh", th.tr("Refresh"), Tone::Quiet).on_press(State::refresh_pr))
+            .child(theme::button(th, "pr-unlink", th.tr("Unlink"), Tone::Quiet).on_press(State::unlink_pr)),
+    )
 }

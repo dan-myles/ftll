@@ -173,8 +173,67 @@ pub fn pr_tab(s: &mut State) {
     s.git.tab = Tab::Pr;
 }
 
+pub(super) fn github(s: &mut State) {
+    let id = s.selected_project().unwrap();
+    let project = s.store.shell.projects.iter_mut().find(|p| p.id == id).unwrap();
+    project.remote = Some("https://github.com/you/ftll.git".into());
+    project.repo = project
+        .remote
+        .as_deref()
+        .and_then(ftll_protocol::repos::RepoKey::remote);
+}
+
+pub fn pr_details(s: &mut State) {
+    use ftll_protocol::git::ThreadCheck;
+    use ftll_protocol::pulls::CheckOutcome;
+    pr_tab(s);
+    github(s);
+    let now = s.sidebar.now();
+    let check = |name: &str, seconds: i64, outcome: CheckOutcome| ThreadCheck {
+        name: name.into(),
+        started: Some(now - seconds * 1000),
+        completed: (outcome == CheckOutcome::Passed).then_some(now),
+        outcome,
+    };
+    link(
+        s,
+        Some(ThreadPr {
+            title: "Keep the active diff line in view".into(),
+            number: 92,
+            url: "https://github.com/you/ftll/pull/92".into(),
+            head: "ftll/diff-view".into(),
+            review: PrReview::None,
+            requested: vec!["ana".into()],
+            check_rows: vec![
+                check("macOS tests", 204, CheckOutcome::Passed),
+                check("Lint", 52, CheckOutcome::Passed),
+                check("Release budget", 48, CheckOutcome::Pending),
+            ],
+            ..pr(PrChecks::Pending, false)
+        }),
+    );
+}
+
+pub fn create_pr(s: &mut State) {
+    pr_tab_empty(s);
+    let mut sheet = sheet_of(GitAction::CreatePr);
+    sheet.base = TextEdit::new("main");
+    sheet.default_base = "main".into();
+    sheet.title = TextEdit::new("Keep the active diff line in view");
+    sheet.pr_body = TextEdit::new("Share a scroll anchor between the two panes.");
+    s.git.actions.sheet = Some(sheet);
+}
+
+pub fn pr_unavailable(s: &mut State) {
+    base(s, Forge::SignedOut);
+    link(s, None);
+    s.git.open = true;
+    s.git.tab = Tab::Pr;
+}
+
 pub fn pr_tab_empty(s: &mut State) {
     base(s, ready());
+    link(s, None);
     s.git.open = true;
     s.git.tab = Tab::Pr;
 }
