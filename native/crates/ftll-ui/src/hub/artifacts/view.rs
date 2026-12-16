@@ -397,7 +397,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
             .key("artifact-archive")
             .on_press(move |s: &mut State| s.artifact_archive(!archived)),
         )
-        // A tight window keeps the list folded already: nothing to expand.
+        // Full Studio also hides the workspace tabs and sidebar in a narrow window.
         .children((wide || studio_live(s, open)).then(|| {
             parts::icon_button(
                 th,
@@ -1529,90 +1529,92 @@ fn picker_list(s: &State, th: &Theme) -> El {
         .children(all.iter().chain(archived).map(|a| row_for(s, th, a)))
 }
 
-/// The Artifacts tab's body in a window `width` points wide: the reader of what the index (or
-/// its picker) picked, and its comment rail.
+fn empty_reader(s: &State, th: &Theme) -> El {
+    let artifacts = &s.hub.artifacts;
+    let p = palette(th);
+    motion::screen(col())
+        .key("artifacts-empty")
+        .w_full()
+        .grow(1.)
+        .h(0.)
+        .center()
+        .gap(16.)
+        .px(24.)
+        .pb(40.)
+        .child(text::line(th, th.tr("No artifacts yet"), text::EMPTY_HEAD).color(p.foreground))
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Plans, reports and previews shared by this swarm will appear here.",
+                    "Los planes, informes y vistas previas del enjambre aparecerán aquí."
+                ),
+                brand::BODY.lh(23.),
+            )
+            .max_w(505.)
+            .align(rune::Align::Center)
+            .color(p.muted_foreground),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(12.)
+                .mt(10.)
+                .child(
+                    theme::button(
+                        th,
+                        "artifacts-to-chat",
+                        &localized!(th, "Message the swarm", "Escribir al enjambre"),
+                        Tone::Secondary,
+                    )
+                    .on_press(|s: &mut State| {
+                        s.close_artifacts();
+                        s.open_chat();
+                    }),
+                )
+                .children(
+                    artifacts
+                        .listing
+                        .as_ref()
+                        .filter(|l| l.summary.revision > 0)
+                        .map(|_| {
+                            let on = !artifacts.show_archived;
+                            let label = if on {
+                                th.tr("Show archived")
+                            } else {
+                                th.tr("Hide archived")
+                            };
+                            theme::button(th, "artifacts-archived-toggle", label, Tone::Quiet)
+                                .on_press(move |s: &mut State| s.artifact_show_archived(on))
+                        }),
+                ),
+        )
+        .children(
+            artifacts
+                .archived
+                .as_ref()
+                .filter(|_| artifacts.show_archived)
+                .map(|items| {
+                    col()
+                        .max_h(320.)
+                        .w_full()
+                        .max_w(505.)
+                        .scroll(ScrollSpec { stick_bottom: false })
+                        .children(items.iter().map(|item| row_for(s, th, item)))
+                }),
+        )
+}
+
+/// The artifact reader and inline reviews, or Studio across the workspace.
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let artifacts = &s.hub.artifacts;
     let (wide, picker) = (width >= WIDE, !index_shown(s, width));
-    if empty(s) {
-        let p = palette(th);
-        return motion::screen(col())
-            .key("artifacts-empty")
-            .w_full()
-            .grow(1.)
-            .h(0.)
-            .center()
-            .gap(16.)
-            .px(24.)
-            .pb(40.)
-            .child(text::line(th, th.tr("No artifacts yet"), text::EMPTY_HEAD).color(p.foreground))
-            .child(
-                text::para(
-                    th,
-                    localized!(
-                        th,
-                        "Plans, reports and previews shared by this swarm will appear here.",
-                        "Los planes, informes y vistas previas del enjambre aparecerán aquí."
-                    ),
-                    brand::BODY.lh(23.),
-                )
-                .max_w(505.)
-                .align(rune::Align::Center)
-                .color(p.muted_foreground),
-            )
-            .child(
-                row()
-                    .center_y()
-                    .gap(12.)
-                    .mt(10.)
-                    .child(
-                        theme::button(
-                            th,
-                            "artifacts-to-chat",
-                            &localized!(th, "Message the swarm", "Escribir al enjambre"),
-                            Tone::Secondary,
-                        )
-                        .on_press(|s: &mut State| {
-                            s.close_artifacts();
-                            s.open_chat();
-                        }),
-                    )
-                    .children(
-                        artifacts
-                            .listing
-                            .as_ref()
-                            .filter(|l| l.summary.revision > 0)
-                            .map(|_| {
-                                let on = !artifacts.show_archived;
-                                let label = if on {
-                                    th.tr("Show archived")
-                                } else {
-                                    th.tr("Hide archived")
-                                };
-                                theme::button(th, "artifacts-archived-toggle", label, Tone::Quiet)
-                                    .on_press(move |s: &mut State| s.artifact_show_archived(on))
-                            }),
-                    ),
-            )
-            .children(
-                artifacts
-                    .archived
-                    .as_ref()
-                    .filter(|_| artifacts.show_archived)
-                    .map(|items| {
-                        col()
-                            .max_h(320.)
-                            .w_full()
-                            .max_w(505.)
-                            .scroll(ScrollSpec { stick_bottom: false })
-                            .children(items.iter().map(|item| row_for(s, th, item)))
-                    }),
-            );
-    }
-    // Keep a single native view mounted when the reader fills the workspace.
+    // Full Studio starts above the tab strip. Give it its own layout key so the
+    // restored reader never moves through the tabs as they reappear.
     if let Some(open) = artifacts.open.as_ref().filter(|_| full_studio(s)) {
         return row()
-            .key("artifacts")
+            .key("artifacts-full")
             .role("region")
             .label(th.tr("Artifacts"))
             .grow(1.0)
@@ -1632,6 +1634,16 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                     .pb(space::X6)
                     .children(reader(s, th, open, wide, picker)),
             );
+    }
+    let region = row()
+        .key("artifacts")
+        .role("region")
+        .label(th.tr("Artifacts"))
+        .grow(1.0)
+        .w_full()
+        .h(0.0);
+    if empty(s) {
+        return region.child(empty_reader(s, th));
     }
     // Keep the scroll view and the current document mounted when only comments change.
     let body = col()
@@ -1675,21 +1687,14 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
         col()
     };
     let body = body.children(artifacts.open.as_ref().map(|open| rail(s, th, open)));
-    row()
-        .key("artifacts")
-        .role("region")
-        .label(th.tr("Artifacts"))
-        .grow(1.0)
-        .w_full()
-        .h(0.0)
-        .child(
-            reader
-                .key("artifact-reader")
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .h_full()
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(body),
-        )
+    region.child(
+        reader
+            .key("artifact-reader")
+            .grow(1.0)
+            .shrink()
+            .w(0.0)
+            .h_full()
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(body),
+    )
 }
