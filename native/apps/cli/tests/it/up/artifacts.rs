@@ -115,14 +115,30 @@ async fn review_and_share_a_revision() {
             share: artifact::Share::Check,
         })
     };
-    assert!(matches!(
-        app.command(check()).await,
-        Ok(Reply::Artifact(artifact::Reply::Share {
-            link: Some(_),
-            comments: 1,
-            ..
-        }))
-    ));
+    let Reply::Artifact(artifact::Reply::Share {
+        link: Some(link),
+        comments: 1,
+        ..
+    }) = app.command(check()).await.unwrap()
+    else {
+        panic!("expected exactly one reviewed comment");
+    };
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(!tree.to_string().contains(&link));
+    let mut url = reqwest::Url::parse(&link).unwrap();
+    assert_eq!(url.port_or_known_default(), Some(addr.port()));
+    url.set_host(Some("127.0.0.1")).unwrap();
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(WAIT)
+        .build()
+        .unwrap();
+    let body = http.get(url.clone()).send().await.unwrap().text().await.unwrap();
+    assert!(
+        body.contains("Verify the release profile.")
+            && body.contains("Should we include a narrow window too?")
+    );
     desktop.click("main", "share-revoke").await;
     desktop.wait("main", "share-create").await;
     desktop.click("main", "share-cancel").await;
@@ -130,6 +146,10 @@ async fn review_and_share_a_revision() {
         app.command(check()).await,
         Ok(Reply::Artifact(artifact::Reply::Share { link: None, .. }))
     ));
+    assert_eq!(
+        http.get(url).send().await.unwrap().status(),
+        reqwest::StatusCode::NOT_FOUND
+    );
     desktop.click("main", "artifact-expand").await;
     capture(&mut desktop, "artifact-picker", "expanded").await;
     desktop.click("main", "artifact-picker").await;
@@ -145,6 +165,14 @@ async fn review_and_share_a_revision() {
         capture(&mut desktop, "artifact-picture", name).await;
         if slug == "shot" {
             desktop.wait("main", "artifact-download").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            assert!(
+                !tree["tree"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["key"] == "artifact-share" && e["exiting"] != true)
+            );
         }
     }
     println!("Shared one reviewed comment, revoked the link and opened JSON, an image and an HTML report.");

@@ -508,15 +508,35 @@ fn late_comment_receipts_preserve_the_current_editor() {
 }
 
 #[test]
-fn downloading_an_image_offers_the_original_format_in_the_save_panel() {
+fn downloading_an_image_writes_the_original_bytes_without_sharing() {
     let (mut rt, _) = runtime();
-    rt.update(|s, _| super::scenes::image(s));
+    let (saved, completion) = std::sync::mpsc::channel();
+    rt.update(|s, _| {
+        super::scenes::image(s);
+        let waker: rune::Waker = Arc::new(move || {
+            let _ = saved.send(());
+        });
+        s.visuals.set_cache(rune::ImageCache::new(waker.clone()), waker);
+    });
     rt.frame(0.);
     rt.settle_all();
+    assert!(rt.find("artifact-share").is_none());
     press(&mut rt, "artifact-download");
     let (_, options) = rt.file_dialog().expect("a save panel");
     assert_eq!(options.file_name.as_deref(), Some("login-shot.png"));
-    rt.resolve_file_dialog_handle(None).unwrap();
+    let destination = rune::FileHandle::from_bytes("login-shot.png", Vec::new());
+    rt.resolve_file_dialog_handle(Some(destination.clone())).unwrap();
+    completion
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(
+        destination.read_bytes().unwrap(),
+        include_bytes!("../../../assets/visual/flow-dark.png").as_slice()
+    );
+    rt.update(|s, _| super::scenes::code(s));
+    rt.frame(1. / 60.);
+    assert!(rt.find("artifact-share").is_none());
+    assert!(rt.find("artifact-download").is_none());
 }
 
 #[test]
