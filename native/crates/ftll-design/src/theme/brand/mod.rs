@@ -15,6 +15,9 @@ pub const RADIUS_CARD: f32 = 6.;
 pub const RADIUS_PHRASE: f32 = 10.;
 pub const RADIUS_SHEET: f32 = 12.;
 
+pub const PAGE_TITLE: TextStyle = geist(32., 450., 40.).tracking(-1.12);
+pub const SECTION: TextStyle = geist(16., 550., 24.);
+pub const PANEL_TITLE: TextStyle = geist(21., 500., 32.);
 pub const TITLE: TextStyle = geist(20., 500., 28.);
 pub const BODY: TextStyle = geist(15., 400., 24.);
 pub const CODE: TextStyle = mono(13., 400., 20.);

@@ -95,6 +95,7 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     assert!(matches!(command, Command::Feedback(wire::Command::List { .. })));
 
     // A newer list is asked for before the first answers: the older answer doesn't replace it.
+    press(&mut rt, "issues-sort");
     press(&mut rt, "issues-sort-Priority");
     let (newer, command) = recorder.last();
     let Command::Feedback(wire::Command::List { query }) = command else {
@@ -109,13 +110,47 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
         Reply::Feedback(wire::Reply::Page(Box::new(empty))),
     );
     answer(&mut rt, first, page_reply());
-    assert!(rt.find("issue-14").is_none(), "the older answer was dropped");
+    assert!(rt.find("issue-42").is_none(), "the older answer was dropped");
     // The scope's labels carry their counts.
     let open = keyed(&rt, "issues-scope-Open");
     press(&mut rt, &open);
     let (fresh, _) = recorder.last();
+    let mut first_page = super::scenes::page();
+    first_page.total = 51;
+    answer(
+        &mut rt,
+        fresh,
+        Reply::Feedback(wire::Reply::Page(Box::new(first_page))),
+    );
+    press(&mut rt, "issues-next");
+    let (next, Command::Feedback(wire::Command::List { query })) = recorder.last() else {
+        panic!("expected the second page");
+    };
+    assert_eq!(query.offset, 50);
+    let mut second = super::scenes::page();
+    second.query = query;
+    second.issues.clear();
+    answer(
+        &mut rt,
+        next,
+        Reply::Feedback(wire::Reply::Page(Box::new(second))),
+    );
+    press(&mut rt, "issues-previous");
+    let (fresh, command) = recorder.last();
+    assert!(matches!(command, Command::Feedback(wire::Command::List {query}) if query.offset == 0));
     answer(&mut rt, fresh, page_reply());
-    assert!(rt.find("issue-14").is_some());
+    assert!(rt.find("issue-42").is_some());
+
+    rt.click("issues-search");
+    rt.paste("Simulator");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    step(&mut rt);
+    assert!(
+        matches!(recorder.last().1, Command::Feedback(wire::Command::List { query }) if query.text == "Simulator")
+    );
 
     // A status chip narrows the list; pressed again, it widens it.
     press(&mut rt, "issues-status-blocked");
@@ -128,22 +163,28 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
         (vec![Status::Blocked], Scope::Open)
     );
 
+    press(&mut rt, "issues-workarounds");
+    assert!(matches!(recorder.last().1, Command::Feedback(wire::Command::List {query}) if query.workarounds));
     // An issue's page, then triage and a comment.
-    press(&mut rt, "issue-14");
+    press(&mut rt, "issue-42");
     let (get, command) = recorder.last();
     assert!(matches!(
         command,
-        Command::Feedback(wire::Command::Get { seq: 14 })
+        Command::Feedback(wire::Command::Get { seq: 42 })
     ));
     answer(
         &mut rt,
         get,
         Reply::Feedback(wire::Reply::Issue(Box::new(super::scenes::issue()))),
     );
-    assert!(rt.find("issue-page-14").is_some());
+    assert!(rt.find("issue-page-42").is_some());
+    press(&mut rt, "issue-priority-P0");
+    assert!(
+        matches!(recorder.last().1, Command::Feedback(wire::Command::Triage {triage,..}) if triage.priority==Some(0))
+    );
     press(&mut rt, "issue-status-Todo");
     let (_, command) = recorder.last();
-    let Command::Feedback(wire::Command::Triage { seq: 14, triage }) = command else {
+    let Command::Feedback(wire::Command::Triage { seq: 42, triage }) = command else {
         panic!("expected triage")
     };
     assert_eq!(triage.status, Some(Status::Todo));
@@ -153,15 +194,42 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     press(&mut rt, "issue-comment-send");
     let (_, command) = recorder.last();
     assert!(
-        matches!(command, Command::Feedback(wire::Command::Comment { seq: 14, ref body, .. }) if body == "Pinned nextest in the template.")
+        matches!(command, Command::Feedback(wire::Command::Comment { seq: 42, ref body, .. }) if body == "Pinned nextest in the template.")
     );
     assert!(rt.state.feedback.comment.text.is_empty());
+
+    // A delayed merge reply must not replace an unrelated page.
+    press(&mut rt, "issue-merge");
+    press(&mut rt, "issue-merge-cancel");
+    assert!(rt.find("issue-merge-into").is_none());
+    press(&mut rt, "issue-merge");
+    rt.click("issue-merge-into");
+    rt.paste("#38");
+    step(&mut rt);
+    press(&mut rt, "issue-merge");
+    let (merge, command) = recorder.last();
+    assert!(matches!(
+        command,
+        Command::Feedback(wire::Command::Merge { seq: 42, into: 38 })
+    ));
+    press(&mut rt, "issue-back");
+    press(&mut rt, "issue-40");
+    let mut target = super::scenes::issue();
+    target.summary.seq = 38;
+    answer(
+        &mut rt,
+        merge,
+        Reply::Feedback(wire::Reply::Issue(Box::new(target))),
+    );
+    assert_eq!(rt.state.feedback.viewing, Some(40));
+    rt.update(|s, _| super::scenes::issue_page(s));
+    step(&mut rt);
 
     // Make a task, on the Board of the project that hit it.
     press(&mut rt, "issue-make-task");
     let (_, command) = recorder.last();
     assert!(
-        matches!(command, Command::Feedback(wire::Command::Task { seq: 14, ref project }) if project.as_str() == "prj_ftll")
+        matches!(command, Command::Feedback(wire::Command::Task { seq: 42, ref project }) if project.as_str() == "p-ftll")
     );
 
     // A report's thread opens, leaving the screen.
@@ -169,6 +237,72 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     assert!(!rt.state.feedback.open);
     assert_eq!(
         rt.state.selected.as_ref().map(ThreadId::as_str),
+        Some("thr_45ae18c")
+    );
+}
+
+#[test]
+fn cleanup_actions_open_the_bound_decision_worker_and_fix_and_wait_for_the_setting() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| super::scenes::activation(s));
+    step(&mut rt);
+    assert!(rt.find("issue-make-task").is_none());
+    press(&mut rt, "issue-auto");
+    let (request, sent) = recorder.last();
+    assert!(
+        matches!(sent, Command::Feedback(wire::Command::Cleanup { project, enabled: false }) if project.as_str() == "p-ftll")
+    );
+    assert!(
+        rt.state
+            .feedback
+            .issue
+            .as_ref()
+            .unwrap()
+            .summary
+            .automatic_cleanup
+    );
+    answer(&mut rt, request, Reply::Accepted);
+    let (get, cmd) = recorder.last();
+    assert!(matches!(cmd, Command::Feedback(wire::Command::Get { seq: 42 })));
+    let mut off = super::scenes::issue();
+    off.summary.automatic_cleanup = false;
+    answer(&mut rt, get, Reply::Feedback(wire::Reply::Issue(Box::new(off))));
+    assert!(
+        !rt.state
+            .feedback
+            .issue
+            .as_ref()
+            .unwrap()
+            .summary
+            .automatic_cleanup
+    );
+    rt.update(|s, _| {
+        super::scenes::activation(s);
+        crate::queue::scenes::pending_cleanup(s);
+    });
+    step(&mut rt);
+    press(&mut rt, "issue-decision");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("cleanup:activate:1"));
+    assert!(!rt.state.feedback.open);
+    assert!(rt.find("decision-summary").is_some());
+    press(&mut rt, "option-cleanup:activate:1-0-0");
+    press(&mut rt, "submit-cleanup:activate:1");
+    assert!(
+        matches!(recorder.last().1, Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry, answer: ftll_protocol::queue::Answer::Text {text}
+    }) if entry == "cleanup:activate:1" && text == "Activate cleanup")
+    );
+
+    let (mut rt, _) = runtime();
+    rt.update(|s, _| super::scenes::fixing(s));
+    step(&mut rt);
+    press(&mut rt, "issue-worker");
+    assert_eq!(
+        rt.state.selected.as_ref().map(ThreadId::as_str),
         Some("thr_studio")
     );
+    rt.update(|s, _| super::scenes::fixed(s));
+    step(&mut rt);
+    press(&mut rt, "issue-fix");
+    assert_eq!(rt.take_url_requests(), ["https://example.org/team/app/pull/42"]);
 }

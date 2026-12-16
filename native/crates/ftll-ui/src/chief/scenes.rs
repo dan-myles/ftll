@@ -49,6 +49,14 @@ pub fn today(s: &mut State) {
         today: Today {
             running: vec![("ftll".into(), 3)],
             waiting_on_you: 1,
+            open_issues: 6,
+            cleanup: ftll_protocol::feedback::CleanupCounts {
+                activation: 1,
+                queued: 2,
+                fixing: 1,
+                fixed: 8,
+                needs_you: 1,
+            },
             issues: vec![
                 (42, 1, "Simulator image missing".into()),
                 (39, 2, "Build cache keeps expiring".into()),

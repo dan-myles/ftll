@@ -27,6 +27,8 @@ use crate::i18n::Translate;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Page(u64),
+    Cleanup(u64, u64),
+    Merge(u64, u64, u64),
     /// An issue's page: the order it was asked in, the issue, and whether it was a change.
     Issue(u64, u64, bool),
 }
@@ -44,6 +46,8 @@ pub struct Feedback {
     pub issue: Option<Issue>,
     pub comment: TextEdit,
     pub tags: TextEdit,
+    duplicate: Option<TextEdit>,
+    sort_open: bool,
     asked: HashMap<RequestId, Asked>,
     sent: u64,
     shown_page: u64,
@@ -77,6 +81,7 @@ impl State {
 
     pub fn close_feedback(&mut self) {
         self.feedback.open = false;
+        self.feedback.sort_open = false;
     }
 
     pub fn toggle_feedback(&mut self) {
@@ -97,6 +102,11 @@ impl State {
         if let Some(seq) = self.feedback.viewing {
             self.ask_feedback(wire::Command::Get { seq }, |n| Asked::Issue(n, seq, false));
         }
+    }
+
+    fn feedback_page(&mut self, offset: u32) {
+        self.feedback.query.offset = offset;
+        self.read_feedback();
     }
 
     pub fn feedback_scope(&mut self, scope: Scope) {
@@ -124,12 +134,15 @@ impl State {
     }
 
     pub fn feedback_sort(&mut self, sort: Sort) {
+        self.feedback.sort_open = false;
         self.feedback.query.sort = sort;
+        self.feedback.query.offset = 0;
         self.read_feedback();
     }
 
     pub fn feedback_workarounds(&mut self) {
         self.feedback.query.workarounds = !self.feedback.query.workarounds;
+        self.feedback.query.offset = 0;
         self.read_feedback();
     }
 
@@ -142,9 +155,13 @@ impl State {
 
     pub fn open_feedback_issue(&mut self, seq: u64) {
         let issues = &mut self.feedback;
+        issues.sort_open = false;
         if issues.viewing != Some(seq) {
+            // A late mutation from a previous visit cannot navigate this one.
+            issues.shown_issue = issues.sent + 1;
             issues.issue = None;
             issues.comment = TextEdit::default();
+            issues.duplicate = None;
         }
         issues.viewing = Some(seq);
         issues.error = None;
@@ -183,12 +200,55 @@ impl State {
         }
     }
 
+    fn merge_feedback(&mut self) {
+        let Some(seq) = self.feedback.viewing else { return };
+        let Some(field) = self.feedback.duplicate.as_ref() else {
+            return;
+        };
+        if self
+            .feedback
+            .asked
+            .values()
+            .any(|a| matches!(a, Asked::Merge(_, issue, _) if *issue == seq))
+        {
+            return;
+        }
+        let into = field.text.trim().trim_start_matches('#').parse::<u64>();
+        let Some(into) = into.ok().filter(|n| *n != 0 && *n != seq) else {
+            self.feedback.error = Some(localized!(
+                self.language(),
+                "Enter a different issue number.",
+                "Escribe el número de otra incidencia."
+            ));
+            return;
+        };
+        self.feedback.error = None;
+        self.ask_feedback(wire::Command::Merge { seq, into }, |n| Asked::Merge(n, seq, into));
+    }
+
+    pub(super) fn toggle_cleanup(&mut self) {
+        if self
+            .feedback
+            .asked
+            .values()
+            .any(|ask| matches!(ask, Asked::Cleanup(..)))
+        {
+            return;
+        }
+        let Some(issue) = &self.feedback.issue else { return };
+        let seq = issue.summary.seq;
+        let project = issue.summary.project.clone();
+        let enabled = !issue.summary.automatic_cleanup;
+        self.feedback.error = None;
+        self.ask_feedback(wire::Command::Cleanup { project, enabled }, |order| {
+            Asked::Cleanup(order, seq)
+        });
+    }
+
     /// Makes the open issue a task on the Board of the project that hit it first.
     pub fn make_feedback_task(&mut self) {
         let Some(issue) = &self.feedback.issue else { return };
-        let Some(project) = issue.filed.last().map(|report| report.project.clone()) else {
-            return;
-        };
+        let project = issue.summary.project.clone();
         let seq = issue.summary.seq;
         self.feedback.error = None;
         self.ask_feedback(wire::Command::Task { seq, project }, |n| {
@@ -227,7 +287,6 @@ impl State {
     }
 
     pub(crate) fn feedback_update(&mut self, update: &Update) {
-        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -238,6 +297,33 @@ impl State {
             return;
         };
         let changed = match (asked, outcome) {
+            (Asked::Merge(order, seq, into), result) => {
+                if issues.viewing == Some(seq) && order >= issues.shown_issue {
+                    match result {
+                        Ok(Reply::Feedback(wire::Reply::Issue(issue))) if issue.summary.seq == into => {
+                            issues.viewing = Some(into);
+                            issues.shown_issue = order;
+                            issues.tags = TextEdit::new(issue.summary.tags.join(", "));
+                            issues.issue = Some((**issue).clone());
+                            issues.duplicate = None;
+                            issues.comment = TextEdit::default();
+                        }
+                        Err(error) => issues.error = Some(error.message.clone()),
+                        _ => {}
+                    }
+                }
+                result.is_ok()
+            }
+            (Asked::Cleanup(order, seq), result) => {
+                if let Err(error) = result {
+                    if issues.viewing == Some(seq) && order >= issues.shown_issue {
+                        issues.error = Some(error.message.clone());
+                    }
+                } else if issues.open {
+                    self.read_feedback();
+                }
+                return;
+            }
             (Asked::Page(order), Ok(Reply::Feedback(wire::Reply::Page(page)))) => {
                 if order >= issues.shown_page {
                     issues.shown_page = order;
@@ -256,13 +342,16 @@ impl State {
                 change
             }
             (_, Ok(_)) => false,
-            (_, Err(error)) => {
-                issues.error = Some(localized!(
-                    language,
-                    "The construct said: {}",
-                    "El constructo dijo: {}",
-                    error.message
-                ));
+            (Asked::Issue(order, seq, _), Err(error)) => {
+                if issues.viewing == Some(seq) && order >= issues.shown_issue {
+                    issues.error = Some(error.message.clone());
+                }
+                false
+            }
+            (Asked::Page(order), Err(error)) => {
+                if issues.viewing.is_none() && order >= issues.shown_page {
+                    issues.error = Some(error.message.clone());
+                }
                 false
             }
         };
