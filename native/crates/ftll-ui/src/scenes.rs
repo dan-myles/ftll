@@ -690,7 +690,10 @@ pub const SCENES: &[Scene] = &[
         crate::settings::scenes::backups_running,
     ),
     ("settings-backups-first", crate::settings::scenes::backups_first),
-    ("settings-backups-exported", crate::settings::scenes::backup_exported),
+    (
+        "settings-backups-exported",
+        crate::settings::scenes::backup_exported,
+    ),
     // Issues agents file (I1)
     ("fleet-issues", crate::feedback::scenes::issues),
     ("fleet-issues-page", crate::feedback::scenes::issue_page),

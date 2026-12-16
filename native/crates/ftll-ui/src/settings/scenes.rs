@@ -604,7 +604,10 @@ pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protoco
         keep: 14,
         nightly: true,
         running,
-        progress: running.then_some(ftll_protocol::backup::Progress { completed: 5, total: 8 }),
+        progress: running.then_some(ftll_protocol::backup::Progress {
+            completed: 5,
+            total: 8,
+        }),
         error: error.map(str::to_owned),
     }
 }
