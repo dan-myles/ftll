@@ -543,6 +543,8 @@ pub const SCENES: &[Scene] = &[
     ("motion-relocate", crate::organize::relocate::motion_scene),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
+    ("motion-dream-progress", crate::hub::dreams::scenes::progress),
+    ("motion-memory-compare", crate::hub::memory::scenes::compare),
     // Batches (H10): real batches through A1's card.
     ("motion-batch", crate::captains::swarm::scenes::motion),
     ("dream-settled", crate::hub::dreams::scenes::settled),

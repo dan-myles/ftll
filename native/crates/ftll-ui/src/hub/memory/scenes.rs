@@ -134,6 +134,10 @@ pub fn habits(s: &mut State) {
 /// other version shown.
 pub fn edit(s: &mut State) {
     rules(s);
+    conflict(s);
+}
+
+fn conflict(s: &mut State) {
     let memory = &mut s.hub.memory;
     memory.draft = rune::TextEdit::new(format!("{RULES}- Ask before deleting a worktree.\n"));
     memory.file = Some(Shown {
@@ -148,4 +152,28 @@ pub fn edit(s: &mut State) {
         conflict: true,
         full: false,
     });
+}
+
+/// Compare both copies without saving either, then inspect a new habit.
+pub fn compare(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    rules(s);
+    let toggle = || {
+        Step::Act(|s| {
+            if let Some(edit) = &mut s.hub.memory.editing {
+                edit.full = !edit.full;
+            }
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(State::memory_edit)),
+        (1.1, Step::Act(conflict)),
+        (1.8, toggle()),
+        (2.5, toggle()),
+        (3.2, Step::Act(super::sheets::close)),
+        (3.9, Step::Act(State::memory_cancel_edit)),
+        (4.6, Step::Act(|s| s.memory_pick(Pick::Habits))),
+        (5.3, Step::Act(|s| s.memory_edit_habit(None))),
+        (6.0, Step::Act(super::sheets::close)),
+    ]));
 }

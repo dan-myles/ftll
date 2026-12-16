@@ -1086,7 +1086,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
         let line = if open {
             glass::lit(th, line)
         } else {
-            motion::hover(line, th.hover)
+            motion::hover(line.press_fill(th.select), th.hover)
         };
         out.push(line.on_press(move |s: &mut State| s.memory_pick_revision(n)));
         if !open {
@@ -1118,7 +1118,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
             }
             _ => body = body.child(waiting(th.tr("Reading…"))),
         }
-        out.push(body);
+        out.push(motion::unfold_late(body));
         if n != current {
             out.push(
                 row().pb(space::X3).child(
@@ -1138,8 +1138,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
 
 /// A row with its words on the left and its actions on the right.
 fn item_row(th: &Theme, key: String, words: &str, meta: String, actions: Vec<El>) -> El {
-    row()
-        .key(key)
+    motion::unfold_late(row().key(key))
         .w_full()
         .py(space::X3)
         .gap(space::X3)

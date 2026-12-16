@@ -185,6 +185,12 @@ pub fn motion(s: &mut State) {
     s.motion.play(Feed::new(steps));
 }
 
+/// Watch the same run on the full Dreams tab.
+pub fn progress(s: &mut State) {
+    motion(s);
+    s.hub.memory.pick = Pick::Dreams;
+}
+
 /// The dream just ended: the band holds still, every revision settled, its proposals named.
 pub fn settled(s: &mut State) {
     let mut runs = vec![finished()];

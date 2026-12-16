@@ -9,7 +9,7 @@ use super::{Asked, Editing, Pick, title};
 use crate::app::State;
 use crate::i18n::Translate;
 use crate::theme::{
-    self, Theme, glass, icon,
+    self, Theme, glass, icon, motion,
     parts::{self, Tone},
     radius, text,
 };
@@ -95,7 +95,7 @@ impl State {
     }
 }
 
-fn close(s: &mut State) {
+pub(super) fn close(s: &mut State) {
     let memory = &mut s.hub.memory;
     if memory.habit.as_ref().is_some_and(|h| !h.saving) {
         memory.habit = None;
@@ -315,7 +315,12 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
                         .fill(th.well)
                         .border(1., th.line)
                         .scroll(ScrollSpec { stick_bottom: false })
-                        .child(text::para(th, value, brand::geist(14., 400., 22.)).color(th.ink)),
+                        .child(motion::words(
+                            th,
+                            text::para(th, value, brand::geist(14., 400., 22.))
+                                .key(format!("{key}-full-{}", editing.full))
+                                .color(th.ink),
+                        )),
                 ),
         );
     }

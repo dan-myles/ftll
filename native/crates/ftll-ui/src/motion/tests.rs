@@ -912,6 +912,36 @@ fn the_beats_spring_without_snapping() {
             }
             assert!(run.rt.find("artifact-comment-1").is_none(), "the thread resolved");
         }
+        if name == "motion-dream-progress" {
+            for key in [
+                "/dream-7-stop",
+                "/dream-7-revert",
+                "/dream-summary",
+                "/dream-7-habit-2",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("dream-7-stop").is_none());
+            assert!(run.rt.find("dream-segment-4").is_some());
+        }
+        if name == "motion-memory-compare" {
+            for key in [
+                "/memory-editor",
+                "/memory-mine-full-false",
+                "/memory-mine-full-true",
+                "/memory-habit-draft",
+            ] {
+                assert!(
+                    run.rec.tracks.iter().any(|t| t.path.ends_with(key)),
+                    "missing {key}"
+                );
+            }
+            assert!(run.rt.find("memory-sheet-glass").is_none());
+            assert!(run.rt.find("memory-habit-2").is_some());
+        }
         if name == "motion-drive-history" {
             for key in ["/drive-revision-2", "/drive-revision-text", "/drive-files"] {
                 assert!(
@@ -1130,6 +1160,8 @@ fn the_beats_spring_without_snapping() {
                     &["reading-", "account-usage-", "ob-detail-", "ob-saved-"]
                 }
                 "motion-tour" => &["step-scroll-", "tour-", "topology-"],
+                "motion-dream-progress" => &["dream-card-7/", "dream-6/", "dream-config/"],
+                "motion-memory-compare" => &["memory-reader/", "memory-conflict/", "memory-habit-form/"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],
