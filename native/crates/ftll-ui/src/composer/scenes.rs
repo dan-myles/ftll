@@ -767,3 +767,215 @@ pub fn goal_changes(s: &mut State) {
         ),
     ]));
 }
+
+/// A failed turn first reports a limit without a reset time. The meter
+/// arrives while the explanation is open. The machine confirms both edits.
+pub fn capacity(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_protocol::{Event, Reply, RequestId, ResumeAt};
+    scenes::states::limited(s);
+    let thread = s.store.shell.thread(s.selected.as_ref().unwrap()).unwrap();
+    let resume = ResumeAt {
+        after: thread.sidebar.finished,
+        at: s.reset_at().unwrap(),
+    };
+    let project = thread.project.clone();
+    let limits = s.composer.limits.remove(&project).unwrap().limits;
+    let request = RequestId::from("project-limits");
+    s.composer
+        .asked
+        .insert(request.clone(), super::Asked::Limits(project));
+    let details = || Step::Act(|s| s.toggle("error-details-e1"));
+    let schedule = |seq, resume| {
+        Step::update(event(
+            Topic::Shell,
+            seq,
+            Event::ThreadResumeSet {
+                thread: "t-stream".into(),
+                resume,
+            },
+        ))
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, details()),
+        (
+            1.1,
+            Step::update(Update::Replied {
+                request,
+                reply: Reply::UsageLimits { limits },
+            }),
+        ),
+        (1.8, details()),
+        (2.5, schedule(102, Some(resume))),
+        (3.2, schedule(103, None)),
+    ]));
+}
+
+/// A message arrives while Clear is open. Only the two messages the user
+/// saw when they pressed Clear leave, in the order the machine removes them.
+pub fn queue_changes(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_protocol::Event;
+    queue_paused(s);
+    s.outbox = Some(Arc::new(scenes::motion::Asked::default()));
+    let thread = || ftll_protocol::ThreadId::from("t-sqlite");
+    let change = |seq, e| Step::update(event(Topic::Thread(thread()), seq, e));
+    let ack = || {
+        Step::Answer(|s| {
+            let (request, _) = s
+                .composer
+                .asked
+                .iter()
+                .find(|(_, a)| matches!(a, super::Asked::ClearQueue(_, _)))?;
+            Some(Update::Replied {
+                request: request.clone(),
+                reply: ftll_protocol::Reply::Accepted,
+            })
+        })
+    };
+    let next = QueuedMessage {
+        id: "q3".into(),
+        text: "Check the migration on an empty database.".into(),
+        ..s.thread().unwrap().queue[0].clone()
+    };
+    let mut returned = next.clone();
+    returned.returned = true;
+    returned.item = Some("u1".into());
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(State::ask_clear_queue)),
+        (1.1, Step::Act(|s| s.composer.clear_queue.clear())),
+        (
+            1.8,
+            change(
+                10,
+                Event::QueueMoved {
+                    thread: thread(),
+                    id: "q2".into(),
+                    to: 0,
+                },
+            ),
+        ),
+        (2.5, Step::Act(State::ask_clear_queue)),
+        (
+            3.2,
+            change(
+                11,
+                Event::QueueAdded {
+                    thread: thread(),
+                    message: next,
+                },
+            ),
+        ),
+        (3.9, Step::Act(State::confirm_clear_queue)),
+        (
+            4.0,
+            change(
+                12,
+                Event::QueueRemoved {
+                    thread: thread(),
+                    id: "q1".into(),
+                },
+            ),
+        ),
+        (4.02, ack()),
+        (
+            4.1,
+            change(
+                13,
+                Event::QueueRemoved {
+                    thread: thread(),
+                    id: "q2".into(),
+                },
+            ),
+        ),
+        (4.12, ack()),
+        (
+            4.8,
+            change(
+                14,
+                Event::QueueRemoved {
+                    thread: thread(),
+                    id: "q3".into(),
+                },
+            ),
+        ),
+        (
+            5.5,
+            change(
+                15,
+                Event::QueueReturned {
+                    thread: thread(),
+                    message: returned,
+                },
+            ),
+        ),
+    ]));
+}
+
+/// Scheduling a retry on an exhausted account changes the action in place.
+pub fn retry_limit(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_protocol::{Event, ResumeAt};
+    limits(s);
+    let schedule = |seq, resume| {
+        Step::update(event(
+            Topic::Shell,
+            seq,
+            Event::ThreadResumeSet {
+                thread: "t-sqlite".into(),
+                resume,
+            },
+        ))
+    };
+    let resume = ResumeAt {
+        after: 1,
+        at: s.reset_at().unwrap(),
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, schedule(10, Some(resume))),
+        (1.1, schedule(11, None)),
+    ]));
+}
+
+pub fn delivery_retry(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_protocol::Event;
+    undelivered(s);
+    let thread = || ftll_protocol::ThreadId::from("t-sqlite");
+    let change = |seq, e| Step::update(event(Topic::Thread(thread()), seq, e));
+    let retry = |seq| {
+        change(
+            seq,
+            Event::DeliveryRetrying {
+                thread: thread(),
+                item: "u1".into(),
+            },
+        )
+    };
+    s.motion.play(Feed::new(vec![
+        (0.4, retry(10)),
+        (
+            1.1,
+            change(
+                11,
+                Event::DeliveryFailed {
+                    thread: thread(),
+                    item: "u1".into(),
+                    error: "The agent is busy.".into(),
+                    refused: true,
+                },
+            ),
+        ),
+        (1.8, retry(12)),
+        (
+            2.5,
+            change(
+                13,
+                Event::DeliveryCleared {
+                    thread: thread(),
+                    item: "u1".into(),
+                },
+            ),
+        ),
+    ]));
+}

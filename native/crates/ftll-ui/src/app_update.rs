@@ -203,7 +203,17 @@ pub(crate) fn offer(s: &State, th: &Theme) -> Option<El> {
                             .color(th.ink)
                             .wrap_anywhere(),
                     )
-                    .child(text::para(th, detail, text::UI).color(th.ink2).wrap_anywhere()),
+                    .child(theme::motion::words(
+                        th,
+                        text::para(th, detail, text::UI)
+                            .key(format!(
+                                "upgrade-state-{}-{}",
+                                s.app_update.installing,
+                                s.app_update.release_error.is_some()
+                            ))
+                            .color(th.ink2)
+                            .wrap_anywhere(),
+                    )),
             )
             .children((!s.app_update.installing).then(|| {
                 theme::button(
@@ -237,6 +247,16 @@ pub(crate) fn scene_failed(s: &mut State) {
     )));
 }
 
+/// The offer and the installing form, without downloading an update.
+pub(crate) fn motion_scene(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    scene(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Act(|s| s.app_update.installing = true)),
+        (1.1, Step::Act(|s| s.app_update.installing = false)),
+    ]));
+}
+
 /// From the app's poll: a fetch that failed says so; an installed app quits this one.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let failed = s
@@ -246,6 +266,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some(error) = failed {
+        tx.animated();
         s.app_update.installing = false;
         s.notice = Some(localized!(
             s,

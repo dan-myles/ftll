@@ -208,20 +208,28 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
                         .grow(1.)
                         .min_w(160.)
                         .gap(3.)
-                        .child(text::para(th, heading, brand::geist(15., 510., 23.)).color(th.ink))
-                        .child(
-                            text::para(th, hint, brand::geist(14., 400., 21.))
+                        .child(motion::words(
+                            th,
+                            text::para(th, &heading, brand::geist(15., 510., 23.))
+                                .key(format!("recovery-title-{}", rune::memo::digest(&heading).0))
+                                .color(th.ink),
+                        ))
+                        .child(motion::words(
+                            th,
+                            text::para(th, &hint, brand::geist(14., 400., 21.))
+                                .key(format!("recovery-hint-{}", rune::memo::digest(&hint).0))
                                 .color(th.ink2)
                                 .wrap_anywhere(),
-                        ),
+                        )),
                 )
-                .child(next)
+                .child(motion::screen(next))
                 .child(details),
         )
         .children(expanded.then(|| {
             let copy = message.to_owned();
-            motion::unfold(
+            motion::unfold_late(
                 col()
+                    .key(format!("error-report-{}", item.id))
                     .w_full()
                     .gap(space::X3)
                     .child(

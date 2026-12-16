@@ -232,6 +232,7 @@ pub fn header(s: &State, th: &Theme) -> El {
         Phase::Offline => (Lamp::Offline, localized!(th, "Offline", "Sin conexión")),
     };
     let up = light == Lamp::Live;
+    let path = link.filter(|_| up).and_then(|l| l.route);
     let (status, line) = lamp_line(s, th);
     let description = lamp_description(s, th, &line);
     let help = if matches!(phase, Phase::Here | Phase::Offline)
@@ -271,7 +272,7 @@ pub fn header(s: &State, th: &Theme) -> El {
         }))
         .child(motion::words(
             th,
-            row().key(format!("lamp-line.{status:?}")).child(
+            row().key(format!("lamp-line.{status:?}.{path:?}")).child(
                 text::line(th, route, brand::mono(11., 400., 17.))
                     .key("connection-route")
                     .color(p.muted_foreground),
@@ -295,7 +296,7 @@ pub fn header(s: &State, th: &Theme) -> El {
                 .h(31.)
                 .child(parts::connected_brand(th, s.motion.horizon)),
         )
-        .child(theme::motion::hover(control, p.accent).on_press(State::toggle_connection_card))
+        .child(motion::press(motion::hover(control, p.accent)).on_press(State::toggle_connection_card))
 }
 
 /// The lamp in the sidebar's header: the mark and the line, pressed for the card.
@@ -468,22 +469,25 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
     let p = brand::palette(th);
     let label = brand::geist(13., 400., 20.);
     let items = rows.into_iter().map(|(name, value)| {
-        row()
-            .w_full()
-            .gap(10.)
-            .child(
-                text::para(th, name, label)
-                    .color(p.muted_foreground)
-                    .grow(1.)
-                    .min_w(0.),
-            )
-            .child(
-                text::para(th, value, brand::CODE)
-                    .color(p.foreground)
-                    .shrink()
-                    .min_w(0.)
-                    .wrap_anywhere(),
-            )
+        motion::unfold_late(
+            row()
+                .key(format!("connection-fact-{name}"))
+                .w_full()
+                .gap(10.)
+                .child(
+                    text::para(th, name, label)
+                        .color(p.muted_foreground)
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .child(
+                    text::para(th, value, brand::CODE)
+                        .color(p.foreground)
+                        .shrink()
+                        .min_w(0.)
+                        .wrap_anywhere(),
+                ),
+        )
     });
     let open = theme::button(
         th,
@@ -561,9 +565,13 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
                 ),
         )
         .children(detail.map(|v| {
-            text::para(th, v, brand::geist(14., 400., 21.))
-                .color(p.muted_foreground)
-                .wrap_anywhere()
+            motion::above_controls(
+                th,
+                text::para(th, v, brand::geist(14., 400., 21.))
+                    .key("connection-explanation")
+                    .color(p.muted_foreground)
+                    .wrap_anywhere(),
+            )
         }))
         .children(items)
         .children(version_line(s, th).map(|line| {
@@ -791,27 +799,40 @@ pub fn scene_motion(s: &mut State) {
     use crate::motion::{Feed, Step};
     use ftll_client::Update;
     scene_client(s);
+    let info = s.store.link.clone().unwrap();
+    let link = |route, ms| {
+        Step::update(Update::Link(ftll_client::LinkInfo {
+            route: Some(route),
+            rtt_ms: Some(ms),
+            ..info.clone()
+        }))
+    };
     let connected = Update::Connected {
         machine: "stapler".into(),
         log: s.store.log.clone().unwrap(),
     };
     s.motion.play(Feed::new(vec![
         (0.35, Step::Act(|s| s.offline.card = true)),
-        // Read the card at rest before closing it. The test below also closes it mid-flight.
-        (1.45, Step::Act(|s| s.offline.card = false)),
+        (1.1, link(Route::RelayedCommander, 38)),
+        (1.8, link(Route::Direct, 9)),
+        (2.5, Step::Act(|s| s.offline.card = false)),
+        (3.2, Step::Act(|s| s.composer.set_draft("Keep the draft here."))),
         (
-            2.25,
+            3.9,
             Step::update(Update::Disconnected {
                 reason: "connection refused".into(),
             }),
         ),
+        (4.6, Step::Act(|s| s.offline.details = true)),
         (
-            2.9,
+            5.3,
             Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER)),
         ),
-        (3.6, Step::update(connected)),
+        (6.0, Step::Act(|s| s.offline.details = false)),
+        (6.7, Step::update(connected)),
+        (6.8, link(Route::Lan, 4)),
         (
-            5.65,
+            8.75,
             Step::Act(|s| s.sidebar.clock = Some(1_000_000 + OFFLINE_AFTER + BACK_FOR)),
         ),
     ]));

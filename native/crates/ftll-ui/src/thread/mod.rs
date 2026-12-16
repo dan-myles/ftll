@@ -636,7 +636,12 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
                 )
                 // A menu that flips below the editor must cover the recent threads.
                 .child(footer(s, th, true).paint_order(1))
-                .children((!s.has_unsent_draft()).then(|| crate::home::recent(s, th, current, project))),
+                // Keep the editor fixed and remove the shortcuts from hit
+                // testing on the first keystroke. Reveal them below it on clear.
+                .children(
+                    (!s.has_unsent_draft())
+                        .then(|| theme::motion::appear(crate::home::recent(s, th, current, project))),
+                ),
         )
 }
 

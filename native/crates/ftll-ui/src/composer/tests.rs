@@ -906,6 +906,13 @@ fn an_offline_offer_holds_the_refused_draft_until_cancel() {
 fn clear_queue_only_removes_confirmed_messages_and_removes_the_head_last() {
     let (mut rt, recorder) = runtime(scenes::queue_paused);
     let before = recorder.commands();
+    // Cancel while the controls are still appearing, then reopen without
+    // waiting for the exit. Neither click can send a removal.
+    rt.click("queue-clear");
+    rt.frame(1. / 60.);
+    rt.click("queue-keep");
+    rt.frame(1. / 60.);
+    assert!(rt.state.composer.clear_queue.is_empty());
     rt.click("queue-clear");
     rt.settle_all();
     rt.frame(0.);

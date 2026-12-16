@@ -19,6 +19,20 @@ impl State {
         }
     }
 
+    pub(super) fn ask_clear_queue(&mut self) {
+        if let Some(view) = self.thread() {
+            self.composer.clear_queue = view.queue.iter().map(|m| m.id.clone()).collect();
+        }
+    }
+
+    pub(super) fn confirm_clear_queue(&mut self) {
+        // A message that arrived while the confirmation was open stays queued.
+        let ids = std::mem::take(&mut self.composer.clear_queue);
+        if let Some(thread) = self.selected.clone() {
+            self.clear_queued(thread, ids);
+        }
+    }
+
     pub fn send_queued_now(&mut self, id: QueuedId) {
         self.queue_command(|thread| Command::QueueSendNow { thread, id });
     }
@@ -113,7 +127,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             ));
         }
         let button = |key: &str, label: &str, face: El| {
-            motion::hover(
+            motion::press(motion::hover(
                 row()
                     .key(format!("{key}-{id}"))
                     .role("button")
@@ -126,7 +140,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .radius(radius::CHIP)
                     .child(face),
                 th.hover,
-            )
+            ))
         };
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         let mut controls = row().gap(2.).child(
@@ -194,12 +208,17 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             .shrink()
             .gap(3.)
             .child(text::clipped(th, summary, text::TURN_TITLE).color(if editing { th.ink3 } else { th.ink }))
-            .child(
-                text::clipped(th, &detail, text::TURN_DETAIL)
-                    .key(key)
-                    .help(detail)
-                    .color(ink),
-            );
+            .child(motion::words(
+                th,
+                col()
+                    .key(format!("queue-detail-{id}-{}", rune::memo::digest(&detail).0))
+                    .child(
+                        text::clipped(th, &detail, text::TURN_DETAIL)
+                            .key(key)
+                            .help(detail)
+                            .color(ink),
+                    ),
+            ));
         let line = row()
             .key(format!("queued-{id}"))
             .w_full()
@@ -207,11 +226,12 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             .border_sides(glass::TOP, th.line)
             .gap(13.)
             .center_y();
-        list = list.child(
+        list = list.child(motion::above_controls(
+            th,
             line.child(icon::icon(&icon::CLOCK, th.ink3))
                 .child(message)
                 .child(controls),
-        );
+        ));
     }
     let next = first.id.clone();
     let amount = if count == 1 {
@@ -224,20 +244,20 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .gap(space::X3)
         .child(text::line(th, th.tr("Queue"), ftll_design::theme::brand::SECTION).color(th.ink))
         .child(row().grow(1.))
-        .child(
-            text::line(th, amount, text::TURN_META)
-                .key("queue-status")
-                .label(status(s, queue))
-                .color(th.ink3),
-        );
+        .child(motion::words(
+            th,
+            row().key(format!("queue-count-{count}")).child(
+                text::line(th, amount, text::TURN_META)
+                    .key("queue-status")
+                    .label(status(s, queue))
+                    .color(th.ink3),
+            ),
+        ));
     let clear = if !queue.iter().any(|m| s.composer.clear_queue.contains(&m.id)) {
-        theme::button(th, "queue-clear", th.tr("Clear"), Tone::Secondary).on_press(|s: &mut State| {
-            if let Some(view) = s.thread() {
-                s.composer.clear_queue = view.queue.iter().map(|m| m.id.clone()).collect();
-            }
-        })
+        theme::button(th, "queue-clear", th.tr("Clear"), Tone::Secondary).on_press(State::ask_clear_queue)
     } else {
         row()
+            .key("queue-confirmation")
             .gap(space::X2)
             .child(
                 theme::button(th, "queue-keep", th.tr("Cancel"), Tone::Quiet)
@@ -250,13 +270,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     &localized!(th, "Clear queue", "Vaciar cola"),
                     Tone::Destructive,
                 )
-                .on_press(|s: &mut State| {
-                    // Never remove a message that arrived after the user pressed Clear.
-                    let ids = std::mem::take(&mut s.composer.clear_queue);
-                    if let Some(thread) = s.selected.clone() {
-                        s.clear_queued(thread, ids);
-                    }
-                }),
+                .on_press(State::confirm_clear_queue),
             )
     };
     Some(
@@ -274,7 +288,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .gap(10.)
                     .flex_wrap()
                     .child(rune::el().grow(1.))
-                    .child(clear)
+                    .child(motion::screen(clear))
                     .child(
                         theme::button(th, "queue-next", &action, Tone::Primary)
                             .on_press(move |s: &mut State| s.send_queued_now(next.clone())),

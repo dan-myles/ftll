@@ -30,6 +30,20 @@ pub(crate) enum FirstContact {
 const CONTACT_WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"ftllhome"));
 const CONTACT_WAIT: f64 = 5.0;
 
+/// Whether the main column shows Home, including behind the palette.
+pub(crate) fn visible(s: &State) -> bool {
+    s.selected.is_none()
+        && !s.onboarding.open
+        && !s.sidebar.settings
+        && !s.feedback.open
+        && !s.swarms.open
+        && !s.machines.open
+        && s.pulls.open.is_none()
+        && !s.hub.automations.open
+        && s.hub.open.is_none()
+        && s.queue.open.is_none()
+}
+
 pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if s.store.shell.seq.is_some() {
         if let FirstContact::Waiting(_) = s.first_contact {
@@ -218,11 +232,14 @@ fn contact(s: &State, th: &Theme) -> El {
                 .wrap_anywhere()
         }))
         .children(detail.map(|reason| {
-            text::para(th, reason, brand::CODE)
-                .key("contact-error")
-                .color(th.ink2)
-                .selectable(true)
-                .wrap_anywhere()
+            motion::above_controls(
+                th,
+                text::para(th, reason, brand::CODE)
+                    .key("contact-error")
+                    .color(th.ink2)
+                    .selectable(true)
+                    .wrap_anywhere(),
+            )
         }))
         .children(actions)
 }
@@ -626,7 +643,7 @@ fn overview(s: &State, th: &Theme) -> El {
                 review = review.child(more(th, waiting_count));
             }
         }
-        list = list.child(review);
+        list = list.child(motion::screen(review));
     }
     for (key, name, threads) in [
         ("home-running", th.tr("Running").to_owned(), running),
@@ -653,8 +670,9 @@ fn overview(s: &State, th: &Theme) -> El {
                 text::NEW_THREAD_TIME,
                 th.ink3,
             ));
-        list = list.child(
+        list = list.child(motion::screen(
             col()
+                .key(format!("{key}-section"))
                 .w_full()
                 .child(heading)
                 .children(
@@ -664,7 +682,7 @@ fn overview(s: &State, th: &Theme) -> El {
                         .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
                 )
                 .children((threads.count > LISTED).then(|| more(th, threads.count))),
-        );
+        ));
     }
     list
 }
@@ -694,7 +712,7 @@ fn request(s: &State, th: &Theme, entry: &Entry) -> El {
         format!("{ask} · {place}")
     };
     let key = entry.key.clone();
-    motion::enter(
+    motion::unfold_late(
         row()
             .key(format!("home-request-{}", entry.key))
             .w_full()
@@ -795,9 +813,13 @@ fn channel(th: &Theme, key: String, title: &str, status: Option<Status>, meta: S
                         .help(title.to_owned()),
                 )
                 .children(detail.then(|| {
-                    text::clipped(th, &meta, text::NEW_THREAD_META)
-                        .color(th.ink3)
-                        .help(meta.clone())
+                    motion::words(
+                        th,
+                        text::clipped(th, &meta, text::NEW_THREAD_META)
+                            .key(format!("home-detail-{}", rune::memo::digest(&meta).0))
+                            .color(th.ink3)
+                            .help(meta.clone()),
+                    )
                 })),
         )
         .children((!detail).then(|| {
@@ -923,6 +945,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
             .matched(format!("home-thread-{}", thread.id))
             // A cross-section move spans the page, well beyond a hover wash.
             .matched_motion(motion::GLIDE)
+            .press_fill(th.select)
             .role("button")
             .focusable(true)
             .label(thread.title.clone())
@@ -969,6 +992,7 @@ pub(crate) fn recent(s: &State, th: &Theme, current: &Thread, project: &str) -> 
         }
         let title = localized!(th, "Recent in {project}", "Recientes en {project}");
         col()
+            .key("project-recents")
             .w_full()
             .child(
                 text::clipped(th, title, text::HOME_SECTION)
@@ -1011,6 +1035,7 @@ fn recent_row(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
     motion::hover(
         row()
             .key(format!("recent-thread-{id}"))
+            .press_fill(th.select)
             .role("button")
             .label(format!("{} · {detail}", thread.title))
             .focusable(true)
