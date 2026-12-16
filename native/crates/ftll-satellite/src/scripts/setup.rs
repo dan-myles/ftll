@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use cap_std::fs::{Dir, MetadataExt, OpenOptions, Permissions};
+use cap_std::fs::{Dir, MetadataExt, OpenOptions, OpenOptionsExt, Permissions};
 use ftll_backend::Backend;
 use ftll_protocol::files::Scope;
 use ftll_protocol::repo::{self, CONFIG_FILES, MAX_COMMAND, MAX_CONFIG_BYTES, ProjectScripts};
@@ -45,9 +45,13 @@ fn source(dir: &Dir) -> Result<Source, RpcError> {
         if checked.len() > MAX_CONFIG_BYTES {
             return Err(bad(format!("{name} is over {} KB", MAX_CONFIG_BYTES / 1024)));
         }
-        let file = dir.open(name).map_err(io)?;
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOFOLLOW);
+        let file = dir.open_with(name, &options).map_err(io)?;
         let opened = file.metadata().map_err(io)?;
-        if (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
+        if !opened.is_file() || (opened.dev(), opened.ino()) != (checked.dev(), checked.ino()) {
             return Err(RpcError::new(ErrorCode::Conflict, STALE));
         }
         let mut text = String::new();
@@ -95,6 +99,7 @@ fn commands(file: &Source) -> Result<ProjectScripts, RpcError> {
         if script.run_on_worktree_create && result.setup.is_empty() {
             result.setup = script.command;
         } else if !script.run_on_worktree_create
+            && !script.run_on_settle
             && script.name.eq_ignore_ascii_case("Run")
             && result.run.is_empty()
         {
@@ -125,6 +130,7 @@ fn edit(file: &Source, setup: &str, run: &str) -> Result<String, RpcError> {
                 automatic
             } else {
                 !automatic
+                    && s["runOnSettle"] != true
                     && s["name"]
                         .as_str()
                         .is_some_and(|n| n.trim().eq_ignore_ascii_case("Run"))
@@ -234,6 +240,6 @@ impl<B: Backend> Orchestrator<B> {
             save(&dir, file, &text)
         })
         .await
-        .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?
+        .map_err(RpcError::internal)?
     }
 }

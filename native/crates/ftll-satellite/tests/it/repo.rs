@@ -347,7 +347,8 @@ const SETUP: &str = r#"{
   "other": {"preserve": true},
   "scripts": [
     {"name":"Setup","command":"echo old","runOnWorktreeCreate":true,"async":false},
-    {"name":"Test","command":"cargo test","icon":"test"}
+    {"name":"Test","command":"cargo test","icon":"test"},
+    {"name":"Run","command":"echo settled","runOnSettle":true}
   ]
 }"#;
 
@@ -437,7 +438,8 @@ async fn a_setup_script_waits_for_trust_then_runs_in_each_new_worktree() {
     assert_eq!(updated["other"]["preserve"], true);
     assert_eq!(updated["scripts"][0]["async"], false);
     assert_eq!(updated["scripts"][1]["command"], "cargo test");
-    assert_eq!(updated["scripts"][2]["command"], "cargo desktop");
+    assert_eq!(updated["scripts"][2]["command"], "echo settled");
+    assert_eq!(updated["scripts"][3]["command"], "cargo desktop");
 
     // Not trusted yet: no worktree is made, and the user is asked.
     let held = thread_in(&mut client, &project, WorkspaceChoice::NewWorktree { base: None }).await;
