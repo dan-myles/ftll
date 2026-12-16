@@ -412,10 +412,17 @@ fn control(th: &Theme, running: bool, first: bool) -> El {
     motion::words(th, row().key(format!("backup-control.{form}")).child(button))
 }
 
-fn recent(s: &State, th: &Theme, backup: &Backup) -> El {
+fn recent(s: &State, th: &Theme, copies: &[Backup], index: usize) -> El {
+    let backup = &copies[index];
     let name = backup.name.clone();
     let backups = &s.settings.backups;
-    let detail = format!("{} · {}", size(backup.bytes), th.tr(reason(backup.reason)));
+    let mut detail = format!("{} · {}", size(backup.bytes), th.tr(reason(backup.reason)));
+    // The date label has minute precision. Adjacent copies can even share a second.
+    let same_minute = |other: &Backup| other.at.div_euclid(60_000) == backup.at.div_euclid(60_000);
+    if copies[..index].last().is_some_and(same_minute) || copies.get(index + 1).is_some_and(same_minute) {
+        detail.push_str(" · ");
+        detail.push_str(&name);
+    }
     let mut item = line(th)
         .key(format!("backup-{name}"))
         .min_h(63.)
@@ -710,6 +717,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         out.push(
             line(th)
                 .key("backup-first")
+                .border_sides(glass::HORIZONTAL, th.line)
                 .py(18.)
                 .child(parts::lamp(th, Lamp::Offline, 7.))
                 .child(activity(
@@ -734,6 +742,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         };
         out.push(
             col()
+                .key("backup-recent")
                 .w_full()
                 .gap(13.)
                 .child(
@@ -759,20 +768,14 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                             .on_press(|s: &mut State| s.settings.backups.more = !s.settings.backups.more)
                         })),
                 )
-                .child(
-                    col().w_full().children(
-                        status
-                            .backups
-                            .iter()
-                            .take(limit)
-                            .map(|backup| recent(s, th, backup)),
-                    ),
-                ),
+                .child(col().w_full().children(
+                    (0..limit.min(status.backups.len())).map(|i| recent(s, th, &status.backups, i)),
+                )),
         );
     }
     if let Some(status) = status {
         out.push(
-            row().child(
+            row().key("backup-storage").child(
                 theme::button(th, "backup-details", th.tr("Storage and restore"), Tone::Quiet)
                     .on_press(|s: &mut State| s.settings.backups.details = !s.settings.backups.details),
             ),

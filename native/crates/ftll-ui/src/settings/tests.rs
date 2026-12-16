@@ -999,6 +999,14 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
     // The backup's answer lists it; the list asked before it, answered late, doesn't hide it.
     answer(&mut rt, taking, status_reply(backups(&["new", "old"], false)));
     assert!(rt.find("backup-new").is_some());
+    // The copies share a minute and size. Their names distinguish the two Export actions.
+    for name in ["new", "old"] {
+        assert!(rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|line| line.ends_with(&format!(" · {name}")))
+        }));
+    }
     assert!(rt.find("backup-now").is_some(), "the button is back");
     answer(&mut rt, listed, status_reply(backups(&["old"], false)));
     assert!(
