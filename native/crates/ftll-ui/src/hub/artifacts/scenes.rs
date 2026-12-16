@@ -52,7 +52,7 @@ fn listing() -> Listing {
     let artifacts = vec![
         artifact("login-plan", "Login page plan", Kind::Markdown, 3, 4, 3, true),
         artifact("release-report", "Release checks", Kind::Html, 2, 18, 0, true),
-        artifact("login-shot", "Login page, dark", Kind::Image, 1, 9, 0, false),
+        artifact("login-shot", "Visual render flow", Kind::Image, 1, 9, 0, false),
         artifact("bench", "Frame time by scene", Kind::Json, 4, 35, 0, false),
         artifact(
             "session-ref",

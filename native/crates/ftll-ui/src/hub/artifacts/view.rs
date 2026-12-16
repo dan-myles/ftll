@@ -347,7 +347,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
         .children(newer);
     let dark = th.dark;
     let open_with = match shown.kind {
-        Kind::Html if studio_live(s, open) => Some(
+        Kind::Html if s.hub.artifacts.studio.host.is_some() => Some(
             parts::icon_button(th, &icon::EXTERNAL_LINK, th.tr("Open in browser"))
                 .key("artifact-browser")
                 .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
@@ -1011,15 +1011,15 @@ fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec
                             .color(palette(th).muted_foreground),
                         )
                         .child(el().grow(1.))
-                        .child(
+                        .children(s.hub.artifacts.studio.host.is_none().then(|| {
                             theme::button(
                                 th,
                                 "artifact-open-preview",
                                 th.tr("Open in browser"),
                                 Tone::Secondary,
                             )
-                            .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
-                        ),
+                            .on_press(move |s: &mut State| s.artifact_open_browser(dark))
+                        })),
                 )
         }
         (Kind::CodeRef | Kind::FileRef, _) => reference(th, open),

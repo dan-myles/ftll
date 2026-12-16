@@ -52,6 +52,11 @@ fn runtime() -> (Runtime<State>, Arc<Recorder>) {
 
 fn press(rt: &mut Runtime<State>, key: &str) {
     assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view(key);
+    });
+    rt.frame(1. / 60.);
     rt.click(key);
     rt.frame(1.0 / 60.0);
 }
@@ -272,6 +277,7 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
         key: rune::Key::Enter,
         mods: Default::default(),
     });
+    rt.frame(1. / 60.);
     assert_eq!(
         rt.take_copy_request().as_deref(),
         Some("http://local/shared/example")
@@ -526,6 +532,7 @@ fn downloading_an_image_writes_the_original_bytes_without_sharing() {
     assert_eq!(options.file_name.as_deref(), Some("login-shot.png"));
     let destination = rune::FileHandle::from_bytes("login-shot.png", Vec::new());
     rt.resolve_file_dialog_handle(Some(destination.clone())).unwrap();
+    rt.frame(1. / 60.);
     completion
         .recv_timeout(std::time::Duration::from_secs(60))
         .unwrap();
