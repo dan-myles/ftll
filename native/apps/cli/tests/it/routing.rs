@@ -755,6 +755,40 @@ async fn desktop_search_jumps_to_a_mirrored_message_and_runs_a_command() {
     fleet.stop().unwrap();
 }
 
+/// The visible source changes, but the address and its preview survive the round trip.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/repo-picker.sh"]
+async fn desktop_repo_picker_keeps_the_address_separate_from_github_search() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let script = serde_json::json!([
+        {"t":0.1, "type":"move", "key":format!("thread-{}",thread.id), "wait_s":60},
+        {"t":0.2, "key":"add-project", "wait_s":60},
+        {"t":0.5, "focus_key":"clone-url", "wait_s":60},
+        {"t":0.6, "type":"type", "text":"octocat/hello-world", "every":0.01},
+        {"t":0.9, "type":"move", "key":"clone-preview", "wait_s":60},
+        {"t":1.0, "key":"clone-github"},
+        {"t":1.3, "focus_key":"clone-query", "wait_s":60},
+        {"t":1.4, "type":"type", "text":"different", "every":0.01},
+        {"t":1.8, "type":"mark", "name":"before"},
+        {"t":2.0, "key":"clone-paste"},
+        {"t":2.3, "type":"move", "key":"clone-preview", "wait_s":60},
+        {"t":2.7, "type":"mark", "name":"after"}
+    ]);
+    let (github, paste) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    let shows =
+        |tree: &[serde_json::Value], key: &str| tree.iter().any(|e| e["key"] == key && e["inert"] != true);
+    assert!(shows(&github, "clone-query") && !shows(&github, "clone-preview"));
+    assert!(shows(&paste, "clone-url") && !shows(&paste, "clone-query"));
+    assert!(paste.iter().any(|e| e["text"] == "octocat / hello-world"));
+    println!("The GitHub search and repository URL kept separate drafts. The original preview returned.");
+    fleet.stop().unwrap();
+}
+
 /// Start on the more recent of two conversations. Send once to move down the sidebar,
 /// then use the palette to send again and start a fresh thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -85,8 +85,11 @@ struct Init {
 /// The clone dialog.
 #[derive(Default)]
 pub struct CloneDialog {
-    /// A URL or `owner/name`; typing filters the picker too.
+    /// The two tabs keep independent drafts. Only the visible one can start a clone.
     pub url: TextEdit,
+    github: bool,
+    query: TextEdit,
+    picked: Option<String>,
     /// The machine it runs on; `None` is the home machine.
     pub machine: Option<MachineId>,
     pub repos: Vec<HostRepo>,
@@ -99,6 +102,27 @@ pub struct CloneDialog {
     /// An existing background clone job, if this is its progress sheet.
     pub job: Option<String>,
     pub error: Option<String>,
+}
+
+impl CloneDialog {
+    fn matches(&self) -> impl Iterator<Item = &HostRepo> {
+        let query = self.query.text.trim().to_lowercase();
+        self.repos
+            .iter()
+            .filter(move |repo| query.is_empty() || repo.name.to_lowercase().contains(&query))
+    }
+
+    fn address(&self) -> Option<&str> {
+        if self.github {
+            let picked = self.picked.as_deref()?;
+            self.matches()
+                .find(|repo| repo.url == picked)
+                .map(|repo| repo.url.as_str())
+        } else {
+            let url = self.url.text.trim();
+            (!url.is_empty()).then_some(url)
+        }
+    }
 }
 
 /// A restore being reviewed.
@@ -376,10 +400,10 @@ impl State {
         }
     }
 
-    /// Puts a picked repository in the field.
+    /// Select a visible row without overwriting the URL tab.
     pub fn pick_repo(&mut self, url: String) {
         if let Some(dialog) = &mut self.scripts.clone {
-            dialog.url = TextEdit::new(url);
+            dialog.picked = Some(url);
             dialog.error = None;
         }
     }
@@ -390,7 +414,8 @@ impl State {
         if dialog.starting.is_some() || dialog.job.is_some() {
             return;
         }
-        let Some(url) = repo::github_url(&dialog.url.text) else {
+        let Some(address) = dialog.address() else { return };
+        let Some(url) = repo::github_url(address) else {
             let error = self
                 .tr("Paste a repository's address, such as https://github.com/owner/name, or type owner/name")
                 .to_owned();

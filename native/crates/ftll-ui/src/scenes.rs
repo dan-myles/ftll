@@ -711,6 +711,7 @@ pub const SCENES: &[Scene] = &[
     ("composer-undelivered", crate::composer::scenes::undelivered),
     // Projects and scripts
     ("clone-dialog", crate::scripts::scenes::clone_dialog),
+    ("clone-github", crate::scripts::scenes::clone_github),
     ("clone-limited", crate::scripts::scenes::clone_limited),
     ("clone-progress", crate::scripts::scenes::clone_progress),
     ("scripts-menu", crate::scripts::scenes::menu),

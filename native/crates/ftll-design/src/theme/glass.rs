@@ -246,6 +246,11 @@ pub fn sheet(th: &Theme, e: El) -> El {
     floating(th, e, Surface::Float, radius::FLOAT)
 }
 
+/// Paper's modal sheets have a wider corner than the small floating controls.
+pub fn dialog(th: &Theme, e: El) -> El {
+    floating(th, e, Surface::Float, super::brand::RADIUS_SHEET)
+}
+
 /// Menus and pickers.
 pub fn menu(th: &Theme, e: El) -> El {
     floating(th, e, Surface::Float, radius::CARD)

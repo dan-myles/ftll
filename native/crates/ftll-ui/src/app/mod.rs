@@ -87,7 +87,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Git actions
     overlays.extend(crate::git::actions_view::overlays(s, under));
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
-    overlays.extend(crate::scripts::view::overlays(s, under));
+    overlays.extend(crate::scripts::view::overlays(s, under, window));
     // Named swarms (H7): the create sheet.
     overlays.push(crate::chief::view::pause(s, under));
     overlays.push(crate::captains::create::overlay(s, under));

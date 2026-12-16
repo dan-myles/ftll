@@ -318,7 +318,7 @@ fn failed_line(th: &Theme, key: &str, message: String) -> El {
         .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
 }
 
-/// The same address field in setup and Add a repo.
+/// The address field in setup and repository initialization.
 pub(crate) fn repo_field(th: &Theme, edit: &rune::TextEdit) -> El {
     text_input(edit, th.text(text::CODE))
         .label(th.tr("Repository"))
@@ -333,196 +333,15 @@ pub(crate) fn repo_field(th: &Theme, edit: &rune::TextEdit) -> El {
         .single_line()
 }
 
+mod picker;
+
 /// Add a repo, or follow a background clone that was already running.
-fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
+fn clone_dialog(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let dialog = s.scripts.clone.as_ref()?;
     if let Some(job_id) = &dialog.job {
         return Some(clone_progress(s, th, job_id));
     }
-    let field = repo_field(th, &dialog.url)
-        .key("clone-url")
-        .on_edit(|s: &mut State| match &mut s.scripts.clone {
-            Some(dialog) => &mut dialog.url,
-            None => &mut s.git.scratch,
-        })
-        .on_submit(|s: &mut State, _| s.start_clone());
-    // The picker: the commander's repositories that match what is typed.
-    let typed = dialog.url.text.trim().to_lowercase();
-    let mut picker = col().key("clone-repos").w_full().gap(1.0);
-    let mut shown = 0;
-    for repo in dialog
-        .repos
-        .iter()
-        .filter(|r| typed.is_empty() || r.name.to_lowercase().contains(&typed))
-        .take(6)
-    {
-        shown += 1;
-        let url = repo.url.clone();
-        picker = picker.child(
-            motion::hover(
-                row()
-                    .key(format!("clone-repo-{}", repo.name))
-                    .role("button")
-                    .label(repo.name.clone())
-                    .focusable(true)
-                    .hit()
-                    .w_full()
-                    .h(size::ROW)
-                    .px(space::X2)
-                    .gap(space::X2)
-                    .center_y()
-                    .radius(radius::CONTROL),
-                th.hover,
-            )
-            .child(
-                text::clipped(th, repo.name.clone(), text::UI)
-                    .color(th.ink)
-                    .shrink(),
-            )
-            .child(
-                text::clipped(th, repo.description.clone(), text::UI)
-                    .color(th.ink3)
-                    .grow(1.0)
-                    .shrink(),
-            )
-            .children(
-                repo.private
-                    .then(|| text::line(th, th.tr("Private"), text::FIGURE).color(th.ink3)),
-            )
-            .on_press(move |s: &mut State| s.pick_repo(url.clone())),
-        );
-    }
-    let picker_note = match (dialog.retry_at, &dialog.repos_why, shown) {
-        (Some(at), _, _) if at > s.sidebar.now() => Some(localized!(
-            th,
-            "GitHub limited requests until {}. Paste an address or type owner/name to add a repo now.",
-            "GitHub limitó las solicitudes hasta las {}. Pega una dirección o escribe propietario/nombre para añadir un repositorio ahora.",
-            crate::sidebar::threads::clock(at)
-        )),
-        (Some(_), _, _) => Some(localized!(
-            th,
-            "Reopen this sheet to load the GitHub list, or type owner/name.",
-            "Vuelve a abrir este panel para cargar la lista de GitHub o escribe propietario/nombre."
-        )),
-        (_, Some(why), _) => Some(why.clone()),
-        (_, None, 0) if dialog.asking_repos.is_some() => {
-            Some(th.tr("Loading GitHub repositories…").to_owned())
-        }
-        (_, None, 0) if dialog.repos.is_empty() => Some(
-            th.tr("No GitHub repositories found. Paste a repository address.")
-                .to_owned(),
-        ),
-        _ => None,
-    };
-    // Machines, when there is more than one to choose from.
-    let machines: Vec<(Option<ftll_protocol::MachineId>, String)> = s
-        .store
-        .fleet
-        .as_ref()
-        .map(|fleet| {
-            fleet
-                .machines
-                .iter()
-                .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
-                .map(|m| (Some(m.machine.id.clone()), m.machine.name.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let home = s.store.fleet.as_ref().and_then(|f| f.home.clone());
-    let chooser = (machines.len() > 1).then(|| {
-        // No choice made: the home machine, where a new project goes by default.
-        let on = machines
-            .iter()
-            .position(|(id, _)| dialog.machine == *id || (dialog.machine.is_none() && *id == home))
-            .unwrap_or(0);
-        let names: Vec<&str> = machines.iter().map(|(_, name)| name.as_str()).collect();
-        let ids: Vec<Option<ftll_protocol::MachineId>> = machines.iter().map(|(id, _)| id.clone()).collect();
-        row()
-            .key("clone-machines")
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(text::line(th, th.tr("On"), text::UI).color(th.ink2))
-            .child(parts::segmented_with(
-                th,
-                "clone-machine",
-                &names,
-                on,
-                move |s: &mut State, i| s.clone_on(ids[i].clone()),
-            ))
-    });
-    let busy = dialog.starting.is_some();
-    let go = parts::Button::new(th.tr("Add repo"))
-        .tone(Tone::Primary)
-        .keys(Keys::Return)
-        .look(if busy {
-            Look::Busy
-        } else if dialog.url.text.trim().is_empty() {
-            Look::Disabled
-        } else {
-            Look::Rest
-        })
-        .build(th)
-        .key("clone-go")
-        .on_press(State::start_clone);
-    Some(
-        col()
-            .key("clone-dialog")
-            .role("dialog")
-            .label(th.tr("Add a repo"))
-            .w(size::DIALOG)
-            .gap(space::X3)
-            .child(title(th, th.tr("Add a repo")))
-            .child(
-                text::para(th, where_it_goes(s, th, dialog.machine.as_ref()), text::READ)
-                    .key("clone-where")
-                    .color(th.ink2),
-            )
-            .child(field)
-            .child(picker)
-            .children(picker_note.map(|note| {
-                text::para(th, note, text::UI)
-                    .key("clone-repos-note")
-                    .color(th.ink3)
-            }))
-            .children(chooser)
-            .children(dialog.error.clone().map(|e| failed_line(th, "clone-error", e)))
-            .child(
-                parts::sheet_actions(th)
-                    .child(
-                        theme::button_keys(
-                            th,
-                            "clone-cancel",
-                            th.tr("Cancel"),
-                            Tone::Quiet,
-                            Keys::Text("esc"),
-                        )
-                        .on_press(State::close_clone),
-                    )
-                    .child(go),
-            ),
-    )
-}
-
-/// Name the first checkout, even when the commander chose the home machine.
-fn where_it_goes(s: &State, th: &Theme, machine: Option<&ftll_protocol::MachineId>) -> String {
-    let fleet = s.store.fleet.as_ref();
-    let id = machine.cloned().or_else(|| fleet.and_then(|f| f.home.clone()));
-    let name = id
-        .as_ref()
-        .and_then(|id| fleet.and_then(|f| f.machine(id)))
-        .map(|m| m.machine.name.clone())
-        .or_else(|| id.map(|id| id.to_string()));
-    match name {
-        Some(name) => localized!(
-            th,
-            "{name} clones it from the construct's copy. You can start threads on any machine.",
-            "{name} lo clona desde la copia del constructo. Puedes iniciar hilos en cualquier equipo."
-        ),
-        None => th
-            .tr("The construct keeps a copy, and any machine can run it.")
-            .to_owned(),
-    }
+    Some(picker::sheet(s, th, dialog, window))
 }
 
 fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
@@ -858,22 +677,27 @@ fn close_dialogs(s: &mut State) {
 }
 
 /// The menu and the dialogs, over the window.
-pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
+pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     let mut out: Vec<El> = menu(s, th).into_iter().collect();
     let leaving = s.appearance.blur.holder() == Some(super::GLASS);
     if s.scripts.dialog() || leaving {
         let th = glass::admitted(th, s.scripts.admission);
         let th = &th;
         let content = init_dialog(s, th)
-            .or_else(|| clone_dialog(s, th))
+            .or_else(|| clone_dialog(s, th, window))
             .or_else(|| restore_dialog(s, th));
-        out.push(widgets::sheet(
+        out.push(widgets::sheet_with(
             th,
             "scripts-dialog",
             super::GLASS,
             content,
             close_dialogs,
             State::admit_scripts,
+            if s.scripts.clone.is_some() {
+                glass::dialog
+            } else {
+                glass::sheet
+            },
         ));
     }
     out
