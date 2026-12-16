@@ -46,8 +46,13 @@ fn inspect(source: &Path, expected: &str) -> io::Result<()> {
     if log(&db)? != expected {
         return Err(invalid("this backup belongs to another Construct"));
     }
-    let mut mirrors = db.prepare("SELECT log FROM mirrors WHERE relayed > 0").map_err(io::Error::other)?;
-    for id in mirrors.query_map([], |row| row.get::<_, String>(0)).map_err(io::Error::other)? {
+    let mut mirrors = db
+        .prepare("SELECT log FROM mirrors WHERE relayed > 0")
+        .map_err(io::Error::other)?;
+    for id in mirrors
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(io::Error::other)?
+    {
         let id = ftll_protocol::LogId(id.map_err(io::Error::other)?);
         let path = crate::mirror::path(&source.join(MIRRORS), &id).map_err(io::Error::other)?;
         if !path.is_file() {
@@ -111,7 +116,9 @@ pub(super) fn export(dir: &Path, name: &str) -> io::Result<Archive> {
     }
     inspect(&source, &info.log)?;
     let manifest = Manifest {
-        backup, log: info.log, entries: sources.iter().map(|(entry, _)| entry.clone()).collect(),
+        backup,
+        log: info.log,
+        entries: sources.iter().map(|(entry, _)| entry.clone()).collect(),
     };
     bundle::validate_entries(&manifest.entries, bundle::snapshot_path)?;
     let exports = dir.join(EXPORTS);
@@ -126,7 +133,12 @@ pub(super) fn export(dir: &Path, name: &str) -> io::Result<Archive> {
     let bytes = fs::metadata(&temp)?.len();
     temp.persist(&path).map_err(|e| e.error)?;
     snapshot::sync_dir(&exports)?;
-    Ok(Archive { name: name.into(), path: path.display().to_string(), blob, bytes })
+    Ok(Archive {
+        name: name.into(),
+        path: path.display().to_string(),
+        blob,
+        bytes,
+    })
 }
 
 /// Verify every entry and the footer before touching live state or creating a rollback backup.
@@ -156,7 +168,9 @@ pub(super) fn extract(dir: &Path, file: &Path, source: &Path) -> io::Result<Back
     for entry in &manifest.entries {
         if entry.path == DATABASE || entry.path.ends_with(".sqlite") {
             let db = database(&source.join(&entry.path))?;
-            let check: String = db.query_row("PRAGMA quick_check", [], |row| row.get(0)).map_err(io::Error::other)?;
+            let check: String = db
+                .query_row("PRAGMA quick_check", [], |row| row.get(0))
+                .map_err(io::Error::other)?;
             if check != "ok" {
                 return Err(invalid(format!("{} is damaged", entry.path)));
             }
@@ -203,9 +217,17 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            assert_eq!(fs::metadata(dir.join(EXPORTS)).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                fs::metadata(dir.join(EXPORTS)).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
         }
-        assert!(backup::restore_archive(&other, file).unwrap_err().to_string().contains("another Construct"));
+        assert!(
+            backup::restore_archive(&other, file)
+                .unwrap_err()
+                .to_string()
+                .contains("another Construct")
+        );
         assert!(backup::list(&other).unwrap().is_empty());
         fs::remove_dir_all(source).unwrap();
         let bad = root.path().join("damaged.ftll-backup");
@@ -225,7 +247,14 @@ mod tests {
 
     #[test]
     fn a_backup_manifest_cannot_name_secrets_or_files_outside_the_snapshot() {
-        for path in ["../commander.sqlite", "mirrors/../secrets.sqlite", "blobs/anything", "vault/vault.sqlite", bundle::SECRETS, "iroh.key"] {
+        for path in [
+            "../commander.sqlite",
+            "mirrors/../secrets.sqlite",
+            "blobs/anything",
+            "vault/vault.sqlite",
+            bundle::SECRETS,
+            "iroh.key",
+        ] {
             assert!(!bundle::snapshot_path(path), "{path}");
         }
     }

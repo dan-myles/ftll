@@ -1093,7 +1093,10 @@ impl Connection {
                         let _ = done.send(result);
                     });
                 } else {
-                    let _ = done.send(Err(RpcError::new(ErrorCode::Unreachable, "reconnect to save this backup")));
+                    let _ = done.send(Err(RpcError::new(
+                        ErrorCode::Unreachable,
+                        "reconnect to save this backup",
+                    )));
                 }
                 Ok(())
             }
@@ -1453,7 +1456,12 @@ fn bad(message: impl Into<String>) -> LinkError {
 async fn save_backup(link: &Link, archive: Archive, destination: PathBuf) -> Result<(), LinkError> {
     use tokio::io::AsyncWriteExt as _;
 
-    let request = request(new_request_id(), Request::BackupGet { blob: archive.blob.clone() });
+    let request = request(
+        new_request_id(),
+        Request::BackupGet {
+            blob: archive.blob.clone(),
+        },
+    );
     let reply = link.start_request(request, REQUEST_WAIT)?.reply().await?;
     let Reply::Blob { ticket, size } = reply.decode()? else {
         return Err(bad("the construct didn't send a backup"));
@@ -1464,15 +1472,25 @@ async fn save_backup(link: &Link, archive: Archive, destination: PathBuf) -> Res
     let lane = link.accept_lane(&ticket).await?;
     let (mut tx, mut rx) = lane.split();
     tx.finish()?;
-    let parent = destination.parent().ok_or_else(|| bad("choose a file for the backup"))?.to_owned();
+    let parent = destination
+        .parent()
+        .ok_or_else(|| bad("choose a file for the backup"))?
+        .to_owned();
     let (file, temp) = tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(parent))
-        .await.map_err(|e| bad(e.to_string()))?.map_err(|e| bad(e.to_string()))?.into_parts();
+        .await
+        .map_err(|e| bad(e.to_string()))?
+        .map_err(|e| bad(e.to_string()))?
+        .into_parts();
     let mut out = tokio::fs::File::from_std(file);
     let mut digest = Sha256::new();
     let mut left = size;
-    while let Some(chunk) = tokio::time::timeout(REQUEST_WAIT, rx.recv()).await
-        .map_err(|_| bad("the backup download stalled. Try again"))?? {
-        left = left.checked_sub(chunk.len() as u64).ok_or_else(|| bad("the backup is longer than expected"))?;
+    while let Some(chunk) = tokio::time::timeout(REQUEST_WAIT, rx.recv())
+        .await
+        .map_err(|_| bad("the backup download stalled. Try again"))??
+    {
+        left = left
+            .checked_sub(chunk.len() as u64)
+            .ok_or_else(|| bad("the backup is longer than expected"))?;
         digest.update(&chunk);
         out.write_all(&chunk).await.map_err(|e| bad(e.to_string()))?;
     }
@@ -1482,8 +1500,10 @@ async fn save_backup(link: &Link, archive: Archive, destination: PathBuf) -> Res
     out.flush().await.map_err(|e| bad(e.to_string()))?;
     out.sync_all().await.map_err(|e| bad(e.to_string()))?;
     drop(out);
-    tokio::task::spawn_blocking(move || temp.persist(destination)).await
-        .map_err(|e| bad(e.to_string()))?.map_err(|e| bad(e.error.to_string()))
+    tokio::task::spawn_blocking(move || temp.persist(destination))
+        .await
+        .map_err(|e| bad(e.to_string()))?
+        .map_err(|e| bad(e.error.to_string()))
 }
 
 async fn get(link: &Link, blob: BlobId) -> Result<Vec<u8>, LinkError> {

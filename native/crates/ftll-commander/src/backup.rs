@@ -215,7 +215,12 @@ pub fn take(dir: &Path, reason: Reason, keep: u32) -> io::Result<Backup> {
     take_reporting(dir, reason, keep, |_| {})
 }
 
-fn take_reporting(dir: &Path, reason: Reason, keep: u32, report: impl FnMut(wire::Progress)) -> io::Result<Backup> {
+fn take_reporting(
+    dir: &Path,
+    reason: Reason,
+    keep: u32,
+    report: impl FnMut(wire::Progress),
+) -> io::Result<Backup> {
     let backups = folder(dir);
     std::fs::create_dir_all(&backups)?;
     // A backup cut short by a crash; backups in one commander are taken one at a time.
@@ -379,9 +384,11 @@ pub fn restore(dir: &Path, name: &str, at_swap: impl FnOnce()) -> io::Result<Res
 }
 
 fn restore_lock(dir: &Path) -> io::Result<crate::CommanderLock> {
-    crate::lock(dir).map_err(|_| io::Error::other(
-        "a restore needs the construct stopped: quit FTLL, or stop its service, and restore again",
-    ))
+    crate::lock(dir).map_err(|_| {
+        io::Error::other(
+            "a restore needs the construct stopped: quit FTLL, or stop its service, and restore again",
+        )
+    })
 }
 
 /// Restore an exported backup only on the Construct that owns its databases and keys.
@@ -540,8 +547,8 @@ pub async fn now(commander: &Commander, reason: Reason) -> Result<bool, RpcError
             state.lock().unwrap_or_else(PoisonError::into_inner).progress = Some(progress);
         })
     })
-        .await
-        .unwrap_or_else(|error| Err(io::Error::other(error)));
+    .await
+    .unwrap_or_else(|error| Err(io::Error::other(error)));
     let result = {
         let mut state = live.state();
         state.running = false;
@@ -590,7 +597,10 @@ pub async fn command(
         let dir = dir_of(commander).await;
         let rotation = commander.backups().rotation.clone().lock_owned().await;
         let live = commander.backups();
-        let cached = live.state().exported.iter()
+        let cached = live
+            .state()
+            .exported
+            .iter()
             .find(|(request, archive)| request == &id && archive.name == name)
             .map(|(_, archive)| archive.clone());
         if let Some(archive) = cached {
@@ -606,7 +616,10 @@ pub async fn command(
                 state.exported.pop_front();
             }
             Ok::<_, io::Error>(archive)
-        }).await.map_err(internal)?.map_err(internal)?;
+        })
+        .await
+        .map_err(internal)?
+        .map_err(internal)?;
         return Ok(ftll_protocol::Reply::Backup(Reply::Exported { archive }));
     }
     if command == Command::Now {

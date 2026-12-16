@@ -521,7 +521,12 @@ pub fn export(dir: &Path, out: &Path, passphrase: &str, moved: bool, keys: KeySt
 }
 
 /// The file checksum covers the footer too, so a saved backup can use it as a blob id.
-pub(super) fn write_contents(file: std::fs::File, magic: &[u8], manifest: &impl Serialize, sources: &[(Entry, PathBuf)]) -> io::Result<(u64, String)> {
+pub(super) fn write_contents(
+    file: std::fs::File,
+    magic: &[u8],
+    manifest: &impl Serialize,
+    sources: &[(Entry, PathBuf)],
+) -> io::Result<(u64, String)> {
     let mut out = Hashing {
         inner: io::BufWriter::with_capacity(CHUNK, file),
         hash: Sha256::new(),
@@ -575,7 +580,11 @@ pub fn manifest(path: &Path) -> io::Result<Manifest> {
     read_head(&mut reader, &mut Sha256::new())
 }
 
-pub(super) fn read_manifest<T: serde::de::DeserializeOwned>(reader: &mut impl BufRead, total: &mut Sha256, expected: &[u8]) -> io::Result<T> {
+pub(super) fn read_manifest<T: serde::de::DeserializeOwned>(
+    reader: &mut impl BufRead,
+    total: &mut Sha256,
+    expected: &[u8],
+) -> io::Result<T> {
     let mut magic = vec![0u8; expected.len()];
     reader
         .read_exact(&mut magic)
@@ -641,7 +650,13 @@ fn read_head(reader: &mut impl BufRead, total: &mut Sha256) -> io::Result<Manife
     Ok(manifest)
 }
 
-pub(super) fn read_entry(reader: &mut impl Read, total: &mut Sha256, buffer: &mut [u8], entry: &Entry, file: &mut std::fs::File) -> io::Result<Option<Vec<u8>>> {
+pub(super) fn read_entry(
+    reader: &mut impl Read,
+    total: &mut Sha256,
+    buffer: &mut [u8],
+    entry: &Entry,
+    file: &mut std::fs::File,
+) -> io::Result<Option<Vec<u8>>> {
     let mut hash = Sha256::new();
     let mut left = entry.size;
     let mut kept = (entry.path == SECRETS).then(Vec::new);

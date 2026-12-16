@@ -303,7 +303,8 @@ fn backup_command(args: Vec<String>) -> Result<(), Failure> {
                 backup::restore_archive(&dir, path)
             } else {
                 backup::restore(&dir, name, || {})
-            }.map_err(failed)?;
+            }
+            .map_err(failed)?;
             println!(
                 "Restored {}. The state before it is kept as {}; restore that to undo. Start the construct again.",
                 restored.restored.name, restored.before.name

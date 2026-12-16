@@ -65,9 +65,12 @@ impl Backups {
 /// A step is one completed database. Wait for each answer before polling again.
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut rune::Tx) {
     let backups = &mut s.settings.backups;
-    if !s.sidebar.settings || s.settings.page != ftll_protocol::settings::Page::Backups
-        || !s.settings.query.text.trim().is_empty() || s.outbox.is_none()
-        || !backups.running() || backups.asked.values().any(|asked| !asked.now)
+    if !s.sidebar.settings
+        || s.settings.page != ftll_protocol::settings::Page::Backups
+        || !s.settings.query.text.trim().is_empty()
+        || s.outbox.is_none()
+        || !backups.running()
+        || backups.asked.values().any(|asked| !asked.now)
     {
         backups.next_poll = None;
         return;
@@ -155,8 +158,11 @@ impl State {
                     )
                 });
                 // A failed backup changes what the commander says (its error): read it again.
-                if asked.now && self.sidebar.settings && self.settings.page == ftll_protocol::settings::Page::Backups
-                    && self.settings.query.text.trim().is_empty() {
+                if asked.now
+                    && self.sidebar.settings
+                    && self.settings.page == ftll_protocol::settings::Page::Backups
+                    && self.settings.query.text.trim().is_empty()
+                {
                     self.read_backups();
                 }
             }

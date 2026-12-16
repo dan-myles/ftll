@@ -50,7 +50,11 @@ pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
     with_progress(dir, into, |_| {})
 }
 
-pub(super) fn with_progress(dir: &Path, into: &Path, mut report: impl FnMut(ftll_protocol::backup::Progress)) -> io::Result<Snapshot> {
+pub(super) fn with_progress(
+    dir: &Path,
+    into: &Path,
+    mut report: impl FnMut(ftll_protocol::backup::Progress),
+) -> io::Result<Snapshot> {
     use ftll_protocol::backup::Progress;
 
     let source = dir.join(DATABASE);
@@ -101,7 +105,10 @@ pub(super) fn with_progress(dir: &Path, into: &Path, mut report: impl FnMut(ftll
         let relative = Path::new(MIRRORS).join(from.file_name().expect("a mirror file has a name"));
         bytes += online_copy(&from, &into.join(&relative))?;
         files.push(relative);
-        report(Progress { completed: files.len() as u64, total });
+        report(Progress {
+            completed: files.len() as u64,
+            total,
+        });
     }
     match std::fs::read(dir.join(REACH)) {
         Ok(reach) => {
@@ -208,16 +215,36 @@ mod tests {
         let dir = root.path();
         drop(crate::Core::open(dir).unwrap());
         let db = Connection::open(dir.join(DATABASE)).unwrap();
-        db.execute("INSERT INTO mirrors (log, machine) VALUES ('present', 'one'), ('missing', 'two')", []).unwrap();
+        db.execute(
+            "INSERT INTO mirrors (log, machine) VALUES ('present', 'one'), ('missing', 'two')",
+            [],
+        )
+        .unwrap();
         let mirror = Path::new(MIRRORS).join("present.sqlite");
-        Connection::open(dir.join(&mirror)).unwrap().execute("CREATE TABLE example (value TEXT)", []).unwrap();
+        Connection::open(dir.join(&mirror))
+            .unwrap()
+            .execute("CREATE TABLE example (value TEXT)", [])
+            .unwrap();
         let dest = dir.join("snapshot");
         let mut steps = Vec::new();
         with_progress(dir, &dest, |step| {
             assert!(dest.join(DATABASE).is_file());
             assert_eq!(dest.join(&mirror).is_file(), step.completed == 2);
             steps.push(step);
-        }).unwrap();
-        assert_eq!(steps, [Progress { completed: 1, total: 2 }, Progress { completed: 2, total: 2 }]);
+        })
+        .unwrap();
+        assert_eq!(
+            steps,
+            [
+                Progress {
+                    completed: 1,
+                    total: 2
+                },
+                Progress {
+                    completed: 2,
+                    total: 2
+                }
+            ]
+        );
     }
 }

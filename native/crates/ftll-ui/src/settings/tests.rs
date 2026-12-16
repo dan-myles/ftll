@@ -1024,9 +1024,15 @@ fn a_visible_backup_polls_once_per_answer_and_a_late_poll_never_restarts_it() {
     assert_eq!(command, Command::Backup(Backup::List));
     assert_eq!(recorder.count(), 2);
     let mut busy = backups(&["old"], true);
-    busy.progress = Some(Progress { completed: 1, total: 3 });
+    busy.progress = Some(Progress {
+        completed: 1,
+        total: 3,
+    });
     answer(&mut rt, first, status_reply(busy.clone()));
-    assert_eq!(rt.state.settings.backups.status.as_ref().unwrap().progress, busy.progress);
+    assert_eq!(
+        rt.state.settings.backups.status.as_ref().unwrap().progress,
+        busy.progress
+    );
     rt.update(|s, tx| {
         s.settings.query = rune::TextEdit::new("search");
         super::poll(s, 3.0, tx);

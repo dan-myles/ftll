@@ -144,7 +144,10 @@ pub const COMMANDS: &[(&str, Cover)] = &[
         "attachment.read",
         Excluded("an attachment's bytes for the app's preview; `thread read` names attachments"),
     ),
-    ("backup.export", Excluded("only an admin client may export a saved backup")),
+    (
+        "backup.export",
+        Excluded("only an admin client may export a saved backup"),
+    ),
     ("device.list", TRUST),
     ("device.pair", TRUST),
     ("device.approve", TRUST),
@@ -417,10 +420,7 @@ pub const REQUESTS: &[(&str, Cover)] = &[
         "unsubscribe",
         Excluded("tools read a stream once; there is nothing to unsubscribe"),
     ),
-    (
-        "backup_get",
-        Excluded("private backup bytes for an admin client"),
-    ),
+    ("backup_get", Excluded("private backup bytes for an admin client")),
     (
         "blob_get",
         Excluded("bulk bytes on lanes; tools carry text and JSON"),
