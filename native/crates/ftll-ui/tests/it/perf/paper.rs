@@ -538,6 +538,64 @@ fn connection_attempts_and_recovery_rest_when_the_countdown_ends() {
     }
 }
 
+/// The inspector shares the transcript's clock. Opening a decision hides the
+/// running thread and should stop that clock even before the run finishes.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::inspector_ -- --nocapture --test-threads=1"
+)]
+fn inspector_and_autopilot_rest_between_updates() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("git-pr-details", "pr-check-2"),
+        ("git-pr-unavailable", "pr-recheck"),
+        ("git-pr-tab-empty", "pr-create"),
+        ("autopilot-off", "ap-switch"),
+        ("autopilot-working", "autopilot-activity"),
+        ("autopilot-waiting", "ap-branch"),
+        ("autopilot-needs-you", "ap-decision"),
+        ("autopilot-paused", "ap-pause"),
+        ("autopilot-ready", "ap-panel"),
+        ("autopilot-settings", "ap-save"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+    page_budget("autopilot-decision", "candidate-review", Activity::Still);
+    page_budget("git-pr-create", "git-pr-title", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::swarms_ -- --nocapture --test-threads=1"
+)]
+fn swarms_and_batch_results_rest_between_updates() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("swarms", "swarms-list"),
+        ("swarms-empty", "swarms-empty"),
+        ("swarms-no-repo", "swarms-no-repo"),
+        ("swarms-new", "named-swarm-name"),
+        ("batch-view", "batch-host-studio"),
+        ("batch-view-settled", "batch-report-text"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::swarms_ -- --nocapture --test-threads=1"
+)]
+fn swarms_batch_sheets_only_tick_with_a_visible_running_thread() {
+    let _alone = budget_alone();
+    page_budget("batch-repos", "batch-repos", Activity::Still);
+    page_budget("batch-start", "batch-start-title", Activity::Thread);
+    page_budget("batch-review", "batch-collect", Activity::Thread);
+}
+
 /// Measure the whole window. A mixed list changes how many titles and machine
 /// labels have to enter on each scroll. A finished conversation stays in view.
 fn sidebar(threads: usize) -> Runtime<State> {
