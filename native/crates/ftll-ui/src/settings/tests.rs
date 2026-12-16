@@ -761,6 +761,7 @@ fn mcp_servers_are_added_assigned_and_removed_through_the_commander() {
     press(&mut rt, "tool-add");
     rt.click("tool-form-name");
     rt.paste("github");
+    press(&mut rt, "tool-transport-Local");
     rt.click("tool-form-target");
     rt.paste("npx -y server-github");
     step(&mut rt);
@@ -1284,6 +1285,25 @@ fn diagnostics_saves_a_local_receiver_and_reset_stops_export() {
 fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::usage, (1280.0, 1000.0));
     let models = rt.state.settings.usage.models.clone().unwrap();
+    press(&mut rt, "usage-prices");
+    press(&mut rt, "price-model");
+    press(&mut rt, "price-model-1");
+    assert!(rt.find("price-editor").is_some());
+    let before = sent.count();
+    rt.update(|s, _| s.settings.commander.as_mut().unwrap().rev += 1);
+    press(&mut rt, "price-save");
+    assert_eq!(sent.count(), before);
+    assert!(
+        rt.state
+            .settings
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Settings changed")
+    );
+    rt.update(|s, _| s.settings.commander.as_mut().unwrap().rev -= 1);
+    press(&mut rt, "price-cancel");
+    assert!(rt.state.settings.usage.edit.is_none());
     let next = rt.state.store.shell.projects[1].id.clone();
     press(&mut rt, "usage-next");
     assert_eq!(sent.last().1, Command::UsageLimits { project: next });
@@ -1322,7 +1342,7 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
     };
     assert_eq!(key, ftll_protocol::usage::PRICES);
     assert_eq!(value[0]["cache_read"], 0.3);
-    press(&mut rt, "usage-refresh");
+    rt.update(|s, _| s.load_usage(30));
     let prior = sent.last().0;
     let mut values = rt.state.settings.commander.clone().unwrap();
     values.put(&key, Level::Global, Some(value));
@@ -2179,4 +2199,89 @@ fn manage_saves_the_name_then_the_selected_machines_and_retries_only_the_failed_
         sent.count_of(|c| matches!(c, Command::Account(credential::Command::Activate { .. }))),
         0
     );
+}
+#[test]
+fn new_server_waits_for_the_catalog_before_assigning_selected_machines() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::tools_add, (1440., 1100.));
+    press(&mut rt, "tool-machine-studio");
+    press(&mut rt, "tool-form-save");
+    let (saved, command) = sent.last();
+    assert!(
+        matches!(command,Command::Config(config::Command::McpPut{server,..}) if matches!(server.transport,Transport::Remote{..}))
+    );
+    let assigned = |c: &Command| matches!(c, Command::Settings(settings::Command::McpAssign { .. }));
+    assert_eq!(sent.count_of(assigned), 0);
+    answer(
+        &mut rt,
+        saved,
+        Err(RpcError::new(ErrorCode::Unreachable, "No reply.")),
+    );
+    assert!(rt.find("tool-form-error").is_some());
+    assert_eq!(sent.count_of(assigned), 0);
+    press(&mut rt, "tool-machine-this-mac");
+    press(&mut rt, "tool-form-save");
+    answer(
+        &mut rt,
+        sent.last().0,
+        Ok(Reply::Config(config::Reply::Changed {
+            rev: Rev(2),
+            changed: true,
+        })),
+    );
+    assert_eq!(sent.count_of(assigned), 1);
+    let (id, command) = sent.find(assigned);
+    assert!(
+        matches!(command,Command::Settings(settings::Command::McpAssign{level:Level::Machine{machine},..}) if machine.as_str()=="this-mac")
+    );
+    let levels = vec![Level::Machine {
+        machine: "this-mac".into(),
+    }];
+    answer(
+        &mut rt,
+        id,
+        Ok(Reply::Settings(settings::Reply::Assignments {
+            assignments: [("sentry".into(), levels.clone())].into_iter().collect(),
+        })),
+    );
+    assert_eq!(sent.count_of(assigned), 2);
+    let (id, command) = sent.find(assigned);
+    assert!(
+        matches!(command,Command::Settings(settings::Command::McpAssign{server,level:Level::Machine{machine},on:true}) if server=="sentry" && machine.as_str()=="studio")
+    );
+    answer(
+        &mut rt,
+        id,
+        Err(RpcError::new(ErrorCode::Unreachable, "Offline.")),
+    );
+    assert!(rt.find("tools-error").is_some());
+    assert!(!rt.state.settings.tools.busy.contains("sentry"));
+    assert_eq!(rt.state.settings.tools.assignments["sentry"], levels);
+}
+
+#[test]
+fn editing_a_server_cannot_replace_a_newer_revision() {
+    let (mut rt, sent, _) = runtime(super::scenes::tools);
+
+    press(&mut rt, "tool-edit-linear");
+    assert!(rt.find("tool-form-name").is_none());
+    rt.update(|s: &mut State, _| {
+        let entry = s
+            .settings
+            .tools
+            .servers
+            .as_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e.server.name == "linear")
+            .unwrap();
+        entry.revision = Rev(4);
+    });
+    press(&mut rt, "tool-form-save");
+    assert!(matches!(
+        sent.last().1,
+        Command::Config(config::Command::McpPut {
+            expect: config::Expect::At { revision: Rev(3) },
+            ..
+        })
+    ));
 }
