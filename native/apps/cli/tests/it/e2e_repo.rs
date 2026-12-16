@@ -238,11 +238,26 @@ async fn clone_a_turn_on_the_gateway_a_server_script_and_a_restore_through_ftlls
     let model = format!("gateway/{model}");
     println!("$ account added; the turn runs on {model}");
 
-    std::fs::write(
-        folder.join("ftll.json"),
-        r#"{"scripts":[{"name":"Serve","command":"python3 -m http.server 0 --bind 127.0.0.1"}]}"#,
+    let setup = call_ok(
+        &mut client,
+        "project",
+        json!({ "action": "setup", "project": project }),
     )
+    .await;
+    let server = "python3 -m http.server 0 --bind 127.0.0.1";
+    let saved = call(
+        &mut client,
+        "project",
+        json!({
+            "action": "save_setup", "project": project, "expect": setup["scripts"]["revision"],
+            "setup": "", "run": server
+        }),
+    )
+    .await
     .unwrap();
+    assert_eq!(saved["scripts"]["run"], server);
+    assert_eq!(saved["scripts"]["file"], "ftll.json");
+    println!("  project save_setup wrote Run to ftll.json before the trust decision");
     call_ok(
         &mut client,
         "project",
@@ -326,11 +341,11 @@ async fn clone_a_turn_on_the_gateway_a_server_script_and_a_restore_through_ftlls
     assert!(hello.exists(), "the agent wrote hello.txt");
     let run = run.expect("a run started");
 
-    println!("$ project run_script serve");
+    println!("$ project run_script run");
     let ran = call_ok(
         &mut client,
         "project",
-        json!({ "action": "run_script", "thread": thread.id, "script": "serve" }),
+        json!({ "action": "run_script", "thread": thread.id, "script": "run" }),
     )
     .await;
     println!(
@@ -358,11 +373,11 @@ async fn clone_a_turn_on_the_gateway_a_server_script_and_a_restore_through_ftlls
     let page = get(port).expect("the server answers");
     println!("  GET / -> {page}");
     assert!(page.contains("200"), "{page}");
-    println!("$ project stop_script serve");
+    println!("$ project stop_script run");
     call_ok(
         &mut client,
         "project",
-        json!({ "action": "stop_script", "thread": thread.id, "script": "serve" }),
+        json!({ "action": "stop_script", "thread": thread.id, "script": "run" }),
     )
     .await;
     let deadline = Instant::now() + WAIT;
