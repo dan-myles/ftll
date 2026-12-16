@@ -2010,7 +2010,7 @@ fn each_login_only_shows_its_own_current_usage_and_never_switches_at_a_limit() {
         s.settings.accounts.list = Some(vec![work, other]);
     });
     step(&mut rt);
-    assert!(rt.find("connect-accounts").is_some());
+    assert!(rt.find("ob-manage-acc_other").is_some());
     assert!(
         rt.elements()
             .iter()

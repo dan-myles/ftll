@@ -960,7 +960,6 @@ pub fn summary(s: &State, account: &Account) -> String {
     parts.push(s.tr(kind_noun(account.kind)).to_owned());
     parts.push(s.tr(state_words(account)).to_owned());
     parts.extend(model_of(s, account));
-    parts.push(usage_line(s, account));
     let line = parts.join(", ");
     let mut chars = line.chars();
     match chars.next() {

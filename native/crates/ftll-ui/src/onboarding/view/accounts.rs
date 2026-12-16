@@ -93,7 +93,13 @@ fn existing(s: &State, th: &Theme, a: &Account) -> El {
         theme::button(th, &format!("ob-manage-{}", id.0), th.tr("Manage"), Tone::Quiet)
             .on_press(move |s: &mut State| s.manage_account(&id))
     };
-    line(th, &a.integration, label(s, a), status(th, a), action)
+    let state = if available(a) {
+        th.tr("Connected").to_owned()
+    } else {
+        status(th, a)
+    };
+    let detail = format!("{state} · {}", acc::usage_line(s, a));
+    line(th, &a.integration, label(s, a), detail, action)
 }
 
 pub(super) fn managing(s: &State) -> bool {
