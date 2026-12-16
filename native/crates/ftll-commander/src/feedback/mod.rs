@@ -271,7 +271,7 @@ pub fn apply_in(core: &mut Core, request: RequestId, op: Op) -> Result<Outcome, 
                     Some(&report.thread),
                     Some(&report.machine),
                     &format!("Issue #{seq} filed"),
-                    "For awareness only. Commander handles cleanup. Do not start a second worker.",
+                    "For awareness only. Construct handles cleanup. Do not start a second worker.",
                     &format!("issue:{seq}"),
                     now,
                 )?;
