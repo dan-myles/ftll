@@ -688,7 +688,14 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             } else {
                 motion::hover(tab, p.accent)
             };
-            strip = strip.child(motion::between(wire(tab, n)));
+            // Only the batch crumb joins an existing strip. The permanent
+            // labels must already be readable when the compact strip goes.
+            let tab = wire(tab, n);
+            strip = strip.child(if n == 7 {
+                motion::between(tab)
+            } else {
+                motion::cut(tab)
+            });
         }
         strip
     }
