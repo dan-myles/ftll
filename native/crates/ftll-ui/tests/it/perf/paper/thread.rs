@@ -424,3 +424,71 @@ fn recovery_actions_rest_after_loading_or_continuing() {
     page_budget("state-thread-loading", "transcript-empty", Activity::Loading);
     page_budget("state-resume-started", "live-resuming", Activity::Resuming);
 }
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::thread::composer_queue -- --nocapture --test-threads=1"
+)]
+fn composer_queue_and_delivery_rest_until_the_next_update() {
+    use ftll_client::Topic;
+    use ftll_protocol::Event;
+    use ftll_ui::motion;
+
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("composer-queue-paused", "queued-error-q2"),
+        ("composer-undelivered", "undelivered-u1"),
+        ("composer-limits", "usage-limit"),
+        ("composer-limits-resuming", "resume-at-reset"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("composer-queue-returned", "queue-next", Activity::Thread);
+
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::composer::scenes::queue);
+        rt.frame(0.);
+        let draft = rt.state.composer.draft.text.clone();
+        let view = rt.state.thread().unwrap();
+        let seq = view.seq.0;
+        let reply = view.items.last().unwrap();
+        let thread = reply.thread.clone();
+        let item = reply.id.clone();
+        let mut frames = Vec::with_capacity(120);
+        for step in 1..=120 {
+            let change = motion::event(
+                Topic::Thread(thread.clone()),
+                seq + step,
+                Event::ItemTextAppended {
+                    thread: thread.clone(),
+                    item: item.clone(),
+                    text: format!(" Batch {step}."),
+                },
+            );
+            let start = Instant::now();
+            rt.update(move |s, tx| motion::apply(s, change, tx));
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+            if step == 1 || step == 120 {
+                let tail = format!("Batch {step}.");
+                assert!(
+                    rt.elements().iter().any(|e| !e.exiting
+                        && e.visible[3] > 0.
+                        && e.text.as_ref().is_some_and(|t| t.ends_with(&tail))),
+                    "missing {tail}"
+                );
+                assert!(rt.find("queued-down-q1").is_some() && rt.find("queued-up-q2").is_some());
+                assert_eq!(rt.state.composer.draft.text, draft);
+            }
+        }
+        *run = emit_spread("composer.queue.stream", 2, &mut frames).1;
+        super::finish_thread(&mut rt);
+        rests(&mut rt, "queue after streaming");
+        assert_eq!(rt.state.thread().unwrap().queue.len(), 2);
+        assert!(rt.find("queue-next").is_some());
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "queue stream {runs:?}");
+}
