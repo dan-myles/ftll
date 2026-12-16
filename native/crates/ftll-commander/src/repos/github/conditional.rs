@@ -74,9 +74,9 @@ impl GitHub {
                 };
                 let key = get.cache_key();
                 let cached = self.cache.get(request.scope, key, ftll_store::now()).await;
-                let mut status = 0;
-                let response = self.send_record(&get, Some((key, cached)), &mut status).await?;
-                unchanged &= status == 304;
+                let mut receipt = super::Receipt::default();
+                let response = self.send_record(&get, Some((key, cached)), &mut receipt).await?;
+                unchanged &= receipt.status == 304;
                 digest.update(key);
                 digest.update(Sha256::digest(response.to_string().as_bytes()));
                 if i == 0 {

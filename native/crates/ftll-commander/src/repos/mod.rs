@@ -28,10 +28,13 @@ pub struct Repos {
 impl Repos {
     /// With no token until [`token`] gives the client its source.
     pub fn new(data: &Path) -> Repos {
+        let mirrors = mirror::Mirrors::new(data);
+        let mut github = github::GitHub::persistent(data);
+        github.heads = mirrors.heads.clone();
         Repos {
-            mirrors: mirror::Mirrors::new(data),
+            mirrors,
             actions: Default::default(),
-            github: github::GitHub::persistent(data),
+            github,
         }
     }
 }
@@ -240,31 +243,44 @@ pub async fn copy_for_thread(
     Ok(())
 }
 
-/// Revisit only mirrors with thread activity in the past day. Wait a full interval on
-/// startup and between passes, so resuming after sleep never makes up missed fetches.
+/// Open pull requests share a fetch per repository each minute. Every half hour,
+/// also revisit other mirrors active in the last day. Never catch up missed passes.
 pub(crate) async fn refresh_recent(owner: Weak<Commander>) {
+    use futures_util::{StreamExt, stream};
+    let mut last = Instant::now();
     loop {
-        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
         let Some(commander) = owner.upgrade() else { return };
         let Ok(shell) = commander.read(|core| core.shell_snapshot()).await else {
             continue;
         };
-        let since = ftll_store::now() - 24 * 60 * 60 * 1000;
-        let recent: std::collections::HashSet<_> = shell
-            .threads
-            .into_iter()
-            .filter(|t| t.updated_at >= since)
-            .map(|t| t.project)
-            .collect();
-        for project in shell.projects {
-            if !project.sidebar.scratch
-                && recent.contains(&project.id)
-                && let (Some(key), Some(url)) = (project.repo, project.remote)
-                && RepoKey::remote(&url).as_ref() == Some(&key)
+        let general = last.elapsed() >= Duration::from_secs(30 * 60);
+        if general {
+            last = Instant::now();
+        }
+        let now = ftll_store::now();
+        let mut recent = std::collections::HashSet::new();
+        for thread in shell.threads {
+            if (general && thread.updated_at >= now - 24 * 60 * 60 * 1000)
+                || thread.pr.is_some_and(|pr| pr.state.is_open())
             {
-                commander.repos().mirrors.refresh_existing(&key, &url).await;
+                recent.insert(thread.project);
             }
         }
+        let mirrors = &commander.repos().mirrors;
+        let projects = shell.projects.into_iter().filter_map(|p| {
+            if p.sidebar.scratch || !recent.contains(&p.id) {
+                return None;
+            }
+            let (key, url) = (p.repo?, p.remote?);
+            (RepoKey::remote(&url).as_ref() == Some(&key) && (general || key.parts().0 == "github.com"))
+                .then_some((key, url))
+        });
+        stream::iter(projects)
+            .for_each_concurrent(mirror::MAX_FETCHES, |(key, url)| async move {
+                mirrors.refresh_existing(&key, &url).await;
+            })
+            .await;
     }
 }
 

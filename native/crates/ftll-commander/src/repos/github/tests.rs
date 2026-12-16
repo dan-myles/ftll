@@ -73,6 +73,8 @@ async fn disk_reads_expire_and_a_late_writer_cannot_undo_invalidation() {
     let cache = Cache::new(path.clone());
     let entry = |at| Entry {
         at,
+        verified: at,
+        poll_after: 0,
         etag: None,
         modified: None,
         body: b"{}".to_vec(),
@@ -208,6 +210,8 @@ async fn slots_and_conditional_reads_are_shared_but_accounts_and_mutations_are_i
 pub(super) struct Forge {
     pub(super) edit: AtomicU64,
     pub(super) documents: Mutex<Vec<String>>,
+    pub(super) feed: Mutex<Option<Value>>,
+    pub(super) denied: std::sync::atomic::AtomicBool,
     pub(super) pages: Mutex<Vec<(String, bool)>>,
 }
 
@@ -243,7 +247,32 @@ impl Forge {
             .header("x-ratelimit-reset", "4102444800");
         let edit = self.edit.load(Ordering::Relaxed);
         let sha = "a".repeat(40);
-        let payload = if r.uri().path() == "/graphql" {
+        let path = r.uri().path();
+        let payload = if path.ends_with("/events") || path == "/notifications" {
+            let personal = path == "/notifications";
+            let conditional = if personal {
+                "if-modified-since"
+            } else {
+                "if-none-match"
+            };
+            let hit = r.headers().contains_key(conditional);
+            lock(&self.pages).push((path.into(), hit));
+            response = response
+                .header("x-poll-interval", "120")
+                .header("etag", r#""feed""#)
+                .header("last-modified", "Wed, 16 Dec 2026 01:02:03 GMT");
+            if personal && self.denied.load(Ordering::Relaxed) {
+                return response
+                    .status(403)
+                    .body(Full::new(Bytes::from_static(b"{}")))
+                    .unwrap();
+            }
+            match lock(&self.feed).take() {
+                Some(rows) => rows,
+                None if hit => return response.status(304).body(Full::new(Bytes::new())).unwrap(),
+                None => json!([]),
+            }
+        } else if path == "/graphql" {
             let input: Value =
                 serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
             let query = input["query"].as_str().unwrap();

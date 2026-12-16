@@ -31,16 +31,16 @@ impl Shape {
 
     fn selection(self) -> &'static str {
         match self {
-            Self::Pull => "pullRequest(number:$number) { ...ThreadFields ...WatchFields }",
+            Self::Pull => "isPrivate pullRequest(number:$number) { ...ThreadFields ...WatchFields }",
             Self::Inspect => {
-                "pullRequest(number:$number) { ...ThreadFields ...WatchFields additions deletions changedFiles }"
+                "isPrivate pullRequest(number:$number) { ...ThreadFields ...WatchFields additions deletions changedFiles }"
             }
             Self::Head => {
                 "pullRequests(states:OPEN,headRefName:$branch,first:5) { nodes { number headRefName isCrossRepository } }"
             }
             Self::Fingerprint => "pullRequest(number:$number) { ...WatchFields }",
             Self::Autopilot => {
-                "defaultBranchRef { name } pullRequest(number:$number) { ...AutopilotFields ...WatchFields }"
+                "isPrivate defaultBranchRef { name } pullRequest(number:$number) { ...AutopilotFields ...WatchFields }"
             }
         }
     }
@@ -48,7 +48,7 @@ impl Shape {
 
 const THREAD: &str = r#"
 fragment ThreadFields on PullRequest {
-  number url title state isDraft headRefName baseRefName headRefOid reviewDecision
+  number url title state closedAt isDraft headRefName baseRefName headRefOid reviewDecision
   author { login } body isCrossRepository
   commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
     ... on CheckRun { name status conclusion detailsUrl startedAt completedAt }
@@ -299,7 +299,7 @@ impl GitHub {
                 .await;
         }
         let result = self
-            .cached_pull(&request, shape, variables.clone(), ftll_store::now())
+            .cached_pull(&request, shape, variables.clone(), ftll_store::now(), false)
             .await?;
         if shape != Shape::Head || result.get("errors").is_some() {
             return Ok(result);
@@ -326,7 +326,7 @@ impl GitHub {
             Shape::Pull
         };
         let item = self
-            .cached_pull(&request, detail, args, ftll_store::now())
+            .cached_pull(&request, detail, args, ftll_store::now(), false)
             .await?;
         if item.get("errors").is_some() {
             return Ok(item);
@@ -346,7 +346,22 @@ impl GitHub {
         ))
     }
 
-    async fn cached_pull(&self, request: &Request, shape: Shape, variables: Value, now: i64) -> Answer {
+    /// A branch event or a user's decision must bypass the timer, including a
+    /// sweep running concurrently. Immutable compare results can still be reused.
+    pub(crate) async fn wake_pull(&self, variables: Value) -> Answer {
+        let request = self.request(Class::Watch, "/graphql", Some(Value::Null)).await;
+        self.cached_pull(&request, Shape::Autopilot, variables, ftll_store::now(), true)
+            .await
+    }
+
+    async fn cached_pull(
+        &self,
+        request: &Request,
+        shape: Shape,
+        variables: Value,
+        now: i64,
+        wake: bool,
+    ) -> Answer {
         use sha2::{Digest, Sha256};
         use std::sync::atomic::Ordering;
         let scope = request.scope;
@@ -362,35 +377,42 @@ impl GitHub {
             .finalize()
             .into();
         let generation = request.account.revision.load(Ordering::Acquire);
-        let flight = self.flight(key, generation, request.class);
+        let flight = if wake {
+            Arc::new(OnceCell::new())
+        } else {
+            self.flight(key, generation, request.class)
+        };
         flight
             .get_or_init(|| async {
                 let cached = self.cache.get(scope, key, now).await;
                 let mut validators = None;
                 if !interactive
+                    && !wake
                     && let Some(entry) = &cached.entry
                     && let Ok(last) = serde_json::from_slice::<Value>(&entry.body)
                 {
                     let age = now - entry.at;
-                    // An explicit Autopilot wake must recheck the signal, even when
-                    // there was a read seconds ago. The comparison is immutable.
-                    let ttl = if shape == Shape::Head
+                    let checked = entry.at.max(entry.verified.min(now));
+                    let missing = (shape == Shape::Pull
                         && last
-                            .pointer("/data/repository/pullRequests/nodes")
-                            .and_then(Value::as_array)
-                            .is_some_and(Vec::is_empty)
-                    {
-                        300_000
-                    } else {
-                        60_000
-                    };
-                    if shape != Shape::Autopilot && age < ttl * self.interval_scale() {
+                            .pointer("/data/repository/pullRequest")
+                            .is_some_and(Value::is_null))
+                        || (shape == Shape::Head
+                            && last
+                                .pointer("/data/repository/pullRequests/nodes")
+                                .and_then(Value::as_array)
+                                .is_some_and(Vec::is_empty));
+                    let ttl = if missing { 900_000 } else { 60_000 };
+                    if age < 30 * 60_000 && now - checked < ttl * self.interval_scale() {
                         return Ok(Arc::new(last));
                     }
                     if matches!(shape, Shape::Pull | Shape::Autopilot)
                         && age < 30 * 60_000
                         && let Some(previous) = signal(&last)
                     {
+                        if !self.needs_read(request, &variables, &last, checked, now).await? {
+                            return Ok(Arc::new(last));
+                        }
                         if shape == Shape::Pull && self.prefer_rest(request, now) {
                             let check = self.revalidate(request, &variables, &previous).await?;
                             if age < 5 * 60_000
@@ -409,6 +431,7 @@ impl GitHub {
                             if fingerprint.get("errors").is_none()
                                 && signal(&fingerprint).as_ref() == Some(&previous)
                             {
+                                self.cache.verified(scope, key, entry.at, now).await;
                                 return Ok(Arc::new(last));
                             }
                         }
@@ -420,6 +443,8 @@ impl GitHub {
                 {
                     let entry = super::Entry {
                         at: now,
+                        verified: now,
+                        poll_after: 0,
                         etag: validators,
                         modified: None,
                         body,
@@ -517,8 +542,15 @@ mod tests {
         let github = fake.start().await;
         let request = github.request(Class::Watch, "/graphql", Some(Value::Null)).await;
         let now = ftll_store::now();
-        let read =
-            |minute: i64| github.cached_pull(&request, Shape::Pull, variables(42), now + minute * 60_000i64);
+        let read = |minute: i64| {
+            github.cached_pull(
+                &request,
+                Shape::Pull,
+                variables(42),
+                now + minute * 60_000i64,
+                false,
+            )
+        };
         let first = read(0).await.unwrap();
         assert_eq!(read(1).await.unwrap(), first);
         assert_eq!(github.sent(), 2);

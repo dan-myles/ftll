@@ -39,7 +39,7 @@ async fn fresh(c: &Commander, w: &Work) -> StepResult<Observation> {
     if !w.check(c).await {
         return Err(Outcome::Later);
     }
-    match observe::read(&c.repos().github, &w.binding, w.started, Class::Action).await {
+    match observe::read(&c.repos().github, &w.binding, w.started, Class::Action, false).await {
         observe::Read::Open(v) if w.check(c).await => Ok(v),
         observe::Read::Closed => Err(Outcome::Check),
         _ => Err(Outcome::Later),
