@@ -1163,7 +1163,8 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     assert!(rt.find("connect-step").is_some() && rt.find("connect-dialog").is_none());
     rt.update(|s: &mut State, _| crate::machines::scenes::found(s));
     rt.frame(1.0 / 60.0);
-    rt.click("nearby-ask-0");
+    let id = rt.state.machines.connect.as_ref().unwrap().nearby[0].id;
+    rt.click(&format!("nearby-ask-{id}"));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-waiting").is_some(), "the live line");
     rt.update(|s: &mut State, _| s.joined(1, Err("The construct denied this device.".into())));

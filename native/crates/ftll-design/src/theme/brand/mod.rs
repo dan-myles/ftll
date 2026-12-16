@@ -177,7 +177,10 @@ pub fn launch(th: &Theme, progress: f32, reduced: bool) -> El {
         .key("brand-launch-wordmark")
         .w_frac(438. / 1440.)
         .h_frac(162. / 900.)
-        .opacity(word * word * (3. - 2. * word));
+        // The launch clock already eases the ink. A second spring here would
+        // keep the last frame dim when the title bar takes over.
+        .opacity(word * word * (3. - 2. * word))
+        .opacity_motion(rune::Anim::INSTANT);
     rune::col()
         .key("brand-launch")
         .w_full()

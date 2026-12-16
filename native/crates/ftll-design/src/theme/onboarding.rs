@@ -25,6 +25,19 @@ pub fn theme(th: &Theme) -> Theme {
     }
 }
 
+/// Start the long trip from the centre at rest. A spring's first step at
+/// this distance would already carry the wordmark past its last dots.
+pub fn title_mark(th: &Theme) -> El {
+    brand::wordmark(th, 61.)
+        .key("onboarding-mark")
+        .matched("launch-to-setup")
+        .matched_motion(rune::Curve::tween(
+            motion::GLIDE.duration,
+            rune::Easing::EASE_IN_OUT,
+        ))
+        .ml(76.)
+}
+
 pub fn heading(th: &Theme, title: impl Into<String>) -> El {
     text::para(th, title, brand::geist(44., 300., 48.).tracking(-1.54)).color(th.ink)
 }

@@ -131,8 +131,14 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
     // Welcome, the link and the receipt share a setup step. Replace the
     // whole form together, without resetting the field as its text changes.
     let form = if let Some(c) = &s.machines.connect {
-        if c.asking.is_some() {
-            "asking"
+        if let Some(ask) = &c.asking {
+            if ask.failed.is_some() {
+                "declined"
+            } else if ask.words.is_some() {
+                "phrase"
+            } else {
+                "asking"
+            }
         } else if c.busy.is_some() {
             "pairing"
         } else {
@@ -178,13 +184,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
                 .h(size::BAR)
                 .center_y()
                 .px(space::X6)
-                .child(
-                    brand::wordmark(th, 61.)
-                        .key("onboarding-mark")
-                        .matched("launch-to-setup")
-                        .matched_motion(motion::GLIDE)
-                        .ml(76.),
-                )
+                .child(paper::title_mark(th))
                 .child(el().grow(1.))
                 .children((!simple).then(|| {
                     Button::new(th.tr("Set up later"))
@@ -453,6 +453,7 @@ fn pair(s: &State, th: &Theme) -> El {
             .on_press(State::connect)
     };
     let input = row()
+        .key("connect-input")
         .w_full()
         .pl(space::X4)
         .pr(space::X2)
@@ -472,12 +473,12 @@ fn pair(s: &State, th: &Theme) -> El {
                 .color(th.ink2)
                 .pb(space::X2),
         )
-        .children(connect.nearby.iter().enumerate().map(|(i, n)| {
+        .children(connect.nearby.iter().map(|n| {
             let name = n.name.clone();
             let id = n.id;
             let ask = motion::hover(
                 row()
-                    .key(format!("nearby-ask-{i}"))
+                    .key(format!("nearby-ask-{id}"))
                     .w_full()
                     .min_h(size::STEP)
                     .gap(space::X3)
@@ -507,10 +508,10 @@ fn pair(s: &State, th: &Theme) -> El {
                     s.ask_nearby(index);
                 }
             });
-            // Discovery can remove the first machine while a later one stays.
-            // Keep the action's public index, but move the row by device ID.
-            motion::unfold(col().key(format!("nearby-{id}")).w_full().child(ask))
+            // The index changes when a preceding machine drops off the network.
+            motion::unfold(ask)
         }));
+    let found = motion::unfold_late(found);
     let form = if nearby {
         form.child(found).child(input)
     } else {
@@ -524,7 +525,7 @@ fn pair(s: &State, th: &Theme) -> El {
             .map(|e| parts::failure(th, e.clone()).key("connect-error")),
     )
     .child(
-        row().child(
+        row().key("connect-back").child(
             theme::button_keys(
                 th,
                 "connect-cancel",
