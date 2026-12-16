@@ -123,8 +123,6 @@ impl When {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Of<'a> {
     Project(&'a Project),
-    /// Threads in scratch folders.
-    Scratch,
     When(When),
     // Working section (N1)
     /// Unpinned threads whose agent is working, from every project.
@@ -152,7 +150,6 @@ pub enum Head {
         icon: Option<ftll_protocol::sidebar::ProjectIcon>,
         needs_init: bool,
     },
-    Scratch,
     When(When),
     // Working section (N1)
     Working,
@@ -173,7 +170,6 @@ impl GroupHead {
     pub fn id(&self) -> Option<ProjectId> {
         match &self.of {
             Head::Project { id, .. } => Some(id.clone()),
-            Head::Scratch => Some(SCRATCH.into()),
             Head::When(_) | Head::Working | Head::Named(_) => None,
         }
     }
@@ -181,7 +177,6 @@ impl GroupHead {
     pub fn title(&self) -> String {
         match &self.of {
             Head::Project { name, .. } => name.clone(),
-            Head::Scratch => "Scratch".into(),
             Head::When(w) => w.title().into(),
             Head::Working => WORKING.into(),
             Head::Named(name) => name.clone(),
@@ -213,7 +208,6 @@ impl Group<'_> {
                     icon: p.sidebar.icon,
                     needs_init: p.git == Some(false) && !p.sidebar.scratch,
                 },
-                Of::Scratch => Head::Scratch,
                 Of::When(w) => Head::When(w),
                 Of::Working => Head::Working,
                 Of::Named(name) => Head::Named(name.to_owned()),
@@ -232,7 +226,6 @@ impl Group<'_> {
     pub fn id(&self) -> Option<ProjectId> {
         match self.of {
             Of::Project(p) => Some(p.id.clone()),
-            Of::Scratch => Some(SCRATCH.into()),
             Of::When(_) | Of::Working | Of::Named(_) => None,
         }
     }
@@ -240,7 +233,6 @@ impl Group<'_> {
     pub fn title(&self) -> String {
         match self.of {
             Of::Project(p) => p.name.clone(),
-            Of::Scratch => "Scratch".into(),
             Of::When(w) => w.title().into(),
             Of::Working => WORKING.into(),
             Of::Named(name) => name.to_owned(),
@@ -321,6 +313,11 @@ impl<'a> Layout<'a> {
             }
             if sidebar.glance(thread).is_some_and(Glance::needs_you) {
                 inbox.push(thread);
+            }
+            // Commander and its errands have their own entry point. Their approvals still
+            // belong in the Inbox, including while Commander is paused.
+            if scratch(&thread.project) {
+                continue;
             }
             match shelf {
                 Shelf::Snoozed { .. } => snoozed.push(thread),
@@ -412,12 +409,7 @@ impl<'a> Layout<'a> {
             Grouping::Project => {
                 let mut by: HashMap<&ProjectId, (Vec<&Thread>, Vec<&Thread>)> = HashMap::new();
                 for thread in listed {
-                    let key = if scratch(&thread.project) {
-                        None
-                    } else {
-                        Some(&thread.project)
-                    };
-                    let entry = by.entry(key.unwrap_or(&thread.project)).or_default();
+                    let entry = by.entry(&thread.project).or_default();
                     if thread.sidebar.shelf == Shelf::Pinned {
                         entry.0.push(thread);
                     } else {
@@ -433,21 +425,6 @@ impl<'a> Layout<'a> {
                     threads.sort_by(by_place);
                     groups.push(Group {
                         of: Of::Project(project),
-                        pinned,
-                        threads,
-                    });
-                }
-                // Whatever is left is in scratch folders.
-                let (mut pinned, mut threads): (Vec<&Thread>, Vec<&Thread>) = (Vec::new(), Vec::new());
-                for (_, (p, t)) in by {
-                    pinned.extend(p);
-                    threads.extend(t);
-                }
-                pinned.sort_by(by_place);
-                threads.sort_by(by_place);
-                if !pinned.is_empty() || !threads.is_empty() {
-                    groups.push(Group {
-                        of: Of::Scratch,
                         pinned,
                         threads,
                     });
@@ -535,9 +512,6 @@ impl<'a> Layout<'a> {
         self.order.get(at).copied()
     }
 }
-
-/// The id the scratch group collapses under; no real project has it.
-pub const SCRATCH: &str = "scratch";
 
 #[cfg(test)]
 mod tests {
@@ -636,11 +610,8 @@ mod tests {
         let shell = sample();
         let layout = Layout::new(&shell, &Sidebar::default());
         let titles: Vec<String> = layout.groups.iter().map(Group::title).collect();
-        assert_eq!(titles, ["b", "a", "Scratch"], "pinned first; scratch last");
-        assert_eq!(
-            ids(&layout),
-            ["b1", "pin", "new", "ranked0", "ranked1", "scratch1"]
-        );
+        assert_eq!(titles, ["b", "a"], "only repos, pinned first");
+        assert_eq!(ids(&layout), ["b1", "pin", "new", "ranked0", "ranked1"]);
         assert_eq!(layout.snoozed.len(), 1);
         assert_eq!(layout.settled.len(), 1);
     }
@@ -652,10 +623,7 @@ mod tests {
         sidebar.collapsed.insert("b".into());
         sidebar.open_folds.insert(Fold::Settled);
         let layout = Layout::new(&shell, &sidebar);
-        assert_eq!(
-            ids(&layout),
-            ["pin", "new", "ranked0", "ranked1", "scratch1", "done"]
-        );
+        assert_eq!(ids(&layout), ["pin", "new", "ranked0", "ranked1", "done"]);
     }
 
     #[test]
@@ -672,7 +640,7 @@ mod tests {
         shell.threads[7].status = ThreadStatus::Failed;
         assert_eq!(ids(&Layout::new(&shell, &inbox)), ["b1", "ranked1"]);
         // The Threads view still lists them where they were.
-        let threads = ["b1", "pin", "new", "ranked0", "ranked1", "scratch1"];
+        let threads = ["b1", "pin", "new", "ranked0", "ranked1"];
         assert_eq!(ids(&Layout::new(&shell, &Sidebar::default())), threads);
         // Answered, it leaves the Inbox.
         shell.threads[1].status = ThreadStatus::Running;
@@ -698,7 +666,7 @@ mod tests {
         let layout = Layout::new(&shell, &sidebar);
         let titles: Vec<String> = layout.groups.iter().map(Group::title).collect();
         assert_eq!(titles, ["Recent", "Today", "Yesterday", "Earlier"]);
-        assert_eq!(ids(&layout), ["r1", "r2", "t", "y", "old"]);
+        assert_eq!(ids(&layout), ["r2", "t", "y", "old"]);
     }
 
     #[test]
@@ -706,13 +674,10 @@ mod tests {
         let shell = sample();
         let layout = Layout::new(&shell, &Sidebar::default());
         assert_eq!(layout.step(None, 1).map(ThreadId::as_str), Some("b1"));
-        assert_eq!(layout.step(None, -1).map(ThreadId::as_str), Some("scratch1"));
+        assert_eq!(layout.step(None, -1).map(ThreadId::as_str), Some("ranked1"));
         let pin = ThreadId::from("pin");
         assert_eq!(layout.step(Some(&pin), -5).map(ThreadId::as_str), Some("b1"));
         assert_eq!(layout.step(Some(&pin), 1).map(ThreadId::as_str), Some("new"));
-        assert_eq!(
-            layout.step(Some(&pin), 50).map(ThreadId::as_str),
-            Some("scratch1")
-        );
+        assert_eq!(layout.step(Some(&pin), 50).map(ThreadId::as_str), Some("ranked1"));
     }
 }

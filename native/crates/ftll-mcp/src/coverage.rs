@@ -249,6 +249,7 @@ Settings › Updates",
     // Board: a thread's own `project_board`, the caller from its link.
     // The Chief of Staff (C1)
     ("chief.snapshot", Action("chief", "today")),
+    ("chief.activity", Action("chief", "activity")),
     ("chief.errand", Action("chief", "errand")),
     (
         "chief.open",
@@ -433,6 +434,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.jump.7", VIEW),
     ("thread.jump.8", VIEW),
     ("thread.jump.9", VIEW),
+    ("chief.open", VIEW),
+    ("chief.pause", Excluded("only a person may pause Commander")),
     ("navigation.back", VIEW),
     ("navigation.forward", VIEW),
     ("view.inbox", Action("queue", "list")),

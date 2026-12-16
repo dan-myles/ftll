@@ -78,7 +78,6 @@ pub const HEADER: f32 = 28.0;
 /// the time.
 pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     let title = match &group.of {
-        Head::Scratch => th.tr("Scratch").to_owned(),
         Head::When(w) => th.tr(w.title()).to_owned(),
         Head::Working => th.tr("Working").to_owned(),
         Head::Project {

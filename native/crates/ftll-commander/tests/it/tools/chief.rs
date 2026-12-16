@@ -707,3 +707,83 @@ async fn errands_use_separate_folders_and_report_once_even_at_the_limit() {
         .unwrap();
     assert!(saved.contains("after its deadline"), "{saved}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commander_owns_its_notices_and_the_user_owns_its_orders() {
+    use ftll_protocol::{captain, queue};
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let app = &mut world.app;
+    let (sent, error) = agent(
+        app,
+        &world.commander,
+        &chief,
+        "project_hub",
+        json!({
+            "action": "notify_user", "title": "Ship today?", "options": ["Ship", "Wait"], "recommended": 0,
+            "reason": "The release is ready"
+        }),
+    )
+    .await;
+    assert!(!error, "{sent}");
+    let key = world
+        .commander
+        .read(|core| {
+            ftll_commander::queue::snapshot(core, ftll_store::now())
+                .unwrap()
+                .0
+                .entries
+                .into_iter()
+                .find(|e| e.title == "Ship today?")
+                .unwrap()
+                .key
+        })
+        .await;
+    for _ in 0..2 {
+        app.command(Command::Queue(queue::Command::Answer {
+            entry: key.clone(),
+            answer: queue::Answer::Text { text: "Wait".into() },
+        }))
+        .await
+        .unwrap();
+    }
+    let db = rusqlite::Connection::open(world_db(&world.root)).unwrap();
+    let n: i64 = db.query_row(
+        "SELECT count(*) FROM captain_inbox WHERE captain = 'chief' AND origin = ?1 AND summary LIKE '%Wait%'",
+        [&key], |row| row.get(0)).unwrap();
+    assert_eq!(n, 1);
+    let Ok(Reply::Chief(wire::Reply::Activity { entries })) =
+        app.command(Command::Chief(wire::Command::Activity)).await
+    else {
+        panic!("no activity")
+    };
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.action == "notify_user" && e.reason == "The release is ready")
+    );
+    app.command(Command::Captain(captain::Command::DriveWrite {
+        captain: captain::CaptainId(wire::ID.into()),
+        path: wire::PROFILE.into(),
+        text: "I prefer short briefs.".into(),
+        expected_revision: 0,
+    }))
+    .await
+    .unwrap();
+    for path in [wire::PROFILE, captain::AGENTS] {
+        let (reply, error) = agent(
+            app,
+            &world.commander,
+            &chief,
+            "captain_drive",
+            json!({"action":"write", "path":path, "text":"overwrite", "expected_revision":1}),
+        )
+        .await;
+        assert!(error && reply.contains("Only you"), "{reply}");
+        let (reply, error) = agent(
+            app, &world.commander, &chief, "swarm",
+            json!({"action":"drive_write", "captain":wire::ID, "path":path, "text":"overwrite", "expected_revision":1}),
+        ).await;
+        assert!(error && reply.contains("Only you"), "{reply}");
+    }
+}

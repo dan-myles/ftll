@@ -56,7 +56,7 @@ pub const CREW_QUOTE: usize = 2_000;
 /// Whether `path` names a Drive file: one of the root files, or a Markdown file one level inside
 /// a Drive folder, plain characters only.
 pub fn check_path(path: &str) -> Result<(), String> {
-    if ROOT_FILES.contains(&path) {
+    if ROOT_FILES.contains(&path) || path == crate::chief::PROFILE {
         return Ok(());
     }
     let bad = || {

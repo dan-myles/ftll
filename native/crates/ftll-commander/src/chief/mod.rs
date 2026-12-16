@@ -199,8 +199,8 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
     })
 }
 
-/// The chief as clients see it.
-pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Chief> {
+/// The hub stream announces placement, rotation, pauses and new revisions.
+pub fn presence(core: &Core) -> crate::Result<Option<wire::Presence>> {
     let conn = core.conn();
     let row = crate::captain::load(conn, &id())?;
     let made = project(conn)?;
@@ -210,7 +210,10 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Chief> {
                 conn.query_row("SELECT EXISTS (SELECT 1 FROM chief WHERE id = 1)", [], |r| {
                     r.get(0)
                 })?;
-            if starting { State::Starting } else { State::Off }
+            if !starting {
+                return Ok(None);
+            }
+            State::Starting
         }
         (Some(_), None) => State::Starting,
         (Some(_), Some(_)) if paused(conn)? => State::Paused,
@@ -221,11 +224,24 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Chief> {
             None => State::NoHost,
         },
     };
-    Ok(Chief {
+    Ok(Some(wire::Presence {
+        drive_revision: crate::captain::drive::summary(conn, &id())?.revision,
+        audit_revision: conn.query_row("SELECT coalesce(max(id), 0) FROM chief_audit", [], |r| r.get(0))?,
         state,
         thread: row.as_ref().and_then(|r| r.thread.clone()),
         project: made,
         machine: row.as_ref().and_then(|r| r.machine.clone()),
+    }))
+}
+
+/// The chief as clients see it.
+pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Chief> {
+    let current = presence(core)?;
+    Ok(Chief {
+        state: current.as_ref().map_or(State::Off, |p| p.state),
+        thread: current.as_ref().and_then(|p| p.thread.clone()),
+        project: current.as_ref().and_then(|p| p.project.clone()),
+        machine: current.and_then(|p| p.machine),
         today: today(core, now)?,
         at: now,
     })
@@ -467,6 +483,11 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
         text.push_str(&laws.chars().take(1500).collect::<String>());
         text.push('\n');
     }
+    if let Some((_, profile)) = crate::captain::drive::current(core.conn(), &row.id, wire::PROFILE)? {
+        text.push_str("About the user (memory/USER.md):\n");
+        text.push_str(&profile.chars().take(1500).collect::<String>());
+        text.push('\n');
+    }
     Ok(text)
 }
 
@@ -556,6 +577,24 @@ async fn pause(
     Ok(())
 }
 
+fn activity(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<wire::Activity>> {
+    let mut statement = conn.prepare(
+        "SELECT action, target, summary, reason, outcome, at FROM chief_audit ORDER BY id DESC LIMIT ?1",
+    )?;
+    statement
+        .query_map([limit], |r| {
+            Ok(wire::Activity {
+                action: r.get(0)?,
+                target: r.get(1)?,
+                summary: r.get(2)?,
+                reason: r.get(3)?,
+                outcome: r.get(4)?,
+                at: r.get(5)?,
+            })
+        })?
+        .collect()
+}
+
 /// Answers a client's `chief.*`.
 pub async fn command(
     commander: &Arc<Commander>,
@@ -564,6 +603,13 @@ pub async fn command(
 ) -> Result<ftll_protocol::Reply, RpcError> {
     match command {
         wire::Command::Snapshot => {}
+        wire::Command::Activity => {
+            let entries = commander
+                .read(|core| activity(core.conn(), 100))
+                .await
+                .map_err(internal)?;
+            return Ok(Reply::Chief(wire::Reply::Activity { entries }));
+        }
         wire::Command::Errand { spec } => {
             let id = errand::start(commander, id, spec).await?;
             return Ok(Reply::Chief(wire::Reply::Errand { id }));

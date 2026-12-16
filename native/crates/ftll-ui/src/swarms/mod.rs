@@ -61,10 +61,10 @@ impl State {
         swarm.open(self);
     }
 
-    /// Ask Commander to start one: Commander's conversation with a draft, once it lands (K2's
-    /// chief). Until then there is nothing to open, and the screen draws no such button.
+    /// Leave the request in the composer for the user to finish.
     pub fn ask_commander_for_swarm(&mut self) -> bool {
-        false
+        self.open_commander(true);
+        self.chief_selected()
     }
 }
 

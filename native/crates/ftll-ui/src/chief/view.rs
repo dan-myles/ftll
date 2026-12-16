@@ -1,0 +1,543 @@
+//! The conversation and its trailing inspector, after Paper's Commander page.
+
+use ftll_protocol::{ThreadStatus, chief as wire};
+use rune::{El, ScrollSpec, col, row, text_input};
+
+use super::Tab;
+use crate::app::State;
+use crate::hub::overview::tokens;
+use crate::i18n::Translate;
+use crate::theme::parts::{self, Tone};
+use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
+
+const WIDTH: f32 = 374.0;
+
+fn status(s: &State) -> wire::State {
+    s.chief
+        .snapshot
+        .as_ref()
+        .map(|c| c.state)
+        .or_else(|| s.store.hubs.chief.as_ref().map(|p| p.state))
+        .unwrap_or(wire::State::Off)
+}
+
+pub fn nav_version(s: &State) -> (bool, u8, bool) {
+    let waiting = s
+        .store
+        .queue
+        .as_ref()
+        .is_some_and(|q| q.entries.iter().any(|e| crate::queue::from_chief(s, e)));
+    (
+        s.chief_visible(),
+        s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state) as u8,
+        waiting,
+    )
+}
+
+pub fn nav(s: &State, th: &Theme) -> El {
+    let (selected, _, waiting) = nav_version(s);
+    let state = s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state);
+    let mark = match state {
+        _ if waiting => Some(Status::Waiting),
+        wire::State::Working | wire::State::Starting => Some(Status::Running),
+        wire::State::NoHost | wire::State::Paused => Some(Status::Offline),
+        _ => None,
+    };
+    let tail = row()
+        .gap(space::X2)
+        .center_y()
+        .children(mark.map(|status| parts::mark(th, status)))
+        .children(
+            (state == wire::State::Paused).then(|| text::line(th, th.tr("Paused"), text::UI).color(th.ink2)),
+        )
+        .children(
+            s.keys
+                .label("chief.open")
+                .map(|keys| text::figure(th, keys).color(th.ink3)),
+        );
+    col().w_full().px(space::X3).py(space::X2).child(
+        parts::nav_row(th, "Commander", selected, Some(tail))
+            .key("chief-open")
+            .on_press(State::open_chief),
+    )
+}
+
+fn compact(s: &State, width: f32) -> bool {
+    width - s.side_width() - WIDTH < size::MAIN_MIN || s.git.open
+}
+
+pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let paused = s.chief_paused();
+    row()
+        .key("chief-title")
+        .h(size::BAR)
+        .w_full()
+        .px(space::X5)
+        .center_y()
+        .gap(space::X3)
+        .child(text::line(th, "Commander", text::READ_STRONG).color(th.ink))
+        .child(
+            text::clipped(th, crate::connection::commander(s), text::UI)
+                .color(th.ink3)
+                .grow(1.)
+                .shrink(),
+        )
+        .children(compact(s, window.0).then(|| {
+            theme::button(
+                th,
+                "chief-panel",
+                if s.chief.compact_panel {
+                    th.tr("Chat")
+                } else {
+                    th.tr("Overview")
+                },
+                Tone::Quiet,
+            )
+            .on_press(|s: &mut State| s.chief.compact_panel = !s.chief.compact_panel)
+        }))
+        .children((!s.chief.opening).then(|| {
+            if paused {
+                theme::button(th, "chief-resume", th.tr("Resume"), Tone::Primary)
+                    .on_press(|s: &mut State| s.control_chief(wire::Command::Resume))
+            } else {
+                theme::button(th, "chief-pause", th.tr("Pause"), Tone::Secondary).on_press(State::pause_chief)
+            }
+        }))
+}
+
+pub fn pause(s: &State, th: &Theme) -> El {
+    crate::widgets::solid_sheet(
+        th,
+        "chief-pause-sheet",
+        "chief-pause-glass",
+        |th| {
+            (s.chief.pause && s.chief_visible()).then(|| {
+            col().key("chief-pause-options").role("dialog").label(th.tr("Pause Commander"))
+                .w(size::DIALOG).gap(space::X4)
+                .child(text::line(th, th.tr("Pause Commander"), text::TITLE).color(th.ink))
+                .child(text::para(th, th.tr("Commander won’t start new work until you resume. What should happen to its running threads?"), text::READ).color(th.ink2))
+                .child(theme::button(th, "chief-keep", th.tr("Keep them running"), Tone::Primary)
+                    .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: false })))
+                .child(theme::button(th, "chief-stop", th.tr("Stop running work"), Tone::Secondary)
+                    .on_press(|s: &mut State| s.control_chief(wire::Command::Pause { stop_work: true })))
+                .child(theme::button(th, "chief-cancel", th.tr("Cancel"), Tone::Quiet)
+                    .on_press(|s: &mut State| s.chief.pause = false))
+        })
+        },
+        |s: &mut State| s.chief.pause = false,
+    )
+}
+
+pub fn escape(s: &mut State, key: &rune::KeyEvent) -> bool {
+    if s.chief.pause && key.key == rune::Key::Escape {
+        s.chief.pause = false;
+        return true;
+    }
+    false
+}
+
+pub fn conversation(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let narrow = compact(s, window.0);
+    let panel = !narrow || s.chief.compact_panel;
+    let mut page = col()
+        .key("chief")
+        .w_full()
+        .grow(1.)
+        .shrink()
+        .h(0.)
+        .children((!crate::thread::header_in_bar(s)).then(|| header(s, th, window)));
+    if let Some(error) = &s.chief.error {
+        page = page.child(
+            text::para(th, error.clone(), text::UI)
+                .color(th.fail)
+                .padding(space::X3),
+        );
+    }
+    if s.chief.opening {
+        let msg = if status(s) == wire::State::NoHost {
+            th.tr("No captain host is online.")
+        } else if s.chief.error.is_some() {
+            th.tr("Commander couldn’t open.")
+        } else {
+            th.tr("Opening Commander…")
+        };
+        return page.child(
+            col()
+                .grow(1.)
+                .w_full()
+                .center()
+                .gap(space::X4)
+                .child(text::line(th, msg, text::READ).color(th.ink2))
+                .children(s.chief.control.is_none().then(|| {
+                    theme::button(th, "chief-retry", th.tr("Try again"), Tone::Secondary)
+                        .on_press(State::open_chief)
+                })),
+        );
+    }
+    page.child(
+        row()
+            .w_full()
+            .grow(1.)
+            .shrink()
+            .h(0.)
+            .children((!narrow || !panel).then(|| {
+                col()
+                    .h_full()
+                    .grow(1.)
+                    .w(0.)
+                    .shrink()
+                    .child(crate::thread::view(s, th, window))
+            }))
+            .children(panel.then(|| inspector(s, th, narrow))),
+    )
+}
+
+fn inspector(s: &State, th: &Theme, narrow: bool) -> El {
+    let tabs = [Tab::Today, Tab::Memory, Tab::Activity];
+    let labels = [th.tr("Today"), th.tr("Memory"), th.tr("Activity")];
+    let strip = parts::tabs_within(
+        th,
+        "chief-tabs",
+        &labels,
+        s.chief.tab as usize,
+        f32::INFINITY,
+        |i, button| {
+            button
+                .key(format!("chief-tab-{i}"))
+                .on_press(move |s: &mut State| s.switch_chief_tab(tabs[i]))
+        },
+        |more, _| more,
+    );
+    let body = match s.chief.tab {
+        Tab::Today => today(s, th),
+        Tab::Memory => memory(s, th),
+        Tab::Activity => activity(s, th),
+    };
+    let pane = col()
+        .key("chief-inspector")
+        .h_full()
+        .fill(th.panel)
+        .border_sides(glass::LEFT, th.line)
+        .child(
+            row()
+                .w_full()
+                .px(space::X6)
+                .child(strip)
+                .border_sides(glass::BOTTOM, th.line),
+        )
+        .child(
+            col()
+                .key(format!("chief-scroll-{:?}", s.chief.tab))
+                .w_full()
+                .grow(1.)
+                .shrink()
+                .h(0.)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(body),
+        );
+    if narrow { pane.w_full() } else { pane.w(WIDTH) }
+}
+
+fn stack() -> El {
+    col().w_full().padding(space::X6).gap(space::X6)
+}
+
+fn title(th: &Theme, label: &str, tail: impl Into<String>) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(space::X2)
+        .child(text::line(th, label, text::SECTION).color(th.ink).grow(1.))
+        .child(text::figure(th, tail).color(th.ink3))
+}
+
+fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) -> El {
+    motion::hover(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .hit()
+            .w_full()
+            .min_h(size::ROW)
+            .gap(space::X2)
+            .center_y(),
+        th.hover,
+    )
+    .children(mark.map(|m| parts::mark(th, m)))
+    .child(
+        text::clipped(th, label, text::UI)
+            .color(th.ink2)
+            .grow(1.)
+            .shrink(),
+    )
+    .child(text::figure(th, tail).color(th.ink3))
+}
+
+fn section() -> El {
+    col().w_full().gap(space::X2)
+}
+
+fn date(at: i64, format: &str) -> String {
+    jiff::Timestamp::from_millisecond(at)
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime(format)
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn today(s: &State, th: &Theme) -> El {
+    let mut body = stack().child(title(th, th.tr("Today"), date(s.sidebar.now(), "%a, %b %-d")));
+    let Some(snapshot) = &s.chief.snapshot else {
+        return body;
+    };
+    let t = &snapshot.today;
+    if let Some(why) = &t.paused {
+        body = body.child(
+            text::para(th, localized!(th, "Paused · {why}", "En pausa · {why}"), text::UI).color(th.ink2),
+        );
+    }
+    let q = s.store.queue.as_ref();
+    let mut needs = section().child(title(
+        th,
+        th.tr("Needs you"),
+        q.map_or(t.waiting_on_you, |q| q.total).to_string(),
+    ));
+    for entry in q.into_iter().flat_map(|q| &q.entries).take(5) {
+        let key = entry.key.clone();
+        needs = needs.child(
+            link(
+                th,
+                format!("chief-decision-{key}"),
+                &entry.title,
+                &crate::hub::overview::ago(s.sidebar.now(), entry.at),
+                Some(Status::Waiting),
+            )
+            .on_press(move |s: &mut State| s.open_entry(key.clone())),
+        );
+    }
+    let running = s
+        .store
+        .shell
+        .threads
+        .iter()
+        .filter(|t| t.status == ThreadStatus::Running && Some(&t.project) != snapshot.project.as_ref());
+    let mut jobs = section().child(title(th, th.tr("Running"), running.clone().count().to_string()));
+    for thread in running.take(8) {
+        let id = thread.id.clone();
+        let machine = thread
+            .machine
+            .as_ref()
+            .map(|id| crate::machines::name_of(s, id))
+            .unwrap_or_default();
+        jobs = jobs.child(
+            link(
+                th,
+                format!("chief-job-{id}"),
+                &thread.title,
+                &machine,
+                Some(Status::Running),
+            )
+            .on_press(move |s: &mut State| s.select(id.clone())),
+        );
+    }
+    let mut issues = section().child(title(th, th.tr("Open issues"), t.issues.len().to_string()));
+    for (seq, _, name) in &t.issues {
+        let seq = *seq;
+        issues = issues.child(
+            link(th, format!("chief-issue-{seq}"), name, &format!("#{seq}"), None).on_press(
+                move |s: &mut State| {
+                    s.open_feedback();
+                    s.open_feedback_issue(seq);
+                },
+            ),
+        );
+    }
+    let fleet = section()
+        .child(title(
+            th,
+            th.tr("Fleet health"),
+            localized!(th, "{} online", "{} en línea", t.online),
+        ))
+        .child(
+            link(
+                th,
+                "chief-fleet".into(),
+                if t.offline == 0 && t.online > 0 {
+                    th.tr("All machines reachable")
+                } else {
+                    th.tr("Machines")
+                },
+                &if t.offline > 0 {
+                    localized!(th, "{} offline", "{} sin conexión", t.offline)
+                } else {
+                    String::new()
+                },
+                Some(if t.offline > 0 || t.online == 0 {
+                    Status::Offline
+                } else {
+                    Status::Online
+                }),
+            )
+            .on_press(State::open_machines),
+        );
+    let held = t.tokens.saturating_add(t.reserved);
+    let budget = section()
+        .child(title(
+            th,
+            th.tr("Daily budget"),
+            localized!(th, "{} of {}", "{} de {}", tokens(t.tokens), tokens(t.budget)),
+        ))
+        .child(parts::progress(
+            th,
+            0xc101,
+            held as f32 / t.budget.max(1) as f32,
+            false,
+            0,
+        ))
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "{} left · {} reserved",
+                    "Quedan {} · {} reservados",
+                    tokens(t.budget.saturating_sub(held)),
+                    tokens(t.reserved)
+                ),
+                text::UI,
+            )
+            .color(th.ink2),
+        );
+    body.child(needs)
+        .child(jobs)
+        .child(issues)
+        .child(fleet)
+        .child(budget)
+}
+
+fn memory(s: &State, th: &Theme) -> El {
+    let mut body = stack();
+    for (i, label) in [th.tr("About you"), th.tr("Standing orders")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut group = section().child(
+            row()
+                .w_full()
+                .center_y()
+                .child(text::line(th, label, text::SECTION).color(th.ink).grow(1.))
+                .children((s.chief.edit.is_none() && s.chief.files[i].is_some()).then(|| {
+                    theme::button(th, &format!("chief-edit-{i}"), th.tr("Edit"), Tone::Quiet)
+                        .on_press(move |s: &mut State| s.edit_memory(i))
+                })),
+        );
+        if let Some(edit) = s.chief.edit.as_ref().filter(|e| e.file == i) {
+            if edit.saving.is_some() {
+                group = group.child(text::para(th, th.tr("Saving…"), text::UI).color(th.ink2));
+            } else {
+                group = group
+                    .child(
+                        text_input(&edit.draft, th.text(text::UI))
+                            .key("chief-editor")
+                            .label(label)
+                            .return_inserts_newline(true)
+                            .w_full()
+                            .min_h(size::BAR * 4.)
+                            .color(th.ink)
+                            .padding(space::X3)
+                            .radius(radius::CONTROL)
+                            .fill(th.well)
+                            .border(1., th.line_strong)
+                            .on_edit(|s: &mut State| &mut s.chief.edit.as_mut().expect("editor open").draft),
+                    )
+                    .child(
+                        row()
+                            .gap(space::X2)
+                            .child(
+                                theme::button(th, "chief-save", th.tr("Save"), Tone::Primary)
+                                    .on_press(State::save_memory),
+                            )
+                            .child(
+                                theme::button(th, "chief-discard", th.tr("Cancel"), Tone::Quiet).on_press(
+                                    |s: &mut State| {
+                                        s.chief.edit = None;
+                                        s.chief.error = None;
+                                        s.refresh_tab();
+                                    },
+                                ),
+                            ),
+                    );
+            }
+        } else if let Some((_, file)) = &s.chief.files[i] {
+            let words = if file.is_empty() {
+                th.tr("Nothing saved yet.")
+            } else {
+                file
+            };
+            group = group.child(text::para(th, words, text::UI).color(th.ink2));
+        }
+        body = body.child(group);
+    }
+    body
+}
+
+fn activity(s: &State, th: &Theme) -> El {
+    let mut body = stack().child(title(th, th.tr("Activity"), ""));
+    if s.chief.activity.is_empty() && s.chief.audit.is_none() {
+        body = body.child(text::para(th, th.tr("No activity yet."), text::UI).color(th.ink2));
+    }
+    for entry in &s.chief.activity {
+        let mut detail = col()
+            .w(0.)
+            .grow(1.)
+            .shrink()
+            .gap(space::X1)
+            .child(text::para(th, activity_title(th, entry), text::UI_STRONG).color(th.ink));
+        if let Some(target) = &entry.target {
+            detail = detail.child(text::para(th, target, text::UI).color(th.ink2));
+        }
+        if entry.reason != "(no reason given)" {
+            detail = detail.child(text::para(th, &entry.reason, text::UI).color(th.ink2));
+        }
+        body = body.child(
+            row()
+                .w_full()
+                .gap(space::X4)
+                .child(
+                    text::figure(
+                        th,
+                        date(
+                            entry.at,
+                            if date(entry.at, "%F") == date(s.sidebar.now(), "%F") {
+                                "%H:%M"
+                            } else {
+                                "%b %-d"
+                            },
+                        ),
+                    )
+                    .color(th.ink3),
+                )
+                .child(detail.child(text::para(th, &entry.outcome, text::UI).color(th.ink3))),
+        );
+    }
+    body
+}
+
+fn activity_title(th: &Theme, entry: &wire::Activity) -> String {
+    if entry.summary != entry.action {
+        return entry.summary.clone();
+    }
+    match entry.action.as_str() {
+        "notify_user" => th.tr("Sent a notice"),
+        "thread.launch" => th.tr("Started a thread"),
+        "chief.errand" => th.tr("Started an errand"),
+        "chief.pause" => th.tr("Paused Commander"),
+        "chief.resume" => th.tr("Resumed Commander"),
+        _ => return entry.action.replace(['.', '_'], " "),
+    }
+    .to_owned()
+}

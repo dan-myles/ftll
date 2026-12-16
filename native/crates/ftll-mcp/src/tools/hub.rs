@@ -16,7 +16,7 @@ pub const NAME: &str = "project_hub";
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Your project's own tools, by `action`.\n\n\
-`notify_user` tells the user something or asks them to decide, without waiting: it returns at once, and the \
+Commander and project leads can call `notify_user` to report news or ask for a decision. It runs without waiting: it returns at once, and the \
 user's answer comes back later as an `outbox_answered` event in your inbox. Pick the level by what the user \
 must do: `silent` (only kept, for their catch-up brief), `digest` (gathered into one update every so often), \
 `attention` (waits for them in their Inbox; the default) or `urgent` (first in their Inbox, and it notifies \

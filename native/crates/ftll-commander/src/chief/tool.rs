@@ -55,22 +55,7 @@ async fn run(ctx: &Ctx, args: Args) -> Done {
             let limit = i64::from(limit.unwrap_or(20).clamp(1, 100));
             let rows = ctx
                 .commander
-                .read(move |core| {
-                    let mut statement = core.conn().prepare(
-                        "SELECT action, target, summary, reason, outcome, at FROM chief_audit ORDER BY id DESC LIMIT ?1",
-                    )?;
-                    let rows = statement.query_map(params![limit], |r| {
-                        Ok(json!({
-                            "action": r.get::<_, String>(0)?,
-                            "target": r.get::<_, Option<String>>(1)?,
-                            "summary": r.get::<_, String>(2)?,
-                            "reason": r.get::<_, String>(3)?,
-                            "outcome": r.get::<_, String>(4)?,
-                            "at": r.get::<_, i64>(5)?,
-                        }))
-                    })?;
-                    rows.collect::<rusqlite::Result<Vec<_>>>()
-                })
+                .read(move |core| super::activity(core.conn(), limit))
                 .await;
             match rows {
                 Ok(rows) => Done::fresh(ToolResult::json(&json!({ "activity": rows }))),

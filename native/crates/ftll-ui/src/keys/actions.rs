@@ -292,6 +292,22 @@ macro_rules! jump {
 }
 
 const NAVIGATION: &[Action] = &[
+    action(
+        "chief.open",
+        "Open Commander",
+        Group::Navigation,
+        &["mod+0"],
+        None,
+        |s, _| s.open_chief(),
+    ),
+    action(
+        "chief.pause",
+        "Pause Commander",
+        Group::Navigation,
+        &[],
+        None,
+        |s, _| s.pause_chief(),
+    ),
     // N2: F6 moves the keyboard between the window's regions.
     key_only(action(
         "focus.nextRegion",

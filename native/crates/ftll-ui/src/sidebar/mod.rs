@@ -266,7 +266,7 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
 
 /// A quiet entry at the end of the list, on the threads' rhythm: an icon in the icon column,
 /// words and a count, all muted.
-/// A project's name as lists show it: a scratch folder reads "Scratch", as its sidebar group does,
+/// A project's name as lists show it: a scratch folder reads "Scratch",
 /// never its dated folder id.
 pub fn project_label(s: &State, project: &ProjectId) -> Option<String> {
     s.store.shell.projects.iter().find(|p| &p.id == project).map(|p| {
@@ -477,6 +477,8 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
 fn version(s: &State, th: &Theme) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::chief::view::nav_version(s).hash(&mut h);
+    s.keys.keymap.generation.hash(&mut h);
     let shell = &s.store.shell;
     (
         shell.seq,
@@ -632,6 +634,7 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
             // Connection lamp (O2): which commander, and how, always, on its own row.
             .child(crate::connection::lamp(s, th))
             .children(crate::connection::card(s, th))
+            .child(crate::chief::view::nav(s, th))
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
                 theme::sheet(th, build(s, th))
@@ -694,6 +697,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                             .w(0.0)
                             .h_full()
                             .child(el().w_full().h(bar))
+                            .child(crate::chief::view::nav(s, th))
                             .child(build(s, th).w_full().grow(1.0).shrink().min_h(0.0)),
                     ),
             )

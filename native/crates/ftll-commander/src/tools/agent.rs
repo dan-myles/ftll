@@ -167,6 +167,19 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     if let Some(refusal) = crate::chief::outside_refusal(command) {
         return Err(ToolResult::error(refusal.message));
     }
+    // The app signs Drive commands as the user. An MCP command must never borrow
+    // that signature for Commander's human-edited files.
+    if let Command::Captain(ftll_protocol::captain::Command::DriveWrite { captain, path, .. }) = command
+        && captain.as_str() == crate::chief::ID
+        && matches!(
+            path.as_str(),
+            ftll_protocol::captain::AGENTS | ftll_protocol::chief::PROFILE
+        )
+    {
+        return Err(ToolResult::error(
+            "Only you can edit Commander’s profile and standing orders.",
+        ));
+    }
     let need = crate::auth::required(&Request::Command(command.clone()));
     let caller = match &act.agent {
         Agent::Outside(outside) => {

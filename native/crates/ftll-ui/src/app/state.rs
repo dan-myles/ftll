@@ -58,6 +58,8 @@ pub struct State {
     pub three_d: crate::three_d::ThreeD,
     // Swarms on the rail (B1)
     pub swarms: crate::swarms::SwarmsUi,
+    // Commander (C1)
+    pub chief: crate::chief::Ui,
     // Self-update (U6)
     /// The app taking its commander's build.
     pub app_update: crate::app_update::AppUpdate,
@@ -255,7 +257,13 @@ impl State {
         // N2: only a newly completed turn on the open thread can request a suggestion.
         let finished = self.suggestion_update(&update);
         let limit = crate::thread::recovery::observe(self, &update);
+        self.chief_update(&update);
+        let previous = swarms.then(|| self.store.hubs.chief.clone());
         self.store.apply(update);
+        if swarms || queue {
+            let previous = previous.unwrap_or_else(|| self.store.hubs.chief.clone());
+            self.chief_sync(previous.as_ref(), queue);
+        }
         if let Some((thread, limited)) = limit {
             self.note_limit(&thread, limited);
         }
@@ -297,6 +305,7 @@ impl State {
         if log.is_some() && self.store.log != log {
             // The selection named a thread in a log that's gone.
             self.selected = None;
+            self.chief = Default::default();
             self.sidebar.limited.clear();
             self.open_on_reply = None;
         }
@@ -454,6 +463,7 @@ impl State {
             }
             outbox.watch(thread.clone());
         }
+        self.leave_chief();
         // Fleet UI: opening a thread leaves the Machines screen.
         self.machines.open = false;
         // Issues agents file (I1): and the Issues screen.
