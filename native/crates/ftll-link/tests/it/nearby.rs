@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use ftll_link::iroh::{self, Relay, SecretKey};
 use ftll_link::nearby::{Browser, Seen, commander_data};
+use futures_util::StreamExt;
+use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_commander_on_the_lan_is_found_by_name() {
@@ -23,6 +25,30 @@ async fn a_commander_on_the_lan_is_found_by_name() {
     commander.set_user_data_for_address_lookup(commander_data("forge"));
     let other = bind(SecretKey::generate()).await;
 
+    // The fixture publishes its name asynchronously. Wait for a named announcement
+    // so the timed browser looks for a construct that is already advertising.
+    {
+        let lookup = MdnsAddressLookup::builder()
+            .advertise(false)
+            .service_name(iroh::MDNS_SERVICE)
+            .build(SecretKey::generate().public())
+            .unwrap();
+        let mut announcements = lookup.subscribe().await;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while let Some(event) = announcements.next().await {
+                if let DiscoveryEvent::Discovered { endpoint_info, .. } = event
+                    && endpoint_info.endpoint_id == commander.id()
+                    && endpoint_info.data.user_data().is_some()
+                {
+                    return;
+                }
+            }
+            panic!("the fixture stopped advertising");
+        })
+        .await
+        .expect("fixture advertised within 60 s");
+    }
+
     let mut browser = Browser::start().await.unwrap();
     let found = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -36,6 +62,7 @@ async fn a_commander_on_the_lan_is_found_by_name() {
     })
     .await
     .expect("found within 60 s");
+    eprintln!("FTLL fixture discovery reply time: {:?}", found.discovery_time);
     assert_eq!(found.name, "forge");
     assert_eq!(found.system, std::env::consts::OS);
     assert!(!found.addrs.is_empty(), "with its LAN addresses");

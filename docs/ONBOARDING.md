@@ -312,9 +312,14 @@ window no connection when there is none. Until a role is chosen nothing runs, no
 select a role. A client pairs on the next page. A local construct starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
 `setup.state` and opens the agent check (or the app, when that construct is already set up).
 
-The pairing page lists nearby constructs over mDNS (COMMANDER.md §1.6). Select one, then
-compare the six words on its Machines screen before approving the request. The request lasts
-up to 15 minutes. Escape cancels it. To pair by link instead, use Machines › Pair › App
+The pairing page lists nearby constructs over mDNS (COMMANDER.md §1.6). When browsing starts,
+the client asks once for FTLL announcements on the local IPv4 network, at most once every three
+seconds. For a first reply within 250 ms it records the time since the question, including the
+responder’s scheduling delay. A later announcement has no estimate. This measures discovery.
+The connected link supplies its own round-trip time after pairing.
+
+Select a construct, then compare the six words on its Machines screen before approving the request.
+The request lasts up to 15 minutes. Escape cancels it. To pair by link instead, use Machines › Pair › App
 or run `ftll pair --role client` on the construct. A bare `ftll pair` creates a satellite link.
 Once connected, a client can open FTLL or take the tour. Neither action reads or saves the remote setup.
 
