@@ -109,7 +109,7 @@ pub fn rent() -> Rent {
 
 /// The fleet with Boat: each rented machine that joined is a satellite in the fleet too, online
 /// as its FTLL health says, so the headline counts it like any other machine.
-fn with_rent(s: &mut State, rent: Rent) {
+pub(super) fn with_rent(s: &mut State, rent: Rent) {
     use ftll_protocol::machine::{FleetMachine, Route};
     let mut fleet = crate::machines::scenes::fleet();
     for m in &rent.machines {

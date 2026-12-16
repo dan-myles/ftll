@@ -832,6 +832,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     rt.click("ssh-target");
     rt.paste("dan@forge.lan");
     rt.frame(1.0 / 60.0);
+    press(&mut rt, "ssh-copy");
     press(&mut rt, "ssh-install");
     assert!(text(&rt, "ssh-install-detail").is_some_and(|d| d.contains("dials back on its own")));
     key(&mut rt, Key::Enter);
@@ -840,7 +841,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
         Command::Machine(machine::Command::SshAdd(machine::SshAdd {
             target: "dan@forge.lan".into(),
             install: true,
-            no_copy: false,
+            no_copy: true,
             name: None,
             dir: None,
         }))
@@ -851,7 +852,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     let job = |steps: Vec<SshLine>, failure: Option<SshFailure>| SshJob {
         target: "dan@forge.lan".into(),
         install: true,
-        no_copy: false,
+        no_copy: true,
         steps,
         machine: Some("forge".into()),
         done: failure.is_some(),
@@ -879,7 +880,7 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
                     StepState::Done,
                     "Reached forge.lan, which runs Linux x86_64",
                 ),
-                line(SshStep::Copy, StepState::Running, "Copying ftll 0.1.0"),
+                line(SshStep::Copy, StepState::Running, "Checking the ftll on forge"),
             ],
             None,
         ),
@@ -899,6 +900,9 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
             }),
         ),
     );
+    assert_eq!(text(&rt, "ssh-problem").as_deref(), Some("SSH login refused"));
+    assert_eq!(text(&rt, "ssh-destination").as_deref(), Some("dan@forge.lan"));
+    press(&mut rt, "ssh-details");
     assert!(text(&rt, "ssh-fix").is_some_and(|f| f.contains("works in a terminal")));
     assert!(
         rt.find("ssh-run").is_some(),
@@ -906,9 +910,22 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     );
     assert!(rt.find("ssh-said").is_some());
 
-    // Return tries again; the old failure isn't this try's outcome.
+    // Return edits first. A second Return retries without reusing the stale job.
+    key(&mut rt, Key::Enter);
+    assert_eq!(recorder.sent.lock().unwrap().len(), 1);
+    let sheet = rt.state.machines.ssh.as_ref().unwrap();
+    assert!(sheet.install && sheet.no_copy);
+    assert_eq!(sheet.target.text, "dan@forge.lan");
     key(&mut rt, Key::Enter);
     assert_eq!(recorder.sent.lock().unwrap().len(), 2);
+    assert!(matches!(
+        last(&recorder),
+        Command::Machine(machine::Command::SshAdd(machine::SshAdd {
+            install: true,
+            no_copy: true,
+            ..
+        }))
+    ));
     assert!(
         rt.find("ssh-failure").is_none(),
         "the earlier failure is not shown for this try"
@@ -937,6 +954,32 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     assert!(rt.find("ssh-target").is_some());
     key(&mut rt, Key::Escape);
     assert!(rt.find("ssh-dialog").is_none());
+}
+
+#[test]
+fn the_joined_sheet_tracks_latency_and_disconnects_until_dismissed() {
+    let (mut rt, recorder) = runtime_sized(scenes::ssh_joined, (1180., 760.));
+    assert_eq!(
+        text(&rt, "ssh-status").as_deref(),
+        Some("Satellite online · 6 ms")
+    );
+    rt.set_system_reduced_motion(true);
+    rt.update(|s: &mut State, _| {
+        let mut fleet = s.store.fleet.clone().unwrap();
+        let forge = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "forge")
+            .unwrap();
+        forge.machine.status = MachineStatus::Offline;
+        forge.machine.route = None;
+        scenes::with_fleet(s, fleet);
+    });
+    rt.frame(0.);
+    assert_eq!(text(&rt, "ssh-status").as_deref(), Some("Satellite offline"));
+    key(&mut rt, Key::Enter);
+    assert!(element(&rt, "ssh-dialog").is_none());
+    assert!(recorder.sent.lock().unwrap().is_empty());
 }
 
 /// S5: a machine whose history went backwards says so, and Mirror again asks first, then sends

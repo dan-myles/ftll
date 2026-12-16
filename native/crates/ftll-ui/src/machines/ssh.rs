@@ -1,23 +1,24 @@
 //! SSH bootstrap (P2): the "Add a machine over SSH" sheet, from the Machines screen and from
 //! onboarding's "Add another machine".
 //!
-//! The form takes `user@host` and whether to install a service there. The commander does the
+//! The form separates copying the binary from installing a service. The Construct does the
 //! work (`machine.ssh_add`); its steps arrive in the fleet stream ([`Fleet::ssh`]) and show here as
 //! lines, the running one with the live strip, each new one arriving on the motion springs (a
 //! fleet update is a beat, `crate::motion`). A failure says what went wrong, what to do, and what
-//! `ssh` said, and offers to edit the target or try again.
+//! `ssh` said, and offers to edit the target before trying again.
 //!
 //! The sheet follows the job of the target it asked for that started after it asked: a finished
 //! job of the same target from before is never shown as this one's outcome.
 
-use crate::i18n::Translate;
-use ftll_protocol::machine::{self, Fleet, SshAdd, SshJob, StepState, Transfer};
+use ftll_design::theme::brand;
+use ftll_protocol::machine::{self, Fleet, SshAdd, SshJob, SshStep, StepState, Transfer};
 use ftll_protocol::{Command, Millis};
-use rune::{El, TextEdit, col, row, text_input};
+use rune::{El, ScrollSpec, TextEdit, col, row, text_input};
 
-use super::Asked;
+use super::{Asked, dialogs};
 use crate::app::State;
-use crate::theme::parts::{Keys, Look, Tone};
+use crate::i18n::Translate;
+use crate::theme::parts::{Keys, Lamp, Look, Tone};
 use crate::theme::{self, Status, Theme, dither, glass, motion, parts, size, space, text};
 
 /// How many of the last lines `ssh` said a failure shows.
@@ -28,6 +29,8 @@ const SAID_LINES: usize = 6;
 pub struct SshSheet {
     pub target: TextEdit,
     pub install: bool,
+    pub no_copy: bool,
+    details: bool,
     /// The target asked for, once Add was pressed; the form shows until then.
     pub asked: Option<String>,
     /// A finished job of the same target from before the ask, by its start: not this one's.
@@ -42,7 +45,7 @@ pub enum Stage<'a> {
     /// Asked; the commander's job hasn't shown in the fleet yet.
     Starting,
     Running(&'a SshJob),
-    Failed(&'a SshJob),
+    Failed(&'a SshJob, &'a machine::SshFailure),
     Joined(&'a SshJob),
 }
 
@@ -50,11 +53,12 @@ impl SshSheet {
     /// This sheet's job in `fleet`, once it shows.
     pub fn job<'a>(&self, fleet: Option<&'a Fleet>) -> Option<&'a SshJob> {
         let asked = self.asked.as_deref()?;
-        fleet?
-            .ssh
-            .iter()
-            .rev()
-            .find(|job| job.target == asked && !(job.done && Some(job.started) == self.stale))
+        fleet?.ssh.iter().rev().find(|job| {
+            job.target == asked
+                && job.install == self.install
+                && job.no_copy == self.no_copy
+                && !(job.done && Some(job.started) == self.stale)
+        })
     }
 
     pub fn stage<'a>(&self, fleet: Option<&'a Fleet>) -> Stage<'a> {
@@ -64,8 +68,10 @@ impl SshSheet {
         match self.job(fleet) {
             None => Stage::Starting,
             Some(job) if !job.done => Stage::Running(job),
-            Some(job) if job.failure.is_some() => Stage::Failed(job),
-            Some(job) => Stage::Joined(job),
+            Some(job) => match &job.failure {
+                Some(failure) => Stage::Failed(job, failure),
+                None => Stage::Joined(job),
+            },
         }
     }
 }
@@ -129,7 +135,7 @@ impl State {
         let add = SshAdd {
             target: target.clone(),
             install: sheet.install,
-            no_copy: false,
+            no_copy: sheet.no_copy,
             name: None,
             dir: None,
         };
@@ -150,6 +156,7 @@ impl State {
     pub fn edit_ssh(&mut self) {
         if let Some(sheet) = self.machines.ssh.as_mut() {
             sheet.asked = None;
+            sheet.details = false;
         }
     }
 
@@ -166,104 +173,134 @@ impl State {
         }
     }
 
-    /// Return on the sheet: add from the form, try again after a failure, close once joined.
+    /// Return on the sheet: add from the form, edit after a failure, close once joined.
     pub fn ssh_return(&mut self) {
         let Some(sheet) = self.machines.ssh.as_ref() else {
             return;
         };
         match sheet.stage(self.store.fleet.as_ref()) {
-            Stage::Form | Stage::Failed(_) => self.add_over_ssh(),
+            Stage::Form => self.add_over_ssh(),
+            Stage::Failed(..) => self.edit_ssh(),
             Stage::Joined(_) => self.close_ssh(),
             Stage::Starting | Stage::Running(_) => {}
         }
     }
 }
 
-fn title(th: &Theme, words: impl Into<String>) -> El {
-    text::para(th, words, text::TITLE).color(th.ink)
+fn actions(th: &Theme, key: &'static str, label: String, enabled: bool) -> El {
+    parts::sheet_actions(th)
+        .pt(18.)
+        .gap(9.)
+        .child(
+            parts::Button::new(th.tr("Cancel"))
+                .large()
+                .tone(Tone::Quiet)
+                .build(th)
+                .key("ssh-cancel")
+                .on_press(State::close_ssh),
+        )
+        .child(
+            parts::Button::new(label)
+                .large()
+                .tone(Tone::Primary)
+                .keys(Keys::Return)
+                .look(if enabled { Look::Rest } else { Look::Disabled })
+                .build(th)
+                .key(key)
+                .disabled(!enabled)
+                .on_press(State::ssh_return),
+        )
 }
 
 fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
-    let commander =
-        super::fleet(s).map_or_else(|| th.tr("this construct").to_owned(), |f| f.commander.clone());
-    let field = text_input(&sheet.target, th.text(text::CODE))
+    let p = brand::palette(th);
+    let label = localized!(th, "SSH destination", "Destino SSH");
+    let field = text_input(&sheet.target, th.text(brand::mono(14., 400., 22.)))
         .key("ssh-target")
-        .label(th.tr("Machine"))
-        .placeholder("user@host", th.ink3)
-        .color(th.ink)
+        .single_line()
+        .label(label.clone())
+        .placeholder("user@host", p.muted_foreground)
+        .color(p.foreground)
         .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(theme::radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
+        .min_h(44.)
+        .px(14.)
+        .py(11.)
+        .radius(brand::RADIUS_FIELD)
+        .fill(p.well)
+        .border(1., p.input)
         .on_edit(|s: &mut State| &mut s.machines.ssh.as_mut().expect("the SSH sheet is open").target)
         .on_submit(|s: &mut State, _| s.add_over_ssh());
-    let add = parts::Button::new(th.tr("Add machine"))
-        .tone(Tone::Primary)
-        .keys(Keys::Return)
-        .look(if sheet.target.text.trim().is_empty() {
-            Look::Disabled
-        } else {
-            Look::Rest
-        })
-        .build(th)
-        .key("ssh-add")
-        .on_press(State::add_over_ssh);
-    col()
-        .w_full()
-        .gap(space::X4)
-        .child(title(th, th.tr("Add a machine over SSH")))
-        .child(
-            text::para(
-                th,
-                localized!(th, "FTLL signs in with your SSH keys, copies itself there and links the machine to {commander}. It never asks for a password or keeps one.", "FTLL inicia sesión con tus claves SSH, se copia al otro equipo y lo vincula a {commander}. No pide ni guarda contraseñas."
-                ),
-                text::READ,
-            )
-            .color(th.ink2),
+    let config = if super::remote_commander(s).is_some() {
+        let host = crate::connection::commander(s);
+        localized!(
+            th,
+            "Use the SSH configuration on {host}.",
+            "Usa la configuración SSH de {host}."
         )
-        .child(field)
-        .children(sheet.error.as_ref().map(|error| {
-            parts::failure(th, error.clone()).key("ssh-error")
-        }))
+    } else {
+        localized!(
+            th,
+            "Use this Mac’s existing SSH configuration.",
+            "Usa la configuración SSH de este Mac."
+        )
+    };
+    dialogs::panel(th, "ssh-form", th.tr("Add over SSH").to_owned())
         .child(
-            row()
-                .key("ssh-install-row")
+            col()
+                .gap(8.)
                 .w_full()
-                .gap(space::X3)
+                .child(text::line(th, label, brand::geist(14., 500., 21.)).color(p.foreground))
+                .child(field)
+                .children(
+                    sheet
+                        .error
+                        .as_ref()
+                        .map(|error| parts::failure(th, error.clone()).key("ssh-error")),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(13.)
                 .child(
-                    parts::switch(th, "ssh-install", sheet.install)
-                        .label(th.tr("Install it as a service"))
-                        .on_press(State::toggle_ssh_install),
+                    dialogs::checkbox(
+                        th,
+                        "ssh-copy",
+                        localized!(th, "Install FTLL if needed", "Instalar FTLL si hace falta"),
+                        !sheet.no_copy,
+                    )
+                    .on_press(|s: &mut State| {
+                        if let Some(sheet) = s.machines.ssh.as_mut().filter(|sheet| sheet.asked.is_none()) {
+                            sheet.no_copy = !sheet.no_copy;
+                        }
+                    }),
                 )
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(space::X1)
-                        .child(text::line(th, th.tr("Install it as a service"), text::UI).color(th.ink))
-                        .child(
-                            text::para(
-                                th,
-                                if sheet.install {
-                                    th.tr("It dials back on its own and keeps running after the SSH session ends.")
-                                } else {
-                                    th.tr("Off: this construct keeps the SSH session open and opens it again when it drops.")
-                                },
-                                text::UI,
-                            )
-                            .key("ssh-install-detail")
-                            .color(th.ink3),
-                        ),
-                ),
+                    dialogs::checkbox(
+                        th,
+                        "ssh-install",
+                        th.tr("Install it as a service").to_owned(),
+                        sheet.install,
+                    )
+                    .on_press(State::toggle_ssh_install),
+                )
+                .children(sheet.install.then(|| {
+                    text::para(
+                        th,
+                        th.tr("It dials back on its own and keeps running after the SSH session ends."),
+                        brand::geist(14., 400., 21.),
+                    )
+                    .key("ssh-install-detail")
+                    .color(p.muted_foreground)
+                })),
         )
-        .child(parts::sheet_actions(th).children(vec![
-            theme::button_keys(th, "ssh-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                .on_press(State::close_ssh),
-            add,
-        ]))
+        .child(text::para(th, config, brand::geist(14., 400., 21.)).color(p.muted_foreground))
+        .child(actions(
+            th,
+            "ssh-add",
+            th.tr("Connect").to_owned(),
+            !sheet.target.text.trim().is_empty(),
+        ))
 }
 
 /// Keep the same line when a copy finishes. Clearing the figures first leaves
@@ -354,118 +391,245 @@ fn steps(s: &State, th: &Theme, job: Option<&SshJob>) -> El {
     col().key("ssh-steps").w_full().gap(space::X3).children(lines)
 }
 
-fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
-    let target = sheet.asked.clone().unwrap_or_default();
-    let job = match stage {
-        Stage::Running(job) | Stage::Failed(job) | Stage::Joined(job) => Some(*job),
-        _ => None,
-    };
-    let name = job
-        .and_then(|job| job.machine.as_ref())
-        .map_or(target.clone(), |machine| machine.to_string());
-    let (head, lead) = match stage {
-        Stage::Joined(job) => (
-            localized!(th, "{name} joined", "{name} se ha unido"),
-            if job.install {
-                localized!(
-                    th,
-                    "Its service dials back on its own. Pick {name} when you start a thread.",
-                    "El servicio se reconecta solo. Elige {name} al iniciar un hilo."
-                )
-            } else {
-                localized!(
-                    th,
-                    "{name} stays linked while this construct runs, and links again when it starts. Add it again with Install turned on to keep it running on its own.",
-                    "{name} seguirá conectado mientras el constructo esté activo y volverá a conectarse al reiniciarlo. Para que funcione por su cuenta, añádelo otra vez con la instalación activada."
-                )
-            },
-        ),
-        Stage::Failed(_) => (
-            localized!(th, "Couldn't add {target}", "No se pudo añadir {target}"),
-            String::new(),
-        ),
-        _ => (
-            localized!(th, "Adding {target}", "Añadiendo {target}"),
-            th.tr("This keeps going on the construct if you close the sheet.")
-                .to_owned(),
-        ),
-    };
-    let failure = match stage {
-        Stage::Failed(job) => job.failure.as_ref(),
-        _ => None,
-    };
-    let mut body = col()
+fn running(s: &State, th: &Theme, sheet: &SshSheet, job: Option<&SshJob>) -> El {
+    let target = sheet.asked.as_deref().unwrap_or_default();
+    col()
+        .role("dialog")
+        .label(th.tr("Add over SSH"))
         .w_full()
         .gap(space::X4)
-        .child(title(th, head).key("ssh-head"))
-        .children((!lead.is_empty()).then(|| text::para(th, lead, text::READ).key("ssh-lead").color(th.ink2)))
-        .child(steps(s, th, job));
-    if let Some(failure) = failure {
-        let said: Option<String> = failure.said.as_ref().map(|said| {
-            let lines: Vec<&str> = said.lines().filter(|line| !line.trim().is_empty()).collect();
-            lines[lines.len().saturating_sub(SAID_LINES)..].join("\n")
-        });
-        body =
-            // Motion (A1): what went wrong and how to fix it rises in under the steps.
-            body.child(
-                motion::enter(col())
-                    .key("ssh-failure")
-                    .w_full()
-                    .gap(space::X2)
-                    .child(text::para(th, failure.message.clone(), text::READ).color(th.ink))
-                    .child(
-                        text::para(th, failure.fix.clone(), text::READ)
-                            .key("ssh-fix")
-                            .color(th.ink2),
-                    )
-                    // What to run, one command a line, set as code.
-                    .children((!failure.run.is_empty()).then(|| {
-                        glass::well(
-                            th,
-                            col()
-                                .key("ssh-run")
-                                .w_full()
-                                .px(space::X4)
-                                .py(space::X3)
-                                .gap(space::X1)
-                                .children(failure.run.iter().map(|command| {
-                                    text::para(th, command.clone(), text::CODE).color(th.ink)
-                                })),
-                            theme::radius::CONTROL,
-                        )
-                    }))
-                    .children(said.filter(|said| !said.is_empty()).map(|said| {
-                        glass::well(
-                            th,
-                            col()
-                                .key("ssh-said")
-                                .w_full()
-                                .px(space::X4)
-                                .py(space::X3)
-                                .child(text::para(th, said, text::CODE).color(th.ink2)),
-                            theme::radius::CONTROL,
-                        )
-                    })),
-            );
-    }
-    let actions = match stage {
-        Stage::Failed(_) => vec![
-            theme::button_keys(th, "ssh-close", th.tr("Close"), Tone::Quiet, Keys::Text("esc"))
-                .on_press(State::close_ssh),
-            theme::button(th, "ssh-edit", th.tr("Edit"), Tone::Secondary).on_press(State::edit_ssh),
-            theme::button_keys(th, "ssh-again", th.tr("Try again"), Tone::Primary, Keys::Return)
-                .on_press(State::add_over_ssh),
-        ],
-        Stage::Joined(_) => vec![
-            theme::button_keys(th, "ssh-done", th.tr("Done"), Tone::Primary, Keys::Return)
-                .on_press(State::close_ssh),
-        ],
-        _ => vec![
-            theme::button_keys(th, "ssh-close", th.tr("Close"), Tone::Quiet, Keys::Text("esc"))
-                .on_press(State::close_ssh),
-        ],
+        .child(
+            text::para(
+                th,
+                localized!(th, "Adding {target}", "Añadiendo {target}"),
+                text::TITLE,
+            )
+            .key("ssh-head")
+            .color(th.ink),
+        )
+        .child(
+            text::para(
+                th,
+                th.tr("This keeps going on the construct if you close the sheet."),
+                text::READ,
+            )
+            .key("ssh-lead")
+            .color(th.ink2),
+        )
+        .child(steps(s, th, job))
+        .child(
+            parts::sheet_actions(th).child(
+                theme::button_keys(th, "ssh-close", th.tr("Close"), Tone::Quiet, Keys::Text("esc"))
+                    .on_press(State::close_ssh),
+            ),
+        )
+}
+
+fn failed(th: &Theme, sheet: &SshSheet, job: &SshJob, failure: &machine::SshFailure) -> El {
+    let p = brand::palette(th);
+    let target = &job.target;
+    let (destination, _) = machine::ssh_target(target).unwrap_or_default();
+    let host = destination.rsplit('@').next().unwrap_or(target);
+    let name = host.strip_suffix(".local").unwrap_or(host);
+    let auth = failure.problem == machine::SshProblem::AuthRefused;
+    let (message, hint) = if auth {
+        (
+            localized!(th, "SSH login refused", "SSH rechazó el inicio de sesión"),
+            localized!(
+                th,
+                "Check the account and host name.",
+                "Comprueba la cuenta y el nombre del host."
+            ),
+        )
+    } else {
+        (failure.message.clone(), failure.fix.clone())
     };
-    body.child(parts::sheet_actions(th).children(actions))
+    let mut status = row()
+        .w_full()
+        .gap(14.)
+        .center_y()
+        .py(18.)
+        .border_sides(glass::HORIZONTAL, p.border)
+        .child(parts::lamp(th, Lamp::Signal, 7.))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(
+                    text::para(th, message, brand::geist(15., 510., 23.))
+                        .key("ssh-problem")
+                        .color(p.foreground),
+                )
+                .child(text::para(th, hint, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+        );
+    let code = brand::mono(13., 400., 20.);
+    let said = failure.said.as_deref().map(|said| {
+        let lines: Vec<_> = said.lines().filter(|s| !s.trim().is_empty()).collect();
+        let tail = lines[lines.len().saturating_sub(SAID_LINES)..].join("\n");
+        tail.strip_prefix(&format!("{target}: "))
+            .map(str::to_owned)
+            .unwrap_or(tail)
+    });
+    let log = col()
+        .w_full()
+        .gap(3.)
+        .px(16.)
+        .py(14.)
+        .fill(p.well)
+        .radius(brand::RADIUS_FIELD)
+        .border(1., p.border)
+        .child(
+            text::para(th, target.clone(), code)
+                .key("ssh-destination")
+                .color(p.foreground),
+        )
+        .children(said.map(|words| text::para(th, words, code).key("ssh-said").color(p.foreground)));
+    if !failure.run.is_empty() {
+        let label = if sheet.details {
+            localized!(th, "Hide commands", "Ocultar comandos")
+        } else {
+            localized!(th, "Show commands", "Mostrar comandos")
+        };
+        status = status.child(theme::button(th, "ssh-details", &label, Tone::Quiet).on_press(
+            |s: &mut State| {
+                if let Some(sheet) = &mut s.machines.ssh {
+                    sheet.details = !sheet.details;
+                }
+            },
+        ));
+    }
+    let body = col()
+        .w_full()
+        .gap(21.)
+        .max_h(368.)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(status)
+        .child(log)
+        .children((sheet.details && !failure.run.is_empty()).then(|| {
+            col()
+                .w_full()
+                .gap(8.)
+                .key("ssh-run")
+                .children(auth.then(|| {
+                    text::para(th, failure.fix.clone(), brand::geist(14., 400., 21.))
+                        .key("ssh-fix")
+                        .color(p.muted_foreground)
+                }))
+                .children(
+                    failure
+                        .run
+                        .iter()
+                        .map(|cmd| text::para(th, cmd.clone(), code).color(p.foreground)),
+                )
+        }));
+    dialogs::panel(
+        th,
+        "ssh-failure",
+        localized!(th, "Couldn’t connect to {name}", "No se pudo conectar a {name}"),
+    )
+    .child(body)
+    .child(actions(
+        th,
+        "ssh-edit",
+        localized!(th, "Edit connection", "Editar conexión"),
+        true,
+    ))
+}
+
+fn joined(s: &State, th: &Theme, job: &SshJob) -> El {
+    let p = brand::palette(th);
+    let machine = job
+        .machine
+        .as_ref()
+        .and_then(|id| super::machine(s, id))
+        .map(|m| &m.machine);
+    let name = job
+        .machine
+        .as_ref()
+        .map_or_else(|| job.target.clone(), |id| super::name_of(s, id));
+    let platform = machine.map(|m| {
+        let os = dialogs::system_name(&m.os);
+        let arch = if m.arch == "aarch64" { "arm64" } else { &m.arch };
+        format!("{os} · {arch}")
+    });
+    let verified = job.steps.iter().any(|l| l.step == SshStep::Verified);
+    let mut content = dialogs::panel(
+        th,
+        "ssh-joined",
+        localized!(th, "{name} joined the fleet", "{name} se unió a la flota"),
+    )
+    .child(dialogs::step(
+        th,
+        "ssh-reached",
+        Lamp::Live,
+        localized!(th, "Connect to {name}", "Conectar con {name}"),
+        th.tr("Done").to_owned(),
+    ))
+    .child(dialogs::step(
+        th,
+        "ssh-platform",
+        Lamp::Live,
+        localized!(th, "Check platform", "Comprobar plataforma"),
+        platform.unwrap_or_else(|| th.tr("Done").to_owned()),
+    ))
+    .child(dialogs::step(
+        th,
+        "ssh-binary",
+        Lamp::Live,
+        if verified {
+            localized!(th, "Verify FTLL", "Verificar FTLL")
+        } else {
+            localized!(th, "Copy FTLL", "Copiar FTLL")
+        },
+        th.tr("Done").to_owned(),
+    ))
+    .child(dialogs::step(
+        th,
+        "ssh-link",
+        Lamp::Live,
+        localized!(th, "Join fleet", "Unirse a la flota"),
+        if job.install {
+            localized!(th, "Paired", "Emparejado")
+        } else {
+            localized!(th, "Linked over SSH", "Conectado por SSH")
+        },
+    ));
+    if let Some(m) = machine {
+        let online = m.status == machine::MachineStatus::Online;
+        let mut status = if online {
+            localized!(th, "Satellite online", "Satélite en línea")
+        } else {
+            localized!(th, "Satellite offline", "Satélite sin conexión")
+        };
+        if online
+            && let Some(ms) = s
+                .store
+                .flows
+                .as_ref()
+                .and_then(|f| f.link(&ftll_protocol::flows::Peer::Machine(m.id.clone())))
+                .and_then(|l| l.rtt_ms)
+        {
+            status.push_str(&format!(" · {ms} ms"));
+        }
+        content = content.child(
+            row()
+                .w_full()
+                .gap(8.)
+                .center_y()
+                .child(parts::lamp(
+                    th,
+                    if online { Lamp::Live } else { Lamp::Offline },
+                    7.,
+                ))
+                .child(
+                    text::line(th, status, brand::geist(13., 400., 20.))
+                        .key("ssh-status")
+                        .color(p.muted_foreground),
+                ),
+        );
+    }
+    content.child(actions(th, "ssh-done", th.tr("Done").to_owned(), true))
 }
 
 /// The sheet's dialog, when it is open.
@@ -479,19 +643,15 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let page = match stage {
         Stage::Form => "form",
         Stage::Joined(_) => "joined",
-        Stage::Failed(_) => "failed",
+        Stage::Failed(..) => "failed",
         _ => "adding",
     };
-    let content = motion::screen(col().key(format!("ssh-page-{page}")).w_full().child(match stage {
+    let content = motion::screen(col().key(format!("ssh-page-{page}")).w(526.).child(match stage {
         Stage::Form => form(s, th, sheet),
-        _ => progress(s, th, sheet, &stage),
+        Stage::Failed(job, failure) => failed(th, sheet, job, failure),
+        Stage::Joined(job) => joined(s, th, job),
+        Stage::Starting => running(s, th, sheet, None),
+        Stage::Running(job) => running(s, th, sheet, Some(job)),
     }));
-    Some(
-        col()
-            .key("ssh-dialog")
-            .role("dialog")
-            .label(th.tr("Add a machine over SSH"))
-            .w(size::DIALOG + space::X12)
-            .child(content),
-    )
+    Some(col().key("ssh-dialog").w(526.).child(content))
 }

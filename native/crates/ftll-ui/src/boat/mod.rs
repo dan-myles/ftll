@@ -69,6 +69,7 @@ enum Picker {
 enum Sheet {
     Add(AddForm),
     Setup { id: String, confirm: bool },
+    DeleteStopped(String),
 }
 
 #[derive(Default)]
@@ -110,6 +111,12 @@ pub fn in_fleet(s: &State, m: &ftll_protocol::provision::Rented) -> bool {
     m.machine
         .as_ref()
         .is_some_and(|id| s.store.fleet.as_ref().is_some_and(|f| f.machine(id).is_some()))
+}
+
+fn stopped<'a>(rent: &'a Rent, id: &str) -> Option<&'a Rented> {
+    rent.machines
+        .iter()
+        .find(|m| m.id == id && m.provider_state == "stopped" && m.op.is_none())
 }
 
 fn setting_up(m: &Rented) -> bool {
@@ -349,7 +356,24 @@ impl State {
     }
 
     pub fn confirm_boat(&mut self, id: String, act: Act) {
-        self.boat.confirm = Some((id, act));
+        if act == Act::Delete && rent(self).and_then(|r| stopped(r, &id)).is_some() {
+            self.boat.confirm = None;
+            self.boat.sheet = Some(Sheet::DeleteStopped(id));
+        } else {
+            self.boat.confirm = Some((id, act));
+        }
+    }
+
+    fn delete_stopped(&mut self) {
+        let Some(Sheet::DeleteStopped(id)) = &self.boat.sheet else {
+            return;
+        };
+        let id = id.clone();
+        self.close_boat_sheet();
+        if rent(self).and_then(|r| stopped(r, &id)).is_some() {
+            self.boat.error = None;
+            self.ask_boat(Command::Delete { id: id.clone() }, Asked::Act(id));
+        }
     }
 
     pub fn cancel_boat_confirm(&mut self) {
@@ -384,8 +408,15 @@ impl State {
             item: ftll_protocol::StreamItem::Fleet(fleet),
             ..
         } = update
-            && let Some(Sheet::Setup { id, confirm }) = &mut self.boat.sheet
         {
+            if let Some(Sheet::DeleteStopped(id)) = &self.boat.sheet
+                && fleet.rent.as_ref().and_then(|r| stopped(r, id)).is_none()
+            {
+                self.close_boat_sheet();
+            }
+            let Some(Sheet::Setup { id, confirm }) = &mut self.boat.sheet else {
+                return;
+            };
             match fleet
                 .rent
                 .as_ref()

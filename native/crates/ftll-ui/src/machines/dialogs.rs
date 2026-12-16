@@ -10,8 +10,8 @@ use rune::{El, Key, KeyEvent, Tx, col, el, row, text_input};
 use super::fleet;
 use crate::app::State;
 use crate::theme::dither;
-use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Theme, glass, icon, parts, size, space, text};
+use crate::theme::parts::{Keys, Lamp, Look, Tone};
+use crate::theme::{self, Theme, glass, icon, motion, parts, radius, size, space, text};
 use crate::widgets;
 
 /// The key of the sheet's glass, as the blur slot knows it.
@@ -754,6 +754,53 @@ pub(super) fn connected(s: &State, th: &Theme) -> Option<El> {
     })
 }
 
+pub(crate) fn checkbox(th: &Theme, key: &str, name: String, on: bool) -> El {
+    let p = brand::palette(th);
+    let check = el().center().size(16., 16.).radius(radius::CHECKBOX);
+    let check = if on {
+        check
+            .fill(p.foreground)
+            .child(rune::icon(&icon::CHECK, 13.).color(p.background))
+    } else {
+        check.border(1., p.input)
+    };
+    row()
+        .key(key.to_owned())
+        .role("checkbox")
+        .checked(on)
+        .label(name.clone())
+        .focusable(true)
+        .hit()
+        .gap(10.)
+        .center_y()
+        .child(check)
+        .child(text::line(th, name, brand::geist(14., 400., 22.)).color(p.foreground))
+}
+
+pub(crate) fn step(th: &Theme, key: &str, lamp: Lamp, label: String, words: String) -> El {
+    let p = brand::palette(th);
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .h(47.)
+        .center_y()
+        .gap(10.)
+        .border_sides(glass::TOP, p.border)
+        .child(parts::lamp(th, lamp, 7.))
+        .child(
+            text::clipped(th, label, brand::geist(14., 400., 21.))
+                .grow(1.)
+                .shrink()
+                .color(p.foreground),
+        )
+        .child(motion::words(
+            th,
+            text::line(th, words.clone(), brand::geist(12., 400., 18.))
+                .key(format!("{key}-{words}"))
+                .color(p.muted_foreground),
+        ))
+}
+
 pub(super) fn panel(th: &Theme, key: &str, title: String) -> El {
     col()
         .key(key)
@@ -815,7 +862,12 @@ pub fn view(s: &State, th: &Theme) -> El {
         content,
         State::close_machines_dialog,
         State::admit_machines,
-        if s.machines.action.is_some() || s.connect_dialog() || s.machines.pair.is_some() {
+        if s.machines.action.is_some()
+            || s.connect_dialog()
+            || s.machines.pair.is_some()
+            || s.machines.ssh.is_some()
+            || s.boat.dialog()
+        {
             glass::dialog
         } else {
             glass::sheet

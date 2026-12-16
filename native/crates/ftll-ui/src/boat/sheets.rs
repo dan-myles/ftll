@@ -6,8 +6,9 @@ use super::view::{hours_words, provider_words, shape};
 use super::{AddForm, Picker, Sheet, TTL_HOURS, rent, setting_up};
 use crate::app::State;
 use crate::i18n::Translate;
+use crate::machines::dialogs::step;
 use crate::theme::parts::{Keys, Lamp, Look, Tone};
-use crate::theme::{Theme, glass, icon, motion, parts, radius, text};
+use crate::theme::{Theme, icon, motion, parts, text};
 
 fn sheet(th: &Theme, key: &str, title: String) -> El {
     let p = brand::palette(th);
@@ -134,27 +135,8 @@ fn auto_stop(th: &Theme, secs: u64) -> String {
 }
 
 fn role(th: &Theme, key: &'static str, name: String, on: bool) -> El {
-    let p = brand::palette(th);
-    let check = el().center().size(16., 16.).radius(radius::CHECKBOX);
-    let check = if on {
-        check
-            .fill(p.foreground)
-            .child(rune::icon(&icon::CHECK, 13.).color(p.background))
-    } else {
-        check.border(1., p.input)
-    };
-    row()
-        .key(format!("boat-role-{key}"))
-        .role("checkbox")
-        .checked(on)
-        .label(name.clone())
-        .focusable(true)
+    crate::machines::dialogs::checkbox(th, &format!("boat-role-{key}"), name, on)
         .press_on_return()
-        .hit()
-        .gap(10.)
-        .center_y()
-        .child(check)
-        .child(text::line(th, name, brand::geist(14., 400., 22.)).color(p.foreground))
         .on_press(move |s: &mut State| s.toggle_boat_role(key))
 }
 
@@ -283,30 +265,6 @@ fn add(s: &State, th: &Theme, form: &AddForm, provider: &Provider) -> El {
                 .on_press(State::add_boat_machine),
             ),
     )
-}
-
-fn step(th: &Theme, key: &str, lamp: Lamp, label: String, words: String) -> El {
-    let p = brand::palette(th);
-    row()
-        .key(key.to_owned())
-        .w_full()
-        .h(47.)
-        .center_y()
-        .gap(10.)
-        .border_sides(glass::TOP, p.border)
-        .child(parts::lamp(th, lamp, 7.))
-        .child(
-            text::clipped(th, label, brand::geist(14., 400., 21.))
-                .grow(1.)
-                .shrink()
-                .color(p.foreground),
-        )
-        .child(motion::words(
-            th,
-            text::line(th, words.clone(), brand::geist(12., 400., 18.))
-                .key(format!("{key}-{words}"))
-                .color(p.muted_foreground),
-        ))
 }
 
 fn setup(s: &State, th: &Theme, m: &Rented) -> El {
@@ -470,10 +428,54 @@ fn confirm(th: &Theme, m: &Rented) -> El {
     )
 }
 
+fn delete_stopped(th: &Theme, m: &Rented) -> El {
+    let name = &m.name;
+    let id = &m.id;
+    let body = localized!(
+        th,
+        "This removes the stopped VM and its local files. The other Boat machines will keep running. This can't be undone.",
+        "Se eliminarán la máquina virtual detenida y sus archivos locales. Las demás máquinas de Boat seguirán funcionando. No se puede deshacer."
+    );
+    sheet(
+        th,
+        "boat-delete-confirm",
+        localized!(th, "Delete {name}?", "¿Eliminar {name}?"),
+    )
+    .child(
+        text::para(th, body, brand::geist(15., 400., 23.))
+            .key(format!("boat-confirm-{id}"))
+            .color(brand::palette(th).foreground),
+    )
+    .child(
+        parts::sheet_actions(th)
+            .pt(18.)
+            .gap(9.)
+            .child(
+                button(th, &format!("boat-cancel-{id}"), th.tr("Cancel"), false, true)
+                    .on_press(State::close_boat_sheet),
+            )
+            .child(
+                button(
+                    th,
+                    &format!("boat-do-{id}"),
+                    &localized!(th, "Delete machine", "Eliminar máquina"),
+                    true,
+                    true,
+                )
+                .on_press(State::delete_stopped),
+            ),
+    )
+}
+
 pub(crate) fn view(s: &State, th: &Theme) -> Option<El> {
     let state = s.boat.sheet.as_ref()?;
     if let Some(r) = rent(s) {
         match state {
+            Sheet::DeleteStopped(id) => {
+                if let Some(m) = super::stopped(r, id) {
+                    return Some(delete_stopped(th, m));
+                }
+            }
             Sheet::Add(form) => return Some(add(s, th, form, &r.provider)),
             Sheet::Setup { id, confirm: asking } => {
                 if let Some(m) = r.machines.iter().find(|m| &m.id == id) {
@@ -508,6 +510,7 @@ pub(crate) fn on_key(s: &mut State, key: &KeyEvent) -> bool {
     };
     match (&key.key, sheet) {
         (Key::Escape, _) => s.dismiss_boat_sheet(),
+        (Key::Enter, Sheet::DeleteStopped(_)) => s.delete_stopped(),
         (Key::Enter, Sheet::Add(form)) if form.picker.is_none() => s.add_boat_machine(),
         (Key::Enter, Sheet::Setup { confirm: true, .. }) => s.cancel_boat_setup(),
         (Key::Enter, Sheet::Setup { .. }) => s.close_boat_sheet(),

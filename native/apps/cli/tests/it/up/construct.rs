@@ -706,3 +706,102 @@ async fn machine_actions() {
     );
     desktop.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop. Run scripts/e2e/macos.sh up::construct::ssh_setup"]
+async fn ssh_setup() {
+    use crate::e2e_two_satellites::accounts::local_auth;
+    use crate::ssh::{Setup, fleet_when, online_over_ssh};
+    use ftll_protocol::{machine::SshStep, setup};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let target = root.join("remote-home/.ftll");
+    let setup = Setup::new(&root, false);
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("machine"), "studio\n").unwrap();
+    let (_up, addr) = setup.up(&["--no-opencode"], "up");
+    let mut app = Client::connect_as(addr, Some(local_auth(&setup.commander_dir()))).await;
+    app.command(Command::Setup(setup::Command::Save {
+        progress: setup::Progress {
+            finished: true,
+            ..Default::default()
+        },
+    }))
+    .await
+    .unwrap();
+    let mut desktop = open_desktop(&root.join("up"), addr).await;
+    for key in ["rail-machines", "fleet-tabs-Machines", "add-ssh", "ssh-target"] {
+        desktop.click("main", key).await;
+    }
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"dan@studio"}),
+        )
+        .await;
+    capture(&mut desktop, "ssh-add", "ssh-form").await;
+    desktop.click("main", "ssh-add").await;
+    capture(&mut desktop, "ssh-said", "ssh-refused").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    for (key, text) in [
+        ("ssh-destination", "dan@studio"),
+        ("ssh-problem", "SSH login refused"),
+        ("ssh-said", "Permission denied (publickey)."),
+    ] {
+        assert!(
+            elements.iter().any(|e| e["key"] == key && e["text"] == text),
+            "{key} should read {text}"
+        );
+    }
+    desktop.click("main", "ssh-edit").await;
+    desktop.click("main", "ssh-target").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"key","name":"a","cmd":true}),
+        )
+        .await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"dan@studio.local"}),
+        )
+        .await;
+    desktop.click("main", "ssh-copy").await;
+    desktop.click("main", "ssh-add").await;
+    capture(&mut desktop, "ssh-problem", "ssh-no-copy").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+        e["key"] == "ssh-problem"
+            && e["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Copying FTLL is off"))
+    }));
+    assert!(!target.join("bin/ftll").exists());
+    for key in ["ssh-edit", "ssh-copy", "ssh-add"] {
+        desktop.click("main", key).await;
+    }
+    capture(&mut desktop, "ssh-status", "ssh-joined").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    assert!(tree["tree"]["elements"].as_array().unwrap().iter().any(|e| {
+        e["key"] == "ssh-status"
+            && e["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("Satellite online"))
+    }));
+    let fleet = fleet_when(&mut app, "studio on the SSH session", |f| {
+        online_over_ssh(f, "studio")
+    })
+    .await;
+    assert!(fleet.ssh.iter().any(|job| job.target == "dan@studio.local"
+        && job.done
+        && job.failure.is_none()
+        && !job.install
+        && job.steps.iter().any(|l| l.step == SshStep::Copy)));
+    assert!(target.join("bin/ftll").is_file());
+    desktop.click("main", "ssh-done").await;
+    desktop.wait("main", "machine-studio").await;
+    desktop.quit().await;
+}

@@ -48,6 +48,7 @@ while [ $# -gt 0 ]; do
 done
 target="$1"; shift
 case "$target" in
+  dan@studio) echo "$target: Permission denied (publickey)." >&2; exit 255 ;;
   *probe-only*) case "$*" in *probed=1*) ;; *) echo "unexpected write" >&2; exit 1 ;; esac ;;
   *unreachable*) echo "ssh: Could not resolve hostname ${target#*@}: nodename nor servname provided, or not known" >&2; exit 255 ;;
 esac
@@ -61,7 +62,7 @@ fn script(path: &Path, text: &str) {
 }
 
 /// A throwaway fleet: `ftll up` with the stand-in as its `ssh`.
-struct Setup {
+pub(crate) struct Setup {
     root: PathBuf,
     shim: PathBuf,
     /// The PATH the "remote" side runs on.
@@ -71,7 +72,7 @@ struct Setup {
 impl Setup {
     /// `real_opencode`: the remote side finds the real `opencode` on PATH; otherwise one too old
     /// to drive, so its satellite runs without an agent.
-    fn new(root: &Path, real_opencode: bool) -> Self {
+    pub(crate) fn new(root: &Path, real_opencode: bool) -> Self {
         let bin = root.join("shim");
         std::fs::create_dir_all(&bin).unwrap();
         script(&bin.join("ssh"), SHIM);
@@ -100,7 +101,7 @@ impl Setup {
     }
 
     /// `ftll up` on a free port, with `flags`.
-    fn up(&self, flags: &[&str], log: &str) -> (Stopping, std::net::SocketAddr) {
+    pub(crate) fn up(&self, flags: &[&str], log: &str) -> (Stopping, std::net::SocketAddr) {
         let mut command = Process::new(FTLL);
         command
             .args([
@@ -121,7 +122,7 @@ impl Setup {
         (Stopping(child), addr)
     }
 
-    fn commander_dir(&self) -> PathBuf {
+    pub(crate) fn commander_dir(&self) -> PathBuf {
         self.root.join("up").join(ftll_commander::config::FOLDER)
     }
 
@@ -148,7 +149,7 @@ fn said(output: &Output) -> String {
 }
 
 /// The fleet once `ready` holds, from a fleet subscription; a hang fails after [`WAIT`].
-async fn fleet_when(client: &mut Client, what: &str, ready: impl Fn(&Fleet) -> bool) -> Fleet {
+pub(crate) async fn fleet_when(client: &mut Client, what: &str, ready: impl Fn(&Fleet) -> bool) -> Fleet {
     client.request(Request::SubscribeFleet).await.unwrap();
     let deadline = Instant::now() + WAIT;
     loop {
@@ -168,7 +169,7 @@ fn status(fleet: &Fleet, id: &str) -> Option<(MachineStatus, Option<Route>)> {
         .map(|m| (m.machine.status, m.machine.route))
 }
 
-fn online_over_ssh(fleet: &Fleet, id: &str) -> bool {
+pub(crate) fn online_over_ssh(fleet: &Fleet, id: &str) -> bool {
     status(fleet, id) == Some((MachineStatus::Online, Some(Route::Ssh)))
 }
 

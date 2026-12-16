@@ -661,13 +661,13 @@ pub fn offline_thread(s: &mut State) {
 
 // SSH bootstrap (P2)
 
-/// The add-over-SSH sheet with a target typed and Install on.
+/// The add-over-SSH sheet with a target typed.
 pub fn ssh_form(s: &mut State) {
     screen(s);
+    s.show_fleet_overview();
     s.open_ssh();
     if let Some(sheet) = &mut s.machines.ssh {
         sheet.target = rune::TextEdit::new("dan@forge.lan");
-        sheet.install = true;
     }
 }
 
@@ -703,6 +703,15 @@ fn ssh_asked(s: &mut State, job: SshJob) {
         sheet.asked = Some(job.target.clone());
     }
     let mut fleet = fleet();
+    if job.done && job.failure.is_none() {
+        fleet.machines.push(FleetMachine {
+            machine: machine("forge", "linux", "x86_64", true, Some(Route::Ssh), 0),
+            history: Vec::new(),
+            backend: opencode(),
+            config: None,
+            host: Some(host(HostKind::LinuxBuild)),
+        });
+    }
     fleet.ssh = vec![job];
     with_fleet(s, fleet);
 }
@@ -772,4 +781,17 @@ pub fn ssh_joined(s: &mut State) {
             None,
         ),
     );
+    use ftll_protocol::flows::{Flows, LinkFlow, Peer};
+    s.apply(Update::Stream {
+        topic: Topic::Flows,
+        item: StreamItem::Flows(Box::new(Flows {
+            at: NOW,
+            links: vec![LinkFlow {
+                peer: Peer::Machine("forge".into()),
+                route: Some(Route::Ssh),
+                rtt_ms: Some(6),
+                rates: Vec::new(),
+            }],
+        })),
+    });
 }
