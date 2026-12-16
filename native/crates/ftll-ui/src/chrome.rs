@@ -44,7 +44,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Closed: the tabs run from past the cluster, then the main column's own buttons.
         bar = bar
             .child(left)
-            .child(motion::replace(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
+            .child(motion::cut(tabs::tab_row(s, th)).grow(1.0).shrink().w(0.0));
     } else {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.
@@ -131,16 +131,16 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     let title = if s.chief_selected() {
                         crate::chief::view::header(s, th, window)
                     } else if s.selected.is_none() {
-                        row().px(space::X5).center_y().child(
+                        motion::screen(row().key("bar-home").px(space::X5).center_y().child(
                             text::line(th, localized!(th, "Home", "Inicio"), text::BAR_TITLE).color(th.ink),
-                        )
+                        ))
                     } else {
-                        crate::thread::header(s, th, window, true)
+                        motion::cut(crate::thread::header(s, th, window, true))
                     };
                     title.grow(1.0).shrink().w(0.0)
                 }),
             );
-        bar = bar.child(motion::replace(titles));
+        bar = bar.child(motion::cut(titles));
     }
     bar.min_w(size::RAIL)
 }
