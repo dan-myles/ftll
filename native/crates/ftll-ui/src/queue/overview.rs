@@ -155,16 +155,17 @@ fn request(s: &State, th: &Theme, e: &Entry, until: Option<&str>) -> El {
     }
 }
 
-pub(super) fn waiting(s: &State, th: &Theme, entries: &[Entry]) -> Option<El> {
-    (!entries.is_empty()).then(|| {
+pub(super) fn waiting(s: &State, th: &Theme, entries: &[Entry], featured: Option<&Entry>) -> Option<El> {
+    let mut others = entries
+        .iter()
+        .filter(|e| featured.is_none_or(|shown| shown.key != e.key))
+        .peekable();
+    others.peek()?;
+    Some(
         section(th, &localized!(th, "Needs you", "Te necesita"))
             .key("brief-needs-you")
-            .child(
-                col()
-                    .w_full()
-                    .children(entries.iter().map(|e| request(s, th, e, None))),
-            )
-    })
+            .child(col().w_full().children(others.map(|e| request(s, th, e, None)))),
+    )
 }
 
 pub(super) fn held(s: &State, th: &Theme) -> El {

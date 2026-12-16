@@ -31,7 +31,8 @@ pub(super) fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body
                     .key("inbox-content")
                     .w_full()
                     .motion(motion::SNAP)
-                    .child(motion::replace(body.w_full().key(key.clone()))),
+                    // A different heading can move this whole frame during the swap.
+                    .child(motion::screen(body.w_full().key(key.clone()))),
             )
             .child(
                 row()
@@ -594,7 +595,10 @@ fn pending_question(
                 .on_edit(move |s: &mut State| s.typed_answer(&request, &key))
                 .on_submit(move |s: &mut State, _| s.submit_answers(submit_request.clone())),
         );
-        // Agent questions (U6): files for the answer, picked or dropped on the question.
+        // Queue-only notices take text. Only a thread request can receive files.
+        if summarized {
+            return block;
+        }
         let (request, key) = (id.clone(), question.key.clone());
         block = block
             .child(super::files::strip(th, s, id, index, question))
@@ -707,12 +711,19 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         } else {
             th.tr("Submit").into()
         };
-        let button = match keys {
-            Some(keys) => theme::button_keys(th, &key, &label, Tone::Primary, keys),
-            None => theme::button(th, &key, &label, Tone::Primary),
-        }
-        .disabled(!s.can_submit(request))
-        .on_press(on);
+        let button = if !s.can_submit(request) {
+            parts::Button::new(label)
+                .tone(Tone::Primary)
+                .look(parts::Look::Disabled)
+                .build(th)
+                .key(key.clone())
+        } else {
+            match keys {
+                Some(keys) => theme::button_keys(th, &key, &label, Tone::Primary, keys),
+                None => theme::button(th, &key, &label, Tone::Primary),
+            }
+            .on_press(on)
+        };
         actions = actions.child(match keys {
             Some(_) => row().key(format!("{key}-hint")).child(button),
             None => button,

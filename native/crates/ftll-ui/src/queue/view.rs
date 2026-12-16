@@ -104,12 +104,11 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
-pub(crate) fn counts(th: &Theme, brief: &Brief) -> String {
+pub(crate) fn counts(th: &Theme, brief: &Brief, waiting: u32) -> String {
     [
         (brief.completed.len(), "finished"),
-        (brief.blocked.len(), "waiting"),
+        (waiting as usize, "waiting"),
         (brief.failed.len(), "failed"),
-        (brief.unread.len(), "unread"),
         (brief.decisions.len(), "decided"),
         (brief.merged.len(), "merged"),
     ]
@@ -130,7 +129,8 @@ pub(crate) fn brief_title(brief: &Brief) -> &'static str {
 
 /// The catch-up brief at the Inbox's top: what happened, in figures, to read or put away.
 pub fn brief_row(s: &State, th: &Theme) -> El {
-    let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
+    let Some(queue) = &s.store.queue else { return col() };
+    let Some(brief) = queue.brief.as_ref() else {
         return col();
     };
     let open = s.queue.open.as_deref() == Some(BRIEF);
@@ -149,7 +149,7 @@ pub fn brief_row(s: &State, th: &Theme) -> El {
                 .py(space::X3)
                 .gap(space::X1)
                 .child(text::line(th, th.tr(brief_title(brief)), text::UI_STRONG).color(th.ink))
-                .child(text::para(th, counts(th, brief), text::FIGURE).color(th.ink2))
+                .child(text::para(th, counts(th, brief, queue.total), text::FIGURE).color(th.ink2))
                 .child(
                     row()
                         .w_full()
@@ -484,10 +484,15 @@ fn brief_page(s: &State, th: &Theme) -> El {
         Tone::Secondary,
     )
     .on_press(State::dismiss_brief);
-    let sections: [(&str, Status, &Vec<Line>); 6] = [
-        (th.tr("Waiting on you"), Status::Waiting, &brief.blocked),
+    // Blocked threads and unread notices were sampled when the brief was
+    // written. Only the live queue knows which still need an answer.
+    let featured = queue.entries.iter().find(|entry| {
+        entry.decision_card.as_ref().is_some_and(|card| {
+            super::from_chief(s, entry) || card.options.iter().any(|option| option.diagram.is_some())
+        })
+    });
+    let sections: [(&str, Status, &Vec<Line>); 4] = [
         (th.tr("Failed"), Status::Failed, &brief.failed),
-        (th.tr("Unread from your swarms"), Status::Idle, &brief.unread),
         (th.tr("Finished"), Status::Done, &brief.completed),
         (th.tr("Decided"), Status::Done, &brief.decisions),
         (th.tr("Merged"), Status::Done, &brief.merged),
@@ -522,8 +527,7 @@ fn brief_page(s: &State, th: &Theme) -> El {
                 ),
         )
         // Pick from the current queue so a decision answered elsewhere disappears.
-        .children(s.store.queue.as_ref().and_then(|queue| {
-            let entry = queue.entries.iter().find(|entry| entry.decision_card.is_some())?;
+        .children(featured.and_then(|entry| {
             let key = entry.key.clone();
             Some(
                 col()
@@ -541,7 +545,7 @@ fn brief_page(s: &State, th: &Theme) -> El {
                     ),
             )
         }))
-        .children(overview::waiting(s, th, &queue.entries))
+        .children(overview::waiting(s, th, &queue.entries, featured))
         .children(
             sections
                 .into_iter()

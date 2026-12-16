@@ -36,6 +36,7 @@ async fn review_held_requests_and_return_to_threads() {
     }))
     .await
     .unwrap();
+    let mut desktop = open_desktop(&root, addr).await;
     let ask = json!({
         "action":"notify_user","title":"Which beds should we plant first?",
         "options":["Herbs","Vegetables"],"recommended":0,
@@ -76,7 +77,7 @@ async fn review_held_requests_and_return_to_threads() {
     })
     .await
     .expect("both requests held");
-    let mut desktop = open_desktop(&root, addr).await;
+    desktop.log_until("ftll-desktop: Dock 2").await;
     desktop.click("main", "rail-inbox").await;
     desktop.click("main", "queue-held").await;
     capture(&mut desktop, "held-deliver", "inbox-held").await;

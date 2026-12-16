@@ -224,12 +224,17 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
     body = body.child(choices);
     let id = approval.clone();
     let submit = format!("permission-send-{id}");
-    let send = if online {
-        theme::button_keys(th, &submit, confirm, Tone::Primary, Keys::Return)
-            .disabled(waiting || selected.is_none())
-            .on_press(move |s: &mut State| s.confirm_permission(&key, &id))
-    } else {
+    let send = if !online {
         super::offline_button(th, submit, confirm, Tone::Primary)
+    } else if waiting || selected.is_none() {
+        parts::Button::new(confirm)
+            .tone(Tone::Primary)
+            .look(parts::Look::Disabled)
+            .build(th)
+            .key(submit)
+    } else {
+        theme::button_keys(th, &submit, confirm, Tone::Primary, Keys::Return)
+            .on_press(move |s: &mut State| s.confirm_permission(&key, &id))
     };
     super::card::frame(
         format!("approval-{approval}"),

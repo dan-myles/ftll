@@ -149,6 +149,9 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
         .clone()
         .filter(|label| !entry.key.starts_with("autopilot:") || !entry.options.contains(label))
         .or_else(|| {
+            if inline {
+                return None;
+            }
             let label = entry.options.get(entry.recommended? as usize)?;
             Some(if super::from_chief(s, entry) {
                 localized!(

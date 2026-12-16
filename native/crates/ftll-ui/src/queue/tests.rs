@@ -108,6 +108,7 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
         rt.find("queue-source").is_some(),
         "the swarm names itself as the asker"
     );
+    assert!(rt.find("attach-answer-notice:n:merge-0").is_none());
     // The transcript's own question card: pick, then submit.
     press(&mut rt, "option-notice:n:merge-0-0");
     press(&mut rt, "submit-notice:n:merge");
@@ -160,6 +161,7 @@ fn commander_gets_the_selected_action_from_the_inbox() {
                 .find(|e| e.key == "notice:n:merge")
                 .unwrap();
             e.key = "chief:42".into();
+            e.decision_card = None;
             e.options = vec!["Approve".into(), "Decline".into()];
             e.other = false;
             e.recommended = None;
@@ -272,6 +274,8 @@ fn the_inbox_follows_a_hold_a_brief_and_the_last_answer() {
         q.brief = Some(super::scenes::brief());
     });
     press(&mut rt, "queue-brief-read");
+    assert!(rt.find("queue-brief-Waiting on you").is_none());
+    assert!(rt.find("queue-brief-Unread from your swarms").is_none());
     press(&mut rt, "brief-open-notice:n:merge");
     assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
     press(&mut rt, "queue-later");
