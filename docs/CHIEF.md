@@ -489,9 +489,10 @@ What is reuse (the captain machinery, §4) and what is new:
   projects; the thread cap and the token reservation refuse; Pause stops wakes and launches.
 - **1c. Decisions.** The outward list, decisions with the exact command bound to its digest, run
   once under derived ids, re-asked while paused; the chief's notice owner.
-  *As built:* decisions are their own queue source (`chief:<id>`, `chief_decisions`) run by a
-  driver woken by the queue, so a decision approved before a restart runs after it, once. The
-  chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is.
+  *As built:* the queue driver claims each approved decision (`chief:<id>`, `chief_decisions`)
+  before dispatch. On restart, unclaimed approvals can still run. If a claim has no recorded
+  result, Construct reports the interruption in the audit and inbox and never retries the command.
+  The chief's own `notify_user` notices (§6.3) come with the UI (3), where its conversation is.
   The test asks to delete a thread, checks the queue, and verifies that approval runs it once.
   It also checks that the driver refuses a changed command even after approval.
 - **2. Errands.** The captain driver retries scratch creation, the brief and interrupts with

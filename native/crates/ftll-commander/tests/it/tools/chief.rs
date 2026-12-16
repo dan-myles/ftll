@@ -509,7 +509,9 @@ async fn commander_asks_the_user_before_outward_acts() {
         rusqlite::params![third, tampered.id.as_str(), other.id.as_str()],
     )
     .unwrap();
-    ftll_commander::chief::decide::run(commander.clone()).await;
+    ftll_commander::chief::decide::run(commander.clone())
+        .await
+        .unwrap();
     let state: String = db()
         .query_row("SELECT state FROM chief_decisions WHERE id = ?1", [&third], |r| {
             r.get(0)
@@ -549,9 +551,10 @@ async fn commander_asks_the_user_before_outward_acts() {
     assert_eq!(ran, 1);
 }
 
-fn approve(db: &rusqlite::Connection, command: Command) {
+fn approve_with_broken_inbox(root: &tempfile::TempDir, command: Command) -> rusqlite::Connection {
     use sha2::{Digest, Sha256};
 
+    let db = rusqlite::Connection::open(world_db(root)).unwrap();
     let json = serde_json::to_string(&command).unwrap();
     let digest = format!("{:x}", Sha256::digest(json.as_bytes()));
     db.execute(
@@ -565,14 +568,45 @@ fn approve(db: &rusqlite::Connection, command: Command) {
         ],
     )
     .unwrap();
-}
-
-fn fail_inbox_write(db: &rusqlite::Connection) {
     db.execute_batch(
         "CREATE TRIGGER fail_note BEFORE INSERT ON captain_inbox WHEN NEW.origin LIKE 'decision:%'
          BEGIN SELECT RAISE(ABORT, 'decision note failed'); END;",
     )
     .unwrap();
+    db
+}
+
+// Handle::block_on lets us drive one pass without scheduling the background queue driver.
+fn decision_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn decision_runner_returns_storage_errors() {
+    use ftll_commander::chief::decide::run;
+
+    let root = tempfile::tempdir().unwrap();
+    decision_runtime().handle().block_on(async {
+        let commander = Commander::open(&root.path().join("commander"), "hq")
+            .await
+            .unwrap();
+        let db = approve_with_broken_inbox(&root, Command::ProjectList);
+        let (first, second) = tokio::join!(run(commander.clone()), run(commander.clone()));
+        let error = match (first, second) {
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => error,
+            outcomes => panic!("only the winner should report the failed write: {outcomes:?}"),
+        };
+        assert!(error.to_string().contains("decision note failed"), "{error}");
+        db.execute_batch("DROP TABLE chief_decisions").unwrap();
+        let error = run(commander).await.unwrap_err();
+        assert!(
+            error.to_string().contains("no such table: chief_decisions"),
+            "{error}"
+        );
+    });
 }
 
 #[test]
@@ -588,39 +622,47 @@ fn interrupted_decision_is_reported_once_without_repeating_the_command() {
             .filter(|row| matches!(row.event, Event::Queue(queue::Event::Paused { .. })))
             .count()
     };
-    let runtime = || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-    };
-    // Handle::block_on lets us drive one pass without scheduling the background queue driver.
-    runtime().handle().block_on(async {
+    decision_runtime().handle().block_on(async {
         let commander = Commander::open(&dir, "hq").await.unwrap();
-        let db = rusqlite::Connection::open(world_db(&root)).unwrap();
-        approve(&db, Command::Queue(queue::Command::Pause { until: None }));
-        fail_inbox_write(&db);
-        ftll_commander::chief::decide::run(commander.clone()).await;
+        approve_with_broken_inbox(&root, Command::Queue(queue::Command::Pause { until: None }));
+        ftll_commander::chief::decide::run(commander.clone())
+            .await
+            .unwrap_err();
         assert_eq!(commander.read(pauses).await, 1);
     });
 
     let db = rusqlite::Connection::open(world_db(&root)).unwrap();
     db.execute_batch("DROP TRIGGER fail_note").unwrap();
-    runtime().handle().block_on(async {
+    decision_runtime().handle().block_on(async {
         let commander = Commander::open(&dir, "hq").await.unwrap();
-        ftll_commander::chief::decide::run(commander.clone()).await;
-        let (state, result): (String, String) = db.query_row(
-            "SELECT state, result FROM chief_decisions WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))
-        ).unwrap();
+        ftll_commander::chief::decide::run(commander.clone())
+            .await
+            .unwrap();
         assert_eq!(commander.read(pauses).await, 1);
+        let (state, result): (String, String) = db
+            .query_row(
+                "SELECT state, result FROM chief_decisions WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
         assert_eq!(state, "failed");
         assert_eq!(result, "interrupted before FTLL could confirm it ran");
-        let (audits, notes): (i64, i64) = db.query_row(
-            "SELECT (SELECT count(*) FROM chief_audit WHERE request = 'decision/1' AND outcome = ?1),
-                    (SELECT count(*) FROM captain_inbox WHERE origin = 'decision:1' AND instr(summary, ?1) > 0)",
-            [result],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).unwrap();
+        let (audits, outcome): (i64, String) = db
+            .query_row(
+                "SELECT count(*), min(outcome) FROM chief_audit WHERE request = 'decision/1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(outcome, result);
+        let notes: i64 = db
+            .query_row(
+                "SELECT count(*) FROM captain_inbox WHERE origin = 'decision:1' AND instr(summary, ?1) > 0",
+                [result],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!((audits, notes), (1, 1));
     });
 }

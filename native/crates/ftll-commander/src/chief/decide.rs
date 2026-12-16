@@ -7,9 +7,8 @@
 //! - **Answering** ([`answer`]): Approve runs exactly the stored command, after its digest is
 //!   checked again. Decline and dismiss refuse it. While Commander is paused, approving is refused and
 //!   the decision keeps waiting.
-//! - **Running** ([`run`]): an approved decision runs as the user, under `queue/chief:<id>/0`, so a
-//!   crash between the answer and the act, or a second driver, runs it once. Its outcome is an
-//!   audit row and an inbox event for Commander.
+//! - **Running** ([`run`]): claim each approval before dispatch. A request id alone cannot prevent
+//!   a second execution of a local command. After a restart, report an unfinished claim as failed.
 
 use std::sync::Arc;
 
@@ -279,9 +278,11 @@ pub async fn drive(commander: std::sync::Weak<Commander>) {
         None => return,
     };
     loop {
-        match commander.upgrade() {
-            Some(strong) => run(strong).await,
-            None => return,
+        let Some(strong) = commander.upgrade() else {
+            return;
+        };
+        if let Err(error) = run(strong).await {
+            tracing::error!(%error, "could not process approved decisions");
         }
         if changes.changed().await.is_err() {
             return;
@@ -289,21 +290,47 @@ pub async fn drive(commander: std::sync::Weak<Commander>) {
     }
 }
 
-/// Runs every approved decision once, as the user, and tells Commander how each went.
-pub async fn run(commander: Arc<Commander>) {
-    let approved: Vec<(i64, String, String, String)> = commander
-        .read(|core| {
-            let mut statement = core.conn().prepare(
-                "SELECT id, name, command, digest FROM chief_decisions WHERE state = 'approved' ORDER BY id",
-            )?;
-            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .await
-        .unwrap_or_default();
-    for (id, name, json, stored) in approved {
-        let outcome = match serde_json::from_str::<Command>(&json) {
-            Ok(_) if digest(&json) != stored => Err(RpcError::new(
+struct Approved {
+    id: i64,
+    name: String,
+    command: String,
+    digest: String,
+}
+
+fn claim(conn: &Connection) -> crate::Result<Option<Approved>> {
+    let next = conn
+        .query_row(
+            "SELECT id, name, command, digest FROM chief_decisions
+             WHERE state = 'approved' ORDER BY id LIMIT 1",
+            [],
+            |r| {
+                Ok(Approved {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    command: r.get(2)?,
+                    digest: r.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    if let Some(row) = &next {
+        let changed = conn.execute(
+            "UPDATE chief_decisions SET state = 'running' WHERE id = ?1 AND state = 'approved'",
+            [row.id],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::StatementChangedRows(changed).into());
+        }
+    }
+    Ok(next)
+}
+
+/// Runs approved decisions as the user. Only an unclaimed approval can survive a restart and run.
+pub async fn run(commander: Arc<Commander>) -> crate::Result<()> {
+    while let Some(approved) = commander.with(|inner| claim(inner.core.conn())).await? {
+        let id = approved.id;
+        let outcome = match serde_json::from_str::<Command>(&approved.command) {
+            Ok(_) if digest(&approved.command) != approved.digest => Err(RpcError::new(
                 ErrorCode::Conflict,
                 "The command changed after approval. It did not run.",
             )),
@@ -322,33 +349,59 @@ pub async fn run(commander: Arc<Commander>) {
             Ok(_) => ("ran", "it ran".to_owned()),
             Err(error) => ("failed", format!("it failed: {}", error.message)),
         };
-        let _ = commander
-            .with(move |inner| {
-                let now = inner.core.now();
-                inner.core.write(Vec::new(), |tx| {
-                    if tx.execute(
-                        "UPDATE chief_decisions SET state = ?2, result = ?3 WHERE id = ?1 AND state = 'approved'",
-                        params![id, state, result],
-                    )? == 0 {
-                        return Ok(());
-                    }
-                    super::guard::audit(tx, &RequestId(format!("decision/{id}")), &name, None, &result, now)?;
-                    crate::captain::inbox::insert(
-                        tx,
-                        &ftll_protocol::captain::CaptainId(super::ID.into()),
-                        ftll_protocol::hub::InboxKind::OutboxAnswered,
-                        None,
-                        None,
-                        &format!("The user approved your decision {id} ({name}): {result}"),
-                        "",
-                        &format!("decision:{id}"),
-                        now,
-                    )?;
-                    Ok(())
-                })?;
-                inner.core.hub_signal().bump();
-                Ok::<_, crate::Error>(())
-            })
-            .await;
+        commander
+            .with(move |inner| finish(&mut inner.core, id, &approved.name, state, &result))
+            .await?;
     }
+    Ok(())
+}
+
+/// Run before starting any drivers, when no live command can own a claim.
+pub(crate) fn recover(core: &mut Core) -> crate::Result<()> {
+    while let Some((id, name)) = core
+        .conn()
+        .query_row(
+            "SELECT id, name FROM chief_decisions WHERE state = 'running' ORDER BY id LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+    {
+        finish(
+            core,
+            id,
+            &name,
+            "failed",
+            "interrupted before FTLL could confirm it ran",
+        )?;
+    }
+    Ok(())
+}
+
+fn finish(core: &mut Core, id: i64, name: &str, state: &str, result: &str) -> crate::Result<()> {
+    let now = core.now();
+    core.write(Vec::new(), |tx| {
+        let changed = tx.execute(
+            "UPDATE chief_decisions SET state = ?2, result = ?3 WHERE id = ?1 AND state = 'running'",
+            params![id, state, result],
+        )?;
+        if changed != 1 {
+            return Err(rusqlite::Error::StatementChangedRows(changed).into());
+        }
+        super::guard::audit(tx, &RequestId(format!("decision/{id}")), name, None, result, now)?;
+        crate::captain::inbox::insert(
+            tx,
+            &ftll_protocol::captain::CaptainId(super::ID.into()),
+            ftll_protocol::hub::InboxKind::OutboxAnswered,
+            None,
+            None,
+            &format!("The user approved your decision {id} ({name}): {result}"),
+            "",
+            &format!("decision:{id}"),
+            now,
+        )?;
+        Ok(())
+    })?;
+    core.hub_signal().bump();
+    Ok(())
 }

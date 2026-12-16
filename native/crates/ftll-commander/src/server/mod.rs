@@ -203,6 +203,9 @@ impl Commander {
         let at_home = home.clone();
         let (core, trust, provision, secrets) = tokio::task::spawn_blocking(move || {
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
+            crate::chief::decide::recover(&mut core)
+                .inspect_err(|error| tracing::error!(%error, "could not recover interrupted decisions"))
+                .map_err(std::io::Error::other)?;
             core.set_home(at_home);
             let trust = Trust::open(&dir, &dir.join(crate::core::DATABASE))?;
             // Boat machines (V1): its ledger, on the database the core just brought up to date.
