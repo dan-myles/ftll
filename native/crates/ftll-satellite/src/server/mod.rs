@@ -434,6 +434,13 @@ impl<B: Backend> Server<B> {
                 let _ = answer(incoming, result);
                 return;
             }
+            Request::BackupGet { .. } => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "only a construct keeps backups",
+                ));
+                return;
+            }
             Request::BlobGet { blob } => {
                 match &self.blobs {
                     Some(blobs) => blobs.get(incoming, link.clone(), blob),

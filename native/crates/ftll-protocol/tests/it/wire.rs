@@ -40,6 +40,7 @@ fn every_request() -> Vec<Request> {
             subscription: RequestId("r1".into()),
         },
         Request::BlobGet { blob: blob.clone() },
+        Request::BackupGet { blob: blob.clone() },
         Request::BlobPut {
             blob,
             size: 3,
@@ -97,6 +98,7 @@ fn every_request() -> Vec<Request> {
             | Request::SubscribeThread { .. }
             | Request::Unsubscribe { .. }
             | Request::BlobGet { .. }
+            | Request::BackupGet { .. }
             | Request::BlobPut { .. }
             | Request::SubscribeLog { .. }
             | Request::SubscribeLive { .. }

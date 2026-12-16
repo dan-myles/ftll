@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use ftll_link::reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Dialer, Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
+use ftll_protocol::backup::Archive;
 use ftll_protocol::lane::{BlobId, LaneKind, MAX_BLOB};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
@@ -83,6 +85,10 @@ pub trait Outbox: Send + Sync {
     /// Fetches a blob (a large diff) on a lane. `None` where this outbox can't.
     fn get_blob(&self, blob: BlobId) -> Option<BlobResult<Vec<u8>>> {
         let _ = blob;
+        None
+    }
+    /// Save a private backup at the destination chosen in the app's save panel.
+    fn save_backup(&self, _archive: Archive, _destination: PathBuf) -> Option<BlobResult<()>> {
         None
     }
     // terminal
@@ -174,6 +180,7 @@ enum Op {
     Command(RequestId, Command, Delivery),
     Watch(ThreadId),
     Unwatch(ThreadId),
+    SaveBackup(Archive, PathBuf, oneshot::Sender<Result<(), RpcError>>),
     BlobGet(BlobId, oneshot::Sender<Result<Vec<u8>, RpcError>>),
     BlobPut(Vec<u8>, oneshot::Sender<Result<BlobId, RpcError>>),
     // terminal
@@ -377,6 +384,12 @@ impl Outbox for Client {
 
     fn get_blob(&self, blob: BlobId) -> Option<BlobResult<Vec<u8>>> {
         Some(Client::get_blob(self, blob))
+    }
+
+    fn save_backup(&self, archive: Archive, destination: PathBuf) -> Option<BlobResult<()>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.ops.send(Op::SaveBackup(archive, destination, tx));
+        Some(rx)
     }
 
     fn terminal(&self, spec: TerminalSpec) -> Option<(TerminalHandle, TerminalEvents)> {
@@ -985,12 +998,18 @@ impl Connection {
         let Some(link) = self.link().cloned() else {
             return Ok(());
         };
+        // Match the CLI for a copy of every database or a large archive. A list
+        // request still uses the ordinary deadline, so progress can refresh.
+        let wait = match &command {
+            Command::Backup(action) if action.changes() => Duration::from_secs(30 * 60),
+            _ => COMMAND_WAIT,
+        };
         let body = ClientRequest {
             delivery,
             ..ClientRequest::new(id.clone(), Request::Command(command))
         };
         let body = Payload::json(&body).expect("requests encode");
-        match link.start_request(body, COMMAND_WAIT) {
+        match link.start_request(body, wait) {
             Ok(reply) => {
                 let (done, generation) = (self.done_tx.clone(), self.generation);
                 tokio::spawn(async move {
@@ -1065,6 +1084,21 @@ impl Connection {
                     }
                     None => Ok(()),
                 }
+            }
+            Op::SaveBackup(archive, destination, done) => {
+                // A save panel grants one write. Never replay it after a disconnect.
+                if let Some(link) = self.link().cloned() {
+                    tokio::spawn(async move {
+                        let result = save_backup(&link, archive, destination).await.map_err(rpc_error);
+                        let _ = done.send(result);
+                    });
+                } else {
+                    let _ = done.send(Err(RpcError::new(
+                        ErrorCode::Unreachable,
+                        "reconnect to save this backup",
+                    )));
+                }
+                Ok(())
             }
             Op::BlobGet(blob, done) => {
                 let key = self.blob_key();
@@ -1415,6 +1449,61 @@ pub fn blob_id(bytes: &[u8]) -> BlobId {
 
 fn bad(message: impl Into<String>) -> LinkError {
     LinkError::Remote(RpcError::new(ErrorCode::Internal, message))
+}
+
+/// Stream to a private sibling of the chosen file. A failed transfer leaves an existing
+/// destination intact. Only the user's local choice supplies the path.
+async fn save_backup(link: &Link, archive: Archive, destination: PathBuf) -> Result<(), LinkError> {
+    use tokio::io::AsyncWriteExt as _;
+
+    let request = request(
+        new_request_id(),
+        Request::BackupGet {
+            blob: archive.blob.clone(),
+        },
+    );
+    let reply = link.start_request(request, REQUEST_WAIT)?.reply().await?;
+    let Reply::Blob { ticket, size } = reply.decode()? else {
+        return Err(bad("the construct didn't send a backup"));
+    };
+    if size != archive.bytes || ticket.kind != LaneKind::Blob {
+        return Err(bad("the backup size changed. Export it again"));
+    }
+    let lane = link.accept_lane(&ticket).await?;
+    let (mut tx, mut rx) = lane.split();
+    tx.finish()?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| bad("choose a file for the backup"))?
+        .to_owned();
+    let (file, temp) = tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(parent))
+        .await
+        .map_err(|e| bad(e.to_string()))?
+        .map_err(|e| bad(e.to_string()))?
+        .into_parts();
+    let mut out = tokio::fs::File::from_std(file);
+    let mut digest = Sha256::new();
+    let mut left = size;
+    while let Some(chunk) = tokio::time::timeout(REQUEST_WAIT, rx.recv())
+        .await
+        .map_err(|_| bad("the backup download stalled. Try again"))??
+    {
+        left = left
+            .checked_sub(chunk.len() as u64)
+            .ok_or_else(|| bad("the backup is longer than expected"))?;
+        digest.update(&chunk);
+        out.write_all(&chunk).await.map_err(|e| bad(e.to_string()))?;
+    }
+    if left != 0 || format!("{:x}", digest.finalize()) != archive.blob.as_str() {
+        return Err(bad("the backup didn't match its checksum. Nothing was saved"));
+    }
+    out.flush().await.map_err(|e| bad(e.to_string()))?;
+    out.sync_all().await.map_err(|e| bad(e.to_string()))?;
+    drop(out);
+    tokio::task::spawn_blocking(move || temp.persist(destination))
+        .await
+        .map_err(|e| bad(e.to_string()))?
+        .map_err(|e| bad(e.error.to_string()))
 }
 
 async fn get(link: &Link, blob: BlobId) -> Result<Vec<u8>, LinkError> {

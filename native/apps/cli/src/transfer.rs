@@ -4,7 +4,7 @@
 //! ```text
 //! ftll export FILE [--move] [--data-dir D]
 //! ftll import FILE [--data-dir D]
-//! ftll backup [list] | now | restore NAME     (each takes --port N, --data-dir D and --json)
+//! ftll backup [list] | now | restore NAME|FILE     (each takes --port N, --data-dir D and --json)
 //! ```
 //!
 //! The passphrase that seals the bundle's secrets is typed unseen (twice, for an export), or
@@ -29,7 +29,8 @@ pub const IMPORT_USAGE: &str = "ftll import FILE [--data-dir PATH]   (the passph
 pub const BACKUP_USAGE: &str = "\
 ftll backup [list]          the construct's backups, newest first, and where they live
 ftll backup now             take one now (the construct running)
-ftll backup restore NAME    put one back (the construct stopped); the state before is kept as a backup
+ftll backup restore NAME    restore a saved backup with the construct stopped
+ftll backup restore FILE    restore an archive on its original construct, keeping a backup to undo
 (each takes --port N, --data-dir D and --json)";
 
 /// A backup copies every database; give it time.
@@ -297,7 +298,13 @@ fn backup_command(args: Vec<String>) -> Result<(), Failure> {
             show(&args, &status)
         }
         ["restore", name] => {
-            let restored = backup::restore(&dir, name, || {}).map_err(failed)?;
+            let path = std::path::Path::new(name);
+            let restored = if path.is_file() || path.components().count() > 1 {
+                backup::restore_archive(&dir, path)
+            } else {
+                backup::restore(&dir, name, || {})
+            }
+            .map_err(failed)?;
             println!(
                 "Restored {}. The state before it is kept as {}; restore that to undo. Start the construct again.",
                 restored.restored.name, restored.before.name

@@ -1,7 +1,7 @@
 //! Backups of the commander (unit P3, `docs/COMMANDER.md` §7.2): copies of its databases taken
 //! with SQLite's online backup while it runs, kept in its data folder and rotated. One is taken
 //! every night, and one whenever someone asks (`backup.now`). Restoring one needs the commander
-//! stopped, so it is the CLI's (`ftll backup restore NAME`), not a command.
+//! stopped. The CLI accepts a local name or an archive from this Construct.
 //!
 //! Export and import of the whole commander (`ftll export`, `ftll import`) are the CLI's too: they
 //! take a file path and a passphrase, neither of which travels over a link.
@@ -54,6 +54,22 @@ pub struct Backup {
     pub bytes: u64,
 }
 
+/// One completed step per database. The first copy tells us which mirrors to include.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub completed: u64,
+    pub total: u64,
+}
+
+/// An admin's copy of a saved backup. The path is for display on the client, never a destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Archive {
+    pub name: String,
+    pub path: String,
+    pub blob: crate::lane::BlobId,
+    pub bytes: u64,
+}
+
 /// The commander's backups and how they are taken.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Status {
@@ -68,6 +84,8 @@ pub struct Status {
     /// A backup is being taken now.
     #[serde(default)]
     pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
     /// Why the last backup failed, until one succeeds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -91,11 +109,14 @@ pub enum Command {
     /// Replies [`Reply::Status`] once it is kept.
     #[serde(rename = "backup.now")]
     Now,
+    /// Copy an existing backup into the Construct's private exports folder.
+    #[serde(rename = "backup.export")]
+    Export { name: String },
 }
 
 impl Command {
     pub fn changes(&self) -> bool {
-        matches!(self, Command::Now)
+        !matches!(self, Command::List)
     }
 }
 
@@ -104,6 +125,8 @@ impl Command {
 pub enum Reply {
     #[serde(rename = "backup.status")]
     Status { status: Status },
+    #[serde(rename = "backup.exported")]
+    Exported { archive: Archive },
 }
 
 #[cfg(test)]
@@ -128,6 +151,7 @@ mod tests {
                 keep: KEEP,
                 nightly: true,
                 running: false,
+                progress: None,
                 error: None,
             },
         });

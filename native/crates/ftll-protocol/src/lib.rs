@@ -327,7 +327,8 @@ use serde::{Deserialize, Serialize};
 /// 136: create a branch without switching, report upstream counts and list worktrees by thread.
 /// 137: read GitHub review records and patches through the Construct.
 /// 138: Include reviewed comments in a read-only artifact link on request.
-pub const PROTOCOL_VERSION: u32 = 138;
+/// 139: report database copies and let admins export and download a saved backup.
+pub const PROTOCOL_VERSION: u32 = 139;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

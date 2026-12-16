@@ -2033,7 +2033,19 @@ address; TCP-linked machines need its new address. It leaves out the local token
 Executor's own install (`executor/`) and memory's and Drives' files on disk (written again from
 the database).
 Backups live in `<data>/backups/<name>/` with blobs hard-linked; `backups.nightly` and
-`backups.keep` (7) are construct settings.
+`backups.keep` (7) are construct settings. While a backup runs, the visible Backups page
+polls for completed database copies. The first copy determines which mirrors to include.
+
+An admin can export a selected backup with `backup.export`. The Construct writes a checksummed
+archive under `<data>/exports/<sha256>` (folder mode 0700). Exports survive backup rotation.
+Only an admin can fetch one with `backup_get`. The app verifies its length and SHA-256 on a
+blob lane before replacing the chosen file. Keep this file private. It contains your projects,
+threads and settings. It carries no identity or Vault keys.
+
+Stop the original Construct and run `ftll backup restore FILE` there. Restore checks the
+archive, database integrity and Construct log ID before saving the current state as a
+`before-restore` backup. Use `ftll backup restore NAME` to undo. For a move to another
+machine use `ftll export FILE --move` and `ftll import FILE`.
 
 **H11: Hub finish.** Depends: H2–H7.
 Scope: Threads tab with the five groups, PM view filter and folded inbox cards, cross-project

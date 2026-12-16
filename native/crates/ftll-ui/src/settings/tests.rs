@@ -953,6 +953,7 @@ fn backups(names: &[&str], running: bool) -> ftll_protocol::backup::Status {
         keep: 7,
         nightly: true,
         running,
+        progress: None,
         error: None,
     }
 }
@@ -1007,6 +1008,50 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
     assert!(rt.find("backups-error").is_some());
     assert_eq!(recorder.count(), before + 1);
     assert_eq!(recorder.last().1, Command::Backup(Backup::List));
+}
+
+#[test]
+fn a_visible_backup_polls_once_per_answer_and_a_late_poll_never_restarts_it() {
+    use ftll_protocol::backup::{Command as Backup, Progress};
+    let (mut rt, recorder, _) = runtime(super::scenes::backups);
+    press(&mut rt, "backup-now");
+    let (taking, _) = recorder.find(|c| matches!(c, Command::Backup(Backup::Now)));
+    let lists = || recorder.count_of(|c| matches!(c, Command::Backup(Backup::List)));
+    rt.update(|s, tx| {
+        super::poll(s, 1.0, tx);
+        super::poll(s, 2.0, tx);
+        super::poll(s, 2.6, tx);
+        super::poll(s, 3.2, tx);
+    });
+    let (first, command) = recorder.last();
+    assert_eq!(command, Command::Backup(Backup::List));
+    assert_eq!(lists(), 1);
+    let mut busy = backups(&["old"], true);
+    busy.progress = Some(Progress {
+        completed: 1,
+        total: 3,
+    });
+    answer(&mut rt, first, status_reply(busy.clone()));
+    assert_eq!(
+        rt.state.settings.backups.status.as_ref().unwrap().progress,
+        busy.progress
+    );
+    rt.update(|s, tx| {
+        s.settings.query = rune::TextEdit::new("search");
+        super::poll(s, 3.4, tx);
+        s.settings.query = Default::default();
+        s.close_settings();
+        super::poll(s, 4.0, tx);
+        super::poll(s, 5.0, tx);
+    });
+    assert_eq!(lists(), 1);
+    rt.update(|s, _| s.open_settings_page(Page::Backups));
+    let (late, _) = recorder.find(|c| matches!(c, Command::Backup(Backup::List)));
+    assert_eq!(lists(), 2);
+    answer(&mut rt, taking, status_reply(backups(&["new"], false)));
+    answer(&mut rt, late, status_reply(busy));
+    assert!(!rt.state.settings.backups.running());
+    assert!(rt.find("backup-new").is_some());
 }
 
 // Auto-updates (U7)

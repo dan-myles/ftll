@@ -44,6 +44,7 @@ pub use screen::{ScreenEvent, ScreenEvents, ScreenHandle};
 pub use stage::{StageEvent, StageEvents, StageHandle};
 pub use store::{Connection, LinkInfo, Shell, Store, ThreadView, Topic, Update};
 pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};
+pub use tokio::sync::oneshot::error::TryRecvError;
 
 /// Where the local FTLL listens unless told otherwise.
 pub const DEFAULT_PORT: u16 = 7420;
