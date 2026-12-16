@@ -150,17 +150,34 @@ passwords. Existing checkouts outside the managed directory keep their own Git a
 
 ### 2.5 One GitHub client, on the construct
 
-The repo picker, opening a GitHub PR and a managed thread's PR sync share one construct client.
-The separate project review and issue browsers still use their machine's forge CLI.
-- **Conditional requests.** It keeps each GET's `etag` (and `last-modified`) in a cache shared by
-  every machine and app, keyed by URL and token, and sends `if-none-match`; a 304 costs nothing
-  and returns the cached body.
-- **Serial.** The construct sends one request at a time.
-- **Batches.** A single GraphQL query gets a PR, the viewer, up to 100 checks on the current
-  commit, the last 50 reviews and the last 50 comments. Background reads share the result for
-  a minute. A manual refresh replaces it. Mutations and preflight checks always go to GitHub.
-- **Backoff** as GitHub says (1): `retry-after`, else `x-ratelimit-reset` when remaining is 0, else
-  a minute, doubling, then it stops and says so. Never a tight loop.
+The repo picker, PR creation, managed thread sync and Autopilot share one gateway on the
+Construct. The separate project review and issue browsers still use their machine's forge CLI.
+
+- **Eight slots.** REST and GraphQL share the same slots. Each request has 30 seconds, including
+  the response body. Identical reads can share a request. Publication checks and mutations always
+  make their own requests.
+- **Conditional reads.** The Construct keeps validators and the latest successful responses in
+  `github.sqlite` under its private data directory. It keeps up to 512 bodies or 16 MiB for one
+  hour. A 304 renews the entry. The key includes the host and a credential fingerprint. A mutation
+  advances the cache revision so a late read cannot put the old snapshot back.
+- **Quota.** GitHub reports the limit, balance and reset time for each resource. An older response
+  cannot restore spent quota or cancel a newer pause. A background read takes twice as long to
+  come due at 25–50% remaining and four times as long below 25%.
+- **Traffic limits.** Each resource has rolling hourly caps. A conditional request counts here
+  even when GitHub charges nothing.
+
+  | Work | Requests per hour | Stops at |
+  | --- | ---: | ---: |
+  | User request | 5,000 | 0% |
+  | Autopilot action | 2,000 | 10% |
+  | Watch | 1,500 | 12% |
+  | Background sync | 750 | 15% |
+  | Prefetch | 250 | 25% |
+
+- **Backoff.** FTLL honors `Retry-After` in seconds or as an HTTP date. Otherwise it uses a future
+  reset time or waits 30 seconds, doubling to 15 minutes. Background work staggers its return
+  over five seconds. A manual refresh can use the reserve. A 429 or an explicit retry time makes
+  everyone on that account wait.
 - **No tight polling.** An active or watched thread checks its open PR once a minute. Idle
   threads check every ten minutes. Sync stops when the PR closes.
 - **Budget on show.** Settings, Source control shows how many requests the construct has left

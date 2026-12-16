@@ -31,7 +31,7 @@ impl Repos {
         Repos {
             mirrors: mirror::Mirrors::new(data),
             actions: Default::default(),
-            github: github::GitHub::new(Arc::new(|| None)),
+            github: github::GitHub::persistent(data),
         }
     }
 }

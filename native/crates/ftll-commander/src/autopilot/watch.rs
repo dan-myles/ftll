@@ -4,6 +4,7 @@
 use std::sync::Weak;
 use std::time::Duration;
 
+use crate::repos::github::Class;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::observe::{self, Read};
@@ -129,12 +130,13 @@ pub(crate) async fn drive(commander: Weak<Commander>) {
                     .read(move |core| Binding::resolve(core, &target.thread).ok() == Some(target))
                     .await;
                 let result = if current {
-                    Some(observe::read(&c.repos().github, &binding, started).await)
+                    Some(observe::read(&c.repos().github, &binding, started, Class::Watch).await)
                 } else {
                     None
                 };
+                let scale = c.repos().github.interval_scale();
                 match c
-                    .with(move |inner| finish(&mut inner.core, &binding, revision, result))
+                    .with(move |inner| finish(&mut inner.core, &binding, revision, result, scale))
                     .await
                 {
                     Ok(()) => continue,
@@ -157,7 +159,13 @@ pub(crate) async fn drive(commander: Weak<Commander>) {
     }
 }
 
-fn finish(core: &mut Core, b: &Binding, revision: i64, result: Option<Read>) -> crate::Result<()> {
+fn finish(
+    core: &mut Core,
+    b: &Binding,
+    revision: i64,
+    result: Option<Read>,
+    scale: Millis,
+) -> crate::Result<()> {
     let conn = core.conn();
     let json: Option<String> = conn
         .query_row(
@@ -178,7 +186,11 @@ fn finish(core: &mut Core, b: &Binding, revision: i64, result: Option<Read>) -> 
     if let Some(result) = result
         && Binding::resolve(core, &b.thread).as_ref() == Ok(b)
     {
+        let limited = matches!(result, Read::Limited(_));
         job.record(result, now);
+        if !limited && job.active && job.due > now {
+            job.due = now + (job.due - now) * scale;
+        }
     } else {
         job.stop("The thread or pull request changed");
     }

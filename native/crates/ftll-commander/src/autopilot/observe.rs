@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Binding;
-use crate::repos::github::{Error, GitHub};
+use crate::repos::github::{Class, Error, GitHub};
 
 const QUERY: &str = r#"query Autopilot($owner:String!, $repo:String!, $number:Int!) {
   viewer { login }
@@ -97,10 +97,11 @@ fn failure(error: Error) -> Read {
     }
 }
 
-pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64) -> Read {
+pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64, class: Class) -> Read {
     let (_, owner, repo) = binding.repo.parts();
     let result = github
-        .graphql(
+        .graphql_for(
+            class,
             QUERY,
             json!({"owner":owner, "repo":repo, "number":binding.number}),
         )
@@ -131,7 +132,7 @@ pub(super) async fn read(github: &GitHub, binding: &Binding, started: i64) -> Re
         return Read::Incomplete;
     }
     let path = format!("/repos/{owner}/{repo}/compare/{base}...{head}?per_page=1");
-    let compare = match github.get(&path).await {
+    let compare = match github.get_for(class, &path).await {
         Ok(value) => value,
         Err(error) => return failure(error),
     };
@@ -389,7 +390,7 @@ fn needs_decision(text: &str) -> bool {
 
 pub(super) async fn merged(github: &GitHub, b: &Binding, v: &Observation) -> bool {
     let (_, owner, repo) = b.repo.parts();
-    let Ok(reply)=github.graphql("query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id headRefOid merged}}}",json!({"owner":owner,"repo":repo,"number":b.number})).await else{return false};
+    let Ok(reply)=github.graphql_for(Class::Action, "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id headRefOid merged}}}",json!({"owner":owner,"repo":repo,"number":b.number})).await else{return false};
     let pr = &reply["data"]["repository"]["pullRequest"];
     reply.get("errors").is_none() && pr["id"] == v.id && pr["headRefOid"] == v.head && pr["merged"] == true
 }

@@ -102,6 +102,7 @@ cap-std = "4"
 futures-util = "0.3"
 getrandom = "0.3"
 http-body-util = "0.1"
+httpdate = "1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # terminal: the satellite's PTYs (portable-pty, and nix to signal their process groups, at the
