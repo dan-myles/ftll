@@ -167,6 +167,7 @@ impl State {
                 self.palette.open && self.palette.admission == Admission::Blur
             }
             Some(crate::scripts::GLASS) => self.scripts.dialog(),
+            Some(crate::git::actions_view::SHEET_GLASS) => self.visible_sheet().is_some(),
             _ => false,
         };
         if !mounted || self.onboarding.open {

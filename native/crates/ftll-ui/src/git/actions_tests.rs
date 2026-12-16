@@ -93,6 +93,38 @@ fn drafted(subject: &str) -> Reply {
     }
 }
 
+#[test]
+fn the_pr_sheet_rests_and_lends_its_blur_when_hidden() {
+    let (mut rt, _) = runtime(actions_scenes::create_pr);
+    rt.set_system_reduced_motion(true);
+    rt.check_live_only(false);
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..90 {
+            rt.frame(1. / 60.);
+        }
+    };
+    settle(&mut rt);
+    let glass = Some(super::actions_view::SHEET_GLASS);
+    assert_eq!(rt.state.appearance.blur.holder(), glass);
+    let commits = rt.stats.commits;
+    for _ in 0..10 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.stats.commits, commits);
+
+    // Settings hides the sheet without discarding the draft.
+    rt.update(|s, _| s.sidebar.settings = true);
+    settle(&mut rt);
+    assert!(rt.state.git.actions.sheet.is_some());
+    assert_eq!(rt.state.appearance.blur.holder(), None);
+    rt.update(|s, _| s.sidebar.settings = false);
+    settle(&mut rt);
+    assert_eq!(rt.state.appearance.blur.holder(), glass);
+    press(&mut rt, "git-sheet-cancel");
+    settle(&mut rt);
+    assert_eq!(rt.state.appearance.blur.holder(), None);
+}
+
 /// Branch, three files changed, signed in: the quick action is commit, push and open a pull
 /// request, and it runs only from the sheet, with what the fields hold then.
 #[test]
