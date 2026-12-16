@@ -1028,3 +1028,71 @@ fn search_keeps_typing_while_fleet_results_are_pending() {
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "fleet reply p99 {runs:?}");
 }
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::changes_ -- --nocapture --test-threads=1"
+)]
+fn changes_rest_when_the_chat_is_covered_or_finished() {
+    let _alone = budget_alone();
+    page_budget("git-repositories", "worktree-current-1", Activity::Still);
+    for (name, key) in [
+        ("git-diff-turn", "diff-turn"),
+        ("git-diff-split", "diff-mode-Split"),
+        ("git-diff-uncommitted", "diff-review"),
+        ("git-diff-branch", "diff-content"),
+        ("git-diff-commits", "commit-1f2e3d7"),
+        ("git-diff-commit", "diff-commits-back"),
+        ("git-diff-find", "diff-find"),
+        ("git-diff-empty", "diff-view-branch"),
+        ("git-diff-large", "diff-more"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::changes_ -- --nocapture --test-threads=1"
+)]
+fn changes_scroll_a_large_split_and_find_the_last_file_beyond_the_preview() {
+    let _alone = budget_alone();
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::git::scenes::diff_large);
+        rt.frame(0.);
+        finish_thread(&mut rt);
+        rt.click("diff-mode-Split");
+        rests(&mut rt, "split preview");
+        assert!(rt.state.git.split());
+        assert!(rt.state.git.diff.files().len() < 40);
+        let (x, y) = rt.find("diff-content").unwrap();
+        let mut frames = Vec::with_capacity(120);
+        for _ in 0..120 {
+            let start = Instant::now();
+            rt.wheel(x, y, -240.);
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        *run = emit_spread("changes.split.scroll", 20_000, &mut frames).1;
+        assert!(rt.state.git.diff.visible_file() > 0, "the diff did not scroll");
+        let start = Instant::now();
+        rt.update(|s, _| s.open_diff_find());
+        rt.frame(FRAME);
+        emit("changes.expand", 40, start.elapsed());
+        assert_eq!(rt.state.git.diff.files().len(), 40);
+        let start = Instant::now();
+        rt.update(|s, tx| {
+            s.git.find.as_mut().unwrap().query = rune::TextEdit::new("context_line(499)");
+            s.diff_find_step(false, tx);
+        });
+        rt.frame(FRAME);
+        emit("changes.find", 40, start.elapsed());
+        assert_eq!(rt.state.git.find.as_ref().unwrap().hits.last().unwrap().0, 39);
+        rests(&mut rt, "expanded split");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "split scroll p99 {runs:?}");
+}
