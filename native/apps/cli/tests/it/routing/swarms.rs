@@ -299,10 +299,14 @@ async fn desktop_saves_a_rule_reads_its_history_and_keeps_a_habit() {
         {"t":3.6,"paste":habit},
         {"t":3.9,"key":"memory-habit-save","wait_s":60},
         {"t":4.3,"key":"memory-habit-1-keep","wait_s":60},
-        {"t":4.6,"type":"move","key":"memory-habit-1-edit","wait_s":60},
-        {"t":4.9,"key":"memory-dreams","wait_s":60},
-        {"t":5.3,"type":"move","key":"dream-now","wait_s":60},
-        {"t":5.7,"type":"mark","name":"after"}
+        {"t":4.6,"key":"memory-habit-1-edit","wait_s":60},
+        {"t":4.9,"key":"memory-habit-draft","wait_s":60},
+        {"t":5.0,"type":"key","name":"a","cmd":true},
+        {"t":5.1,"paste":format!("{habit} Also check zoom.")},
+        {"t":5.3,"key":"memory-habit-save","wait_s":60},
+        {"t":5.8,"key":"memory-dreams","wait_s":60},
+        {"t":6.1,"type":"move","key":"dream-now","wait_s":60},
+        {"t":6.5,"type":"mark","name":"after"}
     ]);
     let (history, dreams) =
         run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
@@ -335,10 +339,10 @@ async fn desktop_saves_a_rule_reads_its_history_and_keeps_a_habit() {
         panic!("project memory")
     };
     assert_eq!(habits.len(), 1);
-    assert_eq!(habits[0].text, habit);
+    assert_eq!(habits[0].text, format!("{habit} Also check zoom."));
     assert_eq!(habits[0].state, memory::HabitState::Kept);
     println!(
-        "Desktop saved revision 1, opened its diff, created and kept a habit, then opened Dreams. The Construct returned the saved rule and kept habit."
+        "Desktop saved revision 1, opened its diff, created, kept and edited a habit, then opened Dreams. The Construct returned the saved rule and kept habit."
     );
     fleet.stop().unwrap();
 }

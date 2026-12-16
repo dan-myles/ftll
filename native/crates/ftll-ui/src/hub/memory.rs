@@ -140,7 +140,17 @@ impl MemoryUi {
 impl State {
     fn memory_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Memory(command)) {
-            self.hub.memory.asked.insert(id, asked);
+            let requests = &mut self.hub.memory.asked;
+            // Reopening the same file must not revive a late error or an old history.
+            if !matches!(asked, Asked::Change(_)) {
+                requests.retain(|_, prior| std::mem::discriminant(prior) != std::mem::discriminant(&asked));
+            }
+            requests.insert(id, asked);
+        } else if matches!(asked, Asked::Save(..)) {
+            if let Some(editing) = &mut self.hub.memory.editing {
+                editing.saving = false;
+            }
+            self.hub.memory.error = self.notice.take();
         }
     }
 
@@ -239,6 +249,11 @@ impl State {
             }
             return;
         }
+        if memory.editing.as_ref().is_some_and(|edit| edit.saving)
+            || memory.habit.as_ref().is_some_and(|edit| edit.saving)
+        {
+            return;
+        }
         memory.pick = pick;
         memory.habit = None;
         memory.editing = None;
@@ -270,8 +285,10 @@ impl State {
 
     /// Leaves the editor, dropping the edit.
     pub fn memory_cancel_edit(&mut self) {
-        self.hub.memory.editing = None;
-        self.hub.memory.error = None;
+        if !self.hub.memory.editing.as_ref().is_some_and(|edit| edit.saving) {
+            self.hub.memory.editing = None;
+            self.hub.memory.error = None;
+        }
     }
 
     /// Saves the edit as the user, on the revision it started from. After a conflict, `mine`
@@ -417,8 +434,9 @@ impl State {
             Asked::Save(p, path) => {
                 Some(p) == project.as_ref() && memory.editing.as_ref().is_some_and(|e| &e.path == path)
             }
-            Asked::Read(p, path) | Asked::History(p, path) => {
-                Some(p) == project.as_ref() && Some(path) == picked.as_ref()
+            Asked::Read(p, path) => Some(p) == project.as_ref() && Some(path) == picked.as_ref(),
+            Asked::History(p, path) => {
+                memory.history && Some(p) == project.as_ref() && Some(path) == picked.as_ref()
             }
             Asked::Diff(p, path, revision) => {
                 Some(p) == project.as_ref()
@@ -991,8 +1009,10 @@ fn editor(s: &State, th: &Theme, editing: &Editing) -> Vec<El> {
         },
         Tone::Primary,
     )
+    .disabled(editing.saving)
     .on_press(|s: &mut State| s.memory_save(false));
     let cancel = theme::button(th, "memory-cancel", th.tr("Cancel"), Tone::Quiet)
+        .disabled(editing.saving)
         .on_press(|s: &mut State| s.memory_cancel_edit());
     let actions = row()
         .gap(space::X2)
@@ -1012,6 +1032,8 @@ fn editor(s: &State, th: &Theme, editing: &Editing) -> Vec<El> {
     out.push(
         text_input(&memory.draft, th.text(text::CODE))
             .key("memory-editor")
+            .disabled(editing.saving)
+            .read_only(editing.saving)
             .label(localized!(th, "Text of {}", "Texto de {}", editing.path))
             .return_inserts_newline(true)
             .color(th.ink)
@@ -1034,7 +1056,13 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
     let now = s.sidebar.now();
     let mut out = Vec::new();
     if memory.revisions.is_empty() {
-        out.push(quiet(th, "memory-history-empty", th.tr("Reading…")));
+        let waiting = memory.asked.values().any(|a| matches!(a, Asked::History(..)));
+        let msg = if waiting {
+            th.tr("Reading…").to_owned()
+        } else {
+            localized!(th, "No revisions yet.", "Aún no hay revisiones.")
+        };
+        out.push(quiet(th, "memory-history-empty", &msg));
     }
     for revision in &memory.revisions {
         let n = revision.revision;

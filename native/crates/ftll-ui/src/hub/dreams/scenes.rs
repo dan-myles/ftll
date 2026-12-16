@@ -197,6 +197,8 @@ pub fn partial(s: &mut State) {
     let mut cut = moment(2, false);
     cut.state = RunState::Partial;
     cut.trigger = Trigger::Idle;
+    cut.started = SCENE_EPOCH - 20 * MINUTE;
+    cut.cap_at = SCENE_EPOCH;
     cut.ended = Some(SCENE_EPOCH);
     cut.message = Some("It ran past its 20-minute cap. What it wrote is kept.".into());
     let mut runs = vec![cut];
@@ -209,6 +211,8 @@ pub fn reverted(s: &mut State) {
     let mut back = finished();
     back.state = RunState::Reverted;
     back.reverted = Some(SCENE_EPOCH - 2 * MINUTE);
+    back.started = SCENE_EPOCH - 43 * MINUTE;
+    back.cap_at = back.started + 20 * MINUTE;
     back.ended = Some(SCENE_EPOCH - 40 * MINUTE);
     let mut runs = vec![back];
     runs.extend(older());

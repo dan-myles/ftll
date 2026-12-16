@@ -90,6 +90,13 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
         body = body.child(parts::band(th, dither::id::DREAM, drift, parts::BAND));
     }
     body = body.child(line(th, heading, description, action));
+    if let Some(summary) = &run.summary {
+        body = body.child(
+            text::para(th, summary.clone(), brand::BODY)
+                .color(th.ink2)
+                .pb(16.),
+        );
+    }
     // Each segment is one observed step. The worker discovers files as it goes.
     if !run.steps.is_empty() {
         let p = palette(th);
@@ -178,7 +185,7 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             Tone::Secondary,
         )
         .on_press(move |s: &mut State| {
-            s.show_board(true);
+            s.open_swarm_board();
             s.board_tab(Tab::Tasks);
             s.board_open(Some(seq));
         });

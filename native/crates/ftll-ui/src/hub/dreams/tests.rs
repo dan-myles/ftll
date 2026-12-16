@@ -153,4 +153,9 @@ fn a_dream_drifts_settles_in_place_and_its_list_starts_and_reverts_dreams() {
     press(&mut rt, "panel-tab-swarm-chat");
     press(&mut rt, "panel-tab-swarm-memory");
     assert!(rt.find("dream-card-7").is_none(), "seen once, it leaves");
+    press(&mut rt, "dream-7-open");
+    assert!(rt.find("dream-7-revert").is_some());
+    press(&mut rt, "dream-7-step-facts/build.md");
+    assert!(rt.state.hub.memory.history);
+    assert_eq!(rt.state.hub.memory.revision, Some(4));
 }

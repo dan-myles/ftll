@@ -89,6 +89,8 @@ impl State {
             if let Some(edit) = &mut memory.habit {
                 edit.saving = true;
             }
+        } else if let Some(edit) = &mut self.hub.memory.habit {
+            edit.error = self.notice.take();
         }
     }
 }
@@ -170,11 +172,14 @@ fn habit(th: &Theme, edit: &HabitEditor) -> El {
         },
         Tone::Primary,
     )
+    .disabled(edit.saving)
     .on_press(State::save_habit);
     sheet(th, "memory-habit-form", heading)
         .child(
             text_input(&edit.draft, th.text(brand::BODY))
                 .key("memory-habit-draft")
+                .disabled(edit.saving)
+                .read_only(edit.saving)
                 .label(heading)
                 .w_full()
                 .padding(14.)
@@ -260,9 +265,18 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
                 ),
         );
     }
+    let project = memory.project.clone();
+    let path = editing.path.clone();
     let save = theme::button(th, "memory-keep-mine", th.tr("Save my version"), Tone::Primary).on_press(
         move |s: &mut State| {
-            if s.hub.memory.file.as_ref().is_some_and(|f| f.revision == n) {
+            if s.hub
+                .memory
+                .file
+                .as_ref()
+                .is_some_and(|f| f.revision == n && f.path == path)
+                && s.hub.memory.project == project
+                && s.hub.memory.editing.as_ref().is_some_and(|e| e.conflict)
+            {
                 s.memory_save(true);
             }
         },

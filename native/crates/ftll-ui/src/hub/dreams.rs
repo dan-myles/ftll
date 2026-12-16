@@ -45,6 +45,8 @@ pub struct DreamsUi {
     band_hidden: std::rc::Rc<std::cell::Cell<bool>>,
     /// Per swarm, the ended dream whose card shows on this visit to the Memory tab.
     pub card: HashMap<ProjectId, u64>,
+    /// Past dream expanded in the history, separate from this visit's live card.
+    expanded: Option<(ProjectId, u64)>,
     /// Per swarm, the newest ended dream a visit has shown.
     pub seen: HashMap<ProjectId, u64>,
     asked: HashMap<RequestId, Asked>,
@@ -111,6 +113,11 @@ impl State {
     fn dream_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Dream(command)) {
             self.hub.dreams.asked.insert(id, asked);
+        } else {
+            if !matches!(asked, Asked::Configure(_)) {
+                self.hub.dreams.busy = None;
+            }
+            self.hub.dreams.error = self.notice.take();
         }
     }
 
@@ -122,6 +129,7 @@ impl State {
             .map(|run| (run.id, run.state));
         let dreams = &mut self.hub.dreams;
         dreams.error = None;
+        dreams.expanded = None;
         match newest {
             // A dream running, or one ended that no visit showed yet.
             Some((id, state)) if state.live() || dreams.seen.get(project) != Some(&id) => {
@@ -453,102 +461,67 @@ fn trigger_word(trigger: Trigger) -> &'static str {
     }
 }
 
-/// One dream in the list: what it did, its files, and Revert.
+/// Keep earlier runs compact until the user asks to see the revisions and proposals.
 fn run_row(s: &State, th: &Theme, run: &Run) -> El {
-    let now = s.sidebar.now();
+    use ftll_design::theme::brand;
     let id = run.id;
-    let mark = match run.state {
-        RunState::Starting | RunState::Running => Status::Running,
-        RunState::Failed => Status::Failed,
-        RunState::Reverted => Status::Offline,
-        RunState::Finished | RunState::Partial => Status::Done,
-    };
-    let mut meta = vec![th.tr(trigger_word(run.trigger)).to_owned()];
-    if !run.state.live() && run.state != RunState::Failed {
-        meta.push(outcome(th, run));
-    }
-    let revertable = matches!(run.state, RunState::Finished | RunState::Partial) && run.revised().count() > 0;
-    let waiting = s.hub.dreams.busy.as_deref() == Some(&format!("revert-{id}"));
-    let action = revertable.then(|| {
-        theme::button(
-            th,
-            &format!("dream-{id}-revert"),
-            if waiting {
-                th.tr("Reverting")
+    let target = (run.project.clone(), id);
+    let open = s.hub.dreams.expanded.as_ref() == Some(&target);
+    let title = crate::chief::view::date(run.started, "%b %-d, %H:%M");
+    let summary = match run.state {
+        RunState::Reverted => {
+            let n = run.revised().count();
+            if n == 1 {
+                localized!(th, "You reverted one revision", "Revertiste una revisión")
             } else {
-                th.tr("Revert this run")
-            },
-            Tone::Quiet,
-        )
-        .on_press(move |s: &mut State| s.dream_revert(id))
-    });
-    let said = match (run.state, &run.summary, &run.message) {
-        (RunState::Finished | RunState::Reverted, Some(summary), _) => Some(summary.clone()),
-        (_, _, Some(message)) => Some(message.clone()),
-        (_, Some(summary), None) => Some(summary.clone()),
-        _ => None,
+                localized!(th, "You reverted {n} revisions", "Revertiste {n} revisiones")
+            }
+        }
+        RunState::Failed | RunState::Partial => run
+            .message
+            .clone()
+            .unwrap_or_else(|| head(th, run, s.sidebar.now())),
+        _ => format!("{} · {}", th.tr(trigger_word(run.trigger)), outcome(th, run)),
     };
-    let files = run.revised().map(|step| {
-        let change = if step.before == 0 {
-            localized!(th, "new, revision {}", "nuevo, revisión {}", step.after)
-        } else {
-            localized!(
-                th,
-                "revision {} to {}",
-                "de la revisión {} a la {}",
-                step.before,
-                step.after
-            )
-        };
-        row()
-            .key(format!("dream-{id}-file-{}", step.path))
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(
-                text::clipped(th, step.path.clone(), text::CODE)
-                    .color(th.ink2)
-                    .shrink(),
-            )
-            .child(rune::el().grow(1.0))
-            .child(text::line(th, change, text::FIGURE).color(th.ink3))
-    });
-    let proposals = run
-        .tasks
-        .iter()
-        .map(|t| localized!(th, "Task #{}: {}", "Tarea #{}: {}", t.seq, t.title))
-        .chain(
-            run.habits
-                .iter()
-                .map(|h| localized!(th, "Habit: {}", "Hábito: {}", h.text)),
-        )
-        .map(|words| text::para(th, words, text::UI).color(th.ink2));
-    col()
+    let label = if open {
+        th.tr("Close")
+    } else if run.state == RunState::Reverted {
+        th.tr("Reverted")
+    } else if run.revised().next().is_some() || !run.tasks.is_empty() || !run.habits.is_empty() {
+        th.tr("Review")
+    } else {
+        th.tr("Open")
+    };
+    let action = theme::button(th, &format!("dream-{id}-open"), label, Tone::Secondary)
+        .expanded(open)
+        .on_press(move |s: &mut State| {
+            s.hub.dreams.expanded = (!open).then(|| target.clone());
+        });
+    let line = row()
         .key(format!("dream-{id}"))
         .w_full()
-        .py(space::X4)
-        .gap(space::X2)
-        .border_sides(glass::BOTTOM, th.line)
+        .min_h(68.)
+        .gap(13.)
+        .center_y()
+        .border_sides(glass::TOP, th.line)
         .child(
-            row()
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(parts::mark(th, mark))
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .shrink()
+                .gap(3.)
+                .child(text::line(th, title, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(space::X1)
-                        .child(text::line(th, head(th, run, now), text::UI_STRONG).color(th.ink))
-                        .child(text::line(th, meta.join(" · "), text::FIGURE).color(th.ink3)),
-                )
-                .children(action),
+                    text::clipped(th, summary.clone(), brand::geist(13., 400., 20.))
+                        .color(th.ink3)
+                        .help(summary),
+                ),
         )
-        .children(said.map(|said| text::para(th, said, text::READ).color(th.ink2)))
-        .children(files)
-        .children(proposals)
+        .child(action);
+    col()
+        .w_full()
+        .child(line)
+        .children(open.then(|| progress::view(s, th, run)))
 }
 
 /// The Dreams reader: what starts them, "Dream now", and every run.
