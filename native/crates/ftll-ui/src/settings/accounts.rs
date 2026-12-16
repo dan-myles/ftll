@@ -351,8 +351,13 @@ impl State {
         self.settings.accounts.loading = id;
     }
 
+    fn accounts_visible(&self) -> bool {
+        (self.sidebar.settings && self.settings.accounts_page() && self.settings.query.text.trim().is_empty())
+            || (self.onboarding.open && self.onboarding.connect())
+    }
+
     fn read_account_usage(&mut self) {
-        if !(self.sidebar.settings && self.settings.accounts_page() || self.onboarding.open && self.onboarding.connect()) {
+        if !self.accounts_visible() {
             return;
         }
         let a = &mut self.settings.accounts;
@@ -849,10 +854,8 @@ impl State {
     /// than drawing frames. Nothing is asked without a connection, so scenes stay still.
     pub(crate) fn accounts_poll(&mut self, now: f64, tx: &mut rune::Tx) {
         self.settings.accounts.now = now;
-        let showing = (self.sidebar.settings && self.settings.accounts_page())
-            || (self.onboarding.open && self.onboarding.connect());
         let signing_in = self.settings.providers.sign_in.is_some();
-        if self.outbox.is_none() || !showing { return; }
+        if self.outbox.is_none() || !self.accounts_visible() { return; }
         if self.settings.accounts.list.as_ref().is_some_and(|list| !list.is_empty()) {
             self.read_account_usage();
             tx.wake_at(self.settings.accounts.usage_due);

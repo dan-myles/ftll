@@ -18,10 +18,10 @@ pub(super) async fn read(client: &Client, local: &str, integration: &str, value:
 async fn fetch(client: &Client, local: &str, integration: &str, value: &Login, endpoint: Option<&Endpoint>) -> Option<Vec<Meter>> {
     let login: Value = serde_json::from_str(value.expose()).ok()?;
     let kind = login.get("type")?.as_str()?;
-    if integration == "opencode" && endpoint.is_none() && kind == "oauth" {
+    if integration == "opencode" && endpoint.is_none() && matches!(kind, "oauth" | "key") {
         // The Console API only reports one workspace. Match the immutable workspace
         // id and the exact active copy instead of comparing display names.
-        let workspace = login.pointer("/metadata/workspaceID").or_else(|| login.pointer("/metadata/workspaceId"))?.as_str()?;
+        let workspace = login.pointer("/metadata/orgID")?.as_str()?;
         let active = async || super::list(client).await.ok().is_some_and(|entries| entries.iter().any(|c| c.active && c.integration == integration && c.id == local && c.value == *value));
         if !active().await { return None; }
         let body = client.json("usage.limits", client.request(Method::GET, "/api/experimental/usage/limits")).await.ok()?;
@@ -33,7 +33,10 @@ async fn fetch(client: &Client, local: &str, integration: &str, value: &Login, e
         ("oauth", "anthropic", None) => http.get("https://api.anthropic.com/api/oauth/usage")
             .bearer_auth(login.get("access")?.as_str()?)
             .header("anthropic-beta", "oauth-2025-04-20"),
-        ("oauth", "openai", None) => {
+        // OpenCode's ChatGPT token sharing only grants access to the OpenAI API.
+        ("oauth", "openai", None) if login.get("methodID")?.as_str()? == "chatgpt-token-sharing" =>
+            http.get(models_url("openai")?.0).bearer_auth(login.get("access")?.as_str()?),
+        ("oauth", "openai", None) if matches!(login.get("methodID")?.as_str()?, "chatgpt-browser" | "chatgpt-headless") => {
             let mut request = http.get("https://chatgpt.com/backend-api/wham/usage").bearer_auth(login.get("access")?.as_str()?);
             if let Some(id) = login.pointer("/metadata/accountId").or_else(||login.pointer("/metadata/accountID")).and_then(Value::as_str) {
                 request = request.header("ChatGPT-Account-Id", id);
