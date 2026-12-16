@@ -135,7 +135,11 @@ impl Waiting {
         let mut touched = false;
         for record in records {
             match &record.event {
-                ftll_protocol::Event::ThreadStatusChanged { thread, status } => {
+                ftll_protocol::Event::ThreadStatusChanged {
+                    thread,
+                    status,
+                    activity: None,
+                } => {
                     touched = true;
                     if matches!(status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput) {
                         self.0.insert(thread.clone(), log.clone());

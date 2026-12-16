@@ -74,7 +74,7 @@ fn event_beat(event: &Event) -> bool {
             | E::ThreadDeleted { .. }
             | E::ThreadPlaced { .. }
             | E::ThreadsReordered { .. }
-            | E::ThreadStatusChanged { .. }
+            | E::ThreadStatusChanged { activity: None, .. }
             | E::ThreadUnreadSet { .. }
             | E::RunStarted { .. }
             | E::RunFinished { .. }
@@ -407,11 +407,12 @@ fn crossing_candidate(
     };
     let id = match &record.event {
         Event::ThreadGroupSet { thread, .. } => thread,
-        Event::ThreadPlaced { thread, .. } | Event::ThreadStatusChanged { thread, .. }
-            if s.sidebar.working =>
-        {
-            thread
-        }
+        Event::ThreadPlaced { thread, .. }
+        | Event::ThreadStatusChanged {
+            thread,
+            activity: None,
+            ..
+        } if s.sidebar.working => thread,
         Event::RunStarted { run } if s.sidebar.working => &run.thread,
         _ => return None,
     };

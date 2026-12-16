@@ -588,6 +588,7 @@ pub(crate) fn big_shell(threads: usize) -> State {
             },
             machine: None,
             resume_at: None,
+            activity: None,
             forked_from: None,
         })
         .collect();
@@ -776,6 +777,7 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
                     .map(|i| {
                         let event = match case {
                             Case::TopStatus => Event::ThreadStatusChanged {
+                                activity: None,
                                 thread: rt.state.store.shell.threads[0].id.clone(),
                                 status: if i % 2 == 0 {
                                     ThreadStatus::Running
@@ -784,6 +786,7 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
                                 },
                             },
                             Case::TopAsks => Event::ThreadStatusChanged {
+                                activity: None,
                                 thread: rt.state.store.shell.threads[0].id.clone(),
                                 status: if i % 2 == 0 {
                                     ThreadStatus::NeedsApproval
@@ -901,6 +904,7 @@ fn motion_after_shell_events_over_a_huge_sidebar_stays_under_2_ms() {
                     }
                 } else {
                     Event::ThreadStatusChanged {
+                        activity: None,
                         thread: rt.state.store.shell.threads[0].id.clone(),
                         status: if i % 2 == 0 {
                             ThreadStatus::NeedsApproval
@@ -1079,6 +1083,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                     unread: next(2) == 0,
                 },
                 _ => Event::ThreadStatusChanged {
+                    activity: None,
                     thread: thread.clone(),
                     status: [
                         ThreadStatus::Idle,
@@ -1685,6 +1690,7 @@ fn the_archive_count_tracks_projects_and_threads_independently() {
     send(place(ARCHIVED), Some("Archived, 2"));
     send(
         Event::ThreadStatusChanged {
+            activity: None,
             thread: "t1".into(),
             status: ThreadStatus::Idle,
         },

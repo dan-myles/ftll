@@ -15,6 +15,7 @@ fn status(s: &mut State, seq: u64, thread: &str, status: ThreadStatus) {
             seq: Seq(seq),
             at: seq as i64,
             event: Event::ThreadStatusChanged {
+                activity: None,
                 thread: thread.into(),
                 status,
             },

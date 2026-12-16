@@ -70,6 +70,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }
@@ -272,10 +273,12 @@ impl World {
     fn crew_waits(&mut self, thread: &ThreadId) {
         self.append(vec![
             Event::ThreadStatusChanged {
+                activity: None,
                 thread: thread.clone(),
                 status: ThreadStatus::NeedsApproval,
             },
             Event::ThreadStatusChanged {
+                activity: None,
                 thread: thread.clone(),
                 status: ThreadStatus::Idle,
             },

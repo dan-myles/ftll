@@ -116,6 +116,7 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             )?;
             update_thread(tx, run.thread.as_str(), at, |t| {
                 t.status = ThreadStatus::Running;
+                t.activity = None;
                 t.sidebar.wake();
             })?;
         }
@@ -147,6 +148,7 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                 if going == 0 {
                     t.status = ThreadStatus::after(outcome);
                 }
+                t.activity = None;
                 t.sidebar.run_finished(outcome);
             })?;
         }
@@ -215,6 +217,14 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                 )?;
             }
             tx.execute("DELETE FROM threads WHERE id = ?1", [thread.as_str()])?;
+        }
+        // A tool change keeps the thread in its place in the list.
+        Event::ThreadStatusChanged { thread, activity: Some(line), .. } => {
+            place_thread(tx, thread.as_str(), |t| {
+                if t.status == ThreadStatus::Running {
+                    t.activity = Some(line.clone());
+                }
+            })?;
         }
         // Approvals
         Event::ThreadStatusChanged { .. }

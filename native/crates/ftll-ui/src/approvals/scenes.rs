@@ -411,6 +411,7 @@ pub fn approval_arrives(s: &mut State) {
                 Topic::Shell,
                 21,
                 Event::ThreadStatusChanged {
+                    activity: None,
                     thread: THREAD.into(),
                     status: ThreadStatus::NeedsApproval,
                 },
@@ -422,6 +423,7 @@ pub fn approval_arrives(s: &mut State) {
                 Topic::Thread(THREAD.into()),
                 21,
                 Event::ThreadStatusChanged {
+                    activity: None,
                     thread: THREAD.into(),
                     status: ThreadStatus::NeedsApproval,
                 },

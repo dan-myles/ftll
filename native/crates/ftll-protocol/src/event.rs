@@ -60,9 +60,15 @@ pub enum Event {
     #[serde(rename = "thread.deleted")]
     ThreadDeleted { thread: ThreadId },
     // Approvals
-    /// A thread started or stopped waiting on the user while running.
+    /// A thread started or stopped waiting on the user, or its current activity changed.
     #[serde(rename = "thread.status_changed")]
-    ThreadStatusChanged { thread: ThreadId, status: ThreadStatus },
+    ThreadStatusChanged {
+        thread: ThreadId,
+        status: ThreadStatus,
+        /// Present only for an in-place update to a running thread. A status transition clears it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<String>,
+    },
     #[serde(rename = "thread.runtime_mode_set")]
     ThreadRuntimeModeSet { thread: ThreadId, mode: RuntimeMode },
     #[serde(rename = "runtime_mode.default_set")]

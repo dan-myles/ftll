@@ -643,6 +643,7 @@ fn stop_is_sent_when_only_a_subagents_request_is_left() {
             seq: Seq(23),
             at: 0,
             event: ftll_protocol::Event::ThreadStatusChanged {
+                activity: None,
                 thread: THREAD.into(),
                 status: ftll_protocol::ThreadStatus::NeedsApproval,
             },

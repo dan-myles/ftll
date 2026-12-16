@@ -66,6 +66,7 @@ fn thread(
         },
         machine: None,
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }

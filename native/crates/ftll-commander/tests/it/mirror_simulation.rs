@@ -147,6 +147,7 @@ impl Origin {
                     grants: Vec::new(),
                     project_config: true,
                     resume_at: None,
+                    activity: None,
                     forked_from: None,
                 },
             });

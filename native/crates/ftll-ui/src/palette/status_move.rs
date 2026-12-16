@@ -20,7 +20,12 @@ impl StatusMove {
         else {
             return None;
         };
-        let Event::ThreadStatusChanged { thread, .. } = &record.event else {
+        let Event::ThreadStatusChanged {
+            thread,
+            activity: None,
+            ..
+        } = &record.event
+        else {
             return None;
         };
         if s.palette.indexed? != thread_source(s) || s.store.shell.seq.is_some_and(|seq| record.seq <= seq) {

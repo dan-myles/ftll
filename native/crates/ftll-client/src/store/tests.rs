@@ -38,6 +38,7 @@ fn thread(id: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }
@@ -129,6 +130,35 @@ fn the_shell_folds_a_snapshot_then_events_and_moves_active_threads_up() {
         "an event at or before the cursor is a duplicate"
     );
     assert_eq!(store.shell.threads_in(&"p1".into()).count(), 2);
+    shell(
+        &mut store,
+        record(5, Event::ThreadCreated { thread: thread("t3") }),
+    );
+    let activity = Event::ThreadStatusChanged {
+        thread: "t1".into(),
+        status: ThreadStatus::Running,
+        activity: Some("Running cargo test".into()),
+    };
+    shell(&mut store, record(6, activity.clone()));
+    let t = &store.shell.threads[1];
+    assert_eq!(t.id, ThreadId::from("t1"));
+    assert_eq!(t.updated_at, 4);
+    assert_eq!(t.activity.as_deref(), Some("Running cargo test"));
+    shell(
+        &mut store,
+        record(
+            7,
+            Event::ThreadStatusChanged {
+                thread: "t1".into(),
+                status: ThreadStatus::NeedsApproval,
+                activity: None,
+            },
+        ),
+    );
+    shell(&mut store, record(8, activity));
+    let t = &store.shell.threads[0];
+    assert_eq!(t.status, ThreadStatus::NeedsApproval);
+    assert!(t.activity.is_none());
 }
 
 #[test]
@@ -364,6 +394,7 @@ fn waiting_on_the_user_and_runtime_modes_fold_into_the_shell_and_the_thread() {
         }),
     );
     let waiting = Event::ThreadStatusChanged {
+        activity: None,
         thread: "t1".into(),
         status: ThreadStatus::NeedsApproval,
     };

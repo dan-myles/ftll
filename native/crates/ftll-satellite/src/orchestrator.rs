@@ -8,6 +8,7 @@
 //!   otherwise gets the outcome stored for it, success or error.
 //! - In-memory maps change only after the commit that makes them true.
 
+mod activity;
 mod composer;
 // Idle compaction (N3)
 mod idle;
@@ -50,6 +51,7 @@ pub(crate) struct Inner {
     /// The next item ordinal per thread, loaded from the store on first use.
     ordinals: HashMap<ThreadId, u64>,
     idle: idle::Timers,
+    activity: activity::Activity,
     /// Runs going but not active: a user's run whose message waits while the agent does work of
     /// its own (a run the backend started meanwhile), newest last. Each ends by name; when the
     /// active run ends, the newest waiting one is active again.
@@ -127,6 +129,7 @@ impl Inner {
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
             self.idle.observe(&record.event);
+            self.activity.observe(&record.event);
             // No subscribers is fine.
             let _ = live.send(record.clone());
         }
@@ -396,6 +399,7 @@ impl<B: Backend> Orchestrator<B> {
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
                 idle: idle::Timers::default(),
+                activity: activity::Activity::default(),
                 retitle: Vec::new(),
                 allowed: approvals::Allowed::with_limit(options.max_runtime_mode),
             })),
@@ -442,6 +446,7 @@ impl<B: Backend> Orchestrator<B> {
         }
         inner.sessions.clear();
         inner.active.clear();
+        inner.activity = activity::Activity::default();
         inner.waiting.clear();
         inner.unsent.clear();
         inner.reserved.clear();
@@ -1023,7 +1028,14 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// Applies backend events, in batches of what has queued up, until every sender is gone.
-    pub async fn follow_backend(self: Arc<Self>, mut events: mpsc::UnboundedReceiver<BackendEvent>) {
+    pub async fn follow_backend(self: Arc<Self>, events: mpsc::UnboundedReceiver<BackendEvent>) {
+        tokio::select! {
+            () = self.follow_activity() => {}
+            () = self.consume_backend(events) => {}
+        }
+    }
+
+    async fn consume_backend(self: &Arc<Self>, mut events: mpsc::UnboundedReceiver<BackendEvent>) {
         while let Some(first) = events.recv().await {
             let mut batch = vec![first];
             while batch.len() < BACKEND_BATCH {
