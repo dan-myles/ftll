@@ -237,20 +237,7 @@ fn role_action(s: &State) -> String {
 fn welcome(s: &State, th: &Theme) -> El {
     let ob = &s.onboarding;
     if let Some(name) = &ob.linking {
-        return col()
-            .key("connecting")
-            .w_full()
-            .gap(size::ROW)
-            .child(paper::heading(
-                th,
-                localized!(th, "Connecting to {name}", "Conectando a {name}"),
-            ))
-            .child(parts::running(
-                th,
-                SLOT_PROGRESS,
-                s.appearance.pacer.tick(),
-                &localized!(th, "Opening your projects", "Abriendo tus proyectos"),
-            ));
+        return connecting(s, th, name);
     }
     if let Some(since) = ob.starting {
         let trouble = (ob.now - since > 8.).then_some(ob.trouble.as_ref()).flatten();
@@ -344,10 +331,177 @@ fn welcome(s: &State, th: &Theme) -> El {
         .child(action(th, role_action(s), true, true))
 }
 
+/// The join receipt names a machine only after it has proved its identity.
+/// The route and RTT arrive later, with the live link.
+fn connecting(s: &State, th: &Theme, name: &str) -> El {
+    let key = s.machines.connector.as_ref().and_then(|c| c.remote_key());
+    let check = |label: String, value: Option<String>| {
+        row()
+            .w_full()
+            .min_h(44.)
+            .center_y()
+            .gap(12.)
+            .border_sides(glass::BOTTOM, th.line)
+            .child(parts::glyph(parts::Glyph::Check, th.live))
+            .child(
+                text::para(th, label, brand::geist(15., 400., 20.))
+                    .color(th.ink)
+                    .grow(1.)
+                    .min_w(0.),
+            )
+            .children(value.map(|v| text::line(th, v, brand::CODE).color(th.ink2)))
+    };
+    col()
+        .key("connecting")
+        .w_full()
+        .gap(28.)
+        .child(paper::heading(
+            th,
+            localized!(th, "Connecting to {name}", "Conectando a {name}"),
+        ))
+        .child(
+            col()
+                .w_full()
+                .border_sides(glass::TOP, th.line)
+                .child(check(
+                    localized!(th, "Reached {name}", "Conexión con {name}"),
+                    None,
+                ))
+                .children(key.map(|id| {
+                    check(
+                        localized!(
+                            th,
+                            "Verified the construct’s key",
+                            "Clave del constructo verificada"
+                        ),
+                        Some(id),
+                    )
+                }))
+                .child(row().min_h(44.).center_y().child(parts::running(
+                    th,
+                    SLOT_PROGRESS,
+                    s.appearance.pacer.tick(),
+                    &localized!(th, "Opening your projects", "Abriendo tus proyectos"),
+                ))),
+        )
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "You can remove this Mac in Machines.",
+                    "Puedes quitar este Mac en Equipos."
+                ),
+                brand::geist(13., 400., 18.),
+            )
+            .color(th.ink2),
+        )
+}
+
+fn use_link(th: &Theme) -> El {
+    theme::button(
+        th,
+        "connect-use-link",
+        &localized!(th, "Use a link", "Usar un enlace"),
+        Tone::Quiet,
+    )
+    .on_press_tx(|s: &mut State, tx: &mut Tx| {
+        s.stop_asking();
+        tx.focus("connect-link", false);
+    })
+}
+
+fn declined(th: &Theme, name: &str, failure: &str) -> El {
+    let heading = localized!(th, "This Mac wasn’t approved.", "No se ha aprobado este Mac.");
+    let detail = localized!(
+        th,
+        "Ask someone at {name} to approve this Mac, or use a new pairing link.",
+        "Pide a alguien en {name} que apruebe este Mac o usa un nuevo enlace de emparejamiento."
+    );
+    col()
+        .key("connect-step")
+        .w_full()
+        .gap(28.)
+        .child(header(th, heading, detail))
+        .child(
+            col()
+                .w_full()
+                .gap(6.)
+                .py(14.)
+                .border_sides(glass::BOTTOM, th.line)
+                .child(text::para(th, name, brand::BODY).color(th.ink))
+                .child(text::para(th, failure, brand::geist(13., 400., 18.)).color(th.ink2)),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(12.)
+                .child(
+                    theme::button_keys(
+                        th,
+                        "connect-ask-again",
+                        &localized!(th, "Ask again", "Volver a solicitar"),
+                        Tone::Primary,
+                        Keys::Return,
+                    )
+                    .on_press(State::ask_again),
+                )
+                .child(use_link(th)),
+        )
+}
+
+fn approve_here(s: &State, th: &Theme, ask: &crate::machines::Asking, words: &str) -> El {
+    let name = ask.nearby.name.as_str();
+    let heading = localized!(th, "Approve this Mac on {name}.", "Aprueba este Mac en {name}.");
+    let detail = localized!(
+        th,
+        "Open Machines on {name}. If the six words match, approve the request to connect.",
+        "Abre Equipos en {name}. Si las seis palabras coinciden, aprueba la solicitud de conexión."
+    );
+    col()
+        .key("connect-step")
+        .w_full()
+        .gap(28.)
+        .child(header(th, heading, detail))
+        .child(
+            col()
+                .w_full()
+                .gap(12.)
+                .child(parts::phrase(th, words).key("connect-phrase"))
+                .child(crate::machines::dialogs::approval_wait(s, th, ask)),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(12.)
+                .child(
+                    theme::button_keys(
+                        th,
+                        "connect-stop",
+                        &localized!(th, "Cancel request", "Cancelar solicitud"),
+                        Tone::Secondary,
+                        Keys::Text("Esc"),
+                    )
+                    .on_press(State::stop_asking),
+                )
+                .child(use_link(th)),
+        )
+}
+
 /// On first launch the link and the local network are two ways into the same
 /// commander. Discovery reports a name, system and key, but no latency.
 fn pair(s: &State, th: &Theme) -> El {
     let connect = s.machines.connect.as_ref().expect("connect step");
+    if s.onboarding.step == Step::Welcome
+        && let Some(ask) = &connect.asking
+    {
+        if let Some(failure) = &ask.failed {
+            return declined(th, &ask.nearby.name, failure);
+        }
+        if let Some(words) = &ask.words {
+            return approve_here(s, th, ask, words);
+        }
+    }
     if connect.asking.is_some() || s.onboarding.step != Step::Welcome {
         return col()
             .key("connect-step")
@@ -408,6 +562,8 @@ fn pair(s: &State, th: &Theme) -> El {
     }
     let field = rune::text_input(&connect.link, th.text(brand::CODE))
         .key("connect-link")
+        .single_line()
+        .secure()
         .label(th.tr("Pairing link"))
         .placeholder(
             if nearby {
@@ -440,7 +596,7 @@ fn pair(s: &State, th: &Theme) -> El {
                         && c.link.text.trim().is_empty()
                         && link.len() <= crate::links::MAX_LINK
                     {
-                        c.link = rune::TextEdit::new(link);
+                        c.link = rune::TextEdit::new(link).secure();
                         tx.focus("connect-link", false);
                     }
                 });
@@ -470,9 +626,17 @@ fn pair(s: &State, th: &Theme) -> El {
         .key("connect-nearby")
         .w_full()
         .child(
-            text::line(th, localized!(th, "On this network", "En esta red"), text::UI)
-                .color(th.ink2)
-                .pb(space::X2),
+            text::line(
+                th,
+                if nearby {
+                    localized!(th, "On this network", "En esta red")
+                } else {
+                    localized!(th, "Constructs on this network", "Constructos en esta red")
+                },
+                brand::geist(13., 400., 18.),
+            )
+            .color(th.ink2)
+            .pb(space::X2),
         )
         .children(connect.nearby.iter().map(|n| {
             let name = n.name.clone();
@@ -481,7 +645,8 @@ fn pair(s: &State, th: &Theme) -> El {
                 row()
                     .key(format!("nearby-ask-{id}"))
                     .w_full()
-                    .min_h(size::STEP)
+                    .focusable(true)
+                    .min_h(40.)
                     .gap(space::X3)
                     .center_y()
                     .border_sides(glass::BOTTOM, th.line)
@@ -489,13 +654,13 @@ fn pair(s: &State, th: &Theme) -> El {
                     .press_fill(th.select)
                     .label(localized!(th, "Ask {name} to join", "Solicitar acceso a {name}"))
                     .child(
-                        text::clipped(th, name, text::READ)
+                        text::clipped(th, name, brand::BODY)
                             .color(th.ink)
                             .grow(1.)
                             .shrink()
                             .min_w(0.),
                     )
-                    .child(text::line(th, n.id.fmt_short().to_string(), text::CODE).color(th.ink2))
+                    .child(text::line(th, n.id.fmt_short().to_string(), brand::CODE).color(th.ink2))
                     .hit(),
                 th.hover,
             )

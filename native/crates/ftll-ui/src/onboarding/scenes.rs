@@ -120,21 +120,27 @@ pub fn connect(s: &mut State) {
     welcome(s);
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
     s.open_connect();
-    crate::machines::scenes::found(s);
+    for (seed, name, addr) in [
+        (3, "stapler", "192.168.1.20:7421"),
+        (9, "orbit", "192.168.1.31:7421"),
+    ] {
+        let n = ftll_client::Nearby::sample(seed, name, "macos", addr.parse().unwrap());
+        s.nearby_seen(ftll_client::Seen::Found(n));
+    }
 }
 
-/// Asked `mini`: the words to compare there, and the wait.
+/// Asked `stapler`: the words to compare there, and the wait.
 pub fn connect_asking(s: &mut State) {
     connect(s);
     s.ask_nearby(0);
-    s.asked_phrase(1, "copper lantern orbit velvet harbor quiet".into());
+    s.asked_phrase(1, "harbor velvet orbit cinder maple quartz".into());
     // Asked 42 s before the snapshot's clock starts.
     if let Some(asking) = s.machines.connect.as_mut().and_then(|c| c.asking.as_mut()) {
         asking.since = -42.0;
     }
 }
 
-/// `mini` refused this Mac: what happened, and Ask again.
+/// `stapler` refused this Mac: what happened, and Ask again.
 pub fn connect_refused(s: &mut State) {
     connect_asking(s);
     s.joined(1, Err("The construct denied this device.".into()));
@@ -607,7 +613,7 @@ pub fn tour(s: &mut State) {
 
 pub fn connect_link(s: &mut State) {
     connect(s);
-    s.machines.connect.as_mut().unwrap().link = rune::TextEdit::new("ftll://pair/example");
+    s.machines.connect.as_mut().unwrap().link = rune::TextEdit::new("ftll://pair/example").secure();
 }
 
 pub fn connect_busy(s: &mut State) {
@@ -617,6 +623,9 @@ pub fn connect_busy(s: &mut State) {
 
 pub fn connecting(s: &mut State) {
     welcome(s);
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::ClientOf(
+        MACHINE.into(),
+    )));
     s.onboarding.linking = Some(MACHINE.into());
 }
 

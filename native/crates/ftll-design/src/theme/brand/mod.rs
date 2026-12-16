@@ -12,6 +12,7 @@ use super::{Theme, dither};
 
 pub const RADIUS_KEY: f32 = 2.;
 pub const RADIUS_CARD: f32 = 6.;
+pub const RADIUS_PHRASE: f32 = 10.;
 pub const RADIUS_SHEET: f32 = 12.;
 
 pub const TITLE: TextStyle = geist(20., 500., 28.);

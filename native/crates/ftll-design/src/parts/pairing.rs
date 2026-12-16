@@ -69,40 +69,50 @@ pub fn qr(th: &Theme, link: &str, module: f32) -> Option<El> {
 /// so reading it aloud ("three, atlas") keeps its place. A person approves only when both screens
 /// show the same words in the same cells.
 pub fn phrase(th: &Theme, words: &str) -> El {
-    use crate::theme::glass;
+    use crate::theme::{brand, glass};
+    let p = brand::palette(th);
     let words: Vec<&str> = words.split_whitespace().collect();
     let rows = words.chunks(3).count();
-    let strip = crate::theme::instrument::strip(
-        th,
-        col().key("pairing-phrase").role("group").label(format!(
-            "{}: {}",
-            th.word("Phrase"),
-            words.join(" ")
-        )),
-    )
-    .children(words.chunks(3).enumerate().map(|(r, three)| {
-        let line = row().children(three.iter().enumerate().map(|(c, word)| {
-            let cell = row()
-                .w(space::X12 * 3.0)
-                .px(space::X3)
-                .py(space::X2)
-                .gap(space::X2)
-                .center_y()
-                .child(text::figure(th, (r * 3 + c + 1).to_string()))
-                .child(text::line(th, *word, text::CODE).color(th.ink));
-            if c + 1 < three.len() {
-                cell.border_sides(glass::RIGHT, th.line)
+    let strip = col()
+        .key("pairing-phrase")
+        .role("group")
+        .label(format!("{}: {}", th.word("Phrase"), words.join(" ")))
+        .w_full()
+        .radius(brand::RADIUS_PHRASE)
+        .fill(p.well)
+        .border(1., p.border)
+        .children(words.chunks(3).enumerate().map(|(r, three)| {
+            let line = row().w_full().children(three.iter().enumerate().map(|(c, word)| {
+                let cell = row()
+                    .w(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .px(space::X3)
+                    .py(10.)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(
+                        text::line(th, (r * 3 + c + 1).to_string(), brand::pixel(11., 400., 16.))
+                            .color(p.muted_foreground),
+                    )
+                    .child(
+                        text::para(th, *word, brand::geist(15., 400., 20.))
+                            .color(th.ink)
+                            .shrink()
+                            .min_w(0.),
+                    );
+                if c + 1 < three.len() {
+                    cell.border_sides(glass::RIGHT, th.line)
+                } else {
+                    cell
+                }
+            }));
+            if r + 1 < rows {
+                line.border_sides(glass::BOTTOM, th.line)
             } else {
-                cell
+                line
             }
         }));
-        if r + 1 < rows {
-            line.border_sides(glass::BOTTOM, th.line)
-        } else {
-            line
-        }
-    }));
-    // A row around it keeps the strip at its cells' width inside a stretching column.
     row().w_full().child(strip)
 }
 
