@@ -11,6 +11,7 @@
 use crate::i18n::Translate;
 pub mod diff;
 pub mod find;
+mod goal;
 pub mod images;
 pub mod items;
 pub mod links;
@@ -64,7 +65,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .shrink()
         .w_full()
         .on_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| on_key(s, key, tx))
-        .children(header);
+        .children(header)
+        .children(goal::panel(s, th));
     if let Some(find) = &s.transcript.find {
         thread = thread.child(
             col()
@@ -610,7 +612,8 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
                                 .color(th.ink3),
                         ),
                 )
-                .child(footer(s, th, true))
+                // A menu that flips below the editor must cover the recent threads.
+                .child(footer(s, th, true).paint_order(1))
                 .children((!s.has_unsent_draft()).then(|| crate::home::recent(s, th, current, project))),
         )
 }

@@ -126,6 +126,31 @@ impl State {
     }
 }
 
+/// The latest terminal selection sits above the chips. Only the preview is clipped.
+pub fn terminal_preview(s: &State, th: &Theme) -> Option<El> {
+    let excerpt = s
+        .composer
+        .contexts
+        .iter()
+        .rev()
+        .find(|c| c.source == Source::Terminal)?;
+    let label = format!("{} · {}", th.tr("Terminal"), excerpt.summary(th));
+    let last = excerpt.text.lines().rev().find(|line| !line.trim().is_empty())?;
+    Some(
+        rune::col()
+            .key("composer-terminal-preview")
+            .w_full()
+            .gap(3.)
+            .px(space::X4)
+            .py(14.)
+            .fill(th.well)
+            .border(1., th.line)
+            .radius(ftll_design::theme::brand::RADIUS_FIELD)
+            .child(text::clipped(th, label, ftll_design::theme::brand::CODE).color(th.ink3))
+            .child(text::clipped(th, last, ftll_design::theme::brand::CODE).color(th.ink)),
+    )
+}
+
 /// The draft's context chips.
 pub fn chips(s: &State, th: &Theme) -> Vec<El> {
     s.composer
@@ -138,7 +163,7 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
             let preview = if context.source == Source::Quote {
                 format!("“{summary}”")
             } else {
-                format!("{label} · {summary}")
+                localized!(th, "Terminal excerpt", "Fragmento de terminal")
             };
             row()
                 .key(format!("context-{id}"))

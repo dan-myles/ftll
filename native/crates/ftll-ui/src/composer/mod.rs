@@ -38,6 +38,7 @@ use rune::{El, TextEdit, col, row};
 
 pub use attachments::Pending;
 pub use pickers::Picker;
+pub(crate) use pickers::usage_label;
 pub use popovers::Popover;
 pub use prefs::Prefs;
 
@@ -605,7 +606,6 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
     }
     .children(queue)
     .children(limits)
-    .children(attachments)
     .child(input::field(s, th, frost))
     .children(
         (s.disconnected_commander().is_some()
@@ -625,6 +625,8 @@ pub fn view(s: &State, th: &Theme, frost: bool, measure: f32) -> El {
         .key("composer-area")
         .w_full()
         .max_w(measure)
+        .children(input::suggestion(s, th))
+        .children(attachments)
         .child(card)
         .children(popovers::view(s, th))
         .children(pickers::view(s, th))

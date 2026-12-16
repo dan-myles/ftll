@@ -228,16 +228,7 @@ pub fn body(s: &State, th: &Theme) -> El {
         started(s, th, t.created_at),
     ));
     let mut context = match view.usage.filter(|u| u.context_tokens > 0) {
-        Some(usage) => match usage.context_window.filter(|w| *w > 0) {
-            Some(window) => localized!(
-                th,
-                "{} of {}",
-                "{} de {}",
-                tokens(usage.context_tokens),
-                tokens(window)
-            ),
-            None => tokens(usage.context_tokens),
-        },
+        Some(usage) => crate::composer::usage_label(th, usage.context_tokens, usage.context_window),
         None => th.tr("Nothing in context yet").to_owned(),
     };
     if view.session_from.is_some() {

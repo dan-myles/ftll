@@ -37,9 +37,6 @@ fn placeholder(s: &State) -> String {
             "Se enviará cuando {name} vuelva a conectarse"
         );
     }
-    if let Some(next) = s.suggested_text() {
-        return next.to_owned();
-    }
     if s.composer.editing.is_some() {
         return s.tr("Edit the queued message").into();
     }
@@ -159,33 +156,60 @@ pub fn field(s: &State, th: &Theme, frost: bool) -> El {
         Some(height) if !th.reduced_motion => field.live_height(height.smooth(motion::SNAP)),
         _ => field,
     };
-    // Keep the editor under the same parent when a suggestion lands. Remounting
-    // it would fade the old placeholder through the suggestion as you type.
-    let hint = s
-        .suggested_text()
-        .filter(|_| s.disconnected_commander().is_none())
-        .map(|_| {
-            motion::screen(
-                super::quiet_chip(th, "use-suggestion", th.tr("Tab to use"), th.ink2)
-                    .mr(space::X2)
-                    .label(th.tr("Use suggested prompt, Tab"))
-                    .on_press_tx(|s: &mut State, tx: &mut Tx| {
-                        s.use_suggestion();
-                        tx.focus("composer-input", false);
-                    }),
-            )
-        });
     rune::row()
         .key("composer-field")
         .w_full()
         .center_y()
         .child(field.grow(1.0).shrink().min_w(0.0))
-        .children(hint)
+}
+
+/// The suggestion is its own action. Accepting it fills the draft without sending.
+pub fn suggestion(s: &State, th: &Theme) -> Option<El> {
+    let words = s
+        .suggested_text()
+        .filter(|_| s.disconnected_commander().is_none())?;
+    Some(motion::screen(
+        rune::row()
+            .key("use-suggestion")
+            .role("button")
+            .hit()
+            .w_full()
+            .center_y()
+            .gap(10.)
+            .pb(11.)
+            .label(format!("{}: {words}", th.tr("Use suggested prompt, Tab")))
+            .child(
+                text::clipped(th, words, text::ACTIVITY)
+                    .color(th.ink3)
+                    .shrink()
+                    .min_w(0.),
+            )
+            .child(
+                rune::row()
+                    .border(1., th.line)
+                    .radius(crate::theme::radius::EXCERPT)
+                    .px(space::X2)
+                    .py(3.)
+                    .child(text::line(th, "Tab", text::TURN_META).color(th.ink3)),
+            )
+            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                s.use_suggestion();
+                tx.focus("composer-input", false);
+            }),
+    ))
 }
 
 /// Keys the field handles before the editor: the popover's, the opposite send, history, stash.
 fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.suggestion_key(key) || popovers::key(s, key) {
+    if s.suggestion_key(key) {
+        return true;
+    }
+    if popovers::key(s, key) {
+        if matches!(key.key, Key::Up | Key::Down)
+            && let Some(target) = popovers::selected_key(s)
+        {
+            tx.scroll_into_view(target);
+        }
         return true;
     }
     match &key.key {

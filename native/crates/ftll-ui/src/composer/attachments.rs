@@ -17,6 +17,8 @@ use crate::theme::{Theme, motion, parts, radius, size, space, text};
 /// Pasted text this long or longer goes as a file instead of into the prompt.
 pub const LONG_PASTE_BYTES: usize = 32 * 1024;
 
+const PREVIEW: f32 = 112.;
+
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     Bytes {
@@ -123,7 +125,7 @@ impl State {
         pending.preview = self
             .images
             .as_ref()
-            .map(|cache| cache.load_scaled(encoded, size::CHIP, 2.));
+            .map(|cache| cache.load_scaled(encoded, PREVIEW, 2.));
         self.composer.attachments.push(pending);
     }
 
@@ -320,15 +322,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
     if s.composer.attachments.is_empty() && review.is_none() && contexts.is_empty() {
         return None;
     }
-    // The context strip wraps. Each chip has a kind or preview, a name and a remove button.
-    // A long name ends in an ellipsis. Other context (a review comment, an @ file) joins it.
-    let mut strip = row()
-        .key("attachments")
-        .w_full()
-        .flex_wrap()
-        .px(space::X3)
-        .pt(space::X3)
-        .gap(space::X1);
+    let mut strip = row().key("attachments").w_full().center_y().flex_wrap().gap(7.);
     for pending in &s.composer.attachments {
         let kind = match pending.kind {
             AttachmentKind::Image => th.tr("Image"),
@@ -338,74 +332,71 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
         };
         let id = pending.id;
         let preview = pending.preview.as_ref().filter(|image| image.error().is_none());
-        let leading = if let Some(image) = preview {
+        let remove = motion::hover(
+            row()
+                .key(format!("remove-attachment-{id}"))
+                .role("button")
+                .label(localized!(th, "Remove {}", "Quitar {}", pending.name))
+                .hit()
+                .focusable(true)
+                .size(size::PILL, size::PILL)
+                .center()
+                .radius(radius::EXCERPT)
+                .fill(th.raised),
+            th.select,
+        )
+        .child(parts::glyph(parts::Glyph::Close, th.ink3))
+        .on_press(move |s: &mut State| s.remove_attachment(id));
+        let item = row().key(format!("attachment-{id}")).label(format!(
+            "{kind} {}{}",
+            pending.name,
+            size_label(pending.size)
+        ));
+        let item = if let Some(image) = preview {
             let tile = el()
                 .key(format!("attachment-preview-{id}"))
-                .size(size::CHIP, size::CHIP)
-                .radius(radius::CONTROL)
-                .clip_rounded(radius::CONTROL)
-                .fill(th.panel);
-            if image.is_ready() {
-                tile.child(
-                    el().w_full()
-                        .h_full()
-                        .pixels_fit(image.pixels(), SurfaceFit::Fill), // design: a thumbnail of the attached file
-                )
+                .size(PREVIEW, PREVIEW);
+            let tile = if image.is_ready() {
+                tile.pixels_fit(image.pixels(), SurfaceFit::Fit) // design: show the attached image at its own aspect ratio
             } else {
                 tile.center()
                     .child(parts::glyph(parts::Glyph::Paperclip, th.ink3))
-            }
+            };
+            item.child(tile).child(remove.pin(None, Some(0.), Some(0.), None))
         } else {
-            text::caption(th, kind)
-        };
-        // A pending attachment is a hairline key, like the toolbar's below it.
-        strip = strip.child(
-            parts::hairline_key(
-                th,
-                row()
-                    .key(format!("attachment-{id}"))
-                    .label(format!("{kind} {}", pending.name))
-                    .h(size::PILL)
-                    .max_w(280.0)
-                    .min_w(0.0)
-                    .shrink()
-                    .pl(if preview.is_some() {
-                        (size::PILL - size::CHIP) / 2.
-                    } else {
-                        space::X2
-                    })
-                    .gap(space::X1 + 2.0)
-                    .center_y(),
-            )
-            .child(leading)
-            .child(
-                text::clipped(
-                    th,
-                    format!("{}{}", pending.name, size_label(pending.size)),
-                    text::UI,
-                )
-                .color(th.ink)
+            item.min_h(30.)
+                .max_w(280.)
+                .min_w(0.)
                 .shrink()
-                .min_w(0.0),
-            )
-            .child(
-                motion::hover(
-                    row()
-                        .key(format!("remove-attachment-{id}"))
-                        .role("button")
-                        .label(localized!(th, "Remove {}", "Quitar {}", pending.name))
-                        .hit()
-                        .size(size::PILL, size::PILL)
-                        .center()
-                        .radius(radius::CHIP),
-                    th.hover,
+                .pl(9.)
+                .gap(space::X2)
+                .center_y()
+                .fill(th.raised)
+                .border(1., th.line)
+                .radius(radius::EXCERPT)
+                .child(
+                    text::clipped(th, &pending.name, text::TURN_DETAIL)
+                        .color(th.ink)
+                        .shrink()
+                        .min_w(0.),
                 )
-                .child(parts::glyph(parts::Glyph::Close, th.ink3))
-                .on_press(move |s: &mut State| s.remove_attachment(id)),
-            ),
-        );
+                .child(remove)
+        };
+        strip = strip.child(item);
     }
-    Some(strip.children(review).children(contexts))
+    // Keep the field and Send reachable when a drop wraps to several rows.
+    Some(
+        rune::col().key("composer-context").w_full().pb(11.).child(
+            rune::col()
+                .key("composer-context-scroll")
+                .w_full()
+                .max_h(180.)
+                .scroll(rune::ScrollSpec::default())
+                .gap(11.)
+                .children(super::context::terminal_preview(s, th))
+                .child(strip.children(review).children(contexts)),
+        ),
+    )
 }
 
 /// Files dropped anywhere on the composer attach.

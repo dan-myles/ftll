@@ -152,6 +152,7 @@ pub struct Timeline {
     pub keys: Vec<String>,
     /// Leading rows copied from the source when a side conversation forked.
     pub(super) inherited_rows: usize,
+    pub(super) goals: super::goal::Goals,
     /// Changes whenever `keys` change other than by appending, for `virtual_rows_version`.
     pub version: u64,
     /// Items done inside a subagent, by the subagent item.
@@ -563,6 +564,7 @@ impl Timeline {
         // Top-level items, split into turns by run, each with where its scan began.
         let mut turns: Vec<(Option<RunId>, Vec<usize>, usize)> = Vec::new();
         self.last_error = self.last_error.filter(|&(index, _)| index < start);
+        self.goals.rewind(start);
         let mut scan = start;
         for (index, item) in view.items.iter().enumerate().skip(start) {
             // A run's changes card shows every file change of the run, even one in a subagent's
@@ -581,6 +583,17 @@ impl Timeline {
                 self.children.entry(parent.clone()).or_default().push(index);
                 self.parent_of.insert(item.id.clone(), parent.clone());
                 continue;
+            }
+            if matches!(
+                item.body,
+                TurnItemBody::UserMessage { .. } | TurnItemBody::TodoList { .. }
+            ) && item
+                .run
+                .as_ref()
+                .and_then(|id| run_at.get(id))
+                .is_some_and(|&at| matches!(view.runs[at].status, RunStatus::Running | RunStatus::Completed))
+            {
+                self.goals.observe(index, &item.body);
             }
             if let TurnItemBody::Error { message } = &item.body {
                 self.last_error = Some((index, super::recovery::is_limit(message)));
