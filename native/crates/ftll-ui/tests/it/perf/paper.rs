@@ -311,6 +311,8 @@ enum Activity {
     Setup,
     Thread,
     Clone,
+    Reconnecting,
+    Back,
 }
 
 fn finish_thread(rt: &mut Runtime<State>) {
@@ -358,8 +360,10 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         assert!(rt.find(key).is_some(), "{name} never drew {key}");
         emit(&format!("{name}.first"), 1, first);
         *run = first.max(emit_spread(name, 1, &mut frames).1);
-        // A clone has its own progress edge. Isolate it from the sweep behind the sheet.
-        if matches!(activity, Activity::Clone) {
+        // Isolate the indicator from a streaming thread behind it.
+        if matches!(activity, Activity::Clone)
+            || matches!(activity, Activity::Reconnecting) && rt.state.running()
+        {
             finish_thread(&mut rt);
             rt.frame(FRAME);
         }
@@ -374,12 +378,37 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
             Activity::Still => {}
             Activity::Setup => rt.set_system_reduced_motion(true),
             Activity::Thread => finish_thread(&mut rt),
+            Activity::Reconnecting => {
+                let draft = rt.state.composer.draft.text.clone();
+                let lost = rt.state.offline.lost_at.unwrap();
+                rt.update(move |s, _| s.sidebar.clock = Some(lost + ftll_ui::connection::OFFLINE_AFTER));
+                rt.frame(FRAME);
+                if rt.find("connection-error").is_some() {
+                    rt.click("connection-details");
+                    rt.frame(FRAME);
+                }
+                assert_eq!(rt.state.composer.draft.text, draft);
+            }
+            Activity::Back => {
+                finish_thread(&mut rt);
+                rt.frame(FRAME);
+                let back = rt.state.offline.back_at.unwrap();
+                rt.state.sidebar.clock = Some(back + ftll_ui::connection::BACK_FOR);
+            }
             Activity::Clone => rt.update(|s, _| {
                 s.scripts.clones[0].state = ftll_protocol::repo::CloneState::Done;
             }),
         }
         rests(&mut rt, name);
-        assert!(rt.find(key).is_some(), "{name} closed before the idle check");
+        let settled = match activity {
+            Activity::Back => {
+                assert!(rt.find(key).is_none(), "Back did not leave");
+                "connection-route"
+            }
+            Activity::Reconnecting => "connection-strip",
+            _ => key,
+        };
+        assert!(rt.find(settled).is_some(), "{name} closed before the idle check");
         if !rt.state.onboarding.open && !rt.state.sidebar.closed {
             pinned_mark(&rt);
         }
@@ -454,6 +483,53 @@ fn add_repo_sheets_rest_after_the_thread_and_clone_finish() {
         ("clone-progress", "clone-progress", Activity::Clone),
     ] {
         page_budget(name, key, activity);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::connection_ -- --nocapture --test-threads=1"
+)]
+fn connection_routes_and_cards_rest_after_streaming() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("conn-client", "connection-route"),
+        ("conn-relay", "connection-route"),
+        ("conn-here", "connection-route"),
+        ("conn-card", "connection-version"),
+        ("conn-relay-card", "connection-card"),
+        ("conn-here-card", "connection-card"),
+        ("conn-offline", "connection-strip"),
+    ] {
+        page_budget(name, key, Activity::Thread);
+    }
+    page_budget("conn-back", "connection-back", Activity::Back);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::connection_ -- --nocapture --test-threads=1"
+)]
+fn connection_attempts_and_recovery_rest_when_the_countdown_ends() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("conn-connecting", "commander-route"),
+        ("state-connecting", "contact-connecting"),
+        ("state-unavailable", "contact-unavailable"),
+        ("client-upgrade", "app-upgrade"),
+        ("client-upgrade-installing", "app-upgrade"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    for (name, key) in [
+        ("conn-reconnecting", "connection-strip"),
+        ("state-disconnected", "connection-strip"),
+        ("state-disconnected-draft", "retry-connection"),
+        ("state-disconnected-details", "connection-error"),
+    ] {
+        page_budget(name, key, Activity::Reconnecting);
     }
 }
 
