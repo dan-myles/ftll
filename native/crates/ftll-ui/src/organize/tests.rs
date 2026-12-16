@@ -298,6 +298,7 @@ fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
                 seq: Seq(900),
                 at: 900,
                 event: Event::ThreadStatusChanged {
+                    activity: None,
                     thread: "t-run".into(),
                     status: ThreadStatus::Idle,
                 },
@@ -323,6 +324,7 @@ fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
                 seq: Seq(901),
                 at: 901,
                 event: Event::ThreadStatusChanged {
+                    activity: None,
                     thread: "t-rune".into(),
                     status: ThreadStatus::NeedsApproval,
                 },

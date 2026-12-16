@@ -356,6 +356,7 @@ fn live_status_search_matches_a_fresh_index_after_each_batch() {
                     seq: Seq(seq),
                     at: seq as i64,
                     event: Event::ThreadStatusChanged {
+                        activity: None,
                         thread: thread.as_str().into(),
                         status,
                     },

@@ -72,6 +72,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         grants: Vec::new(),
         project_config: true,
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }
@@ -810,6 +811,7 @@ impl World {
         self.append(vec![
             Event::ItemUpserted { item },
             Event::ThreadStatusChanged {
+                activity: None,
                 thread: thread.clone(),
                 status: ThreadStatus::NeedsApproval,
             },
@@ -837,6 +839,7 @@ impl World {
                 };
                 *applied.entry(approval.to_string()).or_default() += 1;
                 self.append(vec![Event::ThreadStatusChanged {
+                    activity: None,
                     thread: thread.clone(),
                     status: ThreadStatus::Running,
                 }]);

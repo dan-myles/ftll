@@ -63,6 +63,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         project_config: true,
         variant: Default::default(),
         resume_at: None,
+        activity: None,
         forked_from: None,
     }
 }

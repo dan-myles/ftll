@@ -37,6 +37,7 @@ fn runtime_modes_travel_in_snake_case() {
         "{\"command\":\"thread.runtime_mode.set\",\"thread\":\"t1\",\"mode\":\"auto_accept_edits\"}\n"
     );
     let event = Event::ThreadStatusChanged {
+        activity: None,
         thread: "t1".into(),
         status: ThreadStatus::NeedsApproval,
     };
@@ -51,6 +52,14 @@ fn records_written_before_approvals_existed_still_read() {
     )
     .unwrap();
     assert_eq!(thread.runtime_mode, RuntimeMode::ApprovalRequired);
+    assert_eq!(thread.activity, None);
+    let legacy = r#"{"event":"thread.status_changed","thread":"t1","status":"running"}"#;
+    let status: Event = serde_json::from_str(legacy).unwrap();
+    assert!(matches!(
+        status,
+        Event::ThreadStatusChanged { activity: None, .. }
+    ));
+    assert_eq!(serde_json::to_string(&status).unwrap(), legacy);
     let shell: ShellSnapshot = serde_json::from_str(r#"{"seq":0,"projects":[],"threads":[]}"#).unwrap();
     assert_eq!(shell.default_runtime_mode, RuntimeMode::ApprovalRequired);
     let body: TurnItemBody = serde_json::from_str(

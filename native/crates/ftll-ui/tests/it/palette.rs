@@ -95,6 +95,7 @@ fn shell(threads: usize) -> State {
                     sidebar: Default::default(),
                     machine: None,
                     resume_at: None,
+                    activity: None,
                     forked_from: None,
                 })
                 .collect(),
@@ -218,6 +219,7 @@ fn the_palette_opens_in_one_frame_over_fifty_thousand_threads_after_a_change() {
                     seq: Seq(2 + n),
                     at: 0,
                     event: ftll_protocol::Event::ThreadStatusChanged {
+                        activity: None,
                         thread: format!("t{}", n * 997).as_str().into(),
                         status: ftll_protocol::ThreadStatus::Running,
                     },
