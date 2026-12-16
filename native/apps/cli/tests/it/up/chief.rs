@@ -1,0 +1,502 @@
+//! Commander on a disposable installation. All repos are local, with no remotes.
+//! Check what each real tool did independently of what the model says happened.
+
+use std::path::Path;
+use std::process::Command as Process;
+
+use ftll_protocol::{
+    Command, Event, ProjectId, Reply, Request, StreamItem, ThreadId, TurnItemBody, captain, chief,
+    credential, queue, swarm,
+};
+use ftll_testkit::Client;
+use serde_json::json;
+
+use super::git::git;
+use super::hubs::{enable, hubs};
+use super::{Up, WAIT, gateway_tool_turn, local_auth};
+use crate::e2e_composer::snapshot;
+
+fn isolate(command: &mut Process, root: &Path) {
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", root)
+        .env("TMPDIR", root.join("tmp"))
+        .env("FTLL_KEYCHAIN", "file")
+        .env("FTLL_CONFIG_DIR", root.join("config"))
+        .env("FTLL_DATA_DIR", root.join("data"))
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .current_dir(root);
+}
+
+async fn client(up: &Up, root: &Path) -> Client {
+    Client::connect_as(up.addr, Some(local_auth(&root.join("data/commander")))).await
+}
+
+async fn endpoint(app: &mut Client) -> String {
+    let (base, model, key) = crate::e2e_board::gateway().expect("the e2e gateway");
+    let (base_url, key) = ftll_testkit::gateway::start(base, credential::Secret::new(key), |_| {}).await;
+    app.command(Command::Account(credential::Command::AddEndpoint {
+        endpoint: credential::Endpoint {
+            id: "chief-e2e".into(),
+            name: "Commander e2e".into(),
+            base_url,
+            models: vec![credential::EndpointModel {
+                id: model.clone(),
+                name: String::new(),
+            }],
+        },
+        key,
+        scope: Default::default(),
+    }))
+    .await
+    .unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let Reply::Account(credential::Reply::Accounts { accounts }) = app
+                .command(Command::Account(credential::Command::List))
+                .await
+                .unwrap()
+            else {
+                panic!("accounts")
+            };
+            if accounts
+                .iter()
+                .flat_map(|a| &a.machines)
+                .any(|m| m.applied == credential::Applied::Applied)
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the satellite received the disposable account");
+    format!("chief-e2e/{model}")
+}
+
+async fn project(app: &mut Client, root: &Path, name: &str) -> ProjectId {
+    git(root, &["init", "-q", "-b", "main", name]);
+    let path = root.join(name);
+    git(
+        &path,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Initial",
+        ],
+    );
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: path.to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("project")
+    };
+    project.id
+}
+
+async fn state(app: &mut Client, command: chief::Command) -> chief::Chief {
+    let Reply::Chief(chief::Reply::Chief(state)) = app.command(Command::Chief(command)).await.unwrap() else {
+        panic!("expected a Commander snapshot");
+    };
+    *state
+}
+
+// Keep one live subscription for turns. A readback must not leave another
+// subscription delivering each approval and RunFinished a second time.
+async fn transcript(app: &mut Client, thread: &ThreadId) -> ftll_protocol::ThreadSnapshot {
+    let subscription = app.id();
+    app.request_as(
+        subscription.clone(),
+        Request::SubscribeThread {
+            thread: thread.clone(),
+            after: None,
+            log: None,
+        },
+    )
+    .await
+    .unwrap();
+    loop {
+        let (id, item) = app.next_stream_within(WAIT).await;
+        if id == subscription
+            && let StreamItem::Thread(log) = item
+        {
+            app.request(Request::Unsubscribe { subscription }).await.unwrap();
+            return log;
+        }
+    }
+}
+
+async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action: &str) -> String {
+    println!("Asking for {tool} {action}.");
+    gateway_tool_turn(app, thread, text, &[tool]).await;
+    let log = transcript(app, thread).await;
+    let run = log.runs.last().unwrap();
+    let mut calls = Vec::new();
+    let mut answered = false;
+    for item in log.items.iter().filter(|i| i.run.as_ref() == Some(&run.id)) {
+        match &item.body {
+            TurnItemBody::Tool {
+                name,
+                input,
+                output: Some(output),
+                ..
+            } if name == tool && input["action"] == action => calls.push(output.clone()),
+            TurnItemBody::AssistantMessage { text, .. } if !text.trim().is_empty() => answered = true,
+            _ => {}
+        }
+    }
+    assert!(answered, "Commander replied to the user");
+    assert_eq!(calls.len(), 1, "expected one {tool} {action} call");
+    calls.pop().unwrap()
+}
+
+async fn limits(app: &mut Client, thread: &ThreadId, project: &ProjectId, model: &str, target: &ThreadId) {
+    // The real Today turn spent tokens. Twenty reservations alone use the entire daily
+    // budget, so even the smaller of these two requests must stop before dispatch.
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let today = state(app, chief::Command::Snapshot).await.today;
+            assert_eq!(today.budget, 2_000_000);
+            if today.tokens > 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("Commander charged the Today turn");
+    for (count, reason) in [(21, "at most 20"), (20, "today's budget")] {
+        let items: Vec<_> = (1..=count).map(|n| format!("task-{n}")).collect();
+        let input = json!({
+            "action":"launch", "project":project, "items":items, "brief":"Reply only OK",
+            "model":model, "max_parallel":1
+        });
+        let prompt = format!(
+            "Check the batch guard. Call ftll_swarm exactly once with {input}. \
+            Do not split or retry. Explain the refusal."
+        );
+        let denied = ask(app, thread, &prompt, "ftll_swarm", "launch").await;
+        assert!(denied.contains(reason), "expected {reason}, got {denied}");
+    }
+    // Seed the last attributed message at the boundary without paying for eight
+    // intermediate turns. FTLL reads the hop from the real thread transcript.
+    let relay = format!(
+        "[FTLL: local test relay sent this, not the user.]\n\
+        [To answer, use the thread tool: action send, thread {target}. Hop 8 of 8.]\n\n\
+        Check the relay limit. Call ftll_thread once with action send, thread {target}, text 'Receipt'. \
+        Report the error and do not retry."
+    );
+    let denied = ask(app, thread, &relay, "ftll_thread", "send").await;
+    assert!(denied.contains("8 is the most"), "hop cap: {denied}");
+    let today = state(app, chief::Command::Snapshot).await.today;
+    assert_eq!((today.batches, today.reserved), (0, 0));
+    assert!(snapshot(app, target).await.runs.is_empty());
+    println!("Item, token and hop limits refused all three requests without dispatch.");
+}
+
+async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, project: &ProjectId, model: &str) {
+    let input = json!({
+        "action":"launch", "project":project, "items":["red","blue"], "title":"Colors",
+        "brief":"Reply only with {key}. Do not use tools.", "max_parallel":2, "model":model
+    });
+    let launched = ask(
+        app,
+        thread,
+        &format!("Start one batch. Call ftll_swarm once with {input}. Report its id and stop."),
+        "ftll_swarm",
+        "launch",
+    )
+    .await;
+    assert!(launched.contains("batch-"), "batch: {launched}");
+    let prompt = "Run a projectless errand using ftll_chief action errand, reason 'Summarize the harbor note', \
+        brief 'Summarize this note in six words. The harbor reopens on Friday. Include Friday. \
+        Reply with text only and do not use tools.' Tell me the errand id, then stop.";
+    let result = ask(app, thread, prompt, "ftll_chief", "errand").await;
+    let settled = hubs(watch, |h| {
+        h.batches
+            .iter()
+            .any(|b| b.by == thread.as_str() && b.state != swarm::BatchState::Running)
+    })
+    .await;
+    let [batch] = settled.batches.as_slice() else {
+        panic!("one batch")
+    };
+    assert_eq!(&batch.project, project);
+    assert!(launched.contains(batch.id.as_str()));
+    assert_eq!(batch.items.len(), 2);
+    for item in &batch.items {
+        assert_eq!(item.state, swarm::ItemState::Done);
+        assert_eq!(item.answer.as_deref().unwrap().trim(), item.key);
+    }
+    let job = tokio::time::timeout(WAIT * 3, async {
+        loop {
+            let today = state(app, chief::Command::Snapshot).await.today;
+            let [job] = today.errands.as_slice() else {
+                panic!("one errand: {result}")
+            };
+            if !matches!(
+                job.state,
+                chief::ErrandState::Starting | chief::ErrandState::Running
+            ) {
+                break job.clone();
+            }
+            watch.next_item_within(WAIT * 3).await;
+        }
+    })
+    .await
+    .expect("errand finished");
+    assert_eq!(job.state, chief::ErrandState::Finished);
+    assert!(result.contains(&job.id));
+    let worker = snapshot(app, job.thread.as_ref().unwrap()).await;
+    assert_ne!(&worker.thread.project, project);
+    assert_eq!(worker.thread.model.as_deref(), Some(model));
+    let Reply::Captain(captain::Reply::File { text, .. }) = app
+        .command(Command::Captain(captain::Command::DriveRead {
+            captain: captain::CaptainId(chief::ID.into()),
+            path: format!("errands/{}.md", job.id),
+            revision: None,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("errand result")
+    };
+    assert!(
+        text.split_once("## Result\n\n")
+            .unwrap()
+            .1
+            .to_lowercase()
+            .contains("friday")
+    );
+    println!(
+        "Commander launched both batch items. The projectless errand reported Friday in its Drive result."
+    );
+}
+
+async fn decision(app: &mut Client) -> queue::Entry {
+    app.request(Request::SubscribeQueue).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Queue(q) = app.next_item().await
+                && let Some(e) = q.entries.into_iter().find(|e| e.key.starts_with("chief:"))
+            {
+                break e;
+            }
+        }
+    })
+    .await
+    .expect("a Commander decision")
+}
+
+async fn pause(app: &mut Client, thread: &ThreadId, project: &ProjectId) {
+    // A human decision normally wakes Commander immediately. Decline a proposed
+    // merge in a repo without a remote, then check when its reply was delivered.
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let prompt = format!(
+        "Test a decision. Call ftll_project once with action pr_act, project {project}, \
+        number 7, act merge, method squash, head {head}, delete_branch false and reason 'Approval check'. \
+        Stop at the approval request. When the user declines, acknowledge with OK and use no tools."
+    );
+    let result = ask(app, thread, &prompt, "ftll_project", "pr_act").await;
+    let entry = decision(app).await;
+    assert!(result.contains(&entry.key) && entry.detail.contains("pr.act") && entry.detail.contains(head));
+    let paused = state(app, chief::Command::Pause { stop_work: false }).await;
+    assert_eq!(paused.state, chief::State::Paused);
+    let before = transcript(app, thread).await.runs;
+    app.command(Command::Queue(queue::Command::Answer {
+        entry: entry.key,
+        answer: queue::Answer::Text {
+            text: "Decline".into(),
+        },
+    }))
+    .await
+    .unwrap();
+    let refused = app
+        .command(Command::Chief(chief::Command::Errand {
+            spec: chief::ErrandSpec {
+                brief: "Should stay paused".into(),
+                output: None,
+                minutes: 1,
+                turns: 1,
+            },
+        }))
+        .await
+        .unwrap_err();
+    assert!(refused.message.contains("paused"));
+    let held = state(app, chief::Command::Snapshot).await;
+    assert_eq!(held.state, chief::State::Paused);
+    assert_eq!(held.today.errands, paused.today.errands);
+    assert_eq!(transcript(app, thread).await.runs, before);
+    let resume_at = ftll_store::now();
+    let resumed = state(app, chief::Command::Resume).await;
+    assert_ne!(resumed.state, chief::State::Paused);
+    tokio::time::timeout(WAIT * 3, async {
+        loop {
+            if let StreamItem::Event(record) = app.next_item_within(WAIT * 3).await
+                && let Event::RunFinished {
+                    thread: owner,
+                    outcome,
+                    ..
+                } = record.event
+                && &owner == thread
+            {
+                assert!(matches!(outcome, ftll_protocol::RunOutcome::Completed));
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Resume delivered the waiting decision");
+    let after = transcript(app, thread).await;
+    let wake = after.runs.last().unwrap();
+    assert!(wake.started_at >= resume_at);
+    assert!(after.items.iter().filter(|i| i.run.as_ref() == Some(&wake.id)).any(|i| {
+        matches!(&i.body, TurnItemBody::UserMessage { text, .. } if text.contains("declined") && text.contains("pr.act"))
+    }));
+    println!("Pause blocked delegation. Resume delivered the held decision to Commander.");
+}
+
+async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, target: &ThreadId) {
+    let prompt = format!(
+        "This is a disposable empty test thread. Call ftll_thread exactly once with \
+        action delete, thread {target}, reason 'Remove the empty fixture'. Stop when approval is requested."
+    );
+    let result = ask(app, thread, &prompt, "ftll_thread", "delete").await;
+    assert!(result.contains("Asked the user"), "{result}");
+    let mut observer = client(up, root).await;
+    let entry = decision(&mut observer).await;
+    assert!(entry.detail.contains("thread.delete") && entry.detail.contains(target.as_str()));
+    assert_eq!(entry.options, ["Approve", "Decline"]);
+    let key = entry.key;
+    assert!(result.contains(&key));
+    observer
+        .request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    loop {
+        if let StreamItem::Shell(shell) = observer.next_item().await {
+            assert!(shell.threads.iter().any(|t| &t.id == target));
+            break;
+        }
+    }
+    let script = json!([
+        {"t":0.2,"key":"rail-inbox","wait_s":60},
+        {"t":0.5,"key":format!("queue-{key}"),"wait_s":60},
+        {"t":0.9,"key":format!("option-{key}-0-0"),"wait_s":60},
+        {"t":1.2,"key":format!("submit-{key}"),"wait_s":60},
+        {"t":2.0,"type":"mark","name":"approved"}
+    ]);
+    std::fs::write(root.join("approve.json"), script.to_string()).unwrap();
+    let mut desktop = Process::new(Path::new(super::FTLL).with_file_name("ftll-desktop"));
+    isolate(&mut desktop, root);
+    desktop.env("FTLL_PORT", up.addr.port().to_string()).args([
+        "--realtime",
+        "--script",
+        "approve.json",
+        "--snap",
+        "approved.png",
+        "--size",
+        "1320x1140",
+        "--at",
+        "mark:approved",
+    ]);
+    let output = tokio::time::timeout(
+        WAIT * 5,
+        tokio::process::Command::from(desktop).kill_on_drop(true).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "Inbox: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Event(record) = observer.next_item().await
+                && let Event::ThreadDeleted { thread, .. } = record.event
+                && &thread == target
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("Approve deleted the disposable thread");
+    println!("Inbox Approve ran the exact thread deletion.");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs OpenCode and the e2e gateway. Run scripts/e2e/chief.sh"]
+async fn commander_delegates_with_limits_and_dreams() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("tmp")).unwrap();
+    let up = Up::start_with(&root.join("data"), |cmd| isolate(cmd, &root)).unwrap();
+    let mut app = client(&up, &root).await;
+    app.request(Request::SubscribeFleet).await.unwrap();
+    loop {
+        if let StreamItem::Fleet(fleet) = app.next_item().await
+            && fleet
+                .machines
+                .iter()
+                .any(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
+        {
+            break;
+        }
+    }
+    let model = endpoint(&mut app).await;
+    let project = project(&mut app, &root, "colors").await;
+    let Reply::Thread { thread: target } = app
+        .command(Command::ThreadCreate {
+            project: project.clone(),
+            title: Some("Empty fixture".into()),
+            model: Some(model.clone()),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("disposable thread")
+    };
+    let mut watch = client(&up, &root).await;
+    watch.request(Request::SubscribeHub).await.unwrap();
+    state(&mut app, chief::Command::Open).await;
+    let h = hubs(&mut watch, |h| {
+        h.chief.as_ref().is_some_and(|c| c.thread.is_some())
+    })
+    .await;
+    let captain = h.chief.unwrap();
+    let thread = captain.thread.unwrap();
+    let scratch = captain.project.unwrap();
+    assert_ne!(scratch, project);
+    app.command(Command::ThreadConfigure {
+        thread: thread.clone(),
+        model: Some(model.clone()),
+        variant: None,
+    })
+    .await
+    .unwrap();
+    snapshot(&mut app, &thread).await;
+    let prompt = "What's running? Call ftll_chief with action today and give me a one-sentence answer.";
+    let today = ask(&mut app, &thread, prompt, "ftll_chief", "today").await;
+    assert!(today.contains("running") && today.contains("online"), "{today}");
+    println!("Commander answered from Today.");
+    enable(&mut app, &mut watch, &project, &model, &model, &model).await;
+    limits(&mut app, &thread, &project, &model, &target.id).await;
+    delegate(&mut app, &mut watch, &thread, &project, &model).await;
+    pause(&mut app, &thread, &project).await;
+    approve(&root, &up, &mut app, &thread, &target.id).await;
+    up.stop();
+}

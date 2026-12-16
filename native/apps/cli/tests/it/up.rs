@@ -355,6 +355,8 @@ mod activity;
 #[cfg(target_os = "macos")]
 mod construct;
 #[cfg(unix)]
+mod chief;
+#[cfg(unix)]
 mod contexts;
 #[cfg(unix)]
 mod drafts;

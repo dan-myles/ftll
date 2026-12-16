@@ -12,7 +12,7 @@ use super::{Up, WAIT, gateway_thread, gateway_tool_turn, local_auth};
 use crate::e2e_board::{add_named_gateway, gateway};
 use crate::e2e_composer::{run_desktop, snapshot};
 
-async fn hubs(watch: &mut Client, condition: impl Fn(&Hubs) -> bool) -> Hubs {
+pub(super) async fn hubs(watch: &mut Client, condition: impl Fn(&Hubs) -> bool) -> Hubs {
     tokio::time::timeout(WAIT, async {
         loop {
             if let StreamItem::Hub(h) = watch.next_item().await
@@ -26,7 +26,7 @@ async fn hubs(watch: &mut Client, condition: impl Fn(&Hubs) -> bool) -> Hubs {
     .expect("hub update")
 }
 
-async fn enable(
+pub(super) async fn enable(
     app: &mut Client,
     watch: &mut Client,
     project: &ProjectId,
