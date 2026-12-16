@@ -3,15 +3,15 @@ use super::*;
 use crate::thread::scenes::{Script, reply, user};
 
 pub fn connecting(s: &mut State) {
-    s.apply(Update::Connected {
-        machine: "studio".into(),
-        log: "log_studio".into(),
-    });
+    crate::connection::scene_connecting(s);
+    // The snapshot holds the pending dial. The timeout has its own scene.
+    s.first_contact = crate::home::FirstContact::Waiting(f64::INFINITY);
+    s.machines.commander_route = Some("iroh · 3f9c2a7be01d…".into());
+    s.outbox = Some(std::sync::Arc::new(super::motion::Asked::default()));
 }
 
 pub fn unavailable(s: &mut State) {
     connecting(s);
-    s.machines.commander_route = Some("iroh · 3f9c2a7be01d…".into());
     s.first_contact = crate::home::FirstContact::Unreachable;
 }
 
@@ -248,11 +248,12 @@ pub fn details(s: &mut State) {
 pub fn disconnected(s: &mut State) {
     crate::offline::scene(s);
     s.offline.unsent = None;
-    s.offline.commander = Some("studio".into());
+    s.offline.commander = Some("stapler".into());
+    s.machines.commander_route = Some("TLS · stapler.local:7420".into());
     s.outbox = Some(std::sync::Arc::new(super::motion::Asked::default()));
     s.store.last_error = None;
     s.apply(Update::Disconnected {
-        reason: "Could not connect to studio: connection refused".into(),
+        reason: "Could not connect to stapler: connection refused".into(),
     });
 }
 

@@ -10,7 +10,7 @@ use crate::app::State;
 use crate::sidebar::Glance;
 use crate::sidebar::threads::ago;
 use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, parts, size, space, text};
 
 /// Threads listed in each section before the rest are left to the sidebar.
 const LISTED: usize = 5;
@@ -21,6 +21,7 @@ pub(crate) enum FirstContact {
     #[default]
     New,
     Waiting(f64),
+    Paused,
     Unreachable,
 }
 
@@ -68,92 +69,160 @@ pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
 }
 
 fn contact(s: &State, th: &Theme) -> El {
+    use ftll_design::theme::brand;
     if let Some(offer) = crate::app_update::offer(s, th) {
         return offer.max_w(size::MEASURE);
     }
     let target = match &s.store.connection {
         ftll_client::Connection::Connected { machine } => machine.to_string(),
-        _ if s.first_contact == FirstContact::Unreachable => th.tr("the construct").into(),
-        _ => s
-            .machines
-            .connector
-            .as_ref()
-            .and_then(|c| c.remote())
-            .unwrap_or_else(|| th.tr("the construct").into()),
+        _ => crate::connection::commander(s),
     };
+    let paused = s.first_contact == FirstContact::Paused;
     let failed = s.first_contact == FirstContact::Unreachable;
-    let title = if failed {
+    let route = s.machines.commander_route.as_deref();
+    let direct = route.is_some_and(|r| r.starts_with("iroh · "));
+    let address = !failed && !paused && route.is_some() && !direct && !s.machines.fixed_commander;
+    let connected = matches!(s.store.connection, ftll_client::Connection::Connected { .. });
+    let title = if paused {
+        localized!(th, "Connection paused", "Conexión en pausa")
+    } else if failed {
         localized!(th, "Can’t reach {target}", "No se puede conectar con {target}")
     } else {
         localized!(th, "Connecting to {target}…", "Conectando con {target}…")
     };
-    let mut body = col()
+    let explanation = if paused {
+        Some(localized!(
+            th,
+            "Try again to connect to {target}.",
+            "Vuelve a intentarlo para conectarte a {target}."
+        ))
+    } else if failed {
+        if s.machines.fixed_commander {
+            Some(localized!(
+                th,
+                "Check that your construct is online.",
+                "Comprueba que tu constructo esté en línea."
+            ))
+        } else {
+            Some(localized!(
+                th,
+                "Check that your construct is online or choose another connection.",
+                "Comprueba que tu constructo esté en línea o elige otra conexión."
+            ))
+        }
+    } else if connected {
+        Some(localized!(
+            th,
+            "Loading your projects…",
+            "Cargando tus proyectos…"
+        ))
+    } else if direct {
+        Some(localized!(
+            th,
+            "Looking for a direct connection.",
+            "Buscando una conexión directa."
+        ))
+    } else {
+        None
+    };
+    let actions = row().key("contact-actions").center_y().gap(12.).flex_wrap();
+    let actions = if failed || paused || address {
+        let retry = theme::button(th, "retry-commander", th.tr("Try again"), Tone::Primary).on_press(
+            |s: &mut State| {
+                if s.store.shell.seq.is_none() && s.outbox.as_ref().is_some_and(|outbox| outbox.reconnect()) {
+                    s.first_contact = FirstContact::New;
+                }
+            },
+        );
+        let switch = (!s.machines.fixed_commander).then(|| {
+            let (label, tone) = if failed {
+                (
+                    localized!(th, "Connection settings", "Ajustes de conexión"),
+                    Tone::Secondary,
+                )
+            } else {
+                (
+                    localized!(th, "Change construct…", "Cambiar de constructo…"),
+                    Tone::Quiet,
+                )
+            };
+            theme::button(th, "switch-commander", &label, tone).on_press(State::open_connect)
+        });
+        if failed {
+            Some(actions.children(switch).child(retry))
+        } else {
+            Some(actions.child(retry).children(switch))
+        }
+    } else if !connected && s.outbox.is_some() {
+        Some(actions.child(
+            theme::button(th, "cancel-connection", th.tr("Cancel"), Tone::Secondary).on_press_tx(
+                |s: &mut State, tx: &mut Tx| {
+                    if s.store.shell.seq.is_none()
+                        && s.outbox.as_ref().is_some_and(|outbox| outbox.pause_connecting())
+                    {
+                        tx.cancel_wake(CONTACT_WAKE);
+                        s.first_contact = FirstContact::Paused;
+                    }
+                },
+            ),
+        ))
+    } else {
+        None
+    };
+    let detail = if failed {
+        match &s.store.connection {
+            ftll_client::Connection::Disconnected { reason } => Some(reason.clone()),
+            _ => s.offline.reason.clone(),
+        }
+    } else {
+        None
+    };
+    col()
         .key("first-contact")
         .role("status")
         .label(title.clone())
         .w_full()
         .max_w(size::MEASURE)
-        .gap(space::X3)
-        .child(icon::icon(
-            &icon::SERVER,
-            if failed { th.ink3 } else { th.action },
-        ))
+        .items_center()
+        .pb(40.)
+        .gap(if address { 20. } else { 16. })
+        .child(brand::construct(th, if address { 126. } else { 112. }))
         .child(motion::screen(
-            text::para(th, title, text::TITLE)
+            text::para(th, title, if address { text::DIAL } else { text::CONTACT })
                 .key(if failed {
                     "contact-unavailable"
+                } else if paused {
+                    "contact-paused"
                 } else {
                     "contact-connecting"
                 })
                 .color(th.ink)
                 .wrap_anywhere(),
-        ));
-    if failed {
-        let reason = match &s.store.connection {
-            ftll_client::Connection::Disconnected { reason } => reason.as_str(),
-            _ => th.tr("The project list hasn’t arrived. FTLL will keep trying."),
-        };
-        body = body
-            .child(text::para(th, reason, text::READ).color(th.ink2).wrap_anywhere())
-            .children(s.machines.commander_route.as_ref().map(|route| {
-                let route = route.strip_prefix("This machine · ").map_or_else(
-                    || route.clone(),
-                    |addr| format!("{} · {addr}", th.tr("This machine")),
-                );
-                text::para(th, route, text::UI)
-                    .key("commander-route")
-                    .color(th.ink3)
-                    .wrap_anywhere()
-            }))
-            .child(
-                row()
-                    .items_center()
-                    .gap(space::X2)
-                    .pt(space::X2)
-                    .child(
-                        theme::button(th, "retry-commander", th.tr("Try again"), Tone::Primary).on_press(
-                            |s: &mut State| {
-                                if s.store.shell.seq.is_none()
-                                    && s.first_contact == FirstContact::Unreachable
-                                    && s.outbox.as_ref().is_some_and(|outbox| outbox.reconnect())
-                                {
-                                    s.first_contact = FirstContact::New;
-                                }
-                            },
-                        ),
-                    )
-                    .children((!s.machines.fixed_commander).then(|| {
-                        theme::button(
-                            th,
-                            "switch-commander",
-                            th.tr("Connect to another construct…"),
-                            Tone::Quiet,
-                        )
-                        .on_press(State::open_connect)
-                    })),
+        ))
+        .children(explanation.map(|words| {
+            text::para(th, words, brand::BODY)
+                .key("contact-explanation")
+                .color(th.ink2)
+                .wrap_anywhere()
+        }))
+        .children(route.filter(|_| address || failed).map(|route| {
+            let route = route.strip_prefix("This machine · ").map_or_else(
+                || route.to_owned(),
+                |addr| format!("{} · {addr}", th.tr("This machine")),
             );
-    }
-    body
+            text::para(th, route, brand::CODE)
+                .key("commander-route")
+                .color(th.ink2)
+                .wrap_anywhere()
+        }))
+        .children(detail.map(|reason| {
+            text::para(th, reason, brand::CODE)
+                .key("contact-error")
+                .color(th.ink2)
+                .selectable(true)
+                .wrap_anywhere()
+        }))
+        .children(actions)
 }
 
 /// The home, under a bar to hold the window by.
@@ -254,7 +323,11 @@ fn build(s: &State, th: &Theme) -> El {
                 .pt(space::X8)
                 .pb(space::X8)
                 .items_center()
-                .child(body),
+                .child(if shell.seq.is_none() {
+                    col().w_full().grow(1.).center().child(body)
+                } else {
+                    body
+                }),
         )
 }
 

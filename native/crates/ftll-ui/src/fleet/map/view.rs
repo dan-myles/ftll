@@ -11,6 +11,7 @@ use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, canvas_with_live, col,
 use super::motion::Travel;
 use super::{Kind, MAX_PARTICLES, Node, PULSE, Placed, Pulse, link_of, placed, rate_words, visible_rates};
 use crate::app::State;
+use crate::connection::route_chip;
 use crate::i18n::Translate;
 use crate::theme::parts::Tone;
 use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text, tint};
@@ -455,23 +456,6 @@ fn chip(
         .child(text::figure(th, figure).color(if rate > 0 { th.ink } else { th.ink3 }))
         .on_press(move |s: &mut State| s.map_open_link(Some(node.clone())));
     Some(theme::motion::between(theme::motion::hover(e, th.hover)))
-}
-
-/// A link's route in the connection lamp's words (O2): "LAN · 4 ms", "Relay · 38 ms", "This Mac";
-/// the route alone when its round trip isn't known.
-fn route_chip(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
-    let word = th.tr(match route {
-        Some(Route::Local) => return th.tr("This Mac").to_owned(),
-        Some(Route::Lan) => "LAN",
-        Some(Route::Direct) => "Direct",
-        Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0) => "Relay",
-        Some(Route::Ssh) => "SSH",
-        None => "Linked",
-    });
-    match rtt {
-        Some(ms) => format!("{word} · {ms} ms"),
-        None => word.to_owned(),
-    }
 }
 
 fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>, separator: &str) -> String {
