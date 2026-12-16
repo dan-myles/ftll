@@ -580,6 +580,23 @@ fn the_beats_spring_without_snapping() {
         ) {
             check_sidebar_titles(name, &run.rec);
         }
+        if name == "motion-first-run" {
+            // A new sample moves the signal along the same wire. Replacing
+            // the drawing would replay the entrance and skip the travel.
+            let signal = run
+                .rec
+                .tracks
+                .iter()
+                .find(|t| t.path.ends_with("/pairing-signal"))
+                .unwrap();
+            let xs: Vec<_> = signal.frames.iter().map(|(_, sample)| sample.rect[0]).collect();
+            assert!(xs.windows(2).all(|w| w[1] <= w[0] + 0.5), "signal reversed");
+            assert!(
+                xs.windows(2).filter(|w| w[0] - w[1] > 0.5).count() > 2,
+                "signal jumped"
+            );
+            assert!(run.rt.find("tour-Commander").is_some());
+        }
         if name == "motion-artifact-comments" {
             // Placeholder text has no ink box. Check the field's edges too, including
             // the first frame of the new reply and the first frame of its editor.
@@ -683,6 +700,7 @@ fn the_beats_spring_without_snapping() {
                     "artifact-send-reply-",
                 ],
                 "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
+                "motion-first-run" => &["step-scroll-", "pairing-caption-", "topology-link/"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],
