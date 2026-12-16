@@ -349,16 +349,8 @@ fn branch_line(s: &State, opens_pr: bool) -> Option<String> {
     })
 }
 
-pub(crate) fn hook_prompt(
-    s: &State,
-    th: &Theme,
-    hooks: &ftll_protocol::git::PushHooks,
-    running: bool,
-    remember: (bool, impl Fn(&mut State) + 'static),
-    (open_thread, cancel): (Option<El>, impl Fn(&mut State) + 'static),
-    approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
-) -> El {
-    use ftll_protocol::git::HookChoice;
+/// Both push and publish let the user inspect the exact hooks in the request.
+pub(crate) fn hook_list(s: &State, th: &Theme, hooks: &ftll_protocol::git::PushHooks) -> El {
     let mut list = col()
         .key("git-push-hooks")
         .gap(space::X2)
@@ -399,6 +391,20 @@ pub(crate) fn hook_prompt(
             );
         }
     }
+    list
+}
+
+pub(crate) fn hook_prompt(
+    s: &State,
+    th: &Theme,
+    hooks: &ftll_protocol::git::PushHooks,
+    running: bool,
+    remember: (bool, impl Fn(&mut State) + 'static),
+    (open_thread, cancel): (Option<El>, impl Fn(&mut State) + 'static),
+    approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
+) -> El {
+    use ftll_protocol::git::HookChoice;
+    let list = hook_list(s, th, hooks);
     let (always, toggle) = remember;
     let button = |choice: HookChoice, key: &'static str, tone| {
         let approve = approve.clone();

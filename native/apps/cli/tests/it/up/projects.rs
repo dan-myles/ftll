@@ -275,6 +275,13 @@ async fn create_and_publish_from_the_desktop() {
     let seed = root.join("seed");
     fs::create_dir(&seed).unwrap();
     fs::create_dir(&parent).unwrap();
+    // The template installs a real hook in the new checkout. Its marker
+    // records how many times the desktop authorized this push.
+    let template = root.join("template");
+    fs::create_dir_all(template.join("hooks")).unwrap();
+    let hook = template.join("hooks/pre-push");
+    fs::write(&hook, "#!/bin/sh\necho approved >> .git/publish-check\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
     let gh = root.join("gh");
     fs::write(
         &gh,
@@ -302,6 +309,7 @@ esac
         )
         .unwrap();
         cmd.env("FTLL_GH", &gh)
+            .env("GIT_TEMPLATE_DIR", &template)
             .env("PATH", path)
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -331,8 +339,11 @@ esac
         {"t":2.3,"key":"publish-owner-garden","wait_s":60},
         {"t":2.5,"type":"mark","name":"before"},
         {"t":2.6,"key":"publish-go","wait_s":60},
-        {"t":2.8,"type":"move","key":"publish-url","wait_s":60},
-        {"t":3.0,"type":"mark","name":"after"}
+        {"t":2.8,"key":"git-hook-0","wait_s":60},
+        {"t":3.0,"type":"move","key":"git-hook-preview","wait_s":60},
+        {"t":3.2,"key":"git-hook-allow","wait_s":60},
+        {"t":3.4,"type":"move","key":"publish-url","wait_s":60},
+        {"t":3.6,"type":"mark","name":"after"}
     ]);
     let (form, done) = run_desktop(&data, up.addr, script).await;
     assert!(
@@ -344,6 +355,10 @@ esac
             .any(|e| e["key"] == "publish-url" && e["text"] == "https://github.com/garden/weather-station")
     );
     let repo = parent.join("weather-station");
+    assert_eq!(
+        fs::read_to_string(repo.join(".git/publish-check")).unwrap(),
+        "approved\n"
+    );
     assert_eq!(
         fs::read_to_string(repo.join("README.md")).unwrap(),
         "# Weather station\n"
@@ -383,7 +398,7 @@ esac
     assert_eq!(snapshot(&mut app, id).await.thread.model, seed.model);
     super::gateway_turn(&mut app, id, "Reply only with Juniper. Do not use tools.").await;
     println!(
-        "The desktop created and published the initial README commit to the bare remote. The first thread completed a gateway turn."
+        "The desktop created a repository, inspected its hook and ran it once to publish the README to the bare remote. The first thread completed a gateway turn."
     );
     up.stop();
 }

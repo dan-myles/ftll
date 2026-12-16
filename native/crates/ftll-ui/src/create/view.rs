@@ -1,33 +1,57 @@
 //! New project and Publish, as sheets over the window.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
 use crate::theme::parts::{self, Keys, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, space, text};
 use crate::widgets;
 
+// The common glass layer supplies the first 24 points of the sheet's inset.
+fn sheet(th: &Theme, key: &'static str, title: &str) -> El {
+    col()
+        .key(key)
+        .role("dialog")
+        .label(title.to_owned())
+        .w(552. - 2. * space::X6)
+        .padding(28. - space::X6)
+        .gap(21.)
+        .child(text::para(th, title, brand::geist(24., 480., 36.)).color(brand::palette(th).foreground))
+}
+
+fn actions(th: &Theme) -> El {
+    parts::sheet_actions(th).pt(18.).gap(9.)
+}
+
 fn field(th: &Theme, edit: &rune::TextEdit, key: &str, label: &str, placeholder: &str, code: bool) -> El {
-    text_input(edit, th.text(if code { text::CODE } else { text::UI }))
+    let p = brand::palette(th);
+    let style = if code {
+        brand::mono(14., 400., 22.)
+    } else {
+        brand::geist(14., 400., 22.)
+    };
+    text_input(edit, th.text(style))
         .key(key.to_owned())
         .label(label.to_owned())
-        .placeholder(placeholder.to_owned(), th.ink3)
-        .color(th.ink)
+        .placeholder(placeholder.to_owned(), p.muted_foreground)
+        .color(p.foreground)
         .w_full()
-        .px(space::X3)
-        .py(space::X2)
-        .radius(radius::CONTROL)
-        .fill(th.well)
-        .border(1.0, th.line_strong)
+        .min_h(44.)
+        .px(14.)
+        .py(11.)
+        .radius(7.)
+        .fill(p.well)
+        .border(1., p.input)
         .single_line()
 }
 
 fn labelled(th: &Theme, label: &str, child: El) -> El {
     col()
         .w_full()
-        .gap(space::X1)
-        .child(text::line(th, label, text::UI).color(th.ink2))
+        .gap(space::X2)
+        .child(text::line(th, label, brand::geist(14., 500., 21.)).color(brand::palette(th).foreground))
         .child(child)
 }
 
@@ -55,7 +79,7 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
         th,
         &dialog.name,
         "new-project-name",
-        th.tr("Name"),
+        th.tr("Project name"),
         th.tr("My app"),
         false,
     )
@@ -64,12 +88,16 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
         None => &mut s.git.scratch,
     })
     .on_submit(|s: &mut State, _| s.submit_new_project());
+    let slug = ftll_protocol::repo::project_slug(&dialog.name.text);
+    let destination = slug
+        .as_ref()
+        .map_or_else(|| "~/Developer".to_owned(), |slug| format!("~/Developer/{slug}"));
     let folder = field(
         th,
         &dialog.folder,
         "new-project-folder",
         th.tr("Folder"),
-        "~/Developer",
+        &destination,
         true,
     )
     .on_edit(|s: &mut State| match &mut s.create.new {
@@ -77,25 +105,46 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
         None => &mut s.git.scratch,
     })
     .on_submit(|s: &mut State, _| s.submit_new_project());
-    // Where it goes, said as it's typed.
-    let slug = ftll_protocol::repo::project_slug(&dialog.name.text);
-    let parent = Some(dialog.folder.text.trim())
-        .filter(|f| !f.is_empty())
-        .unwrap_or("~/Developer");
-    let lands = slug.as_ref().map(|slug| {
-        text::para(
-            th,
-            localized!(
-                th,
-                "{}/{slug}, a git repository on main with a README.",
-                "{}/{slug}, un repositorio Git en main con un README.",
-                parent.trim_end_matches('/')
-            ),
-            text::UI,
-        )
-        .key("new-project-lands")
-        .color(th.ink3)
+    let p = brand::palette(th);
+    let lands = slug.as_ref().and_then(|slug| {
+        let parent = dialog.folder.text.trim().trim_end_matches('/');
+        (!dialog.folder.text.trim().is_empty()).then(|| {
+            text::para(th, format!("{parent}/{slug}"), brand::CODE)
+                .key("new-project-path")
+                .color(p.muted_foreground)
+        })
     });
+    let git = row()
+        .key("new-project-lands")
+        .gap(10.)
+        .w_full()
+        .child(col().pt(2.).child(icon::icon(&icon::GIT_BRANCH, p.foreground)))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .gap(3.)
+                .child(
+                    text::line(
+                        th,
+                        localized!(th, "Creates a Git repository", "Crea un repositorio Git"),
+                        brand::geist(14., 500., 21.),
+                    )
+                    .color(p.foreground),
+                )
+                .child(
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "FTLL uses Git to track changes in every project.",
+                            "FTLL usa Git para registrar los cambios en cada proyecto."
+                        ),
+                        brand::geist(14., 400., 21.),
+                    )
+                    .color(p.muted_foreground),
+                ),
+        );
     // The machine it's made on, when there is a choice.
     let machines: Vec<(Option<ftll_protocol::MachineId>, String)> = s
         .store
@@ -132,7 +181,7 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
             ))
     });
     let busy = dialog.sending.is_some();
-    let go = parts::Button::new(th.tr("Create"))
+    let go = parts::Button::new(localized!(th, "Create project", "Crear proyecto"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if busy {
@@ -146,19 +195,17 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
         .key("new-project-go")
         .on_press(State::submit_new_project);
     Some(
-        col()
-            .key("new-project")
-            .role("dialog")
-            .label(th.tr("New project"))
-            .w(size::DIALOG)
-            .gap(space::X4)
-            .child(text::para(th, th.tr("New project"), text::TITLE).color(th.ink))
-            .child(labelled(th, th.tr("Name"), name))
-            .child(labelled(th, th.tr("In"), folder))
-            .children(lands)
+        sheet(th, "new-project", th.tr("New project"))
+            .child(labelled(th, th.tr("Project name"), name))
+            .child(labelled(
+                th,
+                th.tr("Folder"),
+                col().gap(space::X1).child(folder).children(lands),
+            ))
             .children(chooser)
+            .child(git)
             .children(error_line(th, "new-project-error", dialog.error.as_ref()))
-            .child(parts::sheet_actions(th).children(vec![
+            .child(actions(th).children(vec![
                 theme::button_keys(th, "new-project-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,
@@ -166,99 +213,261 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
+fn hook_review(s: &State, th: &Theme, dialog: &super::Publish, hooks: &ftll_protocol::git::PushHooks) -> El {
+    use ftll_protocol::git::HookChoice;
+    let p = brand::palette(th);
+    let busy = dialog.sending.is_some();
+    let title = localized!(th, "Review the pre-push hook", "Revisar el hook de pre-push");
+    let target = &hooks.destination;
+    let branch = target
+        .strip_prefix("origin/")
+        .map_or_else(|| target.clone(), |b| format!("{b}   →   {target}"));
+    let detail = if dialog.remember_hooks {
+        th.tr(HookChoice::Always.label()).to_owned()
+    } else {
+        localized!(
+            th,
+            "Allow the hook for this push only.",
+            "Permitir el hook solo en este envío."
+        )
+    };
+    let confirm = if dialog.remember_hooks {
+        localized!(th, "Always allow and publish", "Permitir siempre y publicar")
+    } else {
+        localized!(th, "Run hook and publish", "Ejecutar y publicar")
+    };
+    // A second Return from the publish form must never approve a script.
+    let allow = parts::Button::new(confirm)
+        .tone(Tone::Primary)
+        .look(if busy { Look::Busy } else { Look::Rest })
+        .build(th)
+        .key("git-hook-allow")
+        .on_press(|s: &mut State| {
+            let remember = s.create.publish.as_ref().is_some_and(|d| d.remember_hooks);
+            s.publish_with_hooks(Some(if remember {
+                HookChoice::Always
+            } else {
+                HookChoice::Once
+            }));
+        });
+    let options = dialog.hook_options.then(|| {
+        col()
+            .w_full()
+            .gap(space::X2)
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(
+                        parts::switch(th, "git-hook-always", dialog.remember_hooks)
+                            .label(th.tr(HookChoice::Always.label()))
+                            .checked(dialog.remember_hooks)
+                            .on_press(|s: &mut State| {
+                                if let Some(d) = s.create.publish.as_mut().filter(|d| d.sending.is_none()) {
+                                    d.remember_hooks = !d.remember_hooks;
+                                }
+                            }),
+                    )
+                    .child(
+                        text::para(th, th.tr(HookChoice::Always.label()), text::UI)
+                            .color(p.foreground)
+                            .shrink(),
+                    ),
+            )
+            .child(
+                theme::button(th, "git-hook-skip", th.tr(HookChoice::Skip.label()), Tone::Quiet)
+                    .on_press(|s: &mut State| s.publish_with_hooks(Some(HookChoice::Skip))),
+            )
+    });
+    sheet(th, "publish", &title)
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "This repository runs a script before it pushes to GitHub.",
+                    "Este repositorio ejecuta un script antes de enviar cambios a GitHub."
+                ),
+                brand::geist(14., 400., 21.),
+            )
+            .color(p.foreground),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(3.)
+                .px(16.)
+                .py(14.)
+                .radius(7.)
+                .fill(p.well)
+                .border(1., p.border)
+                .child(crate::git::actions_view::hook_list(s, th, hooks))
+                .child(text::clipped(th, branch, brand::CODE).color(p.muted_foreground)),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    text::para(th, detail, brand::geist(14., 400., 21.))
+                        .color(p.muted_foreground)
+                        .grow(1.)
+                        .shrink(),
+                )
+                .child(
+                    theme::button(th, "publish-hook-options", th.tr("Options"), Tone::Quiet).on_press(
+                        |s: &mut State| {
+                            if let Some(d) = s.create.publish.as_mut().filter(|d| d.sending.is_none()) {
+                                d.hook_options = !d.hook_options;
+                            }
+                        },
+                    ),
+                ),
+        )
+        .children(options)
+        .child(
+            actions(th)
+                .child(
+                    theme::button(th, "git-sheet-cancel", th.tr("Cancel"), Tone::Quiet)
+                        .on_press(State::close_new_publish),
+                )
+                .child(allow),
+        )
+}
+
+fn open_published(s: &mut State, tx: &mut Tx) {
+    if let Some(url) = s.create.publish.as_ref().and_then(|d| d.url.as_ref()) {
+        if tx.open_url(url).is_ok() {
+            s.close_new_publish();
+        } else {
+            s.notice = Some(localized!(s, "Couldn’t open {url}", "No se pudo abrir {url}"));
+        }
+    }
+}
+
 fn publish(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.create.publish.as_ref()?;
     if let Some(hooks) = &dialog.hooks {
-        return Some(motion::screen(
-            col()
-                .key("publish")
-                .role("dialog")
-                .label(th.tr("Publish to GitHub"))
-                .w(size::DIALOG)
-                .gap(space::X4)
-                .child(text::para(th, th.tr("Run Git hooks when publishing?"), text::TITLE).color(th.ink))
-                .child(crate::git::actions_view::hook_prompt(
-                    s,
-                    th,
-                    hooks,
-                    dialog.sending.is_some(),
-                    (dialog.remember_hooks, |s| {
-                        if let Some(dialog) = &mut s.create.publish {
-                            dialog.remember_hooks = !dialog.remember_hooks;
-                        }
-                    }),
-                    (None, State::close_new_publish),
-                    |s, choice| s.publish_with_hooks(Some(choice)),
-                )),
-        ));
+        return Some(motion::screen(hook_review(s, th, dialog, hooks)));
     }
-    let project = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == dialog.project)
-        .map_or_else(|| th.tr("this project").to_owned(), |p| p.name.clone());
+    let p = brand::palette(th);
+    let project = s.store.shell.projects.iter().find(|p| p.id == dialog.project);
+    let branch = project.and_then(|project| {
+        s.store
+            .git
+            .values()
+            .filter(|g| !g.worktree && g.workspace == project.path)
+            .max_by_key(|g| g.at)
+            .and_then(|g| g.branch.as_deref())
+    });
     if let Some(url) = &dialog.url {
-        let open = url.clone();
-        // Motion (A1): the result is a screen: it fades in and the form goes at once.
+        let name = url
+            .trim_end_matches('/')
+            .strip_prefix("https://github.com/")
+            .unwrap_or(url);
+        let status = if project.is_some_and(|p| p.remote.is_some()) {
+            th.tr("Published")
+        } else if dialog.private {
+            th.tr("Private repository")
+        } else {
+            th.tr("Public repository")
+        };
+        let detail = branch.map_or_else(|| status.to_owned(), |branch| format!("{status} · {branch}"));
         return Some(motion::screen(
-            col()
-                .key("publish-done")
-                .role("dialog")
-                .label(th.tr("Published"))
-                .w(size::DIALOG)
-                .gap(space::X3)
-                .child(text::para(th, localized!(th, "{project} is on GitHub", "{project} está en GitHub"), text::TITLE).color(th.ink))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(parts::mark(th, Status::Done))
-                        .child(
-                            text::para(th, url.clone(), text::CODE)
-                                .key("publish-url")
-                                .color(th.ink)
-                                .grow(1.0)
-                                .shrink(),
-                        ),
-                )
-                .child(
-                    text::para(
-                        th,
-                        th.tr("Its branch is pushed and tracks origin, so Push and pull requests work from here."),
-                        text::READ,
-                    )
-                    .color(th.ink2),
-                )
-                .child(parts::sheet_actions(th).children(vec![
-                    theme::button(th, "publish-open", th.tr("Open on GitHub"), Tone::Quiet).on_press_tx(
-                        move |s: &mut State, tx: &mut Tx| {
-                            let _ = tx.open_url(&open);
-                            s.close_new_publish();
-                        },
+            sheet(
+                th,
+                "publish-done",
+                &localized!(th, "Published to GitHub", "Publicado en GitHub"),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(14.)
+                    .center_y()
+                    .py(18.)
+                    .border_sides(glass::HORIZONTAL, p.border)
+                    .child(parts::mark_in(Status::Done, p.live))
+                    .child(
+                        col()
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.)
+                            .gap(3.)
+                            .child(text::clipped(th, name, brand::geist(15., 510., 23.)).color(p.foreground))
+                            .child(
+                                text::clipped(th, detail, brand::geist(14., 400., 21.))
+                                    .key("publish-detail")
+                                    .color(p.muted_foreground),
+                            ),
                     ),
-                    parts::Button::new(th.tr("Done"))
-                        .tone(Tone::Secondary)
-                        .keys(Keys::Return)
-                        .build(th)
-                        .key("publish-close")
-                        .on_press(State::close_new_publish),
-                ])),
+            )
+            .child(
+                text::para(th, url, brand::CODE)
+                    .key("publish-url")
+                    .color(p.foreground),
+            )
+            .child(
+                actions(th)
+                    .child(
+                        theme::button(th, "publish-close", th.tr("Cancel"), Tone::Quiet)
+                            .on_press(State::close_new_publish),
+                    )
+                    .child(
+                        parts::Button::new(th.tr("Open on GitHub"))
+                            .tone(Tone::Primary)
+                            .keys(Keys::Return)
+                            .build(th)
+                            .key("publish-open")
+                            .on_press_tx(open_published),
+                    ),
+            ),
         ));
     }
+    let owner = match &dialog.owners {
+        super::Owners::Known { login, .. } => login.as_deref(),
+        _ => None,
+    };
+    let full = dialog.full_name().map(|name| match owner {
+        Some(login) if !name.contains('/') => format!("{login}/{name}"),
+        _ => name,
+    });
+    let machine = project.and_then(|project| match project.checkouts.as_slice() {
+        [checkout] => Some(crate::machines::name_of(s, &checkout.machine)),
+        _ => None,
+    });
+    let destination = full
+        .filter(|_| matches!(dialog.owners, super::Owners::Known { .. }))
+        .map(|name| {
+            let branch = branch.unwrap_or_else(|| th.tr("the current branch"));
+            let description = match machine {
+                Some(machine) => localized!(
+                    th,
+                    "Create {name} on GitHub and push {branch} from {machine}.",
+                    "Crear {name} en GitHub y enviar {branch} desde {machine}."
+                ),
+                None => localized!(
+                    th,
+                    "Create {name} on GitHub and push {branch}.",
+                    "Crear {name} en GitHub y enviar {branch}."
+                ),
+            };
+            text::para(th, description, brand::geist(14., 400., 21.))
+                .key("publish-destination")
+                .color(p.muted_foreground)
+        });
     let name = field(
         th,
         &dialog.name,
         "publish-name",
-        th.tr("Repository"),
+        th.tr("Repository name"),
         "name or owner/name",
-        true,
+        false,
     )
     .on_edit(|s: &mut State| match &mut s.create.publish {
-        Some(d) => &mut d.name,
-        None => &mut s.git.scratch,
+        Some(d) if d.sending.is_none() => &mut d.name,
+        _ => &mut s.git.scratch,
     })
     .on_submit(|s: &mut State, _| s.submit_publish());
     let visibility = row()
@@ -266,7 +475,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .w_full()
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, th.tr("Visibility"), text::UI).color(th.ink2))
+        .label(th.tr("Visibility"))
         .child(parts::segmented_with(
             th,
             "publish-private",
@@ -290,26 +499,13 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .key("publish-go")
         .on_press(State::submit_publish);
     Some(motion::screen(
-        col()
-            .key("publish")
-            .role("dialog")
-            .label(th.tr("Publish to GitHub"))
-            .w(size::DIALOG)
-            .gap(space::X4)
-            .child(text::para(th, localized!(th, "Publish {project} to GitHub", "Publicar {project} en GitHub"), text::TITLE).color(th.ink))
-            .child(
-                text::para(
-                    th,
-                    th.tr("Makes the repository with this machine's GitHub sign-in (gh), adds it as origin and pushes the branch."),
-                    text::READ,
-                )
-                .color(th.ink2),
-            )
-            .child(labelled(th, th.tr("Repository"), name))
+        sheet(th, "publish", th.tr("Publish to GitHub"))
+            .child(labelled(th, th.tr("Repository name"), name))
             .child(under)
             .child(visibility)
+            .children(destination)
             .children(error_line(th, "publish-error", dialog.error.as_ref()))
-            .child(parts::sheet_actions(th).children(vec![
+            .child(actions(th).children(vec![
                 theme::button_keys(th, "publish-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,
@@ -370,8 +566,7 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
             })
         }
     };
-    // Motion (A1): "Under" stays where it is; what follows it is a screen of its own, so
-    // "Checking…" gives way to the choice without the two showing through each other.
+    // Keep the owner label in place while the machine answers.
     col()
         .key("publish-under")
         .w_full()
@@ -382,7 +577,7 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
                 .w_full()
                 .gap(space::X3)
                 .center_y()
-                .child(text::line(th, th.tr("Under"), text::UI).color(th.ink2))
+                .child(text::line(th, th.tr("Owner"), text::UI).color(th.ink2))
                 .child(motion::screen(value)),
         )
         .children(more)
@@ -407,7 +602,7 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
 }
 
 /// Escape closes the open dialog; Return presses its main button.
-pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.create.dialog() {
         return false;
     }
@@ -418,7 +613,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         }
         // Return is the dialog's main button wherever focus is (a segment, a button).
         Key::Enter if s.create.publish.as_ref().is_some_and(|p| p.url.is_some()) => {
-            s.close_new_publish();
+            open_published(s, tx);
             true
         }
         Key::Enter if s.create.publish.is_some() => {

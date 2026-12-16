@@ -114,7 +114,20 @@ fn a_new_project_is_named_made_on_its_machine_and_opens_a_thread_in_it() {
         assert_eq!(shell.fill.a == 1.0, reduced);
     }
     key(&mut rt, Key::Text("Weather station".into()));
-    assert!(rt.find("new-project-lands").is_some(), "it says where it goes");
+    let git = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("new-project-lands"))
+        .unwrap();
+    assert!(
+        !git.focusable && !matches!(git.role, "button" | "switch" | "checkbox"),
+        "Git is a fact about every project, never an option"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Creates a Git repository"))
+    );
     key(&mut rt, Key::Enter);
     let sent = recorder.take();
     assert_eq!(
@@ -234,20 +247,40 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
     frame(&mut rt);
     key(&mut rt, Key::Enter);
     assert_eq!(recorder.take().len(), 1);
+    assert!(rt.find("git-hook-always").is_none());
+    rt.click("publish-hook-options");
+    frame(&mut rt);
+    assert!(rt.find("git-hook-skip").is_some());
+    rt.click("git-hook-always");
+    frame(&mut rt);
+    assert!(rt.state.create.publish.as_ref().unwrap().remember_hooks);
+    rt.click("git-hook-always");
+    frame(&mut rt);
     rt.click("git-hook-allow");
     frame(&mut rt);
     let sent = recorder.take();
     assert!(matches!(
         &sent[1].1,
         Command::Repo(RepoCommand::GitPublish {
-            approved_hooks: Some(_),
+            approved_hooks: Some(ftll_protocol::git::HookApproval {
+                choice: ftll_protocol::git::HookChoice::Once,
+                ..
+            }),
             ..
         })
     ));
     let url = format!("https://github.com/acme/{folder}");
-    reply(&mut rt, sent[1].0.clone(), Ok(RepoReply::Published { url }));
+    reply(
+        &mut rt,
+        sent[1].0.clone(),
+        Ok(RepoReply::Published { url: url.clone() }),
+    );
     assert!(rt.find("publish-done").is_some());
     assert!(rt.find("publish-url").is_some());
     key(&mut rt, Key::Enter);
-    assert!(rt.find("publish-done").is_none(), "Return closes it");
+    assert_eq!(rt.take_url_requests(), [url]);
+    assert!(
+        rt.find("publish-done").is_none(),
+        "Return opens the published URL"
+    );
 }
