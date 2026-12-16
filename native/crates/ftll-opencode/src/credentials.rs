@@ -157,7 +157,12 @@ pub async fn run(client: &Client, op: CredentialOp) -> Result<CredentialAnswer> 
                 .await?;
             Ok(CredentialAnswer::Known(found.is_some()))
         }
-        CredentialOp::Usage { local, integration, value, endpoint } => {
+        CredentialOp::Usage {
+            local,
+            integration,
+            value,
+            endpoint,
+        } => {
             let meters = usage::read(client, &local, &integration, &value, endpoint.as_ref()).await;
             Ok(CredentialAnswer::Usage(meters))
         }

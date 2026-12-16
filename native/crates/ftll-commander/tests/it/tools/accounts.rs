@@ -791,18 +791,60 @@ async fn a_run_failing_on_its_login_names_the_account_and_every_run_marks_it_use
 async fn usage_belongs_to_each_installed_login_and_never_switches_accounts() {
     use credential::{Meter, Usage, Window};
     let mut world = World::new(&["s1"]).await;
-    let work = added(world.account("work",add_key("acme","Work","work-test-key")).await);
-    let home = added(world.account("home",add_key("acme","Personal","home-test-key")).await);
-    until("both accounts applied",async || {
+    let work = added(
+        world
+            .account("work", add_key("acme", "Work", "work-test-key"))
+            .await,
+    );
+    let home = added(
+        world
+            .account("home", add_key("acme", "Personal", "home-test-key"))
+            .await,
+    );
+    until("both accounts applied", async || {
         let list = world.list().await;
-        (list.len()==2 && list.iter().all(|a|a.machines.iter().any(|m|m.applied==Applied::Applied))).then_some(())
-    }).await;
-    let meter = Meter{window: Window::Requests,reading: credential::Reading::Allowance {percent:100,limited:true},resets_at:Some(123456)};
-    world.backend(0).allowances.lock().unwrap().insert(work.id.local(work.version),vec![meter.clone()]);
-    let reports = world.account("read-usage",credential::Command::Usage).await.unwrap();
-    assert_eq!(reports,Reply::Account(credential::Reply::Usage {reports:vec![Usage{id:work.id.clone(),version:work.version,meters:vec![meter]}]}));
+        (list.len() == 2
+            && list
+                .iter()
+                .all(|a| a.machines.iter().any(|m| m.applied == Applied::Applied)))
+        .then_some(())
+    })
+    .await;
+    let meter = Meter {
+        window: Window::Requests,
+        reading: credential::Reading::Allowance {
+            percent: 100,
+            limited: true,
+        },
+        resets_at: Some(123456),
+    };
+    world
+        .backend(0)
+        .allowances
+        .lock()
+        .unwrap()
+        .insert(work.id.local(work.version), vec![meter.clone()]);
+    let reports = world
+        .account("read-usage", credential::Command::Usage)
+        .await
+        .unwrap();
+    assert_eq!(
+        reports,
+        Reply::Account(credential::Reply::Usage {
+            reports: vec![Usage {
+                id: work.id.clone(),
+                version: work.version,
+                meters: vec![meter]
+            }]
+        })
+    );
     let list = world.list().await;
-    assert!(list.iter().any(|a|a.id==work.id && a.active));
-    assert!(list.iter().any(|a|a.id==home.id && !a.active));
-    world.holds(0,&[("acme","work-test-key",true),("acme","home-test-key",false)]).await;
+    assert!(list.iter().any(|a| a.id == work.id && a.active));
+    assert!(list.iter().any(|a| a.id == home.id && !a.active));
+    world
+        .holds(
+            0,
+            &[("acme", "work-test-key", true), ("acme", "home-test-key", false)],
+        )
+        .await;
 }

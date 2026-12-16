@@ -361,9 +361,14 @@ impl State {
             return;
         }
         let a = &mut self.settings.accounts;
-        if a.list.as_ref().is_none_or(Vec::is_empty) || a.now < a.usage_due { return; }
+        if a.list.as_ref().is_none_or(Vec::is_empty) || a.now < a.usage_due {
+            return;
+        }
         a.usage_due = a.now + 60.0;
-        a.usage_request = self.outbox.as_ref().map(|o| o.send(Command::Account(credential::Command::Usage)));
+        a.usage_request = self
+            .outbox
+            .as_ref()
+            .map(|o| o.send(Command::Account(credential::Command::Usage)));
     }
 
     /// Opens the Accounts page: its list, and the providers that name and sign in its accounts.
@@ -753,7 +758,9 @@ impl State {
             a.usage.clear();
             if let Ok(Reply::Account(credential::Reply::Usage { reports })) = outcome {
                 for report in reports {
-                    if a.account(&report.id).is_some_and(|account| account.version == report.version) {
+                    if a.account(&report.id)
+                        .is_some_and(|account| account.version == report.version)
+                    {
                         a.usage.insert(report.id.clone(), report.clone());
                     }
                 }
@@ -774,12 +781,27 @@ impl State {
                     Ok(Reply::Account(credential::Reply::Accounts { accounts })) => {
                         let before_empty = a.list.as_ref().is_some_and(Vec::is_empty);
                         // Repeated lists while signing in should not repeatedly probe providers.
-                        let identity = |account: &Account| (account.id.clone(), account.version,
-                            account.machines.iter().any(|m| m.applied == Applied::Applied));
-                        if a.list.as_deref().unwrap_or_default().iter().map(identity).ne(accounts.iter().map(identity)) {
+                        let identity = |account: &Account| {
+                            (
+                                account.id.clone(),
+                                account.version,
+                                account.machines.iter().any(|m| m.applied == Applied::Applied),
+                            )
+                        };
+                        if a.list
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .map(identity)
+                            .ne(accounts.iter().map(identity))
+                        {
                             a.usage_due = 0.0;
                             a.usage_request = None;
-                            a.usage.retain(|id,report|accounts.iter().any(|c| c.id==*id && c.version==report.version));
+                            a.usage.retain(|id, report| {
+                                accounts
+                                    .iter()
+                                    .any(|c| c.id == *id && c.version == report.version)
+                            });
                         }
                         a.list = Some(accounts.clone());
                         a.error = None;
@@ -855,8 +877,16 @@ impl State {
     pub(crate) fn accounts_poll(&mut self, now: f64, tx: &mut rune::Tx) {
         self.settings.accounts.now = now;
         let signing_in = self.settings.providers.sign_in.is_some();
-        if self.outbox.is_none() || !self.accounts_visible() { return; }
-        if self.settings.accounts.list.as_ref().is_some_and(|list| !list.is_empty()) {
+        if self.outbox.is_none() || !self.accounts_visible() {
+            return;
+        }
+        if self
+            .settings
+            .accounts
+            .list
+            .as_ref()
+            .is_some_and(|list| !list.is_empty())
+        {
             self.read_account_usage();
             tx.wake_at(self.settings.accounts.usage_due);
         }
@@ -962,9 +992,14 @@ pub fn clause(reason: &str) -> String {
 pub fn usage_line(s: &State, account: &Account) -> String {
     use credential::{Reading, Window};
     let now = s.sidebar.now();
-    let meter = s.settings.accounts.usage.get(&account.id)
+    let meter = s
+        .settings
+        .accounts
+        .usage
+        .get(&account.id)
         .filter(|report| report.version == account.version)
-        .into_iter().flat_map(|report| &report.meters)
+        .into_iter()
+        .flat_map(|report| &report.meters)
         .filter(|meter| meter.resets_at.is_none_or(|at| at > now))
         .max_by_key(|meter| match meter.reading {
             Reading::Allowance { percent, limited } => Some((limited, percent)),
@@ -972,34 +1007,38 @@ pub fn usage_line(s: &State, account: &Account) -> String {
         });
     let Some(meter) = meter else {
         if s.settings.accounts.usage_request.is_some() {
-            return localized!(s,"Checking usage…","Consultando uso…");
+            return localized!(s, "Checking usage…", "Consultando uso…");
         }
         return localized!(s, "Usage not reported", "Uso no informado");
     };
     let (percent, limited) = match meter.reading {
-        Reading::Allowance { percent, limited } => (percent,limited),
+        Reading::Allowance { percent, limited } => (percent, limited),
         Reading::Spend { usd_micros } => {
             let amount = usd_micros as f64 / 1_000_000.0;
             return localized!(s, "${amount:.2} spent", "${amount:.2} gastados");
         }
     };
     let label = match meter.window {
-        Window::Rolling => localized!(s,"Rolling","Período móvil"),
-        Window::Weekly => localized!(s,"Weekly","Semanal"),
-        Window::Monthly => localized!(s,"Monthly","Mensual"),
-        Window::Budget => localized!(s,"Budget","Presupuesto"),
-        Window::Requests => localized!(s,"Request rate","Frecuencia de solicitudes"),
-        Window::Tokens => localized!(s,"Token rate","Frecuencia de tokens"),
+        Window::Rolling => localized!(s, "Rolling", "Período móvil"),
+        Window::Weekly => localized!(s, "Weekly", "Semanal"),
+        Window::Monthly => localized!(s, "Monthly", "Mensual"),
+        Window::Budget => localized!(s, "Budget", "Presupuesto"),
+        Window::Requests => localized!(s, "Request rate", "Frecuencia de solicitudes"),
+        Window::Tokens => localized!(s, "Token rate", "Frecuencia de tokens"),
     };
-    let mut words = localized!(s,"{label} · {percent}% used","{label} · {percent}% usado");
+    let mut words = localized!(s, "{label} · {percent}% used", "{label} · {percent}% usado");
     if limited {
-        words.push_str(&localized!(s," · Limit reached"," · Límite alcanzado"));
+        words.push_str(&localized!(s, " · Limit reached", " · Límite alcanzado"));
     } else if f32::from(percent) >= crate::composer::limits::SHOWN_FROM {
-        words.push_str(&localized!(s," · Near limit"," · Cerca del límite"));
+        words.push_str(&localized!(s, " · Near limit", " · Cerca del límite"));
     }
     if let Some(at) = meter.resets_at {
-        let delay = crate::machines::ago(s.language(),at,now);
-        words.push_str(&localized!(s," · Resets in {delay}"," · Se restablece en {delay}"));
+        let delay = crate::machines::ago(s.language(), at, now);
+        words.push_str(&localized!(
+            s,
+            " · Resets in {delay}",
+            " · Se restablece en {delay}"
+        ));
     }
     words
 }

@@ -365,7 +365,9 @@ impl Credentials {
                     released,
                 }
             }
-            Push::Usage { accounts } => CReply::Usage { reports: self.usage(accounts).await },
+            Push::Usage { accounts } => CReply::Usage {
+                reports: self.usage(accounts).await,
+            },
             Push::ForgetAll => {
                 self.forget_all()
                     .await
@@ -398,11 +400,11 @@ impl Credentials {
 
     /// A read never changes which login OpenCode uses. Release the lock before
     /// asking a provider and discard replies for copies that have since changed.
-    async fn usage(&self, accounts: Vec<(AccountId,u64)>) -> Vec<ftll_protocol::credential::Usage> {
+    async fn usage(&self, accounts: Vec<(AccountId, u64)>) -> Vec<ftll_protocol::credential::Usage> {
         use ftll_protocol::credential::{MAX_ACCOUNTS, MAX_METERS, Usage};
-        use futures_util::{stream, StreamExt};
+        use futures_util::{StreamExt, stream};
         let mut jobs = stream::iter(accounts.into_iter().take(MAX_ACCOUNTS))
-            .map(|(id,version)| async move {
+            .map(|(id, version)| async move {
                 let (op, sample) = {
                     let mut known = self.known.lock().await;
                     let copy = known.copies.get(&id).filter(|copy| copy.version == version)?;
@@ -413,7 +415,9 @@ impl Credentials {
                         endpoint: known.usage_targets.get(&id)?.clone(),
                     };
                     let new = || Sample {
-                        version, at: tokio::time::Instant::now(), meters: Arc::default(),
+                        version,
+                        at: tokio::time::Instant::now(),
+                        meters: Arc::default(),
                     };
                     let sample = known.readings.entry(id.clone()).or_insert_with(new);
                     if sample.version != version || sample.at.elapsed() >= Duration::from_secs(30) {
@@ -421,17 +425,26 @@ impl Credentials {
                     }
                     (op, sample.meters.clone())
                 };
-                let meters = sample.get_or_init(|| async {
-                    let Ok(CredentialAnswer::Usage(mut meters)) = self.store.op(op).await else { return Vec::new() };
-                    meters.truncate(MAX_METERS);
-                    meters
-                }).await;
+                let meters = sample
+                    .get_or_init(|| async {
+                        let Ok(CredentialAnswer::Usage(mut meters)) = self.store.op(op).await else {
+                            return Vec::new();
+                        };
+                        meters.truncate(MAX_METERS);
+                        meters
+                    })
+                    .await;
                 let known = self.known.lock().await;
                 known.copies.get(&id).filter(|copy| copy.version == version)?;
-                (!meters.is_empty()).then(|| Usage {id, version, meters:meters.clone()})
-            }).buffer_unordered(4);
+                (!meters.is_empty()).then(|| Usage {
+                    id,
+                    version,
+                    meters: meters.clone(),
+                })
+            })
+            .buffer_unordered(4);
         let mut reports = Vec::new();
-        let deadline = tokio::time::Instant::now()+Duration::from_secs(10);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while let Ok(Some(result)) = tokio::time::timeout_at(deadline, jobs.next()).await {
             reports.extend(result);
         }
@@ -453,7 +466,7 @@ impl Credentials {
         }
         let mut known = self.known.lock().await;
         // Endpoints first: a credential for a provider OpenCode doesn't know yet sits unused.
-        let by_provider: BTreeMap<_, _> = endpoints.iter().map(|e| (e.id.clone(),e.clone())).collect();
+        let by_provider: BTreeMap<_, _> = endpoints.iter().map(|e| (e.id.clone(), e.clone())).collect();
         if let Some(applier) = &self.applier {
             applier.set_endpoints(endpoints).await?;
         }
@@ -575,7 +588,8 @@ impl Credentials {
                 match wanted.kind {
                     Kind::Endpoint => {
                         if let Some(endpoint) = by_provider.get(&wanted.integration) {
-                            next.usage_targets.insert(wanted.id.clone(), Some(endpoint.clone()));
+                            next.usage_targets
+                                .insert(wanted.id.clone(), Some(endpoint.clone()));
                         }
                     }
                     Kind::Key | Kind::Oauth => {

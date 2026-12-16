@@ -733,7 +733,14 @@ impl Backend for Scripted {
                 CredentialAnswer::Done
             }
             CredentialOp::Problems { .. } => CredentialAnswer::Problems(self.broken.lock().unwrap().clone()),
-            CredentialOp::Usage { local, .. } => CredentialAnswer::Usage(self.allowances.lock().unwrap().get(&local).cloned().unwrap_or_default()),
+            CredentialOp::Usage { local, .. } => CredentialAnswer::Usage(
+                self.allowances
+                    .lock()
+                    .unwrap()
+                    .get(&local)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
             CredentialOp::Known { integration } => CredentialAnswer::Known(
                 ["opencode", "acme", "anthropic", "openai"].contains(&integration.as_str()),
             ),

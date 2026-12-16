@@ -10,35 +10,83 @@ use super::{Auth, Client, models_url};
 
 const WAIT: Duration = Duration::from_secs(4);
 
-pub(super) async fn read(client: &Client, local: &str, integration: &str, value: &Login, endpoint: Option<&Endpoint>) -> Vec<Meter> {
+pub(super) async fn read(
+    client: &Client,
+    local: &str,
+    integration: &str,
+    value: &Login,
+    endpoint: Option<&Endpoint>,
+) -> Vec<Meter> {
     tokio::time::timeout(WAIT, fetch(client, local, integration, value, endpoint))
-        .await.ok().flatten().unwrap_or_default()
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
-async fn fetch(client: &Client, local: &str, integration: &str, value: &Login, endpoint: Option<&Endpoint>) -> Option<Vec<Meter>> {
+async fn fetch(
+    client: &Client,
+    local: &str,
+    integration: &str,
+    value: &Login,
+    endpoint: Option<&Endpoint>,
+) -> Option<Vec<Meter>> {
     let login: Value = serde_json::from_str(value.expose()).ok()?;
     let kind = login.get("type")?.as_str()?;
     if integration == "opencode" && endpoint.is_none() && matches!(kind, "oauth" | "key") {
         // The Console API only reports one workspace. Match the immutable workspace
         // id and the exact active copy instead of comparing display names.
         let workspace = login.pointer("/metadata/orgID")?.as_str()?;
-        let active = async || super::list(client).await.ok().is_some_and(|entries| entries.iter().any(|c| c.active && c.integration == integration && c.id == local && c.value == *value));
-        if !active().await { return None; }
-        let body = client.json("usage.limits", client.request(Method::GET, "/api/experimental/usage/limits")).await.ok()?;
-        if !active().await { return None; }
-        return console(&body,workspace);
+        let active = async || {
+            super::list(client).await.ok().is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|c| c.active && c.integration == integration && c.id == local && c.value == *value)
+            })
+        };
+        if !active().await {
+            return None;
+        }
+        let body = client
+            .json(
+                "usage.limits",
+                client.request(Method::GET, "/api/experimental/usage/limits"),
+            )
+            .await
+            .ok()?;
+        if !active().await {
+            return None;
+        }
+        return console(&body, workspace);
     }
-    let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(WAIT).build().ok()?;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(WAIT)
+        .build()
+        .ok()?;
     let request = match (kind, integration, endpoint) {
-        ("oauth", "anthropic", None) => http.get("https://api.anthropic.com/api/oauth/usage")
+        ("oauth", "anthropic", None) => http
+            .get("https://api.anthropic.com/api/oauth/usage")
             .bearer_auth(login.get("access")?.as_str()?)
             .header("anthropic-beta", "oauth-2025-04-20"),
         // OpenCode's ChatGPT token sharing only grants access to the OpenAI API.
-        ("oauth", "openai", None) if login.get("methodID")?.as_str()? == "chatgpt-token-sharing" =>
-            http.get(models_url("openai")?.0).bearer_auth(login.get("access")?.as_str()?),
-        ("oauth", "openai", None) if matches!(login.get("methodID")?.as_str()?, "chatgpt-browser" | "chatgpt-headless") => {
-            let mut request = http.get("https://chatgpt.com/backend-api/wham/usage").bearer_auth(login.get("access")?.as_str()?);
-            if let Some(id) = login.pointer("/metadata/accountId").or_else(||login.pointer("/metadata/accountID")).and_then(Value::as_str) {
+        ("oauth", "openai", None) if login.get("methodID")?.as_str()? == "chatgpt-token-sharing" => http
+            .get(models_url("openai")?.0)
+            .bearer_auth(login.get("access")?.as_str()?),
+        ("oauth", "openai", None)
+            if matches!(
+                login.get("methodID")?.as_str()?,
+                "chatgpt-browser" | "chatgpt-headless"
+            ) =>
+        {
+            let mut request = http
+                .get("https://chatgpt.com/backend-api/wham/usage")
+                .bearer_auth(login.get("access")?.as_str()?);
+            if let Some(id) = login
+                .pointer("/metadata/accountId")
+                .or_else(|| login.pointer("/metadata/accountID"))
+                .and_then(Value::as_str)
+            {
                 request = request.header("ChatGPT-Account-Id", id);
             }
             request
@@ -46,7 +94,10 @@ async fn fetch(client: &Client, local: &str, integration: &str, value: &Login, e
         ("key", _, endpoint) => {
             let key = login.get("key")?.as_str()?;
             let (url, auth) = match endpoint {
-                Some(e) if e.id == integration => (format!("{}/models", e.base_url.trim_end_matches('/')), Auth::Bearer),
+                Some(e) if e.id == integration => (
+                    format!("{}/models", e.base_url.trim_end_matches('/')),
+                    Auth::Bearer,
+                ),
                 Some(_) => return None,
                 None => {
                     let (url, auth) = models_url(integration)?;
@@ -55,32 +106,44 @@ async fn fetch(client: &Client, local: &str, integration: &str, value: &Login, e
             };
             match auth {
                 Auth::Bearer => http.get(url).bearer_auth(key),
-                Auth::Anthropic => http.get(url).header("x-api-key", key).header("anthropic-version", "2023-06-01"),
+                Auth::Anthropic => http
+                    .get(url)
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01"),
             }
         }
         _ => return None,
     };
     let response = request.send().await.ok()?;
     let ok = response.status().is_success();
-    if !ok && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS { return None; }
+    if !ok && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
     let mut meters = headers(response.headers());
-    if ok && endpoint.is_none() && (kind == "oauth" || integration == "openrouter")
+    if ok
+        && endpoint.is_none()
+        && (kind == "oauth" || integration == "openrouter")
         && let Ok(bytes) = crate::http::bounded_body("account usage", response, 256 * 1024).await
-             && let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
-            if integration == "openai" {
-                meters.extend(codex(&body));
-            } else if integration == "anthropic" {
-                meters.extend(claude(&body));
-            } else if let Some(data) = body.get("data") {
-                meters.extend(openrouter(data));
-            }
+        && let Ok(body) = serde_json::from_slice::<Value>(&bytes)
+    {
+        if integration == "openai" {
+            meters.extend(codex(&body));
+        } else if integration == "anthropic" {
+            meters.extend(claude(&body));
+        } else if let Some(data) = body.get("data") {
+            meters.extend(openrouter(data));
+        }
     }
     Some(meters)
 }
 
 fn percent(window: Window, used: f64, limited: bool, resets_at: Option<i64>) -> Option<Meter> {
     (used.is_finite() && used >= 0.0).then_some(Meter {
-        window, reading: Reading::Allowance {percent: used.min(100.0) as u8, limited},
+        window,
+        reading: Reading::Allowance {
+            percent: used.min(100.0) as u8,
+            limited,
+        },
         resets_at: resets_at.filter(|at| *at > 0),
     })
 }
@@ -88,8 +151,15 @@ fn percent(window: Window, used: f64, limited: bool, resets_at: Option<i64>) -> 
 fn budget(data: &Value, spent: &str) -> Option<Meter> {
     let limit = data.get("limit")?.as_f64()?;
     let used = data.get(spent)?.as_f64()?;
-    if limit <= 0.0 { return None; }
-    percent(Window::Budget, 100.0*used/limit, used >= limit, data.get("resetsAt").and_then(Value::as_i64))
+    if limit <= 0.0 {
+        return None;
+    }
+    percent(
+        Window::Budget,
+        100.0 * used / limit,
+        used >= limit,
+        data.get("resetsAt").and_then(Value::as_i64),
+    )
 }
 
 /// A resetting key's all-time spend is not the spend in the current window.
@@ -107,46 +177,75 @@ fn openrouter(data: &Value) -> Option<Meter> {
     let amount = data.get("usage")?.as_f64()?;
     (amount.is_finite() && amount >= 0.0).then_some(Meter {
         window: Window::Budget,
-        reading: Reading::Spend { usd_micros: (amount * 1_000_000.0).round() as u64 },
+        reading: Reading::Spend {
+            usd_micros: (amount * 1_000_000.0).round() as u64,
+        },
         resets_at: None,
     })
 }
 
 fn claude(body: &Value) -> Vec<Meter> {
-    [("five_hour",Window::Rolling), ("seven_day",Window::Weekly)].into_iter().filter_map(|(key,window)| {
-        let data = body.get(key)?;
-        let used = data.get("utilization")?.as_f64()?;
-        let at = data.get("resets_at").and_then(Value::as_str).and_then(reset);
-        percent(window,used,used>=100.0,at)
-    }).collect()
+    [("five_hour", Window::Rolling), ("seven_day", Window::Weekly)]
+        .into_iter()
+        .filter_map(|(key, window)| {
+            let data = body.get(key)?;
+            let used = data.get("utilization")?.as_f64()?;
+            let at = data.get("resets_at").and_then(Value::as_str).and_then(reset);
+            percent(window, used, used >= 100.0, at)
+        })
+        .collect()
 }
 
 fn console(body: &Value, workspace: &str) -> Option<Vec<Meter>> {
     let data = body.get("data")?;
-    if workspace.is_empty() || data.pointer("/workspace/id")?.as_str()? != workspace { return None; }
+    if workspace.is_empty() || data.pointer("/workspace/id")?.as_str()? != workspace {
+        return None;
+    }
     let mut meters = Vec::new();
-    for (key, window) in [("rolling", Window::Rolling),("weekly", Window::Weekly),("monthly", Window::Monthly)] {
-        if let Some(m) = data.get("go").and_then(|go|go.get(key))
+    for (key, window) in [
+        ("rolling", Window::Rolling),
+        ("weekly", Window::Weekly),
+        ("monthly", Window::Monthly),
+    ] {
+        if let Some(m) = data.get("go").and_then(|go| go.get(key))
             && let Some(used) = m.get("percent").and_then(Value::as_f64)
-            && let Some(limited) = m.get("limited").and_then(Value::as_bool) {
-            meters.extend(percent(window, used, limited, m.get("resetsAt").and_then(Value::as_i64)));
+            && let Some(limited) = m.get("limited").and_then(Value::as_bool)
+        {
+            meters.extend(percent(
+                window,
+                used,
+                limited,
+                m.get("resetsAt").and_then(Value::as_i64),
+            ));
         }
     }
-    meters.extend(data.get("budgets").and_then(Value::as_array).into_iter().flatten().filter_map(|b|budget(b,"spent")));
+    meters.extend(
+        data.get("budgets")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|b| budget(b, "spent")),
+    );
     Some(meters)
 }
 
 fn codex(body: &Value) -> Vec<Meter> {
-    ["primary_window","secondary_window"].into_iter().filter_map(|name| {
-        let data = body.get("rate_limit")?.get(name)?;
-        let used = data.get("used_percent")?.as_f64()?;
-        let window = match data.get("limit_window_seconds").and_then(Value::as_u64) {
-            Some(604800) => Window::Weekly,
-            _ => Window::Rolling,
-        };
-        let at = data.get("reset_at").and_then(Value::as_i64).and_then(|s|s.checked_mul(1000));
-        percent(window, used, used>=100.0, at)
-    }).collect()
+    ["primary_window", "secondary_window"]
+        .into_iter()
+        .filter_map(|name| {
+            let data = body.get("rate_limit")?.get(name)?;
+            let used = data.get("used_percent")?.as_f64()?;
+            let window = match data.get("limit_window_seconds").and_then(Value::as_u64) {
+                Some(604800) => Window::Weekly,
+                _ => Window::Rolling,
+            };
+            let at = data
+                .get("reset_at")
+                .and_then(Value::as_i64)
+                .and_then(|s| s.checked_mul(1000));
+            percent(window, used, used >= 100.0, at)
+        })
+        .collect()
 }
 
 /// Rate limits describe the request or token window, not plan credits.
@@ -155,14 +254,25 @@ fn headers(headers: &HeaderMap) -> Vec<Meter> {
     for (resource, window) in [("requests", Window::Requests), ("tokens", Window::Tokens)] {
         for prefix in ["x-ratelimit", "anthropic-ratelimit"] {
             let field = |part: &str| {
-                let header = if prefix == "x-ratelimit" { format!("{prefix}-{part}-{resource}") } else { format!("{prefix}-{resource}-{part}") };
+                let header = if prefix == "x-ratelimit" {
+                    format!("{prefix}-{part}-{resource}")
+                } else {
+                    format!("{prefix}-{resource}-{part}")
+                };
                 headers.get(header)?.to_str().ok()
             };
             let number = |key| field(key)?.parse::<u64>().ok();
             if let (Some(limit), Some(left)) = (number("limit"), number("remaining"))
-                && limit > 0 && left <= limit {
+                && limit > 0
+                && left <= limit
+            {
                 let at = field("reset").and_then(reset);
-                meters.extend(percent(window, 100.0*(limit-left) as f64/limit as f64, left==0,at));
+                meters.extend(percent(
+                    window,
+                    100.0 * (limit - left) as f64 / limit as f64,
+                    left == 0,
+                    at,
+                ));
                 break;
             }
         }
@@ -171,9 +281,14 @@ fn headers(headers: &HeaderMap) -> Vec<Meter> {
 }
 
 fn reset(s: &str) -> Option<i64> {
-    if let Ok(at) = s.parse::<jiff::Timestamp>() { return Some(at.as_millisecond()); }
+    if let Ok(at) = s.parse::<jiff::Timestamp>() {
+        return Some(at.as_millisecond());
+    }
     if let Ok(d) = s.parse::<jiff::SignedDuration>() {
-        return jiff::Timestamp::now().checked_add(d).ok().map(|t|t.as_millisecond());
+        return jiff::Timestamp::now()
+            .checked_add(d)
+            .ok()
+            .map(|t| t.as_millisecond());
     }
     None
 }
@@ -184,7 +299,10 @@ mod tests {
     use serde_json::json;
 
     fn allowance(percent: u8) -> Reading {
-        Reading::Allowance { percent, limited: percent == 100 }
+        Reading::Allowance {
+            percent,
+            limited: percent == 100,
+        }
     }
 
     #[test]
@@ -195,29 +313,55 @@ mod tests {
                   "rolling":{"limited":false}},
             "budgets":[{"limit":12,"spent":12}]
         }});
-        assert!(console(&data,"personal").is_none());
-        let meters = console(&data,"work").unwrap();
-        assert_eq!(meters.len(),2);
-        assert_eq!((meters[0].reading,meters[0].resets_at), (allowance(91),Some(77000)));
-        assert_eq!(meters[1].reading,allowance(100));
+        assert!(console(&data, "personal").is_none());
+        let meters = console(&data, "work").unwrap();
+        assert_eq!(meters.len(), 2);
+        assert_eq!(
+            (meters[0].reading, meters[0].resets_at),
+            (allowance(91), Some(77000))
+        );
+        assert_eq!(meters[1].reading, allowance(100));
         let codex = codex(&json!({"rate_limit":{
             "primary_window":{"used_percent":17,"limit_window_seconds":18000},
             "secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":77}
         }}));
-        assert_eq!(codex[1],Meter{window:Window::Weekly,reading:allowance(100),resets_at:Some(77000)});
-        assert_eq!(claude(&json!({"five_hour":{"utilization":87.5}}))[0].reading,allowance(87));
-        assert_eq!(openrouter(&json!({"limit":20,"usage":80,"usage_daily":8,"limit_reset":"daily"})).unwrap().reading,allowance(40));
-        assert_eq!(openrouter(&json!({"limit":null,"usage":8})).unwrap().reading,Reading::Spend{usd_micros:8_000_000});
+        assert_eq!(
+            codex[1],
+            Meter {
+                window: Window::Weekly,
+                reading: allowance(100),
+                resets_at: Some(77000)
+            }
+        );
+        assert_eq!(
+            claude(&json!({"five_hour":{"utilization":87.5}}))[0].reading,
+            allowance(87)
+        );
+        assert_eq!(
+            openrouter(&json!({"limit":20,"usage":80,"usage_daily":8,"limit_reset":"daily"}))
+                .unwrap()
+                .reading,
+            allowance(40)
+        );
+        assert_eq!(
+            openrouter(&json!({"limit":null,"usage":8})).unwrap().reading,
+            Reading::Spend {
+                usd_micros: 8_000_000
+            }
+        );
         let mut h = HeaderMap::new();
-        h.insert("x-ratelimit-limit-tokens","1000".parse().unwrap());
+        h.insert("x-ratelimit-limit-tokens", "1000".parse().unwrap());
         assert!(headers(&h).is_empty());
-        h.insert("x-ratelimit-remaining-tokens","0".parse().unwrap());
-        h.insert("anthropic-ratelimit-requests-limit","50".parse().unwrap());
-        h.insert("anthropic-ratelimit-requests-remaining","6".parse().unwrap());
-        h.insert("anthropic-ratelimit-requests-reset","2026-12-16T03:17:00Z".parse().unwrap());
-        let h=headers(&h);
-        assert_eq!(h[0].reading,allowance(88));
+        h.insert("x-ratelimit-remaining-tokens", "0".parse().unwrap());
+        h.insert("anthropic-ratelimit-requests-limit", "50".parse().unwrap());
+        h.insert("anthropic-ratelimit-requests-remaining", "6".parse().unwrap());
+        h.insert(
+            "anthropic-ratelimit-requests-reset",
+            "2026-12-16T03:17:00Z".parse().unwrap(),
+        );
+        let h = headers(&h);
+        assert_eq!(h[0].reading, allowance(88));
         assert!(h[0].resets_at.is_some());
-        assert_eq!(h[1].reading,allowance(100));
+        assert_eq!(h[1].reading, allowance(100));
     }
 }

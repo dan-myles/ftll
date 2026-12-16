@@ -347,8 +347,13 @@ pub struct Meter {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reading {
     /// Whole percentage used, rounded down.
-    Allowance { percent: u8, limited: bool },
-    Spend { usd_micros: u64 },
+    Allowance {
+        percent: u8,
+        limited: bool,
+    },
+    Spend {
+        usd_micros: u64,
+    },
 }
 
 impl Reading {
