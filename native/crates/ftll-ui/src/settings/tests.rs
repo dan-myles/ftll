@@ -1090,6 +1090,15 @@ fn settings_has_a_time_before_its_first_tick_and_stops_ticking_when_closed() {
     let line = texts(&rt);
     assert!(line.contains("Up to date on Nightly. Checked at "), "{line}");
     assert!(!line.contains("Checked ."));
+    rt.update(|s, _| {
+        let status = s.settings.updates.status.as_mut().unwrap();
+        status.checked.as_mut().unwrap().error = Some("offline".into());
+    });
+    step(&mut rt);
+    rt.settle_all();
+    let line = texts(&rt);
+    assert!(line.contains("Couldn’t check Nightly at "), "{line}");
+    assert!(!line.contains("Up to date on Nightly"));
     assert!(rt.state.settings.next_minute.is_some());
     rt.update(|s, tx| {
         assert!(super::poll(s, 61.0, tx));
@@ -1120,6 +1129,41 @@ fn settings_opens_the_selected_machine_in_the_map() {
         Some(crate::fleet::map::Node::Commander)
     );
     assert!(rt.find("machine-art-this-mac").is_some());
+}
+
+#[test]
+fn update_preferences_change_the_construct_only_after_its_reply() {
+    let (mut rt, sent, _) = runtime(super::scenes::updates);
+    let mut state = rt.state.settings.commander.clone().unwrap();
+    for (action, key, wanted) in [
+        (
+            "choice-updates.channel-Nightly",
+            "updates.channel",
+            json!("nightly"),
+        ),
+        ("choice-updates.window-At 3 AM", "updates.window", json!("night")),
+        ("toggle-updates.auto", "updates.auto", json!(false)),
+    ] {
+        let before = state.resolve(key, None, None).value;
+        press(&mut rt, action);
+        let (request, command) = sent.last();
+        assert_eq!(
+            command,
+            Command::Settings(settings::Command::Set {
+                key: key.into(),
+                level: Level::Global,
+                value: Some(wanted.clone()),
+                expect: Some(state.rev),
+            })
+        );
+        assert_eq!(super::resolved(&rt.state, key).unwrap().value, before);
+        assert!(super::saving(&rt.state, key, &Level::Global));
+        state.put(key, Level::Global, Some(wanted.clone()));
+        state.rev += 1;
+        values(&mut rt, request, state.clone());
+        assert_eq!(super::resolved(&rt.state, key).unwrap().value, wanted);
+        assert!(rt.find(&format!("reset-{key}")).is_some());
+    }
 }
 
 #[test]
@@ -2770,4 +2814,59 @@ fn changing_the_diff_layout_updates_the_sample_and_the_device_default() {
         "worktrees.cleanup_archived_days",
         &Level::Global
     ));
+}
+
+#[test]
+fn locked_vault_counts_only_blocked_references_and_recovers_on_check() {
+    use ftll_protocol::secret;
+    let (mut rt, sent, _) = runtime_sized(super::scenes::secrets_locked, (1440., 1100.));
+    let words = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.text)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        words.contains(&format!("Unlock 1Password on {}", crate::scenes::EXAMPLE_HOST)),
+        "{words}"
+    );
+    assert!(words.contains("can’t use 2 secrets"), "{words}");
+    assert_eq!(words.matches("Vault locked").count(), 2);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("secret-owner-provider/boat/api-key")
+                && e.text.as_deref() == Some("boat"))
+    );
+    assert!(rt.find("secret-add-choose-vault").is_none());
+    press(&mut rt, "secret-replace-provider/boat/api-key");
+    press(&mut rt, "secret-remove-provider/slack/bot-token");
+    assert!(!rt.state.settings.secrets.editing());
+    press(&mut rt, "secrets-check");
+    let (id, command) = sent.last();
+    assert!(matches!(command, Command::Secret(secret::Command::Overview)));
+    answer(
+        &mut rt,
+        id,
+        Ok(Reply::Secret(secret::Reply::Overview(
+            super::scenes::secrets_overview(true),
+        ))),
+    );
+    rt.settle_all();
+    assert!(rt.find("secrets-authorise").is_none());
+    assert!(
+        rt.find("secrets-left").is_some(),
+        "Keychain still needs replacement"
+    );
+    let count = sent.count();
+    press(&mut rt, "secret-add-choose-vault");
+    assert!(rt.find("secrets-use-vault").is_some());
+    press(&mut rt, "secrets-change");
+    rt.settle_all();
+    assert!(rt.find("secrets-options").is_none());
+    assert_eq!(
+        sent.count(),
+        count,
+        "opening the store options never changes the vault"
+    );
 }

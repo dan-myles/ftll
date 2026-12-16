@@ -1059,6 +1059,7 @@ struct Starts {
     asks: Mutex<u32>,
     kept: Mutex<u32>,
     surveys: Mutex<u32>,
+    revealed: Mutex<u32>,
     removes: Mutex<Vec<ftll_client::this_mac::Footprint>>,
     clients: Mutex<u32>,
     locals: Mutex<u32>,
@@ -1089,6 +1090,10 @@ impl crate::machines::Connector for Starts {
 
     fn keep_running(&self) {
         *self.kept.lock().unwrap() += 1;
+    }
+
+    fn show_data_folder(&self) {
+        *self.revealed.lock().unwrap() += 1;
     }
 
     fn survey(&self) {
@@ -1467,6 +1472,7 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
     assert!(rt.find("this-mac-loading").is_some());
     let mut found = ftll_client::this_mac::Footprint {
         role: Some(ftll_client::role::Role::Client),
+        device: "MacBook Pro · Apple M4 Pro · macOS 26.2".into(),
         keychain: vec!["token".into()],
         keychain_store: "a file only you can read",
         ..Default::default()
@@ -1481,11 +1487,24 @@ fn this_mac_removes_what_it_found_only_after_a_confirm() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("this-mac-keychain").is_some() && rt.find("this-mac-port").is_none());
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some("No. Threads run on machines in your fleet.")),
+        rt.elements().iter().any(|e| e.text.as_deref()
+            == Some("This Mac is a viewer. Your construct assigns work to the machines in your fleet.")),
         "a client says it runs no agents"
     );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(found.device.as_str()))
+    );
+    rt.click("this-mac-link");
+    rt.frame(1. / 60.);
+    assert!(rt.find("this-mac-details").is_some());
+    if cfg!(target_os = "macos") {
+        rt.click("this-mac-reveal");
+        rt.frame(1. / 60.);
+        assert_eq!(*starts.revealed.lock().unwrap(), 1);
+        assert!(starts.removes.lock().unwrap().is_empty());
+    }
     rt.click("this-mac-remove-open");
     rt.frame(1.0 / 60.0);
     assert!(

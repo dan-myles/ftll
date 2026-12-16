@@ -84,7 +84,10 @@ pub fn view(s: &State, th: &Theme) -> El {
         s.settings.page.slug()
     };
     let device = !s.settings.searching()
-        && matches!(s.settings.page, Page::ThisMac | Page::WorkerTools | Page::Updates);
+        && matches!(
+            s.settings.page,
+            Page::ThisMac | Page::WorkerTools | Page::Updates | Page::Secrets
+        );
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
         .w_full()
@@ -125,7 +128,12 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         search(th, query)
     };
     let language = matches_language(query);
-    if s.settings.searching() || !matches!(s.settings.page, Page::Accounts | Page::Backups | Page::Secrets) {
+    if s.settings.searching()
+        || !matches!(
+            s.settings.page,
+            Page::Accounts | Page::Backups | Page::Secrets | Page::ThisMac | Page::Updates
+        )
+    {
         let (title, about) = if s.settings.searching() {
             let count = found.len() + usize::from(language);
             (
@@ -284,7 +292,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         // Export, import, backup (P3): the last backup, the schedule, the list.
         Page::Backups => out.extend(super::backups::page(s, th)),
         // Auto-updates (U7): the commander's version and update, the channel, the machines.
-        Page::Updates => out.extend(super::updates::page(s, th, schema_cards(s, th, page))),
+        Page::Updates => out.extend(super::updates::page(s, th)),
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
         Page::Diagnostics => out.extend(super::diagnostics::page(s, th, schema_cards(s, th, page))),
         Page::Usage => out.extend(super::usage::page(s, th)),
@@ -519,47 +527,6 @@ pub(crate) fn card(th: &Theme, heading: &str, rows: Vec<El>) -> El {
 /// A row: a name and a line on it, `control` at the right.
 pub(crate) fn action_row(th: &Theme, name: &str, about: &str, control: El) -> El {
     action_row_with(th, name, about, None, control)
-}
-
-/// [`action_row`] whose name and line change as words (a version, where an update is): the old
-/// clear and the new land readable. `key` names the row; its words are keyed under it.
-pub(crate) fn action_row_words(th: &Theme, key: &str, name: &str, about: &str, control: El) -> El {
-    row()
-        .key(key.to_owned())
-        .w_full()
-        .min_h(size::THREAD_TWO + space::X3)
-        .px(space::X1)
-        .py(space::X3)
-        .center_y()
-        .flex_wrap()
-        .gap(space::X3)
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(180.0 * th.text_scale)
-                .gap(2.0)
-                .child(
-                    row().key(format!("{key}-name")).child(theme::motion::words(
-                        th,
-                        text::line(th, name, text::UI_STRONG)
-                            .key(format!("{key}-name.{name}"))
-                            .color(th.ink),
-                    )),
-                )
-                .child(
-                    col()
-                        .key(format!("{key}-line"))
-                        .w_full()
-                        .child(theme::motion::words(
-                            th,
-                            text::para(th, about, text::UI)
-                                .key(format!("{key}-line.{about}"))
-                                .color(th.ink3),
-                        )),
-                ),
-        )
-        .child(control)
 }
 
 fn action_row_with(th: &Theme, name: &str, about: &str, below: Option<El>, control: El) -> El {
@@ -844,7 +811,7 @@ fn context_picker(s: &State, th: &Theme) -> El {
 
 /// Where a commander setting's value comes from, the reset back to the level below, and
 /// whether a change waits on the commander.
-fn source(s: &State, th: &Theme, def: &'static Def) -> El {
+pub(super) fn source(s: &State, th: &Theme, def: &'static Def) -> El {
     let level = super::level_for(s, def);
     let line = row().key(format!("source-{}", def.key)).gap(space::X2).center_y();
     if super::saving(s, def.key, &level) {
@@ -927,7 +894,16 @@ pub(super) fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<E
                 .iter()
                 .position(|c| Some(c.value) == value.as_str())
                 .unwrap_or(0);
-            let labels: Vec<&str> = choices.iter().map(|c| th.tr(c.label)).collect();
+            let labels: Vec<&str> = choices
+                .iter()
+                .map(|c| match (key, c.value, th.language) {
+                    ("updates.window", "idle", theme::Language::Spanish) => "Cuando esté libre",
+                    ("updates.window", "idle", _) => "When idle",
+                    ("updates.window", "night", theme::Language::Spanish) => "A las 3:00",
+                    ("updates.window", "night", _) => "At 3 AM",
+                    _ => th.tr(c.label),
+                })
+                .collect();
             (
                 parts::segmented_with(
                     th,

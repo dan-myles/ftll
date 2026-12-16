@@ -10,14 +10,16 @@ use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, MachineIcon};
+use ftll_protocol::settings::{self, Level, Page};
 use ftll_protocol::update::{self as wire, MachineVersion, Phase, Status};
 use ftll_protocol::{Command, Reply, RequestId};
 use rune::{El, col, row};
 
 use super::view::card;
 use crate::app::State;
-use crate::theme::parts::Tone;
-use crate::theme::{self, Status as Mark, Theme, motion, parts, space, text};
+use crate::theme::parts::{Lamp, Tone};
+use crate::theme::{self, Theme, motion, parts, space, text};
 
 /// What the Updates page holds.
 #[derive(Default)]
@@ -162,7 +164,7 @@ fn channel_name(th: &Theme, channel: &str) -> &'static str {
 }
 
 /// The commander's line: its version as the title, where its update is under it, and the mark.
-fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, Option<(Mark, String)>) {
+fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, Option<(Lamp, String)>) {
     let Some(status) = status else {
         return (th.tr("Asking the construct").into(), String::new(), None);
     };
@@ -193,14 +195,14 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
         }
     };
     let (line, mark) = match &status.phase {
-        Phase::Checking => (String::new(), Some((Mark::Running, th.tr("Checking").to_owned()))),
+        Phase::Checking => (String::new(), Some((Lamp::On, th.tr("Checking").to_owned()))),
         Phase::Downloading { version } => (
             localized!(
                 th,
                 "Downloading {version} from GitHub.",
                 "Descargando {version} de GitHub."
             ),
-            Some((Mark::Running, th.tr("Downloading").to_owned())),
+            Some((Lamp::On, th.tr("Downloading").to_owned())),
         ),
         Phase::Ready { version } => (ready_line(version), None),
         Phase::Waiting { version, running } => (
@@ -209,7 +211,7 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
                 "{version} goes in when {running} running turns end.",
                 "{version} se instala cuando terminen {running} turnos en curso."
             ),
-            Some((Mark::Running, th.tr("Waiting for turns").to_owned())),
+            Some((Lamp::On, th.tr("Waiting for turns").to_owned())),
         ),
         Phase::Applying { version } => (
             localized!(
@@ -217,7 +219,7 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
                 "Putting {version} in place. The construct restarts, then the machines follow.",
                 "Instalando {version}. El constructo se reinicia y luego los equipos."
             ),
-            Some((Mark::Running, th.tr("Updating").to_owned())),
+            Some((Lamp::On, th.tr("Updating").to_owned())),
         ),
         Phase::Idle | Phase::Failed { .. } => match (&status.available, checked) {
             (Some(available), _) => (
@@ -226,6 +228,14 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
                     "{} is out on {channel}.",
                     "{} está disponible en {channel}.",
                     available.version
+                ),
+                None,
+            ),
+            (None, Some(checked)) if status.checked.as_ref().is_some_and(|check| check.error.is_some()) => (
+                localized!(
+                    th,
+                    "Couldn’t check {channel} {checked}.",
+                    "No se pudo comprobar {channel} {checked}."
                 ),
                 None,
             ),
@@ -258,7 +268,13 @@ fn control(th: &Theme, updates: &Updates) -> El {
         row()
             .h(32.0)
             .center_y()
-            .child(parts::state(th, Mark::Running, label))
+            .gap(10.)
+            .child(parts::lamp(th, Lamp::On, 7.))
+            .child(
+                text::para(th, label, brand::geist(13., 400., 20.))
+                    .color(th.ink2)
+                    .shrink(),
+            )
     };
     let applying = status.is_some_and(|status| matches!(status.phase, Phase::Applying { .. }));
     let (form, child) = if updates.pending(Ask::Now) || applying {
@@ -295,29 +311,42 @@ fn machine_row(s: &State, th: &Theme, current: &str, machine: &MachineVersion, t
         }
     };
     let id = &machine.machine;
+    let host = crate::machines::machine(s, id);
+    let art = if crate::machines::home(s) == Some(id) {
+        brand::construct(th, 34.)
+    } else {
+        host.map_or(MachineIcon::Terminal, |m| {
+            crate::machines::view::machine_icon(s, m)
+        })
+        .icon(34.)
+    };
+    let display = host.map_or(machine.name.as_str(), |m| m.machine.display_name());
     let (mark, label) = if !machine.online {
-        (Mark::Offline, th.tr("Offline").to_owned())
+        (Lamp::Offline, th.tr("Offline").to_owned())
     } else if machine.error.is_some() {
-        (Mark::Failed, th.tr("Didn't update").to_owned())
+        (Lamp::Fault, th.tr("Didn't update").to_owned())
     } else if machine.updating {
         (
-            Mark::Running,
+            Lamp::On,
             localized!(th, "Updating to {current}", "Actualizando a {current}"),
         )
     } else if machine.version.as_deref() == Some(current) {
-        (Mark::Done, th.tr("Up to date").to_owned())
+        (Lamp::Live, th.tr("Up to date").to_owned())
+    } else if host
+        .and_then(|m| m.host.as_ref())
+        .is_some_and(|h| h.builds_running > 0)
+    {
+        (
+            Lamp::Off,
+            localized!(th, "Finishing a build", "Terminando una compilación"),
+        )
     } else {
-        (Mark::Idle, th.tr("Follows the construct").to_owned())
+        (Lamp::Off, th.tr("Follows the construct").to_owned())
     };
-    let member = crate::machines::fleet(s).and_then(|f| f.machine(id));
-    let icon = member.map_or(ftll_design::theme::brand::MachineIcon::Terminal, |m| {
-        crate::machines::view::machine_icon(s, m)
-    });
-    let display = member.map_or(machine.name.as_str(), |m| m.machine.display_name());
-    let mut name = col().grow(1.0).shrink().gap(2.0).child(
-        text::clipped(th, display, text::UI_STRONG)
-            .help(display)
-            .color(th.ink),
+    let mut name = col().w(190.).shrink().gap(2.0).child(
+        text::para(th, display, brand::geist(14., 500., 21.))
+            .color(th.ink)
+            .wrap_anywhere(),
     );
     if let Some(error) = &machine.error {
         name = name.child(text::para(th, error, text::UI).color(th.ink3));
@@ -326,22 +355,25 @@ fn machine_row(s: &State, th: &Theme, current: &str, machine: &MachineVersion, t
         row()
             .key(format!("update-machine-{}", machine.machine))
             .w_full()
-            .px(space::X5)
-            .py(space::X3)
-            .gap(space::X3)
+            .border_sides(theme::glass::TOP, th.line)
+            .min_h(55.)
+            .py(8.)
+            .gap(10.)
             .center_y()
-            .child(icon.icon(34.).key(format!("update-machine-art-{id}")))
+            .child(art.key(format!("update-machine-art-{id}")))
             .child(name)
             .child(
                 row()
                     .key(format!("update-machine-{id}-version"))
-                    .min_w(72.0)
-                    .justify_end()
+                    .grow(1.)
+                    .min_w(0.)
                     .child({
                         let version = machine.version.as_deref().unwrap_or("?");
                         in_turn(
                             format!("update-machine-{id}-version.{version}"),
-                            text::line(th, version, text::FIGURE)
+                            text::para(th, version, brand::CODE)
+                                .wrap_anywhere()
+                                .shrink()
                                 .key(format!("update-machine-{id}-version.{version}.words"))
                                 .color(th.ink2),
                         )
@@ -350,20 +382,83 @@ fn machine_row(s: &State, th: &Theme, current: &str, machine: &MachineVersion, t
             .child(
                 row()
                     .key(format!("update-machine-{id}-state"))
-                    .min_w(160.0)
+                    .shrink()
                     .justify_end()
                     .child(in_turn(
                         format!("update-machine-{id}-state.{label}"),
                         row()
                             .key(format!("update-machine-{id}-state.{label}.words"))
-                            .child(parts::state(th, mark, &label)),
+                            .gap(10.)
+                            .center_y()
+                            .child(parts::lamp(th, mark, 7.))
+                            .child(
+                                text::para(th, &label, brand::geist(13., 400., 20.))
+                                    .color(th.ink2)
+                                    .shrink(),
+                            ),
                     )),
             ),
     )
 }
 
-/// The page's cards, the schema's settings among them.
-pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
+/// The same controls as search. A changed value keeps its reset and saving state.
+fn preferences(s: &State, th: &Theme) -> El {
+    let rows = settings::on_page(Page::Updates).map(|def| {
+        let (title, about) = match def.key {
+            "updates.channel" => (
+                localized!(th, "Release channel", "Canal de versiones"),
+                localized!(
+                    th,
+                    "Nightly includes the latest changes and can be less stable.",
+                    "Nightly incluye los últimos cambios y puede ser menos estable."
+                ),
+            ),
+            "updates.auto" => {
+                let name = crate::connection::commander(s);
+                (
+                    localized!(th, "Automatic updates", "Actualizaciones automáticas"),
+                    localized!(
+                        th,
+                        "Let {name} install new releases when no agents are running.",
+                        "Permitir que {name} instale nuevas versiones cuando no haya agentes en ejecución."
+                    ),
+                )
+            }
+            "updates.window" => (
+                localized!(th, "Install updates", "Instalar actualizaciones"),
+                localized!(
+                    th,
+                    "At 3 AM, FTLL waits for any running work to finish.",
+                    "A las 3:00, FTLL espera a que termine el trabajo en curso."
+                ),
+            ),
+            _ => (th.tr(def.title).to_owned(), th.tr(def.about).to_owned()),
+        };
+        let source = super::saving(s, def.key, &Level::Global)
+            || super::resolved(s, def.key).is_none_or(|r| r.from.is_some());
+        row()
+            .key(format!("setting-{}", def.key))
+            .w_full()
+            .gap(12.)
+            .py(18.)
+            .center_y()
+            .flex_wrap()
+            .border_sides(theme::glass::TOP, th.line)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(180.)
+                    .gap(4.)
+                    .child(text::para(th, title, brand::geist(15., 500., 23.)).color(th.ink))
+                    .child(text::para(th, about, brand::geist(14., 400., 21.)).color(th.ink2))
+                    .children(source.then(|| super::view::source(s, th, def))),
+            )
+            .child(super::view::control(s, th, def).0)
+    });
+    col().key("update-preferences").w_full().children(rows)
+}
+
+pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let updates = &s.settings.updates;
     let status = updates.status.as_ref();
     let mut out = Vec::new();
@@ -393,21 +488,48 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                 .key(format!("update-control.state.{label}"))
                 .h(32.0)
                 .center_y()
-                .child(parts::state(th, mark, &label)),
+                .gap(10.)
+                .child(parts::lamp(th, mark, 7.))
+                .child(
+                    text::para(th, &label, brand::geist(13., 400., 20.))
+                        .color(th.ink2)
+                        .shrink(),
+                ),
         ),
         _ => control(th, updates),
     };
     // Motion (A1): its version and where its update is change as words: checking, up to date or a
     // new version, downloading, ready, waiting for turns, applying, the new version.
-    let mut rows = vec![super::view::action_row_words(
-        th,
-        "update-commander",
-        &title,
-        &line,
-        control,
-    )];
+    let detail = if line.is_empty() {
+        title
+    } else {
+        format!("{title} · {line}")
+    };
+    out.insert(
+        0,
+        row()
+            .key("update-commander")
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(6.)
+                    .child(text::line(th, th.tr("Updates"), brand::PAGE_TITLE).color(th.ink))
+                    .child(motion::words(
+                        th,
+                        text::para(th, &detail, brand::geist(15., 400., 23.))
+                            .key(format!("update-commander-line.{detail}"))
+                            .color(th.ink2)
+                            .wrap_anywhere(),
+                    )),
+            )
+            .child(control),
+    );
     if let Some(reason) = status.and_then(|status| status.unsupported.as_ref()) {
-        rows.push(motion::unfold(
+        out.push(motion::unfold(
             col()
                 .key("update-unsupported")
                 .w_full()
@@ -416,7 +538,7 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                 .child(text::para(th, reason, text::UI).color(th.ink3)),
         ));
     }
-    out.push(card(th, th.tr("This construct"), rows));
+
     if let Some(available) = status.and_then(|status| status.available.as_ref()) {
         let heading = localized!(th, "What's new in {}", "Novedades de {}", available.version);
         let notes = if available.notes.trim().is_empty() {
@@ -440,28 +562,77 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
             ],
         )));
     }
-    out.extend(settings);
-    if let Some(status) = status
-        && !status.machines.is_empty()
-    {
-        out.push(card(
-            th,
-            th.tr("Machines"),
-            status
-                .machines
-                .iter()
-                .enumerate()
-                .map(|(n, machine)| {
-                    machine_row(
-                        s,
+    out.push(preferences(s, th));
+    if let Some(status) = status {
+        let rows = status.machines.iter().enumerate().map(|(n, machine)| {
+            machine_row(
+                s,
+                th,
+                &status.current,
+                machine,
+                (n as f32 * ROW_TURN).min(MOST_WAIT),
+            )
+        });
+        let heading = col()
+            .w_full()
+            .gap(4.)
+            .child(
+                text::line(
+                    th,
+                    localized!(th, "Fleet versions", "Versiones de la flota"),
+                    brand::geist(18., 520., 27.),
+                )
+                .color(th.ink),
+            )
+            .child(
+                text::para(
+                    th,
+                    localized!(
                         th,
-                        &status.current,
-                        machine,
-                        (n as f32 * ROW_TURN).min(MOST_WAIT),
+                        "Workers use the same FTLL version as your construct.",
+                        "Los equipos de trabajo usan la misma versión de FTLL que tu constructo."
+                    ),
+                    brand::geist(14., 400., 21.),
+                )
+                .color(th.ink2),
+            );
+        let mut list = col().w_full();
+        if !status
+            .machines
+            .iter()
+            .any(|m| Some(&m.machine) == crate::machines::home(s))
+        {
+            list = list.child(
+                row()
+                    .key("updates-home")
+                    .w_full()
+                    .min_h(55.)
+                    .center_y()
+                    .gap(10.)
+                    .border_sides(theme::glass::TOP, th.line)
+                    .child(brand::construct(th, 34.))
+                    .child(
+                        text::para(th, crate::connection::commander(s), brand::geist(14., 500., 21.))
+                            .color(th.ink)
+                            .w(190.)
+                            .shrink(),
                     )
-                })
-                .collect(),
-        ));
+                    .child(
+                        text::para(th, &status.current, brand::CODE)
+                            .color(th.ink2)
+                            .wrap_anywhere()
+                            .shrink(),
+                    ),
+            );
+        }
+        out.push(
+            col()
+                .key("update-fleet")
+                .w_full()
+                .gap(20.)
+                .child(heading)
+                .child(list.children(rows)),
+        );
     }
     out
 }

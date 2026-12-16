@@ -744,6 +744,8 @@ pub const SCENES: &[Scene] = &[
         "settings-secrets-revoked",
         crate::settings::scenes::secrets_revoked,
     ),
+    ("settings-secrets-helper", crate::settings::scenes::secrets_helper),
+    ("settings-secrets-locked", crate::settings::scenes::secrets_locked),
     ("settings-secrets-moved", crate::settings::scenes::secrets_moved),
     (
         "settings-secrets-replace",

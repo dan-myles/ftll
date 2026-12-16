@@ -1934,6 +1934,9 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         }),
         // Settings: Secrets. The commander authorised on the vault (its card leaves and every
         // secret turns readable), and back; Replace's field; Remove's first press.
+        ("settings-secrets-helper", "change-vault", |s, _| {
+            s.settings.secrets.changing_store = !s.settings.secrets.changing_store;
+        }),
         ("settings-secrets-moved", "authorised", |s, _| {
             let authorised = s
                 .settings

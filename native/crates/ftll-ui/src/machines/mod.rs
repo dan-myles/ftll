@@ -73,6 +73,8 @@ pub trait Connector {
     fn keep_running(&self);
     /// Lists what FTLL keeps on this Mac; the answer comes back through [`State::surveyed`].
     fn survey(&self);
+    /// Show this app's own data folder in Finder. Preview connectors do nothing.
+    fn show_data_folder(&self) {}
     /// Removes everything `found` lists from this Mac; the outcome comes back through
     /// [`State::removed_from_mac`].
     fn remove_from_mac(&self, found: ftll_client::this_mac::Footprint);

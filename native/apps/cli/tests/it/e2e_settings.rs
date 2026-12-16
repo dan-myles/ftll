@@ -221,3 +221,111 @@ async fn project_overrides_survive_switching_between_source_control_diffs_and_wo
         "Source control → Diffs → Worktrees. Project prefix and cleanup saved on the Construct. Split preview, new worktrees and global Never confirmed."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Python and OpenCode, run scripts/e2e/settings-ui.sh"]
+async fn this_mac_and_update_policy_then_a_provider_vault_before_and_after_locking() {
+    use ftll_protocol::{credential::Secret, secret};
+    use std::fs;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let vault = tempfile::tempdir().unwrap();
+    let root = vault.path();
+    fs::create_dir(root.join("authorised")).unwrap();
+    fs::write(root.join("authorised/local"), "").unwrap();
+    let store = secret::Store::Helper {
+        argv: vec![
+            "python3".into(),
+            "-I".into(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../crates/ftll-secrets/tests/fixtures/fake-vault.py"
+            )
+            .into(),
+            "--dir".into(),
+            root.display().to_string(),
+            "--me".into(),
+            "local".into(),
+        ],
+    };
+    client
+        .command(Command::Secret(secret::Command::UseStore { store }))
+        .await
+        .unwrap();
+    let name = "provider/fixture/api-key";
+    let canary = "only-in-the-test-vault";
+    client
+        .command(Command::Secret(secret::Command::Set {
+            name: name.into(),
+            value: Secret::new(canary),
+            expect: None,
+        }))
+        .await
+        .unwrap();
+
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-this-mac","wait_s":60},
+        {"t":1.1,"key":"this-mac-change-open","wait_s":60},
+        {"t":1.4,"key":"this-mac-change-cancel","wait_s":60},
+        {"t":1.7,"key":"this-mac-link","wait_s":60},
+        {"t":2.0,"type":"move","key":"this-mac-details","wait_s":60},
+        {"t":2.4,"type":"mark","name":"before"},
+        {"t":2.6,"key":"settings-nav-updates","wait_s":60},
+        {"t":2.9,"type":"move","key":"update-check","wait_s":60},
+        {"t":3.2,"key":"choice-updates.window-At 3 AM","wait_s":60},
+        {"t":3.5,"type":"move","key":"reset-updates.window","wait_s":60},
+        {"t":3.8,"key":"settings-all","wait_s":60},
+        {"t":4.1,"key":"settings-go-secrets","wait_s":60},
+        {"t":4.4,"key":"secrets-change","wait_s":60},
+        {"t":4.7,"type":"move","key":"secrets-helper-command","wait_s":60},
+        {"t":5.0,"key":"secrets-change","wait_s":60},
+        {"t":5.3,"type":"move","key":format!("secret-owner-{name}"),"wait_s":60},
+        {"t":5.7,"type":"mark","name":"after"}
+    ]);
+    let (mac, ready) = run_desktop_at_size(data.path(), up.1, script, "1440x1050").await;
+    assert!(mac.iter().any(|e| e["key"] == "this-mac-folder-0"));
+    assert!(mac.iter().any(|e| e["key"] == "this-mac-reveal"));
+    assert!(!mac.iter().any(|e| e["key"] == "this-mac-change-confirm"));
+    assert_eq!(
+        construct_values(&mut client)
+            .await
+            .get("updates.window", &Level::Global),
+        Some(&json!("night"))
+    );
+    assert!(ready.iter().any(|e| e["key"] == "secrets-store"));
+    assert!(!ready.iter().any(|e| e["key"] == "secrets-options"));
+    assert!(!json!(ready).to_string().contains(canary));
+
+    fs::write(root.join("locked"), "").unwrap();
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-secrets","wait_s":60},
+        {"t":1.1,"type":"move","key":"secrets-authorise","wait_s":60},
+        {"t":1.5,"type":"mark","name":"before"},
+        {"t":1.8,"key":"secrets-check","wait_s":60},
+        {"t":2.1,"key":"secrets-change","wait_s":60},
+        {"t":2.4,"type":"move","key":"secrets-use-vault","wait_s":60},
+        {"t":2.8,"type":"mark","name":"after"}
+    ]);
+    let (locked, options) = run_desktop_at_size(data.path(), up.1, script, "1440x1050").await;
+    assert!(locked.iter().any(|e| e["text"] == "Vault locked"));
+    assert!(
+        locked
+            .iter()
+            .any(|e| e["text"].as_str().is_some_and(|s| s.contains("fake-unlock")))
+    );
+    assert!(!locked.iter().any(|e| e["key"] == "secret-add-choose-vault"));
+    assert!(options.iter().any(|e| e["key"] == "secrets-authorise"));
+    assert!(!json!([locked, options]).to_string().contains(canary));
+    println!(
+        "This Mac showed local storage and connection details after cancelling Change role. Construct saved At 3 AM. The fixture vault went from Ready to Vault locked. Check again kept the lock and the recovery options. No value appeared in the trees."
+    );
+}

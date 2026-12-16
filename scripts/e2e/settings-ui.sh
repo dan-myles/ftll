@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Real macOS desktop, local Construct and OpenCode. No account or model calls required.
+# Real macOS desktop, local Construct and OpenCode. Use the test vault for both ready and locked states.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -s) == Darwin ]] || { echo "Settings UI requires macOS" >&2; exit 1; }
 command -v opencode >/dev/null
+command -v python3 >/dev/null
 cargo build -p ftll-cli -p ftll-desktop
 run=$(mktemp -d "${TMPDIR:-/tmp}/ftll-settings.XXXXXX")
 trap 'rm -rf "$run"' EXIT

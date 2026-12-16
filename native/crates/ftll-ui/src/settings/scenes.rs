@@ -1272,12 +1272,12 @@ fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint 
             Folder {
                 kind: FolderKind::Data,
                 path: "/Users/you/.ftll".into(),
-                bytes: if commander { 412_800_000 } else { 9_400 },
+                bytes: if commander { 412_800_000 } else { 32_000 },
             },
             Folder {
                 kind: FolderKind::Preferences,
                 path: "/Users/you/Library/Application Support/FTLL".into(),
-                bytes: 2_100,
+                bytes: 148_000,
             },
         ],
         keychain: if commander {
@@ -1305,7 +1305,8 @@ fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint 
 
 /// Settings › This Mac on a MacBook that is a client.
 pub fn this_mac(s: &mut State) {
-    on(s, Page::ThisMac);
+    crate::connection::scene_client(s);
+    s.open_settings_page(Page::ThisMac);
     s.settings.this_mac.footprint = Some(footprint(ftll_client::role::Role::Client));
 }
 
@@ -1457,6 +1458,28 @@ pub fn secrets_moved(s: &mut State) {
     s.open_settings_page(Page::Secrets);
     s.settings.commander = Some(values());
     s.settings.secrets.overview = Some(secrets_overview(false));
+}
+
+/// The same external vault before and after unlocking it on the Construct.
+pub fn secrets_helper(s: &mut State) {
+    crate::connection::scene_client(s);
+    s.open_settings_page(Page::Secrets);
+    s.settings.secrets.overview = Some(secrets_overview(true));
+}
+
+pub fn secrets_locked(s: &mut State) {
+    use ftll_protocol::secret::{Readable, Status};
+    secrets_helper(s);
+    let vault = s.settings.secrets.overview.as_mut().unwrap();
+    let hint = format!("Sign in to 1Password on {}.", crate::scenes::EXAMPLE_HOST);
+    vault.status = Status::Locked { hint: hint.clone() };
+    for secret in &mut vault.secrets {
+        if secret.readable == Readable::Ok {
+            secret.readable = Readable::Blocked {
+                message: hint.clone(),
+            };
+        }
+    }
 }
 
 /// Replacing the Boat key: the new value as dots.

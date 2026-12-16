@@ -2,9 +2,10 @@
 //! on it, and "Remove FTLL from this Mac". The survey and the removal run in `ftll-client`
 //! (`this_mac`), through the window's connector, never on the UI thread.
 
+use crate::connection::{self, Phase};
 use ftll_client::role::Role;
 use ftll_client::this_mac::Footprint;
-use ftll_design::theme::brand::MachineIcon;
+use ftll_design::theme::brand::{self, MachineIcon};
 use rune::{El, col, el, row};
 
 use crate::app::State;
@@ -18,6 +19,8 @@ pub struct ThisMac {
     /// The last survey, once it answered.
     pub footprint: Option<Footprint>,
     pub surveying: bool,
+    /// Expand the connection facts even when the sidebar is hidden.
+    pub details: bool,
     /// The confirm under Remove is open.
     pub confirming: bool,
     pub removing: bool,
@@ -44,7 +47,7 @@ impl State {
         else {
             return;
         };
-        if !mac.changing || mac.switching {
+        if !mac.changing || mac.switching || mac.removing || mac.confirming {
             return;
         }
         mac.switch_error = None;
@@ -101,6 +104,9 @@ impl State {
 
     pub fn open_remove_confirm(&mut self) {
         let mac = &mut self.settings.this_mac;
+        if mac.changing || mac.removing || mac.footprint.as_ref().is_none_or(Footprint::is_empty) {
+            return;
+        }
         mac.confirming = true;
         mac.typed = rune::TextEdit::default();
     }
@@ -118,7 +124,7 @@ impl State {
         else {
             return;
         };
-        if !mac.confirming || mac.removing {
+        if !mac.confirming || mac.removing || mac.changing || footprint.is_empty() {
             return;
         }
         // A commander's data goes only once its name is typed.
@@ -149,81 +155,175 @@ fn megabytes(bytes: u64) -> String {
     }
 }
 
-fn line(th: &Theme, key: &str, label: String, value: String, mono: bool) -> El {
+fn line(th: &Theme, key: &str, label: String, value: String, measure: Option<String>) -> El {
     row()
         .key(key.to_owned())
         .w_full()
-        .px(space::X5)
-        .py(space::X3)
-        .gap(space::X4)
+        .min_h(50.)
+        .py(9.)
+        .gap(12.)
         .center_y()
-        .border_sides(glass::BOTTOM, th.line)
-        .child(text::line(th, label, text::UI).color(th.ink3).w(168.0))
+        .border_sides(glass::TOP, th.line)
         .child(
-            text::para(
-                th,
-                // A path wraps at its slashes, however long the home folder's name is.
-                if mono {
-                    value.replace('/', "/\u{200B}")
-                } else {
-                    value
-                },
-                if mono { text::CODE } else { text::UI },
-            )
-            .color(th.ink)
-            .grow(1.0)
-            .shrink(),
+            text::para(th, label, brand::geist(14., 400., 21.))
+                .color(th.ink2)
+                .w(165.)
+                .shrink(),
+        )
+        .child(
+            text::para(th, value, brand::CODE)
+                .color(th.ink)
+                .grow(1.)
+                .min_w(0.)
+                .wrap_anywhere(),
+        )
+        .children(measure.map(|number| text::line(th, number, brand::mono(12., 400., 18.)).color(th.ink2)))
+}
+
+fn title(s: &State, th: &Theme, footprint: &Footprint) -> El {
+    let mac = &s.settings.this_mac;
+    row()
+        .w_full()
+        .gap(12.)
+        .center_y()
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(6.)
+                .child(text::line(th, th.tr("This Mac"), brand::PAGE_TITLE).color(th.ink))
+                .children((!footprint.device.is_empty()).then(|| {
+                    text::para(th, footprint.device.clone(), brand::geist(15., 400., 23.)).color(th.ink2)
+                })),
+        )
+        .children(
+            (!mac.changing && !mac.confirming && !matches!(mac.removed, Some(Ok(_)))).then(|| {
+                theme::button(
+                    th,
+                    "this-mac-change-open",
+                    &localized!(th, "Change role", "Cambiar de función"),
+                    Tone::Secondary,
+                )
+                .on_press(|s: &mut State| {
+                    s.settings.this_mac.changing = true;
+                    s.settings.this_mac.switch_error = None;
+                })
+            }),
         )
 }
 
-/// What this Mac is for, and what it runs.
-fn role_lines(s: &State, th: &Theme, footprint: &Footprint) -> Vec<El> {
-    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
-    let (role, agents) = match footprint.role {
-        Some(Role::Client) => (
-            match remote {
-                Some(commander) => localized!(
+/// The connection card retains the build, key and uptime behind the route.
+fn identity(s: &State, th: &Theme, footprint: &Footprint) -> El {
+    let icon = if ["Mac Studio", "Mac mini", "Mac Pro", "iMac"]
+        .iter()
+        .any(|model| footprint.device.starts_with(model))
+    {
+        MachineIcon::Studio
+    } else {
+        MachineIcon::Mac
+    };
+    let (status, lamp) = connection::lamp_line(s, th);
+    let phase = connection::phase(s);
+    let (title, detail) = match footprint.role {
+        Some(Role::Client) => {
+            let name = connection::commander(s);
+            let title = match phase {
+                Phase::Connected | Phase::Back => localized!(
                     th,
-                    "Connected to your construct on {commander}",
-                    "Conectado a tu constructo en {commander}"
+                    "Connected to your construct on {name}",
+                    "Conectado a tu constructo en {name}"
                 ),
-                None => localized!(th, "A client", "Un cliente"),
+                Phase::Here => localized!(th, "This Mac is a client", "Este Mac es un cliente"),
+                _ => lamp.clone(),
+            };
+            (
+                title,
+                localized!(
+                    th,
+                    "This Mac is a viewer. Your construct assigns work to the machines in your fleet.",
+                    "Este Mac es un visor. Tu constructo asigna el trabajo a los equipos de tu flota."
+                ),
+            )
+        }
+        Some(Role::Commander) => (
+            match phase {
+                Phase::Here | Phase::Connected | Phase::Back => localized!(
+                    th,
+                    "This Mac runs your construct",
+                    "Este Mac ejecuta tu constructo"
+                ),
+                _ => lamp.clone(),
             },
             localized!(
                 th,
-                "No. Threads run on machines in your fleet.",
-                "No. Los hilos se ejecutan en los equipos de tu flota."
+                "Your construct manages your projects, threads and fleet here.",
+                "Tu constructo gestiona aquí tus proyectos, hilos y flota."
             ),
-        ),
-        Some(Role::Commander) => (
-            localized!(
-                th,
-                "This Mac runs your construct",
-                "Este Mac ejecuta tu constructo"
-            ),
-            localized!(th, "Yes, with OpenCode", "Sí, con OpenCode"),
         ),
         None => (
-            localized!(th, "Not chosen yet", "Aún sin elegir"),
-            localized!(th, "No", "No"),
+            localized!(th, "No role chosen", "Sin función elegida"),
+            localized!(
+                th,
+                "Choose whether to run your construct here or connect to another machine.",
+                "Elige si ejecutar tu constructo aquí o conectarte a otro equipo."
+            ),
         ),
     };
-    vec![
-        line(
-            th,
-            "this-mac-role",
-            localized!(th, "This Mac is", "Este Mac es"),
-            role,
-            false,
-        ),
-        line(
-            th,
-            "this-mac-agents",
-            localized!(th, "Runs agents", "Ejecuta agentes"),
-            agents,
-            false,
-        ),
-    ]
+    let route = match phase {
+        Phase::Here => th.tr("This Mac").to_owned(),
+        Phase::Connected | Phase::Back => {
+            let link = s.store.link.as_ref();
+            connection::route_chip(th, link.and_then(|l| l.route), link.and_then(|l| l.rtt_ms))
+        }
+        _ => th.tr("Details").to_owned(),
+    };
+    row()
+        .key("this-mac-role")
+        .w_full()
+        .center_y()
+        .gap(23.)
+        .pt(15.)
+        .pb(20.)
+        .border_sides([1., 0., 1., 0.], th.line)
+        .child(icon.icon(90.).key("this-mac-art"))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(5.)
+                .child(text::para(th, title, text::DEVICE_TITLE).color(th.ink))
+                .child(
+                    text::para(th, detail, brand::geist(14., 400., 21.))
+                        .key("this-mac-agents")
+                        .color(th.ink2),
+                ),
+        )
+        .child(
+            theme::motion::hover(
+                row()
+                    .key("this-mac-link")
+                    .role("button")
+                    .hit()
+                    .focusable(true)
+                    .checked(s.settings.this_mac.details)
+                    .label(localized!(th, "Connection details", "Detalles de conexión"))
+                    .gap(7.)
+                    .center_y()
+                    .min_h(32.)
+                    .child(parts::lamp(
+                        th,
+                        match status {
+                            Status::Online => parts::Lamp::Live,
+                            Status::Running => parts::Lamp::On,
+                            _ => parts::Lamp::Offline,
+                        },
+                        7.,
+                    ))
+                    .child(text::line(th, route, brand::mono(12., 400., 18.)).color(th.status(status))),
+                th.hover,
+            )
+            .on_press(|s: &mut State| s.settings.this_mac.details = !s.settings.this_mac.details),
+        )
 }
 
 /// Everything FTLL keeps here, a line each.
@@ -234,13 +334,16 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             th,
             &format!("this-mac-folder-{i}"),
             match folder.kind {
+                ftll_client::this_mac::FolderKind::Data if footprint.role == Some(Role::Client) => {
+                    localized!(th, "Pairing data", "Datos de enlace")
+                }
                 ftll_client::this_mac::FolderKind::Data => localized!(th, "Data", "Datos"),
                 ftll_client::this_mac::FolderKind::Preferences => {
                     localized!(th, "Preferences", "Preferencias")
                 }
             },
-            format!("{}  ({})", folder.path.display(), megabytes(folder.bytes)),
-            true,
+            folder.path.display().to_string(),
+            Some(megabytes(folder.bytes)),
         ));
     }
     if !footprint.keychain.is_empty() {
@@ -249,14 +352,22 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             th,
             "this-mac-keychain",
             localized!(th, "Keychain", "Llavero"),
-            localized!(
+            footprint.keychain_store.to_owned(),
+            Some(localized!(
                 th,
-                "{n} item{} in {}",
-                "{n} elemento{} en {}",
-                if n == 1 { "" } else { "s" },
-                footprint.keychain_store
-            ),
-            false,
+                "{n} item{}",
+                "{n} elemento{}",
+                if n == 1 { "" } else { "s" }
+            )),
+        ));
+    }
+    if footprint.services.is_empty() && !footprint.is_empty() {
+        out.push(line(
+            th,
+            "this-mac-no-service",
+            localized!(th, "Login service", "Servicio de inicio"),
+            th.tr("Off").to_owned(),
+            None,
         ));
     }
     for (label, file) in &footprint.services {
@@ -266,7 +377,7 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             localized!(th, "Login service", "Servicio de inicio"),
             // The file names the service (`dev.ftll.up.plist`); one path wraps where two can't.
             file.display().to_string(),
-            true,
+            None,
         ));
     }
     if let Some(command) = &footprint.command {
@@ -275,7 +386,7 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             "this-mac-command",
             localized!(th, "ftll command", "Comando ftll"),
             command.display().to_string(),
-            true,
+            None,
         ));
     }
     if let Some(port) = footprint.listening {
@@ -284,7 +395,7 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             "this-mac-port",
             localized!(th, "Listens on", "Escucha en"),
             localized!(th, "Port {port}", "Puerto {port}"),
-            false,
+            None,
         ));
     }
     if out.is_empty() {
@@ -293,7 +404,7 @@ fn kept_lines(th: &Theme, footprint: &Footprint) -> Vec<El> {
             "this-mac-nothing",
             localized!(th, "Kept here", "Guardado aquí"),
             localized!(th, "Nothing", "Nada"),
-            false,
+            None,
         ));
     }
     out
@@ -305,8 +416,8 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     let mut body = col()
         .key("this-mac-remove")
         .w_full()
-        .px(space::X5)
-        .py(space::X4)
+        .border_sides(glass::TOP, th.line)
+        .py(18.)
         .gap(space::X3);
     if let Some(Ok(done)) = &mac.removed {
         body = body
@@ -344,8 +455,8 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     } else {
         localized!(
             th,
-            "Your construct keeps your projects and threads. This Mac forgets how to reach it.",
-            "Tu constructo conserva tus proyectos e hilos. Este Mac olvida cómo llegar a él."
+            "Delete local data and disconnect from your construct. Your threads will keep running.",
+            "Borra los datos locales y desconecta este Mac de tu constructo. Tus hilos seguirán en ejecución."
         )
     };
     // Motion (A1): closed, the sentence and Remove are one form; open, the confirm is a block
@@ -353,20 +464,30 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     // the same way on Cancel or Esc.
     if !mac.confirming {
         return body.child(theme::motion::folded(
-            col()
+            row()
                 .key("this-mac-remove-closed")
                 .w_full()
-                .gap(space::X3)
-                .child(text::para(th, what, text::UI).color(th.ink2))
+                .center_y()
+                .gap(12.)
                 .child(
-                    row().child(
-                        Button::new(localized!(
-                            th,
-                            "Remove FTLL from this Mac…",
-                            "Quitar FTLL de este Mac…"
-                        ))
-                        .tone(Tone::Destructive)
-                        .look(if footprint.is_empty() {
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(4.)
+                        .child(
+                            text::para(
+                                th,
+                                localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
+                                brand::geist(15., 500., 23.),
+                            )
+                            .color(th.ink),
+                        )
+                        .child(text::para(th, what, brand::geist(14., 400., 21.)).color(th.ink2)),
+                )
+                .child(
+                    Button::new(localized!(th, "Remove FTLL…", "Quitar FTLL…"))
+                        .tone(Tone::Secondary)
+                        .look(if footprint.is_empty() || mac.changing {
                             Look::Disabled
                         } else {
                             Look::Rest
@@ -374,7 +495,6 @@ fn remove_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
                         .build(th)
                         .key("this-mac-remove-open")
                         .on_press(|s: &mut State| s.open_remove_confirm()),
-                    ),
                 ),
         ));
     }
@@ -499,9 +619,8 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     let mac = &s.settings.this_mac;
     let commander = footprint.role == Some(Role::Commander);
     let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
-    let (offer, consequence, go) = if commander {
+    let (consequence, go) = if commander {
         (
-            localized!(th, "Make this Mac a client…", "Convertir este Mac en cliente…"),
             localized!(
                 th,
                 "The construct on this Mac stops, and so does its login service. Its projects and threads stay in its folder, but nothing runs them, and the machines that joined it go offline. To keep using them, move them to the new construct first with a backup.",
@@ -516,11 +635,6 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
     } else {
         let from = remote.unwrap_or_else(|| localized!(th, "its construct", "su constructo"));
         (
-            localized!(
-                th,
-                "Run your construct on this Mac…",
-                "Ejecutar tu constructo en este Mac…"
-            ),
             localized!(
                 th,
                 "This Mac stops using {from}, whose projects and threads stay there. It starts its own construct, and setup checks OpenCode next.",
@@ -539,24 +653,6 @@ fn change_body(s: &State, th: &Theme, footprint: &Footprint) -> El {
         .px(space::X5)
         .py(space::X4)
         .gap(space::X3);
-    // Motion (A1): closed, Change role is one form; open, its confirm unfolds from its top as
-    // its room grows, buttons last, and folds shut the same way on Cancel or Esc.
-    if !mac.changing {
-        return body.child(theme::motion::folded(
-            col().key("this-mac-change-closed").w_full().child(
-                row().child(
-                    Button::new(offer)
-                        .tone(Tone::Secondary)
-                        .build(th)
-                        .key("this-mac-change-open")
-                        .on_press(|s: &mut State| {
-                            s.settings.this_mac.changing = true;
-                            s.settings.this_mac.switch_error = None;
-                        }),
-                ),
-            ),
-        ));
-    }
     let confirm = col()
         .key("this-mac-change-confirming")
         .w_full()
@@ -619,63 +715,65 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             ],
         )];
     };
-    let icon = if ["Mac Studio", "Mac mini", "Mac Pro", "iMac"]
-        .iter()
-        .any(|model| footprint.device.starts_with(model))
-    {
-        MachineIcon::Studio
-    } else {
-        MachineIcon::Mac
-    };
-    let mut cards = vec![
-        super::view::card(
-            th,
-            th.tr("This Mac"),
-            vec![
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X3)
-                    .py(space::X3)
-                    .child(icon.icon(90.).key("this-mac-art"))
-                    .child(
-                        col()
-                            .w(0.)
-                            .grow(1.)
-                            .shrink()
-                            .children((!footprint.device.is_empty()).then(|| {
-                                text::para(th, &footprint.device, text::UI_STRONG)
-                                    .px(space::X5)
-                                    .color(th.ink)
-                            }))
-                            .children(role_lines(s, th, footprint)),
-                    ),
-            ],
-        ),
-        // Connection lamp (O2): the same facts the lamp's card has.
-        super::view::card(
-            th,
-            &localized!(th, "Connection", "Conexión"),
-            crate::connection::facts_rows(s, th),
-        ),
-        super::view::card(
-            th,
-            &localized!(th, "What FTLL keeps here", "Lo que FTLL guarda aquí"),
-            kept_lines(th, footprint),
-        ),
-        super::view::card(
-            th,
-            &localized!(th, "Change role", "Cambiar de función"),
-            vec![change_body(s, th, footprint)],
-        ),
-        super::view::card(
-            th,
-            &localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
-            vec![remove_body(s, th, footprint)],
-        ),
-    ];
-    if mac.changing || mac.confirming {
-        cards.extend(super::view::fleet_rows(s, th, false));
+    let can_reveal = !matches!(mac.removed, Some(Ok(_)))
+        && cfg!(target_os = "macos")
+        && footprint
+            .folders
+            .iter()
+            .any(|f| f.kind == ftll_client::this_mac::FolderKind::Data);
+    let stored = row()
+        .w_full()
+        .center_y()
+        .gap(12.)
+        .child(
+            text::line(
+                th,
+                localized!(th, "Stored on this Mac", "Guardado en este Mac"),
+                brand::geist(18., 520., 27.),
+            )
+            .color(th.ink),
+        )
+        .child(el().grow(1.))
+        .children(can_reveal.then(|| {
+            theme::button(
+                th,
+                "this-mac-reveal",
+                &localized!(th, "Show in Finder ↗", "Mostrar en Finder ↗"),
+                Tone::Quiet,
+            )
+            .on_press(|s: &mut State| {
+                if let Some(connector) = s.machines.connector.as_ref() {
+                    connector.show_data_folder();
+                }
+            })
+        }));
+    let mut page = vec![title(s, th, footprint), identity(s, th, footprint)];
+    if mac.details {
+        page.push(theme::motion::unfold(
+            col()
+                .w_full()
+                .key("this-mac-details")
+                .children(connection::facts_rows(s, th)),
+        ));
     }
-    cards
+    if mac.changing {
+        page.push(change_body(s, th, footprint));
+    }
+    page.push(
+        col()
+            .key("this-mac-storage")
+            .w_full()
+            .gap(15.)
+            .child(stored)
+            .child(
+                col()
+                    .w_full()
+                    .children(kept_lines(th, footprint))
+                    .child(remove_body(s, th, footprint)),
+            ),
+    );
+    if mac.changing || mac.confirming {
+        page.extend(super::view::fleet_rows(s, th, false));
+    }
+    page
 }

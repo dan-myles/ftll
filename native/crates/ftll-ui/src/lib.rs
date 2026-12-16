@@ -618,6 +618,15 @@ impl machines::Connector for Host {
         });
     }
 
+    fn show_data_folder(&self) {
+        let handle = self.0.handle.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = ftll_client::this_mac::show_in_finder() {
+                handle.update(move |s: &mut State, _| s.notice = Some(error));
+            }
+        });
+    }
+
     fn survey(&self) {
         let handle = self.0.handle.clone();
         std::thread::spawn(move || {

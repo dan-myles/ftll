@@ -16,7 +16,7 @@ use rune::{El, TextEdit, col, row, text_input};
 use super::view::{action_row, card, failure};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status as Mark, Theme, glass, radius, space, text};
+use crate::theme::{self, Theme, glass, radius, space, text};
 use ftll_design::theme::{brand, icon, text::sentence};
 
 /// What the Secrets page holds.
@@ -31,6 +31,7 @@ pub struct Secrets {
     pub error: Option<String>,
     /// Verify also reveals the helper's instructions and other store choices.
     pub(super) recovery: bool,
+    pub(crate) changing_store: bool,
     /// The secret whose value is being replaced.
     pub replacing: Option<String>,
     expect: Option<u64>,
@@ -53,6 +54,7 @@ impl Default for Secrets {
             history: TextEdit::default(),
             error: None,
             recovery: false,
+            changing_store: false,
             replacing: None,
             expect: None,
             value: TextEdit::default().secure(),
@@ -70,6 +72,10 @@ impl Secrets {
     }
 
     pub(super) fn editing(&self) -> bool {
+        self.changing_store || self.editing_secret()
+    }
+
+    fn editing_secret(&self) -> bool {
         self.editor.is_some() || self.replacing.is_some() || self.removing.is_some()
     }
 
@@ -83,6 +89,7 @@ impl Secrets {
     }
 
     pub(super) fn dismiss(&mut self) {
+        self.changing_store = false;
         self.expect = None;
         self.value = TextEdit::default().secure();
         self.editor = None;
@@ -223,25 +230,23 @@ impl State {
                     secrets.recovery = false;
                 }
                 secrets.overview = Some(overview.clone());
-                if !secrets.editing() {
+                if !secrets.editing_secret() {
                     secrets.error = None;
                 }
             }
             Ok(_) => {}
-            Err(error) if !secrets.editing() => secrets.error = Some(error.message.clone()),
+            Err(error) if !secrets.editing_secret() => secrets.error = Some(error.message.clone()),
             Err(_) => {}
         }
     }
 }
 
-fn status_mark(th: &Theme, status: &Status) -> El {
-    let (mark, words) = match status {
-        Status::Ok => (Mark::Online, th.tr("Ready")),
-        Status::Locked { .. } => (Mark::Waiting, th.tr("Locked")),
-        Status::NotAuthorized { .. } => (Mark::Waiting, th.tr("Not authorised")),
-        Status::Unavailable { .. } => (Mark::Failed, th.tr("Unavailable")),
-    };
-    parts::state(th, mark, words)
+fn indicator(th: &Theme, lamp: parts::Lamp, words: &str) -> El {
+    row().gap(8.).center_y().child(parts::lamp(th, lamp, 7.)).child(
+        text::para(th, words, brand::geist(13., 400., 20.))
+            .color(th.ink2)
+            .shrink(),
+    )
 }
 
 fn status_line(th: &Theme, overview: &Overview) -> String {
@@ -262,20 +267,29 @@ fn status_line(th: &Theme, overview: &Overview) -> String {
 /// Where a secret whose reference points into another kind of store is.
 fn elsewhere<'a>(th: &'a Theme, scheme: &str) -> &'a str {
     match scheme {
-        "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the machine that ran your previous construct. Replace it to keep it here."),
+        "file" => th.tr("In the keychain of the machine that made it, such as the machine that ran your previous construct. Replace it to keep it here."),
         "helper" => th.tr("In your vault, which this construct isn't using now."),
         _ => th.tr("Replace this secret to keep it in the current store."),
     }
 }
 
-fn readable_mark(th: &Theme, readable: &Readable) -> El {
-    let (mark, words) = match readable {
-        Readable::Ok => (Mark::Done, th.tr("Readable")),
-        Readable::Missing => (Mark::Failed, th.tr("Missing from the vault")),
-        Readable::Elsewhere => (Mark::Offline, th.tr("Kept elsewhere")),
-        Readable::Blocked { .. } => (Mark::Waiting, th.tr("Can't read")),
+fn readable_mark(th: &Theme, readable: &Readable, locked: bool) -> El {
+    use parts::Lamp;
+    let (lamp, words) = match readable {
+        Readable::Ok => (Lamp::Live, th.tr("Ready").to_owned()),
+        Readable::Missing => (Lamp::Fault, th.tr("Missing from the vault").to_owned()),
+        Readable::Elsewhere => (Lamp::Signal, localized!(th, "Set again", "Volver a definir")),
+        Readable::Blocked { .. } if locked => {
+            (Lamp::Offline, localized!(th, "Vault locked", "Bóveda bloqueada"))
+        }
+        Readable::Blocked { .. } => (Lamp::Signal, th.tr("Can't read").to_owned()),
     };
-    parts::state(th, mark, words)
+    indicator(th, lamp, &words)
+}
+
+// Agent secrets stay in FTLL Vault when a provider helper is selected.
+fn uses_store(overview: &Overview, info: &Info) -> bool {
+    overview.store == Store::Vault || info.revision.is_none()
 }
 
 fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
@@ -293,6 +307,15 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
     } else {
         localized!(th, "{} · Version {}", "{} · Versión {}", info.label, info.version)
     };
+    let locked = secrets
+        .overview
+        .as_ref()
+        .is_some_and(|o| matches!(o.status, Status::Locked { .. }) && uses_store(o, info));
+    let look = if locked {
+        parts::Look::Disabled
+    } else {
+        parts::Look::Rest
+    };
     let removing = secrets.removing.as_deref() == Some(info.name.as_str());
     let remove_name = name.clone();
     let access_name = name.clone();
@@ -300,7 +323,6 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
         .flex_wrap()
         .gap(space::X2)
         .center_y()
-        .child(readable_mark(th, &info.readable))
         .children(info.revision.is_some().then(|| {
             theme::button(
                 th,
@@ -311,36 +333,76 @@ fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
             .on_press(move |s: &mut State| s.open_access(access_name.clone()))
         }))
         .child(
-            theme::button(
-                th,
-                &format!("secret-replace-{name}"),
-                th.tr("Replace"),
-                Tone::Secondary,
-            )
-            .on_press(move |s: &mut State| s.replace_secret(Some(name.clone()))),
+            parts::Button::new(localized!(th, "Replace…", "Reemplazar…"))
+                .look(look)
+                .build(th)
+                .key(format!("secret-replace-{name}"))
+                .on_press(move |s: &mut State| s.replace_secret(Some(name.clone()))),
         )
         .child(
-            theme::button(
-                th,
-                &format!("secret-remove-{remove_name}"),
-                if removing {
-                    th.tr("Remove for good")
-                } else {
-                    th.tr("Remove")
-                },
-                if removing { Tone::Primary } else { Tone::Quiet },
-            )
+            parts::Button::new(if removing {
+                th.tr("Remove for good")
+            } else {
+                th.tr("Remove")
+            })
+            .tone(if removing { Tone::Primary } else { Tone::Quiet })
+            .look(look)
+            .build(th)
+            .key(format!("secret-remove-{remove_name}"))
             .on_press(move |s: &mut State| s.remove_secret(remove_name.clone())),
         );
     let mut out = col()
         .key(format!("secret-{}", info.name))
         .w_full()
-        .child(action_row(th, &info.name, &about, controls));
+        .border_sides(glass::TOP, th.line)
+        .child(
+            row()
+                .w_full()
+                .min_h(81.)
+                .py(12.)
+                .gap(12.)
+                .center_y()
+                .flex_wrap()
+                .child(
+                    col()
+                        .w(266.)
+                        .shrink()
+                        .min_w(156.)
+                        .gap(4.)
+                        .child(
+                            text::para(th, &info.name, brand::geist(15., 510., 23.))
+                                .color(th.ink)
+                                .wrap_anywhere(),
+                        )
+                        .child(
+                            text::para(th, about, brand::geist(13., 400., 20.))
+                                .color(th.ink2)
+                                .wrap_anywhere(),
+                        ),
+                )
+                .child(
+                    text::para(
+                        th,
+                        if info.owner.is_empty() {
+                            th.tr("Unknown")
+                        } else {
+                            &info.owner
+                        },
+                        brand::CODE,
+                    )
+                    .key(format!("secret-owner-{}", info.name))
+                    .color(th.ink)
+                    .w(124.)
+                    .wrap_anywhere(),
+                )
+                .child(readable_mark(th, &info.readable, locked).w(145.).shrink())
+                .child(controls.grow(1.).justify_end()),
+        );
     // Under the row: where a secret kept elsewhere is, or a secret's own reason when the store
     // as a whole answers (when it doesn't, the card at the top already says why).
     let store_ok = secrets.overview.as_ref().is_some_and(|o| o.status == Status::Ok);
     let caption = match &info.readable {
-        Readable::Elsewhere => Some(elsewhere(th, &info.scheme).to_owned()),
+        Readable::Elsewhere if info.scheme != "keychain" => Some(elsewhere(th, &info.scheme).to_owned()),
         Readable::Blocked { message } if store_ok => Some(sentence(message)),
         _ => None,
     };
@@ -575,7 +637,213 @@ fn authorise(th: &Theme, store: &Store) -> &'static str {
     }
 }
 
-/// The page.
+fn check_vault(th: &Theme) -> El {
+    theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
+        .on_press(|s: &mut State| s.read_secrets())
+}
+
+fn change_vault(th: &Theme) -> El {
+    let change = |s: &mut State| {
+        let secrets = &mut s.settings.secrets;
+        let open = !secrets.changing_store;
+        secrets.dismiss();
+        secrets.changing_store = open;
+    };
+
+    theme::button(
+        th,
+        "secrets-change",
+        &localized!(th, "Change vault…", "Cambiar bóveda…"),
+        Tone::Secondary,
+    )
+    .on_press(change)
+}
+
+fn vault_status(th: &Theme, overview: &Overview, name: &str, blocked: usize) -> El {
+    let vault = overview.store == Store::Vault;
+    let locked = matches!(overview.status, Status::Locked { .. });
+    let one_password = match &overview.store {
+        Store::Helper { argv } => argv
+            .first()
+            .is_some_and(|program| program.rsplit('/').next() == Some("ftll-op-helper")),
+        _ => false,
+    };
+    let store_name = if one_password {
+        "1Password"
+    } else if vault {
+        th.tr("FTLL Vault")
+    } else {
+        &overview.describe
+    };
+    let why = if one_password && overview.status == Status::Ok {
+        localized!(
+            th,
+            "If you move your construct, approve its new Mac in 1Password.",
+            "Si trasladas el constructo, autoriza su nuevo Mac en 1Password."
+        )
+    } else {
+        status_sentence(&status_line(th, overview))
+    };
+    if overview.status == Status::Ok {
+        let lock = row()
+            .size(25., 25.)
+            .center()
+            .child(rune::icon(&icon::LOCK, icon::RAIL).color(th.ink));
+        row()
+            .key("secrets-store")
+            .w_full()
+            .gap(20.)
+            .py(25.)
+            .center_y()
+            .border_sides([1., 0., 1., 0.], th.line)
+            .child(lock)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(6.)
+                    .child(
+                        row()
+                            .gap(9.)
+                            .center_y()
+                            .flex_wrap()
+                            .child(
+                                text::para(th, store_name, brand::geist(17., 540., 26.))
+                                    .color(th.ink)
+                                    .shrink(),
+                            )
+                            .child(parts::lamp(th, parts::Lamp::Live, 7.))
+                            .child(
+                                text::line(th, th.tr("Ready"), brand::mono(12., 400., 18.))
+                                    .color(brand::palette(th).live),
+                            ),
+                    )
+                    .child(
+                        text::para(th, &why, brand::geist(14., 400., 21.))
+                            .color(th.ink2)
+                            .wrap_anywhere(),
+                    ),
+            )
+            .child(change_vault(th))
+    } else {
+        let title = match overview.status {
+            Status::Locked { .. } => localized!(
+                th,
+                "Unlock {store_name} on {name}",
+                "Desbloquea {store_name} en {name}"
+            ),
+            Status::NotAuthorized { .. } => localized!(
+                th,
+                "Allow {name} to use {store_name}",
+                "Permite que {name} use {store_name}"
+            ),
+            _ => localized!(
+                th,
+                "{store_name} is unavailable on {name}",
+                "{store_name} no está disponible en {name}"
+            ),
+        };
+
+        let detail = match blocked {
+            0 => String::new(),
+            1 => localized!(
+                th,
+                "Your construct can’t use one secret. ",
+                "Tu constructo no puede usar un secreto. "
+            ),
+            n => localized!(
+                th,
+                "Your construct can’t use {n} secrets. ",
+                "Tu constructo no puede usar {n} secretos. "
+            ),
+        };
+        let instruction = if one_password && locked {
+            localized!(
+                th,
+                "Sign in to 1Password on {name}, then check again.",
+                "Inicia sesión en 1Password en {name} y vuelve a comprobarlo."
+            )
+        } else if why.is_empty() {
+            authorise(th, &overview.store).to_owned()
+        } else {
+            why
+        };
+        let recovery = col()
+            .key("secrets-authorise")
+            .w_full()
+            .py(24.)
+            .gap(14.)
+            .border_sides([1., 0., 1., 0.], th.line)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.)
+                    .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                    .child(
+                        text::para(th, title, brand::geist(18., 520., 27.))
+                            .color(th.ink)
+                            .grow(1.)
+                            .shrink(),
+                    )
+                    .child(check_vault(th)),
+            )
+            .child(
+                text::para(th, format!("{detail}{instruction}"), brand::geist(14., 400., 22.))
+                    .max_w(610.)
+                    .color(th.ink2)
+                    .wrap_anywhere(),
+            );
+        theme::motion::unfold(recovery)
+    }
+}
+
+fn vault_options(secrets: &Secrets, th: &Theme, vault: bool) -> El {
+    let helper = col()
+            .key("secrets-helper")
+            .w_full()
+            .px(space::X1)
+            .py(space::X3)
+            .gap(space::X2)
+            .child(text::line(th, th.tr("External vault helper"), text::UI_STRONG).color(th.ink))
+            .child(
+                text::para(
+                    th,
+                    th.tr("Use a helper for provider keys in 1Password or another store. Agent secrets stay in FTLL Vault. Keep tokens out of this command."),
+                    text::UI,
+                )
+                .color(th.ink3),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(
+                        field(th, &secrets.helper, "secrets-helper-command", th.tr("Helper command"), "ftll-op-helper --vault FTLL")
+                            .on_edit(|s: &mut State| &mut s.settings.secrets.helper)
+                            .on_submit(|s: &mut State, _| s.use_helper())
+                            .grow(1.0),
+                    )
+                    .child(
+                        theme::button(th, "secrets-use-helper", th.tr("Use"), Tone::Secondary)
+                            .on_press(|s: &mut State| s.use_helper()),
+                    ),
+            );
+    let mut options = col().key("secrets-options").w_full().gap(10.);
+    if !vault {
+        let about = localized!(
+            th,
+            "Choose FTLL Vault to add agent secrets. Existing values stay in their original vault.",
+            "Elige FTLL Vault para añadir secretos de agente. Los valores existentes se quedan en su bóveda original."
+        );
+        let choose = theme::button(th, "secrets-use-vault", th.tr("Use FTLL Vault"), Tone::Secondary)
+            .on_press(|s: &mut State| s.use_secret_store(Store::Vault));
+        options = options.child(action_row(th, th.tr("FTLL Vault"), &about, choose));
+    }
+    theme::motion::unfold(options.child(helper))
+}
+
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let secrets = &s.settings.secrets;
     let host = secrets.overview.as_ref().and_then(previous);
@@ -585,6 +853,12 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             "The vault still trusts the machine that ran your construct.",
             "La bóveda aún confía en el equipo que ejecutaba tu constructo."
         )
+    } else if secrets.overview.is_some() && secrets.editor.is_none() {
+        localized!(
+            th,
+            "Your construct keeps references to secrets. Values stay in the vault.",
+            "Tu constructo guarda referencias a los secretos. Los valores se quedan en la bóveda."
+        )
     } else {
         localized!(
             th,
@@ -592,12 +866,46 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             "Tu constructo gestiona los secretos."
         )
     };
+    let add = secrets
+        .overview
+        .as_ref()
+        .filter(|o| host.is_none() && secrets.editor.is_none() && o.status == Status::Ok)
+        .map(|o| {
+            let vault = o.store == Store::Vault;
+            theme::button(
+                th,
+                if vault {
+                    "secret-add"
+                } else {
+                    "secret-add-choose-vault"
+                },
+                th.tr("Add secret"),
+                Tone::Primary,
+            )
+            .on_press(move |s: &mut State| {
+                let secrets = &mut s.settings.secrets;
+                secrets.dismiss();
+                if vault {
+                    secrets.editor = Some(Editor::new());
+                } else {
+                    secrets.changing_store = true;
+                }
+            })
+        });
     let mut out = vec![
-        col()
+        row()
             .w_full()
-            .gap(6.)
-            .child(text::line(th, th.tr("Secrets"), brand::PAGE_TITLE).color(th.ink))
-            .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+            .center_y()
+            .gap(12.)
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(6.)
+                    .child(text::line(th, th.tr("Secrets"), brand::PAGE_TITLE).color(th.ink))
+                    .child(text::para(th, about, brand::geist(15., 400., 23.)).color(th.ink2)),
+            )
+            .children(add),
     ];
     if let Some(error) = &secrets.error
         && secrets.replacing.is_none()
@@ -640,173 +948,107 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         .values()
         .filter(|info| info.readable != Readable::Ok)
         .count();
-    let refused = matches!(
-        overview.status,
-        Status::Locked { .. } | Status::NotAuthorized { .. }
-    );
-    if unreadable > 0 && !refused {
-        out.push(card(
-            th,
-            th.tr("Replace here"),
-            vec![
-                action_row(
-                    th,
-                    &if unreadable == 1 {
-                        th.tr("One secret can't be read here").to_owned()
-                    } else {
-                        localized!(
-                            th,
-                            "{unreadable} secrets can't be read here",
-                            "{unreadable} secretos no se pueden leer aquí"
-                        )
-                    },
-                    th.tr("Replace missing values here. Copies in other stores stay there."),
-                    theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
-                        .on_press(|s: &mut State| s.read_secrets()),
-                )
-                .key("secrets-left"),
-            ],
-        ));
-    }
-    if host.is_none() && unreadable > 0 && refused {
-        let mut rows = vec![
-            col()
-                .key("secrets-authorise")
-                .w_full()
-                .px(space::X1)
-                .py(space::X3)
-                .gap(space::X1)
-                .child(
-                    row()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(parts::mark(th, Mark::Waiting))
-                        .child(
-                            text::line(
-                                th,
-                                localized!(
-                                    th,
-                                    "This construct can't read {unreadable} of its secrets",
-                                    "Este constructo no puede leer {unreadable} de sus secretos"
-                                ),
-                                text::UI_STRONG,
-                            )
-                            .color(th.ink),
-                        ),
-                )
-                .child(text::para(th, authorise(th, &overview.store), text::UI).color(th.ink2)),
-        ];
-        rows.push(action_row(
-            th,
-            th.tr("Then check again"),
-            th.tr("Secrets kept elsewhere need replacing here."),
-            theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
-                .on_press(|s: &mut State| s.read_secrets()),
-        ));
-        // The one thing on this page waiting on the user: the approvals' bracketed card.
-        let panel = col()
-            .key("secrets-waiting")
-            .w_full()
-            .px(space::X4 + 2.0)
-            .pt(space::X3 + 2.0)
-            .pb(space::X4)
-            .gap(space::X1)
-            .child(text::line(th, th.tr("Authorise this construct"), text::READ_STRONG).color(th.ink))
-            .children(rows);
-        // Motion (A1): it unfolds from its top as its room grows, and folds shut when Check again
-        // finds the commander authorised, so it never draws over the Store card under it.
-        out.push(theme::motion::unfold(parts::ticks(
-            glass::approval(th, panel),
-            th.signal,
-            "secrets-authorise-card",
-        )));
-    }
-
     let vault = overview.store == Store::Vault;
-    let mut controls = row()
+    let name = crate::connection::commander(s);
+    if host.is_none() {
+        let blocked = names
+            .values()
+            .filter(|i| matches!(i.readable, Readable::Blocked { .. }) && uses_store(overview, i))
+            .count();
+        out.push(vault_status(th, overview, &name, blocked));
+    }
+
+    let history = row()
+        .key("secrets-history")
+        .w_full()
+        .gap(space::X2)
         .center_y()
-        .gap(space::X3)
-        .child(status_mark(th, &overview.status));
-    if vault {
-        controls = controls.child(
-            theme::button(
+        .py(space::X3)
+        .child(
+            field(
                 th,
-                "secret-add",
-                th.tr("Add secret"),
-                if secrets.editing() {
-                    Tone::Secondary
-                } else {
-                    Tone::Primary
-                },
+                &secrets.history,
+                "secret-history-name",
+                th.tr("Secret name"),
+                th.tr("Name of a removed secret"),
             )
-            .on_press(|s: &mut State| {
-                let secrets = &mut s.settings.secrets;
-                secrets.dismiss();
-                secrets.editor = Some(Editor::new());
-            }),
+            .on_edit(|s: &mut State| &mut s.settings.secrets.history)
+            .on_submit(|s: &mut State, _| s.open_access(s.settings.secrets.history.text.clone()))
+            .grow(1.0),
+        )
+        .child(
+            theme::button(th, "secret-history", th.tr("View history"), Tone::Secondary)
+                .on_press(|s: &mut State| s.open_access(s.settings.secrets.history.text.clone())),
         );
-    } else {
-        controls = controls.child(
-            theme::button(th, "secrets-use-vault", th.tr("Use FTLL Vault"), Tone::Primary)
-                .on_press(|s: &mut State| s.use_secret_store(Store::Vault)),
+    if secrets.changing_store || host.is_some() {
+        out.push(vault_options(secrets, th, vault));
+    }
+    if !names.is_empty() {
+        let label = |title: &str, width: f32| {
+            text::line(th, title, brand::geist(13., 450., 20.))
+                .color(th.ink2)
+                .w(width)
+        };
+        let titles = row()
+            .w_full()
+            .gap(12.)
+            .h(42.)
+            .center_y()
+            .child(label(th.tr("Name"), 266.))
+            .child(label(&localized!(th, "Owner", "Propietario"), 124.))
+            .child(label(th.tr("Status"), 151.));
+        out.push(
+            col()
+                .key("secrets-table")
+                .w_full()
+                .child(titles)
+                .children(names.values().map(|info| secret_row(s, th, info))),
         );
     }
-    let mut rows = vec![
-        action_row(
-            th,
-            if vault {
-                th.tr("FTLL Vault")
-            } else {
-                &overview.describe
-            },
-            &status_sentence(&status_line(th, overview)),
-            controls,
-        )
-        .key("secrets-store"),
-    ];
-    rows.extend(names.values().map(|info| secret_row(s, th, info)));
-    out.push(card(th, th.tr("Store"), rows));
-
-    let choices = vec![
-        row().w_full().gap(space::X2).center_y().py(space::X3)
-            .child(field(th, &secrets.history, "secret-history-name", th.tr("Secret name"), th.tr("Name of a removed secret"))
-                .on_edit(|s: &mut State| &mut s.settings.secrets.history)
-                .on_submit(|s: &mut State, _| s.open_access(s.settings.secrets.history.text.clone())).grow(1.0))
-            .child(theme::button(th, "secret-history", th.tr("View history"), Tone::Secondary)
-                .on_press(|s: &mut State| s.open_access(s.settings.secrets.history.text.clone()))),
-        col()
-            .key("secrets-helper")
-            .w_full()
-            .px(space::X1)
-            .py(space::X3)
-            .gap(space::X2)
-            .child(text::line(th, th.tr("External vault helper"), text::UI_STRONG).color(th.ink))
-            .child(
-                text::para(
-                    th,
-                    th.tr("Use a helper for provider keys in 1Password or another store. Agent secrets stay in FTLL Vault. Keep tokens out of this command."),
-                    text::UI,
-                )
-                .color(th.ink3),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(
-                        field(th, &secrets.helper, "secrets-helper-command", th.tr("Helper command"), "ftll-op-helper --vault FTLL")
-                            .on_edit(|s: &mut State| &mut s.settings.secrets.helper)
-                            .on_submit(|s: &mut State, _| s.use_helper())
-                            .grow(1.0),
-                    )
-                    .child(
-                        theme::button(th, "secrets-use-helper", th.tr("Use"), Tone::Secondary)
-                            .on_press(|s: &mut State| s.use_helper()),
-                    ),
+    let keychain = names
+        .values()
+        .filter(|i| i.scheme == "keychain" && i.readable == Readable::Elsewhere)
+        .count();
+    if keychain > 0 || (unreadable > 0 && overview.status == Status::Ok) {
+        let warning = match keychain {
+            1 => localized!(
+                th,
+                "One secret is still in macOS Keychain. Replace it here to use it on {name}.",
+                "Un secreto está en el llavero de macOS. Reemplázalo aquí para usarlo en {name}."
             ),
-    ];
-    out.push(card(th, th.tr("Advanced"), choices));
+            n if n > 1 => localized!(
+                th,
+                "{n} secrets are still in macOS Keychain. Replace them here to use them on {name}.",
+                "Hay {n} secretos en el llavero de macOS. Reemplázalos aquí para usarlos en {name}."
+            ),
+            _ if unreadable == 1 => th.tr("One secret can't be read here").to_owned(),
+            _ => localized!(
+                th,
+                "{unreadable} secrets can't be read here",
+                "{unreadable} secretos no se pueden leer aquí"
+            ),
+        };
+        out.push(
+            row()
+                .key("secrets-left")
+                .w_full()
+                .gap(12.)
+                .center_y()
+                .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                .child(
+                    text::para(th, warning, brand::geist(14., 400., 21.))
+                        .color(th.ink2)
+                        .grow(1.)
+                        .shrink(),
+                )
+                .children((overview.status == Status::Ok).then(|| check_vault(th))),
+        );
+    }
+    if host.is_none() && overview.status != Status::Ok {
+        // A helper may no longer be installed. Keep a way to choose another store.
+        out.push(row().child(change_vault(th)));
+    }
+    out.push(history);
     out
 }
 
