@@ -58,14 +58,19 @@ impl Places {
 #[cfg(target_os = "macos")]
 pub fn show_in_finder() -> Result<(), String> {
     let root = role::root().ok_or("FTLL couldn't find its data folder.")?;
-    let path = root.canonicalize().map_err(|e| format!("Couldn't find FTLL's data folder. {e}"))?;
+    let path = root
+        .canonicalize()
+        .map_err(|e| format!("Couldn't find FTLL's data folder. {e}"))?;
     let status = Command::new("/usr/bin/open")
         .arg("-R")
         .arg(path)
         .stdin(Stdio::null())
         .status()
         .map_err(|e| format!("Couldn't open Finder. {e}"))?;
-    status.success().then_some(()).ok_or_else(|| "Finder couldn't show FTLL's data folder.".into())
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| "Finder couldn't show FTLL's data folder.".into())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -78,7 +83,13 @@ pub fn show_in_finder() -> Result<(), String> {
 fn description(hardware: &[u8], version: &str) -> String {
     let report = serde_json::from_slice::<serde_json::Value>(hardware).unwrap_or_default();
     let hardware = &report["SPHardwareDataType"][0];
-    let field = |key: &str| hardware.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty());
+    let field = |key: &str| {
+        hardware
+            .get(key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
     let mut parts = Vec::new();
     if let Some(name) = field("machine_name").or_else(|| field("machine_model")) {
         parts.push(name.to_owned());
@@ -98,16 +109,33 @@ fn device_description() -> String {
     {
         // The model and OS stay the same across surveys in one app session.
         static DEVICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        DEVICE.get_or_init(|| {
-            let read = |tool: &str, args: &[&str]| Command::new(tool)
-                .args(args)
-                .stdin(Stdio::null())
-                .output().ok().filter(|output| output.status.success())
-                .map(|output| output.stdout).unwrap_or_default();
-            let hardware = read("/usr/sbin/system_profiler", &["SPHardwareDataType", "-detailLevel", "mini", "-timeout", "5", "-json"]);
-            let version = read("/usr/bin/sw_vers", &["-productVersion"]);
-            description(&hardware, &String::from_utf8_lossy(&version))
-        }).clone()
+        DEVICE
+            .get_or_init(|| {
+                let read = |tool: &str, args: &[&str]| {
+                    Command::new(tool)
+                        .args(args)
+                        .stdin(Stdio::null())
+                        .output()
+                        .ok()
+                        .filter(|output| output.status.success())
+                        .map(|output| output.stdout)
+                        .unwrap_or_default()
+                };
+                let hardware = read(
+                    "/usr/sbin/system_profiler",
+                    &[
+                        "SPHardwareDataType",
+                        "-detailLevel",
+                        "mini",
+                        "-timeout",
+                        "5",
+                        "-json",
+                    ],
+                );
+                let version = read("/usr/bin/sw_vers", &["-productVersion"]);
+                description(&hardware, &String::from_utf8_lossy(&version))
+            })
+            .clone()
     }
     #[cfg(not(target_os = "macos"))]
     String::new()
@@ -379,7 +407,10 @@ mod tests {
     #[test]
     fn the_device_description_keeps_no_hardware_identifiers() {
         let report = br#"{"SPHardwareDataType":[{"machine_name":"MacBook Pro","chip_type":"Apple M4 Pro","serial_number":"private","platform_UUID":"private"}]}"#;
-        assert_eq!(description(report, "26.2\n"), "MacBook Pro · Apple M4 Pro · macOS 26.2");
+        assert_eq!(
+            description(report, "26.2\n"),
+            "MacBook Pro · Apple M4 Pro · macOS 26.2"
+        );
         assert_eq!(description(b"unavailable", "26.2"), "macOS 26.2");
         assert!(description(b"{}", "").is_empty());
     }
