@@ -305,6 +305,31 @@ fn a_swarm_never_started_starts_from_its_page() {
 
 // Hub finish (H11)
 
+#[test]
+fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_question() {
+    let (mut rt, recorder) = runtime(super::scenes::overview);
+    press(&mut rt, "hub-activity-all");
+    assert!(rt.find("hub-recent").is_some());
+    press(&mut rt, "workspace-back");
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-1");
+    press(&mut rt, "workspace-later");
+    assert!(rt.find("workspace-send").is_none());
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-1");
+    press(&mut rt, "workspace-send");
+    assert!(
+        matches!(last(&recorder), Command::Queue(ftll_protocol::queue::Command::Answer{entry,answer:ftll_protocol::queue::Answer::Text{text}})
+        if entry=="notice:n:merge" && text=="Hold it until the event log lands")
+    );
+    press(&mut rt, "panel-tab-swarm-chat");
+    assert!(rt.find("hub-overview").is_some());
+    press(&mut rt, "hub-full-overview");
+    assert!(rt.find("workspace-overview").is_some());
+    press(&mut rt, "panel-tab-swarm-threads");
+    assert!(rt.find("hub-threads").is_some());
+}
+
 /// Drags `key` by `dx`, `dy` in six steps, a frame each.
 fn drag(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
@@ -321,13 +346,15 @@ fn drag(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
 
 #[test]
 fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split() {
-    // Threads: the five groups, Settled folded until opened, archived left out.
+    // Settled and Archived stay folded until opened.
     let (mut rt, _) = runtime(super::scenes::threads);
     for group in ["waiting", "working", "idle", "reminder", "settled"] {
         assert!(rt.find(&format!("hub-threads-{group}")).is_some(), "{group}");
     }
     assert!(rt.find("hub-thread-t-proto").is_some() && rt.find("hub-thread-t-pm").is_none());
     assert!(rt.find("hub-thread-t-icons").is_none() && rt.find("hub-thread-t-old").is_none());
+    press(&mut rt, "hub-threads-archived");
+    assert!(rt.find("hub-thread-t-old").is_some());
     press(&mut rt, "hub-threads-settled");
     assert!(rt.find("hub-thread-t-icons").is_some(), "Settled opens");
     press(&mut rt, "hub-thread-t-docs");
@@ -354,13 +381,13 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
 
     // The split: the overview's edge drags its width, within the page's bounds.
     let before = super::split_width(&rt.state, 1180.0);
-    drag(&mut rt, "hub-split-grip", 80.0, 0.0);
+    drag(&mut rt, "hub-split-grip", -80.0, 0.0);
     assert_eq!(rt.state.hub.split, Some(before + 80.0));
-    drag(&mut rt, "hub-split-grip", 2_000.0, 0.0);
+    drag(&mut rt, "hub-split-grip", -2_000.0, 0.0);
     assert_eq!(
         rt.state.hub.split,
-        Some((1180.0f32 * 0.45).round()),
-        "never past 45%"
+        Some(super::split_limit(&rt.state, 1180.0).round()),
+        "the composer keeps its minimum width"
     );
 
     // Picking the orchestrator's model in its chat is the swarm's model too.

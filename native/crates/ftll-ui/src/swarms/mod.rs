@@ -70,6 +70,9 @@ impl State {
     pub fn open_swarm_from_list(&mut self, swarm: &Orchestrator) {
         self.swarms.open = false;
         swarm.open(self);
+        if swarm.captain.is_none() {
+            self.show_project_overview();
+        }
     }
 
     /// Leave the request in the composer for the user to finish.

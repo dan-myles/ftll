@@ -537,6 +537,9 @@ pub const SCENES: &[Scene] = &[
     ("hub-threads", crate::hub::scenes::threads),
     ("hub-all", crate::hub::scenes::all_activity),
     ("hub-split", crate::hub::scenes::split),
+    ("hub-overview", crate::hub::scenes::overview),
+    ("hub-decision", crate::hub::scenes::decision),
+    ("hub-activity", crate::hub::scenes::activity),
     // Memory (H2)
     ("hub-memory", crate::hub::memory::scenes::rules),
     ("hub-memory-history", crate::hub::memory::scenes::history),

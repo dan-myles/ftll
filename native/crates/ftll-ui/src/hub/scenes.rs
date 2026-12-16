@@ -391,7 +391,23 @@ pub fn all_activity(s: &mut State) {
 pub fn split(s: &mut State) {
     page(s);
     crate::queue::scenes::swarm_ask(s);
-    s.hub.split = Some(460.0);
+    s.hub.split = Some(712.0);
+}
+
+pub fn overview(s: &mut State) {
+    page(s);
+    crate::queue::scenes::swarm_ask(s);
+    s.show_project_overview();
+}
+
+pub fn decision(s: &mut State) {
+    overview(s);
+    s.inspect_question("notice:n:merge");
+}
+
+pub fn activity(s: &mut State) {
+    overview(s);
+    s.hub.workspace = super::workspace::Page::Activity;
 }
 
 /// The project's threads beside its orchestrator: the three agents it launched, and three of
