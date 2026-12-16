@@ -90,7 +90,7 @@ jobs:
         run: cargo fmt --all --check
       # `cargo lint`, but past the first crate that fails, so one run shows every platform error.
       - name: Lint
-        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings
+        run: ${{ runner.environment == 'self-hosted' && 'nice -n 10' || '' }} cargo clippy --workspace --all-targets --keep-going -- -D warnings
       # The e2e tests need OpenCode and a hosted model, so they're #[ignore]d and don't run here.
       # --no-fail-fast: one run shows every failing test binary, not just the first.
       # Only in the full run and in nightlies: a push's tests are its author's local checks.
@@ -99,7 +99,7 @@ jobs:
         env:
           # Hosted runners have no LAN multicast; the two mDNS tests say they skipped.
           FTLL_TEST_NO_LAN_MULTICAST: ${{ runner.environment == 'github-hosted' && '1' || '' }}
-        run: cargo test --workspace --no-fail-fast
+        run: ${{ runner.environment == 'self-hosted' && 'nice -n 10' || '' }} cargo test --workspace --no-fail-fast
 
   # W1: the Bun workspace in web/ (websites). Its own job, so a Rust change
   # never waits on it and it never waits on Rust.
