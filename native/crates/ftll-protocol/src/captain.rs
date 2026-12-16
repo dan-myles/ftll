@@ -167,6 +167,11 @@ pub struct DriveRevision {
 /// One captain as clients see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Captain {
+    /// Additional repositories a person attached for batch tasks. The home project is implicit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<ProjectId>,
+    #[serde(default)]
+    pub repository_revision: u64,
     pub id: CaptainId,
     pub project: ProjectId,
     pub name: String,
@@ -236,6 +241,9 @@ pub enum Command {
     Create {
         captain: CaptainId,
         project: ProjectId,
+        /// Additional batch targets, authorized in the same transaction as creation.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repositories: Vec<ProjectId>,
         name: String,
         #[serde(default)]
         settings: Box<Settings>,
@@ -264,6 +272,13 @@ pub enum Command {
         settings: Box<Settings>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runs_on: Option<RunsOn>,
+    },
+    /// A person changes the additional repositories this swarm can work in.
+    #[serde(rename = "captain.repositories")]
+    Repositories {
+        captain: CaptainId,
+        projects: Vec<ProjectId>,
+        expected_revision: u64,
     },
     /// Stop its loop and hide it. Everything stays; `captain.restore` picks it up.
     #[serde(rename = "captain.archive")]
@@ -315,11 +330,18 @@ pub enum Command {
 }
 
 impl Command {
+    /// Only a person with admin access may grant a swarm access to other repositories.
+    pub fn changes_repositories(&self) -> bool {
+        matches!(self, Self::Repositories { .. })
+            || matches!(self, Self::Create { repositories, .. } if !repositories.is_empty())
+    }
+
     pub fn captain(&self) -> &CaptainId {
         match self {
             Command::Create { captain, .. }
             | Command::Promote { captain, .. }
             | Command::Configure { captain, .. }
+            | Command::Repositories { captain, .. }
             | Command::Archive { captain }
             | Command::Restore { captain }
             | Command::Demote { captain }
@@ -396,6 +418,12 @@ pub enum Event {
         settings: Settings,
         runs_on: RunsOn,
     },
+    #[serde(rename = "captain.repositories_changed")]
+    RepositoriesChanged {
+        captain: CaptainId,
+        projects: Vec<ProjectId>,
+        revision: u64,
+    },
     #[serde(rename = "captain.archived")]
     Archived { captain: CaptainId },
     #[serde(rename = "captain.restored")]
@@ -439,6 +467,7 @@ mod tests {
     #[test]
     fn captain_commands_ride_the_top_level_command_and_paths_stay_in_the_drive() {
         let command = crate::Command::Captain(Command::Create {
+            repositories: Vec::new(),
             captain: "c1".into(),
             project: "p1".into(),
             name: "Parity".into(),

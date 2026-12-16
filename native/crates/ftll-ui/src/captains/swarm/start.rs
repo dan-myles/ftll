@@ -45,11 +45,13 @@ pub fn parse_items(text: &str) -> Vec<ItemSpec> {
         .filter(|line| !line.is_empty())
         .map(|line| match line.split_once(':') {
             Some((key, input)) if !key.trim().is_empty() => ItemSpec {
+                project: None,
                 key: key.trim().to_owned(),
                 input: Some(input.trim().to_owned()).filter(|i| !i.is_empty()),
                 brief: None,
             },
             _ => ItemSpec {
+                project: None,
                 key: line.to_owned(),
                 input: None,
                 brief: None,

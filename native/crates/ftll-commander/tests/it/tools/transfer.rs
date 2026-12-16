@@ -183,6 +183,7 @@ async fn a_running_commander_exports_imports_equal_and_a_moved_one_stays_stopped
     // still settling while it is exported).
     let parity = ftll_protocol::captain::CaptainId("parity".into());
     let make = Command::Captain(ftll_protocol::captain::Command::Create {
+        repositories: Vec::new(),
         captain: parity.clone(),
         project: project.id.clone(),
         name: "Parity".into(),

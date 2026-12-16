@@ -162,6 +162,7 @@ impl World {
         }
         let now = world.now;
         let create = named::Command::Create {
+            repositories: Vec::new(),
             captain: "fanout".into(),
             project: PROJECT.into(),
             name: "Fan-out".into(),
@@ -179,6 +180,7 @@ impl World {
             brief: "Reply with exactly: {key}".into(),
             items: (0..ITEMS)
                 .map(|i| ItemSpec {
+                    project: None,
                     key: format!("k{i}"),
                     input: None,
                     brief: None,
@@ -389,7 +391,12 @@ impl World {
     fn act(&mut self, job: Job, lose: bool) {
         let (request, ..) = job.command();
         let (outcome, online) = match &job {
-            Job::Create { machine, .. } => {
+            Job::Create {
+                machine,
+                project,
+                worktree,
+                ..
+            } => {
                 let at = self.sat_of(machine);
                 if !self.sats[at].online {
                     (Err(RpcError::new(ErrorCode::Unreachable, "offline")), false)
@@ -398,7 +405,16 @@ impl World {
                         Some(outcome) => outcome.clone(),
                         None => {
                             let id = ThreadId(self.id("w"));
-                            let made = thread(&id, "item");
+                            let mut made = thread(&id, "item");
+                            made.project = project.clone();
+                            if *worktree {
+                                made.workspace = Some(Box::new(ftll_protocol::git::Workspace {
+                                    path: format!("/worktrees/{id}"),
+                                    worktree: true,
+                                    parked: None,
+                                    repositories: Vec::new(),
+                                }));
+                            }
                             self.append(at, vec![Event::ThreadCreated { thread: made.clone() }]);
                             self.made.insert(id.clone(), at);
                             self.machines_used.insert(machine.clone());
@@ -510,6 +526,213 @@ impl World {
             .iter()
             .any(|b| b.id == self.batch && b.settled())
     }
+}
+
+#[test]
+fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
+    let mut world = World::new(Collect::None, false);
+    let now = world.now;
+    let first = world.batch.clone();
+    swarm::cancel(world.core(), &first, now).unwrap();
+    let mut docs = world.core().project(&PROJECT.into()).unwrap().unwrap();
+    docs.id = "p-docs".into();
+    docs.name = "docs".into();
+    docs.path = "/docs".into();
+    docs.checkouts.clear();
+    world.append(
+        1,
+        vec![Event::ProjectAdded {
+            project: docs.clone(),
+        }],
+    );
+    world.deliver_all();
+    let config = |projects, expected_revision| named::Command::Repositories {
+        captain: "fanout".into(),
+        projects,
+        expected_revision,
+    };
+    let batch = BatchId("two-repos".into());
+    let launch = wire::Launch {
+        batch: batch.clone(),
+        project: PROJECT.into(),
+        owner: Owner::Named {
+            captain: "fanout".into(),
+        },
+        title: "Update the examples".into(),
+        brief: "Check {key}".into(),
+        items: [("app", None), ("docs", Some(docs.id.clone()))]
+            .into_iter()
+            .map(|(key, project)| ItemSpec {
+                key: key.into(),
+                project,
+                input: None,
+                brief: None,
+            })
+            .collect(),
+        models: Vec::new(),
+        placement: Placement::Any,
+        max_parallel: 2,
+        retry: Retry::default(),
+        collect: Collect::Review,
+        stages: Vec::new(),
+        worktree: false,
+    };
+    // Merely naming a repo in a launch cannot attach it, even if the repo exists.
+    assert!(swarm::launch(world.core(), launch.clone(), "user", now).is_err());
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    let attach = config(vec![docs.id.clone()], 0);
+    captain::apply(world.core(), &"attach".into(), attach.clone(), now).unwrap();
+    assert!(captain::apply(world.core(), &"stale".into(), config(vec![], 0), now).is_err());
+    let mut misplaced = launch.clone();
+    misplaced.placement = Placement::Machines {
+        machines: vec!["sat-1".into()],
+    };
+    assert!(swarm::launch(world.core(), misplaced, "user", now).is_err());
+    let restrict = |runs_on| named::Command::Configure {
+        captain: "fanout".into(),
+        name: None,
+        settings: Box::default(),
+        runs_on: Some(runs_on),
+    };
+    captain::apply(
+        world.core(),
+        &"restrict".into(),
+        restrict(RunsOn::Machines {
+            machines: vec!["sat-1".into()],
+        }),
+        now,
+    )
+    .unwrap();
+    assert!(swarm::launch(world.core(), launch.clone(), "user", now).is_err());
+    captain::apply(world.core(), &"allow".into(), restrict(RunsOn::Any), now).unwrap();
+    swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
+    swarm::launch(world.core(), launch, "user", now).unwrap();
+    assert!(captain::apply(world.core(), &"busy".into(), config(vec![], 1), now).is_err());
+    assert!(
+        captain::apply(
+            world.core(),
+            &"archive".into(),
+            named::Command::Archive {
+                captain: "fanout".into()
+            },
+            now
+        )
+        .is_err()
+    );
+    let initial = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert_eq!(initial.len(), 2);
+    // The swarm's machine list can change after placement but before dispatch.
+    captain::apply(
+        world.core(),
+        &"narrow".into(),
+        restrict(RunsOn::Machines {
+            machines: vec!["sat-1".into()],
+        }),
+        now,
+    )
+    .unwrap();
+    let held = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert_eq!(held, initial[..1]);
+    captain::apply(world.core(), &"restore".into(), restrict(RunsOn::Any), now).unwrap();
+    assert_eq!(swarm::plan::plan(world.core(), now).unwrap().jobs, initial);
+    world.act(initial[1].clone(), true);
+    world.restart();
+    let replay = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert_eq!(replay, initial);
+    for round in 0..2 {
+        let jobs = swarm::plan::plan(world.core(), now).unwrap().jobs;
+        assert_eq!(jobs.len(), 2);
+        for (idx, job) in jobs.into_iter().enumerate() {
+            let Job::Create {
+                project,
+                machine,
+                worktree: true,
+                ..
+            } = &job
+            else {
+                panic!("unisolated worker: {job:?}");
+            };
+            if idx == 0 {
+                assert_eq!(project.as_str(), PROJECT);
+            } else {
+                assert_eq!(project, &docs.id);
+                assert_eq!(machine.as_str(), "sat-2");
+            }
+            world.act(job, false);
+        }
+        world.deliver_all();
+        let jobs = swarm::plan::plan(world.core(), now).unwrap().jobs;
+        assert_eq!(jobs.len(), 2, "each worker gets a brief in round {round}");
+        for job in jobs {
+            assert!(matches!(job, Job::Brief { .. }));
+            world.act(job, false);
+        }
+        world.deliver_all();
+        for at in 0..2 {
+            let completed = std::mem::take(&mut world.sats[at].running);
+            for (thread, run) in completed {
+                world.append(
+                    at,
+                    vec![Event::RunFinished {
+                        thread,
+                        run,
+                        outcome: RunOutcome::Completed,
+                    }],
+                );
+            }
+        }
+        world.deliver_all();
+    }
+    swarm::plan::plan(world.core(), now).unwrap();
+    let done = swarm::snapshot(world.core(), now)
+        .unwrap()
+        .into_iter()
+        .find(|b| b.id == batch)
+        .unwrap();
+    assert!(done.settled());
+    assert_eq!(done.rollup().done, 4);
+    assert_eq!(
+        done.items.iter().filter(|item| item.project == docs.id).count(),
+        2
+    );
+    let lead = captain::snapshot(world.core(), now).unwrap().remove(0);
+    assert_eq!(lead.crew.len(), 2, "only home workers inherit crew membership");
+    captain::apply(world.core(), &"detach".into(), config(vec![], 1), now).unwrap();
+    captain::apply(world.core(), &"attach".into(), attach, now).unwrap();
+    assert!(
+        captain::snapshot(world.core(), now).unwrap()[0]
+            .repositories
+            .is_empty()
+    );
+    // Creating a swarm with an unavailable target must leave no partial swarm behind.
+    let create = |repositories| named::Command::Create {
+        captain: "release".into(),
+        project: PROJECT.into(),
+        name: "Release".into(),
+        settings: Box::default(),
+        runs_on: RunsOn::Any,
+        repositories,
+    };
+    assert!(
+        captain::apply(
+            world.core(),
+            &"missing".into(),
+            create(vec!["unknown".into()]),
+            now
+        )
+        .is_err()
+    );
+    let request = create(vec![docs.id.clone()]);
+    captain::apply(world.core(), &"create-release".into(), request.clone(), now).unwrap();
+    world.restart();
+    captain::apply(world.core(), &"create-release".into(), request, now).unwrap();
+    let release = captain::snapshot(world.core(), now)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id.as_str() == "release")
+        .unwrap();
+    assert_eq!(release.repository_revision, 1);
+    assert_eq!(release.repositories, [docs.id]);
 }
 
 /// What a seed went through, so the run can show its faults were reached.
@@ -798,6 +1021,7 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
         world.core(),
         &"chief".into(),
         named::Command::Create {
+            repositories: Vec::new(),
             captain: chief::ID.into(),
             project: PROJECT.into(),
             name: "Commander".into(),
@@ -906,6 +1130,45 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     let mut launch = swarm::plan::plan(world.core(), now).unwrap().jobs;
     assert_eq!(launch.len(), 1);
     assert!(matches!(launch[0], Job::Create { worktree: true, .. }));
+    let pause = |world: &mut World, paused, expected_revision| {
+        ftll_commander::hub::apply(
+            world.core(),
+            &RequestId(format!("pause-{expected_revision}")),
+            ftll_protocol::hub::Command::Pause {
+                project: PROJECT.into(),
+                paused,
+                expected_revision,
+            },
+            now,
+        )
+    };
+    pause(&mut world, true, 0).unwrap();
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    assert!(
+        ftll_commander::hub::wake::plan(world.core(), now)
+            .unwrap()
+            .actions
+            .is_empty()
+    );
+    pause(&mut world, false, 1).unwrap();
+    // A retried request gets its original answer. A different device with a stale
+    // revision cannot rewind the resume.
+    pause(&mut world, true, 0).unwrap();
+    assert!(
+        ftll_commander::hub::apply(
+            world.core(),
+            &"different-device".into(),
+            ftll_protocol::hub::Command::Pause {
+                project: PROJECT.into(),
+                paused: true,
+                expected_revision: 0
+            },
+            now
+        )
+        .is_err()
+    );
+    assert_eq!(swarm::plan::plan(world.core(), now).unwrap().jobs, launch);
     let task = issue().task.unwrap().seq;
     let entry = queue::snapshot(world.core(), now)
         .unwrap()

@@ -167,6 +167,7 @@ impl State {
                 .collect(),
             brief: "{input}".into(),
             items: vec![swarm::ItemSpec {
+                project: None,
                 key: "Compare".into(),
                 input: Some(text.clone()),
                 brief: None,

@@ -326,7 +326,7 @@ pub(crate) fn plan(core: &mut Core, now: Millis) -> crate::Result<bool> {
         let held = hub::load(core.conn(), &project)?;
         if held
             .as_ref()
-            .is_some_and(|h| h.alert.as_ref().is_some_and(|a| a.kind.stops()))
+            .is_some_and(|h| h.paused || h.alert.as_ref().is_some_and(|a| a.kind.stops()))
         {
             retry()?;
             continue;
@@ -420,6 +420,7 @@ fn assign(
         title: format!("Cleanup for issue #{seq}"),
         brief,
         items: vec![ItemSpec {
+            project: None,
             key: format!("Fix issue #{seq}"),
             input: None,
             brief: None,

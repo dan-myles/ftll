@@ -58,6 +58,10 @@ const TRANSFER_STEP: Cover = Excluded(
 pub const COMMANDS: &[(&str, Cover)] = &[
     ("project.add", Action("project", "add")),
     // Batches (H10): typed, so a thread's batch belongs to its own swarm.
+    (
+        "captain.repositories",
+        Excluded("only a person may extend the set of repositories a swarm can use"),
+    ),
     ("swarm.launch", Action("swarm", "launch")),
     ("swarm.cancel", Action("swarm", "cancel")),
     ("swarm.report", Action("swarm", "report")),
@@ -107,6 +111,10 @@ pub const COMMANDS: &[(&str, Cover)] = &[
         Excluded("the sidebar's drag order, the person's own arrangement"),
     ),
     // Hub finish (H11)
+    (
+        "hub.pause",
+        Excluded("only a person may resume a project swarm they paused"),
+    ),
     (
         "hub.reorder",
         Excluded("the sidebar's drag order of swarms, the person's own arrangement"),

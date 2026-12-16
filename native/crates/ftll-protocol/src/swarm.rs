@@ -62,6 +62,9 @@ pub enum Owner {
 /// One item as launched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemSpec {
+    /// A repository attached to the owning swarm. Omitted means its home project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
     /// Names it in the rollup and the report: a repo, a file, a ticket. Unique in its batch.
     pub key: String,
     /// What fills `{input}` in the batch's brief.
@@ -170,6 +173,7 @@ fn four() -> u32 {
 /// One item to run, after the brief is filled in and models are fanned out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Planned {
+    pub project: ProjectId,
     pub key: String,
     pub model: Option<String>,
     pub brief: String,
@@ -264,6 +268,7 @@ impl Launch {
         let mut keys = std::collections::HashSet::new();
         let mut planned = Vec::with_capacity(self.items.len() * fan);
         for item in &self.items {
+            let project = item.project.as_ref().unwrap_or(&self.project);
             let key = item.key.trim();
             if !plain_key(key) {
                 return Err(format!(
@@ -288,6 +293,7 @@ impl Launch {
             }
             if self.models.is_empty() {
                 planned.push(Planned {
+                    project: project.clone(),
                     key: key.to_owned(),
                     model: None,
                     brief,
@@ -299,6 +305,7 @@ impl Launch {
                         return Err("a model is named with no name".into());
                     }
                     planned.push(Planned {
+                        project: project.clone(),
                         key: key.to_owned(),
                         model: Some(model.to_owned()),
                         brief: brief.clone(),
@@ -400,6 +407,7 @@ impl BatchState {
 /// One item as clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
+    pub project: ProjectId,
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -596,6 +604,7 @@ mod tests {
             items: items
                 .iter()
                 .map(|key| ItemSpec {
+                    project: None,
                     key: (*key).into(),
                     input: Some("x".into()),
                     brief: None,

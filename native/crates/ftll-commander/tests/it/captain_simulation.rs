@@ -137,6 +137,7 @@ impl World {
         }]);
         world.deliver(usize::MAX);
         let create = wire::Command::Create {
+            repositories: Vec::new(),
             captain: id(),
             project: PROJECT.into(),
             name: "Parity".into(),
@@ -672,6 +673,7 @@ fn an_errand_keeps_its_turn_limit_and_result_across_restarts() {
         world.core(),
         &"make-chief".into(),
         wire::Command::Create {
+            repositories: Vec::new(),
             captain: chief.clone(),
             project: PROJECT.into(),
             name: "Construct".into(),
@@ -749,6 +751,7 @@ fn commander_dreams_once_at_four_even_after_a_restart() {
         w.core(),
         &"make-chief".into(),
         wire::Command::Create {
+            repositories: Vec::new(),
             captain: CaptainId("chief".into()),
             project: PROJECT.into(),
             name: "Construct".into(),

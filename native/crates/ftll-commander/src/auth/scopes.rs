@@ -162,6 +162,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Config(command) if command.changes() => Scope::Admin,
         Command::Config(_) => Scope::Read,
         // Named swarms (H7): reading a Drive needs `read`.
+        Command::Captain(command) if command.changes_repositories() => Scope::Admin,
         Command::Captain(command) if !command.changes() => Scope::Read,
         // Batches (H10): reading a report needs `read`.
         Command::Swarm(command) if !command.changes() => Scope::Read,
@@ -355,6 +356,18 @@ mod tests {
         assert_eq!(required(&command(r#"{"command":"machine.list"}"#)), Scope::Read);
         // Fleet UI: anyone follows the fleet; only an admin renames a machine.
         assert_eq!(required(&Request::SubscribeFleet), Scope::Read);
+        assert_eq!(
+            required(&command(
+                r#"{"command":"captain.create","captain":"release","project":"app","name":"Release"}"#
+            )),
+            Scope::Operate
+        );
+        for request in [
+            r#"{"command":"captain.create","captain":"release","project":"app","name":"Release","repositories":["docs"]}"#,
+            r#"{"command":"captain.repositories","captain":"release","projects":["docs"],"expected_revision":0}"#,
+        ] {
+            assert_eq!(required(&command(request)), Scope::Admin, "{request}");
+        }
         assert_eq!(
             required(&command(
                 r#"{"command":"machine.rename","machine":"m","name":"n"}"#

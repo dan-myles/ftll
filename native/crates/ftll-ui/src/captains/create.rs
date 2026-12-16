@@ -192,6 +192,7 @@ impl State {
         let id = new_id(&name, now);
         let command = match &create.making {
             Making::New(project) => wire::Command::Create {
+                repositories: Vec::new(),
                 captain: id.clone(),
                 project: project.clone(),
                 name,

@@ -44,6 +44,8 @@ pub(crate) fn hub() -> Hub {
     Hub {
         project: PROJECT.into(),
         enabled: true,
+        paused: false,
+        pause_revision: 0,
         state: HubState::Working,
         settings: Settings {
             goal: Some(

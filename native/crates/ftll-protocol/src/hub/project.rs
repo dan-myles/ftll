@@ -325,6 +325,11 @@ pub struct Worker {
 pub struct Hub {
     pub project: ProjectId,
     pub enabled: bool,
+    /// A user pause is independent of a circuit breaker and survives a restart.
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub pause_revision: u64,
     pub state: HubState,
     pub settings: Settings,
     /// The PM thread now.

@@ -351,6 +351,7 @@ pub async fn open(commander: &Arc<Commander>) -> Result<(), RpcError> {
         .is_some();
     if !exists {
         let create = captain_wire::Command::Create {
+            repositories: Vec::new(),
             captain: id(),
             project,
             name: "Construct".into(),

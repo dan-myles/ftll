@@ -1239,6 +1239,7 @@ async fn ideas_reach_the_owning_lead_or_ask_once_before_delivery() {
     // not the hub of the project that hosts it, gets the handoff.
     use ftll_protocol::captain::{self, CaptainId, RunsOn};
     app.command(Command::Captain(captain::Command::Create {
+        repositories: Vec::new(),
         captain: CaptainId("localization".into()),
         name: "Localization".into(),
         project: website.id.clone(),

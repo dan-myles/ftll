@@ -70,6 +70,31 @@ impl Job {
         }
     }
 
+    /// A late job for a previous placement must not send a brief to a retired thread.
+    pub(super) fn ready(&self, core: &Core) -> crate::Result<bool> {
+        let (batch, idx, attempt) = match self {
+            Job::Create {
+                batch, idx, attempt, ..
+            }
+            | Job::Brief {
+                batch, idx, attempt, ..
+            } => (batch, *idx, *attempt),
+            Job::Stop { .. } => return Ok(true),
+        };
+        let Some((row, item)) = current(core, batch, idx, attempt)? else {
+            return Ok(false);
+        };
+        let same = match self {
+            Job::Create { machine, project, .. } => {
+                item.thread.is_none() && item.machine.as_ref() == Some(machine) && item.project == *project
+            }
+            Job::Brief { thread, .. } => !item.briefed && item.thread.as_ref() == Some(thread),
+            Job::Stop { .. } => unreachable!(),
+        };
+        let allowed = super::held_to(core, &row)?;
+        Ok(same && permits(allowed.as_deref(), &item) && dispatching(core, &row)?)
+    }
+
     /// Its command, under the request id made from its item's try, and how it is delivered.
     pub fn command(&self) -> (RequestId, Command, Delivery) {
         let request = RequestId(self.key());
@@ -143,6 +168,7 @@ struct Fleet {
     online: HashMap<MachineId, bool>,
     gone_since: HashMap<MachineId, Millis>,
     ours: HashMap<MachineId, u32>,
+    settings: ftll_protocol::settings::Values,
 }
 
 impl Fleet {
@@ -170,6 +196,7 @@ impl Fleet {
             online,
             gone_since,
             ours,
+            settings: crate::settings::store::load(core.conn())?,
         })
     }
 
@@ -195,29 +222,58 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     Ok(plan)
 }
 
+fn dispatching(core: &Core, batch: &Row) -> crate::Result<bool> {
+    if batch.owner == Owner::Project
+        && crate::hub::load(core.conn(), &batch.project)?.is_some_and(|h| h.paused)
+    {
+        return Ok(false);
+    }
+    crate::feedback::cleanup::may_start(core.conn(), &batch.id)
+}
+
+fn permits(allowed: Option<&[MachineId]>, item: &ItemRow) -> bool {
+    allowed.is_none_or(|machines| item.machine.as_ref().is_some_and(|m| machines.contains(m)))
+}
+
 fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut Plan) -> crate::Result<()> {
+    let allowed = super::held_to(core, batch)?;
     // What the working items' threads say.
     for item in items(core.conn(), &batch.id)?
         .into_iter()
         .filter(|i| i.state.at_work())
     {
-        plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
+        // A narrower machine list applies to every worker that has yet to start.
+        if item.state == ItemState::Starting && !item.briefed && !permits(allowed.as_deref(), &item) {
+            if let Some(thread) = &item.thread {
+                retire(core, thread, now)?;
+            }
+            requeue(core, &item, "the swarm’s allowed machines changed")?;
+            plan.changed = true;
+        } else {
+            plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
+        }
     }
-    if !crate::feedback::cleanup::may_start(core.conn(), &batch.id)? {
+    if !dispatching(core, batch)? {
         plan.changed |= settle(core, &batch.id, now)?;
         return Ok(());
     }
     // Room under max_parallel goes to the queued items, in order.
     let mut rows = items(core.conn(), &batch.id)?;
+    let mut candidates = HashMap::new();
     let mut working = rows.iter().filter(|i| i.state.at_work()).count() as u32;
     for item in rows.iter_mut().filter(|i| i.state == ItemState::Queued) {
         if working >= batch.max_parallel {
             break;
         }
-        let Some(machine) = pick(core, batch, fleet)? else {
+        let held = match candidates.entry(&item.project) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(core.checkouts(&item.project)?),
+        };
+        let Some(machine) = pick(held, allowed.as_deref(), fleet) else {
             // No machine to put it on now: looked at again shortly, and when one comes.
             plan.at(now + RETRY_MS);
-            break;
+            // A different repository may already have a free checkout.
+            continue;
         };
         let changed = core.conn().execute(
             "UPDATE swarm_items SET state = 'starting', machine = ?4, started = coalesce(started, ?5)
@@ -240,7 +296,7 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
                 batch: batch.id.clone(),
                 idx: item.idx,
                 attempt: item.attempt,
-                project: batch.project.clone(),
+                project: item.project.clone(),
                 title: title(batch, item),
                 model: item.model.clone(),
                 machine: machine.clone(),
@@ -275,18 +331,19 @@ fn title(batch: &Row, item: &ItemRow) -> String {
 }
 
 /// The least busy online machine this batch may use that holds a checkout of its project.
-fn pick(core: &Core, batch: &Row, fleet: &Fleet) -> crate::Result<Option<MachineId>> {
-    let held = core.checkouts(&batch.project)?;
-    let allowed = super::held_to(core, batch)?;
-    Ok(held
-        .into_iter()
+fn pick(held: &[crate::placement::Held], allowed: Option<&[MachineId]>, fleet: &Fleet) -> Option<MachineId> {
+    held.iter()
         .filter(|h| h.online && fleet.is_online(&h.machine))
-        .filter(|h| allowed.as_ref().is_none_or(|a| a.contains(&h.machine)))
+        .filter(|h| allowed.is_none_or(|a| a.contains(&h.machine)))
+        .filter(|h| {
+            let roles = ftll_protocol::fleet::roles(&fleet.settings, &h.machine);
+            roles.threads && !roles.cordon
+        })
         .min_by_key(|h| {
             let ours = fleet.ours.get(&h.machine).copied().unwrap_or_default();
-            (h.running.max(ours), ours, h.machine.clone())
+            (h.running.max(ours), ours, &h.machine)
         })
-        .map(|h| h.machine))
+        .map(|h| h.machine.clone())
 }
 
 /// `thread`'s running turn, if it has one.
@@ -511,9 +568,16 @@ fn done(core: &mut Core, batch: &Row, item: &ItemRow, thread: &ThreadId, now: Mi
             && let Some((key, brief)) = next
         {
             tx.execute(
-                "INSERT INTO swarm_items (batch, idx, key, model, brief, state)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'queued')",
-                params![item.batch.as_str(), item.idx + offset, key, item.model, brief],
+                "INSERT INTO swarm_items (batch, idx, key, model, brief, state, project)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)",
+                params![
+                    item.batch.as_str(),
+                    item.idx + offset,
+                    key,
+                    item.model,
+                    brief,
+                    item.project.as_str()
+                ],
             )?;
         }
         Ok(())
@@ -599,6 +663,9 @@ fn report(
         }
         text.push_str(&format!(" · {}\n\n", item.state.name()));
         let mut meta = Vec::new();
+        if item.project != batch.project {
+            meta.push(format!("project {}", item.project));
+        }
         if let Some(machine) = &item.machine {
             meta.push(format!("on {machine}"));
         }
@@ -620,7 +687,7 @@ fn report(
             _ => text.push_str("No answer.\n"),
         }
         if let Some(thread) = &item.thread {
-            let made = artifacts(conn, &batch.project, thread)?;
+            let made = artifacts(conn, &item.project, thread)?;
             if !made.is_empty() {
                 text.push_str(&format!("\nArtifacts: {}\n", made.join(", ")));
             }
@@ -769,6 +836,25 @@ pub fn record(
                 return Ok(true);
             }
             match outcome {
+                Ok(Reply::Thread { thread })
+                    if thread.project != item.project
+                        || thread.machine.as_ref().is_some_and(|m| m != machine)
+                        || thread
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|w| !w.repositories.is_empty())
+                        || (row.worktree && !thread.workspace.as_ref().is_some_and(|w| w.worktree)) =>
+                {
+                    give_up(
+                        core,
+                        &row,
+                        &item,
+                        "the worker did not get the requested repository and workspace",
+                        false,
+                        now,
+                    )?;
+                    Ok(true)
+                }
                 Ok(Reply::Thread { thread }) => {
                     let id = thread.id.clone();
                     let captain = match &row.owner {
@@ -787,8 +873,8 @@ pub fn record(
                             params![id.as_str(), batch.as_str(), idx, attempt, now],
                         )?;
                         crate::feedback::cleanup::created(tx, batch, &id, now)?;
-                        // Its threads join its named swarm's.
-                        if let Some(captain) = &captain {
+                        // A task outside the home project never inherits access to the lead’s Drive or crew.
+                        if item.project == row.project && let Some(captain) = &captain {
                             tx.execute(
                                 "INSERT OR IGNORE INTO captain_crew (thread, captain, member, at) VALUES (?1, ?2, 1, ?3)",
                                 params![id.as_str(), captain.as_str(), now],
