@@ -48,4 +48,14 @@ if ! $jscpd --min-tokens 70 --min-lines 8 --format rust --threshold 1 --reporter
     fail "More than 1% of the Rust is copied; run jscpd with --reporters console to see where:"
 fi
 
+# 5. RpcError's constructors, not a module's own copy: modules each defined
+#    `fn internal(error) -> RpcError` and `fn bad(message) -> RpcError` (60 copies on 2026-12-16).
+#    Use `RpcError::internal` and `RpcError::bad_request`. A ratchet: the copies left (in files
+#    other branches were editing) may only go down; lower the number as they go.
+copies=$(git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs' | wc -l | tr -d ' ')
+if [ "$copies" -gt 39 ]; then
+    fail "A module defines its own RpcError constructor ($copies copies, 39 allowed); use RpcError::internal or RpcError::bad_request:"
+    git grep -nE 'fn (internal\(error: impl std::fmt::Display\) -> RpcError|bad\(message: impl Into<String>\) -> RpcError)' -- '*.rs' >&2
+fi
+
 exit $failed
