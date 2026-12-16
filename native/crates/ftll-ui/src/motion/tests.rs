@@ -2354,12 +2354,14 @@ fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden(
         let image = rt.state.motion.routes.header.image();
         if reduced {
             assert!(image.is_none());
+            assert!(rt.find("header-still").is_some());
         } else {
             let image = image.unwrap();
             image.wait().unwrap();
             assert_eq!(image.frame_count(), 60);
             rt.frame(0.);
             assert!(rt.state.motion.routes.header.playing());
+            assert!(rt.find("header-sweep").is_some());
         }
         let builds = || crate::sidebar::BUILDS.with(std::cell::Cell::get);
         let before = builds();
@@ -2380,6 +2382,7 @@ fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden(
         assert_eq!(builds(), before);
         rt.frame(3.);
         assert!(rt.state.motion.routes.header.image().is_none());
+        assert!(rt.find("header-still").is_some());
         assert_eq!(rt.next_wake(), None);
         connect(&mut rt);
         assert!(

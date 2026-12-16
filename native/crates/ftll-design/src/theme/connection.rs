@@ -30,7 +30,7 @@ fn dots(th: &Theme) -> &'static Pixels {
     })
 }
 
-pub fn field(th: &Theme, flow: impl FnOnce() -> Option<El>) -> Option<El> {
+pub fn field(th: &Theme, flow: Option<&Mercury>, sweep: bool, waker: Option<&rune::Waker>) -> Option<El> {
     let strength = match th.texture {
         Texture::Off => return None,
         Texture::Quiet => 0.45,
@@ -49,13 +49,27 @@ pub fn field(th: &Theme, flow: impl FnOnce() -> Option<El>) -> Option<El> {
                     .h_full()
                     .opacity(0.045 * strength),
             )
-            .children(flow().map(|strand| {
-                strand
+            .children(flow.map(|flow| {
+                let animate = sweep && !th.reduced_motion;
+                // The still is the loop boundary. Replace only the texture
+                // there so the field never fades through empty ground.
+                let key = if animate && flow.playing() {
+                    "header-sweep"
+                } else {
+                    "header-still"
+                };
+                let strand = el()
+                    .key(key)
+                    .pixels(flow.pixels(animate, waker))
+                    .w_full()
+                    .h_full();
+                el().role("presentation")
                     .key("connection-flow")
                     .absolute(0., 12.)
                     .w_full()
                     .h(70.)
                     .opacity(0.55 * strength)
+                    .child(super::motion::replace(strand))
             })),
     )
 }
@@ -151,7 +165,7 @@ impl Mercury {
 
     /// The live map samples several regions of one texture. A quiet route
     /// always uses its still, even when another route is carrying traffic.
-    pub fn pixels(&self, animate: bool, waker: Option<&rune::Waker>) -> &Pixels {
+    fn pixels(&self, animate: bool, waker: Option<&rune::Waker>) -> &Pixels {
         if animate {
             let image = self.image.get_or_init(|| {
                 let wake = waker.cloned().unwrap_or_else(|| std::sync::Arc::new(|| {}));
@@ -301,7 +315,7 @@ impl FittedArm {
         })
     }
 
-    pub fn draw(&self, pixels: &Pixels) -> El {
+    pub fn draw(&self, map: &Mercury, active: bool, waker: Option<&rune::Waker>) -> El {
         let [x, y] = self.arm.start;
         let (dx, dy) = (self.arm.end[0] - x, self.arm.end[1] - y);
         let (w, h) = ((dx.abs() + 24.) * self.sx, (dy.abs() + 24.) * self.sy);
@@ -309,7 +323,7 @@ impl FittedArm {
         let top = (y + dy * 0.5) * self.sy - h * 0.5;
         el().role("presentation")
             .pixels_wrap(
-                pixels,
+                map.pixels(active, waker),
                 [-left, -top, 1100. * self.sx, 730. * self.sy],
                 rune::PixelsWrap::Extend,
             )

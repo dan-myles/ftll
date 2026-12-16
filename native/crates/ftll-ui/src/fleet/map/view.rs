@@ -222,12 +222,12 @@ pub fn view(s: &State, th: &Theme) -> El {
         } else if rect[2] > 0. {
             // Wait for the first measured stage before placing a texture.
             // The placeholder extent is only for the initial layout pass.
-            let pixels = s
-                .motion
-                .routes
-                .map
-                .pixels(rate > 0 && !reduced, s.motion.waker.as_ref());
-            strands.push(arm.draw(pixels).key(format!("map-route-{}", p.node.key())));
+            let strand = arm.draw(
+                &s.motion.routes.map,
+                rate > 0 && !reduced,
+                s.motion.waker.as_ref(),
+            );
+            strands.push(strand.key(format!("map-route-{}", p.node.key())));
         }
         if let Some(l) = link.filter(|_| p.online) {
             // A label hangs below the upper peer. Leave room for it.
