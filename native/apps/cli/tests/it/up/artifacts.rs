@@ -7,8 +7,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use super::WAIT;
-use super::construct::{activate, capture, fleet};
-use super::macos::Desktop;
+use super::construct::{capture, fleet, open_desktop};
 use super::swarm_ui::start_lead;
 use crate::e2e_captain::project;
 use crate::e2e_composer::PIXEL;
@@ -96,17 +95,17 @@ async fn review_and_share_a_revision() {
     }))
     .await
     .unwrap();
-    let mut desktop = Desktop::open_at(&root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    let mut desktop = open_desktop(&root, addr).await;
     desktop
         .click("main", &format!("orchestrator-{}", garden.id))
         .await;
     desktop.click("main", "panel-tab-swarm-artifacts").await;
     desktop.click("main", "artifact-row-plan").await;
     capture(&mut desktop, "artifact-text", "review").await;
-    activate(&mut desktop, "artifact-share").await;
+    desktop.click("main", "artifact-share").await;
     capture(&mut desktop, "share-comments", "share").await;
-    activate(&mut desktop, "share-comments").await;
-    activate(&mut desktop, "share-create").await;
+    desktop.click("main", "share-comments").await;
+    desktop.click("main", "share-create").await;
     capture(&mut desktop, "share-revoke", "shared").await;
     let check = || {
         Command::Artifact(artifact::Command::Share {
@@ -124,22 +123,22 @@ async fn review_and_share_a_revision() {
             ..
         }))
     ));
-    activate(&mut desktop, "share-revoke").await;
+    desktop.click("main", "share-revoke").await;
     desktop.wait("main", "share-create").await;
-    activate(&mut desktop, "share-cancel").await;
+    desktop.click("main", "share-cancel").await;
     assert!(matches!(
         app.command(check()).await,
         Ok(Reply::Artifact(artifact::Reply::Share { link: None, .. }))
     ));
-    activate(&mut desktop, "artifact-expand").await;
+    desktop.click("main", "artifact-expand").await;
     capture(&mut desktop, "artifact-picker", "expanded").await;
-    activate(&mut desktop, "artifact-picker").await;
+    desktop.click("main", "artifact-picker").await;
     capture(&mut desktop, "artifact-picker-list", "picker").await;
-    activate(&mut desktop, "artifact-row-bench").await;
+    desktop.click("main", "artifact-row-bench").await;
     capture(&mut desktop, "artifact-json-$.build.count", "json").await;
-    activate(&mut desktop, "artifact-expand").await;
+    desktop.click("main", "artifact-expand").await;
     for (slug, name) in [("shot", "image"), ("report", "html")] {
-        activate(&mut desktop, &format!("artifact-row-{slug}")).await;
+        desktop.click("main", &format!("artifact-row-{slug}")).await;
         desktop.wait("main", &format!("artifact-document-{slug}-1")).await;
         capture(&mut desktop, "artifact-picture", name).await;
     }

@@ -163,10 +163,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
             .child(field(
                 th,
                 localized!(th, "View link", "Enlace de lectura"),
-                format!(
-                    "{}/shared/••••••••",
-                    url.split("/shared/").next().unwrap_or_default()
-                ),
+                "••••••••/shared/••••••••".to_owned(),
                 true,
             ))
             .child(text::line(th, details, brand::BODY).color(p.foreground))
