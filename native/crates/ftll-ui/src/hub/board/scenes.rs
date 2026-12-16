@@ -70,6 +70,7 @@ fn tasks() -> Vec<Task> {
         round: 2,
         cap: 2,
         waiting: true,
+        ask: 3,
     });
     t.status = TaskStatus::InProgress;
     t.lease = Some(lease("Board pages", "this-mac", 18));
@@ -89,6 +90,7 @@ fn tasks() -> Vec<Task> {
         round: 1,
         cap: 2,
         waiting: false,
+        ask: 0,
     });
     list.push(t);
     list.push(task(

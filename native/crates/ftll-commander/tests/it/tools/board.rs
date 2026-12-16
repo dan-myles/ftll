@@ -193,6 +193,28 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
         .await;
         assert!(!error, "{text}");
         assert_eq!(json_of(&text)["task"]["review"]["round"], round + 1);
+        if round == 0 {
+            let page = page_until(&mut app, &follow, |p| {
+                status_of(p, 2) == Some(TaskStatus::InReview)
+            })
+            .await;
+            let task = page.tasks.iter().find(|t| t.seq == 2).unwrap();
+            let changes = Command::Board(board::Command::ReviewChanges {
+                project: project.id.clone(),
+                seq: 2,
+                expected_round: 1,
+                expected_ask: task.review.as_ref().unwrap().ask,
+                expected_updated: task.updated_at,
+                body: "Rename the field.".into(),
+            });
+            assert_eq!(app.command(changes.clone()).await, Ok(Reply::Accepted));
+            assert_eq!(
+                app.command(changes).await.unwrap_err().code,
+                ftll_protocol::ErrorCode::Conflict
+            );
+            page_until(&mut app, &follow, |p| status_of(p, 2) == Some(TaskStatus::Todo)).await;
+            continue;
+        }
         let (text, error) = board_tool(
             &mut app,
             &commander,
@@ -215,6 +237,67 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
     assert!(error && text.contains("A person must grant another"), "{text}");
     let page = page_until(&mut app, &follow, |page| page.waiting == 1).await;
     assert_eq!(status_of(&page, 2), Some(TaskStatus::InProgress));
+    let old_ask = commander
+        .read(|core| ftll_commander::queue::snapshot(core, ftll_store::now()))
+        .await
+        .unwrap()
+        .0
+        .entries
+        .into_iter()
+        .find(|e| e.key.starts_with("board:grant:"))
+        .unwrap()
+        .key;
+    let held = page.tasks.iter().find(|t| t.seq == 2).unwrap();
+    let changes = |body: &str| {
+        Command::Board(board::Command::ReviewChanges {
+            project: project.id.clone(),
+            seq: 2,
+            expected_round: 2,
+            expected_ask: held.review.as_ref().unwrap().ask,
+            expected_updated: held.updated_at,
+            body: body.into(),
+        })
+    };
+    assert!(app.command(changes("  ")).await.is_err());
+    assert_eq!(
+        app.command(changes("Check narrow layouts.")).await,
+        Ok(Reply::Accepted)
+    );
+    let updated = page_until(&mut app, &follow, |p| {
+        p.waiting == 0 && status_of(p, 2) == Some(TaskStatus::InProgress)
+    })
+    .await;
+    let task = updated.tasks.iter().find(|t| t.seq == 2).unwrap();
+    assert_eq!(task.lease.as_ref().unwrap().thread, loser.id);
+    assert_eq!(task.review.as_ref().unwrap().cap, board::REVIEW_CAP);
+    let holder = [&one, &two][lost];
+    until("the holder to receive the review note", async || {
+        holder
+            .backend
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.starts_with(board::NOTICE_OPEN) && m.contains("Check narrow layouts."))
+            .then_some(())
+    })
+    .await;
+    let (_, refused) = board_tool(&mut app, &commander, loser, third.clone()).await;
+    assert!(refused);
+    let next = page_until(&mut app, &follow, |p| p.waiting == 1).await;
+    let repeated = next.tasks.iter().find(|t| t.seq == 2).unwrap();
+    let stale_note = Command::Board(board::Command::ReviewChanges {
+        project: project.id.clone(),
+        seq: 2,
+        expected_round: 2,
+        expected_ask: held.review.as_ref().unwrap().ask,
+        expected_updated: repeated.updated_at,
+        body: "Old note".into(),
+    });
+    assert_eq!(
+        app.command(stale_note).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
     // No agent can grant it: the tool has no such action.
     let (text, error) = board_tool(
         &mut app,
@@ -236,6 +319,26 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
         .find(|e| e.key.starts_with("board:grant:"))
         .cloned()
         .unwrap_or_else(|| panic!("the grant waits in the queue: {:?}", queue.entries));
+    assert_ne!(entry.key, old_ask);
+    let stale_grant = Command::Board(board::Command::ReviewGrant {
+        project: project.id.clone(),
+        seq: 2,
+        ask: held.review.as_ref().unwrap().ask,
+    });
+    assert_eq!(
+        app.command(stale_grant).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    let stale = Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry: old_ask,
+        answer: ftll_protocol::queue::Answer::Text {
+            text: "Grant another round".into(),
+        },
+    });
+    assert_eq!(
+        app.command(stale).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
     assert_eq!(entry.options, ["Grant another round"]);
     let grant = Command::Queue(ftll_protocol::queue::Command::Answer {
         entry: entry.key.clone(),

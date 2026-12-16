@@ -119,6 +119,9 @@ pub struct Review {
     /// A worker asked for a round past the cap: it waits on a person's grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    /// Identifies a particular request for another round, even at an unchanged cap.
+    #[serde(default)]
+    pub ask: u64,
 }
 
 /// The most waiting items a [`Summary`] lists.
@@ -404,7 +407,17 @@ pub enum Command {
     },
     /// Let a task go one more review round past its cap. Only a person can.
     #[serde(rename = "board.review_grant")]
-    ReviewGrant { project: ProjectId, seq: u64 },
+    ReviewGrant { project: ProjectId, seq: u64, ask: u64 },
+    /// Return this revision for changes, with a review note. Does not grant another round.
+    #[serde(rename = "board.review_changes")]
+    ReviewChanges {
+        project: ProjectId,
+        seq: u64,
+        expected_round: u32,
+        expected_ask: u64,
+        expected_updated: Millis,
+        body: String,
+    },
     #[serde(rename = "board.post")]
     Post {
         project: ProjectId,
@@ -429,6 +442,7 @@ impl Command {
             Command::TaskCreate { project, .. }
             | Command::TaskSetStatus { project, .. }
             | Command::ReviewGrant { project, .. }
+            | Command::ReviewChanges { project, .. }
             | Command::Post { project, .. } => project,
         }
     }
@@ -493,6 +507,7 @@ mod tests {
         let command = crate::Command::Board(Command::ReviewGrant {
             project: "p1".into(),
             seq: 3,
+            ask: 1,
         });
         let wire = serde_json::to_value(&command).unwrap();
         assert_eq!(wire["command"], "board.review_grant");

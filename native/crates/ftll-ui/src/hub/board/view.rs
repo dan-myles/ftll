@@ -531,6 +531,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             )),
     ];
     if let Some(review) = task.review.as_ref().filter(|r| r.waiting) {
+        let ask = review.ask;
         body.push(
             // Waiting on you looks the same everywhere: the approval's bracketed card.
             motion::unfold(crate::approvals::waiting_request(th, "board-grant-card".into()))
@@ -547,7 +548,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .child(
                 row().gap(space::X2).child(
                     theme::button(th, "board-grant", th.tr("Grant another round"), Tone::Primary)
-                        .on_press(move |s: &mut State| s.board_grant(seq)),
+                        .on_press(move |s: &mut State| s.board_grant(seq, ask)),
                 ),
             ),
         );

@@ -283,7 +283,23 @@ fn run_seed(seed: u64) -> Result<(), String> {
                 seq: pick(&mut rng),
                 summary: "stuck".into(),
             },
-            75..80 => Op::Grant { seq: pick(&mut rng) },
+            75..80 => {
+                let seq = pick(&mut rng);
+                let (ask, round, updated) = before
+                    .get(&seq)
+                    .map_or((0, 0, 0), |(r, _)| (r.review.ask, r.review.round, r.updated));
+                if roll == 75 {
+                    Op::ReviewChanges {
+                        seq,
+                        expected_round: round,
+                        expected_ask: ask,
+                        expected_updated: updated,
+                        body: "Revise the heading.".into(),
+                    }
+                } else {
+                    Op::Grant { seq, ask }
+                }
+            }
             80..84 => Op::SetStatus {
                 seq: pick(&mut rng),
                 status: [TaskStatus::Cancelled, TaskStatus::Todo, TaskStatus::Done][rng.below(3) as usize],
@@ -380,11 +396,11 @@ fn run_seed(seed: u64) -> Result<(), String> {
             }
         }
         // Grants: a person's only.
-        if let Op::Grant { .. } = &op
+        if let Op::Grant { .. } | Op::ReviewChanges { .. } = &op
             && who != Who::User
             && answer.is_ok()
         {
-            problems.push(format!("{step}: an agent granted a review round"));
+            problems.push(format!("{step}: an agent decided a review"));
         }
         // Unblocking: every task that lost its last open blocker this step is named.
         let freed: Vec<u64> = after

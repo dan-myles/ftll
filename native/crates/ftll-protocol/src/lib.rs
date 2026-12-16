@@ -329,7 +329,8 @@ use serde::{Deserialize, Serialize};
 /// 138: Include reviewed comments in a read-only artifact link on request.
 /// 139: report database copies and let admins export and download a saved backup.
 /// 140: A portable helper can report the previous host and its last successful use.
-pub const PROTOCOL_VERSION: u32 = 140;
+/// 141: request changes on a Board review and bind each grant to its request.
+pub const PROTOCOL_VERSION: u32 = 141;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
