@@ -385,11 +385,21 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         .1;
     let mut runs = [Duration::ZERO; 3];
     for run in &mut runs {
-        let mut rt = window(setup);
+        let mut rt = window(|s| {
+            if name == "files-image" {
+                s.files.set_waker(std::sync::Arc::new(|| {}));
+            }
+            setup(s);
+        });
         rt.set_viewport(size, 2.);
         let start = Instant::now();
         rt.frame(0.);
         let first = start.elapsed();
+        // Virtual frames can outrun the worker. Measure the paint that picks up
+        // the decoded image, leaving the worker's wait outside the frame.
+        if let Some(image) = rt.state.files.viewer.as_ref().and_then(|v| v.image.as_ref()) {
+            image.wait().unwrap();
+        }
         let mut frames = Vec::with_capacity(120);
         for _ in 0..120 {
             let start = Instant::now();
