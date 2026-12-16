@@ -2,7 +2,7 @@
 //! side panel, or one issue's page. Every value comes from the design tokens.
 
 use crate::i18n::Translate;
-use ftll_protocol::feedback::{Issue, Report, Scope, Sort, Stats, Status, Summary, Triage};
+use ftll_protocol::feedback::{Cleanup, Issue, Report, Scope, Sort, Stats, Status, Summary, Triage};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::{priority_name, status_mark, status_name};
@@ -269,6 +269,102 @@ fn filters(s: &State, th: &Theme) -> El {
         )
 }
 
+fn route_mark(issue: &Summary) -> theme::Status {
+    match issue.cleanup {
+        Some(Cleanup::Activation { .. } | Cleanup::NeedsYou { .. }) => theme::Status::Waiting,
+        Some(Cleanup::Queued) => theme::Status::Idle,
+        Some(Cleanup::Fixing { .. }) => theme::Status::Running,
+        Some(Cleanup::Fixed { .. }) => theme::Status::Done,
+        None => status_mark(issue.status),
+    }
+}
+
+fn route_name(th: &Theme, route: &Cleanup) -> String {
+    match route {
+        Cleanup::Activation { .. } => localized!(th, "Waiting for activation", "Pendiente de activación"),
+        Cleanup::Queued => localized!(th, "Queued for cleanup", "En cola para corregir"),
+        Cleanup::Fixing { .. } => localized!(th, "Being fixed", "En reparación"),
+        Cleanup::Fixed { pr, .. } => {
+            let number = pr.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+            localized!(th, "Fixed in PR #{number}", "Corregido en el PR #{number}")
+        }
+        Cleanup::NeedsYou { .. } => localized!(th, "Needs you", "Requiere tu atención"),
+    }
+}
+
+fn cleanup_control(s: &State, th: &Theme, issue: &Summary) -> El {
+    let name = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == issue.project)
+        .map_or(issue.project.as_str(), |p| p.name.as_str());
+    let label = localized!(
+        th,
+        "Automatic cleanup for {name}",
+        "Corrección automática para {name}"
+    );
+    let mut line = row()
+        .w_full()
+        .key("issue-cleanup")
+        .center_y()
+        .gap(space::X3)
+        .flex_wrap();
+    if let Some(route) = &issue.cleanup {
+        line = match route {
+            Cleanup::Queued => line,
+            Cleanup::Activation { entry } | Cleanup::NeedsYou { entry } => {
+                let key = entry.clone();
+                line.child(
+                    theme::button(
+                        th,
+                        "issue-decision",
+                        &localized!(th, "Review decision", "Revisar decisión"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| {
+                        s.close_feedback();
+                        s.sidebar.view = crate::sidebar::View::Inbox;
+                        s.open_entry(key.clone());
+                    }),
+                )
+            }
+            Cleanup::Fixing { thread } => {
+                let thread = thread.clone();
+                line.child(
+                    theme::button(th, "issue-worker", th.tr("Open thread"), Tone::Secondary)
+                        .on_press(move |s: &mut State| s.open_reporting_thread(thread.clone())),
+                )
+            }
+            Cleanup::Fixed { pr, .. } => {
+                let pr = pr.clone();
+                line.child(
+                    theme::button(
+                        th,
+                        "issue-fix",
+                        &localized!(th, "Open PR", "Abrir PR"),
+                        Tone::Secondary,
+                    )
+                    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.open_link(&pr, tx)),
+                )
+            }
+        };
+    }
+    line.child(el().grow(1.0))
+        .child(
+            text::clipped(th, &label, text::UI)
+                .color(th.ink2)
+                .min_w(0.0)
+                .shrink(),
+        )
+        .child(
+            parts::switch(th, "issue-auto", issue.automatic_cleanup)
+                .label(label)
+                .on_press(State::toggle_cleanup),
+        )
+}
+
 /// `#12` in mono, a priority, the reporter and what else there is: a row's second line.
 fn meta(th: &Theme, issue: &Summary) -> El {
     let mut line = row()
@@ -276,6 +372,15 @@ fn meta(th: &Theme, issue: &Summary) -> El {
         .gap(space::X2)
         .center_y()
         .flex_wrap()
+        .children(issue.cleanup.as_ref().map(|route| {
+            text::line(th, route_name(th, route), text::UI_STRONG).color(
+                if matches!(route, Cleanup::Activation { .. } | Cleanup::NeedsYou { .. }) {
+                    th.status(theme::Status::Waiting)
+                } else {
+                    th.ink2
+                },
+            )
+        }))
         .child(text::line(th, &issue.reporter, text::UI).color(th.ink3));
     // Motion (A1): another report of the same issue (dedup) ticks its count up in place.
     if issue.reports > 1 {
@@ -338,7 +443,7 @@ fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
                 .color(th.ink3)
                 .min_w(36.0),
         )
-        .child(parts::mark(th, status_mark(issue.status)))
+        .child(parts::mark(th, route_mark(issue)))
         .child(text::line(th, format!("P{}", issue.priority), text::CODE).color(th.ink2))
         .child(
             text::clipped(th, &issue.title, text::UI_STRONG)
@@ -650,6 +755,7 @@ fn report_row(s: &State, th: &Theme, n: usize, report: &Report) -> El {
 fn task_control(th: &Theme, issue: &Issue) -> El {
     let summary = &issue.summary;
     match &summary.task {
+        None if !summary.status.is_open() || summary.cleanup.is_some() => el(),
         None => theme::button(th, "issue-make-task", th.tr("Make a task"), Tone::Secondary)
             .on_press(State::make_feedback_task),
         Some(task) => {
@@ -699,6 +805,10 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
         .map(|status| th.tr(status_name(*status)))
         .collect();
     let priorities = ["P0", "P1", "P2", "P3"];
+    let state = summary.cleanup.as_ref().map_or_else(
+        || th.tr(status_name(summary.status)).to_owned(),
+        |route| route_name(th, route),
+    );
     let mut page = col()
         .key(format!("issue-page-{}", summary.seq))
         .w_full()
@@ -720,12 +830,8 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                 // Motion (A1): a triaged status replaces the last in place.
                 .child(motion::swap(
                     "issue-state",
-                    summary.status.name(),
-                    row().child(parts::state(
-                        th,
-                        status_mark(summary.status),
-                        th.tr(status_name(summary.status)),
-                    )),
+                    &state,
+                    row().child(parts::state(th, route_mark(summary), &state)),
                 )),
         )
         .child(
@@ -811,6 +917,7 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                 ),
         );
     page = page
+        .child(cleanup_control(s, th, summary))
         .child(triage)
         .child(block(
             th,

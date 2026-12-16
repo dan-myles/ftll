@@ -161,7 +161,7 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     press(&mut rt, "issue-make-task");
     let (_, command) = recorder.last();
     assert!(
-        matches!(command, Command::Feedback(wire::Command::Task { seq: 14, ref project }) if project.as_str() == "prj_ftll")
+        matches!(command, Command::Feedback(wire::Command::Task { seq: 14, ref project }) if project.as_str() == "p-ftll")
     );
 
     // A report's thread opens, leaving the screen.
@@ -171,4 +171,69 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
         rt.state.selected.as_ref().map(ThreadId::as_str),
         Some("thr_studio")
     );
+}
+
+#[test]
+fn cleanup_actions_open_the_bound_decision_worker_and_fix_and_wait_for_the_setting() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| super::scenes::activation(s));
+    step(&mut rt);
+    assert!(rt.find("issue-make-task").is_none());
+    press(&mut rt, "issue-auto");
+    let (request, sent) = recorder.last();
+    assert!(
+        matches!(sent, Command::Feedback(wire::Command::Cleanup { project, enabled: false }) if project.as_str() == "p-ftll")
+    );
+    assert!(
+        rt.state
+            .feedback
+            .issue
+            .as_ref()
+            .unwrap()
+            .summary
+            .automatic_cleanup
+    );
+    answer(&mut rt, request, Reply::Accepted);
+    let (get, cmd) = recorder.last();
+    assert!(matches!(cmd, Command::Feedback(wire::Command::Get { seq: 14 })));
+    let mut off = super::scenes::issue();
+    off.summary.automatic_cleanup = false;
+    answer(&mut rt, get, Reply::Feedback(wire::Reply::Issue(Box::new(off))));
+    assert!(
+        !rt.state
+            .feedback
+            .issue
+            .as_ref()
+            .unwrap()
+            .summary
+            .automatic_cleanup
+    );
+    rt.update(|s, _| {
+        super::scenes::activation(s);
+        crate::queue::scenes::pending_cleanup(s);
+    });
+    step(&mut rt);
+    press(&mut rt, "issue-decision");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("cleanup:activate:1"));
+    assert!(!rt.state.feedback.open);
+    assert!(rt.find("decision-summary").is_some());
+    press(&mut rt, "queue-option-0");
+    assert!(
+        matches!(recorder.last().1, Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry, answer: ftll_protocol::queue::Answer::Text {text}
+    }) if entry == "cleanup:activate:1" && text == "Activate cleanup")
+    );
+
+    let (mut rt, _) = runtime();
+    rt.update(|s, _| super::scenes::fixing(s));
+    step(&mut rt);
+    press(&mut rt, "issue-worker");
+    assert_eq!(
+        rt.state.selected.as_ref().map(ThreadId::as_str),
+        Some("thr_studio")
+    );
+    rt.update(|s, _| super::scenes::fixed(s));
+    step(&mut rt);
+    press(&mut rt, "issue-fix");
+    assert_eq!(rt.take_url_requests(), ["https://example.org/team/app/pull/42"]);
 }

@@ -591,6 +591,13 @@ pub const SCENES: &[Scene] = &[
     // Issues agents file (I1)
     ("fleet-issues", crate::feedback::scenes::issues),
     ("fleet-issues-page", crate::feedback::scenes::issue_page),
+    ("fleet-issues-activation", crate::feedback::scenes::activation),
+    ("fleet-issues-decision", crate::queue::scenes::cleanup),
+    ("fleet-issues-waiting", crate::feedback::scenes::waiting),
+    ("fleet-issues-queued", crate::feedback::scenes::queued),
+    ("fleet-issues-off", crate::feedback::scenes::off),
+    ("fleet-issues-fixing", crate::feedback::scenes::fixing),
+    ("fleet-issues-fixed", crate::feedback::scenes::fixed),
     ("fleet-issues-empty", crate::feedback::scenes::issues_empty),
     ("fleet-issues-task", crate::feedback::scenes::issue_task_done),
     ("motion-issues", crate::feedback::scenes::motion),

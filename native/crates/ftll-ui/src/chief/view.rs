@@ -432,7 +432,33 @@ fn today(s: &State, th: &Theme) -> El {
             .on_press(move |s: &mut State| s.select(id.clone())),
         );
     }
-    let mut issues = section().child(title(th, th.tr("Open issues"), t.issues.len().to_string()));
+    let mut issues = section().child(title(th, th.tr("Open issues"), t.open_issues.to_string()));
+    let counts = &t.cleanup;
+    let mut routes = Vec::new();
+    for (n, label) in [
+        (
+            counts.activation,
+            localized!(th, "waiting for activation", "pendientes de activación"),
+        ),
+        (counts.queued, localized!(th, "queued", "en cola")),
+        (counts.fixing, localized!(th, "being fixed", "en reparación")),
+        (
+            counts.needs_you,
+            localized!(th, "awaiting a decision", "pendientes de una decisión"),
+        ),
+        (counts.fixed, localized!(th, "fixed", "resueltos")),
+    ] {
+        if n > 0 {
+            routes.push(format!("{n} {label}"));
+        }
+    }
+    if !routes.is_empty() {
+        issues = issues.child(
+            text::para(th, routes.join(" · "), text::UI)
+                .key("chief-cleanup")
+                .color(palette(th).muted_foreground),
+        );
+    }
     for (seq, _, name) in &t.issues {
         let seq = *seq;
         issues = issues.child(

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use ftll_protocol::feedback::{Checkout, Comment, Issue, Page, Query, Report, Stats, Status, Summary};
+use ftll_protocol::feedback::{
+    Checkout, Cleanup, Comment, Issue, Page, Query, Report, Stats, Status, Summary,
+};
 use ftll_protocol::{MachineId, ProjectId, ThreadId};
 
 use crate::app::State;
@@ -37,14 +39,14 @@ fn summary(
         updated: NOW - ago * MINUTE,
         task: None,
         merged_into: None,
-        project: "prj_ftll".into(),
+        project: "p-ftll".into(),
         automatic_cleanup: true,
         cleanup: None,
     }
 }
 
 pub(crate) fn page() -> Page {
-    let issues = vec![
+    let mut issues = vec![
         summary(
             14,
             "Stale mise shim makes `cargo nextest` fail in fresh worktrees",
@@ -123,6 +125,19 @@ pub(crate) fn page() -> Page {
             300,
         ),
     ];
+    issues[1].project = "p-site".into();
+    issues[1].priority = 1;
+    issues[1].cleanup = Some(Cleanup::Activation {
+        entry: "cleanup:activate:1".into(),
+    });
+    issues[2].cleanup = Some(Cleanup::NeedsYou {
+        entry: "cleanup:12:1".into(),
+    });
+    issues[3].cleanup = Some(Cleanup::Fixing {
+        thread: "thr_studio".into(),
+    });
+    issues[4].priority = 1;
+    issues[4].cleanup = Some(Cleanup::Queued);
     let mut statuses = BTreeMap::new();
     for (status, n) in [
         ("triage", 2),
@@ -154,7 +169,7 @@ pub(crate) fn page() -> Page {
             ],
             reports: 11,
             with_workaround: 5,
-            priorities: [0, 2, 3, 2],
+            priorities: [0, 4, 2, 1],
             tags: vec![
                 ("ci".into(), 2),
                 ("mise".into(), 1),
@@ -170,7 +185,7 @@ pub(crate) fn page() -> Page {
 fn report(machine: &str, model: &str, ago: i64, workaround: bool) -> Report {
     Report {
         thread: ThreadId(format!("thr_{machine}")),
-        project: ProjectId("prj_ftll".into()),
+        project: ProjectId("p-ftll".into()),
         machine: MachineId(machine.into()),
         backend: "opencode".into(),
         model: Some(model.into()),
@@ -232,6 +247,53 @@ pub fn issue_page(s: &mut State) {
     s.feedback.issue = Some(issue);
 }
 
+pub fn activation(s: &mut State) {
+    issue_page(s);
+    s.feedback.issue.as_mut().unwrap().summary.cleanup = Some(Cleanup::Activation {
+        entry: "cleanup:activate:1".into(),
+    });
+}
+
+pub fn waiting(s: &mut State) {
+    issue_page(s);
+    s.feedback.issue.as_mut().unwrap().summary.cleanup = Some(Cleanup::NeedsYou {
+        entry: "cleanup:14:1".into(),
+    });
+}
+
+pub fn queued(s: &mut State) {
+    issue_page(s);
+    s.feedback.issue.as_mut().unwrap().summary.cleanup = Some(Cleanup::Queued);
+}
+
+pub fn off(s: &mut State) {
+    issue_page(s);
+    s.feedback.issue.as_mut().unwrap().summary.automatic_cleanup = false;
+}
+
+pub fn fixing(s: &mut State) {
+    issue_page(s);
+    let row = &mut s.feedback.issue.as_mut().unwrap().summary;
+    row.cleanup = Some(Cleanup::Fixing {
+        thread: "thr_studio".into(),
+    });
+    row.task = Some(ftll_protocol::feedback::TaskLink {
+        project: row.project.clone(),
+        seq: 31,
+        done: false,
+    });
+}
+
+pub fn fixed(s: &mut State) {
+    issue_task_done(s);
+    let row = &mut s.feedback.issue.as_mut().unwrap().summary;
+    row.status = Status::Closed;
+    row.cleanup = Some(Cleanup::Fixed {
+        thread: "thr_studio".into(),
+        pr: "https://example.org/team/app/pull/42".into(),
+    });
+}
+
 /// None filed yet.
 pub fn issues_empty(s: &mut State) {
     base(s);
@@ -249,7 +311,7 @@ pub fn issue_task_done(s: &mut State) {
     if let Some(issue) = &mut s.feedback.issue {
         issue.summary.status = ftll_protocol::feedback::Status::InProgress;
         issue.summary.task = Some(ftll_protocol::feedback::TaskLink {
-            project: ProjectId("prj_ftll".into()),
+            project: ProjectId("p-ftll".into()),
             seq: 31,
             done: true,
         });
@@ -375,7 +437,7 @@ pub fn make_task(s: &mut State) {
         issue.summary.task = match issue.summary.task {
             Some(_) => None,
             None => Some(ftll_protocol::feedback::TaskLink {
-                project: ProjectId("prj_ftll".into()),
+                project: ProjectId("p-ftll".into()),
                 seq: 31,
                 done: false,
             }),

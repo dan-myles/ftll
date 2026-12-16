@@ -27,6 +27,7 @@ use crate::i18n::Translate;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Page(u64),
+    Cleanup(u64),
     /// An issue's page: the order it was asked in, the issue, and whether it was a change.
     Issue(u64, u64, bool),
 }
@@ -183,12 +184,29 @@ impl State {
         }
     }
 
+    pub(super) fn toggle_cleanup(&mut self) {
+        if self
+            .feedback
+            .asked
+            .values()
+            .any(|ask| matches!(ask, Asked::Cleanup(_)))
+        {
+            return;
+        }
+        let Some(issue) = &self.feedback.issue else { return };
+        let seq = issue.summary.seq;
+        let project = issue.summary.project.clone();
+        let enabled = !issue.summary.automatic_cleanup;
+        self.feedback.error = None;
+        self.ask_feedback(wire::Command::Cleanup { project, enabled }, |_| {
+            Asked::Cleanup(seq)
+        });
+    }
+
     /// Makes the open issue a task on the Board of the project that hit it first.
     pub fn make_feedback_task(&mut self) {
         let Some(issue) = &self.feedback.issue else { return };
-        let Some(project) = issue.filed.last().map(|report| report.project.clone()) else {
-            return;
-        };
+        let project = issue.summary.project.clone();
         let seq = issue.summary.seq;
         self.feedback.error = None;
         self.ask_feedback(wire::Command::Task { seq, project }, |n| {
@@ -238,6 +256,16 @@ impl State {
             return;
         };
         let changed = match (asked, outcome) {
+            (Asked::Cleanup(seq), result) => {
+                if let Err(error) = result {
+                    if issues.viewing == Some(seq) {
+                        issues.error = Some(error.message.clone());
+                    }
+                } else if issues.open {
+                    self.read_feedback();
+                }
+                return;
+            }
             (Asked::Page(order), Ok(Reply::Feedback(wire::Reply::Page(page)))) => {
                 if order >= issues.shown_page {
                     issues.shown_page = order;
