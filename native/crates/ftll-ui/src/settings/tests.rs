@@ -2200,6 +2200,7 @@ fn manage_saves_the_name_then_the_selected_machines_and_retries_only_the_failed_
         0
     );
 }
+
 #[test]
 fn new_server_waits_for_the_catalog_before_assigning_selected_machines() {
     let (mut rt, sent, _) = runtime_sized(super::scenes::tools_add, (1440., 1100.));
@@ -2260,7 +2261,7 @@ fn new_server_waits_for_the_catalog_before_assigning_selected_machines() {
 
 #[test]
 fn editing_a_server_cannot_replace_a_newer_revision() {
-    let (mut rt, sent, _) = runtime(super::scenes::tools);
+    let (mut rt, sent, _) = runtime_sized(super::scenes::tools, (1350., 900.));
 
     press(&mut rt, "tool-edit-linear");
     assert!(rt.find("tool-form-name").is_none());
