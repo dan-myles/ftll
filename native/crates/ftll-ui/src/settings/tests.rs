@@ -20,9 +20,22 @@ use crate::keys::Files;
 use crate::view;
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Command>>);
+struct Recorder(
+    Mutex<Vec<Command>>,
+    Mutex<Vec<(ftll_protocol::backup::Archive, std::path::PathBuf)>>,
+);
 
 impl Outbox for Recorder {
+    fn save_backup(
+        &self,
+        archive: ftll_protocol::backup::Archive,
+        destination: std::path::PathBuf,
+    ) -> Option<ftll_client::BlobResult<()>> {
+        self.1.lock().unwrap().push((archive, destination));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(Ok(())).unwrap();
+        Some(rx)
+    }
     fn send(&self, command: Command) -> RequestId {
         let mut sent = self.0.lock().unwrap();
         sent.push(command);
@@ -986,6 +999,14 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
     // The backup's answer lists it; the list asked before it, answered late, doesn't hide it.
     answer(&mut rt, taking, status_reply(backups(&["new", "old"], false)));
     assert!(rt.find("backup-new").is_some());
+    // The copies share a minute and size. Their names distinguish the two Export actions.
+    for name in ["new", "old"] {
+        assert!(rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|line| line.ends_with(&format!(" · {name}")))
+        }));
+    }
     assert!(rt.find("backup-now").is_some(), "the button is back");
     answer(&mut rt, listed, status_reply(backups(&["old"], false)));
     assert!(
@@ -2330,4 +2351,81 @@ fn editing_a_server_cannot_replace_a_newer_revision() {
             ..
         })
     ));
+}
+
+#[test]
+fn exporting_a_specific_backup_and_saving_it_requires_admin_and_a_local_choice() {
+    use ftll_protocol::backup as wire;
+    let (mut rt, recorder, _) = runtime_sized(super::scenes::backups, (1300., 1200.));
+    let name = "20251206-030000-nightly".to_owned();
+    let key = format!("backup-export-{name}");
+    press(&mut rt, &key);
+    let (request, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::Backup(wire::Command::Export { name: name.clone() })
+    );
+    assert!(rt.find("backup-save-mac").is_none());
+    let archive = wire::Archive {
+        name: name.clone(),
+        blob: ftll_client::blob_id(b"backup"),
+        path: "/construct/exports/remote".into(),
+        bytes: 6,
+    };
+    answer(
+        &mut rt,
+        request,
+        Ok(Reply::Backup(wire::Reply::Exported {
+            archive: archive.clone(),
+        })),
+    );
+    press(&mut rt, "backup-save-mac");
+    let suggested = format!("{name}.ftll-backup");
+    assert_eq!(rt.file_dialog().unwrap().1.file_name.as_ref(), Some(&suggested));
+    rt.resolve_file_dialog_handle(None).unwrap();
+    step(&mut rt);
+    assert!(recorder.1.lock().unwrap().is_empty());
+    press(&mut rt, "backup-save-mac");
+    let path = std::path::PathBuf::from("/chosen/backup.ftll-backup");
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_path(path.clone())))
+        .unwrap();
+    step(&mut rt);
+    assert_eq!(*recorder.1.lock().unwrap(), vec![(archive, path)]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Saved to this Mac"))
+    );
+    rt.update(|s, _| s.store.fleet.as_mut().unwrap().admin = false);
+    step(&mut rt);
+    assert!(rt.find(&key).is_none());
+    assert!(rt.find("backup-save-mac").is_none());
+}
+
+#[test]
+fn on_first_use_backups_exposes_retention_and_then_real_copy_progress() {
+    let (mut rt, recorder, _) = runtime_sized(super::scenes::backups_first, (1300., 1000.));
+    assert!(rt.find("backup-first").is_some());
+    press(&mut rt, "backup-retention");
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert!(rt.state.sidebar.settings);
+    assert!(rt.find("backup-keep-options").is_none());
+    press(&mut rt, "backup-retention");
+    press(&mut rt, "backup-keep-30");
+    assert!(matches!(
+        recorder.last().1,
+        Command::Settings(settings::Command::Set {
+            key, value: Some(value), level: Level::Global, ..
+        }) if key == "backups.keep" && value == 30
+    ));
+    press(&mut rt, "backup-now");
+    assert!(rt.find("backup-running").is_some());
+    assert!(rt.find("backup-first").is_none());
+    rt.update(|s, _| s.settings.backups.status = Some(super::scenes::backups_status(true, None)));
+    step(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("62%")));
 }

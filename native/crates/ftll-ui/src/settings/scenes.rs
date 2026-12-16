@@ -601,10 +601,13 @@ pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protoco
                 44_040_192,
             ),
         ],
-        keep: 7,
+        keep: 14,
         nightly: true,
         running,
-        progress: None,
+        progress: running.then_some(ftll_protocol::backup::Progress {
+            completed: 5,
+            total: 8,
+        }),
         error: error.map(str::to_owned),
     }
 }
@@ -612,24 +615,38 @@ pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protoco
 /// Backups: the last one, the schedule, where they live and the list.
 pub fn backups(s: &mut State) {
     on(s, Page::Backups);
+    if let Some(fleet) = &mut s.store.fleet {
+        fleet.commander = "stapler".into();
+    }
+    if let Some(values) = &mut s.settings.commander {
+        values.put("backups.keep", Level::Global, Some(14.into()));
+    }
     s.settings.backups.status = Some(backups_status(false, None));
 }
 
 /// A backup the commander is taking now.
 pub fn backups_running(s: &mut State) {
-    on(s, Page::Backups);
+    backups(s);
     s.settings.backups.status = Some(backups_status(true, None));
 }
 
-/// A commander with no backup yet, whose last try failed.
+/// First use, before the first nightly copy.
 pub fn backups_first(s: &mut State) {
-    on(s, Page::Backups);
-    let mut status = backups_status(
-        false,
-        Some("the disk is full. Free some space, then back up again"),
-    );
-    status.backups.clear();
-    s.settings.backups.status = Some(status);
+    backups(s);
+    if let Some(status) = &mut s.settings.backups.status {
+        status.backups.clear();
+    }
+}
+
+pub fn backup_exported(s: &mut State) {
+    backups(s);
+    let blob = ftll_client::blob_id(b"sample archive");
+    s.settings.backups.archive = Some(ftll_protocol::backup::Archive {
+        name: "20251206-084640-manual".into(),
+        path: format!("/Users/you/.ftll/commander/exports/{blob}"),
+        bytes: 48_920_576,
+        blob,
+    });
 }
 
 // Auto-updates (U7)
