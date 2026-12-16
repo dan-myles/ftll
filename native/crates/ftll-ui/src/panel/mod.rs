@@ -63,7 +63,7 @@ impl State {
     /// The width the panel docks at, given room: the dragged one, or the design's.
     pub fn panel_wanted(&self) -> f32 {
         self.panel.width.unwrap_or(match self.git.tab {
-            Tab::Files => 670.,
+            Tab::Files => ftll_design::theme::files::PANEL,
             _ => size::PANEL,
         })
     }

@@ -209,7 +209,7 @@ pub(super) fn match_row(th: &Theme, found: &FileMatch, selected: bool) -> El {
                 .min_w(0.)
                 .gap(1.)
                 .child(
-                    text::clipped(th, name, brand::geist(15., 480., 23.))
+                    text::clipped(th, name, ftll_design::theme::files::PICKER_NAME)
                         .spans(marks)
                         .color(p.foreground),
                 )

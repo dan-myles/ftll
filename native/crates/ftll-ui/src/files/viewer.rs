@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine;
 use ftll_design::theme::brand;
+use ftll_design::theme::files::{GUTTER, META, SOURCE};
 use ftll_protocol::files::{Body, FileContent, MAX_SAVE};
 use rune::{El, GrowthSpec, Image, ImageCache, ScrollSpec, Span, SurfaceFit, col, el, memo, row};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
@@ -24,8 +25,6 @@ use crate::theme::{self, Theme, glass, kit, space, text};
 
 /// Lines per virtual row.
 pub const CHUNK: usize = 128;
-const SOURCE: rune::TextStyle = brand::mono(13., 400., 25.);
-const GUTTER: rune::TextStyle = brand::mono(12., 400., 25.);
 /// The widest the code view draws, in columns; longer lines are cut, and the viewer says so.
 pub const MAX_COLUMNS: usize = 2_000;
 /// The edit field's key, for focus.
@@ -550,7 +549,7 @@ fn image(th: &Theme, v: &Viewer) -> El {
             .center_y()
             .gap(space::X2)
             .child(
-                text::clipped(th, details, brand::mono(12., 400., 18.))
+                text::clipped(th, details, META)
                     .color(p.muted_foreground)
                     .grow(1.)
                     .shrink()

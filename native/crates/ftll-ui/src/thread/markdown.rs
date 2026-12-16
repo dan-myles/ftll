@@ -220,7 +220,7 @@ pub(crate) fn file(th: &Theme, src: &str) -> El {
     let style = style
         .text(p.foreground)
         .body_font(th.text(brand::BODY))
-        .heading_font(1, th.text(brand::geist(32., 480., 48.)))
+        .heading_font(1, th.text(ftll_design::theme::files::HEADING))
         .heading_font(2, th.text(brand::TITLE))
         .paragraph_margin(0., 18.)
         .code_block(p.well, p.border)

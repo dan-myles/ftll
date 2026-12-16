@@ -7,6 +7,7 @@ use crate::i18n::Translate;
 use std::borrow::Cow;
 
 use ftll_design::theme::brand;
+use ftll_design::theme::files::{GAP, INDENT, META, RESULT, TREE_NAME, TREE_ROW};
 use ftll_protocol::files::{EntryKind, GrepStop};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row, text_input};
 
@@ -22,11 +23,6 @@ pub const SEARCH_FIELD: &str = "files-search-input";
 /// The Open in button's key, which its menu opens below.
 pub const OPEN_IN: &str = "files-open-in-more";
 pub const OPEN_IN_GLASS: &str = "files-open-in-glass";
-/// A tree row's indent per level.
-const INDENT: f32 = 22.;
-const TREE_ROW: f32 = 34.;
-const GAP: f32 = 18.;
-const META: rune::TextStyle = brand::mono(12., 400., 18.);
 /// Bytes of a matched line shown before its match at most; past that it starts nearer.
 const LEAD: usize = 36;
 
@@ -442,11 +438,7 @@ fn tree_row(th: &Theme, r: &Row, selected: bool) -> El {
     let line = if selected { line.fill(p.input) } else { line };
     let line = line
         .child(icon::icon(glyph, p.muted_foreground))
-        .child(
-            text::clipped(th, r.name.clone(), brand::geist(14., 400., 22.))
-                .color(ink)
-                .shrink(),
-        )
+        .child(text::clipped(th, r.name.clone(), TREE_NAME).color(ink).shrink())
         .children(r.note.clone().map(|note| {
             text::clipped(
                 th,
@@ -555,7 +547,7 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
             )
             .child(icon::icon(&icon::FILE_TEXT, p.muted_foreground))
             .child(
-                text::clipped(th, file.path.clone(), brand::geist(15., 550., 24.))
+                text::clipped(th, file.path.clone(), RESULT)
                     .color(th.ink)
                     .shrink(),
             )
