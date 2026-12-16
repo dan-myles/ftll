@@ -221,7 +221,14 @@ fn the_inbox_keeps_the_answers_with_the_open_request() {
 }
 
 #[test]
-fn opening_the_inbox_before_its_first_snapshot_respects_later_navigation() {
+fn inbox_navigation_respects_the_request_or_destination_the_user_picked() {
+    let (mut rt, _, notes) = runtime(crate::scenes::hill::home_review);
+    let second = rt.state.store.queue.as_ref().unwrap().entries[1].key.clone();
+    notes.withdrawn.lock().unwrap().clear();
+    press(&mut rt, &format!("home-review-{second}"));
+    assert_eq!(rt.state.queue.open.as_ref(), Some(&second));
+    assert_eq!(*notes.withdrawn.lock().unwrap(), [super::note_id(&second)]);
+
     let (mut rt, sent, _) = runtime(crate::scenes::projects);
     press(&mut rt, "rail-inbox");
     assert!(rt.find("queue-clear").is_none(), "no empty claim while loading");

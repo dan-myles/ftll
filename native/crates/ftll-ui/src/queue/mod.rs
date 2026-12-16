@@ -486,17 +486,23 @@ impl State {
         )
     }
 
-    /// A notification of the queue's was clicked: its entry opens, or the Inbox.
-    pub(crate) fn open_queue_note(&mut self, id: &str) -> bool {
-        let Some(key) = id.strip_prefix(NOTE_PREFIX) else {
-            return false;
-        };
+    /// Opening a specific request must not withdraw the first row's notification.
+    pub(crate) fn review_inbox_request(&mut self, key: &str) {
+        self.sidebar.menu = None;
         self.sidebar.view = crate::sidebar::View::Inbox;
         if entry(self, key).is_some() {
             self.open_entry(key.to_owned());
         } else {
             self.enter_inbox();
         }
+    }
+
+    /// A notification of the queue's was clicked: its entry opens, or the Inbox.
+    pub(crate) fn open_queue_note(&mut self, id: &str) -> bool {
+        let Some(key) = id.strip_prefix(NOTE_PREFIX) else {
+            return false;
+        };
+        self.review_inbox_request(key);
         true
     }
 }
