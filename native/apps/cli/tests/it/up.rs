@@ -905,10 +905,22 @@ async fn gateway_spending(app: &mut Client) -> ftll_protocol::usage::Spending {
     };
     assert!(!result.error, "{}", result.text);
     assert_eq!(serde_json::from_str::<Reply>(&result.text).unwrap(), reply);
-    let Reply::Settings(settings::Reply::Usage { days: 7, mut models }) = reply else {
+    let Reply::Settings(settings::Reply::Usage {
+        days: 7,
+        mut models,
+        daily,
+    }) = reply
+    else {
         panic!("usage report")
     };
     assert_eq!(models.len(), 1);
+    assert_eq!(daily.len(), 7);
+    let usage = models[0].usage;
+    assert_eq!(daily.iter().map(|d| d.input).sum::<u64>(), usage.input);
+    assert_eq!(
+        daily.iter().map(|d| d.output).sum::<u64>(),
+        usage.output + usage.reasoning
+    );
     models.pop().unwrap()
 }
 

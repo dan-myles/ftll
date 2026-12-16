@@ -1435,7 +1435,7 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
     let next = rt.state.store.shell.projects[1].id.clone();
     press(&mut rt, "usage-next");
     assert_eq!(sent.last().1, Command::UsageLimits { project: next });
-    press(&mut rt, "usage-period-24 hours");
+    press(&mut rt, "usage-period-Today");
     let (first, cmd) = sent.last();
     assert_eq!(cmd, Command::Settings(settings::Command::Usage { days: 1 }));
     press(&mut rt, "usage-period-30 days");
@@ -1444,6 +1444,7 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
         Ok(Reply::Settings(settings::Reply::Usage {
             days,
             models: models.clone(),
+            daily: Vec::new(),
         }))
     };
     answer(&mut rt, first, result(1));
@@ -1494,6 +1495,7 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
         Ok(Reply::Settings(settings::Reply::Usage {
             days: 30,
             models: Vec::new(),
+            daily: Vec::new(),
         })),
     );
     press(&mut rt, "price-inactive-0");

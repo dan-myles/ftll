@@ -423,7 +423,10 @@ branch: the new branch.",
     ("pr", "resolve_pr, link_pr: a pull request's number or URL."),
     ("fix", "machine fix: a fix the doctor offered, as it named it."),
     ("goal", "swarm enable: the swarm's goal."),
-    ("days", "Usage over the past 1, 7, 30 or 90 days."),
+    (
+        "days",
+        "Usage for 1, 7, 30 or 90 calendar days including today in the Construct's time zone.",
+    ),
     ("settings", "swarm configure: the settings to change."),
     // Named swarms (H7)
     (

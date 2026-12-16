@@ -5,8 +5,9 @@ use crate::Commander;
 use ftll_protocol::{
     Millis, RpcError,
     settings::{Level, Reply},
-    usage::{PRICES, Price, Spending},
+    usage::{Day, PRICES, Price, Spending},
 };
+use jiff::{Timestamp, tz::TimeZone};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     collections::BTreeMap,
@@ -29,17 +30,46 @@ pub(super) async fn report(commander: &Arc<Commander>, days: u8) -> Result<Reply
         .transpose()
         .map_err(internal)?
         .unwrap_or_default();
-    let end = ftll_store::now();
-    let start = end - i64::from(days) * 86_400_000;
-    let models = tokio::task::spawn_blocking(move || query(paths, start, end, &prices))
-        .await
-        .map_err(internal)??;
-    Ok(Reply::Usage { days, models })
+    tokio::task::spawn_blocking(move || {
+        let end = ftll_store::now();
+        let mut dates = calendar(days, end, TimeZone::system())?;
+        let models = query(paths, &mut dates, end, &prices)?;
+        let daily = dates.into_iter().map(|(_, day)| day).collect();
+        Ok(Reply::Usage { days, models, daily })
+    })
+    .await
+    .map_err(internal)?
+}
+
+fn calendar(days: u8, end: Millis, zone: TimeZone) -> Result<Vec<(Millis, Day)>, RpcError> {
+    let mut date = Timestamp::from_millisecond(end)
+        .map_err(internal)?
+        .to_zoned(zone.clone())
+        .date();
+    let mut dates = Vec::with_capacity(days.into());
+    for _ in 0..days {
+        let start = date
+            .to_zoned(zone.clone())
+            .map_err(internal)?
+            .timestamp()
+            .as_millisecond();
+        dates.push((
+            start,
+            Day {
+                date: date.to_string(),
+                input: 0,
+                output: 0,
+            },
+        ));
+        date = date.yesterday().map_err(internal)?;
+    }
+    dates.reverse();
+    Ok(dates)
 }
 
 fn query(
     paths: Vec<PathBuf>,
-    start: Millis,
+    dates: &mut [(Millis, Day)],
     end: Millis,
     prices: &[Price],
 ) -> Result<Vec<Spending>, RpcError> {
@@ -49,36 +79,46 @@ fn query(
         if Instant::now() > deadline {
             return Err(bad("Reading usage took too long. Try a shorter period."));
         }
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(internal)?;
+        let mut conn =
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(internal)?;
         conn.busy_timeout(Duration::from_millis(250)).map_err(internal)?;
         conn.progress_handler(2000, Some(move || Instant::now() > deadline));
-        let mut statement = conn.prepare(
+        // Keep one snapshot while walking the indexed ranges, even if a mirror updates mid-report.
+        let tx = conn.transaction().map_err(internal)?;
+        let mut statement = tx.prepare(
             "SELECT model, count(*), sum(json_extract(usage,'$.input')), sum(json_extract(usage,'$.output')),
               sum(json_extract(usage,'$.reasoning')), sum(json_extract(usage,'$.cache_read')),
               sum(json_extract(usage,'$.cache_write')), sum(json_extract(usage,'$.cost'))
              FROM usage_by_run WHERE ended BETWEEN ?1 AND ?2 AND usage IS NOT NULL GROUP BY model LIMIT 257",
         ).map_err(internal)?;
-        let mut rows = statement.query([start, end]).map_err(internal)?;
-        while let Some(row) = rows.next().map_err(internal)? {
-            let model: Option<String> = row.get(0).map_err(internal)?;
-            if model.as_ref().is_some_and(|m| m.len() > 256) {
-                return Err(bad("A reported model name is too long."));
-            }
-            let entry = results.entry(model.clone()).or_insert_with(|| Spending {
-                model,
-                ..Spending::default()
-            });
-            let get = |i| row.get::<_, u64>(i).map_err(internal);
-            entry.runs = entry.runs.saturating_add(get(1)?);
-            let u = &mut entry.usage;
-            u.input = u.input.saturating_add(get(2)?);
-            u.output = u.output.saturating_add(get(3)?);
-            u.reasoning = u.reasoning.saturating_add(get(4)?);
-            u.cache_read = u.cache_read.saturating_add(get(5)?);
-            u.cache_write = u.cache_write.saturating_add(get(6)?);
-            u.cost += row.get::<_, f64>(7).map_err(internal)?;
-            if results.len() > 256 {
-                return Err(bad("More than 256 models. Try a shorter period."));
+        let mut through = end;
+        for (start, day) in dates.iter_mut().rev() {
+            let mut rows = statement.query([*start, through]).map_err(internal)?;
+            through = *start - 1;
+            while let Some(row) = rows.next().map_err(internal)? {
+                let model: Option<String> = row.get(0).map_err(internal)?;
+                if model.as_ref().is_some_and(|m| m.len() > 256) {
+                    return Err(bad("A reported model name is too long."));
+                }
+                let entry = results.entry(model.clone()).or_insert_with(|| Spending {
+                    model,
+                    ..Spending::default()
+                });
+                let get = |i| row.get::<_, u64>(i).map_err(internal);
+                entry.runs = entry.runs.saturating_add(get(1)?);
+                let u = &mut entry.usage;
+                let (input, output, reasoning) = (get(2)?, get(3)?, get(4)?);
+                day.input = day.input.saturating_add(input);
+                day.output = day.output.saturating_add(output).saturating_add(reasoning);
+                u.input = u.input.saturating_add(input);
+                u.output = u.output.saturating_add(output);
+                u.reasoning = u.reasoning.saturating_add(reasoning);
+                u.cache_read = u.cache_read.saturating_add(get(5)?);
+                u.cache_write = u.cache_write.saturating_add(get(6)?);
+                u.cost += row.get::<_, f64>(7).map_err(internal)?;
+                if results.len() > 256 {
+                    return Err(bad("More than 256 models. Try a shorter period."));
+                }
             }
         }
     }
@@ -128,13 +168,95 @@ mod tests {
             cache_read: 1.0,
             cache_write: 5.0,
         };
-        let rows = query(paths, 100, 200, &[price]).unwrap();
+        let mut dates = [(
+            100,
+            Day {
+                date: "1970-01-01".into(),
+                input: 0,
+                output: 0,
+            },
+        )];
+        let rows = query(paths, &mut dates, 200, &[price]).unwrap();
+        assert_eq!((dates[0].1.input, dates[0].1.output), (2_000_000, 1_000_000));
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].runs, rows[0].usage.cost, rows[0].cost), (2, 6.0, 8.6));
         assert!(rows[0].custom);
         assert_eq!(
             (rows[1].model.as_ref(), rows[1].cost, rows[1].custom),
             (None, 6.0, false)
+        );
+    }
+
+    #[test]
+    fn completion_dates_follow_the_construct_through_both_clock_changes() {
+        let zone = TimeZone::get("America/Chicago").unwrap();
+        let ms = |s: &str| s.parse::<Timestamp>().unwrap().as_millisecond();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("mirror");
+        let db = ftll_store::Store::open(&path, &[]).unwrap();
+        let report = |at: &str| {
+            let end = ms(at);
+            let mut dates = calendar(3, end, zone.clone()).unwrap();
+            let models = query(vec![path.clone()], &mut dates, end, &[]).unwrap();
+            let days = dates
+                .into_iter()
+                .map(|(_, d)| (d.date, d.input))
+                .collect::<Vec<_>>();
+            (models, days)
+        };
+        let spring = "2026-03-09T00:00:00-05:00";
+        let (models, days) = report(spring);
+        assert!(models.is_empty());
+        assert_eq!(
+            days,
+            [
+                ("2026-03-07".into(), 0),
+                ("2026-03-08".into(), 0),
+                ("2026-03-09".into(), 0)
+            ]
+        );
+
+        let finish = |at: &str, input| {
+            let usage = serde_json::to_string(&TokenUsage {
+                input,
+                ..Default::default()
+            })
+            .unwrap();
+            db.conn()
+                .execute(
+                    "INSERT INTO usage_by_run (run,usage,ended) VALUES (?1,?2,?3)",
+                    rusqlite::params![at, usage, ms(at)],
+                )
+                .unwrap();
+        };
+        finish("2026-03-07T23:59:59.999-06:00", 1);
+        finish("2026-03-08T00:00:00-06:00", 2);
+        finish("2026-03-08T23:59:59.999-05:00", 4);
+        finish(spring, 8);
+        finish("2026-03-09T00:00:00.001-05:00", 16);
+        let (models, days) = report(spring);
+        assert_eq!(models[0].runs, 4);
+        assert_eq!(
+            days,
+            [
+                ("2026-03-07".into(), 1),
+                ("2026-03-08".into(), 6),
+                ("2026-03-09".into(), 8)
+            ]
+        );
+
+        finish("2026-11-01T00:00:00-05:00", 1);
+        finish("2026-11-01T01:30:00-05:00", 2);
+        finish("2026-11-01T01:30:00-06:00", 4);
+        finish("2026-11-01T23:59:59.999-06:00", 8);
+        let (_, days) = report("2026-11-02T01:00:00-06:00");
+        assert_eq!(
+            days,
+            [
+                ("2026-10-31".into(), 0),
+                ("2026-11-01".into(), 15),
+                ("2026-11-02".into(), 0)
+            ]
         );
     }
 }

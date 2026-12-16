@@ -1664,6 +1664,8 @@ pub enum Reply {
     Usage {
         days: u8,
         models: Vec<crate::usage::Spending>,
+        /// Oldest first, including days with no finished runs and today so far.
+        daily: Vec<crate::usage::Day>,
     },
     // Slack (N3)
     #[serde(rename = "settings.slack_list")]

@@ -87,7 +87,7 @@ impl State {
         match update {
             Update::Replied {
                 request,
-                reply: Reply::Settings(settings::Reply::Usage { days, models }),
+                reply: Reply::Settings(settings::Reply::Usage { days, models, .. }),
             } if data.pending.as_ref() == Some(request) && *days == data.days => {
                 data.models = Some(models.clone());
                 data.pending = None;
@@ -422,7 +422,7 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 th,
                 "usage-period",
                 &[
-                    th.tr("24 hours"),
+                    th.tr("Today"),
                     th.tr("7 days"),
                     th.tr("30 days"),
                     th.tr("90 days"),

@@ -477,8 +477,23 @@ fn cumulative_usage_is_counted_once_under_the_model_at_run_start() {
         model: Some("test/next".into()),
         variant: None,
     });
-    store.append_events(events).unwrap();
+    let mut append = store.begin().unwrap();
+    append.at = 2;
+    for event in events {
+        if matches!(event, Event::RunFinished { .. }) {
+            append.at = 86_400_000; // Midnight on the next UTC day.
+        }
+        append.event(event).unwrap();
+    }
+    append.commit().unwrap();
     let recorded = |store: &Store| {
+        let ended: i64 = store
+            .conn()
+            .query_row("SELECT ended FROM usage_by_run WHERE run='run1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(ended, 86_400_000);
         store
             .conn()
             .query_row(

@@ -5,6 +5,16 @@ use serde::{Deserialize, Serialize};
 
 pub const PRICES: &str = "usage.prices";
 
+/// Runs count on the date they finish, even when they started the day before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Day {
+    /// YYYY-MM-DD in the Construct's time zone.
+    pub date: String,
+    pub input: u64,
+    /// Includes reasoning, as in the output price.
+    pub output: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Price {
