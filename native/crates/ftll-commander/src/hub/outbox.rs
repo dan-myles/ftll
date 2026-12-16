@@ -239,7 +239,7 @@ pub fn notify(
     };
     let json = serde_json::to_string(&notice).map_err(internal)?;
     let event = Event::Queue(queue::Event::Notice {
-        notice: notice.clone(),
+        notice: Box::new(notice.clone()),
     });
     core.write(vec![event], move |tx| {
         tx.execute(

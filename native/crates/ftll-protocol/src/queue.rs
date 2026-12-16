@@ -271,7 +271,7 @@ impl Command {
 pub enum Event {
     /// A swarm's PM sent a notice.
     #[serde(rename = "queue.notice")]
-    Notice { notice: Notice },
+    Notice { notice: Box<Notice> },
     /// The user answered an entry; for an approval or a thread's question, the answer is on its
     /// way to the machine.
     #[serde(rename = "queue.answered")]
