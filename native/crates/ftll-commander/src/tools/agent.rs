@@ -132,6 +132,16 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. }) if entry.starts_with("cleanup:"))
+        || matches!(
+            command,
+            Command::Feedback(ftll_protocol::feedback::Command::Cleanup { .. })
+        )
+    {
+        return Err(ToolResult::error(
+            "Only a person can authorize automatic issue cleanup.",
+        ));
+    }
     // An agent may request a command, never grant its own or another thread's shell access.
     let approval = match command {
         Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => Some(question.as_str()),

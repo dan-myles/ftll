@@ -422,6 +422,17 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
 /// Starts a batch under the core's lock. The same launch again changes nothing; another under
 /// the same id is refused.
 pub fn launch(core: &mut Core, launch: wire::Launch, by: &str, now: Millis) -> Result<(), RpcError> {
+    launch_with(core, launch, by, now, |_| Ok(()))
+}
+
+/// The owner records its handoff in the same transaction as the new batch.
+pub(crate) fn launch_with(
+    core: &mut Core,
+    launch: wire::Launch,
+    by: &str,
+    now: Millis,
+    assigned: impl FnOnce(&rusqlite::Connection) -> crate::Result<()>,
+) -> Result<(), RpcError> {
     wire::check_id(&launch.batch).map_err(bad)?;
     let spec = serde_json::to_string(&launch).map_err(internal)?;
     let kept: Option<String> = core
@@ -493,7 +504,7 @@ pub fn launch(core: &mut Core, launch: wire::Launch, by: &str, now: Millis) -> R
                 item.brief
             ])?;
         }
-        Ok(())
+        assigned(tx)
     })
     .map_err(internal)?;
     tracing::info!(batch = %id, "a batch was launched");

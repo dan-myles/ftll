@@ -184,7 +184,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
         let thread = match &record.event {
             Event::RunFinished { thread, run, outcome } => {
                 let tree = captain_of(conn, thread)?.or(crew_of(conn, thread)?);
-                if tree.as_ref().is_some_and(|c| c.as_str() == crate::chief::ID)
+                if (tree.as_ref().is_some_and(|c| c.as_str() == crate::chief::ID)
+                    || crate::feedback::cleanup::worker(conn, thread)?)
                     && let Some(usage) = crate::hub::usage::of_run(store, thread, run.as_str())?
                 {
                     let tokens = usage.input + usage.output + usage.reasoning;
@@ -257,6 +258,10 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     });
                 }
                 Some(thread)
+            }
+            Event::ThreadPrLinked { thread, .. } | Event::ThreadPrUpdated { thread, .. } => {
+                touched |= crate::feedback::cleanup::worker(conn, thread)?;
+                None
             }
             Event::RunStarted { run } => Some(&run.thread),
             Event::ThreadStatusChanged { thread, .. }
