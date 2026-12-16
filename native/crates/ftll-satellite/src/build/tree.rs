@@ -20,10 +20,6 @@ fn failed(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// A file under `blobs/tmp` that is removed unless it was stored.
 pub(super) struct Staged(PathBuf);
 
@@ -96,7 +92,7 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
         .output()
         .await
         .map_err(|error| {
-            bad(format!(
+            RpcError::bad_request(format!(
                 "Builds need the code in git with at least one commit, and this checkout isn't: {error}"
             ))
         })?
@@ -108,7 +104,7 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
         .bytes()
         .await
         .map_err(|error| match error {
-            run::GitError::TooLarge(_) => bad(format!(
+            run::GitError::TooLarge(_) => RpcError::bad_request(format!(
                 "The uncommitted changes come to more than {} MB. Commit some of them first.",
                 MAX_DIRTY >> 20
             )),
@@ -137,7 +133,7 @@ pub async fn snapshot(dir: &Path, blobs: &Path) -> Result<Snapshot, RpcError> {
             let mut out = std::io::BufWriter::new(std::fs::File::create(&file.0).map_err(failed)?);
             pack::pack(&dir, &untracked, &mut out, MAX_DIRTY).map_err(|error| {
                 if error.kind() == std::io::ErrorKind::FileTooLarge {
-                    bad(format!(
+                    RpcError::bad_request(format!(
                         "The untracked files come to more than {} MB. Ignore or commit some first.",
                         MAX_DIRTY >> 20
                     ))
@@ -172,7 +168,7 @@ pub async fn bundle(
         || !not.iter().all(|c| hex(c))
         || !build.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
-        return Err(bad("a bundle names commits by their hashes"));
+        return Err(RpcError::bad_request("a bundle names commits by their hashes"));
     }
     // A bundle carries refs, so the commit gets one for as long as the bundle takes.
     let name = format!("refs/ftll/build/{build}");
@@ -218,11 +214,11 @@ pub async fn place(
     into: &str,
     files: Vec<Artifact>,
 ) -> Result<Vec<(String, u64)>, RpcError> {
-    relative(into).map_err(|why| bad(format!("into {into}: {why}")))?;
+    relative(into).map_err(|why| RpcError::bad_request(format!("into {into}: {why}")))?;
     for file in &files {
-        relative(&file.path).map_err(|why| bad(format!("{}: {why}", file.path)))?;
+        relative(&file.path).map_err(|why| RpcError::bad_request(format!("{}: {why}", file.path)))?;
         if file.size > MAX_ARTIFACT {
-            return Err(bad(format!("{} is too large", file.path)));
+            return Err(RpcError::bad_request(format!("{} is too large", file.path)));
         }
     }
     let (root, blobs, into) = (root.to_owned(), blobs.to_owned(), into.to_owned());
@@ -244,7 +240,7 @@ pub async fn place(
                 let name = Path::new(&file.path)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
-                    .ok_or_else(|| bad(format!("{} has no file name", file.path)))?;
+                    .ok_or_else(|| RpcError::bad_request(format!("{} has no file name", file.path)))?;
                 pack::write_one(&folder, &name, 0o755, &mut reader, file.size).map_err(failed)?;
                 written.push((format!("{into}/{name}"), file.size));
             }
@@ -263,13 +259,18 @@ fn place_parents(root: &Path, path: &str) -> Result<PathBuf, RpcError> {
         at.push(part);
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(bad(format!(
+                return Err(RpcError::bad_request(format!(
                     "{} is a symlink; artifacts aren't written through one",
                     at.display()
                 )));
             }
             Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(bad(format!("{} is a file, not a folder", at.display()))),
+            Ok(_) => {
+                return Err(RpcError::bad_request(format!(
+                    "{} is a file, not a folder",
+                    at.display()
+                )));
+            }
             Err(_) => std::fs::create_dir(&at).map_err(failed)?,
         }
     }

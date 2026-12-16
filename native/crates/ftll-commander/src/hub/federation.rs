@@ -28,10 +28,6 @@ fn refused(code: ErrorCode, message: impl Into<String>) -> RpcError {
     RpcError::new(code, message.into())
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn name_of(core: &Core, project: &ProjectId) -> String {
     core.project(project)
         .ok()
@@ -117,9 +113,9 @@ pub fn send(
 ) -> Result<Delivered, RpcError> {
     message.check().map_err(|e| refused(ErrorCode::BadRequest, e))?;
     let conn = core.conn();
-    let mine = load(conn, sender).map_err(internal)?;
+    let mine = load(conn, sender).map_err(RpcError::internal)?;
     let orchestrates = mine.as_ref().is_some_and(|row| row.enabled)
-        && pm_project(conn, caller).map_err(internal)?.as_ref() == Some(sender);
+        && pm_project(conn, caller).map_err(RpcError::internal)?.as_ref() == Some(sender);
     if !orchestrates {
         return Err(refused(
             ErrorCode::Forbidden,
@@ -141,14 +137,17 @@ pub fn send(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if let Some((event, hop)) = kept {
         return Ok(Delivered::Repeat {
             event: u64::try_from(event).unwrap_or_default(),
             hop: u32::try_from(hop).unwrap_or_default(),
         });
     }
-    let Some(theirs) = load(conn, target).map_err(internal)?.filter(|row| row.enabled) else {
+    let Some(theirs) = load(conn, target)
+        .map_err(RpcError::internal)?
+        .filter(|row| row.enabled)
+    else {
         return Err(refused(
             ErrorCode::NotFound,
             format!("Project {target} has no swarm on. list_hubs has the ones that do."),
@@ -160,9 +159,9 @@ pub fn send(
             format!("Project {target} doesn't take messages from other projects."),
         ));
     }
-    let mut hop = 1 + hop_in_open_wake(conn, sender, target).map_err(internal)?;
+    let mut hop = 1 + hop_in_open_wake(conn, sender, target).map_err(RpcError::internal)?;
     if let Some(event) = message.reply_to {
-        let Some((replied, from)) = hop_of_event(conn, sender, event).map_err(internal)? else {
+        let Some((replied, from)) = hop_of_event(conn, sender, event).map_err(RpcError::internal)? else {
             return Err(refused(
                 ErrorCode::BadRequest,
                 format!("Inbox event {event} isn't a message from another project to yours."),
@@ -225,7 +224,7 @@ pub fn send(
         delivered = Some(event);
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(Delivered::New {
         event: delivered.and_then(|e| u64::try_from(e).ok()).unwrap_or_default(),

@@ -18,10 +18,6 @@ use crate::auth::Identity;
 /// How long the host may take to start the stream.
 const WAIT: Duration = Duration::from_secs(30);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Answers an app's `DeviceWatch`. Returns at once; the relay runs on its own task.
 pub fn handle(
     commander: &Arc<Commander>,
@@ -113,12 +109,12 @@ async fn watch(
     let payload = match Payload::json(&ClientRequest::new(id, request)) {
         Ok(payload) => payload,
         Err(error) => {
-            let _ = incoming.fail(internal(error));
+            let _ = incoming.fail(RpcError::internal(error));
             return;
         }
     };
     let reply = match host.request_raw(payload, WAIT).await {
-        Ok(reply) => reply.decode::<Reply>().map_err(internal),
+        Ok(reply) => reply.decode::<Reply>().map_err(RpcError::internal),
         Err(LinkError::Remote(error)) => Err(error),
         Err(error) => Err(RpcError::new(
             ErrorCode::Unreachable,
@@ -128,7 +124,9 @@ async fn watch(
     let ticket = match reply {
         Ok(Reply::Fleet(FleetReply::Watching { ticket })) => ticket,
         Ok(_) => {
-            let _ = incoming.fail(internal("the machine answered a watch with something else"));
+            let _ = incoming.fail(RpcError::internal(
+                "the machine answered a watch with something else",
+            ));
             return;
         }
         Err(error) => {
@@ -139,14 +137,14 @@ async fn watch(
     let upstream = match host.accept_lane(&ticket).await {
         Ok(lane) => lane,
         Err(error) => {
-            let _ = incoming.fail(internal(error));
+            let _ = incoming.fail(RpcError::internal(error));
             return;
         }
     };
     let (ticket, pending) = match link.open_lane(kind, None) {
         Ok(opened) => opened,
         Err(error) => {
-            let _ = incoming.fail(internal(error));
+            let _ = incoming.fail(RpcError::internal(error));
             return;
         }
     };

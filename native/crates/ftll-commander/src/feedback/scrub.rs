@@ -95,10 +95,6 @@ static SHAPES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     ]
 });
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Every secret value this commander holds now. Refused when the secret store has references
 /// but won't answer: a report FTLL can't check isn't stored.
 pub async fn known(commander: &Arc<Commander>) -> Result<Known, RpcError> {
@@ -108,7 +104,7 @@ pub async fn known(commander: &Arc<Commander>) -> Result<Known, RpcError> {
     let held = commander.clone();
     let kept = tokio::task::spawn_blocking(move || held.secrets_state().values())
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .map_err(|error| {
             RpcError::new(
                 ErrorCode::Conflict,
@@ -130,7 +126,7 @@ pub async fn known(commander: &Arc<Commander>) -> Result<Known, RpcError> {
             )
         })
         .await;
-    let accounts = accounts.map_err(internal)?;
+    let accounts = accounts.map_err(RpcError::internal)?;
     let loadout = loadout?;
     if !accounts.is_empty() {
         let sealer = commander.loadouts().sealer().await?;

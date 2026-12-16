@@ -264,6 +264,16 @@ impl RpcError {
             message: message.into(),
         }
     }
+
+    /// A failure on the machine's side, worded by `error`: [`ErrorCode::Internal`].
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        Self::new(ErrorCode::Internal, error.to_string())
+    }
+
+    /// A request the machine won't take as it stands: [`ErrorCode::BadRequest`].
+    pub fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::BadRequest, message)
+    }
 }
 
 impl std::fmt::Display for RpcError {

@@ -87,10 +87,6 @@ impl Feed {
     }
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 pub async fn shell(
     commander: &Arc<Commander>,
     incoming: IncomingRequest,
@@ -118,7 +114,7 @@ pub async fn shell(
     let (live, items, cursor) = match started {
         Ok(started) => started,
         Err(error) => {
-            let _ = incoming.fail(internal(error));
+            let _ = incoming.fail(RpcError::internal(error));
             return None;
         }
     };
@@ -246,7 +242,7 @@ async fn start_thread(
     let feed = match started {
         Ok(Some(feed)) => feed,
         Ok(None) => return Ok(None),
-        Err(error) => return Err(internal(error)),
+        Err(error) => return Err(RpcError::internal(error)),
     };
     let machine = feed.machine.clone();
     let (items, cursor) = match feed.start {
@@ -271,7 +267,7 @@ async fn start_thread(
                 let cursor = snapshot.seq.max(feed.cursor);
                 (vec![StreamItem::Thread(snapshot)], cursor)
             }
-            Err(error) => return Err(internal(error)),
+            Err(error) => return Err(RpcError::internal(error)),
         },
     };
     Ok(Some(ThreadStarted {
@@ -338,9 +334,9 @@ fn encode(id: &RequestId, items: Vec<StreamItem>, link: &Link) -> Result<Vec<Pay
     items
         .into_iter()
         .map(|item| {
-            let payload = notification(id, item).map_err(internal)?;
+            let payload = notification(id, item).map_err(RpcError::internal)?;
             if payload.len() > limit {
-                return Err(internal(format!(
+                return Err(RpcError::internal(format!(
                     "the snapshot is {} bytes, over the client's {limit}-byte frame limit",
                     payload.len()
                 )));

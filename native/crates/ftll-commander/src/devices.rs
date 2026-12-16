@@ -60,10 +60,6 @@ pub const IDLE: Millis = 30 * 60 * 1000;
 /// Renew a lease this long before Simlock would end it.
 const RENEW_BEFORE: Millis = 6 * 60 * 1000;
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// One lease as the commander keeps it.
 #[derive(Debug, Clone)]
 struct Row {
@@ -200,7 +196,10 @@ pub async fn lease(
         })
         .map(|(id, host)| (id, host.roles.dedicated()))
         .collect();
-    let counts = commander.read(|core| rows(core.conn())).await.map_err(internal)?;
+    let counts = commander
+        .read(|core| rows(core.conn()))
+        .await
+        .map_err(RpcError::internal)?;
     // A dedicated simulator machine first, then any other device host, and the caller's own
     // machine last: a thread satellite keeps its compute for its agents.
     let host = fitting
@@ -237,13 +236,13 @@ pub async fn lease(
     let (thread_c, host_c, ask_json) = (
         thread.clone(),
         host.clone(),
-        serde_json::to_string(&ask_for).map_err(internal)?,
+        serde_json::to_string(&ask_for).map_err(RpcError::internal)?,
     );
     let claim = commander
         .with(move |inner| -> Result<Result<Row, Lease>, RpcError> {
             let core = &mut inner.core;
             let existing = rows(core.conn())
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .into_iter()
                 .find(|row| row.thread == thread_c);
             match existing {
@@ -265,7 +264,7 @@ pub async fn lease(
                     |row| row.get(0),
                 )
                 .optional()
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .unwrap_or(1);
             let id = fleet::lease_id(&thread_c, next);
             let now = ftll_store::now();
@@ -273,7 +272,7 @@ pub async fn lease(
                 id: id.clone(),
                 thread: thread_c.clone(),
                 host: host_c.clone(),
-                ask: serde_json::from_str(&ask_json).map_err(internal)?,
+                ask: serde_json::from_str(&ask_json).map_err(RpcError::internal)?,
                 phase: "asking".into(),
                 lease: None,
             };
@@ -289,7 +288,7 @@ pub async fn lease(
                 )?;
                 Ok(())
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             Ok(Ok(row))
         })
         .await?;
@@ -315,7 +314,10 @@ async fn grant(commander: &Arc<Commander>, row: Row) -> Result<Lease, RpcError> 
     .await;
     match asked {
         Ok(Reply::Fleet(FleetReply::Leased { lease })) => {
-            let (id, json) = (row.id.clone(), serde_json::to_string(&lease).map_err(internal)?);
+            let (id, json) = (
+                row.id.clone(),
+                serde_json::to_string(&lease).map_err(RpcError::internal)?,
+            );
             commander
                 .with(move |inner| {
                     inner.core.write(Vec::new(), |tx| {
@@ -327,11 +329,11 @@ async fn grant(commander: &Arc<Commander>, row: Row) -> Result<Lease, RpcError> 
                     })
                 })
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             commander.fleet().touch();
             Ok(lease)
         }
-        Ok(other) => Err(internal(format!("the device host answered {other:?}"))),
+        Ok(other) => Err(RpcError::internal(format!("the device host answered {other:?}"))),
         // The link went while asking: the row stays `asking`, and the next look asks again.
         Err(error) if error.code == ErrorCode::Unreachable && commander.is_online(&row.host) => Err(error),
         Err(error) => {
@@ -360,7 +362,7 @@ pub async fn release(commander: &Arc<Commander>, lease: &str) -> Result<(), RpcE
         .with(move |inner| -> Result<Option<Row>, RpcError> {
             let core = &mut inner.core;
             let Some(row) = rows(core.conn())
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .into_iter()
                 .find(|r| r.id == id)
             else {
@@ -373,7 +375,7 @@ pub async fn release(commander: &Arc<Commander>, lease: &str) -> Result<(), RpcE
                 )?;
                 Ok(())
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             Ok(Some(row))
         })
         .await?;
@@ -403,7 +405,7 @@ async fn finish_release(commander: &Arc<Commander>, row: &Row) -> Result<(), Rpc
             })
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     commander.fleet().touch();
     Ok(())
 }
@@ -418,7 +420,7 @@ pub async fn setup(
     let values = commander
         .read(|core| crate::settings::store::load(core.conn()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let host = commander.fleet().host(machine, &values);
     match tool {
         fleet::Tool::Simlock if !host.roles.devices => {
@@ -482,7 +484,7 @@ pub async fn run_on(
     .await?
     {
         Reply::Fleet(FleetReply::Ran { ran }) => Ok(ran),
-        other => Err(internal(format!("the device host answered {other:?}"))),
+        other => Err(RpcError::internal(format!("the device host answered {other:?}"))),
     }
 }
 
@@ -567,11 +569,14 @@ async fn renew(commander: &Arc<Commander>, row: &Row, lease: &Lease) -> Result<(
     )
     .await?;
     let Reply::Fleet(FleetReply::Renewed { expires }) = reply else {
-        return Err(internal(format!("the device host answered {reply:?}")));
+        return Err(RpcError::internal(format!("the device host answered {reply:?}")));
     };
     let mut lease = lease.clone();
     lease.expires = expires;
-    let (id, json) = (row.id.clone(), serde_json::to_string(&lease).map_err(internal)?);
+    let (id, json) = (
+        row.id.clone(),
+        serde_json::to_string(&lease).map_err(RpcError::internal)?,
+    );
     commander
         .with(move |inner| {
             inner.core.write(Vec::new(), |tx| {
@@ -583,7 +588,7 @@ async fn renew(commander: &Arc<Commander>, row: &Row, lease: &Lease) -> Result<(
             })
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     commander.fleet().touch();
     Ok(())
 }

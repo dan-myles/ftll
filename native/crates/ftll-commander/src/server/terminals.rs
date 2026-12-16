@@ -23,10 +23,6 @@ use crate::auth::Identity;
 /// How long a terminal request waits for the satellite's answer.
 const WAIT: Duration = Duration::from_secs(30);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn thread_of(request: &Request) -> Option<&ThreadId> {
     match request {
         Request::TerminalAttach { thread, .. }
@@ -64,7 +60,7 @@ pub fn handle(
     let link = link.clone();
     tokio::spawn(async move {
         let Some(thread) = thread_of(&request).cloned() else {
-            let _ = incoming.fail(internal("not a terminal request"));
+            let _ = incoming.fail(RpcError::internal("not a terminal request"));
             return;
         };
         let satellite = match machine_link(&commander, &thread).await {
@@ -78,7 +74,7 @@ pub fn handle(
         let payload = match Payload::json(&ClientRequest::new(id, request)) {
             Ok(payload) => payload,
             Err(error) => {
-                let _ = incoming.fail(internal(error));
+                let _ = incoming.fail(RpcError::internal(error));
                 return;
             }
         };
@@ -86,7 +82,7 @@ pub fn handle(
             Ok(reply) => match reply.decode::<Reply>() {
                 Ok(reply) => reply,
                 Err(error) => {
-                    let _ = incoming.fail(internal(error));
+                    let _ = incoming.fail(RpcError::internal(error));
                     return;
                 }
             },
@@ -113,20 +109,22 @@ pub fn handle(
             reset,
         } = reply
         else {
-            let _ = incoming.fail(internal("the machine answered an attach with something else"));
+            let _ = incoming.fail(RpcError::internal(
+                "the machine answered an attach with something else",
+            ));
             return;
         };
         let upstream = match satellite.accept_lane(&ticket).await {
             Ok(lane) => lane,
             Err(error) => {
-                let _ = incoming.fail(internal(error));
+                let _ = incoming.fail(RpcError::internal(error));
                 return;
             }
         };
         let (ticket, pending) = match link.open_lane(LaneKind::Terminal, None) {
             Ok(opened) => opened,
             Err(error) => {
-                let _ = incoming.fail(internal(error));
+                let _ = incoming.fail(RpcError::internal(error));
                 return;
             }
         };

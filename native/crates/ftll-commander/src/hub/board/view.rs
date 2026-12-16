@@ -25,10 +25,6 @@ const RELATED: usize = 50;
 /// How often a subscriber's page is read again with no signal, as a safety net.
 const RECHECK: Duration = Duration::from_secs(30);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Tasks by status on `project`'s whole Board.
 pub fn counts(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result<Vec<(TaskStatus, u32)>> {
     let mut statement =
@@ -331,7 +327,7 @@ fn payload(id: &RequestId, page: BoardPage) -> Result<Payload, RpcError> {
         subscription: id.clone(),
         item: StreamItem::Board(Box::new(page)),
     })
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 async fn read(commander: &Commander, view: &BoardView) -> Result<BoardPage, RpcError> {
@@ -347,7 +343,7 @@ async fn read(commander: &Commander, view: &BoardView) -> Result<BoardPage, RpcE
             Ok::<_, crate::Error>(Ok(page(core, &view)?))
         })
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
 }
 
 /// `subscribe_board`: the page `view` asks for now, then again whenever it differs from what

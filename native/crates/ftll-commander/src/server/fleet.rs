@@ -7,15 +7,11 @@ use std::sync::Arc;
 
 use ftll_link::{IncomingRequest, Link, Payload};
 use ftll_protocol::machine::{Fleet, Scope};
-use ftll_protocol::{ErrorCode, Notification, Reply, RequestId, RpcError, StreamItem};
+use ftll_protocol::{Notification, Reply, RequestId, RpcError, StreamItem};
 use tokio::task::AbortHandle;
 
 use super::Commander;
 use crate::auth::Identity;
-
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
 
 /// The fleet this subscriber can see on its link.
 async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fleet, RpcError> {
@@ -31,7 +27,7 @@ async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fle
         })
         .await;
     let config = config?;
-    let values = values.map_err(internal)?;
+    let values = values.map_err(RpcError::internal)?;
     for machine in &mut machines {
         machine.route = commander.route_of(&machine.id);
     }
@@ -39,7 +35,7 @@ async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fle
         let trust = commander.trust().clone();
         tokio::task::spawn_blocking(move || trust.list())
             .await
-            .map_err(internal)??
+            .map_err(RpcError::internal)??
     } else {
         Vec::new()
     };
@@ -69,8 +65,8 @@ async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fle
             )
         })
         .await;
-    fleet.activity.builds = shown.map_err(internal)?;
-    let busy = busy.map_err(internal)?;
+    fleet.activity.builds = shown.map_err(RpcError::internal)?;
+    let busy = busy.map_err(RpcError::internal)?;
     for machine in &mut fleet.machines {
         if let Some(host) = machine.host.as_mut() {
             host.builds_running = busy
@@ -95,7 +91,7 @@ async fn snapshot(commander: &Arc<Commander>, identity: &Identity) -> Result<Fle
     fleet.moves = commander
         .read(|core| crate::transfer::shown(core, ftll_store::now()))
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     Ok(fleet)
 }
 
@@ -104,7 +100,7 @@ fn payload(id: &RequestId, fleet: Fleet) -> Result<Payload, RpcError> {
         subscription: id.clone(),
         item: StreamItem::Fleet(Box::new(fleet)),
     })
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 pub async fn subscribe(

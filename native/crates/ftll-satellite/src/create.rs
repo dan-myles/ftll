@@ -26,10 +26,6 @@ const OURS: [&str; 2] = [".git", "README.md"];
 /// The first commit's message.
 const FIRST_COMMIT: &str = "Initial commit";
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn conflict(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Conflict, message)
 }
@@ -69,18 +65,18 @@ impl<B: Backend> Orchestrator<B> {
     ) -> Result<(Project, Option<String>), RpcError> {
         let name = name.trim().to_owned();
         if name.is_empty() || name.chars().count() > MAX_PROJECT_NAME {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "A project's name is 1 to {MAX_PROJECT_NAME} characters"
             )));
         }
-        let slug =
-            repo::project_slug(&name).ok_or_else(|| bad("Use letters or digits in the project's name"))?;
+        let slug = repo::project_slug(&name)
+            .ok_or_else(|| RpcError::bad_request("Use letters or digits in the project's name"))?;
         let parent = match parent.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()) {
             Some(parent) if Path::new(&parent).is_absolute() => PathBuf::from(parent),
-            Some(_) => return Err(bad("The folder must be an absolute path")),
+            Some(_) => return Err(RpcError::bad_request("The folder must be an absolute path")),
             None => self
                 .clone_parent()
-                .ok_or_else(|| bad("Name a folder to make the project in"))?,
+                .ok_or_else(|| RpcError::bad_request("Name a folder to make the project in"))?,
         };
         let folder = parent.join(&slug);
         // Two creates of one folder take turns; the second finds the first's work and finishes.
@@ -145,7 +141,7 @@ impl<B: Backend> Orchestrator<B> {
             None => root
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .ok_or_else(|| bad("Name the repository"))?,
+                .ok_or_else(|| RpcError::bad_request("Name the repository"))?,
         };
         let valid = name.len() <= MAX_PROJECT_NAME
             && name.split('/').count() <= 2
@@ -157,7 +153,7 @@ impl<B: Backend> Orchestrator<B> {
                         .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
             });
         if !valid {
-            return Err(bad(
+            return Err(RpcError::bad_request(
                 "A repository name is `name` or `owner/name`: letters, digits, `.`, `_` and `-`",
             ));
         }
