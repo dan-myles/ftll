@@ -524,9 +524,11 @@ impl State {
 
     /// Leave the editor intact while choosing a text model, including the user's selections.
     pub(crate) fn visible_sheet(&self) -> Option<&Sheet> {
-        self.git.actions.sheet.as_ref().filter(|sheet| {
-            !self.sidebar.settings && self.selected.as_ref() == Some(&sheet.thread)
-        })
+        self.git
+            .actions
+            .sheet
+            .as_ref()
+            .filter(|sheet| !self.sidebar.settings && self.selected.as_ref() == Some(&sheet.thread))
     }
 
     /// Asks the text model for the sheet's messages again.
@@ -609,10 +611,7 @@ impl State {
         let Some(sheet) = self.visible_sheet() else {
             return;
         };
-        if sheet.running
-            || !sheet.ready()
-            || approve.is_some() != sheet.hooks.is_some()
-        {
+        if sheet.running || !sheet.ready() || approve.is_some() != sheet.hooks.is_some() {
             return;
         }
         let commit = sheet.action.commits().then(|| CommitMessage {
@@ -793,8 +792,11 @@ impl State {
                     Ok(Reply::GitMessage { message }) => message.unwritten.as_deref(),
                     Err(why) => Some(why.as_str()),
                     _ => None,
-                }.map(|why| self.draft_problem(&thread, why));
-                let Some(sheet) = self.git.actions
+                }
+                .map(|why| self.draft_problem(&thread, why));
+                let Some(sheet) = self
+                    .git
+                    .actions
                     .sheet
                     .as_mut()
                     .filter(|s| s.thread == thread && s.generation == generation)
@@ -804,20 +806,20 @@ impl State {
                 sheet.writing = false;
                 sheet.unwritten = unwritten;
                 if let Ok(Reply::GitMessage { message }) = reply {
-                        let mut fill = |i: usize, field: &mut TextEdit, text: &str| {
-                            if !text.is_empty() && field.text == sheet.written[i] {
-                                *field = TextEdit::new(text);
-                                text.clone_into(&mut sheet.written[i]);
-                            }
-                        };
-                        if let Some(c) = &message.commit {
-                            fill(0, &mut sheet.subject, &c.subject);
-                            fill(1, &mut sheet.body, &c.body);
+                    let mut fill = |i: usize, field: &mut TextEdit, text: &str| {
+                        if !text.is_empty() && field.text == sheet.written[i] {
+                            *field = TextEdit::new(text);
+                            text.clone_into(&mut sheet.written[i]);
                         }
-                        if let Some(p) = &message.pr {
-                            fill(2, &mut sheet.title, &p.title);
-                            fill(3, &mut sheet.pr_body, &p.body);
-                        }
+                    };
+                    if let Some(c) = &message.commit {
+                        fill(0, &mut sheet.subject, &c.subject);
+                        fill(1, &mut sheet.body, &c.body);
+                    }
+                    if let Some(p) = &message.pr {
+                        fill(2, &mut sheet.title, &p.title);
+                        fill(3, &mut sheet.pr_body, &p.body);
+                    }
                 }
             }
             Pending::Run { thread, generation } => {

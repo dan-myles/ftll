@@ -448,14 +448,24 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
             )
             .children(s.sidebar.title_error.as_ref().map(|(thread, _)| {
                 let thread = thread.clone();
-                row().gap(space::X2)
-                    .child(theme::button(th, "title-text-model", th.tr("Text model"), parts::Tone::Secondary)
+                row()
+                    .gap(space::X2)
+                    .child(
+                        theme::button(
+                            th,
+                            "title-text-model",
+                            th.tr("Text model"),
+                            parts::Tone::Secondary,
+                        )
                         .on_press(move |s: &mut State| {
                             s.sidebar.title_error = None;
                             s.open_text_model(&thread);
-                        }))
-                    .child(theme::button(th, "dismiss-title-error", th.tr("Dismiss"), parts::Tone::Quiet)
-                        .on_press(|s: &mut State| s.sidebar.title_error = None))
+                        }),
+                    )
+                    .child(
+                        theme::button(th, "dismiss-title-error", th.tr("Dismiss"), parts::Tone::Quiet)
+                            .on_press(|s: &mut State| s.sidebar.title_error = None),
+                    )
             })),
     )
 }

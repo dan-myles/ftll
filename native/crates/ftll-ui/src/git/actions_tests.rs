@@ -182,33 +182,77 @@ fn unavailable_drafts_keep_edits_and_open_the_threads_text_model() {
         thread.model = Some("gateway/chat".into());
         thread.sidebar.can.generate_title = true;
         let mut values = ftll_protocol::settings::Values::default();
-        values.put("models.text", Level::Machine { machine: "sat-2".into() }, Some("opencode/big-pickle".into()));
+        values.put(
+            "models.text",
+            Level::Machine {
+                machine: "sat-2".into(),
+            },
+            Some("opencode/big-pickle".into()),
+        );
         s.settings.commander = Some(values);
     });
     press(&mut rt, "git-quick");
     let (id, _) = sent.last(|c| matches!(c, Command::GitMessage { .. }));
     for (field, words) in [
-        ("git-subject", "My subject"), ("git-body", "My details"),
-        ("git-pr-title", "My title"), ("git-pr-body", "My description"),
+        ("git-subject", "My subject"),
+        ("git-body", "My details"),
+        ("git-pr-title", "My title"),
+        ("git-pr-body", "My description"),
     ] {
         press(&mut rt, field);
-        rt.key(rune::KeyEvent { key: rune::Key::Text(words.into()), mods: rune::Mods::default() });
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(words.into()),
+            mods: rune::Mods::default(),
+        });
         rt.frame(1.0 / 60.0);
     }
     let raw = r#"opencode generate.text returned HTTP 404: {"_tag":"ModelNotFoundError"}"#;
-    reply(&mut rt, &id, Reply::GitMessage { message: GitMessage {
-        unwritten: Some(raw.into()), commit: Some(Default::default()), pr: Some(Default::default()),
-    }});
-    let explanation = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
-    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(explanation)));
-    assert!(!rt.elements().iter().filter_map(|e| e.text.as_deref()).any(|text| text.contains("404")));
-    let machine = Level::Machine { machine: "sat-2".into() };
+    reply(
+        &mut rt,
+        &id,
+        Reply::GitMessage {
+            message: GitMessage {
+                unwritten: Some(raw.into()),
+                commit: Some(Default::default()),
+                pr: Some(Default::default()),
+            },
+        },
+    );
+    let explanation =
+        "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(explanation))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|text| text.contains("404"))
+    );
+    let machine = Level::Machine {
+        machine: "sat-2".into(),
+    };
     press(&mut rt, "git-text-model");
     assert!(rt.find("git-sheet").is_none());
     assert!(rt.find("field-models.text").is_some());
     assert_eq!(rt.state.settings.context, machine);
-    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods { cmd: true, ..Default::default() } });
-    assert!(!sent.sent.lock().unwrap().iter().any(|(_, c)| matches!(c, Command::GitAction { .. })));
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    assert!(
+        !sent
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::GitAction { .. }))
+    );
     press(&mut rt, "back-to-draft");
     press(&mut rt, "git-sheet-again");
     let (again, _) = sent.last(|c| matches!(c, Command::GitMessage { .. }));
@@ -226,11 +270,13 @@ fn unavailable_drafts_keep_edits_and_open_the_threads_text_model() {
     press(&mut rt, "thread-menu-t-stream");
     press(&mut rt, "menu-regenerate");
     let (id, command) = sent.last(|c| matches!(c, Command::ThreadRegenerateTitle { .. }));
-    rt.update(move |s, _| s.apply(Update::Failed {
-        request: id,
-        command: Some(command),
-        error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Backend, raw),
-    }));
+    rt.update(move |s, _| {
+        s.apply(Update::Failed {
+            request: id,
+            command: Some(command),
+            error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Backend, raw),
+        })
+    });
     assert!(rt.state.store.last_error.is_none());
     reply(&mut rt, &"unrelated".into(), Reply::Accepted);
     let (_, why) = rt.state.sidebar.title_error.as_ref().unwrap();

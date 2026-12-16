@@ -130,7 +130,8 @@ pub fn push_preview(s: &mut State) {
     ));
 }
 
-const UNAVAILABLE: &str = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
+const UNAVAILABLE: &str =
+    "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
 
 pub fn unavailable(s: &mut State) {
     base(s, ready());
@@ -148,7 +149,11 @@ pub fn title_unavailable(s: &mut State) {
 pub fn text_model(s: &mut State) {
     unavailable(s);
     let mut values = ftll_protocol::settings::Values::default();
-    values.put("models.text", ftll_protocol::settings::Level::Global, Some("opencode/big-pickle".into()));
+    values.put(
+        "models.text",
+        ftll_protocol::settings::Level::Global,
+        Some("opencode/big-pickle".into()),
+    );
     s.settings.commander = Some(values);
     s.open_text_model(&THREAD.into());
 }

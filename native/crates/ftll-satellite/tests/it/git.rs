@@ -1448,20 +1448,34 @@ mod actions {
         *daemon.backend.generation_error.lock().unwrap() = Some(
             r#"opencode generate.text returned HTTP 404: {"_tag":"ModelNotFoundError","message":"provider details"}"#.into(),
         );
-        let Reply::GitMessage { message } = client.command(Command::GitMessage {
-            thread: thread.id.clone(),
-            action: GitAction::CommitPushPr,
-        }).await.unwrap() else { panic!("expected editable drafts") };
+        let Reply::GitMessage { message } = client
+            .command(Command::GitMessage {
+                thread: thread.id.clone(),
+                action: GitAction::CommitPushPr,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("expected editable drafts")
+        };
         let why = "opencode/big-pickle can't write drafts. Pick a text model, or finish this one by hand.";
         assert_eq!(message.unwritten.as_deref(), Some(why));
         assert_eq!(message.commit, Some(CommitMessage::default()));
         assert_eq!(message.pr, Some(PrText::default()));
-        assert_eq!(*daemon.backend.text_models.lock().unwrap(), [Some(model.into()), Some(model.into())]);
+        assert_eq!(
+            *daemon.backend.text_models.lock().unwrap(),
+            [Some(model.into()), Some(model.into())]
+        );
 
         *daemon.backend.generation_error.lock().unwrap() = Some(
             r#"opencode session.generate returned HTTP 404: {"_tag":"ModelNotFoundError","providerID":"gateway","modelID":"missing"}"#.into(),
         );
-        let error = client.command(Command::ThreadRegenerateTitle { thread: thread.id.clone() }).await.unwrap_err();
+        let error = client
+            .command(Command::ThreadRegenerateTitle {
+                thread: thread.id.clone(),
+            })
+            .await
+            .unwrap_err();
         assert_eq!(error.code, ErrorCode::Backend);
         assert_eq!(error.message, why.replace(model, "gateway/missing"));
         let kept = stored(&daemon, &thread.id).await;

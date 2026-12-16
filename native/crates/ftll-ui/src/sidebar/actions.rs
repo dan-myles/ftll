@@ -45,12 +45,21 @@ impl State {
     pub(crate) fn sidebar_update(&mut self, update: &Update) -> bool {
         match update {
             Update::Replied { request, reply } => {
-                if self.sidebar.regenerating.as_ref().is_some_and(|(id, _)| id == request) {
+                if self
+                    .sidebar
+                    .regenerating
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == request)
+                {
                     self.sidebar.regenerating = None;
                 }
                 self.sidebar_replied(request, reply);
             }
-            Update::Failed { request, error, command } => {
+            Update::Failed {
+                request,
+                error,
+                command,
+            } => {
                 if let Some((_, thread)) = self.sidebar.regenerating.take_if(|(id, _)| id == request) {
                     if error.code == ftll_protocol::ErrorCode::Backend {
                         let why = self.draft_problem(&thread, &error.message);
@@ -80,8 +89,7 @@ impl State {
                 topic: Topic::Shell,
                 item: StreamItem::Event(record),
             } => {
-                if let Event::ThreadDeleted { thread } | Event::ThreadTitled { thread, .. } = &record.event
-                {
+                if let Event::ThreadDeleted { thread } | Event::ThreadTitled { thread, .. } = &record.event {
                     self.sidebar.title_error.take_if(|(id, _)| id == thread);
                     self.sidebar.regenerating.take_if(|(_, id)| id == thread);
                 }
@@ -343,7 +351,10 @@ impl State {
 
     pub fn regenerate_title(&mut self, thread: ThreadId) {
         self.sidebar.title_error = None;
-        self.sidebar.regenerating = self.sidebar_send(Command::ThreadRegenerateTitle { thread: thread.clone() })
+        self.sidebar.regenerating = self
+            .sidebar_send(Command::ThreadRegenerateTitle {
+                thread: thread.clone(),
+            })
             .map(|request| (request, thread));
     }
 

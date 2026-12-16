@@ -586,8 +586,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                     .center_y()
                     .child(parts::mark(th, Status::Running))
                     .child(
-                        text::line(th, th.tr("The text model is writing a message"), text::UI)
-                            .color(th.ink2),
+                        text::line(th, th.tr("The text model is writing a message"), text::UI).color(th.ink2),
                     ),
             )
         } else if let Some(error) = &sheet.error {
@@ -607,9 +606,17 @@ fn sheet(s: &State, th: &Theme) -> El {
                     .w_full()
                     .gap(space::X2)
                     .center_y()
-                    .child(text::para(th, why.clone(), text::UI).color(th.ink2).grow(1.0).shrink().wrap_anywhere())
-                    .child(theme::button(th, "git-text-model", th.tr("Text model"), Tone::Secondary)
-                        .on_press(move |s: &mut State| s.open_text_model(&thread)))
+                    .child(
+                        text::para(th, why.clone(), text::UI)
+                            .color(th.ink2)
+                            .grow(1.0)
+                            .shrink()
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        theme::button(th, "git-text-model", th.tr("Text model"), Tone::Secondary)
+                            .on_press(move |s: &mut State| s.open_text_model(&thread)),
+                    )
             })
         };
         body = body.children(status);
