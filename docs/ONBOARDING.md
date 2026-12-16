@@ -191,8 +191,8 @@ system's 2pt ring from DESIGN.md.
 - The first reply streams with the app's word fade. This is the only place on these screens where
   text arrives over time.
 - One mark breathes, and only while something is running (an install, a clone, waiting for a
-  machine). The remote role choice animates its link while the diagram is visible.
-  The other screens draw no frames at rest.
+  machine). Visible connection diagrams loop independently of the form.
+  Hidden diagrams and idle forms draw no frames.
 - Reduced motion: cards cross-fade, nothing travels, nothing breathes.
 
 Performance: no blurred surface at all on these screens (the card is `Pane`: tint and rim over a
@@ -284,7 +284,9 @@ The artwork pairs the Lorenz field and network paths with the shared blue Constr
 Five blue particle icons show the same machines throughout setup and the tour. The laptop
 and monitor carry a small Construct. On the remote role choice a liquid-metal strand links
 the laptop to Iris, the example Construct. Rune plays 72 frames in 3.6 seconds while the diagram is visible.
-Reduce Motion shows the first frame. On a narrow window the diagram gives way to the form.
+Pairing, Fleet online and the tour use 60-frame loops with the same duration. The two sync
+links in the morning brief share one texture. Reduce Motion shows the matching still. On a
+narrow window the diagram gives way to the form.
 Rune lays out the labels and controls.
 Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
 back and ⌘. skips an optional step. The final page lists what the construct confirmed.

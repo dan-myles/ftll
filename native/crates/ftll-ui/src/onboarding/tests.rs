@@ -202,7 +202,7 @@ fn welcome_strand_only_plays_on_the_visible_remote_choice() {
             .iter()
             .any(|e| e.text.as_deref() == Some("Construct · Another machine"))
     );
-    let image = rt.state.onboarding.mercury.image().unwrap();
+    let image = rt.state.onboarding.links.borrow()[0].1.image().unwrap().clone();
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !image.is_ready() {
         assert!(std::time::Instant::now() < limit, "strand did not decode");
@@ -254,9 +254,78 @@ fn welcome_strand_only_plays_on_the_visible_remote_choice() {
     assert!(rt.find("topology-Local").is_some());
     key(&mut rt, Key::Up, Mods::default());
     enter(&mut rt);
-    idle(&mut rt);
-    assert!(rt.state.onboarding.mercury.image().is_none());
+    rt.frame(0.);
+    assert!(
+        rt.state
+            .onboarding
+            .links
+            .borrow()
+            .iter()
+            .all(|(link, _)| *link == super::Link::Fleet)
+    );
     assert!(rt.find("topology-Pair").is_some());
+}
+
+#[test]
+fn paper_links_share_one_decoder_per_loop_and_sleep_offscreen() {
+    use super::{Link, scenes};
+    for (scene, expected) in [
+        (scenes::paired as fn(&mut State), &[Link::Fleet][..]),
+        (
+            |s| {
+                scenes::machines_joined(s);
+                // The previous worker joined. No second invitation counts down.
+                s.onboarding.pairing = None;
+            },
+            &[Link::Radial],
+        ),
+        (scenes::tour_setup, &[Link::Shared]),
+        (scenes::tour_direct, &[Link::Direct]),
+        (scenes::tour_swarm, &[Link::Swarms]),
+        (scenes::tour_chief, &[Link::Chief]),
+        (scenes::tour_routing, &[Link::Routing]),
+        (scenes::tour_sharing, &[Link::Maya]),
+        (scenes::tour_brief, &[Link::Local, Link::Sync]),
+    ] {
+        let (mut rt, _) = runtime_sized(scene, (1440., 900.));
+        rt.poll = Some(crate::app::poll);
+        {
+            let links = rt.state.onboarding.links.borrow();
+            assert_eq!(links.len(), expected.len());
+            for ((id, player), link) in links.iter().zip(expected) {
+                assert_eq!(id, link);
+                let image = player.image().unwrap();
+                image.wait().unwrap();
+                assert_eq!(image.frame_count(), 60, "{id:?}");
+                assert!((image.duration().unwrap() - 3.6).abs() < 1e-6);
+                assert!(image.decoded_bytes() < 32 * 1024 * 1024);
+            }
+        }
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(1.);
+        assert!(rt.find("mercury").is_some(), "{expected:?}");
+        let commits = rt.stats.commits;
+        for _ in 0..62 {
+            let wake = rt.next_wake().expect("the visible link advances");
+            assert!(wake.as_secs_f64() <= 0.061);
+            rt.frame(wake.as_secs_f64() + 0.001);
+        }
+        assert_eq!(commits, rt.stats.commits, "{expected:?}");
+        rt.set_live_visible(false);
+        rt.frame(1.);
+        assert_eq!(rt.next_wake(), None, "{expected:?}");
+        rt.set_system_reduced_motion(true);
+        rt.set_live_visible(true);
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(1.);
+        assert!(rt.find("mercury-still").is_some());
+        assert_eq!(rt.next_wake(), None);
+        rt.update(|s, _| s.onboarding.open = false);
+        rt.frame(0.);
+        assert!(rt.state.onboarding.links.borrow().is_empty());
+    }
 }
 
 /// Welcome to Done with keys only: each step's real command goes out, its answer settles its

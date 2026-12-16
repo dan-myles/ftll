@@ -186,7 +186,26 @@ pub enum Diagram {
     Example(Tour),
 }
 
-use rune::{ImageFilter, LineCap, Shape, canvas};
+use super::connection::Link;
+
+impl Diagram {
+    pub fn links(self) -> &'static [Link] {
+        use Diagram::*;
+        match self {
+            Welcome => &[Link::Welcome],
+            Pair | Connecting | Joined | Example(Tour::Commander) => &[Link::Fleet],
+            Fleet => &[Link::Radial],
+            Example(Tour::Setup) => &[Link::Shared],
+            Example(Tour::Direct) => &[Link::Direct],
+            Example(Tour::Swarm) => &[Link::Swarms],
+            Example(Tour::Chief) => &[Link::Chief],
+            Example(Tour::Routing) => &[Link::Routing],
+            Example(Tour::Sharing) => &[Link::Maya],
+            Example(Tour::Brief) => &[Link::Local, Link::Sync],
+            Local | Example(_) => &[],
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Device {
@@ -238,31 +257,19 @@ fn caption(th: &Theme, x: f32, y: f32, name: &str, role: &str) -> El {
         }))
 }
 
-fn paths(shape: Shape) -> El {
-    canvas(shape).absolute(0., 0.).size(910., 900.)
-}
-
 fn trail(layer: El, opacity: f32) -> El {
     layer.absolute(0., 0.).size(910., 900.).opacity(opacity)
 }
 
-/// Paper's worker tree, including the short bright segment that moves toward
-/// the commander as the link goes from offered to connecting to joined.
+/// The signal keeps its place while the route brightens from offered to joined.
 fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
     use Device::*;
-    let (layer, dot) = match diagram {
-        Diagram::Pair => (layer!("cascade-0").key("topology-Pair"), 656.),
-        Diagram::Connecting => (layer!("cascade-1").key("topology-Connecting"), 592.),
-        _ => (layer!("cascade-2").key("topology-Joined"), 530.),
+    let (key, dot) = match diagram {
+        Diagram::Pair => ("topology-Pair", 656.),
+        Diagram::Connecting => ("topology-Connecting", 592.),
+        _ => ("topology-Joined", 530.),
     };
-    let routes = Shape::new()
-        .stroke_svg("M476 293H706", 1.6, LineCap::Round, th.live.alpha(0.7))
-        .stroke_svg(
-            "M362 473V510Q362 530 342 530H138Q116 530 116 552V614 M362 473V510Q362 530 382 530H586Q608 530 608 552V614 M304 530Q280 530 280 554V614 M420 530Q444 530 444 554V614",
-            1.4, LineCap::Round, th.ink2.alpha(0.85));
     let mut picture = el()
-        .child(motion::appear(trail(layer, 0.38)))
-        .child(paths(routes))
         .child(
             el().key("pairing-signal")
                 .absolute(dot, 291.5)
@@ -271,7 +278,7 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
                 .fill(th.live)
                 .motion(motion::GLIDE),
         )
-        .child(anchor(mark(th, 362., 293., 254.)))
+        .child(anchor(mark(th, 362., 293., 254.)).key(key))
         .child(Mac.at(752., 293., 64.))
         .child(caption(th, 752., 333., mac, th.word("Viewer")))
         .child(motion::words(
@@ -319,33 +326,19 @@ fn radial(th: &Theme, name: &str) -> El {
         (Studio, 188., 680., "cedar"),
         (Server, 101., 413., "swift"),
     ];
-    let mut picture = el().child(trail(layer!("stream-fleet"), 0.27));
-    let mut lines = Shape::new();
-    let p = brand::palette(th);
+    let mut picture = el();
     for &(device, x, y, label) in nodes {
-        let (dx, dy) = (x - 455., y - 450.);
-        let len = dx.hypot(dy);
-        let point = |d: f32| [455. + dx * d / len, 450. + dy * d / len];
-        let color = match device {
-            Vm => p.signal,
-            Terminal => p.pink,
-            _ => p.chart_3,
-        };
-        lines = lines.line(
-            point(76.),
-            point(len - 35.),
-            1.5,
-            LineCap::Round,
-            color.alpha(0.7),
-        );
         picture = picture
             .child(device.at(x, y, 54.))
             .child(caption(th, x, y + 36., label, ""));
     }
-    picture
-        .child(paths(lines))
-        .child(anchor(mark(th, 455., 450., 215.)))
-        .child(caption(th, 455., 578., name, th.word("Construct")))
+    picture.child(anchor(mark(th, 455., 450., 215.))).child(caption(
+        th,
+        455.,
+        578.,
+        name,
+        th.word("Construct"),
+    ))
 }
 
 // The same machine changes position when the user picks where to run.
@@ -362,7 +355,7 @@ pub fn topology(
     (w, h): (f32, f32),
     mac: &str,
     commander: &str,
-    strand: impl FnOnce() -> El,
+    strand: impl Fn(Link) -> El,
 ) -> El {
     use Diagram::*;
     let th = &Theme {
@@ -373,7 +366,12 @@ pub fn topology(
     let picture = match diagram {
         Welcome => el()
             .child(trail(layer!("stream-idle"), 0.105))
-            .child(strand().absolute(503., 429.).size(210., 42.).opacity(0.98))
+            .child(
+                strand(Link::Welcome)
+                    .absolute(503., 429.)
+                    .size(210., 42.)
+                    .opacity(0.98),
+            )
             .child(anchor(mark(th, 396., 450., 340.).opacity(0.86)))
             .child(
                 col()
@@ -403,7 +401,26 @@ pub fn topology(
         )),
         Pair | Connecting | Joined => cascade(th, diagram, mac, commander),
         Fleet => radial(th, mac),
-        Example(tour) => examples::picture(th, tour, mac, scale),
+        Example(tour) => examples::picture(th, tour, mac, scale, &strand),
+    };
+    let picture = match diagram.links() {
+        [link] if diagram != Welcome => {
+            let strength = match diagram {
+                Pair => 0.81,
+                Connecting => 0.93,
+                _ => 1.,
+            };
+            let flow = trail(strand(*link), strength);
+            // Swarms and Chief share their nodes. Switch just the texture at
+            // full contrast so loading the return path never dims the tree.
+            let flow = if *link == Link::Fleet {
+                flow.opacity_motion(motion::GLIDE)
+            } else {
+                motion::replace(flow)
+            };
+            el().child(flow).child(picture.absolute(0., 0.).size(910., 900.))
+        }
+        _ => picture,
     };
     // Consecutive pages sharing the same diagram change the annotations
     // without fading the machines and their paths through the background.

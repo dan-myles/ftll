@@ -73,6 +73,11 @@ fn text(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     let (mut rt, watched) = runtime(scenes::map, false);
+    let image = rt.state.motion.routes.map.image().unwrap();
+    image.wait().unwrap();
+    assert_eq!(image.frame_count(), 60);
+    rt.frame(0.);
+    assert!(rt.state.motion.routes.map.playing());
     // Every node: the commander, its machines, and this MacBook; and the traffic drawn.
     for key in [
         "map-node-commander",
@@ -80,6 +85,7 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
         "map-node-m-pi",
         "map-node-you",
         "map-link-m-studio",
+        "map-route-m-studio",
         "map-traffic",
     ] {
         assert!(rt.find(key).is_some(), "{key} draws");
@@ -237,6 +243,8 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
 fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
     let (mut rt, _) = runtime_at(scenes::node, true, (1180., 760.));
     assert!(rt.find("map-traffic").is_none(), "no dots");
+    assert!(rt.state.motion.routes.map.image().is_none());
+    assert!(rt.find("map-route-m-studio").is_some());
     let studio = super::link_of(rt.state.store.flows.as_ref(), &Node::Machine("studio".into())).unwrap();
     assert_eq!(super::view::stroke_of(studio.route), super::view::Stroke::Dashed);
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
@@ -256,6 +264,7 @@ fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
 #[test]
 fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     let (mut rt, _) = runtime(scenes::quiet, false);
+    assert!(rt.state.motion.routes.map.image().is_none());
     assert!(rt.find("map-traffic").is_none());
     let moving = std::cell::Cell::new(true);
     rt.update(|s: &mut State, tx| moving.set(super::poll(s, 10.0, tx)));

@@ -171,7 +171,7 @@ impl Default for Map {
             link: None,
             hidden: BTreeSet::new(),
             clock: 0.0,
-            rect: [0.0, 0.0, 960.0, 560.0],
+            rect: [0.; 4],
             pulses: Vec::new(),
             ring: motion::Ring::default(),
             fit: motion::Fit::default(),

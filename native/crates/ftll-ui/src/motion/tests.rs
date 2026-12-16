@@ -142,6 +142,13 @@ fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
         left -= 1;
     }
     assert!(left > 0, "the script ends");
+    // The final onboarding illustration loops until it leaves the viewport.
+    // Verify that the script and the form can still sleep independently.
+    if !rt.state.motion.reduced() && (rt.find("mercury").is_some() || rt.find("mercury-still").is_some()) {
+        rt.set_viewport((640., WINDOW.1), 2.);
+        rt.frame(0.);
+        assert!(rt.find("onboarding-panel").is_none());
+    }
     for _ in 0..180 {
         rt.frame(dt);
     }
@@ -2344,6 +2351,16 @@ fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden(
         );
         rt.frame(0.);
         connect(&mut rt);
+        let image = rt.state.motion.routes.header.image();
+        if reduced {
+            assert!(image.is_none());
+        } else {
+            let image = image.unwrap();
+            image.wait().unwrap();
+            assert_eq!(image.frame_count(), 60);
+            rt.frame(0.);
+            assert!(rt.state.motion.routes.header.playing());
+        }
         let builds = || crate::sidebar::BUILDS.with(std::cell::Cell::get);
         let before = builds();
         let mut offsets = vec![rt.state.motion.horizon];
@@ -2361,6 +2378,9 @@ fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden(
             }
         );
         assert_eq!(builds(), before);
+        rt.frame(3.);
+        assert!(rt.state.motion.routes.header.image().is_none());
+        assert_eq!(rt.next_wake(), None);
         connect(&mut rt);
         assert!(
             rt.state.motion.connected.is_none(),

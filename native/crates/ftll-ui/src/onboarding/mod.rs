@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 
 use ftll_client::Update;
 use ftll_client::role::Role as MacRole;
+use ftll_design::theme::connection::{Link, Mercury};
 use ftll_design::theme::onboarding::Tour;
 use ftll_protocol::config::{self, Assignment, Scope};
 use ftll_protocol::executor::{self, Mode};
@@ -87,7 +88,8 @@ pub struct Onboarding {
     pub step: Step,
     /// Only the first launch plays the sandstorm. Returning to Welcome skips it.
     launch: Option<f64>,
-    mercury: ftll_design::theme::connection::Mercury,
+    // Most diagrams share one texture. The morning brief shows two at once.
+    links: std::cell::RefCell<Vec<(Link, Mercury)>>,
     tour: Option<Tour>,
     /// A new client reached the commander and can open it or take the tour.
     paired: bool,
@@ -1354,13 +1356,20 @@ impl State {
             tx.animated();
             return true;
         }
-        let ob = &mut self.onboarding;
-        let choosing = ob.open
-            && ob.step == Step::Welcome
-            && self.machines.connect.is_none()
-            && !ob.paired
-            && ob.linking.is_none();
-        ob.mercury.poll(choosing, tx)
+        let visible = if self.onboarding.open {
+            view::diagram(self).links()
+        } else {
+            &[]
+        };
+        let mut changed = false;
+        self.onboarding.links.get_mut().retain_mut(|(link, mercury)| {
+            if !visible.contains(link) {
+                return false;
+            }
+            changed |= mercury.poll(true, tx);
+            true
+        });
+        changed
     }
 }
 
