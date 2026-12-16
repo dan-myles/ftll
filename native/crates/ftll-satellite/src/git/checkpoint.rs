@@ -187,8 +187,12 @@ impl<B: Backend> Orchestrator<B> {
                 cursor = Some(record.seq);
                 let (thread, run, why) = match record.event {
                     Event::ThreadCreated { thread } => (thread.id, None, Why::Made),
-                    Event::RunStarted { run } => (run.thread, None, Why::Start),
-                    Event::RunFinished { thread, run, .. } => (thread, Some(run), Why::End),
+                    Event::RunStarted { run } if !super::autopilot::automated(&run.id) => {
+                        (run.thread, None, Why::Start)
+                    }
+                    Event::RunFinished { thread, run, .. } if !super::autopilot::automated(&run) => {
+                        (thread, Some(run), Why::End)
+                    }
                     _ => continue,
                 };
                 chains.retain(|_, job| !job.is_finished());

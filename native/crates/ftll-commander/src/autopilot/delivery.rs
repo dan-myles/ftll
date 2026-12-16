@@ -92,7 +92,7 @@ pub(super) async fn send(
     let deadline = match work {
         Step::Bind { .. } | Step::Receipt { .. } => Duration::from_secs(10),
         Step::Verify { .. } | Step::Update { .. } => Duration::from_secs(60),
-        Step::Propose { .. } => Duration::from_secs(31 * 60),
+        Step::Propose { .. } | Step::Check { .. } => Duration::from_secs(31 * 60),
     };
     let command = ftll_protocol::Command::Repos(repos::Command::Autopilot { work: Box::new(work) });
     let sent = crate::server::router::forward(c, machine, id, command, Delivery::Now);

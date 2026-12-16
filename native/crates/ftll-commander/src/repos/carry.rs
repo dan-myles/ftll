@@ -111,8 +111,31 @@ pub(crate) async fn fetch(
     let tip = git(&path, &["rev-parse", "--verify", &name])
         .await
         .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("No {name} on {key}")))?;
-    copy(commander, machine, &key, &url, pull).await?;
+    let extra = pull.map(|number| format!("refs/ftll/pr/{number}"));
+    copy(commander, machine, &key, &url, extra.as_deref()).await?;
     Ok(tip.trim().to_owned())
+}
+
+/// Carry the exact local commit for checks, without moving a branch or publishing it.
+pub(crate) async fn candidate(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+    oid: &str,
+) -> Result<(), RpcError> {
+    let mirrors = &commander.repos().mirrors;
+    let _held = mirrors.state(key).lock_owned().await;
+    let path = mirrors.path(key);
+    let reference = format!("refs/ftll/candidates/{oid}");
+    git(&path, &["update-ref", &reference, oid])
+        .await
+        .map_err(failed)?;
+    let result = copy(commander, machine, key, url, Some(&reference)).await;
+    git(&path, &["update-ref", "-d", &reference, oid])
+        .await
+        .map_err(failed)?;
+    result.map(drop)
 }
 
 async fn copy(
@@ -120,7 +143,7 @@ async fn copy(
     machine: &MachineId,
     key: &RepoKey,
     url: &str,
-    pull: Option<u64>,
+    extra: Option<&str>,
 ) -> Result<String, RpcError> {
     let mirrors = &commander.repos().mirrors;
     let Reply::Heads { mut heads } = ask(commander, machine, Command::Heads { repo: key.clone() }).await?
@@ -137,7 +160,7 @@ async fn copy(
             .map_err(failed_from)?
             .map_err(failed_from)?
     };
-    let made = mirrors.bundle_for(key, &heads, &file, pull).await;
+    let made = mirrors.bundle_for(key, &heads, &file, extra).await;
     let bundle = match made {
         Ok(true) => {
             let (blob, size) = {

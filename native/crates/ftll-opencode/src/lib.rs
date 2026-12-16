@@ -590,7 +590,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     generate_title: true,
     fork: true,
     generate_text: true,
-    metered_proposals: true,
+    candidate_turns: true,
     session_context: true,
     // Settings and providers
     providers: true,
@@ -782,9 +782,19 @@ impl Backend for OpenCode {
         self.native.running()?.models(directory).await
     }
 
-    async fn configure(&self, session: &SessionId, config: SessionConfig) -> Result<()> {
+    async fn configure(&self, session: &SessionId, config: ftll_backend::SessionUpdate) -> Result<()> {
         let (instance, session) = self.route(session).await?;
-        instance.running()?.configure(&session, &config).await
+        let client = instance.running()?;
+        match config {
+            ftll_backend::SessionUpdate::Model(model) => client.configure(&session, &model).await,
+            ftll_backend::SessionUpdate::Worktree { directory, automated } => {
+                client.move_session(&session, &directory, automated).await?;
+                if instance.shared.instructions.enabled() {
+                    instance.shared.instructions.track(&session, &directory);
+                }
+                Ok(())
+            }
+        }
     }
 
     async fn commands(&self, directory: &str) -> Result<Vec<SlashCommand>> {

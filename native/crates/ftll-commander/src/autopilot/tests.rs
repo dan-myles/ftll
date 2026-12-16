@@ -422,22 +422,28 @@ async fn a_rejected_edit_leaves_no_trace_and_a_rebase_preserves_the_new_base() {
     view.head = make("story.txt", "Rain falls daily.\n", &base).await;
     view.base = base.clone();
     let check = &view.causes[1];
+    let patch = |path: &str, old: &str, new: &str| {
+        format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-{old}\n+{new}\n")
+    };
     for bad in [
-        r#"{"action":"edit","path":".github/workflows/check.yml","before":"test","after":"true"}"#,
-        r#"{"action":"edit","path":"story.txt","before":"daily","after":"daily.  \n"}"#,
-        r##"{"action":"edit","path":"story.txt","before":"daily","after":"#[ignore]"}"##,
+        patch(".github/workflows/check.yml", "test", "true"),
+        patch("story.txt", "Rain falls daily.", "Rain falls daily.  "),
+        patch("story.txt", "Rain falls daily.", "#[ignore]"),
+        patch("story.txt", "Rain falls daily.", "   "),
     ] {
-        assert!(index.prepare(&job, &view, check, bad).await.is_err());
+        assert!(index.prepare(&job, &view, check, &bad).await.is_err());
     }
-    let change = index
-        .prepare(
-            &job,
-            &view,
-            check,
-            r#"{"action":"edit","path":"story.txt","before":"daily","after":"weekly"}"#,
-        )
-        .await
-        .unwrap();
+    let good = patch("story.txt", "Rain falls daily.", "Rain falls weekly.");
+    let two = make("second.txt", "Wind blows.\n", &view.head).await;
+    let mut multi = view.clone();
+    multi.head = two;
+    multi.files.push("second.txt".into());
+    job.scope = Some(multi.files.clone());
+    let both = format!("{good}{}", patch("second.txt", "Wind blows.", "Wind stops."));
+    let change = index.prepare(&job, &multi, check, &both).await.unwrap();
+    assert_eq!((change.files, change.lines), (2, 4));
+    assert!(!change.large());
+    let change = index.prepare(&job, &view, check, &good).await.unwrap();
     assert!(!change.rewrite);
     assert_eq!(
         git(&repo, &["show", &format!("{}:story.txt", change.oid)])
@@ -454,10 +460,7 @@ async fn a_rejected_edit_leaves_no_trace_and_a_rebase_preserves_the_new_base() {
         summary: "Rebase".into(),
         ask: false,
     };
-    let rebased = index
-        .prepare(&job, &view, &cause, r#"{"action":"rebase"}"#)
-        .await
-        .unwrap();
+    let rebased = index.prepare(&job, &view, &cause, "").await.unwrap();
     assert!(rebased.rewrite);
     git(&repo, &["merge-base", "--is-ancestor", &view.base, &rebased.oid])
         .await
@@ -594,4 +597,82 @@ fn the_review_digest_survives_restart_even_before_the_construct_has_a_session() 
         )
         .unwrap();
     }
+}
+
+#[test]
+fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
+    use crate::autopilot::{candidate::Candidate, ledger, work};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(100));
+    let thread = linked(&mut core);
+    control(
+        &mut core,
+        &"on".into(),
+        Command::On {
+            thread: thread.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    core.conn()
+        .execute("UPDATE autopilot_delivery SET due=NULL", [])
+        .unwrap();
+    let mut view = failing();
+    view.causes.remove(0);
+    let (b, revision) = due(&core);
+    finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+    let claim = ledger::next(&core).unwrap().unwrap();
+    assert!(ledger::settle(&mut core, &claim.work, Some(1234)).unwrap());
+    let mut candidate = Candidate {
+        oid: "a".repeat(40),
+        summary: "Fix".into(),
+        rewrite: false,
+        files: 8,
+        lines: 400,
+        deleted: 200,
+    };
+    assert!(!candidate.large());
+    candidate.files = 9;
+    assert!(candidate.large());
+    candidate.files = 2;
+    candidate.lines = 401;
+    assert!(candidate.large());
+    work::finish(&mut core, &claim.work, work::Outcome::Review(candidate)).unwrap();
+    drop(core);
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(101));
+    let entry = entries(&core).unwrap().pop().unwrap();
+    assert!(entry.detail.contains("401 lines"));
+    assert_eq!(entry.options[1], "Publish this candidate");
+    entry
+        .decision_card
+        .clone()
+        .unwrap()
+        .check(Some(&entry.title), &entry.options)
+        .unwrap();
+    queue_answer(
+        &mut core,
+        &entry.key,
+        queue::Answer::Text {
+            text: entry.options[1].clone(),
+        },
+    )
+    .unwrap();
+    let (_, revision) = due(&core);
+    finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+    let resumed = ledger::next(&core).unwrap().unwrap();
+    assert_eq!(crate::chief::guard::tokens(core.conn(), 101).unwrap(), (1234, 0));
+    assert!(job(core.conn(), &thread).unwrap().unwrap().reviews["check/ci/tests"].approved);
+    work::finish(&mut core, &resumed.work, work::Outcome::Check).unwrap();
+    view.head = "e".repeat(40);
+    let (_, revision) = due(&core);
+    finish(&mut core, &b, revision, Some(Read::Open(view))).unwrap();
+    let updated = job(core.conn(), &thread).unwrap().unwrap();
+    assert!(updated.reviews.is_empty());
+    assert_eq!(updated.turns, 1);
+    assert_eq!(
+        crate::chief::guard::tokens(core.conn(), 101).unwrap(),
+        (1234, 50_000)
+    );
 }

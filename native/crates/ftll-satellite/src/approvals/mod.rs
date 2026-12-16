@@ -192,8 +192,20 @@ pub(crate) struct Queued {
     shown: bool,
 }
 
-fn verdict(thread: &Thread, item: &TurnItem) -> Verdict {
+fn verdict(thread: &Thread, item: &TurnItem, automated: bool) -> Verdict {
     match &item.body {
+        TurnItemBody::ApprovalRequest {
+            action, resources, ..
+        } if automated => {
+            let mode = match thread.runtime_mode {
+                RuntimeMode::FullAccess => RuntimeMode::AutoAcceptEdits,
+                mode => mode,
+            };
+            if !matches!(action.as_str(), "read" | "glob" | "grep" | "edit") {
+                return Verdict::Ask;
+            }
+            policy::decide(mode, &[], action, resources)
+        }
         TurnItemBody::ApprovalRequest {
             action, resources, ..
         } => policy::decide(thread.runtime_mode, &thread.grants, action, resources),
@@ -416,7 +428,7 @@ pub fn arrived(
         && stored.is_none()
         && let Ok(Some(owner)) = store.thread(thread)
         && managed::check(allowed.max_runtime_mode, owner.runtime_mode).is_ok()
-        && verdict(&owner, item) == Verdict::Allow
+        && verdict(&owner, item, crate::git::autopilot::guarded(store, thread)) == Verdict::Allow
         && let Some(id) = item.body.request()
         && allowed.admit(id)
     {
@@ -523,6 +535,15 @@ impl<B: Backend> Orchestrator<B> {
         approval: ApprovalId,
         decision: ApprovalDecision,
     ) -> Outcome {
+        let id = thread.clone();
+        if decision == ApprovalDecision::Always
+            && self.read(move |s| crate::git::autopilot::guarded(s, &id)).await
+        {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "Autopilot cannot save a grant. Approve this edit once or decline it.",
+            ));
+        }
         self.respond(thread, approval, Answer::Decision(decision)).await
     }
 
@@ -773,6 +794,9 @@ impl<B: Backend> Orchestrator<B> {
                 let (t, s) = (thread.clone(), session);
                 let covered = self
                     .with(move |inner, _| {
+                        if crate::git::autopilot::guarded(&inner.store, &t) {
+                            return Ok(Vec::new());
+                        }
                         let pending = inner.store.pending_requests(&t).map_err(internal)?;
                         Ok(pending
                             .into_iter()
@@ -885,6 +909,7 @@ impl<B: Backend> Orchestrator<B> {
         thread: &ThreadId,
         session: &SessionId,
     ) -> Result<(), RpcError> {
+        self.restore_candidate(thread, session).await?;
         self.check_config(thread).await?;
         let ready = self
             .approvals

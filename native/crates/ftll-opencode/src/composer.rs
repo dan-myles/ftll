@@ -126,6 +126,48 @@ impl Client {
         Ok(usage_limits(&reply))
     }
 
+    /// Moves an idle session without changing its identity or model.
+    pub async fn move_session(&self, session: &SessionId, directory: &str, automated: bool) -> Result<()> {
+        if self.active_sessions().await?.contains(session)
+            || !self.pending_prompts(session).await?.is_empty()
+            || !self.pending_permissions(session).await?.is_empty()
+        {
+            return Err(BackendError::Busy);
+        }
+        // Restrict before moving in. Restore only once the session is back and idle.
+        let rules = if automated {
+            crate::approvals::candidate_rules()
+        } else {
+            crate::approvals::fixed_rules()
+        };
+        if automated {
+            self.replace_rules(session, rules.clone()).await?;
+        }
+        let path = format!("/api/session/{session}/move");
+        self.empty(
+            "session.move",
+            self.request(Method::POST, &path)
+                .json(&json!({"directory": directory, "delivery":"queue"})),
+        )
+        .await?;
+        if self.session_directory(session).await?.as_deref() != Some(directory)
+            || self.active_sessions().await?.contains(session)
+            || !self.pending_prompts(session).await?.is_empty()
+            || !self.pending_permissions(session).await?.is_empty()
+        {
+            return Err(BackendError::Busy);
+        }
+        if !automated {
+            self.replace_rules(session, rules.clone()).await?;
+        }
+        if self.permissions(session).await? != rules {
+            return Err(BackendError::Other(
+                "OpenCode did not confirm the session permissions".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Switches the session's model, when `config` names one.
     pub async fn configure(&self, session: &SessionId, config: &SessionConfig) -> Result<()> {
         let Some(model) = &config.model else {

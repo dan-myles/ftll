@@ -1,13 +1,15 @@
-//! A proposal uses session.generate, which has no tools, hooks, approvals or child agents.
-//! The PR lock serializes a binding with Watch. The composer gate keeps an ordinary turn
-//! out of the session until generation ends. A later binding can still cancel the call.
+//! The PR lock serializes Watch and Autopilot. The composer gate keeps the
+//! session exclusive while it works in a disposable checkout.
+
+mod checks;
+mod turn;
+pub(crate) use turn::{automated, guarded};
 
 use crate::orchestrator::{Orchestrator, internal};
 use crate::store::{Batch, Store, now, prs::Row};
 use ftll_backend::Backend;
 use ftll_protocol::autopilot::{Lease, Response, Step};
 use ftll_protocol::{ErrorCode, Reply, RequestId, RpcError, ThreadId};
-use std::time::Duration;
 
 const PREFIX: &str = "autopilot/";
 fn refused(reason: &str) -> Response {
@@ -138,6 +140,11 @@ impl<B: Backend> Orchestrator<B> {
                 head,
                 candidate,
             } => self.verify_checkout(lease, head, false, Some(candidate)).await,
+            Step::Check {
+                lease,
+                head,
+                candidate,
+            } => self.check_candidate(lease, head, candidate).await,
             Step::Propose { lease, head, brief } => self.propose(request, lease, head, brief).await,
         }
     }
@@ -183,12 +190,6 @@ impl<B: Backend> Orchestrator<B> {
         {
             return Ok(refused("The checkout changed while the agent was working"));
         }
-        if super::hooks::inspect(dir, &target.project, Some(thread), lease.branch.clone())
-            .await?
-            .has_hooks()
-        {
-            return Ok(refused("A person must approve and run this repository’s hooks"));
-        }
         let created = if rewrite {
             git(
                 dir,
@@ -211,15 +212,7 @@ impl<B: Backend> Orchestrator<B> {
             .with(move |inner, _| {
                 let store = &inner.store;
                 let id = &expected.thread;
-                let current = Step::Bind {
-                    lease: expected.clone(),
-                    active: true,
-                    paused: false,
-                };
-                if inner.active.contains_key(id)
-                    || !matches_link(store, &expected)?
-                    || binding(store, id)? != Some(current)
-                {
+                if inner.active.contains_key(id) || guarded(store, id) || !turn::trusted(store, &expected)? {
                     return Ok(false);
                 }
                 if rewrite {
@@ -257,156 +250,5 @@ impl<B: Backend> Orchestrator<B> {
             return Ok(refused("The checkout needs a manual update"));
         }
         Ok(Response::Updated)
-    }
-
-    async fn propose(
-        &self,
-        request: RequestId,
-        lease: Lease,
-        head: String,
-        brief: String,
-    ) -> Result<Response, RpcError> {
-        if brief.len() > 128 * 1024 || head.len() != 40 || !head.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Ok(refused("The brief or head is invalid"));
-        }
-        let thread = &lease.thread;
-        let _turn = self.enter_thread(thread).await;
-        let id = request.clone();
-        if let Some(reply) = self.read(move |s| s.receipt(&id)).await.map_err(internal)? {
-            return match reply? {
-                Reply::Repos(ftll_protocol::repos::Reply::Autopilot { result }) => Ok(result),
-                _ => Ok(refused("The request id belongs to a different action")),
-            };
-        }
-        let _admission = self.gate.admit().await;
-        let backend = self.backend()?;
-        if !backend.capabilities().metered_proposals {
-            return Ok(refused("This agent cannot make a metered proposal without tools"));
-        }
-        let session = self.session(thread).await?;
-        let target = self.git_target(thread).await?;
-        if self.git.managed_link(&target.common).await?.is_none() {
-            return Ok(refused("Autopilot needs a managed checkout"));
-        }
-        let repo_guard = self.git.repo_lock(&target.common).lock_owned().await;
-        let dir = &target.dir;
-        if !matches!(super::run::git(dir,["rev-parse","--verify","HEAD"]).output().await,Ok(tip) if tip.trim()==head)
-            || !matches!(super::run::git(dir,["symbolic-ref","--short","HEAD"]).output().await,Ok(branch) if branch.trim()==lease.branch)
-            || !matches!(super::run::git(dir,["status","--porcelain","--untracked-files=normal"]).cap(1024).output().await,Ok(state) if state.is_empty())
-        {
-            return Ok(refused(
-                "The checkout is dirty or no longer matches the pull request",
-            ));
-        }
-        let plan = super::hooks::inspect(dir, &target.project, Some(thread), lease.branch.clone()).await?;
-        if plan.has_hooks() {
-            return Ok(refused("This push needs a person to review and run Git hooks"));
-        }
-        let mut changes = self.git.prs.binding_changed.subscribe();
-        let lock = self.git.prs.thread_lock(thread).lock_owned().await;
-        let requested = lease.clone();
-        let mark = format!("proposal/{request}");
-        let pending = request.clone();
-        let accepted = self
-            .with(move |inner, live| {
-                let id = &requested.thread;
-                let store = &inner.store;
-                if store.receipt(&pending).map_err(internal)?.is_some() {
-                    return Ok(Some(Response::Busy));
-                }
-                // A crash with acceptance but no final receipt must never spend a second time.
-                if store.pr_mark(id, &mark).map_err(internal)?.is_some() {
-                    return Ok(Some(Response::Uncertain));
-                }
-                if inner.active.contains_key(id) {
-                    return Ok(Some(Response::Busy));
-                }
-                if !matches_link(store, &requested)?
-                    || binding(store, id)?
-                        != Some(Step::Bind {
-                            lease: requested.clone(),
-                            active: true,
-                            paused: false,
-                        })
-                {
-                    return Ok(Some(refused("Autopilot is no longer active on this branch")));
-                }
-                inner.commit(
-                    live,
-                    Batch {
-                        prs: vec![Row::Mark {
-                            thread: id.clone(),
-                            key: mark,
-                            at: now(),
-                        }],
-                        ..Batch::default()
-                    },
-                )?;
-                Ok::<_, RpcError>(None)
-            })
-            .await?;
-        drop(lock);
-        drop(repo_guard);
-        if let Some(result) = accepted {
-            return Ok(result);
-        }
-        let cancelled = async {
-            while changes.changed().await.is_ok() {
-                let expected = lease.clone();
-                let current = self
-                    .read(move |s| {
-                        binding(s, &expected.thread).ok().flatten()
-                            == Some(Step::Bind {
-                                lease: expected,
-                                active: true,
-                                paused: false,
-                            })
-                    })
-                    .await;
-                if !current {
-                    return;
-                }
-            }
-        };
-        let generated = tokio::select! {
-            _=cancelled=>None,
-            reply=tokio::time::timeout(Duration::from_secs(30*60),backend.generate_text(&session,&brief,None))=>reply.ok().and_then(Result::ok),
-        };
-        let result = match generated {
-            Some(ftll_backend::Generated {
-                text,
-                usage: Some(usage),
-            }) => {
-                let tokens = [
-                    usage.input,
-                    usage.output,
-                    usage.reasoning,
-                    usage.cache_read,
-                    usage.cache_write,
-                ]
-                .into_iter()
-                .fold(0u64, u64::saturating_add);
-                if tokens == 0 {
-                    Response::Uncertain
-                } else {
-                    Response::Proposal {
-                        text: if text.len() <= 128 * 1024 {
-                            text
-                        } else {
-                            String::new()
-                        },
-                        tokens,
-                    }
-                }
-            }
-            _ => Response::Uncertain,
-        };
-        let saved = Reply::Repos(ftll_protocol::repos::Reply::Autopilot {
-            result: result.clone(),
-        });
-        self.with(move |inner, _| inner.store.save_receipt(&request, &Ok(saved)))
-            .await
-            .map_err(internal)?;
-        Ok(result)
     }
 }

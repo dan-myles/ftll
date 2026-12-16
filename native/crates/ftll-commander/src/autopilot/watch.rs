@@ -61,7 +61,7 @@ pub(crate) fn wake(core: &Core, thread: &ThreadId) {
             // An incoming branch or PR event invalidates a proposal. After a push
             // starts, let its read-back reconcile the new head instead.
             if let Err(error) = core.conn().execute(
-                "UPDATE autopilot_work SET superseded=1 WHERE phase IN ('claimed','propose','accounted')
+                "UPDATE autopilot_work SET superseded=1 WHERE phase IN ('claimed','propose','accounted','checks')
                  AND EXISTS (SELECT 1 FROM autopilot a WHERE a.repo=autopilot_work.repo
                    AND a.number=autopilot_work.number AND a.thread=?1)",
                 [thread.as_str()],
@@ -255,6 +255,19 @@ impl Job {
     }
 
     fn choose(&mut self, view: &Observation, now: Millis) {
+        if self.view.as_ref() != Some(view) {
+            self.decisions.retain(|d| !self.reviews.contains_key(&d.cause));
+            self.reviews.clear();
+            self.failed.retain(|key, _| {
+                view.causes.iter().any(|c| {
+                    &c.key == key
+                        && self
+                            .view
+                            .as_ref()
+                            .is_some_and(|prev| prev.head == view.head && prev.causes.contains(c))
+                })
+            });
+        }
         self.decisions.retain(|d| match d.cause.as_str() {
             "daily" => !view.causes.is_empty(),
             "uncertain" => true,
@@ -277,6 +290,12 @@ impl Job {
         }
         let exhausted = self.turns >= 6 || self.spent.saturating_add(50_000) > self.limits.tokens;
         for c in &view.causes {
+            if let Some(review) = self.reviews.get(&c.key) {
+                if review.approved && self.pending.is_none() {
+                    self.pending = Some(c.clone());
+                }
+                continue;
+            }
             if c.ask {
                 let reason = if c.key.starts_with("check/") {
                     "GitHub needs a person to review this check. No access was granted."

@@ -21,6 +21,8 @@ pub(super) enum Outcome {
     Later,
     Check,
     Ask(&'static str),
+    Review(candidate::Candidate),
+    Failed(String),
     Hold(&'static str),
     Published(String, String),
     Ready,
@@ -88,7 +90,7 @@ impl Work {
             Ok(Response::Verified) => Ok(()),
             Ok(Response::Refused { .. }) if rewrite => Err(Outcome::Ask(REWRITE)),
             Ok(Response::Refused { .. }) => Err(Outcome::Ask(
-                "Check the machine’s current branch, local edits and Git hooks.",
+                "Check the machine's current branch, local edits and project trust.",
             )),
             _ => Err(Outcome::Later),
         }
@@ -117,7 +119,7 @@ impl Work {
             Ok(Response::Busy) => return Err(Outcome::Later),
             Ok(Response::Refused { .. }) => {
                 return Err(Outcome::Ask(
-                    "Check the managed checkout, Git hooks and whether the thread’s model supports metered drafts.",
+                    "Check the managed checkout, project trust and whether the agent supports isolated turns.",
                 ));
             }
             Ok(answer) => answer,
@@ -130,9 +132,11 @@ impl Work {
             .await
             .map_err(|_| Outcome::Hold(BILL))?;
         match reply {
-            Response::Proposal { text, .. } if proceed => {
+            Response::Proposal { patch, .. } if proceed => {
                 if self.check(c).await {
-                    Ok(text)
+                    patch.ok_or(Outcome::Ask(
+                        "The agent stopped without a verified fix. Review the turn in its thread.",
+                    ))
                 } else {
                     Err(Outcome::Later)
                 }
@@ -188,14 +192,54 @@ impl Work {
             }
         }
         let index = Index::new(path.clone()).await?;
-        let brief = index.brief(&j, v, cause).await?;
-        if rewrite {
-            self.verify(c, true).await?
-        }
-        same(c, self).await?;
-        let text = self.proposal(c, brief).await?;
-        let candidate = index.prepare(&j, v, cause, &text).await?;
+        let candidate = if let Some(review) = j.reviews.get(&cause.key) {
+            if !review.approved || review.epoch != self.lease.epoch || review.candidate.rewrite != rewrite {
+                return Err(Outcome::Check);
+            }
+            let start = if rewrite { &v.base } else { &v.head };
+            index.check(&j, start, &review.candidate.oid).await?;
+            review.candidate.clone()
+        } else {
+            let brief = index.brief(&j, v, cause).await?;
+            if rewrite {
+                self.verify(c, true).await?;
+            }
+            same(c, self).await?;
+            let patch = self.proposal(c, brief).await?;
+            let candidate = index.prepare(&j, v, cause, &patch).await?;
+            if candidate.large() {
+                same(c, self).await?;
+                return Ok(Outcome::Review(candidate));
+            }
+            candidate
+        };
         let oid = &candidate.oid;
+        self.verify(c, candidate.rewrite).await?;
+        same(c, self).await?;
+        if !self.begin(c, "checks", None).await {
+            return Err(Outcome::Later);
+        }
+        carry::candidate(c, &b.machine, &key, &url, oid)
+            .await
+            .map_err(|_| Outcome::Ask("The machine could not receive the candidate for checks."))?;
+        if !self.check(c).await {
+            return Err(Outcome::Later);
+        }
+        let step = Step::Check {
+            lease: self.lease.clone(),
+            head: v.head.clone(),
+            candidate: oid.clone(),
+        };
+        let request = RequestId(format!("{}-checks", self.id()));
+        match delivery::send(c, &b.machine, request, step).await {
+            Ok(Response::Checked) => (),
+            Ok(Response::Failed { check }) => return Ok(Outcome::Failed(check)),
+            _ => {
+                return Err(Outcome::Ask(
+                    "The machine could not confirm trusted checks and hooks. Inspect the project and checkout.",
+                ));
+            }
+        }
         self.verify(c, candidate.rewrite).await?;
         let held = mirrors.state(&key).lock_owned().await;
         if tip(reference).await.as_ref() != Some(&v.head) || tip(base).await.as_ref() != Some(&v.base) {
@@ -259,7 +303,7 @@ impl Work {
             return Err(Outcome::Hold(UNKNOWN));
         }
         let body = format!(
-            "Updated in {oid}. The local diff check passed.\n\n<!-- ftll-autopilot:{} -->",
+            "Updated in {oid}. Local checks passed.\n\n<!-- ftll-autopilot:{} -->",
             cause.evidence
         );
         let id = &self.view.id;
@@ -368,7 +412,36 @@ pub(super) fn finish(core: &mut Core, w: &Work, result: Outcome) -> crate::Resul
         j.due = now;
         j.pending = None;
         j.state = State::Waiting;
+        if let Some(cause) = &w.cause
+            && !matches!(result, Outcome::Later | Outcome::Check)
+        {
+            j.reviews.remove(&cause.key);
+        }
         detail = match result {
+            Outcome::Review(candidate) => {
+                let cause = w.cause.as_ref().ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let reason = format!(
+                    "Commit {} changes {} files and {} lines, including {} deletions. Review it before publishing. The automatic limits are 8 files, 400 changed lines and 200 deletions.",
+                    candidate.oid, candidate.files, candidate.lines, candidate.deleted
+                );
+                j.ask(&cause.key, &cause.evidence, &reason, now);
+                j.reviews.insert(
+                    cause.key.clone(),
+                    candidate::Review {
+                        candidate,
+                        epoch: w.lease.epoch,
+                        approved: false,
+                    },
+                );
+                j.state = State::NeedsYou;
+                reason
+            }
+            Outcome::Failed(check) => {
+                if let Some(cause) = &w.cause {
+                    j.failed.insert(cause.key.clone(), check.clone());
+                }
+                format!("Local check failed ({check}). Discarded the candidate.")
+            }
             Outcome::Later => {
                 j.due = now + 60_000;
                 "Waiting for the machine or GitHub".into()

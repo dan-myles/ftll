@@ -635,7 +635,7 @@ impl<B: Backend> Orchestrator<B> {
                     variant: variant.clone(),
                 };
                 self.backend()?
-                    .configure(&session, config)
+                    .configure(&session, ftll_backend::SessionUpdate::Model(config))
                     .await
                     .map_err(backend_error)?;
                 self.with(move |inner, live| {
@@ -1632,12 +1632,13 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// Starts a run whose first item is `body`, for work that isn't a message to rewind to.
-    async fn start_run(
+    pub(crate) async fn start_run(
         &self,
         request: RequestId,
         thread: &ThreadId,
         body: TurnItemBody,
         idle_after: Option<RunId>,
+        candidate: Option<RunId>,
     ) -> Result<(RunId, Reply), RpcError> {
         let thread = thread.clone();
         let idle_after = idle_after.map(|run| (run, self.settings.idle_delay()));
@@ -1658,7 +1659,10 @@ impl<B: Backend> Orchestrator<B> {
             {
                 return Err(conflict("the thread is no longer idle"));
             }
-            let run = threads::new_run(thread.clone(), now());
+            let mut run = threads::new_run(thread.clone(), now());
+            if let Some(id) = candidate {
+                run.id = id;
+            }
             let item = TurnItem {
                 id: threads::new_item_id(),
                 thread: thread.clone(),
@@ -1721,7 +1725,7 @@ impl<B: Backend> Orchestrator<B> {
             }
         };
         let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, notice, idle_after).await?;
+        let (run, reply) = self.start_run(request, &thread, notice, idle_after, None).await?;
         let compacted = match self.prepare_dispatch(&thread, &session).await {
             Ok(()) => backend.compact(&session, &run).await,
             Err(error) => Err(error),
@@ -1756,7 +1760,7 @@ impl<B: Backend> Orchestrator<B> {
             attachments: Vec::new(),
         };
         let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, body, None).await?;
+        let (run, reply) = self.start_run(request, &thread, body, None, None).await?;
         let ran = match self.prepare_dispatch(&thread, &session).await {
             Ok(()) => backend.run_command(&session, &run, &name, &arguments).await,
             Err(error) => Err(error),
