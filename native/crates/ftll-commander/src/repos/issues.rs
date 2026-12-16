@@ -7,7 +7,11 @@ use ftll_protocol::repos::RepoKey;
 use ftll_protocol::{ErrorCode, ProjectId, Reply, RequestId, RpcError};
 use serde_json::{Value, json};
 
-use super::{edits, github::GitHub, internal};
+use super::{
+    edits,
+    github::{GitHub, Graph},
+    internal,
+};
 use crate::Commander;
 
 const ROW: &str = r#"fragment Row on Issue {
@@ -206,8 +210,32 @@ async fn page(github: &GitHub, key: &RepoKey, number: u64) -> Result<issues::Rep
 /// Look up all names and the issue in one document. Only generated indices enter
 /// the document. A missing label or person stops the whole edit before a write.
 async fn act(github: &GitHub, key: &RepoKey, number: u64, act: &Act) -> Result<(), RpcError> {
-    let mut vars = variables(key, number)?;
     let graph = github.graph().await?;
+    apply(&graph, key, number, act, false).await
+}
+
+pub(super) async fn labels(
+    graph: &Graph<'_>,
+    key: &RepoKey,
+    number: u64,
+    add: &[String],
+    remove: &[String],
+) -> Result<(), RpcError> {
+    apply(
+        graph,
+        key,
+        number,
+        &Act::Labels {
+            add: add.to_vec(),
+            remove: remove.to_vec(),
+        },
+        true,
+    )
+    .await
+}
+
+async fn apply(graph: &Graph<'_>, key: &RepoKey, number: u64, act: &Act, pull: bool) -> Result<(), RpcError> {
+    let mut vars = variables(key, number)?;
     let mut arguments = String::new();
     let mut labels = String::new();
     let mut users = String::new();
@@ -226,9 +254,10 @@ async fn act(github: &GitHub, key: &RepoKey, number: u64, act: &Act) -> Result<(
             }
         }
     }
+    let target = if pull { "issue:pullRequest" } else { "issue" };
     let query = format!(
         "query IssueEdit($owner:String!, $repo:String!, $number:Int!{arguments}) {{
-        repository(owner:$owner,name:$repo) {{ issue(number:$number) {{ id number state }} {labels} }} {users}
+        repository(owner:$owner,name:$repo) {{ {target}(number:$number) {{ id number state }} {labels} }} {users}
     }}"
     );
     let data = graph.ask(&query, vars).await?;

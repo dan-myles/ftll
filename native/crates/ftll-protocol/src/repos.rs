@@ -294,6 +294,50 @@ pub enum PullRead {
     Limited,
 }
 
+/// A review can ask for records only in its registered project. All writes
+/// remain on the Construct, under the original client's command and request id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "read", rename_all = "snake_case")]
+pub enum ReviewRead {
+    List {
+        filter: crate::pulls::Filter,
+        query: String,
+        limit: u32,
+    },
+    Page {
+        number: u64,
+    },
+    Diff {
+        number: u64,
+    },
+    Head {
+        number: u64,
+    },
+}
+
+/// The same bounded GitHub records the satellite parses for linked PRs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewData {
+    List {
+        login: Option<String>,
+        rows: String,
+    },
+    Page {
+        login: Option<String>,
+        view: String,
+        stack: Option<String>,
+        inline: Option<String>,
+        notes: Vec<String>,
+    },
+    Diff {
+        text: String,
+    },
+    Head {
+        oid: String,
+    },
+}
+
 /// The most repositories the picker lists.
 pub const MAX_GITHUB_REPOS: usize = 100;
 

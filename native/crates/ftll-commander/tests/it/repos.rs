@@ -6,6 +6,7 @@
 //!   with `retry-after` stops every call until then, without sending any.
 
 mod issues;
+mod review;
 
 use std::convert::Infallible;
 use std::path::Path;
@@ -157,6 +158,7 @@ async fn a_burst_of_asks_is_one_fetch_from_the_host_and_a_refresh_one_more() {
 struct Seen {
     requests: Vec<(String, Option<String>, Option<String>)>,
     created: bool,
+    branch_tip: Option<String>,
     edits: Vec<serde_json::Value>,
 }
 
@@ -208,6 +210,20 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     .status(200)
                                     .header("etag", "\"v1\"")
                                     .body(Full::new(Bytes::from(REPOS))),
+                                "/repos/org/app/stacks" => reply.body(Full::new(Bytes::from(r#"[{"number":3}]"#))),
+                                "/repos/org/app/stacks/3" => reply.body(Full::new(Bytes::from(r#"{"number":3,"base":{"ref":"main"},"pull_requests":[{"number":17,"head":{"ref":"fix/docs"},"state":"open"}]}"#))),
+                                "/repos/org/app/pulls/17/comments" if request.method()=="GET" => reply.body(Full::new(Bytes::from(r#"[{"id":97,"body":"Fix","path":"a.txt","line":5}]"#))),
+                                "/repos/org/app/pulls/17/comments" => {
+                                    use http_body_util::BodyExt;
+                                    assert_eq!(request.method(),"POST");
+                                    let body=request.into_body().collect().await.unwrap().to_bytes();
+                                    seen.lock().unwrap().edits.push(serde_json::from_slice(&body).unwrap());
+                                    reply.status(201).body(Full::new(Bytes::from("{}")))
+                                }
+                                "/repos/org/app/pulls/17" => {
+                                    assert_eq!(header("accept").as_deref(),Some("application/vnd.github.diff"));
+                                    reply.body(Full::new(Bytes::from("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+fixed\n")))
+                                }
                                 "/graphql" => {
                                     use http_body_util::BodyExt;
                                     use serde_json::json;
@@ -216,7 +232,9 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                     let mut state = seen.lock().unwrap();
                                     let mut pr = json!({"number": 42, "url": "https://github.com/org/app/pull/42", "title": "Fix", "isDraft": true,
                                         "headRefName": "agent/fix", "baseRefName": "main", "isCrossRepository": false});
-                                    let data = if query["query"].as_str().is_some_and(|q| {
+                                    let data = if let Some(data)=review::answer(&query,&mut state) {
+                                        data
+                                    } else if query["query"].as_str().is_some_and(|q| {
                                         q.split_whitespace()
                                             .nth(1)
                                             .is_some_and(|name| name.contains("Issue"))
@@ -244,9 +262,8 @@ async fn fake_github() -> (String, Arc<Mutex<Seen>>) {
                                         let nodes = if state.created { vec![pr] } else { Vec::new() };
                                         json!({"repository":{"id":"repo-id","ref":{"target":{"oid":"head"}},"pullRequests":{"nodes":nodes}}})
                                     };
-                                    reply
-                                        .status(200)
-                                        .body(Full::new(Bytes::from(json!({"data":data}).to_string())))
+                                    let response = if data.get("errors").is_some() { data } else { json!({"data":data}) };
+                                    reply.status(200).body(Full::new(Bytes::from(response.to_string())))
                                 }
                                 _ => reply
                                     .status(429)

@@ -223,18 +223,7 @@ impl<B: Backend> Orchestrator<B> {
         &self,
         dir: &Path,
     ) -> Result<(std::sync::Arc<dyn super::forge::Forge>, Option<String>), RpcError> {
-        let forge = match self.git.gitlab.for_repo(dir).await {
-            Some(forge) => forge,
-            #[cfg(feature = "test-seams")]
-            None => self.git.forge(),
-            #[cfg(not(feature = "test-seams"))]
-            None => {
-                return Err(RpcError::new(
-                    ErrorCode::Unsupported,
-                    "Open a project with a GitHub or GitLab origin to see issues.",
-                ));
-            }
-        };
+        let forge = self.git.local_forge(dir).await?;
         match forge.status().await {
             ftll_protocol::git::Forge::Ready { login } => Ok((forge, login)),
             other => Err(RpcError::new(

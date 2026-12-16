@@ -389,6 +389,11 @@ async fn routed(
     command: Command,
     delivery: Delivery,
 ) -> Result<Reply, RpcError> {
+    if let Command::Pulls(pulls) = &command
+        && let Some(reply) = crate::repos::review::change(commander, &id, pulls).await?
+    {
+        return Ok(reply);
+    }
     if let Command::Issues(issues) = &command
         && let Some(reply) = crate::repos::issues::route(commander, &id, issues).await?
     {

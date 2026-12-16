@@ -252,6 +252,12 @@ pub enum Uplink {
         reference: crate::repos::FetchRef,
         refresh: bool,
     },
+    /// Review records, stack membership and patches. No endpoint or mutation comes from a satellite.
+    #[serde(rename = "repos.review_read")]
+    RepoReviewRead {
+        project: crate::ProjectId,
+        read: crate::repos::ReviewRead,
+    },
     /// Only the owning machine can request the title and URL for a thread's issue.
     #[serde(rename = "repos.issue_read")]
     RepoIssueRead { thread: crate::ThreadId, number: u64 },

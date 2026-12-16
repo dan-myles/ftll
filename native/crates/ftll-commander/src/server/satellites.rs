@@ -54,7 +54,8 @@ pub async fn serve(
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
         Ok(
-            Uplink::RepoIssueRead { .. }
+            Uplink::RepoReviewRead { .. }
+            | Uplink::RepoIssueRead { .. }
             | Uplink::RepoPullRead { .. }
             | Uplink::RepoFetch { .. }
             | Uplink::RepoForge
@@ -402,7 +403,8 @@ fn uplink(
 ) {
     match request.decode::<Uplink>() {
         Ok(
-            Uplink::RepoIssueRead { .. }
+            Uplink::RepoReviewRead { .. }
+            | Uplink::RepoIssueRead { .. }
             | Uplink::RepoPullRead { .. }
             | Uplink::RepoFetch { .. }
             | Uplink::RepoForge
@@ -412,6 +414,20 @@ fn uplink(
             .is_none_or(|current| current.generation != generation) =>
         {
             let _ = request.fail(RpcError::new(ErrorCode::Forbidden, "This link was replaced."));
+        }
+        Ok(Uplink::RepoReviewRead { project, read }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let result = async {
+                    let (key, _) = crate::repos::checkout(&commander, &machine, project).await?;
+                    crate::repos::review::read(&commander.repos().github, &key, read).await
+                }
+                .await;
+                let _ = match result {
+                    Ok(data) => request.reply(&data),
+                    Err(error) => request.fail(error),
+                };
+            });
         }
         Ok(Uplink::RepoIssueRead { thread, number }) => {
             let (commander, machine) = (commander.clone(), machine.clone());

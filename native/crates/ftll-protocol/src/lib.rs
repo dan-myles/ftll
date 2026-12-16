@@ -325,7 +325,8 @@ use serde::{Deserialize, Serialize};
 /// 134: read the issue linked to a thread through the Construct's GitHub account.
 /// 135: P1, background mirror checkouts with a destination, progress and cancellation.
 /// 136: create a branch without switching, report upstream counts and list worktrees by thread.
-pub const PROTOCOL_VERSION: u32 = 136;
+/// 137: read GitHub review records and patches through the Construct.
+pub const PROTOCOL_VERSION: u32 = 137;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

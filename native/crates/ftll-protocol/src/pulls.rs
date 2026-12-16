@@ -2,11 +2,9 @@
 //! conversation, checks, files and diff, and acting on it (comment, review, merge, labels,
 //! reviewers, close, reopen, ready).
 //!
-//! The machine holding the project answers, through the user's own `gh` there, signed in as the
-//! user: FTLL keeps no token of its own. Reads keep no receipt and run again on a repeat. An act
-//! keeps one (a small `Accepted`), so a retry of the same request answers with its first outcome; acts on one pull
-//! request run one at a time on its machine. A merge names the head it was reviewed at, and GitHub
-//! refuses it if the branch moved since.
+//! The Construct reads GitHub with its shared account and serializes edits per pull request.
+//! A retry with the same request ID gets the recorded outcome. Merges name the reviewed
+//! commit. The project machine parses patches, writes guides and runs GitLab's CLI.
 //!
 //! Wire names are dotted under `pr.`.
 
