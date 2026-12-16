@@ -559,7 +559,7 @@ async fn restart_applies_saved_cleanup_and_keeps_the_project_override() {
 /// Two real OpenCode satellites, one local upstream. The second machine starts empty.
 /// The model writes the commit message, then the agent tool publishes through the commander.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs Git and OpenCode with opencode/big-pickle"]
+#[ignore = "needs Git and OpenCode with the e2e model"]
 async fn publish_from_a_new_checkout() {
     use crate::e2e_delegate::satellite;
     use ftll_protocol::{Request, machine::MachineStatus, placement, tool};
@@ -590,14 +590,14 @@ async fn publish_from_a_new_checkout() {
     let auth = super::local_auth(&data.join("commander"));
     let mut app = Client::connect_as(up.addr, Some(auth)).await;
     super::home_online(&mut app).await;
-    // Set the text model before studio connects, so its first settings already name the
-    // same free model as the thread.
+    // The first settings studio receives must name the thread's model.
+    let model = crate::e2e_board::model_for(up.addr, &data.join("commander"), &mut app).await;
     app.command(Command::Settings(ftll_protocol::settings::Command::Set {
         key: "models.text".into(),
         level: ftll_protocol::settings::Level::Machine {
             machine: "studio".into(),
         },
-        value: Some("opencode/big-pickle".into()),
+        value: Some(model.clone().into()),
         expect: None,
     }))
     .await
@@ -632,7 +632,7 @@ async fn publish_from_a_new_checkout() {
         Command::Placement(placement::Command::ThreadCreate {
             project: project.id.clone(),
             title: None,
-            model: Some("opencode/big-pickle".into()),
+            model: Some(model.clone()),
             workspace: Default::default(),
             on: placement::Place::Machine {
                 machine: machine.into(),
