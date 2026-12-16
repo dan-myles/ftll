@@ -181,6 +181,12 @@ impl Search {
 }
 
 impl FilesUi {
+    pub(crate) fn open_in_editors(&self) -> Option<&[Editor]> {
+        self.editors
+            .as_deref()
+            .filter(|_| self.open_in && self.viewer.is_some())
+    }
+
     pub fn set_waker(&mut self, waker: rune::Waker) {
         self.work.set_waker(waker);
     }

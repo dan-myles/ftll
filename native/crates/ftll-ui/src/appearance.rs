@@ -169,6 +169,9 @@ impl State {
                 self.palette.open && self.palette.admission == Admission::Blur
             }
             Some(crate::scripts::GLASS) => self.scripts.dialog(),
+            Some(crate::files::goto::GLASS) => self.files.goto.open,
+            Some(crate::files::view::OPEN_IN_GLASS) => self.files.open_in_editors().is_some(),
+            Some(crate::settings::view::SETTINGS_GLASS) => self.settings_sheet_visible(),
             Some(crate::git::actions_view::SHEET_GLASS) => self.visible_sheet().is_some(),
             Some(crate::captains::swarm::start::GLASS) => self.hub.batches.start.is_some(),
             _ => false,

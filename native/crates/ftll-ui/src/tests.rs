@@ -67,26 +67,26 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
     use crate::captains::swarm;
     use crate::git::{actions_scenes, actions_view};
+    use crate::{files, settings};
 
     let settle = |rt: &mut Runtime<State>| {
         for _ in 0..90 {
             rt.frame(1. / 60.);
         }
     };
-    for (scene, glass, close) in [
+    for (scene, glass) in [
         (
             actions_scenes::create_pr as fn(&mut State),
             actions_view::SHEET_GLASS,
-            "git-sheet-cancel",
         ),
-        (
-            swarm::scenes::repositories,
-            swarm::start::GLASS,
-            "batch-start-close",
-        ),
+        (swarm::scenes::repositories, swarm::start::GLASS),
+        (files::scenes::open_in, files::view::OPEN_IN_GLASS),
+        (files::scenes::goto, files::goto::GLASS),
+        (settings::scenes::accounts_manage, settings::view::SETTINGS_GLASS),
     ] {
         let (mut rt, _) = runtime(scene);
         rt.poll = Some(crate::app::poll);
+        rt.on_key = Some(crate::app::on_key);
         rt.set_system_reduced_motion(true);
         rt.check_live_only(false);
         settle(&mut rt);
@@ -107,8 +107,22 @@ fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
             settle(&mut rt);
             assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
         }
-        press(&mut rt, close);
+        // A refreshed list can take away the editors or the managed login
+        // without an explicit dismissal.
+        match glass {
+            files::view::OPEN_IN_GLASS => rt.update(|s, _| s.files.editors = None),
+            settings::view::SETTINGS_GLASS => rt.update(|s, _| s.settings.accounts.list = Some(Vec::new())),
+            files::goto::GLASS => {
+                rt.key(rune::KeyEvent {
+                    key: rune::Key::Escape,
+                    mods: rune::Mods::default(),
+                });
+            }
+            swarm::start::GLASS => press(&mut rt, "batch-start-close"),
+            _ => press(&mut rt, "git-sheet-cancel"),
+        }
         settle(&mut rt);
+        assert!(rt.find(glass).is_none(), "{glass} still open");
         assert_eq!(rt.state.appearance.blur.holder(), None);
     }
 }
