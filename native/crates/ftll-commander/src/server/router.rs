@@ -358,6 +358,11 @@ async fn routed(
     command: Command,
     delivery: Delivery,
 ) -> Result<Reply, RpcError> {
+    if let Command::Issues(issues) = &command
+        && let Some(reply) = crate::repos::issues::route(commander, &id, issues).await?
+    {
+        return Ok(reply);
+    }
     let machine = match command.target() {
         Target::Thread(thread) => {
             let thread = thread.clone();

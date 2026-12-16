@@ -43,6 +43,22 @@ pub enum Error {
     Unreachable(String),
 }
 
+pub(super) fn rpc_error(error: Error) -> ftll_protocol::RpcError {
+    use ftll_protocol::{ErrorCode, RpcError};
+    match error {
+        Error::Limited { until } => RpcError::new(
+            ErrorCode::Conflict,
+            format!("Waiting for GitHub until {}.", super::clock(until)),
+        ),
+        Error::Http { status: 401, .. } => RpcError::new(
+            ErrorCode::Unsupported,
+            "Sign in to GitHub on the Construct or set github.token in Settings.",
+        ),
+        Error::Unreachable(_) => RpcError::new(ErrorCode::Unreachable, error.to_string()),
+        _ => RpcError::new(ErrorCode::Conflict, error.to_string()),
+    }
+}
+
 /// GitHub's rate budget as it last said, and any wait FTLL keeps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Budget {
@@ -102,6 +118,35 @@ impl Request {
 struct Receipt {
     status: u16,
     poll_after: Millis,
+}
+
+/// An interactive operation can span pages or resolve names before a write.
+/// Keep the same account throughout, even if Settings changes in between.
+pub(super) struct Graph<'a> {
+    github: &'a GitHub,
+    request: Request,
+}
+
+impl Graph<'_> {
+    pub(super) async fn ask(&self, query: &str, variables: Value) -> Result<Value, ftll_protocol::RpcError> {
+        use ftll_protocol::{ErrorCode, RpcError};
+        let mut request = self.request.clone();
+        request.payload = Some(json!({"query":query, "variables":variables}));
+        let response = self.github.document(&request, query).await.map_err(rpc_error)?;
+        if let Some(error) = response.pointer("/errors/0/message").and_then(Value::as_str) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                error.chars().take(4096).collect::<String>(),
+            ));
+        }
+        if !response["data"].is_object() || response["errors"].as_array().is_some_and(|v| !v.is_empty()) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "GitHub returned an incomplete reply.",
+            ));
+        }
+        Ok(response["data"].clone())
+    }
 }
 
 pub struct GitHub {
@@ -255,13 +300,33 @@ impl GitHub {
                 Some(json!({ "query": query, "variables": variables })),
             )
             .await;
-        let result = self.send(&request, None).await;
+        self.document(&request, query).await.map(|v| (*v).clone())
+    }
+
+    pub(super) async fn graph(&self) -> Result<Graph<'_>, ftll_protocol::RpcError> {
+        let request = self
+            .request(Class::Interactive, "/graphql", Some(Value::Null))
+            .await;
+        if request.token.is_none() {
+            return Err(ftll_protocol::RpcError::new(
+                ftll_protocol::ErrorCode::Unsupported,
+                "Sign in to GitHub on the Construct or set github.token in Settings.",
+            ));
+        }
+        Ok(Graph {
+            github: self,
+            request,
+        })
+    }
+
+    async fn document(&self, request: &Request, query: &str) -> Answer {
+        let result = self.send(request, None).await;
         if query.trim_start().starts_with("mutation") {
             // Even a lost response may have changed the repository.
             self.cache.invalidate(request.scope).await;
             request.account.revision.fetch_add(1, Ordering::Release);
         }
-        result.map(|v| (*v).clone())
+        result
     }
 
     /// Reading the secret store or gh can block.

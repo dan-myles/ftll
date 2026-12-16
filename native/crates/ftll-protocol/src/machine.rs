@@ -252,6 +252,9 @@ pub enum Uplink {
         reference: crate::repos::FetchRef,
         refresh: bool,
     },
+    /// Only the owning machine can request the title and URL for a thread's issue.
+    #[serde(rename = "repos.issue_read")]
+    RepoIssueRead { thread: crate::ThreadId, number: u64 },
     /// Read a thread's pull request, including checks and comments. Replies `repos::PullRead`.
     #[serde(rename = "repos.pull_read")]
     RepoPullRead {

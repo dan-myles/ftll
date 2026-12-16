@@ -154,8 +154,15 @@ passwords. Existing checkouts outside the managed directory keep their own Git a
 
 ### 2.5 One GitHub client, on the construct
 
-The repo picker, PR creation, managed thread sync and Autopilot share one gateway on the
-Construct. The separate project review and issue browsers still use their machine's forge CLI.
+The repo picker, GitHub issues, PR creation, managed thread sync and Autopilot share one
+gateway on the Construct. The project review browser still uses the machine's forge CLI.
+
+- **Issues.** For both existing GitHub folders and managed copies, the Construct resolves
+  the repository from the project. It checks search results against that repository, reads
+  up to 200 recent comments and serializes edits per issue. It records a request digest
+  before a write. A retry returns the recorded outcome. If the Construct stopped before
+  recording the outcome, FTLL asks the user to refresh before trying again. The owning
+  satellite asks for the issue title and URL when linking a thread. GitLab uses local glab.
 
 - **Eight slots.** REST and GraphQL share the same slots. Each request has 30 seconds, including
   the response body. Identical reads can share a request. Publication checks and mutations always

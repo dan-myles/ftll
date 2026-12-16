@@ -20,7 +20,7 @@ pub(super) struct Managed {
 
 impl super::Git {
     pub(crate) async fn managed_link(&self, common: &std::path::Path) -> Result<Option<Link>, RpcError> {
-        let Some((root, slot)) = super::lock(&self.managed).clone() else {
+        let Some((root, _)) = super::lock(&self.managed).clone() else {
             return Ok(None);
         };
         let root = match tokio::fs::canonicalize(&root).await {
@@ -31,19 +31,20 @@ impl super::Git {
         if !common.starts_with(root) {
             return Ok(None);
         }
-        let link = slot
-            .watch()
-            .borrow()
-            .clone()
-            .map(|(_, link)| link)
+        self.construct_link().map(Some)
+    }
+
+    pub(super) fn construct_link(&self) -> Result<Link, RpcError> {
+        super::lock(&self.managed)
+            .as_ref()
+            .and_then(|(_, slot)| slot.watch().borrow().clone().map(|(_, link)| link))
             .filter(|link| !link.is_closed())
             .ok_or_else(|| {
                 RpcError::new(
                     ErrorCode::Unreachable,
                     "Connect to the construct to sync this repository",
                 )
-            })?;
-        Ok(Some(link))
+            })
     }
 }
 

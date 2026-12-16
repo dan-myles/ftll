@@ -136,6 +136,7 @@ impl Core {
             &dir.join(DATABASE),
             &[
                 &COMMANDER,
+                &crate::repos::edits::SUBJECT,
                 &crate::auth::TRUST,
                 &crate::tools::TOOLS,
                 &crate::loadout::CONFIG,

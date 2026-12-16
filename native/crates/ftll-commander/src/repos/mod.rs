@@ -2,7 +2,9 @@
 //! talk to the host, and its one GitHub API client.
 
 pub mod carry;
+pub(crate) mod edits;
 pub mod github;
+pub(crate) mod issues;
 pub mod mirror;
 pub mod publish;
 pub mod pulls;
@@ -23,6 +25,7 @@ pub struct Repos {
     pub mirrors: mirror::Mirrors,
     pub github: github::GitHub,
     pub(crate) actions: publish::Actions,
+    edits: edits::Edits,
 }
 
 impl Repos {
@@ -34,6 +37,7 @@ impl Repos {
         Repos {
             mirrors,
             actions: Default::default(),
+            edits: Default::default(),
             github,
         }
     }
