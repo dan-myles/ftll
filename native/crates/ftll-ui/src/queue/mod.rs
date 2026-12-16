@@ -275,7 +275,10 @@ impl State {
 
     /// The open entry's questions answered on its card (`None`: dismissed).
     pub(crate) fn answer_queue_questions(&mut self, key: &str, answers: Option<ftll_protocol::Answers>) {
-        let made = key.starts_with("notice:") || key.starts_with("ask:");
+        // Only a real thread item has question keys. Every synthesized card
+        // wraps a single queue choice, regardless of which service asked.
+        let Some(request) = entry(self, key) else { return };
+        let made = request.item.is_none();
         let answer = match answers {
             None => Answer::Dismiss,
             Some(answers) if made => match answers.get(OWN).and_then(|v| v.first()) {

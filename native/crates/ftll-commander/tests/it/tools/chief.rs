@@ -409,6 +409,19 @@ async fn commander_asks_the_user_before_outward_acts() {
     );
     assert_eq!(entry.options, ["Approve", "Decline"]);
 
+    // Older Inbox clients sent a thread question instead of an option.
+    // Reject that shape and keep the decision open for the person.
+    let malformed = Command::Queue(queue::Command::Answer {
+        entry: entry.key.clone(),
+        answer: Answer::Answers {
+            answers: [("answer".into(), vec!["Approve".into()])].into(),
+        },
+    });
+    assert_eq!(
+        app.command(malformed).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::BadRequest
+    );
+
     // Paused, approving is refused and it keeps waiting.
     chief_reply(
         app.command(Command::Chief(wire::Command::Pause { stop_work: false }))
