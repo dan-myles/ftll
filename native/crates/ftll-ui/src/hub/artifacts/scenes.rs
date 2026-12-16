@@ -68,7 +68,7 @@ fn listing() -> Listing {
         summary: Summary {
             revision: 1,
             artifacts: artifacts.len() as u32,
-            open_comments: 2,
+            open_comments: artifacts.iter().map(|a| a.open_comments).sum(),
             ..Summary::default()
         },
         artifacts,

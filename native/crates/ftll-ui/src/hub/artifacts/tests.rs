@@ -268,12 +268,21 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
             .as_deref()
             .is_some_and(|text| text.contains("/shared/example"))
     }));
-    press(&mut rt, "share-copy");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    assert_eq!(
+        rt.take_copy_request().as_deref(),
+        Some("http://local/shared/example")
+    );
     press(&mut rt, "share-revoke");
     let (revoke, command) = sent(&recorder).last().cloned().unwrap();
     assert!(
         matches!(command, wire::Command::Share {version:2,share:wire::Share::Revoke {generation},..} if generation == "second")
     );
+
+    press(&mut rt, "share-cancel");
 
     // Refresh while still on the newest version, then switch before the read returns.
     rt.update(|s, _| s.open_artifacts());
@@ -411,6 +420,13 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     assert!(rt.find("artifact-json-$.a.b").is_some() && rt.find("artifact-json-$.a.b.c").is_none());
     press(&mut rt, "artifact-json-$.a.b");
     assert!(rt.find("artifact-json-$.a.b.c").is_some(), "a press opens a node");
+    press(&mut rt, "artifact-json-$.a.b");
+    press(&mut rt, "artifact-json-expand");
+    assert!(rt.find("artifact-json-$.a.b.c").is_some());
+    press(&mut rt, "artifact-json-expand");
+    assert!(rt.find("artifact-json-$.a.b.c").is_none());
+    press(&mut rt, "artifact-json-copy");
+    assert_eq!(rt.take_copy_request().as_deref(), Some(r#"{"a":{"b":{"c":1}}}"#));
     press(&mut rt, "artifact-expand");
     assert!(rt.find("artifacts-index").is_none() && rt.find("artifact-reader").is_some());
     // A tight window folds the list into the title's picker.
@@ -492,6 +508,18 @@ fn late_comment_receipts_preserve_the_current_editor() {
 }
 
 #[test]
+fn downloading_an_image_offers_the_original_format_in_the_save_panel() {
+    let (mut rt, _) = runtime();
+    rt.update(|s, _| super::scenes::image(s));
+    rt.frame(0.);
+    rt.settle_all();
+    press(&mut rt, "artifact-download");
+    let (_, options) = rt.file_dialog().expect("a save panel");
+    assert_eq!(options.file_name.as_deref(), Some("login-shot.png"));
+    rt.resolve_file_dialog_handle(None).unwrap();
+}
+
+#[test]
 fn sharing_includes_only_the_comments_the_reviewer_saw() {
     let (mut rt, recorder) = runtime();
     rt.update(|s, _| {
@@ -518,7 +546,13 @@ fn sharing_includes_only_the_comments_the_reviewer_saw() {
         open.comments.push(new);
     });
     rt.frame(1. / 60.);
-    press(&mut rt, "share-create");
+    rt.update(|_, tx| tx.focus("share-create", true));
+    rt.frame(1. / 60.);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
     assert!(matches!(sent(&recorder).last(),
         Some((_, wire::Command::Share {
             share: wire::Share::CreateWithComments { generation, through }, ..

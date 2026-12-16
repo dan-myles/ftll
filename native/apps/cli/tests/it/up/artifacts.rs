@@ -136,11 +136,16 @@ async fn review_and_share_a_revision() {
     capture(&mut desktop, "artifact-picker-list", "picker").await;
     desktop.click("main", "artifact-row-bench").await;
     capture(&mut desktop, "artifact-json-$.build.count", "json").await;
+    desktop.click("main", "artifact-json-expand").await;
+    desktop.wait("main", "artifact-json-copy").await;
     desktop.click("main", "artifact-expand").await;
     for (slug, name) in [("shot", "image"), ("report", "html")] {
         desktop.click("main", &format!("artifact-row-{slug}")).await;
         desktop.wait("main", &format!("artifact-document-{slug}-1")).await;
         capture(&mut desktop, "artifact-picture", name).await;
+        if slug == "shot" {
+            desktop.wait("main", "artifact-download").await;
+        }
     }
     println!("Shared one reviewed comment, revoked the link and opened JSON, an image and an HTML report.");
     desktop.quit().await;

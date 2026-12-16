@@ -79,7 +79,7 @@ enum Render {
     /// The PNG, decoding or decoded.
     Shown {
         image: Image,
-        bytes: Arc<Vec<u8>>,
+        bytes: Arc<[u8]>,
         width: u32,
         height: u32,
         cut: bool,
@@ -194,7 +194,8 @@ impl VisualUi {
     /// Scenes: `bytes` (a PNG) shown for `item` in a theme at the measure, decoded before this
     /// returns, as if the commander had rendered it.
     pub fn preload(&mut self, cache: &ImageCache, item: &TurnItemId, dark: bool, bytes: &[u8]) {
-        let image = cache.load(bytes.to_vec());
+        let bytes: Arc<[u8]> = bytes.into();
+        let image = cache.load(bytes.clone());
         let _ = image.wait();
         let be = |at: usize| {
             bytes
@@ -208,7 +209,7 @@ impl VisualUi {
         };
         let render = Render::Shown {
             image,
-            bytes: Arc::new(bytes.to_vec()),
+            bytes: bytes.clone(),
             width: be(16),
             height: be(20),
             cut: false,
@@ -442,9 +443,9 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let (width, height, cut) = (*width, *height, *cut);
         let render = match (bytes, s.visuals.cache.as_ref()) {
             (Ok(bytes), Some(cache)) => {
-                let bytes = Arc::new(bytes);
+                let bytes: Arc<[u8]> = bytes.into();
                 Render::Shown {
-                    image: cache.load(bytes.as_ref().clone()),
+                    image: cache.load(bytes.clone()),
                     bytes,
                     width,
                     height,
@@ -490,22 +491,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     filters: vec![("PNG image".into(), vec!["png".into()])],
                     ..FileDialogOptions::default()
                 };
-                let slot = s.visuals.saved.clone();
-                let waker = s.visuals.waker.clone();
-                tx.pick_save_file(options, move |_: &mut State, picked, _| {
-                    let Ok(Some(handle)) = picked else { return };
-                    // The platform's save panel gave a handle the user chose; writing it is a
-                    // blocking call, so it happens on its own thread.
-                    let _ = std::thread::Builder::new()
-                        .name("ftll-visual-save".into())
-                        .spawn(move || {
-                            let outcome = handle.write_bytes(&bytes).map_err(|e| e.to_string());
-                            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
-                            if let Some(waker) = waker {
-                                waker();
-                            }
-                        });
-                });
+                save_image(s, tx, options, bytes);
             }
             Err(why) => {
                 s.visuals.note = Some(localized!(
@@ -539,6 +525,27 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     // A decode finishing redraws its card: the card's memo carries its state.
     changed
+}
+
+/// Use Rune’s save panel for both rendered visuals and original image artifacts.
+pub(crate) fn save_image(s: &mut State, tx: &mut Tx, options: FileDialogOptions, bytes: Arc<[u8]>) {
+    s.visuals.note = None;
+    let slot = s.visuals.saved.clone();
+    let waker = s.visuals.waker.clone();
+    tx.pick_save_file(options, move |_: &mut State, picked, _| {
+        let Ok(Some(handle)) = picked else { return };
+        // The platform's save panel gave a handle the user chose; writing it is a
+        // blocking call, so it happens on its own thread.
+        let _ = std::thread::Builder::new()
+            .name("ftll-visual-save".into())
+            .spawn(move || {
+                let outcome = handle.write_bytes(&bytes).map_err(|e| e.to_string());
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+                if let Some(waker) = waker {
+                    waker();
+                }
+            });
+    });
 }
 
 /// Escape closes the expanded visual.

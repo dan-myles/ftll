@@ -347,7 +347,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
         .children(newer);
     let dark = th.dark;
     let open_with = match shown.kind {
-        Kind::Html => Some(
+        Kind::Html if studio_live(s, open) => Some(
             parts::icon_button(th, &icon::EXTERNAL_LINK, th.tr("Open in browser"))
                 .key("artifact-browser")
                 .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
@@ -515,6 +515,19 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         )
                     }),
                 )
+                .children((shown.kind == Kind::Image).then(|| {
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Sharing unavailable. Images can’t be checked for secrets.",
+                            "No se puede compartir. No se pueden detectar secretos en las imágenes."
+                        ),
+                        text::NEW_THREAD_META,
+                    )
+                    .color(palette(th).muted_foreground)
+                    .shrink()
+                }))
                 .children(state.map(|w| text::figure(th, w).key("artifact-state").color(th.ink3))),
         )
         .children(tasks)
@@ -697,7 +710,7 @@ fn json_tree(s: &State, th: &Theme) -> El {
             );
         }
     };
-    let (rows, left) = json::rows(th.language, root, &s.hub.artifacts.toggled);
+    let (rows, left) = json::rows(th.language, root, doc.expanded, &s.hub.artifacts.toggled);
     let mut out = col()
         .key("artifact-json")
         .w_full()
@@ -774,7 +787,46 @@ fn json_tree(s: &State, th: &Theme) -> El {
             .py(space::X1),
         );
     }
-    out
+    let expanded = doc.expanded && s.hub.artifacts.toggled.is_empty();
+    let expand = if expanded {
+        localized!(th, "Fold to two levels", "Plegar a dos niveles")
+    } else {
+        localized!(th, "Expand all", "Expandir todo")
+    };
+    col().w_full().gap(16.).child(out).child(
+        row()
+            .w_full()
+            .gap(9.)
+            .wrap()
+            .justify_end()
+            .child(
+                theme::button(th, "artifact-json-expand", &expand, Tone::Secondary).on_press(
+                    move |s: &mut State| {
+                        let artifacts = &mut s.hub.artifacts;
+                        if let Some(doc) = &mut artifacts.json {
+                            doc.expanded = !expanded;
+                            artifacts.toggled.clear();
+                        }
+                    },
+                ),
+            )
+            .child(
+                theme::button(
+                    th,
+                    "artifact-json-copy",
+                    &localized!(th, "Copy JSON", "Copiar JSON"),
+                    Tone::Secondary,
+                )
+                .on_press_tx(|s: &mut State, tx: &mut rune::Tx| {
+                    if let Some(open) = &s.hub.artifacts.open
+                        && open.version.kind == Kind::Json
+                        && let Some(text) = &open.text
+                    {
+                        tx.copy(text.clone());
+                    }
+                }),
+            ),
+    )
 }
 
 /// A picture at the reader's measure: an image's pixels, or an HTML preview at its points.
@@ -786,6 +838,7 @@ fn picture(s: &State, th: &Theme, key: Option<PicKey>) -> El {
     match s.hub.artifacts.picture(&key) {
         Some(Picture::Shown {
             image,
+            original,
             width,
             height,
             scale,
@@ -797,7 +850,8 @@ fn picture(s: &State, th: &Theme, key: Option<PicKey>) -> El {
             };
             // Its own size in points at most, the reader's width at least as narrow as that.
             let points = w as f32 / scale.max(1.0);
-            el().key("artifact-picture")
+            let picture = el()
+                .key("artifact-picture")
                 .role("img")
                 .label(
                     s.hub
@@ -816,7 +870,50 @@ fn picture(s: &State, th: &Theme, key: Option<PicKey>) -> El {
                 .aspect_ratio(w as f32 / h.max(1) as f32)
                 .radius(radius::CONTROL)
                 .border(1.0, th.line)
-                .pixels_fit(image.pixels(), SurfaceFit::Fit) // design: an artifact's own picture, not texture
+                .pixels_fit(image.pixels(), SurfaceFit::Fit); // design: an artifact's own picture, not texture
+            let Some(bytes) = original else {
+                return picture;
+            };
+            let Some(format) =
+                ftll_protocol::hub::artifact::image_mime(bytes).and_then(|mime| mime.strip_prefix("image/"))
+            else {
+                return picture;
+            };
+            let bytes = bytes.clone();
+            let name = format!("{}.{format}", key.slug);
+            let label = localized!(th, "Download", "Descargar");
+            let save = theme::button(th, "artifact-download", &label, Tone::Secondary).on_press_tx(
+                move |s: &mut State, tx: &mut rune::Tx| {
+                    let options = rune::FileDialogOptions {
+                        title: label.clone(),
+                        file_name: Some(name.clone()),
+                        filters: vec![(format.to_uppercase(), vec![format.into()])],
+                        ..Default::default()
+                    };
+                    crate::visual::save_image(s, tx, options, bytes.clone());
+                },
+            );
+            col()
+                .w_full()
+                .gap(16.)
+                .child(picture)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(9.)
+                        .child(
+                            text::line(
+                                th,
+                                format!("{w} × {h} · {}", format.to_uppercase()),
+                                text::NEW_THREAD_META,
+                            )
+                            .color(palette(th).muted_foreground),
+                        )
+                        .child(el().grow(1.))
+                        .child(save),
+                )
+                .children(crate::visual::note(s, th))
         }
         Some(Picture::Failed(why)) => quiet(
             th,
@@ -893,7 +990,38 @@ fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec
         (Kind::Html, Some(_)) if studio_live(s, open) => {
             super::studio::frame(s, th, picture(s, th, s.hub.artifacts.picture_key(th.dark)))
         }
-        (Kind::Html, _) => picture(s, th, s.hub.artifacts.picture_key(th.dark)),
+        (Kind::Html, _) => {
+            let dark = th.dark;
+            col()
+                .w_full()
+                .gap(16.)
+                .child(picture(s, th, s.hub.artifacts.picture_key(dark)))
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(9.)
+                        .wrap()
+                        .child(
+                            text::line(
+                                th,
+                                localized!(th, "Static preview", "Vista previa estática"),
+                                text::NEW_THREAD_META,
+                            )
+                            .color(palette(th).muted_foreground),
+                        )
+                        .child(el().grow(1.))
+                        .child(
+                            theme::button(
+                                th,
+                                "artifact-open-preview",
+                                th.tr("Open in browser"),
+                                Tone::Secondary,
+                            )
+                            .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
+                        ),
+                )
+        }
         (Kind::CodeRef | Kind::FileRef, _) => reference(th, open),
         (_, None) => quiet(th, "artifact-loading", th.tr("Reading…")),
     });

@@ -83,6 +83,7 @@ pub enum Picture {
     },
     Shown {
         image: Image,
+        original: Option<Arc<[u8]>>,
         width: u32,
         height: u32,
         scale: f32,
@@ -239,11 +240,14 @@ impl ArtifactsUi {
 
     /// Scenes: `bytes` shown for `key`, decoded before this returns.
     pub fn preload(&mut self, cache: &ImageCache, key: PicKey, bytes: Vec<u8>, scale: f32) {
-        let image = cache.load(bytes);
+        let bytes: Arc<[u8]> = bytes.into();
+        let image = cache.load(bytes.clone());
         let [width, height] = image.wait().unwrap_or([1, 1]);
+        let original = key.dark.is_none().then_some(bytes);
         self.pictures.insert(
             key,
             Picture::Shown {
+                original,
                 image,
                 width,
                 height,
@@ -1029,12 +1033,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         };
         let (width, height, scale) = (*width, *height, *scale);
         let picture = match (bytes, s.hub.artifacts.cache.as_ref()) {
-            (Ok(bytes), Some(cache)) => Picture::Shown {
-                image: cache.load(bytes),
-                width,
-                height,
-                scale,
-            },
+            (Ok(bytes), Some(cache)) => {
+                let bytes: Arc<[u8]> = bytes.into();
+                Picture::Shown {
+                    image: cache.load(bytes.clone()),
+                    original: key.dark.is_none().then_some(bytes),
+                    width,
+                    height,
+                    scale,
+                }
+            }
             (Ok(_), None) => Picture::Failed(s.tr("pictures can't be shown here").into()),
             (Err(why), _) => Picture::Failed(why),
         };

@@ -2,7 +2,7 @@
 
 use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::hub::artifact::Share;
-use rune::{El, Key, KeyEvent, Tx, col, row};
+use rune::{El, Tx, col, row};
 
 use super::{Opened, SharePanel};
 use crate::app::State;
@@ -33,44 +33,13 @@ fn live<'a>(s: &State, panel: &'a SharePanel) -> Option<(&'a str, i64)> {
     (until > s.sidebar.now()).then_some((panel.link.as_deref()?, until))
 }
 
-pub(crate) fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.artifacts_hide_chat() || s.sidebar.settings || s.palette.open {
-        return false;
-    }
-    let Some(panel) = &s.hub.artifacts.share else {
-        return false;
-    };
-    if event.key == Key::Escape {
-        close(s);
-        return true;
-    }
-    if event.key != Key::Enter || event.mods != Default::default() {
-        return false;
-    }
-    // The focused secondary action may handle Return itself.
-    if matches!(
-        tx.focused(),
-        Some("share-comments" | "share-revoke" | "share-cancel" | "share-check")
-    ) {
-        return false;
-    }
-    if panel.pending.is_none() && panel.error.is_none() {
-        if let Some((url, _)) = live(s, panel) {
-            tx.copy(url.to_owned());
-        } else {
-            create(s);
-        }
-    }
-    true
-}
-
 pub(crate) fn sheet(s: &State, th: &Theme) -> El {
     crate::widgets::solid_sheet(
         th,
         "artifact-access",
         "artifact-access-panel",
         |th| {
-            if !s.artifacts_hide_chat() || s.sidebar.settings {
+            if !s.artifacts_on_screen() {
                 return None;
             }
             let panel = s.hub.artifacts.share.as_ref()?;
@@ -121,7 +90,9 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         .role("dialog")
         .label(title.clone())
         .child(text::clipped(th, title, brand::geist(24., 480., 36.)).color(p.foreground));
-    let cancel = theme::button(th, "share-cancel", th.tr("Cancel"), Tone::Quiet).on_press(close);
+    let cancel = theme::button(th, "share-cancel", th.tr("Cancel"), Tone::Quiet)
+        .press_on_return()
+        .on_press(close);
     let mut actions = row()
         .w_full()
         .gap(9.)
@@ -135,6 +106,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         area = area.child(text::para(th, error, brand::BODY).color(p.foreground));
         Some(
             theme::button(th, "share-check", th.tr("Check again"), Tone::Primary)
+                .press_on_return()
                 .on_press(|s: &mut State| s.artifact_share(Share::Check)),
         )
     } else if let Some((url, end)) = shared {
@@ -154,11 +126,19 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         );
         let revision = open.version.version;
         let count = panel.comments;
-        let details = localized!(
-            th,
-            "Revision {revision} · Read only · {count} comments",
-            "Revisión {revision} · Solo lectura · {count} comentarios"
-        );
+        let details = if count == 1 {
+            localized!(
+                th,
+                "Revision {revision} · Read only · 1 comment",
+                "Revisión {revision} · Solo lectura · 1 comentario"
+            )
+        } else {
+            localized!(
+                th,
+                "Revision {revision} · Read only · {count} comments",
+                "Revisión {revision} · Solo lectura · {count} comentarios"
+            )
+        };
         area = area
             .child(field(
                 th,
@@ -171,15 +151,19 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         let generation = panel.generation.clone();
         let stop = localized!(th, "Stop sharing", "Dejar de compartir");
         actions = actions.child(
-            theme::button(th, "share-revoke", &stop, Tone::Secondary).on_press(move |s: &mut State| {
-                s.artifact_share(Share::Revoke {
-                    generation: generation.clone(),
-                })
-            }),
+            theme::button(th, "share-revoke", &stop, Tone::Secondary)
+                .press_on_return()
+                .on_press(move |s: &mut State| {
+                    s.artifact_share(Share::Revoke {
+                        generation: generation.clone(),
+                    })
+                }),
         );
         let url = url.to_owned();
         Some(
             theme::button_keys(th, "share-copy", th.tr("Copy link"), Tone::Primary, Keys::Return)
+                .autofocus()
+                .default_button()
                 .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(url.clone())),
         )
     } else if panel.link.is_some() {
@@ -193,6 +177,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
         );
         Some(
             theme::button(th, "share-check", th.tr("Check again"), Tone::Primary)
+                .press_on_return()
                 .on_press(|s: &mut State| s.artifact_share(Share::Check)),
         )
     } else {
@@ -222,6 +207,7 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
                     .role("checkbox")
                     .label(label.clone())
                     .checked(selected)
+                    .press_on_return()
                     .focusable(true)
                     .hit()
                     .child(crate::approvals::choice_mark(th, true, selected))
@@ -234,7 +220,12 @@ fn content(s: &State, th: &Theme, panel: &SharePanel, open: &Opened) -> El {
             );
         }
         let label = localized!(th, "Create link", "Crear enlace");
-        Some(theme::button_keys(th, "share-create", &label, Tone::Primary, Keys::Return).on_press(create))
+        Some(
+            theme::button_keys(th, "share-create", &label, Tone::Primary, Keys::Return)
+                .autofocus()
+                .default_button()
+                .on_press(create),
+        )
     };
     area.child(actions.child(row().grow(1.)).child(cancel).children(primary))
 }
