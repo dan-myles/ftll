@@ -1,6 +1,8 @@
 //! Frame budgets for the Paper screens. Drive the app's clocks and inputs with the
 //! desktop fonts and compositor marks. Timings end when Rune has built the instances.
 
+mod thread;
+
 use std::time::{Duration, Instant};
 
 use ftll_design::theme::{brand, dither};
@@ -331,6 +333,10 @@ fn finish_thread(rt: &mut Runtime<State>) {
 /// Time first paint separately so one slow frame cannot disappear among the
 /// settling frames. Only pages with visible activity may run the 12 Hz clock.
 fn page_budget(name: &str, key: &str, activity: Activity) {
+    page_budget_at(name, key, activity, super::WINDOW);
+}
+
+fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
     let setup = ftll_ui::scenes::SCENES
         .iter()
         .find(|(scene, _)| *scene == name)
@@ -339,6 +345,7 @@ fn page_budget(name: &str, key: &str, activity: Activity) {
     let mut runs = [Duration::ZERO; 3];
     for run in &mut runs {
         let mut rt = window(setup);
+        rt.set_viewport(size, 2.);
         let start = Instant::now();
         rt.frame(0.);
         let first = start.elapsed();
