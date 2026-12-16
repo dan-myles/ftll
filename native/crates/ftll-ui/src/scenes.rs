@@ -147,6 +147,7 @@ pub const SCENES: &[Scene] = &[
     ("state-files-loading", states::files_loading),
     ("state-files-empty", states::files_empty),
     ("state-files-error", states::files_error),
+    ("state-files-unavailable", states::files_unavailable),
     ("state-pulls-loading", states::pulls_loading),
     ("state-pulls-empty", states::pulls_empty),
     ("state-issues-empty", states::issues_empty),
