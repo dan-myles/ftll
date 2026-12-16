@@ -1314,6 +1314,7 @@ pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overv
             }
         },
         portable: true,
+        previous_host: None,
         secrets: vec![
             info(
                 "local/webhook-signing",
