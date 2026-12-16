@@ -14,7 +14,7 @@ use rune::El;
 
 /// What a memoised subtree must rebuild for when the theme changes: the appearance and every
 /// system preference that changes how a token draws.
-pub type ThemeKey = (bool, bool, bool, u32, Texture, bool, Language);
+pub type ThemeKey = (bool, bool, bool, u32, Texture, Language);
 
 pub fn key(th: &Theme) -> ThemeKey {
     (
@@ -23,7 +23,6 @@ pub fn key(th: &Theme) -> ThemeKey {
         th.solid,
         th.text_scale.to_bits(),
         th.texture,
-        th.capitals,
         th.language,
     )
 }

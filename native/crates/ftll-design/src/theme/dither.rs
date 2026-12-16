@@ -1,4 +1,4 @@
-//! The dither engine: one WGSL fragment shader painted at `El::effect` slots by one compositor.
+//! The dither engine: a compositor for procedural fields and the launch grains.
 //!
 //! Every dither surface in FTLL is a slot: the view lays it out like any element and registers
 //! what it shows ([`Spec`]: mode, colours, samples, a text-safe hole), and [`Dither`] paints it
@@ -50,6 +50,8 @@ pub enum Mode {
     Drift = 7,
     /// A temporary mask in the panel colour, between the photograph and the sidebar rows.
     PrintMask = 8,
+    /// The launch artwork, driven directly by the host clock.
+    Sand = 9,
 }
 
 impl Mode {
@@ -105,6 +107,12 @@ pub struct Spec {
 }
 
 impl Spec {
+    pub(super) fn sand(progress: f32) -> Spec {
+        let mut spec = Spec::new(Mode::Sand, rune::Color::TRANSPARENT, rune::Color::TRANSPARENT);
+        spec.seed = progress * super::brand::LAUNCH_SECONDS as f32;
+        spec.place(Place::Onboarding)
+    }
+
     fn new(mode: Mode, lo: rune::Color, hi: rune::Color) -> Spec {
         Spec {
             mode,
@@ -308,6 +316,7 @@ pub mod id {
     pub const SPECIMEN: u32 = 400;
     // The fleet map (V2): the field behind it.
     pub const MAP: u32 = 500;
+    pub const SAND: u32 = 501;
     pub const HOST: u32 = 1000;
 }
 
@@ -489,16 +498,23 @@ impl Reveals {
     }
 }
 
+const GRAINS: &[u8] = include_bytes!("../../assets/brand/sand.bin");
+
 struct Engine {
     key: DeviceKey,
     module: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    pipes: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    pipes: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    grains: Option<wgpu::Buffer>,
 }
 
 impl Engine {
     fn new(device: &wgpu::Device, key: DeviceKey) -> Engine {
-        let source = format!("{}\n{SHADER}", rune::render::CLIP_WGSL);
+        let source = format!(
+            "{}\n{SHADER}\n{}",
+            rune::render::CLIP_WGSL,
+            include_str!("brand/sand.wgsl")
+        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ftll-dither"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -513,24 +529,38 @@ impl Engine {
             module,
             layout,
             pipes: HashMap::new(),
+            grains: None,
         }
     }
 
-    fn pipe(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
+    fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, sand: bool) {
+        if sand && self.grains.is_none() {
+            use wgpu::util::DeviceExt;
+            self.grains = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Lorenz grains"),
+                contents: GRAINS,
+                usage: wgpu::BufferUsages::VERTEX,
+            }));
+        }
         let (module, layout) = (&self.module, &self.layout);
-        self.pipes.entry(format).or_insert_with(|| {
+        self.pipes.entry((format, sand)).or_insert_with(|| {
+            let grains = [Some(wgpu::VertexBufferLayout {
+                array_stride: 4,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![0 => Uint32],
+            })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("ftll-dither"),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module,
-                    entry_point: Some("vs"),
+                    entry_point: Some(if sand { "sand_vs" } else { "vs" }),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: if sand { &grains } else { &[] },
                 },
                 fragment: Some(wgpu::FragmentState {
                     module,
-                    entry_point: Some("fs"),
+                    entry_point: Some(if sand { "sand_fs" } else { "fs" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -547,7 +577,21 @@ impl Engine {
                 multiview_mask: None,
                 cache: None,
             })
-        })
+        });
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat, imm: &[f32; FLOATS]) {
+        let sand = imm[8] == Mode::Sand as u32 as f32;
+        pass.set_pipeline(&self.pipes[&(format, sand)]);
+        let bytes: Vec<u8> = imm.iter().flat_map(|v| v.to_le_bytes()).collect();
+        pass.set_immediates(0, &bytes);
+        if sand {
+            let grains = self.grains.as_ref().expect("prepared launch buffer");
+            pass.set_vertex_buffer(0, grains.slice(..));
+            pass.draw(0..4, 0..(GRAINS.len() / 4) as u32);
+        } else {
+            pass.draw(0..4, 0..1);
+        }
     }
 }
 
@@ -577,7 +621,7 @@ impl<S: 'static> Compositor<S> for Dither {
             // Prepare the window pipeline with the shader. Otherwise the first
             // loading mark compiles it while the new thread is taking focus.
             let mut engine = Engine::new(f.device, f.device_key());
-            engine.pipe(f.device, f.format);
+            engine.prepare(f.device, f.format, false);
             self.engine = Some(engine);
             self.frost = super::frost::Frost::new(f.device, f.format);
         }
@@ -624,11 +668,13 @@ impl<S: 'static> Compositor<S> for Dither {
                 fade: i.fade,
                 radii: i.radii,
             };
-            let imm = immediates(spec, &s, time, progress);
-            let bytes: Vec<u8> = imm.iter().flat_map(|v| v.to_le_bytes()).collect();
-            pass.set_pipeline(engine.pipe(device, site.format));
-            pass.set_immediates(0, &bytes);
-            pass.draw(0..4, 0..1);
+            // The outgoing overlay keeps its own playhead if another launch replaces it.
+            let mut imm = immediates(spec, &s, time, progress);
+            if spec.mode == Mode::Sand {
+                imm[11] = site.data[1];
+            }
+            engine.prepare(device, site.format, spec.mode == Mode::Sand);
+            engine.draw(pass, site.format, &imm);
             drawn.push((imm, w * h));
         });
         self.reveals.end();
@@ -676,10 +722,9 @@ fn bench(
         view_formats: &[],
     });
     let view = tex.create_view(&Default::default());
-    engine.pipe(device, format);
-    let Some(pipe) = engine.pipes.get(&format) else {
-        return;
-    };
+    for (imm, _) in drawn {
+        engine.prepare(device, format, imm[8] == Mode::Sand as u32 as f32);
+    }
     let frames = 600;
     let run = |with: bool| {
         let t0 = std::time::Instant::now();
@@ -703,11 +748,8 @@ fn bench(
                     multiview_mask: None,
                 });
                 if with {
-                    pass.set_pipeline(pipe);
                     for (imm, _) in drawn {
-                        let bytes: Vec<u8> = imm.iter().flat_map(|v| v.to_le_bytes()).collect();
-                        pass.set_immediates(0, &bytes);
-                        pass.draw(0..4, 0..1);
+                        engine.draw(&mut pass, format, imm);
                     }
                 }
             }

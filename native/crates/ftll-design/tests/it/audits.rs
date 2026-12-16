@@ -68,11 +68,11 @@ fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
             .child(field(9003, Spec::field(&th, 1.0).hole([0.0, 0.0, 200.0, 60.0])))
             .child(text::line(&th, "Read me", text::UI).absolute(20.0, 20.0)),
         Probe::WideDither => col().child(dither::slot(&th, 9004, Spec::field(&th, 1.0)).size(1440.0, 200.0)),
-        Probe::TrackedText => rune::text("SPACED OUT").font(text::LABEL),
-        // A section label set in mono, as v3 did: v3.1 sets labels in sentence-case Space Grotesk.
+        Probe::TrackedText => rune::text("SPACED OUT").font(text::UI.tracking(1.0)),
+        // Section names use Geist, even alongside figures.
         Probe::MonoLabel => rune::text("Projects")
             .trace_name(text::LABEL_TRACE)
-            .font(text::LABEL.tracking(0.0)),
+            .font(text::UI.mono()),
         Probe::OffSizeIcon => rune::icon(&icon::FOLDER, 18.0).color(th.ink),
         // A line of the column running on under a docked pane.
         Probe::TextUnderPanel => el()
@@ -262,8 +262,8 @@ fn dither_over_a_tenth_of_the_window_is_caught() {
 }
 
 #[test]
-fn tracked_capitals_outside_label_are_caught() {
-    assert_caught(Probe::TrackedText, WINDOW, "mono capitals only through `label()`");
+fn tracked_capitals_are_caught() {
+    assert_caught(Probe::TrackedText, WINDOW, "keep labels and captions untracked");
 }
 
 #[test]

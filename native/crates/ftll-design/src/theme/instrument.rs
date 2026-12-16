@@ -1,6 +1,6 @@
 //! A five by seven LED matrix. Only readings use the display face.
 //! A single canvas per number keeps the individual lamps out of the layout tree.
-use super::{Theme, mark};
+use super::Theme;
 use rune::{Color, El, Shape, canvas};
 
 const DIGITS: [[u8; 7]; 10] = [
@@ -48,22 +48,6 @@ pub fn number(th: &Theme, value: usize, pitch: f32, ink: Color) -> El {
         .label(value.to_string())
         .motion_intent(rune::MotionIntent::STEP)
         .size((digits.len() * 6 - 1) as f32 * pitch, pitch * 7.)
-}
-
-pub fn wordmark(th: &Theme) -> El {
-    let p = 2.;
-    let mut shape = Shape::new();
-    for (y, line) in mark::ROWS.iter().enumerate() {
-        for (x, c) in line.bytes().take(mark::LETTERS).enumerate() {
-            if c == b'#' {
-                shape = shape.rounded_rect([x as f32 * p, y as f32 * p, p - 0.25, p - 0.25], p / 2., th.ink);
-            }
-        }
-    }
-    canvas(shape)
-        .role("img")
-        .label("FTLL")
-        .size(mark::LETTERS as f32 * p, mark::H as f32 * p)
 }
 
 /// A numbered division of a page. Its index lines up with the status column below it.

@@ -3,17 +3,26 @@
 
 use rune::{App, Chrome, WindowOptions};
 
-/// Variable fonts for the app, both bundled under SIL OFL 1.1.
+/// The app registers all three Geist families. Pixel uses its own ELSH axis.
 pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Geist-Variable.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-Variable.ttf"),
+    include_bytes!("../assets/fonts/GeistPixel-Variable.ttf"),
+];
+
+/// Saved Studio documents specify these families in their own CSS.
+pub const STUDIO_FONTS: [&[u8]; 2] = [
     include_bytes!("../assets/fonts/SpaceGrotesk-Variable.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"),
 ];
 
 /// `AppSpec::families`: (sans, mono).
-pub const FAMILIES: (&str, &str) = ("Space Grotesk", "JetBrains Mono");
+pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
 
-/// The licence the fonts ship under, for an about screen or a bundle's notices.
+/// Include the licences for exported visuals as well as the native app.
 pub const FONT_LICENSE: &str = concat!(
+    include_str!("../assets/fonts/geist-OFL.txt"),
+    "\n",
     include_str!("../assets/fonts/spacegrotesk-OFL.txt"),
     "\n",
     include_str!("../assets/fonts/jetbrainsmono-OFL.txt")

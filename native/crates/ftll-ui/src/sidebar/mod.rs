@@ -623,7 +623,7 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
                 .pr(space::X4)
                 .gap(space::X3)
                 .border_sides(theme::glass::BOTTOM, th.line)
-                .child(theme::instrument::wordmark(th).key("brand").matched("ftll-mark"))
+                .child(parts::brand(th))
                 .child(el().grow(1.0))
         };
         col()

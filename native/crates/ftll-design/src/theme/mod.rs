@@ -3,6 +3,7 @@
 //! one.
 
 pub mod backdrop;
+pub mod brand;
 pub mod dither;
 pub mod elevation;
 mod frost;
@@ -76,7 +77,7 @@ pub mod size {
     /// Transcript and composer.
     pub const MEASURE: f32 = 704.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
-    /// About 90 characters at 15 pt Space Grotesk.
+    /// About 90 characters at 15 pt Geist.
     pub const PROSE: f32 = MEASURE;
     pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
@@ -139,7 +140,12 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
-    pub const SCALE: [f32; 2] = [PIXEL, CONTROL];
+    pub const SCALE: [f32; 4] = [
+        PIXEL,
+        CONTROL,
+        super::brand::RADIUS_CARD,
+        super::brand::RADIUS_SHEET,
+    ];
     /// Round ends on switches, counters and other compact indicators.
     pub const fn pill(height: f32) -> f32 {
         height / 2.0
@@ -301,9 +307,6 @@ pub struct Theme {
     /// The system text size: every type size is multiplied by it.
     pub text_scale: f32,
     pub texture: Texture,
-    /// Mono labels in capitals (Settings). Off, the default since v3.1, sets labels in quiet
-    /// sentence-case Space Grotesk.
-    pub capitals: bool,
 
     /// The window ground, the sidebar, bars.
     pub base: Color,
@@ -421,11 +424,6 @@ impl Theme {
         self
     }
 
-    pub fn capitals(mut self, on: bool) -> Theme {
-        self.capitals = on;
-        self
-    }
-
     /// `style` at the system text size.
     pub fn text(&self, style: rune::TextStyle) -> rune::TextStyle {
         let k = self.text_scale;
@@ -483,7 +481,6 @@ impl Theme {
             text_scale: 1.0,
             texture: Texture::Full,
             language: Language::English,
-            capitals: false,
             base: swatch("#171816"),
             raised: swatch("#242524"),
             well: swatch("#0e0f0e"),
@@ -542,7 +539,6 @@ impl Theme {
             text_scale: 1.0,
             texture: Texture::Full,
             language: Language::English,
-            capitals: false,
             base: swatch("#f7f6f1"),
             raised: swatch("#ffffff"),
             well: swatch("#e4e3dd"),
@@ -624,6 +620,7 @@ impl Theme {
             ("dither_lo", self.dither_lo),
             ("dither_hi", self.dither_hi),
         ];
+        roles.extend(brand::palette(self).roles());
         roles.extend(syntax::roles(self));
         // The fleet map (V2): each traffic kind.
         for (i, c) in self.flow.into_iter().enumerate() {

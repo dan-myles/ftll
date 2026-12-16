@@ -7,7 +7,7 @@ use crate::parts::{
 };
 use crate::theme::dither::{self, Spec, id};
 use crate::theme::text::{self, line, para};
-use crate::theme::{Status, Theme, glass, mark as ftll_mark, motion, radius, size, space};
+use crate::theme::{Status, Theme, brand, glass, mark as ftll_mark, motion, radius, size, space};
 use rune::{El, TextEdit, Tx, col, el, row};
 use rune_kit::{
     ButtonVariant, Dialog, Markdown, Menu, MenuItem, Popover, Select, SelectAppearance, TextInput,
@@ -58,6 +58,51 @@ fn pane_rows(th: &Theme, target: PaneRow) -> El {
                     .status(Status::Done)
                     .meta("1h")
                     .build(th),
+            ),
+    )
+}
+
+fn identity(th: &Theme) -> El {
+    row()
+        .w_full()
+        .h_full()
+        .fill(brand::palette(th).background)
+        .center()
+        .gap(space::X8)
+        .child(brand::symbol(th, 112.))
+        .child(brand::wordmark(th, 438.))
+}
+
+fn type_sample(th: &Theme) -> El {
+    let p = brand::palette(th);
+    let lamp = |label, ink| {
+        col()
+            .gap(space::X2)
+            .child(el().size(112., 4.).fill(ink))
+            .child(line(th, label, text::CAPTION).color(p.muted_foreground))
+    };
+    col().w_full().h_full().fill(p.background).center().child(
+        col()
+            .gap(space::X8)
+            .child(
+                row()
+                    .center_y()
+                    .gap(space::X4)
+                    .child(line(th, "01", brand::pixel(48., 400., 56.)).color(p.foreground))
+                    .child(
+                        col()
+                            .child(line(th, "Commander", brand::TITLE).color(p.foreground))
+                            .child(line(th, "this-mac", brand::CODE).color(p.muted_foreground)),
+                    ),
+            )
+            .child(line(th, "This Mac runs your threads.", brand::BODY).color(p.foreground))
+            .child(
+                row()
+                    .gap(space::X4)
+                    .child(lamp("Running", p.live))
+                    .child(lamp("Waiting", p.signal))
+                    .child(lamp("Failed", p.destructive))
+                    .child(lamp("Offline", p.muted_foreground)),
             ),
     )
 }
@@ -666,13 +711,21 @@ scenes! {
 
     "pixel/ticks/rest" => |th, s, _| ticks_scene(th, s),
     "pixel/cursor/rest" => |th, _, _| hug(th, On::Card, parts::palette_query(th, "out")),
-    "pixel/label/caps" => |th, _, _| labels(th),
     "pixel/label/sentence-case" => |th, _, _| labels(th),
     "pixel/label/decode" => |th, _, _| decode_steps(th),
     "pixel/plan/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X3).center_y().child(parts::plan_bar(th, &[Status::Done, Status::Done, Status::Done, Status::Waiting, Status::Running, Status::Failed, Status::Idle, Status::Idle])).child(line(th, "3 of 8 merged, 1 waits on you", text::UI).color(th.ink2))),
     "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
 
-    "logo/app-icon" => |_, _, _| el().w_full().h_full().center().child(crate::theme::logo::app_icon(crate::theme::logo::WINNER, crate::theme::logo::ICON_TILE)),
+    "brand/identity" => |th, _, _| identity(th),
+    "brand/type" => |th, _, _| type_sample(th),
+    "brand/wind" => |th, _, _| brand::launch(th, 0.1 / brand::LAUNCH_SECONDS as f32, false),
+    "brand/storm" => |th, _, _| brand::launch(th, 0.4 / brand::LAUNCH_SECONDS as f32, false),
+    "brand/swirl" => |th, _, _| brand::launch(th, 0.65 / brand::LAUNCH_SECONDS as f32, false),
+    "brand/coalesce" => |th, _, _| brand::launch(th, 0.95 / brand::LAUNCH_SECONDS as f32, false),
+    "brand/launch" => |th, _, _| brand::launch(th, 1., false),
+    "brand/reduced" => |th, _, _| brand::launch(th, 0., true),
+    "logo/app-icon" => |_, _, _| brand::app_icon(crate::theme::logo::ICON_CANVAS, false),
+    "logo/beta-icon" => |_, _, _| brand::app_icon(crate::theme::logo::ICON_CANVAS, true),
     "logo/wordmark" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Wordmark),
     "logo/lower" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Lower),
     "logo/italic-f" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::ItalicF),

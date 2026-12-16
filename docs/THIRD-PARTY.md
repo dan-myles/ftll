@@ -5,13 +5,19 @@ on keeps its own licence, listed here.
 
 ## Fonts
 
-Both fonts ship under the [SIL Open Font License 1.1](https://openfontlicense.org): unmodified
-in the app, with their licence files beside them in the design crate's `assets/fonts/`; and on the
-website as Latin subsets in WOFF2 (a modified version the licence allows, as neither font reserves
-a name), with the same licence files in `web/apps/site/public/fonts/`.
+The native app bundles the unmodified Geist, Geist Mono and Geist Pixel variable fonts from
+[Vercel's Geist release](https://github.com/vercel/geist-font/tree/d07fbc10040381664adb11ca590ba9402ee1914c/fonts).
+The wordmark uses Space Grotesk outlines. Exported visuals still use Space Grotesk and JetBrains
+Mono, and the website ships Latin subsets of those two as WOFF2.
+
+All five fonts use the [SIL Open Font License 1.1](https://openfontlicense.org). The licences
+sit beside the fonts in `native/crates/ftll-design/assets/fonts/` and the web subsets in
+`web/apps/site/public/fonts/`.
 
 | Font | Copyright | Licence file |
 | --- | --- | --- |
+| Geist and Geist Mono | 2024 The Geist Project Authors | `geist-OFL.txt` |
+| Geist Pixel | 2026 The Geist Project Authors | `geist-OFL.txt` |
 | [Space Grotesk](https://github.com/google/fonts/tree/main/ofl/spacegrotesk) | 2020 The Space Grotesk Project Authors | `spacegrotesk-OFL.txt` |
 | [JetBrains Mono](https://github.com/google/fonts/tree/main/ofl/jetbrainsmono) | 2020 The JetBrains Mono Project Authors | `jetbrainsmono-OFL.txt` |
 

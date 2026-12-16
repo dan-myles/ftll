@@ -2,7 +2,7 @@
 //! [`Theme`] and, where a state can't be reached without a pointer or keyboard, a [`Look`] that
 //! forces it, so the gallery can show every state in a still.
 //!
-//! Two registers: the clean one (controls, cards, hairlines, Space Grotesk) for everything you read and act
+//! Two registers: the clean one (controls, cards, hairlines, Geist) for everything you read and act
 //! on, and the pixel one ([`mark`], [`ticks`], [`label`], [`cursor`], [`brand`], the dither
 //! parts in [`machine`]) for machine things.
 
@@ -30,7 +30,7 @@ pub use surfaces::*;
 
 use rune::{Color, El, LineCap, Shape, canvas, el};
 
-use crate::theme::{Status, Theme, mark as brand_mark, motion, size, text};
+use crate::theme::{Status, Theme, motion, size, text};
 
 /// A state a still can't reach on its own. `Rest` leaves hover and press to the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -48,7 +48,7 @@ pub enum Look {
 
 /// Stroked glyphs, 14 pt with a 1.5 pt stroke, drawn in the text colour. Only where they carry
 /// meaning: search, chevrons on things that open, the send arrow, and the return and shift keys
-/// Space Grotesk has no glyph for. Status is never a glyph: it is a pixel [`mark`].
+/// Geist has no glyph for. Status is never a glyph: it is a pixel [`mark`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
     Search,
@@ -197,13 +197,13 @@ pub fn ticks(e: El, c: Color, group: &str) -> El {
         })
 }
 
-/// The label voice in `c`: JetBrains Mono capitals, tracked. See [`text::label`].
+/// A sentence-case label in `c`. See [`text::label`].
 pub fn label(th: &Theme, s: impl Into<String>, c: Color) -> El {
     text::label(th, s).color(c)
 }
 
 /// A label as it decodes, `step` of [`motion::DECODE_STEPS`] in ([`motion::Decode`] keeps the
-/// step). Mono labels only, never prose.
+/// step). Only for short labels.
 pub fn decode_label(th: &Theme, s: &str, c: Color, step: u32) -> El {
     label(th, motion::decoded(s, motion::decode_step(th, step)), c)
 }
@@ -229,12 +229,9 @@ pub fn hairline(th: &Theme) -> El {
     el().w_full().h(1.0).fill(th.line)
 }
 
-/// The brand: the FTLL wordmark in the mark's pixel letters, `ink`, no trail (the v3.1 logo
-/// tournament, docs/DESIGN.md §13; the trail was cut). Its F with a dithered trail is the app
-/// icon ([`crate::theme::logo::app_icon`]). Matched as `ftll-mark`, so the onboarding hero's mark
-/// shrinks into it when the hero leaves.
+/// The compact chrome mark shares its transition with the onboarding hero.
 pub fn brand(th: &Theme) -> El {
-    brand_mark::rects(brand_mark::BRAND, th.ink, th.ink2, false)
+    crate::theme::brand::wordmark(th, 60.)
         .key("brand")
         .matched("ftll-mark")
         .motion(motion::GLIDE)
