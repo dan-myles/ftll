@@ -393,6 +393,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-onboarding", motion::onboarding),
     ("motion-board", crate::hub::board::scenes::progress),
     ("motion-named-swarm", motion::named_swarm),
+    ("motion-swarm", motion::swarm),
     // Export, import, backup (P3)
     ("motion-backup", motion::backup),
     ("motion-ssh", motion::ssh),

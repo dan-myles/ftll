@@ -743,7 +743,7 @@ pub fn panel_tab(
 }
 
 /// [`panel_tab`] whose lit fill is a pill matched as `lit` across its strip: picking another tab
-/// moves the pill there on `SNAP` (move, docs/DESIGN.md §20) instead of fading one out and another
+/// moves the pill there on `GLIDE` (move, docs/DESIGN.md §20) instead of fading one out and another
 /// in. Under Reduce Motion it fades, as nothing is matched.
 fn panel_tab_lit(
     th: &Theme,
@@ -777,15 +777,24 @@ fn panel_tab_lit(
                 .radius(radius::CONTROL)
                 .matched(id.to_owned())
                 .matched_in_place()
-                .matched_motion(motion::SNAP),
+                // On the glide: across two or three tabs a snap's first step leaps.
+                .matched_motion(motion::GLIDE),
         ),
         (true, None) => glass::lit(th, t),
         (false, _) => motion::hover(t, th.hover),
     };
     let ink = if selected { th.ink } else { th.ink2 };
-    let t = t.child(icon::icon(i, ink));
+    // The selection adds a child ahead of the icon. Without keys Rune pairs the old label
+    // with the new icon and draws a second label during the transition.
+    let t = t.child(icon::icon(i, ink).key("icon"));
     if named {
-        t.child(line(th, name, text::UI).color(ink).shrink().truncate())
+        t.child(
+            line(th, name, text::UI)
+                .key("name")
+                .color(ink)
+                .shrink()
+                .truncate(),
+        )
     } else {
         t
     }

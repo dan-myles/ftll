@@ -284,6 +284,19 @@ pub fn named_swarm(s: &mut State) {
     ]));
 }
 
+/// Switch between Chat, Issues and Drive. The stand-in connection accepts each tab's reads.
+pub fn swarm(s: &mut State) {
+    crate::captains::scenes::page(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(|s| s.captain_tab(crate::captains::Tab::Issues))),
+        (1.0, Step::Act(|s| s.captain_tab(crate::captains::Tab::Drive))),
+        (1.7, Step::Act(|s| s.captain_tab(crate::captains::Tab::Chat))),
+        (2.4, Step::Act(|s| s.captain_tab(crate::captains::Tab::Drive))),
+        (3.1, Step::Act(|s| s.captain_tab(crate::captains::Tab::Chat))),
+    ]));
+}
+
 /// Adding a machine over SSH (P2): the copy lands, the link starts and lands, the machine comes
 /// online, and the sheet says it joined. Each step the commander reports through the fleet.
 pub fn ssh(s: &mut State) {

@@ -1486,6 +1486,54 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 crate::onboarding::scenes::machines_pairing(s);
             }
         }),
+        // Swarms: a named swarm's tabs (Chat, Issues, Drive), its Drive's editor, the create
+        // sheet and its state in the sidebar.
+        ("named-swarm", "tab-issues", |s, _| {
+            // A connected app: the Drive and Issues ask the commander, as they do for real.
+            s.outbox
+                .get_or_insert_with(|| std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+            let tab = if s.hub.captains.tab == crate::captains::Tab::Issues {
+                crate::captains::Tab::Chat
+            } else {
+                crate::captains::Tab::Issues
+            };
+            s.captain_tab(tab)
+        }),
+        ("named-swarm", "tab-drive", |s, _| {
+            // A connected app: the Drive and Issues ask the commander, as they do for real.
+            s.outbox
+                .get_or_insert_with(|| std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+            let tab = if s.hub.captains.tab == crate::captains::Tab::Drive {
+                crate::captains::Tab::Chat
+            } else {
+                crate::captains::Tab::Drive
+            };
+            s.captain_tab(tab)
+        }),
+        ("named-swarm-drive", "edit", |s, _| {
+            if s.hub.captains.drive.editing.is_some() {
+                s.drive_cancel();
+            } else {
+                s.drive_edit();
+            }
+        }),
+        ("named-swarm", "create-sheet", |s, _| {
+            if s.hub.captains.create.is_some() {
+                s.close_create();
+            } else {
+                crate::captains::scenes::create(s);
+            }
+        }),
+        ("named-swarms", "state", |s, _| {
+            use ftll_protocol::hub::HubState;
+            if let Some(c) = s.store.hubs.captains.first_mut() {
+                c.state = if c.state == HubState::Working {
+                    HubState::Idle
+                } else {
+                    HubState::Working
+                };
+            }
+        }),
         // Settings › Backups: a backup running and done, a new one arriving as the oldest kept
         // is pruned, and a failure.
         ("settings-backups", "running", |s, _| {
