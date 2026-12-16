@@ -63,7 +63,7 @@ impl State {
     /// The width the panel docks at, given room: the dragged one, or the design's.
     pub fn panel_wanted(&self) -> f32 {
         self.panel.width.unwrap_or(match self.git.tab {
-            Tab::Files => 670.,
+            Tab::Files | Tab::Terminal => 670.,
             _ => size::PANEL,
         })
     }
@@ -228,16 +228,8 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let close = parts::icon_button(th, &icon::X, th.tr("Close the panel, ⌘D"))
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);
-    // terminal: its own actions in the head, and its body.
-    let terminal = s.git.tab == Tab::Terminal;
     let actions = crate::git::panel::stat(s, th)
         .into_iter()
-        .chain(
-            terminal
-                .then(|| crate::terminal::view::actions(s, th))
-                .into_iter()
-                .flatten(),
-        )
         .chain([close])
         .collect();
     let body = match s.git.tab {

@@ -493,13 +493,33 @@ fn a_remote_close_keeps_the_selected_terminal_and_its_keyboard_focus() {
 #[test]
 fn the_buttons_open_and_split() {
     let (mut rt, machine) = shown();
+    rt.click("terminal-split-down");
+    frames(&mut rt, 5);
+    let first = rt.presented("terminal-box-1").unwrap().0;
+    let second = rt.presented("terminal-box-2").unwrap().0;
+    assert!(second[1] > first[1] + first[3]);
+    assert!((first[3] - second[3]).abs() <= 1.);
+    rt.click("terminal-maximize-2");
+    frames(&mut rt, 5);
+    assert!(rt.presented("terminal-box-1").is_none());
+    assert!(rt.presented("terminal-box-2").unwrap().0[3] > second[3]);
+    typed(&mut rt, "x");
+    rt.click("terminal-maximize-2");
+    frames(&mut rt, 5);
+    typed(&mut rt, "y");
+    assert_eq!(machine.written(1), b"xy");
+    assert!(machine.written(0).is_empty());
+    assert!(rt.presented("terminal-box-1").is_some());
+    rt.click("terminal-close-2");
+    frames(&mut rt, 2);
+    assert!(machine.ops(1).contains(&TerminalOp::Close));
     rt.click("terminal-split");
     frames(&mut rt, 2);
     assert_eq!(panes(&rt).len(), 2);
     rt.click("terminal-new");
     frames(&mut rt, 2);
     assert_eq!(rt.state.terminal.threads[&thread(&rt)].tabs.len(), 2);
-    assert_eq!(machine.count(), 3);
+    assert_eq!(machine.count(), 4);
 }
 
 #[test]

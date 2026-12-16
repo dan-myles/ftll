@@ -112,9 +112,25 @@ pub struct TermTab {
     id: PaneId,
     pub root: Node,
     pub focus: PaneId,
+    /// Show the focused pane at full size without detaching any of its siblings.
+    maximized: bool,
 }
 
 impl TermTab {
+    /// The top strip doubles as the first visible pane's header.
+    fn first_visible(&self) -> PaneId {
+        if self.maximized {
+            return self.focus;
+        }
+        let mut node = &self.root;
+        loop {
+            match node {
+                Node::Leaf(id) => return *id,
+                Node::Split { first, .. } => node = first,
+            }
+        }
+    }
+
     pub fn panes(&self) -> Vec<PaneId> {
         let mut out = Vec::new();
         self.root.panes(&mut out);
@@ -222,6 +238,7 @@ fn place(group: &mut Group, id: PaneId, split: Option<Dir>) {
     if let Some(dir) = split
         && let Some(tab) = group.tabs.iter_mut().find(|t| Some(t.id) == group.active)
     {
+        tab.maximized = false;
         tab.root.split(tab.focus, dir, id);
         tab.focus = id;
     } else {
@@ -229,6 +246,7 @@ fn place(group: &mut Group, id: PaneId, split: Option<Dir>) {
             id,
             root: Node::Leaf(id),
             focus: id,
+            maximized: false,
         });
         group.active = Some(id);
     }
@@ -306,6 +324,9 @@ impl State {
                 .is_some_and(|g| g.tab().is_some())
         });
         if let Some(pane) = self.terminal_attach(&thread, None, split) {
+            if split.is_none() {
+                tx.scroll_into_view(format!("terminal-tab-{}", pane.0));
+            }
             tx.focus(pane_key(pane), false);
         }
     }
@@ -344,6 +365,7 @@ impl State {
         let next = (index as isize + step).rem_euclid(group.tabs.len() as isize) as usize;
         let tab = &group.tabs[next];
         group.active = Some(tab.id);
+        tx.scroll_into_view(format!("terminal-tab-{}", tab.id.0));
         tx.focus(pane_key(tab.focus), false);
     }
 
@@ -353,6 +375,7 @@ impl State {
             && let Some(tab) = group.tabs.iter().find(|t| t.id == id)
         {
             group.active = Some(id);
+            tx.scroll_into_view(format!("terminal-tab-{}", tab.id.0));
             tx.focus(pane_key(tab.focus), false);
         }
     }
@@ -397,6 +420,21 @@ impl State {
         let excerpt: String = text.chars().take(EXCERPT).collect();
         pane.session.with(|e| e.clear_selection());
         self.add_context(crate::composer::context::Source::Terminal, excerpt);
+    }
+
+    fn terminal_maximize(&mut self, pane: PaneId, tx: &mut Tx) {
+        if let Some(group) = self
+            .selected
+            .as_ref()
+            .and_then(|thread| self.terminal.threads.get_mut(thread))
+            && let Some(tab) = group.tabs.iter_mut().find(|t| Some(t.id) == group.active)
+            && matches!(tab.root, Node::Split { .. })
+            && tab.panes().contains(&pane)
+        {
+            tab.focus = pane;
+            tab.maximized = !tab.maximized;
+            tx.focus(pane_key(pane), false);
+        }
     }
 
     pub fn terminal_focus(&mut self, pane: PaneId) {
@@ -496,7 +534,16 @@ fn drop_pane(group: &mut Group, pane: PaneId) {
         } else {
             tab.focus
         };
-        group.tabs.insert(index, TermTab { root, focus, ..tab });
+        let maximized = tab.maximized && tab.focus != pane && matches!(root, Node::Split { .. });
+        group.tabs.insert(
+            index,
+            TermTab {
+                root,
+                focus,
+                maximized,
+                ..tab
+            },
+        );
     } else if group.active == Some(tab.id) {
         // Only closing the selected tab chooses a neighbour.
         group.active = group.tabs.get(index).or_else(|| group.tabs.last()).map(|t| t.id);

@@ -635,6 +635,7 @@ pub const SCENES: &[Scene] = &[
     ("settings-search", crate::settings::scenes::search),
     // terminal
     ("terminal-prompt", crate::terminal::scenes::prompt),
+    ("terminal-tests", crate::terminal::scenes::tests),
     ("terminal-colours", crate::terminal::scenes::colours),
     ("terminal-split", crate::terminal::scenes::split),
     // Outbox and the decision queue

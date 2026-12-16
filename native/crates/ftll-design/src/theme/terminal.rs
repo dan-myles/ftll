@@ -1,19 +1,14 @@
-//! The terminal's tokens: its type and cell, its ground, cursor and selection, the 16 ANSI
-//! colours for each appearance, and how a program's own colours (the 256-colour palette and
-//! truecolor) become colours. The ANSI hues sit at the lightness and chroma of the status
-//! colours, with red and green taken from `fail` and `ok`, so a terminal's output belongs on
-//! the same ground as everything else. Amber stays `signal`'s: the terminal's yellow leans
-//! toward green-yellow.
+//! Terminal cells use the code face and the inspector well. ANSI green and blue share
+//! the prompt and build colours. A program's indexed and truecolor escapes still work.
 
 use rune::{Color, TextStyle, oklch};
 
-use super::{Theme, mix};
+use super::{Theme, brand, mix};
 
-/// Terminal text: Geist Mono at the code size, on a line just tall enough for box drawing to
-/// join up.
-pub const TEXT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(17.0);
+/// The PTY, selection and cursor all use this cell size.
+pub const TEXT: TextStyle = brand::CODE;
 /// Bold terminal text.
-pub const TEXT_BOLD: TextStyle = TextStyle::new(12.0, 600.0).mono().lh(17.0);
+pub const TEXT_BOLD: TextStyle = brand::mono(13., 600., 20.);
 /// Geist Mono's advance, in ems: every glyph is 600 units of 1000 wide.
 pub const ADVANCE: f32 = 0.6;
 /// What the rendered lint knows terminal output by: its colours are the program's, so they are
@@ -47,13 +42,14 @@ pub struct Palette {
 }
 
 pub fn palette(th: &Theme) -> Palette {
+    let p = brand::palette(th);
     let ansi = if th.dark {
         [
             oklch(0.32, 0.0, 0.0),
             th.fail,
-            th.ok,
+            p.live,
             oklch(0.84, 0.13, 105.0),
-            oklch(0.72, 0.11, 252.0),
+            p.chart_3,
             oklch(0.73, 0.13, 330.0),
             oklch(0.80, 0.09, 200.0),
             oklch(0.84, 0.0, 0.0),
@@ -70,9 +66,9 @@ pub fn palette(th: &Theme) -> Palette {
         [
             oklch(0.24, 0.0, 0.0),
             th.fail,
-            th.ok,
+            p.live,
             oklch(0.56, 0.12, 105.0),
-            oklch(0.50, 0.14, 255.0),
+            p.chart_3,
             oklch(0.52, 0.16, 330.0),
             oklch(0.54, 0.10, 205.0),
             oklch(0.72, 0.0, 0.0),
@@ -87,11 +83,11 @@ pub fn palette(th: &Theme) -> Palette {
         ]
     };
     Palette {
-        ground: th.well,
-        fg: th.ink,
-        cursor: th.ink,
-        on_cursor: th.well,
-        selection: th.live.alpha(0.30),
+        ground: p.well,
+        fg: p.foreground,
+        cursor: p.foreground,
+        on_cursor: p.well,
+        selection: p.live.alpha(0.30),
         ansi,
     }
 }
@@ -207,8 +203,8 @@ mod tests {
     #[test]
     fn cells_follow_the_text_scale() {
         let (w, h) = cell(&Theme::new(true));
-        assert!((w - 7.2).abs() < 1e-4 && (h - 17.0).abs() < 1e-4);
+        assert!((w - 7.8).abs() < 1e-4 && (h - 20.0).abs() < 1e-4);
         let (w, h) = cell(&Theme::new(true).text_scale(2.0));
-        assert!((w - 14.4).abs() < 1e-4 && (h - 34.0).abs() < 1e-4);
+        assert!((w - 15.6).abs() < 1e-4 && (h - 40.0).abs() < 1e-4);
     }
 }

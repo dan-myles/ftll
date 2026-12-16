@@ -655,6 +655,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Close it" => "Cerrar solicitud",
         "Close pull requests" => "Cerrar solicitudes de cambio",
         "Close tab" => "Cerrar pestaña",
+        "Close terminal" => "Cerrar terminal",
         "Close the panel, ⌘D" => "Cerrar el panel, ⌘D",
         "Close the parity gaps with T3 Code" => "Igualar las funciones de T3 Code",
         "Close thread tab" => "Cerrar pestaña del hilo",
@@ -1256,6 +1257,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "New session" => "Nueva sesión",
         "New swarm" => "Nuevo enjambre",
         "New swarm…" => "Nuevo enjambre…",
+        "Maximize terminal" => "Maximizar terminal",
         "New terminal" => "Nuevo terminal",
         "New thread" => "Nuevo hilo",
         "New threads" => "Hilos nuevos",
@@ -1743,6 +1745,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Reset" => "Restablecer",
         "Resolve" => "Resolver",
         "Restart to update" => "Reiniciar para actualizar",
+        "Restore split" => "Restaurar división",
         "Restore a backup" => "Restaurar una copia",
         "Restore files to before the last turn" => {
             "Restaurar los archivos al estado anterior al último turno"

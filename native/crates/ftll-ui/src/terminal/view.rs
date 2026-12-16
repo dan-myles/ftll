@@ -1,5 +1,4 @@
-//! The Terminal tab: the thread's terminals as tabs (once there are two), the open tab's panes,
-//! each pane's cell grid, and the actions the panel head shows for them.
+//! The Terminal tab: numbered shells, split controls and each pane's cell grid.
 //!
 //! A pane draws exactly its viewport: one element per row, memoised on the row's hash, so a
 //! frame rebuilds only rows whose cells changed, and a row is text runs placed by column on the
@@ -8,16 +7,20 @@
 //! over the rows. Nothing blinks, so an idle terminal draws no frames.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_design::theme::terminal::{self as tokens, Palette};
 use ftll_protocol::terminal::Size;
 use rune::{Chord, ChordKey, ChordMod, Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
 
 use super::emulator::{Ink, Mouse, Row, Shape, Status};
 use super::keys::{self, Action, Button};
-use super::{Dir, Group, Node, Pane, PaneId, pane_key};
+use super::{Dir, Group, Node, Pane, PaneId, TermTab, pane_key};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, icon, motion, space, text};
+use crate::theme::{self, Theme, icon, motion, size, space, text};
+
+const GAP: f32 = 18.;
+const SHELL: rune::TextStyle = brand::mono(12., 400., 18.);
 
 /// The most a paste sends.
 const MAX_PASTE: usize = 1024 * 1024;
@@ -28,15 +31,25 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let Some((group, tab)) = group.and_then(|g| Some((g, g.tab()?))) else {
         return empty(th, group.is_none_or(|g| g.loaded));
     };
-    let cell = tokens::cell(th);
-    let palette = tokens::palette(th);
+    let body = Panes {
+        th,
+        group,
+        tab,
+        cell: tokens::cell(th),
+        palette: tokens::palette(th),
+    };
+    let maximized = Node::Leaf(tab.focus);
+    let root = if tab.maximized { &maximized } else { &tab.root };
     col()
         .key("terminal")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .children(strip(th, group, width))
-        .child(node(th, group, &tab.root, tab.focus, cell, &palette))
+        .fill(brand::palette(th).background)
+        .padding(if width < size::PANEL { space::X3 } else { space::X6 })
+        .gap(GAP)
+        .child(strip(th, group, tab))
+        .child(body.node(root, &mut 0))
 }
 
 fn empty(th: &Theme, loaded: bool) -> El {
@@ -66,7 +79,7 @@ fn empty(th: &Theme, loaded: bool) -> El {
         )
 }
 
-/// A tab's name: its focused pane's title, else what the machine calls it.
+/// A pane's name: its shell's title, else what the machine calls it.
 fn name(group: &Group, pane: PaneId) -> String {
     let Some(pane) = group.panes.get(&pane) else {
         return "Terminal".into();
@@ -80,53 +93,70 @@ fn name(group: &Group, pane: PaneId) -> String {
         .unwrap_or_else(|| "Terminal".into())
 }
 
-/// The thread's terminals as tabs, once there is more than one: the panel's own tab part, so
-/// they read as the panel's family rather than a second panel. Narrow, only the open one shows
-/// its name.
-fn strip(th: &Theme, group: &Group, width: f32) -> Option<El> {
-    if group.tabs.len() < 2 {
-        return None;
+fn shell_label(th: &Theme, label: String, selected: bool) -> El {
+    let p = brand::palette(th);
+    let style = if selected {
+        SHELL
+    } else {
+        brand::geist(14., 400., 21.)
+    };
+    let shell = row()
+        .center_y()
+        .h(size::ICON_BUTTON)
+        .max_w(200.)
+        .radius(5.)
+        .child(
+            text::clipped(th, label, style)
+                .shrink()
+                .min_w(0.)
+                .color(p.muted_foreground),
+        );
+    if selected {
+        shell.px(space::X2).border(1., p.border)
+    } else {
+        shell
     }
-    let mut names: Vec<String> = group.tabs.iter().map(|t| name(group, t.focus)).collect();
-    // Two tabs of one shell read apart by number.
-    for i in 0..names.len() {
-        let same = names[..i]
-            .iter()
-            .filter(|n| **n == names[i] || n.starts_with(&format!("{} ", names[i])))
-            .count();
-        if same > 0 {
-            names[i] = format!("{} {}", names[i], same + 1);
-        }
-    }
-    let compact = width < parts::PANEL_TABS_FULL;
-    let tabs = group.tabs.iter().zip(&names).map(|(tab, name)| {
+}
+
+/// Keep the shell actions visible even when the tabs scroll.
+fn strip(th: &Theme, group: &Group, active: &TermTab) -> El {
+    let tabs = group.tabs.iter().enumerate().map(|(index, tab)| {
         let id = tab.id;
-        let on = Some(id) == group.active;
-        // Clear the closed icon before its neighbour slides into the same slot.
-        motion::screen(parts::panel_tab(
-            th,
-            format!("terminal-tab-{}", id.0),
-            name,
-            &icon::TERMINAL,
-            on,
-            on || !compact,
-        ))
-        .frame_motion(motion::SNAP)
-        .shrink()
-        .min_w(0.0)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(id, tx))
+        let label = format!("{} {}", index + 1, name(group, tab.first_visible()));
+        let selected = id == active.id;
+        let button = shell_label(th, label.clone(), selected)
+            .key(format!("terminal-tab-{}", id.0))
+            .role("tab")
+            .label(label)
+            .a11y_selected(selected)
+            .focusable(true)
+            .hit()
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(id, tx));
+        motion::screen(motion::hover(button, brand::palette(th).accent)).frame_motion(motion::SNAP)
     });
-    Some(
-        row()
-            .key("terminal-tabs")
-            .role("tablist")
-            .w_full()
-            .px(space::X2)
-            .py(space::X1)
-            .gap(space::X1)
-            .center_y()
-            .children(tabs),
-    )
+    row()
+        .w_full()
+        .center_y()
+        .gap(space::X1)
+        .child(
+            col()
+                .key("terminal-tab-scroll")
+                .grow(1.)
+                .shrink()
+                .w(0.)
+                .min_w(0.)
+                .h(size::ICON_BUTTON)
+                .scroll_x()
+                .child(
+                    row()
+                        .key("terminal-tabs")
+                        .role("tablist")
+                        .center_y()
+                        .gap(10.)
+                        .children(tabs),
+                ),
+        )
+        .children(actions(th, group, active))
 }
 
 // Keep the button labels and the shortcuts on the same chords. Plain Ctrl belongs to the shell.
@@ -150,13 +180,27 @@ const BELOW: Chord = if cfg!(target_os = "macos") {
 };
 const NEW: Chord = shortcut('t');
 
-/// The panel head's actions while the Terminal tab is open: the selection to the chat (while
-/// there is one), split beside, split below, a new terminal.
-pub fn actions(s: &State, th: &Theme) -> Vec<El> {
-    let group = s.selected.as_ref().and_then(|t| s.terminal.threads.get(t));
-    let Some(group) = group.filter(|g| !g.tabs.is_empty()) else {
-        return Vec::new();
+fn maximize(th: &Theme, pane: PaneId, maximized: bool) -> El {
+    let (glyph, label) = if maximized {
+        (&icon::ROWS_2, th.tr("Restore split"))
+    } else {
+        (&icon::MAXIMIZE_2, th.tr("Maximize terminal"))
     };
+    parts::icon_button(th, glyph, label)
+        .key(format!("terminal-maximize-{}", pane.0))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_maximize(pane, tx))
+}
+
+fn close(th: &Theme, pane: PaneId) -> El {
+    parts::icon_button(th, &icon::X, th.tr("Close terminal"))
+        .key(format!("terminal-close-{}", pane.0))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            s.terminal_focus(pane);
+            s.terminal_close(tx);
+        })
+}
+
+fn actions(th: &Theme, group: &Group, active: &TermTab) -> Vec<El> {
     let selected = group
         .focused()
         .is_some_and(|p| !p.session.screen.selection.is_empty());
@@ -175,6 +219,15 @@ pub fn actions(s: &State, th: &Theme) -> Vec<El> {
     out.push(
         parts::icon_button(
             th,
+            &icon::PLUS,
+            &format!("{}, {}", th.tr("New terminal"), NEW.label()),
+        )
+        .key("terminal-new")
+        .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
+    );
+    out.push(
+        parts::icon_button(
+            th,
             &icon::COLUMNS_2,
             &format!("{}, {}", th.tr("Split beside"), BESIDE.label()),
         )
@@ -190,44 +243,68 @@ pub fn actions(s: &State, th: &Theme) -> Vec<El> {
         .key("terminal-split-down")
         .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Down, tx)),
     );
-    out.push(
-        parts::icon_button(
-            th,
-            &icon::PLUS,
-            &format!("{}, {}", th.tr("New terminal"), NEW.label()),
-        )
-        .key("terminal-new")
-        .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
-    );
+    let first = active.first_visible();
+    if matches!(active.root, Node::Split { .. }) {
+        out.push(maximize(th, first, active.maximized));
+    }
+    out.push(close(th, first));
     out
 }
 
-fn node(th: &Theme, group: &Group, tree: &Node, focus: PaneId, cell: (f32, f32), palette: &Palette) -> El {
-    match tree {
-        Node::Leaf(id) => match group.panes.get(id) {
-            Some(p) => pane(th, p, *id == focus, cell, palette),
-            None => el().grow(1.0),
-        },
-        Node::Split { dir, first, second } => {
-            let half = |n: &Node| {
-                let e = node(th, group, n, focus, cell, palette).grow(1.0).shrink();
-                match dir {
-                    Dir::Across => e.w(0.0).h_full(),
-                    Dir::Down => e.h(0.0).w_full(),
+struct Panes<'a> {
+    th: &'a Theme,
+    group: &'a Group,
+    tab: &'a TermTab,
+    cell: (f32, f32),
+    palette: Palette,
+}
+
+impl Panes<'_> {
+    fn node(&self, tree: &Node, number: &mut usize) -> El {
+        match tree {
+            Node::Leaf(id) => {
+                *number += 1;
+                let Some(p) = self.group.panes.get(id) else {
+                    return el().grow(1.);
+                };
+                let body = pane(self.th, p, *id == self.tab.focus, self.cell, &self.palette);
+                if *number == 1 {
+                    return body;
                 }
-            };
-            let (split, divider) = match dir {
-                Dir::Across => (row(), el().w(1.0).h_full().fill(th.line)),
-                Dir::Down => (col(), el().h(1.0).w_full().fill(th.line)),
-            };
-            split
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .min_h(0.0)
-                .child(half(first))
-                .child(divider)
-                .child(half(second))
+                let label = format!("{} {}", number, name(self.group, *id));
+                let head = row()
+                    .w_full()
+                    .center_y()
+                    .gap(space::X1)
+                    .child(shell_label(self.th, label, true).min_w(0.).shrink())
+                    .child(el().grow(1.))
+                    .child(maximize(self.th, *id, false))
+                    .child(close(self.th, *id));
+                col().min_w(0.).min_h(0.).gap(GAP).child(head).child(body)
+            }
+            Node::Split { dir, first, second } => {
+                let first_header = if *number == 0 { 0. } else { size::ICON_BUTTON + GAP };
+                let mut half = |n: &Node, header: f32| {
+                    let e = self.node(n, number).grow(1.).shrink();
+                    match dir {
+                        Dir::Across => e.w(0.).h_full(),
+                        // The first pane already has its header in the tab strip.
+                        Dir::Down => e.h(header).w_full(),
+                    }
+                };
+                let split = match dir {
+                    Dir::Across => row(),
+                    Dir::Down => col(),
+                };
+                split
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .min_h(0.)
+                    .gap(GAP)
+                    .child(half(first, first_header))
+                    .child(half(second, size::ICON_BUTTON + GAP))
+            }
         }
     }
 }
@@ -325,7 +402,8 @@ fn pane(th: &Theme, pane: &Pane, focused: bool, cell: (f32, f32), palette: &Pale
         .min_w(0.0)
         .min_h(0.0)
         .fill(palette.ground)
-        .padding(space::X2)
+        .radius(brand::RADIUS_CARD)
+        .padding(GAP)
         .trace_name(tokens::TRACE)
         .child(grid)
         .children(status_line(th, pane))
