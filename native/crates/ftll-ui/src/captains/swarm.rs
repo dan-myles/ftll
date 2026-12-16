@@ -416,11 +416,14 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             })),
     );
     let mut items: Vec<_> = batch.items.iter().enumerate().collect();
-    if !all {
+    // Pick the six most recent updates, but keep them in launch order. A worker
+    // changing state must not jump past another row as someone opens its thread.
+    if !all && items.len() > 6 {
         items.sort_by_key(|(_, item)| std::cmp::Reverse(item.ended_at.or(item.started_at)));
         items.truncate(6);
+        items.sort_by_key(|(index, _)| *index);
     }
-    for (rank, (index, item)) in items.into_iter().enumerate() {
+    for (index, item) in items {
         let (mark, word) = status_of(item.state);
         let word = th.tr(word);
         let mut meta = match (&item.answer, &item.note, item.state) {
@@ -484,11 +487,16 @@ fn results(s: &State, th: &Theme, batch: &Batch, now: i64) -> Vec<El> {
             .on_press(move |s: &mut State| s.select(thread.clone())),
             None => line,
         };
-        // A completion can change all six ranks at once. Replace the contents
-        // of each slot in place so live rows never slide through each other.
-        rows.push(motion::replace(
-            row().key(format!("batch-rank-{rank}")).w_full().child(result),
-        ));
+        // Remove a departing result before the remaining threads move up,
+        // as in the batch card's feed.
+        rows.push(if th.reduced_motion {
+            motion::replace(result)
+        } else {
+            motion::moves(result)
+                .transition(rune::Transition::roll(rune::Edge::Bottom))
+                .transition_motion(motion::ENTER, rune::Anim::INSTANT)
+                .motion_intent(rune::MotionIntent::CUT)
+        });
     }
     rows
 }
