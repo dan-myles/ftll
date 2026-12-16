@@ -780,5 +780,10 @@ async fn commander_owns_its_notices_and_the_user_owns_its_orders() {
         )
         .await;
         assert!(error && reply.contains("Only you"), "{reply}");
+        let (reply, error) = agent(
+            app, &world.commander, &chief, "swarm",
+            json!({"action":"drive_write", "captain":wire::ID, "path":path, "text":"overwrite", "expected_revision":1}),
+        ).await;
+        assert!(error && reply.contains("Only you"), "{reply}");
     }
 }
