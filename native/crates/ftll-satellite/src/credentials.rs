@@ -136,7 +136,7 @@ struct Known {
     /// Only applied copies can answer. An endpoint is bound to its own account.
     usage_targets: BTreeMap<AccountId, Option<Endpoint>>,
     /// Coalesce simultaneous readers. Installing a new set of copies drops old readings.
-    readings: BTreeMap<AccountId, Sample>,
+    readings: Mutex<BTreeMap<AccountId, Sample>>,
     /// Broken logins already reported, by account and version.
     reported: BTreeSet<(AccountId, u64)>,
 }
@@ -284,7 +284,10 @@ pub struct Credentials {
     store: Arc<dyn Store>,
     applier: Option<Arc<crate::loadout::Applier>>,
     up: Arc<dyn Up>,
-    known: tokio::sync::Mutex<Known>,
+    // A scan can spend seconds asking OpenCode about each integration. Usage reads
+    // can share its view of installed logins, but apply and removal stay exclusive.
+    known: tokio::sync::RwLock<Known>,
+    scanning: tokio::sync::Mutex<()>,
     attempts: Mutex<HashMap<String, Attempt>>,
     logins: Arc<Logins>,
 }
@@ -317,7 +320,8 @@ impl Credentials {
             store,
             applier,
             up,
-            known: tokio::sync::Mutex::new(Known::default()),
+            known: tokio::sync::RwLock::default(),
+            scanning: tokio::sync::Mutex::new(()),
             attempts: Mutex::new(HashMap::new()),
             logins,
         })
@@ -406,7 +410,7 @@ impl Credentials {
         let mut jobs = stream::iter(accounts.into_iter().take(MAX_ACCOUNTS))
             .map(|(id, version)| async move {
                 let (op, sample) = {
-                    let mut known = self.known.lock().await;
+                    let known = self.known.read().await;
                     let copy = known.copies.get(&id).filter(|copy| copy.version == version)?;
                     let op = CredentialOp::Usage {
                         local: copy.local.clone(),
@@ -419,7 +423,8 @@ impl Credentials {
                         at: tokio::time::Instant::now(),
                         meters: Arc::default(),
                     };
-                    let sample = known.readings.entry(id.clone()).or_insert_with(new);
+                    let mut readings = known.readings.lock().unwrap_or_else(PoisonError::into_inner);
+                    let sample = readings.entry(id.clone()).or_insert_with(new);
                     if sample.version != version || sample.at.elapsed() >= Duration::from_secs(30) {
                         *sample = new();
                     }
@@ -434,7 +439,7 @@ impl Credentials {
                         meters
                     })
                     .await;
-                let known = self.known.lock().await;
+                let known = self.known.read().await;
                 known.copies.get(&id).filter(|copy| copy.version == version)?;
                 (!meters.is_empty()).then(|| Usage {
                     id,
@@ -464,7 +469,7 @@ impl Credentials {
                 .check()
                 .map_err(|error| rpc(ErrorCode::BadRequest, format!("{}: {error}", account.id)))?;
         }
-        let mut known = self.known.lock().await;
+        let mut known = self.known.write().await;
         // Endpoints first: a credential for a provider OpenCode doesn't know yet sits unused.
         let by_provider: BTreeMap<_, _> = endpoints.iter().map(|e| (e.id.clone(), e.clone())).collect();
         if let Some(applier) = &self.applier {
@@ -674,7 +679,7 @@ impl Credentials {
 
     /// Deletes every FTLL credential and endpoint on this machine.
     pub async fn forget_all(&self) -> Result<(), String> {
-        let mut known = self.known.lock().await;
+        let mut known = self.known.write().await;
         let stored = self.list().await?;
         let mut failed = None;
         for credential in stored.iter().filter(|c| managed(&c.id)) {
@@ -706,7 +711,8 @@ impl Credentials {
     pub async fn scan(&self) -> usize {
         let mut sent = self.report_used().await;
         let (rotated, broken) = {
-            let known = self.known.lock().await;
+            let _scan = self.scanning.lock().await;
+            let known = self.known.read().await;
             if known.copies.is_empty() {
                 return 0;
             }
@@ -764,7 +770,7 @@ impl Credentials {
             match self.up(uplink).await {
                 Ok(Reply::Account(CReply::Rotation { taken: true, version })) => {
                     tracing::info!(account = %id, version, "sent a refreshed login up");
-                    let mut known = self.known.lock().await;
+                    let mut known = self.known.write().await;
                     if let Some(copy) = known.copies.get_mut(&id)
                         && copy.version == base_version
                     {
@@ -788,7 +794,7 @@ impl Credentials {
                 reason,
             };
             if self.up(uplink).await.is_ok() {
-                self.known.lock().await.reported.insert((id, version));
+                self.known.write().await.reported.insert((id, version));
                 sent += 1;
             }
         }

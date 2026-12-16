@@ -824,10 +824,21 @@ async fn usage_belongs_to_each_installed_login_and_never_switches_accounts() {
         .lock()
         .unwrap()
         .insert(work.id.local(work.version), vec![meter.clone()]);
-    let reports = world
-        .account("read-usage", credential::Command::Usage)
-        .await
-        .unwrap();
+    // OpenCode is still checking the logins. The first usage request must reach
+    // the provider before that scan finishes, even on a cold launch.
+    let pause = Arc::new(tokio::sync::Barrier::new(2));
+    *world.backend(0).pause_problems.lock().unwrap() = Some(pause.clone());
+    let credentials = world.satellites[0].0.credentials.clone();
+    let scan = tokio::spawn(async move { credentials.scan().await });
+    let reports = tokio::time::timeout(WAIT, async {
+        pause.wait().await;
+        let reply = world.account("read-usage", credential::Command::Usage).await;
+        pause.wait().await;
+        scan.await.unwrap();
+        reply.unwrap()
+    })
+    .await
+    .expect("usage while the login scan is paused");
     assert_eq!(
         reports,
         Reply::Account(credential::Reply::Usage {
