@@ -36,6 +36,7 @@ async fn a_commander_on_the_lan_is_found_by_name() {
     })
     .await
     .expect("found within 60 s");
+    eprintln!("FTLL fixture discovery reply time: {:?}", found.discovery_time);
     assert_eq!(found.name, "forge");
     assert_eq!(found.system, std::env::consts::OS);
     assert!(!found.addrs.is_empty(), "with its LAN addresses");

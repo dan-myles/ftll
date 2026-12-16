@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use iroh::address_lookup::UserData;
@@ -24,6 +26,56 @@ const TAG: &str = "ftll-commander:";
 const MAX_NAME: usize = 200;
 /// The most commanders a list holds. A LAN with more is not one FTLL expects.
 pub const MAX_FOUND: usize = 64;
+
+// The lookup reports changes, but not when it sent its question. Ask once at
+// subscribe time so the first replies have a start time. This is one service
+// question for the whole LAN, independent of the number of announcements.
+// Never dial addresses supplied by an unpaired device to measure latency.
+const REPLY_WINDOW: Duration = Duration::from_millis(250);
+const QUESTION_INTERVAL: Duration = Duration::from_secs(3);
+
+fn reserve_question(last: &mut Option<Instant>, now: Instant) -> bool {
+    if last.is_some_and(|t| now.saturating_duration_since(t) < QUESTION_INTERVAL) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+async fn discovery_question() -> Option<Instant> {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().ok()?;
+        if !reserve_question(&mut last, Instant::now()) {
+            return None;
+        }
+    }
+
+    // DNS-SD PTR question for _ftll._udp.local., class IN. The existing
+    // browser receives the multicast announcements. IPv6-only networks and
+    // failed sends still get normal discovery, without a time estimate.
+    let socket = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .await
+        .ok()?;
+    socket.set_multicast_ttl_v4(1).ok()?;
+    let mut question = vec![0u8; 12];
+    question[5] = 1; // QDCOUNT
+    question.push((MDNS_SERVICE.len() + 1) as u8);
+    question.push(b'_');
+    question.extend_from_slice(MDNS_SERVICE.as_bytes());
+    question.extend_from_slice(b"\x04_udp\x05local\x00\x00\x0c\x00\x01");
+    let sent = Instant::now();
+    socket
+        .send_to(&question, (Ipv4Addr::new(224, 0, 0, 251), 5353))
+        .await
+        .ok()?;
+    Some(sent)
+}
+
+fn reply_time(sent: Option<Instant>, now: Instant) -> Option<Duration> {
+    now.checked_duration_since(sent?)
+        .filter(|time| *time <= REPLY_WINDOW)
+}
 
 /// The user data a commander called `name`, on this system, announces.
 pub fn commander_data(name: &str) -> Option<UserData> {
@@ -56,6 +108,9 @@ pub struct Nearby {
     pub system: String,
     /// Its addresses on this LAN.
     pub addrs: Vec<SocketAddr>,
+    /// Approximate time to answer the initial mDNS question, including the
+    /// responder's scheduling delay. A later announcement has no estimate.
+    pub discovery_time: Option<Duration>,
 }
 
 impl Nearby {
@@ -66,6 +121,7 @@ impl Nearby {
             name: name.to_owned(),
             system: system.to_owned(),
             addrs: vec![addr],
+            discovery_time: None,
         }
     }
 
@@ -92,6 +148,7 @@ pub struct Browser {
     _lookup: MdnsAddressLookup,
     events: Box<dyn futures_util::Stream<Item = DiscoveryEvent> + Send + Unpin>,
     found: BTreeMap<EndpointId, Nearby>,
+    asked: Option<Instant>,
 }
 
 impl Browser {
@@ -109,6 +166,10 @@ impl Browser {
             _lookup: lookup,
             events,
             found: BTreeMap::new(),
+            asked: tokio::time::timeout(REPLY_WINDOW, discovery_question())
+                .await
+                .ok()
+                .flatten(),
         })
     }
 
@@ -124,11 +185,21 @@ impl Browser {
                     if !self.found.contains_key(&id) && self.found.len() >= MAX_FOUND {
                         continue;
                     }
+                    let addrs: Vec<_> = endpoint_info.data.ip_addrs().copied().collect();
+                    let discovery_time = match self.found.get(&id) {
+                        Some(old) if old.addrs == addrs => old.discovery_time,
+                        Some(_) => None,
+                        None if addrs.iter().any(SocketAddr::is_ipv4) => {
+                            reply_time(self.asked, Instant::now())
+                        }
+                        None => None,
+                    };
                     let nearby = Nearby {
                         id,
                         name,
                         system,
-                        addrs: endpoint_info.data.ip_addrs().copied().collect(),
+                        addrs,
+                        discovery_time,
                     };
                     if self.found.get(&id) == Some(&nearby) {
                         continue;
@@ -148,6 +219,21 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_question_times_the_first_replies_only() {
+        let now = Instant::now();
+        let mut sent = None;
+        assert_eq!(reply_time(sent, now), None);
+        assert!(reserve_question(&mut sent, now));
+        for ms in [4, 11] {
+            let delay = Duration::from_millis(ms);
+            assert_eq!(reply_time(sent, now + delay), Some(delay));
+        }
+        assert!(!reserve_question(&mut sent, now + REPLY_WINDOW));
+        assert_eq!(reply_time(sent, now + Duration::from_secs(1)), None);
+        assert!(reserve_question(&mut sent, now + QUESTION_INTERVAL));
+    }
 
     #[test]
     fn only_a_commanders_announcement_names_it() {
