@@ -1877,7 +1877,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Search stopped after 10 seconds." => "La búsqueda se detuvo a los 10 segundos.",
         "The machine disconnected during the search." => "La máquina se desconectó durante la búsqueda.",
         "The folder has more files than are indexed." => "Hay archivos sin indexar en la carpeta.",
-        "Fit" => "Ajustar",
         "Save changes" => "Guardar cambios",
         "Search in files" => "Buscar en archivos",
         "Search isn't available on this connection." => "La búsqueda no está disponible en esta conexión.",
