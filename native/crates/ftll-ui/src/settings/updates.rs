@@ -171,7 +171,7 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
     let checked = status
         .checked
         .as_ref()
-        .map(|checked| super::backups::when(s.language(), s.sidebar.clock, checked.at));
+        .map(|checked| super::backups::when(s.language(), s.sidebar.clock.or(s.settings.clock), checked.at).to_lowercase());
     let ready_line = |version: &str| {
         if !status.auto {
             localized!(

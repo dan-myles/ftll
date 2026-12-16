@@ -144,7 +144,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
     if let Some(endpoint) = &a.endpoint {
         meta.push(endpoint.base_url.clone());
     }
-    if let (Some(now), Some(used)) = (s.sidebar.clock, a.last_used_at) {
+    if let (Some(now), Some(used)) = (s.sidebar.clock.or(s.settings.clock), a.last_used_at) {
         meta.push(localized!(
             th,
             "used {} ago",
