@@ -705,6 +705,21 @@ fn the_beats_spring_without_snapping() {
                     "missing {key}"
                 );
             }
+            let mut editors = vec![0; run.rec.frames];
+            for track in run
+                .rec
+                .tracks
+                .iter()
+                .filter(|t| t.path.ends_with("/thread-footer"))
+            {
+                for &(frame, sample) in &track.frames {
+                    editors[frame] += usize::from(sample.op > 0.);
+                }
+            }
+            assert!(
+                editors.iter().all(|&n| n == 1),
+                "the side chat must keep one editor"
+            );
             assert!(run.rt.find("reading-transport").is_none());
             assert!(run.rt.find("side-history").is_some());
         }

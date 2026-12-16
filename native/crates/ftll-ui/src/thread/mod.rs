@@ -124,10 +124,15 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     ),
             ))
         } else {
-            let transcript = if s.transcript.timeline.inherited_rows > 0 {
-                theme::motion::page(th, transcript.hold_landing_width())
+            let (transcript, footer) = if s.transcript.timeline.inherited_rows > 0 {
+                // The split owns a second placement of this editor. Never
+                // leave a fading copy behind the one that now takes input.
+                (
+                    theme::motion::page(th, transcript.hold_landing_width()),
+                    footer.map(theme::motion::cut),
+                )
             } else {
-                transcript
+                (transcript, footer)
             };
             thread
                 .child(transcript)
