@@ -4,6 +4,7 @@
 //! where its value comes from with the way back to the level below.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use ftll_protocol::config::Transport;
 use ftll_protocol::provider::Provider;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
@@ -32,6 +33,7 @@ const SUGGESTIONS: usize = 5;
 impl State {
     pub(crate) fn settings_sheet_visible(&self) -> bool {
         self.settings.providers.sign_in.is_some()
+            || self.settings.secrets.replacing.is_some()
             || self.settings.usage.edit.is_some()
             || self.settings.tools.form.is_some()
             || match &self.settings.accounts.sheet {
@@ -51,6 +53,10 @@ impl State {
     }
 
     fn close_settings_sheet(&mut self) {
+        if self.settings.secrets.replacing.is_some() {
+            self.settings.secrets.dismiss();
+            return;
+        }
         self.close_sign_in();
         self.close_account_sheet();
         self.close_price();
@@ -83,15 +89,16 @@ pub fn view(s: &State, th: &Theme) -> El {
     } else {
         "search"
     };
-    let backups = s.settings.page == Page::Backups && s.settings.query.text.trim().is_empty();
+    let wide =
+        matches!(s.settings.page, Page::Backups | Page::Secrets) && s.settings.query.text.trim().is_empty();
     let content = theme::motion::screen(col())
         .key(format!("settings-page-{shown}"))
         .grow(1.0)
         .shrink()
         .w(0.0)
-        .max_w(if backups { 842. } else { MEASURE })
-        .pt(if backups { 42. - space::X8 } else { 0. })
-        .gap(if backups { 23. } else { space::X8 })
+        .max_w(if wide { 842. } else { MEASURE })
+        .pt(if wide { 42. - space::X8 } else { 0. })
+        .gap(if wide { 23. } else { space::X8 })
         .children(page(s, th));
     col()
         .key("settings")
@@ -240,7 +247,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         )
     };
     let mut out = Vec::new();
-    if !query.is_empty() || !matches!(s.settings.page, Page::Accounts | Page::Backups) {
+    if !query.is_empty() || !matches!(s.settings.page, Page::Accounts | Page::Backups | Page::Secrets) {
         out.push(
             col()
                 .w_full()
@@ -1723,8 +1730,63 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 
 // Sheets
 
-/// The sign-in and the server form, over the window while one is open (and while its glass is
-/// still leaving).
+pub(super) fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, action: El) -> El {
+    row()
+        .role("status")
+        .w_full()
+        .gap(14.)
+        .py(18.)
+        .center_y()
+        .border_sides([1., 0., 1., 0.], th.line)
+        .child(parts::lamp(th, lamp, 7.))
+        .child(
+            col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(3.)
+                .child(
+                    text::para(th, title, brand::geist(15., 510., 23.))
+                        .color(th.ink)
+                        .wrap_anywhere(),
+                )
+                .child(
+                    text::para(th, detail, brand::geist(14., 400., 21.))
+                        .color(th.ink2)
+                        .wrap_anywhere(),
+                ),
+        )
+        .child(action)
+}
+
+pub(super) fn panel(th: &Theme, key: &'static str, title: String, close: fn(&mut State)) -> El {
+    col()
+        .key(key)
+        .role("dialog")
+        .label(title.clone())
+        // The shared sheet already supplies 24 pt of the 28 pt inset.
+        .w(500.)
+        .padding(4.)
+        .gap(21.)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.)
+                .child(
+                    text::para(th, title, text::IMAGE_TITLE)
+                        .color(th.ink)
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .child(
+                    parts::icon_button(th, &icon::X, th.tr("Close"))
+                        .key(format!("{key}-dismiss"))
+                        .on_press(close),
+                ),
+        )
+}
+
+/// Keep the layer until the outgoing sheet releases the glass.
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
     if !leaving && !s.settings_sheet_visible() {
@@ -1741,9 +1803,12 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
             .edit
             .as_ref()
             .map(|edit| super::usage::editor(s, th, edit, window)),
+        _ if let Some(name) = s.settings.secrets.replacing.as_deref() => {
+            Some(super::secrets::replace_sheet(s, th, name))
+        }
         _ => super::accounts_view::sheet(s, th),
     };
-    Some(widgets::sheet(
+    Some(widgets::sheet_with(
         th,
         "settings-layer",
         SETTINGS_GLASS,
@@ -1754,6 +1819,11 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
         }),
         State::close_settings_sheet,
         State::admit_settings,
+        if s.settings.secrets.replacing.is_some() {
+            glass::dialog
+        } else {
+            glass::sheet
+        },
     ))
 }
 

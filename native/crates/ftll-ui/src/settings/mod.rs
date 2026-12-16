@@ -342,6 +342,7 @@ impl State {
     pub fn settings_page(&mut self, page: Page) {
         if self.settings.page == Page::Secrets {
             self.settings.secrets.dismiss();
+            self.settings.secrets.recovery = false;
         }
         self.settings.slack = None;
         self.settings.repositories = None;
@@ -724,8 +725,12 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// Escape leaves a sheet, then a search, then the screen. (⌘, is the keys module's.)
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    // ↵ does what the open sheet's key cap says: opens the sign-in page, or saves the server.
+    // ↵ runs the open sheet's primary action.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
+        if s.settings.secrets.replacing.is_some() {
+            s.save_secret();
+            return true;
+        }
         if let Some(flow) = &s.settings.providers.sign_in {
             match &flow.step {
                 providers::Step::Waiting(login) if login.paste => s.submit_sign_in_code(),

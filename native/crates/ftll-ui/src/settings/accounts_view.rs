@@ -12,6 +12,7 @@ use rune::{El, TextEdit, col, el, row, text_input};
 pub(super) use sheets::sign_in;
 
 use super::accounts::{self as acc, Path, Sheet};
+use super::view::{notice, panel};
 use crate::app::State;
 use crate::theme::parts::{self, Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
@@ -20,30 +21,6 @@ use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text
 const LISTED: usize = 6;
 
 // The page
-
-fn notice(th: &Theme, lamp: parts::Lamp, title: &str, detail: &str, action: El) -> El {
-    row()
-        .role("status")
-        .w_full()
-        .gap(14.)
-        .py(18.)
-        .center_y()
-        .border_sides([1., 0., 1., 0.], th.line)
-        .child(parts::lamp(th, lamp, 7.))
-        .child(
-            col()
-                .min_w(0.)
-                .grow(1.)
-                .gap(3.)
-                .child(text::para(th, title, brand::geist(15., 510., 23.)).color(th.ink))
-                .child(
-                    text::para(th, detail, brand::geist(14., 400., 21.))
-                        .color(th.ink2)
-                        .wrap_anywhere(),
-                ),
-        )
-        .child(action)
-}
 
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
     let a = &s.settings.accounts;
@@ -1355,7 +1332,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
         .build(th)
         .key("account-done")
         .on_press(State::submit_account_sheet);
-    sheets::panel(th, "account-manage", title, State::close_account_sheet)
+    panel(th, "account-manage", title, State::close_account_sheet)
         .child(sheets::provider_line(th, &account.integration, &provider))
         .child(name)
         .child(labelled(th, &allowed, goes))

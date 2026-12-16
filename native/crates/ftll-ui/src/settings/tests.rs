@@ -1775,11 +1775,18 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
     // A moved commander the vault doesn't trust: the page says how to authorise it.
     answer(&mut rt, first, overview(false));
     assert!(rt.find("secrets-authorise").is_some());
+    assert!(rt.find("secrets-previous-host").is_some());
     press(&mut rt, "secrets-check");
-    let (check, _) = recorder.last();
+    let (check, command) = recorder.last();
+    assert_eq!(command, Command::Secret(secret::Command::Overview));
+    assert!(rt.find("secrets-previous-host").is_some());
 
     // Replace: a secure field, sent once, wiped before any answer.
     press(&mut rt, "secret-replace-provider/boat/api-key");
+    assert!(rt.state.modal_sheet());
+    assert!(rt.elements().iter().any(
+        |e| e.key.as_deref() == Some("secret-replace-name") && e.text.as_deref() == Some("Boat API key")
+    ));
     rt.click("secret-value");
     rt.paste("boat-fake-NEVERSHOWN");
     step(&mut rt);
@@ -1795,16 +1802,16 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
     else {
         panic!("expected secret.set");
     };
-    assert_eq!(
-        (name.as_str(), value.expose()),
-        ("provider/boat/api-key", "boat-fake-NEVERSHOWN")
-    );
+    assert_eq!(name, "provider/boat/api-key");
+    assert!(value.expose() == "boat-fake-NEVERSHOWN");
+    assert!(!rt.state.modal_sheet());
     assert!(rt.state.settings.secrets.value.text.is_empty() && rt.state.settings.secrets.replacing.is_none());
 
     // The set's answer is newer than the check's: a late check answer doesn't replace it.
     answer(&mut rt, set, overview(true));
     answer(&mut rt, check, overview(false));
     assert!(rt.find("secrets-authorise").is_none(), "the newer answer stays");
+    assert!(rt.find("secrets-previous-host").is_none());
 
     // Remove asks once, then removes.
     let sent = recorder.count();
@@ -1815,6 +1822,78 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
     assert!(
         matches!(command, Command::Secret(secret::Command::Remove { name, expect: None }) if name == "provider/slack/bot-token")
     );
+}
+
+#[test]
+fn secrets_moved_needs_a_previous_helper_host_and_a_refusal() {
+    use ftll_protocol::secret::{Reply as Answer, Status};
+    let (mut rt, sent, _) = runtime(super::scenes::secrets_moved);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Verify your construct on Iris"))
+    );
+    assert!(rt.elements().iter().any(|e| {
+        e.key.as_deref() == Some("secrets-last-use")
+            && e.text
+                .as_deref()
+                .is_some_and(|line| line.starts_with("studio · Last used "))
+    }));
+    let mut unknown = super::scenes::secrets_overview(false);
+    unknown.previous_host = None;
+    let mut locked = super::scenes::secrets_overview(false);
+    locked.status = Status::Locked {
+        hint: "Unlock the vault".into(),
+    };
+    let mut authorised = super::scenes::secrets_overview(true);
+    authorised.previous_host = locked.previous_host.clone();
+    for page in [unknown, locked, authorised] {
+        let refused = page.status != Status::Ok;
+        rt.update(|s, _| s.read_secrets());
+        answer(&mut rt, sent.last().0, Ok(Reply::Secret(Answer::Overview(page))));
+        assert!(rt.find("secrets-previous-host").is_none());
+        assert_eq!(rt.find("secrets-authorise").is_some(), refused);
+    }
+}
+
+#[test]
+fn secrets_replacement_dismissals_wipe_the_field_and_return_keeps_the_agent_revision() {
+    use ftll_protocol::secret;
+    let (mut rt, sent, _) = runtime(super::scenes::secrets);
+    let key = |rt: &mut Runtime<State>, key| {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        step(rt);
+    };
+    for close in ["secret-cancel", "secret-replace-dismiss", "escape"] {
+        press(&mut rt, "secret-replace-DEPLOY_TOKEN");
+        rt.click("secret-value");
+        rt.paste("discard-fixture");
+        step(&mut rt);
+        assert!(!rt.state.settings.secrets.value.text.is_empty());
+        if close == "escape" {
+            key(&mut rt, Key::Escape);
+        } else {
+            press(&mut rt, close);
+        }
+        assert!(rt.state.settings.secrets.value.text.is_empty());
+        assert!(rt.state.sidebar.settings && !rt.state.modal_sheet());
+    }
+    press(&mut rt, "secret-replace-DEPLOY_TOKEN");
+    press(&mut rt, "secret-save");
+    assert!(rt.find("secret-value-error").is_some());
+    assert_eq!(sent.count_of(|c| matches!(c, Command::Secret(_))), 0);
+    rt.click("secret-value");
+    rt.paste("replace-fixture");
+    step(&mut rt);
+    key(&mut rt, Key::Enter);
+    assert!(
+        matches!(sent.last().1,Command::Secret(secret::Command::Set {name,expect:Some(7),..}) if name=="DEPLOY_TOKEN")
+    );
+    assert_eq!(sent.count_of(|c| matches!(c, Command::Secret(_))), 1);
+    assert!(rt.state.settings.secrets.value.text.is_empty() && !rt.state.modal_sheet());
 }
 
 #[test]
@@ -1867,6 +1946,7 @@ fn secrets_add_with_initial_access_wipes_on_save_cancel_and_navigation() {
     assert!(rt.state.settings.secrets.value.text.is_empty());
 
     let (mut rt, sent, _) = runtime_sized(super::scenes::secrets_moved, (1180.0, 1400.0));
+    press(&mut rt, "secrets-check");
     press(&mut rt, "secrets-use-vault");
     assert!(matches!(
         sent.last().1,

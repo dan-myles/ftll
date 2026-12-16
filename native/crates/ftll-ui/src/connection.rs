@@ -50,7 +50,7 @@ pub fn commander(s: &State) -> String {
     known_commander(s).unwrap_or_else(|| s.tr("your construct").to_owned())
 }
 
-fn known_commander(s: &State) -> Option<String> {
+pub(crate) fn known_commander(s: &State) -> Option<String> {
     s.store
         .link
         .as_ref()

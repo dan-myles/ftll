@@ -86,8 +86,10 @@ revoke the old construct's access there. Check Settings › Secrets for unreadab
 
 The audit log records the host and time of each successful helper read, write, rotation
 or deletion. A fingerprint of the helper command keeps each configuration's history
-separate. The record contains no arguments or values. After a move, Settings can show
-where and when the helper last worked. Checking access leaves that record unchanged.
+separate. The record contains no arguments or values. If the helper refuses the new machine,
+Settings › Secrets shows the previous host and the local date of the last successful use.
+Choose **Verify** to check access again and see recovery options. Checking access leaves
+that record unchanged.
 
 ## 5. Settings › Secrets
 
@@ -102,7 +104,9 @@ clear a restriction. Project or agent restrictions also keep the value out of sh
 - **Access** shows the current policy and the last 100 authorised uses, newest first. The times
   are UTC. Choose **Save access** to change the policy. If the secret changed since you opened
   it, reopen **Access** and review the current policy before saving again.
-- **Replace** rotates the value and keeps its scope. Press **Remove** twice to revoke future use.
+- **Replace** opens a masked field. Enter the new value and choose **Replace secret** to
+  rotate it without changing its scope. Cancel or Escape clears the field.
+- Press **Remove** twice to revoke future use.
   Rotate the credential at its provider if anyone could have kept a copy.
 - Under **Advanced**, enter a removed secret's name and choose **View history** to see past uses.
 - To return from a helper, choose **Use FTLL Vault**. Replace any unreadable provider keys here.

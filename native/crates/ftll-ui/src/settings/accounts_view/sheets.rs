@@ -4,34 +4,6 @@ use crate::settings::providers::{self, Flow, Step};
 use crate::theme::icon;
 use rune::Tx;
 
-pub(super) fn panel(th: &Theme, key: &'static str, title: String, close: fn(&mut State)) -> El {
-    col()
-        .key(key)
-        .role("dialog")
-        .label(title.clone())
-        // The shared sheet already supplies 24 pt of the 28 pt inset.
-        .w(500.)
-        .padding(4.)
-        .gap(21.)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(12.)
-                .child(
-                    text::para(th, title, text::IMAGE_TITLE)
-                        .color(th.ink)
-                        .grow(1.)
-                        .min_w(0.),
-                )
-                .child(
-                    parts::icon_button(th, &icon::X, th.tr("Close"))
-                        .key(format!("{key}-dismiss"))
-                        .on_press(close),
-                ),
-        )
-}
-
 pub(super) fn actions() -> El {
     row().w_full().flex_wrap().gap(12.).center_y().justify_end()
 }
