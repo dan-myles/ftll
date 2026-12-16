@@ -211,6 +211,47 @@ fn an_image_opens_full_size_at_its_known_size_and_closes() {
     press(&mut rt, "thumb-i1-0");
     assert!(rt.state.transcript.zoomed.is_some());
     assert!(rt.find("image-zoom").is_some());
-    press(&mut rt, "image-zoom");
+    press(&mut rt, "image-close");
     assert!(rt.state.transcript.zoomed.is_none());
+}
+
+#[test]
+fn the_viewer_moves_between_pictures_in_the_same_message() {
+    let (mut rt, _) = runtime(crate::thread::scenes::sent_images);
+    let settle = |rt: &mut Runtime<State>| {
+        rt.state.transcript.images.wait();
+        rt.settle_all();
+        frame(rt);
+    };
+    press(&mut rt, "thumb-u1-0");
+    settle(&mut rt);
+    assert_eq!(rt.presented("zoomed-image").unwrap().0[2..], [128., 128.]);
+    press(&mut rt, "image-scale");
+    settle(&mut rt);
+    assert_eq!(rt.presented("zoomed-image").unwrap().0[2..], [256., 256.]);
+    press(&mut rt, "image-next");
+    settle(&mut rt);
+    assert_eq!(rt.presented("zoomed-image").unwrap().0[2..], [128., 128.]);
+    assert_eq!(rt.state.transcript.zoomed.as_deref(), Some("sent:u1:1"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("after.png"))
+    );
+    press(&mut rt, "image-previous");
+    assert_eq!(rt.state.transcript.zoomed.as_deref(), Some("sent:u1:0"));
+    settle(&mut rt);
+    let (x, y) = rt.find("zoomed-image").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    let menu = rt.popup_menu().expect("native image menu");
+    for id in ["save-image-as", "copy-image"] {
+        assert!(
+            menu.entries()
+                .iter()
+                .any(|entry| matches!(entry, rune::PopupEntry::Item(i) if i.id() == id && i.is_enabled())),
+            "{id}"
+        );
+    }
 }

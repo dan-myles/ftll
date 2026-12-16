@@ -17,12 +17,13 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use base64::Engine;
-use ftll_protocol::{ErrorCode, ImagePart, TurnItemBody};
-use rune::{El, Image, ImageCache, SurfaceFit, col, el, row};
+use ftll_protocol::{AttachmentKind, AttachmentMeta, ErrorCode, ImagePart, TurnItemBody, TurnItemId};
+use rune::{El, Image, ImageCache, ImageFilter, SurfaceFit, col, el, row};
 
 use super::tools::DETAIL_INDENT;
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, radius, size, space, text};
+use ftll_design::theme::brand;
 
 const THUMB: f32 = 112.0;
 /// Device pixels per point thumbnails decode for.
@@ -48,6 +49,11 @@ pub struct Images {
     /// it decodes.
     full_bytes: Option<std::sync::Arc<[u8]>>,
     full_size: Option<[u32; 2]>,
+    /// Index in the source message, not in the filtered list of pictures.
+    selection: Option<(TurnItemId, usize)>,
+    title: Option<String>,
+    /// None starts each picture at fit without magnifying small images.
+    magnification: Option<f32>,
     budget: usize,
     draws: Cell<u64>,
     /// Tests: thumbnails asked for while held, not yet decoding ([`Images::hold`]).
@@ -86,6 +92,9 @@ impl Default for Images {
             full: None,
             full_bytes: None,
             full_size: None,
+            selection: None,
+            title: None,
+            magnification: None,
             budget: THUMB_BUDGET,
             draws: Cell::new(0),
             #[cfg(test)]
@@ -238,8 +247,15 @@ impl Images {
 
     /// Starts a full-resolution decode of the image opened full size, or drops it.
     pub fn open(&mut self, uri: Option<&str>) {
+        self.selection = None;
+        self.title = None;
+        self.magnification = None;
         self.full_bytes = None;
         self.full_size = None;
+        self.decode_full(uri);
+    }
+
+    fn decode_full(&mut self, uri: Option<&str>) {
         self.full = uri.and_then(|uri| {
             let bytes = self.bytes_of(uri)?;
             // Thread extras (U4): kept once for Save, never decoded again per frame.
@@ -254,6 +270,7 @@ impl Images {
     pub fn open_part(&mut self, part: &ImagePart) {
         self.open(Some(&part.uri));
         self.full_size = part.size;
+        self.title.clone_from(&part.name);
     }
 
     fn full(&self, uri: &str) -> Option<&Image> {
@@ -309,6 +326,17 @@ impl Images {
         }
     }
 
+    /// Only an explicit retry clears a failed read. A decode failure also
+    /// needs to discard the previous bytes and thumbnail before asking again.
+    fn retry(&mut self, item: &TurnItemId, position: u32) {
+        let uri = sent_uri(item, position);
+        self.sent.failed.remove(&uri);
+        self.sent.asked.remove(&uri);
+        self.sent.bytes.retain(|(key, _)| *key != uri);
+        self.thumbs.get_mut().remove(&id(&uri));
+        self.want(item, position);
+    }
+
     /// What rows want read since the last call; each counts as asked for.
     pub fn take_wanted(&mut self) -> Vec<(ftll_protocol::TurnItemId, u32)> {
         let wanted = std::mem::take(&mut *self.sent.wanted.borrow_mut());
@@ -337,6 +365,15 @@ impl Images {
         self.sent.failed.remove(&uri);
         self.sent.bytes.retain(|(u, _)| *u != uri);
         self.sent.bytes.push_back((uri.clone(), bytes));
+        // A preview can outlive its original. Only upgrade the picture that is
+        // still open. A late read must not reopen a dismissed or changed sheet.
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|(owner, index)| owner == item && *index == position as usize)
+        {
+            self.decode_full(Some(&uri));
+        }
         // A memoized row only rebuilds once its thumbnail is ready. Start the
         // asynchronous decode here, or that row can wait forever for itself.
         self.thumbnail(&uri);
@@ -387,7 +424,7 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
         .pt(space::X2)
         .pl(DETAIL_INDENT);
     for (index, image) in images.iter().enumerate() {
-        let part = image.clone();
+        let owner = TurnItemId::from(owner);
         let label = image.name.clone().unwrap_or_else(|| image.mime.clone());
         // Thread extras (U4): the box takes the image's shape from its header, so nothing moves
         // when it decodes.
@@ -403,7 +440,7 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
             .clip_rounded(radius::CONTROL)
             .border(1.0, th.line)
             .fill(th.well)
-            .on_press(move |s: &mut State| s.transcript.zoom_part(&part));
+            .on_press(move |s: &mut State| open_at(s, &owner, index));
         let picture = s
             .transcript
             .images
@@ -426,55 +463,57 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
 }
 
 // Images in messages (U6)
-/// A sent message's images as thumbnails, each asked for from the machine as it is first drawn; a
-/// press opens one full size. `None` when it has none.
-pub fn sent_strip(
-    s: &State,
-    th: &Theme,
-    item: &ftll_protocol::TurnItemId,
-    attachments: &[ftll_protocol::AttachmentMeta],
-) -> Option<El> {
-    let images: Vec<(u32, &ftll_protocol::AttachmentMeta)> = attachments
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a.kind == ftll_protocol::AttachmentKind::Image && a.size.is_some())
-        .map(|(at, a)| (u32::try_from(at).unwrap_or(u32::MAX), a))
-        .collect();
-    if images.is_empty() {
+/// Sent attachments sit above the message. A pending or failed image takes
+/// a full row so the user can see which machine has the file and try again.
+pub fn sent_strip(s: &State, th: &Theme, item: &TurnItemId, attachments: &[AttachmentMeta]) -> Option<El> {
+    if attachments.is_empty() {
         return None;
     }
     let mut strip = row()
         .key(format!("sent-images-{item}"))
-        .gap(space::X2)
-        .flex_wrap();
-    for (position, attachment) in images {
-        let uri = sent_uri(item, position);
-        let picture = s.transcript.images.thumbnail(&uri);
-        if picture.is_none() {
-            s.transcript.images.want(item, position);
+        .w_full()
+        .center_y()
+        .gap(7.)
+        .flex_wrap()
+        .mb(space::X6);
+    for (at, attachment) in attachments.iter().enumerate() {
+        if attachment.kind != AttachmentKind::Image || attachment.size.is_none() {
+            strip = strip.child(file_chip(th, attachment));
+            continue;
         }
-        let thumb = col()
-            .key(format!("thumb-{item}-{position}"))
-            .size(THUMB, THUMB)
-            .radius(radius::CONTROL)
-            .clip_rounded(radius::CONTROL)
-            .border(1.0, th.line)
-            .fill(th.well);
+        let position = u32::try_from(at).ok()?;
+        let uri = sent_uri(item, position);
+        let images = &s.transcript.images;
+        let picture = images.thumbnail(&uri);
+        if picture.is_none() {
+            images.want(item, position);
+        }
         let thumb = match picture {
-            Some(picture) if picture.is_ready() && picture.error().is_none() => thumb
-                .role("button")
-                .label(localized!(th, "Open {}", "Abrir {}", attachment.name))
-                .focusable(true)
-                .hit()
-                .on_press(move |s: &mut State| s.transcript.zoom(Some(uri.clone())))
-                .child(
-                    el().w_full()
-                        .h_full()
-                        .pixels_fit(picture.pixels(), SurfaceFit::Fill), // design: an attached picture, not texture
-                ),
+            Some(picture) if picture.is_ready() && picture.error().is_none() => {
+                let owner = item.clone();
+                el().key(format!("thumb-{item}-{position}"))
+                    .size(THUMB, THUMB)
+                    .role("button")
+                    .label(localized!(th, "Open {}", "Abrir {}", attachment.name))
+                    .focusable(true)
+                    .hit()
+                    .on_press(move |s: &mut State| open_at(s, &owner, at))
+                    .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: show the whole attachment
+            }
             _ => {
-                let reason = match s.transcript.images.sent.failed.get(&uri) {
-                    Some(ErrorCode::NotFound) => Some(localized!(th, "File not found", "Falta el archivo")),
+                let machine = s
+                    .thread()
+                    .and_then(|v| v.thread.machine.as_ref())
+                    .map(|id| crate::machines::name_of(s, id));
+                let reason = match images.sent.failed.get(&uri) {
+                    Some(ErrorCode::NotFound) => Some(match &machine {
+                        Some(name) => localized!(
+                            th,
+                            "{name} no longer has this image.",
+                            "{name} ya no tiene esta imagen."
+                        ),
+                        None => localized!(th, "File not found", "Falta el archivo"),
+                    }),
                     Some(ErrorCode::Unreachable) => Some(localized!(th, "Machine offline", "Sin conexión")),
                     Some(ErrorCode::Forbidden) => Some(localized!(th, "Access denied", "Sin permiso")),
                     Some(_) => Some(localized!(th, "Can’t read file", "Error de lectura")),
@@ -483,37 +522,100 @@ pub fn sent_strip(
                     }
                     None => None,
                 };
-                let (mark, status) = if let Some(reason) = reason {
-                    (icon::icon(&icon::INFO, th.ink2), reason)
+                let failed = reason.is_some();
+                let status = reason.unwrap_or_else(|| match machine {
+                    Some(name) => localized!(th, "Loading from {name}…", "Cargando desde {name}…"),
+                    None => localized!(th, "Loading…", "Cargando…"),
+                });
+                let name = if failed {
+                    localized!(th, "{} is unavailable", "{} no está disponible", attachment.name)
                 } else {
-                    (
-                        icon::icon(&icon::CLOCK, th.ink2),
-                        localized!(th, "Loading…", "Cargando…"),
-                    )
+                    attachment.name.clone()
                 };
-                thumb
-                    .center()
-                    .px(space::X1)
-                    .gap(space::X1)
-                    .label(format!("{}, {status}", attachment.name))
-                    .child(mark)
-                    .child(
-                        text::clipped(th, &attachment.name, text::FIGURE)
-                            .key(format!("thumb-name-{item}-{position}"))
-                            .max_w(THUMB - space::X2)
-                            .color(th.ink),
-                    )
-                    .child(
-                        text::para(th, status, text::FIGURE)
+                let mut line = row()
+                    .key(format!("thumb-placeholder-{item}-{position}"))
+                    .w_full()
+                    .center_y()
+                    .label(format!("{name}, {status}"));
+                line = if failed {
+                    line.gap(14.)
+                        .py(18.)
+                        .border_sides([1., 0., 1., 0.], th.line)
+                        .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                } else {
+                    line.gap(13.)
+                        .min_h(70.)
+                        .border_sides(glass::TOP, th.line)
+                        .child(icon::icon(&icon::CLOCK, th.ink3))
+                };
+                line = line.child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
+                        .gap(3.)
+                        .child(
+                            text::clipped(th, name, text::TURN_TITLE)
+                                .key(format!("thumb-name-{item}-{position}"))
+                                .color(th.ink),
+                        )
+                        .child(
+                            text::para(
+                                th,
+                                status,
+                                if failed { text::ACTIVITY } else { text::TURN_DETAIL },
+                            )
                             .key(format!("thumb-status-{item}-{position}"))
-                            .align(rune::Align::Center)
-                            .color(th.ink2),
+                            .color(th.ink3)
+                            .wrap_anywhere(),
+                        ),
+                );
+                if failed {
+                    let owner = item.clone();
+                    line.child(
+                        parts::Button::new(th.tr("Retry"))
+                            .tone(parts::Tone::Secondary)
+                            .build(th)
+                            .key(format!("thumb-retry-{item}-{position}"))
+                            .on_press(move |s: &mut State| s.transcript.images.retry(&owner, position)),
                     )
+                } else {
+                    line.children(attachment.size.map(|n| {
+                        text::line(th, crate::files::viewer::bytes(n), text::TURN_META).color(th.ink3)
+                    }))
+                }
             }
         };
         strip = strip.child(thumb);
     }
     Some(strip)
+}
+
+fn file_chip(th: &Theme, file: &AttachmentMeta) -> El {
+    let (kind, name) = match file.kind {
+        AttachmentKind::Skill => (th.tr("Skill"), format!("${}", file.name)),
+        AttachmentKind::Path => (th.tr("Folder"), file.name.clone()),
+        _ => (th.tr("File"), file.name.clone()),
+    };
+    row()
+        .label(format!("{kind} {name}"))
+        .center_y()
+        .gap(space::X2)
+        .max_w(280.)
+        .min_w(0.)
+        .shrink()
+        .px(9.)
+        .py(5.)
+        .radius(radius::EXCERPT)
+        .fill(brand::palette(th).card)
+        .border(1., th.line)
+        .child(icon::small(&icon::FILE_TEXT, th.ink3))
+        .child(
+            text::clipped(th, name, text::TURN_DETAIL)
+                .color(th.ink)
+                .shrink()
+                .min_w(0.),
+        )
 }
 
 /// What [`sent_strip`] draws of `attachments`, as a number for the row's memo.
@@ -553,27 +655,118 @@ pub fn thumb_box(size: Option<[u32; 2]>) -> (f32, f32) {
     }
 }
 
-/// The zoomed image's box: its size, scaled to fit the transcript's measure and 520 pt tall,
-/// at most four times over.
-fn zoom_box([w, h]: [f32; 2]) -> (f32, f32) {
-    let scale = (size::MEASURE / w).min(520.0 / h).min(4.0);
-    (w * scale, h * scale)
+fn source<'a>(s: &'a State, owner: &TurnItemId) -> Option<&'a TurnItemBody> {
+    let index = *s.transcript.timeline.index_of.get(owner)?;
+    Some(&s.thread()?.items.get(index)?.body)
 }
 
-/// The zoomed image over the transcript, on the scrim; a press anywhere closes it.
-pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
+/// Resolve only the selected image. A tool result can have megabytes of inline data.
+pub(crate) fn open_at(s: &mut State, owner: &TurnItemId, index: usize) {
+    let Some(body) = source(s, owner) else { return };
+    let part = match body {
+        TurnItemBody::UserMessage { attachments, .. } => {
+            let Some(file) = attachments.get(index) else {
+                return;
+            };
+            let Ok(position) = u32::try_from(index) else {
+                return;
+            };
+            let uri = sent_uri(owner, position);
+            ImagePart {
+                name: Some(file.name.clone()),
+                uri,
+                mime: file.mime.clone().unwrap_or_default(),
+                size: None,
+            }
+        }
+        _ => {
+            let Some(part) = of(body).get(index) else { return };
+            part.clone()
+        }
+    };
+    s.transcript.zoom_part(&part);
+    let images = &mut s.transcript.images;
+    images.selection = Some((owner.clone(), index));
+    if images.full_bytes.is_none()
+        && part.uri.starts_with("sent:")
+        && let Ok(position) = u32::try_from(index)
+        && !images.sent.asked.contains(&part.uri)
+    {
+        // Keep showing the cached preview until the machine supplies the original.
+        let wanted = images.sent.wanted.get_mut();
+        if !wanted.iter().any(|(item, at)| item == owner && *at == position) {
+            wanted.push((owner.clone(), position));
+        }
+    }
+}
+
+fn neighbor(s: &State, next: bool) -> Option<usize> {
+    let (owner, index) = s.transcript.images.selection.as_ref()?;
+    let body = source(s, owner)?;
+    match body {
+        TurnItemBody::UserMessage { attachments, .. } => {
+            let image = |&i: &usize| {
+                let file = &attachments[i];
+                file.kind == AttachmentKind::Image
+                    && file.size.is_some()
+                    && u32::try_from(i).is_ok_and(|at| {
+                        let key = id(&sent_uri(owner, at));
+                        s.transcript
+                            .images
+                            .thumbs
+                            .borrow()
+                            .get(&key)
+                            .is_some_and(|thumb| thumb.image.is_ready() && thumb.image.error().is_none())
+                    })
+            };
+            if next {
+                (index + 1..attachments.len()).find(image)
+            } else {
+                (0..*index).rev().find(image)
+            }
+        }
+        _ if next => (index + 1 < of(body).len()).then_some(index + 1),
+        _ => index.checked_sub(1),
+    }
+}
+
+pub(super) fn step(s: &mut State, next: bool) {
+    if let Some(index) = neighbor(s, next)
+        && let Some((owner, _)) = s.transcript.images.selection.clone()
+    {
+        open_at(s, &owner, index);
+    }
+}
+
+/// The percentage cycles through actual size and two pixel inspection levels,
+/// then returns to fit. Opening a different attachment always resets it.
+pub(crate) fn magnify(s: &mut State, scale: f32) {
+    s.transcript.images.magnification = [1., 2., 4.].into_iter().find(|&step| step > scale);
+}
+
+/// Keep the whole image visible until the reader asks to inspect its pixels.
+pub fn zoomed(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let uri = s.transcript.zoomed.as_ref()?;
-    let picture = s
-        .transcript
-        .images
-        .full(uri)
-        .cloned()
-        .or_else(|| s.transcript.images.thumbnail(uri).filter(|i| i.is_ready()));
+    let picture = s.transcript.images.full(uri).cloned().or_else(|| {
+        s.transcript
+            .images
+            .thumbnail(uri)
+            .filter(|i| i.is_ready() && i.error().is_none())
+    });
     let images = &s.transcript.images;
     let known = images.full_size.map(|[w, h]| [w as f32, h as f32]);
+    let title = images.title.as_deref().unwrap_or_else(|| th.tr("Image"));
+    let width = 668_f32.min(window.0 - 48.).max(240.);
+    let max_height = 520_f32.min(window.1 - 224.).max(64.);
+    let [w, h] = known
+        .or_else(|| picture.as_ref()?.intrinsic_size())
+        .unwrap_or([480., 360.]);
+    let max_width = width - 56.;
+    let fit = (max_width / w.max(1.)).min(max_height / h.max(1.)).min(1.);
+    let scale = images.magnification.unwrap_or(fit);
+    let (w, h) = ((w * scale).max(1.), (h * scale).max(1.));
     let content = match picture {
         Some(picture) => {
-            let (w, h) = zoom_box(picture.intrinsic_size().or(known).unwrap_or([480.0, 360.0]));
             let mut shown = el()
                 .key("zoomed-image")
                 .size(w, h)
@@ -581,6 +774,9 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
                 .clip_rounded(radius::CARD)
                 .border(1.0, th.line_strong)
                 .pixels_fit(picture.pixels(), SurfaceFit::Fit); // design: an attached picture, not texture
+            if scale > 1. {
+                shown = shown.image_filter(ImageFilter::Nearest);
+            }
             // Thread extras (U4): Save Image As… and Copy Image, Rune's own menu; Rune writes the
             // file the user picks, off the UI thread.
             if let Some(bytes) = images.full_bytes.clone().filter(|_| images.full(uri).is_some()) {
@@ -598,7 +794,6 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
             .as_ref()
             .is_some_and(|(_, image, _)| !image.is_ready()) =>
         {
-            let (w, h) = zoom_box(known.unwrap_or([480.0, 360.0]));
             el().key("zoomed-image")
                 .size(w, h)
                 .radius(radius::CARD)
@@ -607,35 +802,130 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
         }
         None => text::line(th, th.tr("This image could not be shown."), text::UI).color(th.ink2),
     };
+    let content = if w > max_width || h > max_height {
+        col()
+            .key("image-viewport")
+            .size(w.min(max_width), h.min(max_height))
+            .scroll_xy()
+            .child(content)
+    } else {
+        content
+    };
+    let percent = format!("{:.0}%", scale * 100.);
+    let hint = if scale >= 4. {
+        localized!(th, "Fit image", "Ajustar imagen")
+    } else {
+        localized!(th, "Zoom in", "Ampliar")
+    };
+    let zoom = motion::hover(
+        row()
+            .key("image-scale")
+            .role("button")
+            .label(format!("{percent} · {hint}"))
+            .help(hint)
+            .hit()
+            .focusable(true)
+            .px(space::X2)
+            .h(size::CONTROL)
+            .center()
+            .child(text::line(th, percent, text::TURN_META).color(th.ink3)),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| magnify(s, scale));
+    let nav = |next, key: &'static str, label| {
+        let enabled = neighbor(s, next).is_some();
+        parts::Button::new(label)
+            .build(th)
+            .key(key)
+            .disabled(!enabled)
+            .opacity(if enabled { 1. } else { 0.5 })
+            .on_press(move |s: &mut State| step(s, next))
+    };
+    let close = |s: &mut State| s.transcript.zoom(None);
+    // Allow for the title, footer and padding at the current text scale.
+    // A large picture on a small display takes the solid sheet material.
+    let chrome =
+        2. * (28. + 21. + 1.) + th.text(text::IMAGE_TITLE).line_height.max(size::ICON_BUTTON) + size::CONTROL;
+    let solid = width * (h.min(max_height) + chrome)
+        >= ftll_design::audit::render::MAX_BLUR_SPAN * window.0 * window.1;
+    let sheet = glass::dialog(
+        &th.solid(solid),
+        col()
+            .key("image-sheet")
+            .w(width)
+            .padding(28.)
+            .gap(21.)
+            .items_center()
+            .modal(true, close),
+    )
+    .child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(space::X3)
+            .child(
+                text::clipped(th, title, text::IMAGE_TITLE)
+                    .key("image-title")
+                    .grow(1.)
+                    .shrink()
+                    .color(th.ink),
+            )
+            .child(
+                parts::icon_button(th, &icon::X, th.tr("Close"))
+                    .key("image-close")
+                    .on_press(close),
+            ),
+    )
+    .child(content)
+    .child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(10.)
+            .child(nav(false, "image-previous", th.tr("Previous")))
+            .child(el().grow(1.))
+            .child(zoom)
+            .child(el().grow(1.))
+            .child(nav(true, "image-next", th.tr("Next"))),
+    );
     Some(
         col()
             .key("image-zoom")
             .role("dialog")
-            .label(th.tr("Image"))
-            .absolute(0.0, 0.0)
+            .label(title.to_owned())
+            .absolute(0., 0.)
             .w_full()
             .h_full()
             .center()
-            .gap(space::X3)
             .fill(th.scrim)
-            .on_press(|s: &mut State| s.transcript.zoom(None))
-            .child(content)
-            .child(
-                glass::card(th, row().px(space::X3).h(size::CHIP).center()).child(
-                    text::line(
-                        th,
-                        th.tr("Click to close. Right-click to save or copy."),
-                        text::UI,
-                    )
-                    .color(th.ink2),
-                ),
-            ),
+            .on_press(close)
+            .child(sheet)
+            .raise(),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_can_refill_its_original_without_switching_back_to_a_previous_picture() {
+        let mut s = State::default();
+        crate::thread::scenes::sent_images(&mut s);
+        let item = TurnItemId::from("u1");
+        // Both previews survived eviction of the original bytes.
+        s.transcript.images.sent.bytes.clear();
+        open_at(&mut s, &item, 0);
+        assert!(s.transcript.images.ready_uri("sent:u1:0"));
+        step(&mut s, true);
+        let images = &mut s.transcript.images;
+        assert_eq!(images.take_wanted(), [(item.clone(), 0), (item.clone(), 1)]);
+        images.sent_arrived(&item, 0, Ok(crate::thread::scenes::header_png(false).into()));
+        assert!(images.full_bytes.is_none());
+        images.sent_arrived(&item, 1, Ok(crate::thread::scenes::header_png(true).into()));
+        images.wait();
+        assert!(images.full("sent:u1:1").is_some());
+    }
 
     #[test]
     fn data_uris_decode_and_others_do_not() {

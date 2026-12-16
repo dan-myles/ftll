@@ -158,14 +158,13 @@ pub fn fork_link(s: &mut State) {
 
 /// The image scene's picture open full size, decoded.
 pub fn image_zoom(s: &mut State) {
-    crate::thread::scenes::images(s);
-    let part = ftll_protocol::ImagePart {
-        mime: "image/png".into(),
-        uri: crate::thread::scenes::header_uri().into(),
-        name: None,
-        size: Some([128, 128]),
-    };
-    s.transcript.zoom_part(&part);
+    crate::thread::scenes::sent_images(s);
+    crate::thread::images::open_at(s, &"u1".into(), 1);
     s.transcript.images.wait();
     s.transcript.images.poll();
+}
+
+pub fn image_pixels(s: &mut State) {
+    image_zoom(s);
+    crate::thread::images::magnify(s, 1.);
 }

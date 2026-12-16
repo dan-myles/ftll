@@ -31,8 +31,8 @@ use std::collections::HashMap;
 
 use ftll_client::{Budget, DeviceEvent, ThreadView};
 use ftll_protocol::{
-    AttachmentKind, Command, DeliveryState, ModelInfo, ProjectId, QueuedId, Reply, RequestId, SlashCommand,
-    Thread, ThreadId, TurnItem, TurnItemBody, TurnItemId,
+    Command, DeliveryState, ModelInfo, ProjectId, QueuedId, Reply, RequestId, SlashCommand, Thread, ThreadId,
+    TurnItem, TurnItemBody, TurnItemId,
 };
 use rune::{El, TextEdit, col, row};
 
@@ -651,13 +651,7 @@ pub(crate) fn quiet_chip(th: &Theme, key: &str, words: &str, ink: rune::Color) -
     .child(text::line(th, words, text::UI).color(ink))
 }
 
-/// Under a sent message: what was attached, images opening a preview; if it may not have reached
-/// the agent, why, with Retry (same message id, so it can't arrive twice) and Discard; if it was
-/// given up on, that; otherwise "Edit from here", which rewinds the conversation to before it and
-/// puts its text back in the field. A message from before the current session (a `/clear`), or
-/// one the agent may never have had, offers no edit.
-/// What [`sent_footer`] shows for `item`, as a number that changes when it does: a transcript
-/// row is rebuilt only then.
+/// The attachment preview, delivery state and edit actions share the message row's memo.
 pub fn footer_revision(item: &TurnItem, s: &State, view: &ThreadView) -> u64 {
     use std::hash::{Hash, Hasher};
     let TurnItemBody::UserMessage { attachments, .. } = &item.body else {
@@ -676,56 +670,10 @@ pub fn footer_revision(item: &TurnItem, s: &State, view: &ThreadView) -> u64 {
     hasher.finish()
 }
 
-pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) -> El {
-    let TurnItemBody::UserMessage { attachments, .. } = &item.body else {
-        return row();
-    };
+pub fn sent_footer(item: &TurnItem, view: &ThreadView, th: &Theme) -> El {
     let id = item.id.clone();
     let footer = row().gap(space::X1).pt(space::X1).center_y();
-    // Images in messages (U6): images show as thumbnails, other files as chips on a row of their
-    // own, both right under the bubble, so a file never reads as an image's caption.
-    let mut files = row()
-        .key(format!("sent-files-{id}"))
-        .gap(space::X1)
-        .flex_wrap()
-        .justify_end();
-    let mut any_file = false;
-    for attachment in attachments {
-        if attachment.kind == AttachmentKind::Image && attachment.size.is_some() {
-            continue;
-        }
-        any_file = true;
-        // `$` skills (U6): a skill reads as it was written.
-        let (kind, name) = match attachment.kind {
-            AttachmentKind::Skill => (th.tr("Skill"), format!("${}", attachment.name)),
-            AttachmentKind::Path => (th.tr("Folder"), attachment.name.clone()),
-            _ => (th.tr("File"), attachment.name.clone()),
-        };
-        files = files.child(
-            glass::well(
-                th,
-                row()
-                    .label(format!("{kind} {name}"))
-                    .h(size::PILL)
-                    .max_w(280.0)
-                    .min_w(0.0)
-                    .shrink()
-                    .px(space::X2)
-                    .gap(space::X1 + 2.0)
-                    .center_y(),
-                radius::CHIP,
-            )
-            .child(text::line(th, kind, text::FIGURE).color(th.ink3))
-            .child(
-                text::clipped(th, name, text::UI)
-                    .color(th.ink2)
-                    .shrink()
-                    .min_w(0.0),
-            ),
-        );
-    }
-    let files = any_file.then_some(files);
-    let footer = match view.undelivered.iter().find(|u| u.item == item.id) {
+    match view.undelivered.iter().find(|u| u.item == item.id) {
         Some(undelivered) => {
             let (line, actions) = delivery_line(th.language, undelivered.state, &undelivered.error);
             let color = if actions { th.fail } else { th.ink3 };
@@ -777,18 +725,7 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
                 )
                 .children(with_files)
         }
-    };
-    let strip = crate::thread::images::sent_strip(s, th, &item.id, attachments);
-    if strip.is_none() && files.is_none() {
-        return footer;
     }
-    col()
-        .items_end()
-        .gap(space::X1)
-        .pt(space::X1)
-        .children(strip)
-        .children(files)
-        .child(footer)
 }
 
 /// What a sent message the agent may not have says under it, and whether Retry and Discard go
