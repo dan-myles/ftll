@@ -25,7 +25,8 @@ health, the workspace, the revision and the thread ids, never your conversation.
 as passwords and API keys; keep internal names, hosts and paths, which make the failure traceable.\n\
 `report` (title, intent, details, workaround, optional priority 0 urgent to 3 low, tags): if a similar \
 issue is open, your report is added to it instead, and the answer says which. Report once, then carry on \
-with your task. `search` (query): open issues like it. `comment` (issue, body) and `workaround` (issue, \
+with your task. Give a short cause if known. Flag spending or architectural changes with decision. \
+Use regression only if you reproduced a problem after its fix landed. `search` (query): open issues and merged fixes in this repo. `comment` (issue, body) and `workaround` (issue, \
 body) add to an issue. An issue is named by its number, as `#12` or `12`. FTLL's own list, not GitHub's.\n\
 A swarm's orchestrator given triage (its `triage_issues` setting) also has `triage` (issue and any of status: \
 triage, todo, in_progress, blocked, closed; priority; tags) and `merge` (issue, into): the duplicate's reports \
@@ -60,6 +61,9 @@ fn schema() -> Value {
                 "type": "string", "maxLength": MAX_WORKAROUND,
                 "description": "What got you past it, if anything."
             },
+            "cause": { "type": "string", "maxLength": MAX_TITLE, "description": "The specific underlying failure, if known." },
+            "decision": { "type": "string", "enum": ["cost", "architecture", "other"], "description": "A choice a person must make before work starts." },
+            "regression": { "type": "boolean", "description": "Reproduced after the linked fix merged." },
             "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
             "tags": {
                 "type": "array", "maxItems": MAX_TAGS,
@@ -76,6 +80,14 @@ fn schema() -> Value {
 
 pub const USAGE: &str = "Call it with `action`: `report` (title, intent, details, workaround), `search` \
 (query), `comment` (issue, body) or `workaround` (issue, body).";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Cost,
+    Architecture,
+    Other,
+}
 
 /// An issue's number, as `#12`, `"12"` or `12`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +115,10 @@ pub enum Args {
         title: String,
         intent: String,
         details: String,
+        cause: Option<String>,
+        decision: Option<Decision>,
+        #[serde(default)]
+        regression: bool,
         #[serde(default)]
         workaround: Option<String>,
         #[serde(default)]

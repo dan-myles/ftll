@@ -532,6 +532,7 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     found.extend(crate::autopilot::entries(core)?);
     // The Chief of Staff (C1): the decisions Commander asked for.
     found.extend(crate::chief::decide::entries(conn)?);
+    found.extend(crate::feedback::cleanup::entries(conn)?);
     Ok((found, next))
 }
 
@@ -705,6 +706,7 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         // Autopilot (AP1)
         "autopilot" => crate::autopilot::answer(core, key, &answer, now),
         // The Chief of Staff (C1)
+        "cleanup" => crate::feedback::cleanup::answer(core, key, &answer, now),
         "chief" => crate::chief::decide::answer(core, key, rest, &answer, now),
         "ask" => {
             let dismissed = "The user dismissed the question without an answer.".to_owned();

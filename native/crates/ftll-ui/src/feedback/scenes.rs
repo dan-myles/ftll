@@ -37,6 +37,9 @@ fn summary(
         updated: NOW - ago * MINUTE,
         task: None,
         merged_into: None,
+        project: "prj_ftll".into(),
+        automatic_cleanup: true,
+        cleanup: None,
     }
 }
 

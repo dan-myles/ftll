@@ -148,6 +148,16 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
             "Only a person can answer an Autopilot decision or change its policy.",
         ));
     }
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. }) if entry.starts_with("cleanup:"))
+        || matches!(
+            command,
+            Command::Feedback(ftll_protocol::feedback::Command::Cleanup { .. })
+        )
+    {
+        return Err(ToolResult::error(
+            "Only a person can authorize automatic issue cleanup.",
+        ));
+    }
     // An agent may request a command, never grant its own or another thread's shell access.
     let approval = match command {
         Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => Some(question.as_str()),
