@@ -538,6 +538,7 @@ pub const SCENES: &[Scene] = &[
     ("hub-all", crate::hub::scenes::all_activity),
     ("hub-split", crate::hub::scenes::split),
     ("hub-overview", crate::hub::scenes::overview),
+    ("hub-paused", crate::hub::scenes::paused),
     ("hub-decision", crate::hub::scenes::decision),
     ("hub-activity", crate::hub::scenes::activity),
     // Memory (H2)

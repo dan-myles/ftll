@@ -308,6 +308,24 @@ fn a_swarm_never_started_starts_from_its_page() {
 #[test]
 fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_question() {
     let (mut rt, recorder) = runtime(super::scenes::overview);
+    press(&mut rt, "workspace-pause");
+    assert!(
+        matches!(last(&recorder), Command::Hub(hub::Command::Pause { project, paused: true, expected_revision: 0 }) if project.as_str() == "p-ftll")
+    );
+    assert!(rt.find("workspace-resume").is_none(), "wait for confirmation");
+    hubs_now(&mut rt, |hub| {
+        hub.paused = true;
+        hub.pause_revision = 1;
+    });
+    assert!(rt.state.swarm_facts().paused);
+    press(&mut rt, "workspace-resume");
+    assert!(
+        matches!(last(&recorder), Command::Hub(hub::Command::Pause { project, paused: false, expected_revision: 1 }) if project.as_str() == "p-ftll")
+    );
+    hubs_now(&mut rt, |hub| {
+        hub.paused = false;
+        hub.pause_revision = 2;
+    });
     press(&mut rt, "hub-activity-all");
     assert!(rt.find("hub-recent").is_some());
     press(&mut rt, "workspace-back");

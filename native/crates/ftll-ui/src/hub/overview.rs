@@ -132,7 +132,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .child(
                 row().child(
                     theme::button(th, key, words, tone)
-                        .on_press(move |s: &mut State| s.resume_swarm(project.clone())),
+                        .on_press(move |s: &mut State| s.reset_swarm(project.clone())),
                 ),
             ),
         );
@@ -388,10 +388,15 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .py(space::X3)
             .gap(space::X2)
             .border_sides(glass::TOP, th.line)
-            .child(
+            .child(if hub.paused {
+                let revision = hub.pause_revision;
+                theme::button(th, "hub-unpause", th.tr("Resume"), Tone::Secondary)
+                    .on_press(move |s: &mut State| s.pause_swarm(wake.clone(), false, revision))
+            } else {
                 theme::button(th, "hub-wake", th.tr("Wake now"), Tone::Secondary)
-                    .on_press(move |s: &mut State| s.wake_swarm(wake.clone())),
-            )
+                    .disabled(hub.alert.as_ref().is_some_and(|a| a.kind.stops()))
+                    .on_press(move |s: &mut State| s.wake_swarm(wake.clone()))
+            })
             .child(
                 theme::button(th, "hub-stop", th.tr("Stop swarm"), Tone::Quiet)
                     .on_press(move |s: &mut State| s.stop_swarm(stop.clone())),

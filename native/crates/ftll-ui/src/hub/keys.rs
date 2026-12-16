@@ -154,7 +154,7 @@ impl State {
         Facts {
             open: self.hub.open.is_some() && !self.machines.open,
             on: hub.is_some(),
-            paused: hub.is_some_and(|h| h.alert.as_ref().is_some_and(|a| a.kind.stops())),
+            paused: hub.is_some_and(|h| h.paused || h.alert.as_ref().is_some_and(|a| a.kind.stops())),
             startable: hub.is_none() && project.is_some() && self.store.fleet.is_some(),
         }
     }

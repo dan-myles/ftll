@@ -400,6 +400,11 @@ pub fn overview(s: &mut State) {
     s.show_project_overview();
 }
 
+pub fn paused(s: &mut State) {
+    overview(s);
+    s.store.hubs.hubs[0].paused = true;
+}
+
 pub fn decision(s: &mut State) {
     overview(s);
     s.inspect_question("notice:n:merge");

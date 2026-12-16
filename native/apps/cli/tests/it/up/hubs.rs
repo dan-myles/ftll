@@ -328,7 +328,7 @@ async fn desktop(data: &Path, up: &Up, watch: &mut Client, base: &Thread, other:
         {"t":0.2,"key":second,"wait_s":60},
         {"t":0.4,"type":"move","key":turn,"wait_s":60},
         {"t":0.5,"type":"mark","name":"before"},
-        {"t":0.7,"type":"drag","key":"hub-split-grip","dx":60,"dur":0.25},
+        {"t":0.7,"type":"drag","key":"hub-split-grip","dx":-60,"dur":0.25},
         {"t":1.2,"key":"hub-filter-All activity","wait_s":60},
         {"t":1.5,"type":"move","key":row,"wait_s":60},
         {"t":1.8,"type":"mark","name":"after"}

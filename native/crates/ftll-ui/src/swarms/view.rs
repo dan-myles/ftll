@@ -167,24 +167,25 @@ struct Activity<'a> {
 }
 
 fn activity<'a>(s: &State, swarm: &'a Orchestrator) -> Activity<'a> {
-    let (lead, events, workers, mut at) = if let Some(c) = swarm.captain.as_ref().and_then(|id| s.captain(id))
-    {
-        (
-            &c.thread,
-            &c.wakes,
-            &c.crew,
-            c.session_started_at.max(c.created_at),
-        )
-    } else if let Some(h) = s.store.hubs.hubs.iter().find(|h| h.project.as_str() == swarm.id) {
-        (&h.pm, &h.wakes, &h.workers, h.session_started_at)
-    } else {
-        return Activity {
-            swarm,
-            filter: Filter::All,
-            waiting: false,
-            at: 0,
+    let (lead, events, workers, mut at, paused) =
+        if let Some(c) = swarm.captain.as_ref().and_then(|id| s.captain(id)) {
+            (
+                &c.thread,
+                &c.wakes,
+                &c.crew,
+                c.session_started_at.max(c.created_at),
+                false,
+            )
+        } else if let Some(h) = s.store.hubs.hubs.iter().find(|h| h.project.as_str() == swarm.id) {
+            (&h.pm, &h.wakes, &h.workers, h.session_started_at, h.paused)
+        } else {
+            return Activity {
+                swarm,
+                filter: Filter::All,
+                waiting: false,
+                at: 0,
+            };
         };
-    };
     for thread in lead.iter().chain(workers.iter().map(|w| &w.thread)) {
         if let Some(t) = s.store.shell.thread(thread) {
             at = at.max(t.updated_at);
@@ -210,7 +211,7 @@ fn activity<'a>(s: &State, swarm: &'a Orchestrator) -> Activity<'a> {
         }
     }
     // Long-lived swarms can be idle between turns without having finished a batch.
-    let filter = if swarm.paused {
+    let filter = if paused || swarm.paused {
         Filter::Paused
     } else if waiting || active {
         Filter::Active

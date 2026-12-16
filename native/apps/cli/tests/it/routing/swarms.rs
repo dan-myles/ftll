@@ -108,3 +108,66 @@ async fn desktop_attaches_a_second_repo_and_runs_the_batch_on_both_machines() {
     );
     fleet.stop().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/swarm-workspace.sh"]
+async fn desktop_pauses_the_project_then_resumes_and_opens_its_threads() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (project, thread) = thread_on(&mut client, repo.path(), "sat-0").await;
+    client
+        .command(Command::Hub(ftll_protocol::hub::Command::Enable {
+            project: project.id.clone(),
+            machine: Some("sat-0".into()),
+            goal: Some("Check the release notes".into()),
+        }))
+        .await
+        .unwrap();
+    let row = format!("hub-thread-{}", thread.id);
+    let script = json!([
+        {"t":0.1,"key":format!("orchestrator-{}", project.id),"wait_s":60},
+        {"t":0.4,"key":"hub-full-overview","wait_s":60},
+        {"t":0.7,"key":"workspace-pause","wait_s":60},
+        {"t":0.8,"type":"move","key":"workspace-resume","wait_s":60},
+        {"t":1.2,"type":"mark","name":"before"},
+        {"t":1.4,"key":"workspace-resume","wait_s":60},
+        {"t":1.6,"type":"move","key":"workspace-pause","wait_s":60},
+        {"t":1.9,"key":"panel-tab-swarm-threads","wait_s":60},
+        {"t":2.2,"type":"move","key":row,"wait_s":60},
+        {"t":2.6,"type":"mark","name":"after"}
+    ]);
+    let (paused, threads) =
+        run_desktop_at_size(root.path(), fleet.commander().addr, script, "1440x900").await;
+    for (tree, key) in [
+        (&paused, "workspace-heading"),
+        (&paused, "workspace-resume"),
+        (&threads, "hub-threads"),
+        (&threads, row.as_str()),
+    ] {
+        assert!(
+            tree.iter().any(|e| e["key"] == key && e["exiting"] != true),
+            "missing {key}"
+        );
+    }
+    client.request(Request::SubscribeHub).await.unwrap();
+    let hub = tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Hub(hubs) = client.next_item_within(WAIT).await
+                && let Some(hub) = hubs.get(&project.id)
+            {
+                break hub.clone();
+            }
+        }
+    })
+    .await
+    .expect("project swarm after resume");
+    assert!(hub.enabled && !hub.paused);
+    assert_eq!(hub.pause_revision, 2);
+    println!(
+        "Desktop paused and resumed the project swarm, then opened its thread list. Construct confirmed revision 2."
+    );
+    fleet.stop().unwrap();
+}

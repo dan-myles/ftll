@@ -109,20 +109,27 @@ fn heading(s: &State, th: &Theme, hub: &Hub) -> El {
         .unwrap_or(&repo);
     let mut facts = vec![
         repo.clone(),
-        localized!(th, "{} agents", "{} agentes", hub.workers.len()),
+        match hub.workers.len() {
+            1 => localized!(th, "1 agent", "1 agente"),
+            n => localized!(th, "{n} agents", "{n} agentes"),
+        },
     ];
     if hub.session_started_at > 0 {
         let at = clock(hub.session_started_at);
         facts.push(localized!(th, "Started {at}", "Inicio a las {at}"));
     }
     let project = hub.project.clone();
-    let stop = project.clone();
-    let resume = hub.alert.as_ref().is_some_and(|alert| alert.kind.stops());
-    let control = if resume {
-        th.tr("Resume")
+    let target = project.clone();
+    let paused = hub.paused;
+    let revision = hub.pause_revision;
+    let (key, label) = if paused {
+        ("workspace-resume", th.tr("Resume"))
     } else {
-        th.tr("Stop swarm")
+        ("workspace-pause", th.tr("Pause"))
     };
+    if paused {
+        facts.push(th.tr("Paused").to_owned());
+    }
     row()
         .key("workspace-heading")
         .w_full()
@@ -139,13 +146,8 @@ fn heading(s: &State, th: &Theme, hub: &Hub) -> El {
                 .child(text::para(th, facts.join(" · "), LABEL).color(p.muted_foreground)),
         )
         .child(
-            theme::button(th, "workspace-stop", control, Tone::Secondary).on_press(move |s: &mut State| {
-                if resume {
-                    s.resume_swarm(stop.clone())
-                } else {
-                    s.stop_swarm(stop.clone())
-                }
-            }),
+            theme::button(th, key, label, Tone::Secondary)
+                .on_press(move |s: &mut State| s.pause_swarm(target.clone(), !paused, revision)),
         )
         .child(
             theme::button(th, "swarm-batch-start", th.tr("Start a batch"), Tone::Primary)
@@ -345,8 +347,7 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
                             .min_w(0.)
                             .gap(4.)
                             .child(
-                                text::line(th, th.tr("All activity"), brand::geist(32., 450., 40.))
-                                    .color(p.foreground),
+                                text::line(th, th.tr("All activity"), brand::PAGE_TITLE).color(p.foreground),
                             )
                             .child(
                                 text::para(
@@ -371,7 +372,24 @@ pub(super) fn view(s: &State, th: &Theme, hub: &Hub) -> El {
     } else {
         page = page.child(heading(s, th, hub));
         if let Some(alert) = &hub.alert {
-            page = page.child(text::para(th, &alert.message, LABEL).color(p.foreground));
+            let project = hub.project.clone();
+            page = page.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(12.)
+                    .child(
+                        text::para(th, &alert.message, LABEL)
+                            .color(p.foreground)
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.),
+                    )
+                    .children(alert.kind.stops().then(|| {
+                        theme::button(th, "workspace-reset", th.tr("Reset"), Tone::Secondary)
+                            .on_press(move |s: &mut State| s.reset_swarm(project.clone()))
+                    })),
+            );
         }
         let ask = s.store.queue.as_ref().and_then(|q| {
             q.entries

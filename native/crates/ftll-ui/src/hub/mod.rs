@@ -252,8 +252,28 @@ impl State {
         self.send(Command::Hub(hub::Command::Disable { project }));
     }
 
-    /// Lets a swarm the circuit breaker stopped run again.
+    fn pause_swarm(&mut self, project: ProjectId, paused: bool, expected_revision: u64) {
+        self.send(Command::Hub(hub::Command::Pause {
+            project,
+            paused,
+            expected_revision,
+        }));
+    }
+
+    /// The palette resumes one hold at a time. A manual hold never clears an alert.
     pub fn resume_swarm(&mut self, project: ProjectId) {
+        if let Some(hub) = self.hub_of(&project)
+            && hub.paused
+        {
+            let revision = hub.pause_revision;
+            self.pause_swarm(project, false, revision);
+        } else {
+            self.reset_swarm(project);
+        }
+    }
+
+    /// Lets a swarm the circuit breaker stopped run again.
+    fn reset_swarm(&mut self, project: ProjectId) {
         self.send(Command::Hub(hub::Command::Reset { project }));
     }
 
@@ -333,6 +353,7 @@ pub fn display(hub: &Hub) -> (Status, &'static str) {
         (_, Some(alert)) if alert.kind == AlertKind::Failures => (Status::Waiting, "Stopped, waiting on you"),
         (_, Some(_)) | (HubState::Waiting, None) => (Status::Waiting, "Paused"),
         _ if waiting(hub) > 0 => (Status::Waiting, "Waiting on you"),
+        _ if hub.paused => (Status::Idle, "Paused"),
         (HubState::Working, None) => (Status::Running, "Working"),
         (HubState::Starting, None) => (Status::Idle, "Starting"),
         (HubState::Idle, None) => (Status::Idle, "Idle"),
