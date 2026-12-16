@@ -15,7 +15,7 @@ use ftll_protocol::lane::BlobId;
 use ftll_protocol::machine::Uplink;
 use ftll_protocol::{ErrorCode, Reply, RpcError};
 
-use crate::server::blobs::Blobs;
+use ftll_blobs::Blobs;
 
 /// Under the data folder: written with the satellite's pid each time it registers with its
 /// commander, so a watchdog knows the new build came back.

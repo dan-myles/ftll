@@ -70,9 +70,6 @@ pub const TRANSFER: Subject = Subject {
 const PATIENCE: Duration = Duration::from_secs(120);
 /// How long the switch waits for the destination's mirror to hold the imported thread.
 const MIRROR_WAIT: Duration = Duration::from_secs(60);
-/// How long one blob's carrying may take at a slow 1 MB/s, on top of this.
-const BLOB_WAIT: Duration = Duration::from_secs(60);
-
 /// 32 random hex digits.
 fn random_hex() -> String {
     let mut bytes = [0u8; 16];
@@ -830,68 +827,6 @@ async fn roll_back(commander: &Arc<Commander>, found: &Row, error: String) {
         .await;
     if let Err(error) = recorded {
         tracing::error!(%error, "could not record a failed move");
-    }
-}
-
-// Blobs on lanes, between the commander's store and a satellite's.
-impl crate::blobs::Blobs {
-    /// Fetches `blob` from the machine on `link` into this store, checking its size and hash.
-    pub(crate) async fn fetch_from(&self, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
-        let request = ftll_protocol::ClientRequest::new(
-            RequestId(format!("blob-{}", random_hex())),
-            Request::BlobGet { blob: blob.clone() },
-        );
-        let wait = BLOB_WAIT + Duration::from_secs(size / 1_000_000);
-        let reply: Reply = tokio::time::timeout(wait, link.request(&request))
-            .await
-            .map_err(|_| RpcError::new(ErrorCode::Unreachable, "the machine didn't answer in time"))?
-            .map_err(from_link)?;
-        let Reply::Blob { ticket, size: sent } = reply else {
-            return Err(internal(
-                "the machine answered a blob request with something else",
-            ));
-        };
-        if sent != size {
-            return Err(internal(format!("blob {blob} is {sent} bytes, not {size}")));
-        }
-        let lane = link.accept_lane(&ticket).await.map_err(from_link)?;
-        tokio::time::timeout(wait, self.take(lane, blob, size))
-            .await
-            .map_err(|_| RpcError::new(ErrorCode::Unreachable, "the blob took too long"))?
-    }
-
-    /// Sends `blob` from this store to the machine on `link`.
-    pub(crate) async fn push_to(&self, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
-        let file = tokio::fs::File::open(self.path(blob)).await.map_err(internal)?;
-        let (ticket, pending) = link.open_lane(LaneKind::Blob, Some(size)).map_err(from_link)?;
-        let request = ftll_protocol::ClientRequest::new(
-            RequestId(format!("blob-{}", random_hex())),
-            Request::BlobPut {
-                blob: blob.clone(),
-                size,
-                ticket,
-            },
-        );
-        let wait = BLOB_WAIT + Duration::from_secs(size / 1_000_000);
-        let reply = link.request::<_, Reply>(&request);
-        let send = async {
-            let lane = pending.accepted().await?;
-            crate::blobs::send_file(lane, file, size).await
-        };
-        // The reply decides: the machine may answer without reading (it has the blob already).
-        let outcome = tokio::time::timeout(wait, async {
-            tokio::select! {
-                replied = reply => replied.map(|_| ()).map_err(from_link),
-                _ = async {
-                    if let Err(error) = send.await {
-                        tracing::debug!(%error, "a blob's send ended early");
-                    }
-                    std::future::pending::<()>().await
-                } => unreachable!(),
-            }
-        })
-        .await;
-        outcome.map_err(|_| RpcError::new(ErrorCode::Unreachable, "the blob took too long"))?
     }
 }
 

@@ -2350,6 +2350,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "ftll-backend",
+ "ftll-blobs",
  "ftll-client",
  "ftll-commander",
  "ftll-keychain",

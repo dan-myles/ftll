@@ -2,9 +2,8 @@
 //! task per link.
 //!
 //! A client's [`ClientRequest`]s arrive as link requests and are answered as link replies or
-//! errors. Subscriptions stream as link notifications. Blobs move on lanes ([`blobs`]).
+//! errors. Subscriptions stream as link notifications. Blobs move on lanes ([`ftll_blobs`]).
 
-pub(crate) mod blobs;
 mod subscriptions;
 
 use std::collections::HashMap;
@@ -20,9 +19,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::AbortHandle;
 
 use crate::orchestrator::Orchestrator;
-pub use blobs::Blobs;
+pub use ftll_blobs::Blobs;
 // Loadouts
-pub use blobs::hex as blobs_hex;
+pub use ftll_blobs::hex as blobs_hex;
 use subscriptions::Topic;
 
 /// This build, as the handshake names it.
