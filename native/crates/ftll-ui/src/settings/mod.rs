@@ -235,6 +235,17 @@ impl State {
 
     /// Opens Settings, on its keybindings page or the one it showed last.
     pub fn open_settings(&mut self, keybindings: bool) {
+        let page = if keybindings {
+            Page::Keybindings
+        } else {
+            self.settings.page
+        };
+        self.open_settings_page(page);
+    }
+
+    /// Enter just the requested page. Opening the previous page first would
+    /// start a second read or a check for a page that isn't visible.
+    pub fn open_settings_page(&mut self, page: Page) {
         self.sidebar.settings = true;
         self.sidebar.menu = None;
         // Fleet UI: one screen in the main column at a time.
@@ -246,18 +257,7 @@ impl State {
         // Swarms on the rail (B1): one screen in the main column at a time.
         self.swarms.open = false;
         self.settings.error = None;
-        let page = if keybindings {
-            Page::Keybindings
-        } else {
-            self.settings.page
-        };
-        self.settings_page(page);
         self.read_settings();
-    }
-
-    /// Opens Settings on `page`: what the palette's "Open settings" actions run.
-    pub fn open_settings_page(&mut self, page: Page) {
-        self.open_settings(page == Page::Keybindings);
         self.settings_page(page);
     }
 
