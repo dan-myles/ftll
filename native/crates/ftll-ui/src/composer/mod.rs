@@ -554,6 +554,9 @@ impl State {
             };
             id
         };
+        if self.chief_selected() {
+            self.show_chief_chat();
+        }
         self.composer.asked.insert(id, Asked::Send(Box::new(sent)));
         self.composer.next_draft();
         true

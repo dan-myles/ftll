@@ -1,6 +1,8 @@
 //! Construct is a normal conversation. The hub stream tells us which session to
 //! follow. Only the open panel reads the rollup, Drive files or audit log.
 
+pub(crate) mod brief;
+mod pause;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -31,7 +33,14 @@ pub struct Ui {
     opening: bool,
     swarm_draft: bool,
     pause: bool,
+    duration: pause::Duration,
+    stop_work: bool,
     compact_panel: bool,
+    panel_hidden: bool,
+    read_through: Option<i64>,
+    filter: Option<TextEdit>,
+    listing: Option<RequestId>,
+    saved: [Option<(u64, i64)>; 2],
     snapshot: Option<Chief>,
     activity: Vec<Activity>,
     files: [Option<(u64, String)>; 2],
@@ -46,9 +55,21 @@ pub struct Ui {
 
 struct Edit {
     file: usize,
+    append: bool,
+    original: String,
     base: u64,
     draft: TextEdit,
     saving: Option<RequestId>,
+}
+
+impl Edit {
+    fn contents(&self) -> String {
+        if self.append && !self.original.is_empty() {
+            format!("{}\n\n{}", self.original.trim_end(), self.draft.text.trim())
+        } else {
+            self.draft.text.clone()
+        }
+    }
 }
 
 impl State {
@@ -93,13 +114,26 @@ impl State {
         if !self.chief_visible() {
             self.open_chief();
         }
+        self.chief.duration = pause::Duration::Hour;
+        self.chief.stop_work = false;
         self.chief.pause = !self.chief_paused();
     }
 
     pub(crate) fn show_idea_activity(&mut self) {
+        self.chief.filter = None;
+        self.chief.panel_hidden = false;
         self.chief.tab = Tab::Activity;
         self.open_chief();
         self.chief.compact_panel = true;
+    }
+
+    pub(crate) fn show_chief_chat(&mut self) {
+        self.chief.read_through = self
+            .store
+            .queue
+            .as_ref()
+            .and_then(|q| q.brief.as_ref())
+            .map(|brief| brief.to);
     }
 
     pub fn open_chief(&mut self) {
@@ -136,6 +170,9 @@ impl State {
         let draft = self.chief.swarm_draft;
         self.leave_chief();
         self.select(thread);
+        if draft {
+            self.show_chief_chat();
+        }
         if draft && !self.has_unsent_draft() {
             self.composer.set_draft("Start a swarm for …");
             self.draft_changed();
@@ -187,6 +224,9 @@ impl State {
             Tab::Today => {}
             Tab::Activity => self.chief.audit = self.send(Command::Chief(wire::Command::Activity)),
             Tab::Memory => {
+                self.chief.listing = self.send(Command::Captain(captain::Command::DriveList {
+                    captain: CaptainId(wire::ID.into()),
+                }));
                 for (i, path) in FILES.iter().enumerate() {
                     self.chief.reads[i] = self.send(Command::Captain(captain::Command::DriveRead {
                         captain: CaptainId(wire::ID.into()),
@@ -202,12 +242,23 @@ impl State {
         if let Some((base, text)) = &self.chief.files[file] {
             self.chief.edit = Some(Edit {
                 file,
+                append: false,
+                original: text.clone(),
                 base: *base,
                 draft: TextEdit::new(text.clone()),
                 saving: None,
             });
             self.chief.error = None;
             self.composer.draft.focused = false;
+        }
+    }
+
+    fn add_memory(&mut self) {
+        self.edit_memory(0);
+        if let Some(edit) = self.chief.edit.as_mut() {
+            edit.append = true;
+            edit.draft = TextEdit::new("");
+            edit.draft.focused = true;
         }
     }
 
@@ -218,7 +269,7 @@ impl State {
         let command = captain::Command::DriveWrite {
             captain: CaptainId(wire::ID.into()),
             path: FILES[edit.file].into(),
-            text: edit.draft.text.clone(),
+            text: edit.contents(),
             expected_revision: edit.base,
         };
         let request = self.send(Command::Captain(command));
@@ -267,6 +318,7 @@ impl State {
         let control = ui.control.as_ref() == Some(id);
         let refresh = ui.refresh.as_ref() == Some(id);
         let audit = ui.audit.as_ref() == Some(id);
+        let listing = ui.listing.as_ref() == Some(id);
         let file = ui.reads.iter().position(|r| r.as_ref() == Some(id));
         let save = ui.edit.as_ref().and_then(|e| e.saving.as_ref()) == Some(id);
         if control {
@@ -279,6 +331,8 @@ impl State {
             }
         } else if audit {
             ui.audit = None;
+        } else if listing {
+            ui.listing = None;
         } else if let Some(i) = file {
             ui.reads[i] = None;
         } else if save {
@@ -302,15 +356,19 @@ impl State {
                 }
             }
             Ok(Reply::Chief(wire::Reply::Activity { entries })) => ui.activity.clone_from(entries),
+            Ok(Reply::Captain(captain::Reply::Drive { files, .. })) if listing => {
+                ui.saved =
+                    FILES.map(|path| files.iter().find(|f| f.path == path).map(|f| (f.revision, f.at)));
+            }
             Ok(Reply::Captain(captain::Reply::File { revision, text, .. })) => {
                 if let Some(i) = file {
                     ui.files[i] = Some((*revision, text.clone()));
                 }
             }
             Ok(Reply::Captain(captain::Reply::Written { revision, .. })) => {
-                if let Some(mut edit) = ui.edit.take() {
+                if let Some(edit) = ui.edit.take() {
                     ui.reads[edit.file] = None;
-                    ui.files[edit.file] = Some((*revision, std::mem::take(&mut edit.draft.text)));
+                    ui.files[edit.file] = Some((*revision, edit.contents()));
                     ui.error = None;
                 }
             }

@@ -14,6 +14,36 @@ pub fn today(s: &mut State) {
     crate::scenes::projects(s);
     crate::queue::scenes::swarm_ask(s);
     s.sidebar.clock = Some(SCENE_EPOCH);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.title = "Allow pairing links to last 30 minutes instead of 15?".into();
+    entry.options = vec!["Keep 15 minutes".into(), "Allow 30 minutes".into()];
+    use ftll_protocol::queue::{Decision, Evidence, OptionChange};
+    entry.decision_card = Some(Box::new(Decision {
+        question: entry.title.clone(),
+        context: "The setup guide takes about 20 minutes to follow.".into(),
+        links: vec![Evidence::Source {
+            label: "Pair a new machine".into(),
+        }],
+        why_human: "You decide how long another device can use an unclaimed pairing link.".into(),
+        recommendation: None,
+        options: vec![
+            OptionChange {
+                label: entry.options[0].clone(),
+                consequence: "The link expires halfway through longer setups.".into(),
+                diagram: None,
+            },
+            OptionChange {
+                label: entry.options[1].clone(),
+                consequence: "New links stay valid for another 15 minutes.".into(),
+                diagram: None,
+            },
+        ],
+    }));
+    entry.detail.clear();
+    entry.other = false;
+    entry.thread = Some("t-proto".into());
+    entry.swarm = false;
+    entry.at = SCENE_EPOCH - 120_000;
     let mut thread = scene_thread("chief-chat", "chief-project", "Construct", ThreadStatus::Idle);
     thread.machine = Some("this-mac".into());
     let mut scratch = s.store.shell.projects[0].clone();
@@ -21,6 +51,15 @@ pub fn today(s: &mut State) {
     scratch.sidebar.scratch = true;
     s.store.shell.projects.push(scratch);
     s.store.shell.threads.push(thread.clone());
+    if let Some(source) = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "t-proto")
+    {
+        source.title = "Pair a new machine".into();
+    }
     for (worker, title, machine) in [
         (0, "Port the diff view", "stapler"),
         (1, "Measure text on Metal", "forge"),
@@ -72,7 +111,7 @@ pub fn today(s: &mut State) {
     s.select(thread.id.clone());
     let items = [
         TurnItemBody::UserMessage { text: "What needs my attention before I leave?".into(), attachments: Vec::new() },
-        TurnItemBody::AssistantMessage { text: "One decision is holding up the protocol split. Both branches touch `rpc.rs`. I’d merge the split first so the event log can rebase on it.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
+        TurnItemBody::AssistantMessage { text: "One decision is holding up the pairing fix. The agent on stapler wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
     ].into_iter().enumerate().map(|(i, body)| TurnItem {
         id: ftll_protocol::TurnItemId(format!("item-{i}")), thread: thread.id.clone(), run: Some("r1".into()), ordinal: i as u64,
         status: ItemStatus::Completed, body, parent: None, started_at: Some(SCENE_EPOCH - 60_000), ended_at: None,
@@ -109,9 +148,13 @@ pub fn memory(s: &mut State) {
         path: ftll_protocol::chief::PROFILE.into(),
         text: "Include the simulator version when reporting a failing build.".into(),
     }];
+    s.chief.saved = [
+        Some((2, SCENE_EPOCH - 86_400_000)),
+        Some((1, SCENE_EPOCH - 259_200_000)),
+    ];
     s.chief.files = [
-        Some((2, "Use forge for Linux builds. The macOS simulator only runs on stapler.\n\nFor UI changes, include a short test summary and a screenshot.".into())),
-        Some((1, "Wait for all checks to pass and ask me before merging.\n\nHold routine updates between 9 PM and 7 AM Central.".into())),
+        Some((2, "## Builds\nUse forge for Linux builds. The macOS simulator only runs on stapler.\n\n## Code review\nFor UI changes, include a short test summary and a screenshot.".into())),
+        Some((1, "## Before merging\nWait for all checks to pass and ask me before merging.\n\n## Quiet hours\nHold routine updates between 9 PM and 7 AM Central.".into())),
     ];
 }
 
@@ -175,7 +218,16 @@ pub fn pause(s: &mut State) {
 
 pub fn catch_up(s: &mut State) {
     today(s);
-    s.store.queue.as_mut().unwrap().brief = Some(crate::queue::scenes::brief());
+    let mut brief = crate::queue::scenes::brief();
+    brief.from = SCENE_EPOCH - 7_200_000;
+    brief.to = SCENE_EPOCH;
+    brief.dnd = false;
+    brief.completed[0].text = "Cache the file tree · 18 tests passed".into();
+    brief.failed[0].text = "The simulator image is missing on stapler.".into();
+    brief.unread[0]
+        .text
+        .clone_from(&s.store.queue.as_ref().unwrap().entries[0].title);
+    s.store.queue.as_mut().unwrap().brief = Some(brief);
 }
 
 /// The architecture question from the morning brief, with the live answer controls.
@@ -184,6 +236,7 @@ pub fn morning(s: &mut State) {
     catch_up(s);
     let queue = s.store.queue.as_mut().unwrap();
     let entry = &mut queue.entries[0];
+    entry.swarm = true;
     entry.title = "Should offline drafts sync when users reconnect?".into();
     entry.detail.clear();
     entry.project = Some("chief-project".into());

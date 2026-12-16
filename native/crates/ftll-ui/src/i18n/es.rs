@@ -3,6 +3,17 @@
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
         // Construct (C1)
+        "Clear" => "Borrar",
+        "Read full brief" => "Leer el resumen completo",
+        "Reported" => "Avisos",
+        "Open project" => "Abrir proyecto",
+        "Since you left" => "Desde que te fuiste",
+        "Review request" => "Revisar solicitud",
+        "Show overview" => "Mostrar resumen",
+        "Hide overview" => "Ocultar resumen",
+        "Add memory" => "Añadir recuerdo",
+        "Filter" => "Filtrar",
+        "Filter activity" => "Filtrar actividad",
         "Construct" => "Constructo",
         "Open Construct before pausing it." => "Abre el constructo antes de pausarlo.",
         "Resume Construct to send your draft." => "Reanuda el constructo para enviar el borrador.",
@@ -17,10 +28,18 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Ask Construct to start one" => "Pedirle al constructo que inicie uno",
         "Overview" => "Resumen",
         "Pause Construct" => "Pausar el constructo",
-        "Construct won’t start new work until you resume. What should happen to its running threads?" => {
-            "El constructo no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
+        "Pause your construct" => "Pausa tu constructo",
+        "Pause for one hour" => "Pausar una hora",
+        "Pause until tomorrow" => "Pausar hasta mañana",
+        "For one hour" => "Durante una hora",
+        "Until tomorrow at 9 AM" => "Hasta mañana a las 9",
+        "Until I resume" => "Hasta que lo reanude",
+        "Your construct won’t start new work. It will ask its running threads to stop." => {
+            "Tu constructo no iniciará más trabajo. Pedirá a los hilos en curso que se detengan."
         }
-        "Keep them running" => "Dejarlos en marcha",
+        "Your construct won’t start new work while paused. Active threads will keep running." => {
+            "Tu constructo no iniciará más trabajo durante la pausa. Los hilos en curso seguirán en marcha."
+        }
         "Stop running work" => "Detener el trabajo en curso",
         "No captain host is online." => "No hay equipos para capitanes en línea.",
         "Construct couldn’t open." => "No se pudo abrir el constructo.",
