@@ -428,7 +428,7 @@ async fn exercise(root: &Path, machine: &Machine, thread: &Thread, expected: Exp
     } else {
         assert!(before == after, "a refused command ran");
         let reason = match expected {
-            Expected::Offline => ftll_satellite::mcp::UNREACHABLE,
+            Expected::Offline => "The commander isn't reachable. FTLL can't use secrets. Nothing ran.",
             Expected::Denied => "scope does not allow",
             Expected::Revoked => "missing or was removed",
             Expected::Verified(_) => unreachable!(),
