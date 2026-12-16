@@ -202,7 +202,10 @@ impl State {
     pub fn side_width(&self) -> f32 {
         let look = self.appearance.look;
         if look.frame == ftll_design::window::Frame::L {
-            return parts::l_side_width(look, !self.sidebar.closed);
+            return parts::l_side_width(
+                look,
+                !self.sidebar.closed && !crate::hub::artifacts::view::full_studio(self),
+            );
         }
         if self.sidebar.closed {
             0.0
@@ -613,7 +616,7 @@ pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
 /// The L frame's sidebar panel, or nothing while the sidebar is closed: the wordmark at its top,
 /// under the bar, then the rail's view.
 pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
-    if s.sidebar.closed {
+    if s.sidebar.closed || crate::hub::artifacts::view::full_studio(s) {
         return None;
     }
     let look = s.appearance.look;

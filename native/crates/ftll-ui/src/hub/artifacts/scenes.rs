@@ -54,15 +54,7 @@ fn listing() -> Listing {
         artifact("release-report", "Release checks", Kind::Html, 2, 18, 0, true),
         artifact("login-shot", "Visual render flow", Kind::Image, 1, 9, 0, false),
         artifact("bench", "Frame time by scene", Kind::Json, 4, 35, 0, false),
-        artifact(
-            "session-ref",
-            "Where sessions rotate",
-            Kind::CodeRef,
-            1,
-            70,
-            0,
-            false,
-        ),
+        artifact("scroll-anchor", "Scroll anchor", Kind::CodeRef, 1, 70, 0, false),
     ];
     Listing {
         summary: Summary {
@@ -186,13 +178,21 @@ fn open(s: &mut State, slug: &str, kind: Kind, text: Option<&str>, note: &str, c
     let mut shown = version(&picked, kind, note);
     if kind == Kind::CodeRef {
         shown.reference = Some(Reference {
-            path: "crates/ftll-commander/src/hub/rotation.rs".into(),
-            line: Some(42),
-            end_line: Some(51),
-            snippet:
-                "pub fn due(turns: u32, started: Millis, now: Millis, policy: &Rotation) -> bool {\n    \
-                      turns >= policy.max_turns\n        || now - started >= policy.max_age_ms\n}"
-                    .into(),
+            path: "git/panel.rs".into(),
+            line: Some(121),
+            end_line: Some(129),
+            snippet: r#"@@ -121,8 +121,9 @@
+ // Restore both panes together
+ fn restore_anchor(view: &mut Diff) {
+     let line = view.cursor.line();
+     let top = view.first_visible();
+
+-    view.left.scroll_to(top);
++    let anchor = top.min(line);
++    view.scroll_to(anchor);
+     view.refresh();
+ }"#
+            .into(),
             thread: "t-worker".into(),
             machine: "studio".into(),
         });
@@ -309,18 +309,78 @@ pub fn html(s: &mut State) {
 
 // H1: the Artifact Studio
 
-/// The live page's source in the studio scenes: it declares the store, the swarm and its threads,
+/// The live page's source in the studio scenes: it declares the swarm and its threads,
 /// and loads a library from a CDN this device hasn't allowed.
-const BOARD: &str = r#"<meta name="ftll-data" content="store swarm threads">
+const BOARD: &str = r#"<meta name="ftll-data" content="swarm threads">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<h1>Launch board</h1>"#;
+<h1>Build monitor</h1>"#;
 
 fn studio(s: &mut State) {
     open(s, "release-report", Kind::Html, Some(BOARD), "", Vec::new());
     picture(s, "release-report", 2, Some(true), TABLE_DARK, 2.0);
     picture(s, "release-report", 2, Some(false), TABLE_LIGHT, 2.0);
     s.hub.artifacts.studio.host = Some(std::sync::Arc::new(super::studio::StandIn));
-    s.hub.artifacts.studio.height = Some(520.0);
+    s.hub.artifacts.studio.height = Some(286.);
+    let artifacts = &mut s.hub.artifacts;
+    let open = artifacts.open.as_mut().unwrap();
+    open.version.title = "Build monitor".into();
+    open.artifact.title.clone_from(&open.version.title);
+    artifacts.listing.as_mut().unwrap().artifacts[1] = open.artifact.clone();
+}
+
+/// The scene host has no native view. Draw the example page at the width of its slot.
+pub(super) fn monitor(th: &crate::theme::Theme, full: bool) -> rune::El {
+    use crate::theme::{glass, text};
+    use ftll_design::theme::brand;
+    use rune::{col, el, row};
+
+    let p = brand::palette(th);
+    let heights = [
+        22., 45., 31., 50., 38., 56., 44., 63., 58., 72., 55., 82., 68., 90., 78.,
+    ];
+    let bars = heights.into_iter().map(|height| {
+        col()
+            .grow(1.)
+            .w(0.)
+            .h_full()
+            .gap(3.)
+            .child(el().grow(100. - height))
+            .child(el().w_full().grow(height * 0.26).fill(p.chart_3))
+            .child(el().w_full().grow(height * 0.74).fill(p.live))
+    });
+    let mut stats = vec![("Runs", "128"), ("Passed", "124"), ("Failed", "4")];
+    if full {
+        stats.push(("Median", "18.2 ms"));
+    }
+    col()
+        .key("artifact-studio-stand-in")
+        .w_full()
+        .h_full()
+        .gap(14.)
+        .padding(12.)
+        .child(
+            row()
+                .w_full()
+                .h(0.)
+                .grow(1.)
+                .gap(10.)
+                .border_sides(glass::BOTTOM, p.border)
+                .children(bars),
+        )
+        .child(
+            row().w_full().justify_between().children(
+                ["Dec 1", "Dec 8", "Dec 15"]
+                    .map(|date| text::line(th, date, text::NEW_THREAD_TIME).color(p.muted_foreground)),
+            ),
+        )
+        .child(row().w_full().children(stats.into_iter().map(|(label, value)| {
+            col()
+                .w(0.)
+                .grow(1.)
+                .gap(3.)
+                .child(text::line(th, label, text::NEW_THREAD_META).color(p.muted_foreground))
+                .child(text::line(th, value, text::RESULT_VALUE).color(p.foreground))
+        })))
 }
 
 /// An interactive HTML artifact live in the reader: what it reads, the library it would load
@@ -353,7 +413,7 @@ pub fn studio_motion(s: &mut State) {
 
 /// A reference to code in the publisher's checkout.
 pub fn code(s: &mut State) {
-    open(s, "session-ref", Kind::CodeRef, None, "", Vec::new());
+    open(s, "scroll-anchor", Kind::CodeRef, None, "", Vec::new());
 }
 
 /// A swarm that has published nothing yet.

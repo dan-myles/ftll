@@ -611,8 +611,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .h_full()
         // Memory (H2) and Board: Chat, Memory and Board tabs over a started swarm.
         .children(
-            s.hub_of(project)
-                .is_some_and(|h| h.enabled)
+            (s.hub_of(project).is_some_and(|h| h.enabled) && !artifacts::view::full_studio(s))
                 .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
         )
         // Give a newly opened conversation its full contrast straight away.

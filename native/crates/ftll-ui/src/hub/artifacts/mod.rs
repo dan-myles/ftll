@@ -161,6 +161,8 @@ pub struct ArtifactsUi {
     pub open: Option<Opened>,
     /// The review view: the index hides and the reader and rail take the page.
     pub expanded: bool,
+    /// Details of the live page's declared sources.
+    pub sources: bool,
     /// The folded list is open under the reader's title.
     pub picking: bool,
     /// A passage selected in the reader, to comment on.
@@ -289,6 +291,33 @@ fn quote_of(text: &str) -> Option<String> {
     Some(quote)
 }
 
+/// Leave a picker or full Studio before handling shortcuts in the workspace.
+pub(crate) fn on_key(s: &mut State, event: &rune::KeyEvent, tx: &Tx) -> bool {
+    if !s.artifacts_on_screen()
+        || s.palette.open
+        || s.hub.artifacts.share.is_some()
+        || event.mods != Default::default()
+    {
+        return false;
+    }
+    match event.key {
+        rune::Key::Escape if s.hub.artifacts.picking => s.artifact_picking(false),
+        rune::Key::Escape if view::full_studio(s) => s.artifact_expand(false),
+        rune::Key::Enter
+            if tx.focused().is_none()
+                && s.hub
+                    .artifacts
+                    .open
+                    .as_ref()
+                    .is_some_and(|o| o.version.reference.is_some()) =>
+        {
+            s.artifact_open_file()
+        }
+        _ => return false,
+    }
+    true
+}
+
 impl State {
     fn artifacts_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Artifact(command)) {
@@ -325,6 +354,7 @@ impl State {
         self.hub.artifacts.share = None;
         self.hub.artifacts.shown = false;
         self.hub.artifacts.expanded = false;
+        self.hub.artifacts.sources = false;
     }
 
     // S5: tasks link artifacts
@@ -433,6 +463,7 @@ impl State {
         artifacts.error = None;
         // H1: another artifact or version gets its own try at the studio.
         artifacts.studio.failed = None;
+        artifacts.sources = false;
     }
 
     /// Shows version `version` of the open artifact (the newest when it is the newest).
@@ -459,6 +490,7 @@ impl State {
 
     /// The review view on or off.
     pub fn artifact_expand(&mut self, on: bool) {
+        self.hub.artifacts.picking = false;
         self.hub.artifacts.expanded = on;
     }
 
@@ -824,6 +856,7 @@ impl State {
                     .is_none_or(|o| o.version.version != shown.version)
                 {
                     artifacts.share = None;
+                    artifacts.sources = false;
                     artifacts.draft_sent = None;
                     artifacts.reply_sent = None;
                 }

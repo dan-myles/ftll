@@ -824,6 +824,23 @@ fn an_html_artifact_runs_live_and_closes_when_hidden() {
         }
     }
 
+    press(&mut rt, "artifact-expand");
+    press(&mut rt, "artifact-studio-sources");
+    assert!(rt.find("artifact-studio-topics").is_some());
+    assert!(rt.find("panel-tab-swarm-artifacts").is_none());
+    assert!(rt.state.keys.remembered.studio_cdns.is_empty());
+    assert!(web.topics("swarm").is_empty());
+    press(&mut rt, "artifact-studio-sources");
+    assert!(!rt.state.hub.artifacts.sources);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(1. / 60.);
+    assert!(!rt.state.hub.artifacts.expanded);
+    assert!(rt.find("panel-tab-swarm-artifacts").is_some());
+    assert_eq!(rt.native_views().len(), 1);
+
     // The theme flips in place: no new webview.
     rt.set_system_dark(false);
     rt.frame(9.0 / 60.0);
@@ -832,6 +849,7 @@ fn an_html_artifact_runs_live_and_closes_when_hidden() {
     assert_eq!(web.opened.lock().unwrap().len(), 1);
 
     // Allowing the library host reloads with it; leaving the tab closes the webview.
+    press(&mut rt, "artifact-expand");
     press(&mut rt, "artifact-studio-allow");
     assert!(
         rt.state
@@ -869,4 +887,24 @@ fn a_page_declares_its_data_and_gets_ftlls_head() {
         &[(Topic::Store, serde_json::json!({ "n": 1 }))],
     );
     assert!(bare.ends_with("<body><p>hi</p></body></html>") && bare.contains(r#""topic":"store""#));
+}
+
+#[test]
+fn retrying_a_failed_live_view_and_copying_a_code_span_keep_the_revision() {
+    let (mut rt, _) = runtime();
+    rt.set_system_reduced_motion(true);
+    rt.update(|s, _| super::scenes::studio_failed(s));
+    rt.frame(0.);
+    assert!(rt.find("artifact-studio-failed").is_some());
+    assert!(rt.find("artifact-studio-allow").is_none());
+    press(&mut rt, "artifact-studio-retry");
+    assert!(rt.find("artifact-studio-live").is_some());
+    assert_eq!(rt.state.hub.artifacts.open.as_ref().unwrap().version.version, 2);
+    rt.update(|s, _| super::scenes::code(s));
+    rt.frame(0.);
+    press(&mut rt, "artifact-copy-ref");
+    assert_eq!(rt.take_copy_request().as_deref(), Some("git/panel.rs:121-129"));
+    assert!(rt.find("artifact-ref-patch").is_some());
+    assert!(rt.find("artifact-open-file").is_some());
+    assert!(rt.find("artifact-share").is_none());
 }

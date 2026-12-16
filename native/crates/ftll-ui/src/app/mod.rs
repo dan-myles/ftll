@@ -200,6 +200,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         // Named swarms (H7): Escape closes the create sheet.
         || crate::captains::create::on_key(s, key, tx)
         || crate::hub::memory::on_key(s, key)
+        || crate::hub::artifacts::on_key(s, key, tx)
         || crate::hub::board::write::on_key(s, key)
         // Batches (H10): Escape closes the start sheet.
         || crate::captains::swarm::start::on_key(s, key, tx)

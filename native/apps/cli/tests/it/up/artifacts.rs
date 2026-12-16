@@ -178,3 +178,136 @@ async fn review_and_share_a_revision() {
     println!("Shared one reviewed comment, revoked the link and opened JSON, an image and an HTML report.");
     desktop.quit().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
+async fn review_studio_and_open_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, _sat, mut app, addr) = fleet(&root).await;
+    let folder = root.join("garden");
+    let garden = project(&mut app, &folder).await;
+    std::fs::write(folder.join("demo.rs"), "fn demo() {}").unwrap();
+    std::fs::write(folder.join("notes.md"), "Local notes").unwrap();
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: garden.id.clone(),
+            title: Some("Prepare a report".into()),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("report worker")
+    };
+    start_lead(&mut app, &thread).await;
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop
+        .click("main", &format!("orchestrator-{}", garden.id))
+        .await;
+    desktop.click("main", "panel-tab-swarm-artifacts").await;
+    capture(&mut desktop, "artifacts-to-chat", "empty").await;
+    desktop.click("main", "artifacts-to-chat").await;
+    desktop.wait("main", "composer-input").await;
+    for spec in [
+        json!({"action":"publish","slug":"notes","title":"Notes","kind":"file_ref","ref_path":"notes.md"}),
+        json!({"action":"publish","slug":"source","title":"Demo","kind":"code_ref","ref_path":"demo.rs","line":1,"end_line":1,"content":"fn demo() {}"}),
+        json!({"action":"publish","slug":"monitor","title":"Build monitor","kind":"html","content":"<meta name='ftll-data' content='swarm threads'><h1>Build monitor</h1>"}),
+    ] {
+        publish(&mut app, &garden.id, spec).await;
+    }
+    desktop.click("main", "panel-tab-swarm-artifacts").await;
+    desktop.click("main", "artifact-row-monitor").await;
+    capture(&mut desktop, "artifact-studio-live", "studio").await;
+    desktop.log_until("ftll-desktop: studio open").await;
+    desktop.click("main", "artifact-expand").await;
+    capture(&mut desktop, "artifact-studio-full", "studio-full").await;
+    desktop.click("main", "artifact-studio-sources").await;
+    capture(&mut desktop, "artifact-studio-topics", "studio-sources").await;
+    desktop
+        .call("input", json!({"window":"main","type":"key","name":"Escape"}))
+        .await;
+    for slug in ["notes", "source"] {
+        desktop.click("main", &format!("artifact-row-{slug}")).await;
+        desktop.wait("main", &format!("artifact-document-{slug}-1")).await;
+        desktop.wait("main", "artifact-open-file").await;
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        assert!(
+            !tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["key"] == "artifact-share" && e["exiting"] != true)
+        );
+    }
+    desktop.log_until("ftll-desktop: studio closed").await;
+    capture(&mut desktop, "artifact-ref-source", "code").await;
+    desktop.click("main", "artifact-open-file").await;
+    desktop.wait("main", "files-viewer-bar").await;
+    println!(
+        "The empty reader returned to chat. Studio listed its sources and Escape restored the reader. Files opened the referenced checkout."
+    );
+    desktop.quit().await;
+
+    // A system webview failure is not reproducible on demand. Start a
+    // second native window with that initial state and the same controls.
+    retry_unavailable_studio().await;
+}
+
+async fn retry_unavailable_studio() {
+    use super::macos::Inspector;
+    use std::path::Path;
+    use tokio::io::BufReader;
+    use tokio::net::UnixStream;
+
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
+    let mut child = tokio::process::Command::new(bin)
+        .current_dir(dir.path())
+        .args([
+            "--scene",
+            "hub-artifacts-studio-failed",
+            "--inspect-socket",
+            "app.sock",
+            "--size",
+            "1440x900",
+            "--theme",
+            "dark",
+        ])
+        .env("FTLL_DATA_DIR", dir.path())
+        .env("FTLL_CONFIG_DIR", dir.path())
+        .env("FTLL_KEYCHAIN", "file")
+        .env("FTLL_PORT", "0")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut ui = timeout(WAIT, async {
+        loop {
+            assert!(child.try_wait().unwrap().is_none(), "desktop exited");
+            if let Ok(socket) = UnixStream::connect(dir.path().join("app.sock")).await {
+                break Inspector(BufReader::new(socket));
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("offline Studio window");
+    timeout(WAIT, async {
+        while ui.call("windows", json!({})).await["defaultWindow"].is_null() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("main window");
+    ui.call("input", json!({"window":"main","prefer":{"reduce_motion":true}}))
+        .await;
+    ui.wait("main", "artifact-studio-failed").await;
+    ui.wait("main", "artifact-picture").await;
+    ui.click("main", "artifact-studio-retry").await;
+    ui.wait("main", "artifact-studio-live").await;
+    println!(
+        "The offline Studio fixture kept the preview visible and Try again restored the live view controls."
+    );
+    child.kill().await.unwrap();
+}

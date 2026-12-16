@@ -1676,6 +1676,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Pulsa una acción y luego las nuevas teclas. Retroceso elimina el atajo y Esc conserva el anterior. Encontrarás la misma lista en keybindings.json, en la carpeta de datos de FTLL."
         }
         "Press keys" => "Pulsa las teclas",
+        "Live" => "En directo",
         "Preview" => "Vista previa",
         "Previous panel tab" => "Pestaña anterior del panel",
         "Previous region" => "Región anterior",

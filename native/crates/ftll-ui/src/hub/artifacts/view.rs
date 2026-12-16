@@ -14,7 +14,7 @@ use super::json::{self, Leaf};
 use super::{Opened, PicKey, Picture};
 use crate::app::State;
 use crate::hub::overview::ago;
-use crate::theme::parts::{self, Tone};
+use crate::theme::parts::{self, Keys, Lamp, Tone};
 use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
 
 /// The reader's measure, as the transcript's.
@@ -27,7 +27,17 @@ pub const WIDE: f32 = 1360.0;
 /// Whether the index shows in the page's left column in a window `width` points wide; when it
 /// doesn't, the reader's title is a picker.
 pub fn index_shown(s: &State, width: f32) -> bool {
-    !s.hub.artifacts.expanded && width >= WIDE
+    !s.hub.artifacts.expanded && width >= WIDE && !empty(s)
+}
+
+fn empty(s: &State) -> bool {
+    let a = &s.hub.artifacts;
+    a.open.is_none() && a.error.is_none() && a.listing.as_ref().is_some_and(|l| l.artifacts.is_empty())
+}
+
+pub(crate) fn full_studio(s: &State) -> bool {
+    let a = &s.hub.artifacts;
+    a.expanded && s.artifacts_on_screen() && a.open.as_ref().is_some_and(|o| studio_live(s, o))
 }
 
 /// A kind as the user reads it.
@@ -58,7 +68,12 @@ fn by(actor: Actor) -> &'static str {
 fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
     let picked = s.hub.artifacts.pick.as_deref() == Some(artifact.slug.as_str());
     let p = palette(th);
-    let kind = th.tr(kind_word(artifact.kind));
+    let live = picked && s.hub.artifacts.open.as_ref().is_some_and(|o| studio_live(s, o));
+    let kind = if live {
+        th.tr("Live")
+    } else {
+        th.tr(kind_word(artifact.kind))
+    };
     let extra = match artifact.open_comments {
         0 => ago(s.sidebar.now(), artifact.updated),
         1 => localized!(th, "1 comment", "1 comentario"),
@@ -313,6 +328,10 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
         meta.push_str(" · ");
         meta.push_str(&shown.note);
     }
+    let live = studio_live(s, open);
+    if live {
+        meta = format!("{} · {}", th.tr("Live"), ago(now, shown.at));
+    }
     let (n, newest) = (shown.version, artifact.version);
     let older = (n > 1).then(|| {
         parts::icon_button_at(th, &icon::CHEVRON_LEFT, th.tr("Older version"), size::ICON_BUTTON)
@@ -352,11 +371,6 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                 .key("artifact-browser")
                 .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
         ),
-        Kind::CodeRef | Kind::FileRef => Some(
-            parts::icon_button(th, &icon::FILE_SEARCH, th.tr("Open file"))
-                .key("artifact-open-file")
-                .on_press(|s: &mut State| s.artifact_open_file()),
-        ),
         _ => None,
     };
     let (pinned, archived, expanded) = (artifact.pinned, artifact.archived, s.hub.artifacts.expanded);
@@ -384,7 +398,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
             .on_press(move |s: &mut State| s.artifact_archive(!archived)),
         )
         // A tight window keeps the list folded already: nothing to expand.
-        .children(wide.then(|| {
+        .children((wide || studio_live(s, open)).then(|| {
             parts::icon_button(
                 th,
                 if expanded {
@@ -491,9 +505,17 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         .gap(space::X1)
                         .child(title)
                         .child(
-                            text::clipped(th, meta, brand::geist(14., 400., 21.))
-                                .key("artifact-meta")
-                                .color(palette(th).muted_foreground),
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.)
+                                .children(live.then(|| parts::lamp(th, Lamp::Live, 7.)))
+                                .child(
+                                    text::clipped(th, meta, brand::geist(14., 400., 21.))
+                                        .key("artifact-meta")
+                                        .shrink()
+                                        .color(palette(th).muted_foreground),
+                                ),
                         ),
                 )
                 .child(tools),
@@ -515,24 +537,30 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         )
                     }),
                 )
-                .children((shown.kind == Kind::Image).then(|| {
-                    text::para(
-                        th,
-                        localized!(
-                            th,
-                            "Sharing unavailable. Images can’t be checked for secrets.",
-                            "No se puede compartir. No se pueden detectar secretos en las imágenes."
-                        ),
-                        text::NEW_THREAD_META,
-                    )
-                    .color(palette(th).muted_foreground)
-                    .shrink()
-                }))
+                .children(
+                    matches!(shown.kind, Kind::CodeRef | Kind::FileRef | Kind::Image).then(|| {
+                        let reason = if shown.kind == Kind::Image {
+                            localized!(
+                                th,
+                                "Sharing unavailable. Images can’t be checked for secrets.",
+                                "No se puede compartir. No se pueden detectar secretos en las imágenes."
+                            )
+                        } else {
+                            localized!(
+                                th,
+                                "File references stay in this project.",
+                                "Las referencias a archivos se quedan en este proyecto."
+                            )
+                        };
+                        text::para(th, reason, text::NEW_THREAD_META)
+                            .color(palette(th).muted_foreground)
+                            .shrink()
+                    }),
+                )
                 .children(state.map(|w| text::figure(th, w).key("artifact-state").color(th.ink3))),
         )
         .children(tasks)
-        // H1: what a live page reads, and the libraries it would load.
-        .children(studio_lines(s, th, open))
+        .children(studio_failure(s, th, open))
 }
 
 // H1: the Artifact Studio
@@ -540,106 +568,151 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
 /// Whether the open version runs live in the studio here.
 fn studio_live(s: &State, open: &Opened) -> bool {
     let studio = &s.hub.artifacts.studio;
-    open.version.kind == Kind::Html && studio.host.is_some() && studio.failed.is_none()
+    open.version.kind == Kind::Html && open.text.is_some() && studio.host.is_some() && studio.failed.is_none()
 }
 
-/// Under a live page's head: the live data it declared, and a note on libraries this device
-/// doesn't let it load, with Allow.
+fn studio_line(th: &Theme, glyph: El, title: String, detail: String, action: El) -> El {
+    let p = palette(th);
+    row()
+        .w_full()
+        .py(18.)
+        .gap(14.)
+        .center_y()
+        .border_sides(glass::TOP, p.border)
+        .child(glyph)
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .w(0.)
+                .gap(3.)
+                .child(text::para(th, title, text::HOME_ROW).color(p.foreground))
+                .child(text::para(th, detail, brand::geist(14., 400., 21.)).color(p.muted_foreground)),
+        )
+        .child(action)
+}
+
+fn studio_failure(s: &State, th: &Theme, open: &Opened) -> Option<El> {
+    let studio = &s.hub.artifacts.studio;
+    if open.version.kind != Kind::Html || studio.host.is_none() || studio.failed.is_none() {
+        return None;
+    }
+    Some(
+        studio_line(
+            th,
+            parts::lamp(th, Lamp::Signal, 7.),
+            localized!(th, "Live view couldn’t open", "No se pudo abrir la vista en vivo"),
+            localized!(
+                th,
+                "Showing the last published preview.",
+                "Se muestra la última vista previa publicada."
+            ),
+            theme::button(th, "artifact-studio-retry", th.tr("Try again"), Tone::Secondary)
+                .on_press(|s: &mut State| s.studio_retry()),
+        )
+        .key("artifact-studio-failed"),
+    )
+}
+
+/// Only display the topics this revision declared. Opening this list grants no access.
 fn studio_lines(s: &State, th: &Theme, open: &Opened) -> Vec<El> {
     use super::studio::{self, Topic};
-    let studio = &s.hub.artifacts.studio;
     let mut out = Vec::new();
-    if open.version.kind != Kind::Html || studio.host.is_none() {
-        return out;
-    }
-    let Some(text) = open.text.as_deref() else {
+    let Some(source) = open.text.as_deref().filter(|_| studio_live(s, open)) else {
         return out;
     };
-    if let Some(why) = &studio.failed {
-        out.push(
-            motion::words(th, row())
-                .key("artifact-studio-failed")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    text::clipped(
-                        th,
-                        localized!(
-                            th,
-                            "Showing the preview: the live page couldn't open ({why}).",
-                            "Se muestra la vista previa: la página en vivo no se pudo abrir ({why})."
-                        ),
-                        text::FIGURE,
-                    )
-                    .color(th.ink3)
-                    .shrink(),
-                )
-                .child(
-                    theme::button(th, "artifact-studio-retry", th.tr("Try again"), Tone::Quiet)
-                        .on_press(|s: &mut State| s.studio_retry()),
-                ),
-        );
-        return out;
-    }
-    let declared = studio::declared(text);
-    let reads: Vec<&str> = declared
-        .iter()
-        .filter(|t| matches!(t, Topic::Swarm | Topic::Threads))
-        .map(|t| match t {
-            Topic::Swarm => th.tr("the swarm"),
-            _ => th.tr("its threads"),
-        })
-        .collect();
-    let mut words = th.tr("Live").to_owned();
-    if !reads.is_empty() {
-        words.push_str(" · ");
-        words.push_str(&localized!(
-            th,
-            "reads {}",
-            "lee {}",
-            reads.join(&format!(" {} ", th.tr("and")))
-        ));
-    }
-    if declared.contains(&Topic::Store) {
-        words.push_str(" · ");
-        words.push_str(th.tr("keeps its own store"));
-    }
-    out.push(
-        motion::words(th, text::caption(th, words))
-            .key("artifact-studio-live")
-            .color(th.ink3),
-    );
-    let allowed = &s.keys.remembered.studio_cdns;
-    let blocked: Vec<&'static str> = studio::cdns_named(text)
+    let blocked: Vec<_> = studio::cdns_named(source)
         .into_iter()
-        .filter(|host| !allowed.contains(*host))
+        .filter(|host| !s.keys.remembered.studio_cdns.contains(*host))
         .collect();
     if !blocked.is_empty() {
         let hosts = blocked.join(", ");
         out.push(
-            motion::unfold(row())
-                .key("artifact-studio-cdns")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .child(
-                    text::clipped(
-                        th,
-                        th.tr("It loads libraries this device doesn't allow yet."),
-                        text::FIGURE,
-                    )
-                    .color(th.ink2)
-                    .shrink(),
-                )
-                .child(
-                    theme::button(
-                        th,
-                        "artifact-studio-allow",
-                        &localized!(th, "Allow {hosts}", "Permitir {hosts}"),
-                        Tone::Quiet,
-                    )
+            studio_line(
+                th,
+                parts::lamp(th, Lamp::Signal, 7.),
+                localized!(th, "Allow external libraries?", "¿Permitir bibliotecas externas?"),
+                localized!(
+                    th,
+                    "All artifacts on this device will be able to load libraries from {hosts}.",
+                    "Todos los artefactos del dispositivo podrán cargar bibliotecas de {hosts}."
+                ),
+                theme::button(th, "artifact-studio-allow", th.tr("Allow"), Tone::Secondary)
                     .on_press(move |s: &mut State| s.studio_allow(&blocked)),
+            )
+            .key("artifact-studio-cdns"),
+        );
+    }
+    let mut labels = Vec::new();
+    let mut descriptions = Vec::new();
+    for topic in studio::declared(source) {
+        let (label, info) = match topic {
+            Topic::Theme => continue,
+            Topic::Swarm => (
+                localized!(th, "Swarm overview", "Resumen del enjambre"),
+                localized!(
+                    th,
+                    "Project name, swarm status, work counts and artifacts",
+                    "Nombre del proyecto, estado del enjambre, recuentos y artefactos"
+                ),
+            ),
+            Topic::Threads => (
+                localized!(th, "Thread activity", "Actividad de hilos"),
+                localized!(
+                    th,
+                    "Thread IDs, titles, status and last activity",
+                    "Identificadores, títulos, estado y última actividad de los hilos"
+                ),
+            ),
+            Topic::Store => (
+                localized!(th, "Page storage", "Almacenamiento de la página"),
+                localized!(
+                    th,
+                    "Values saved by this artifact",
+                    "Valores que guarda este artefacto"
+                ),
+            ),
+        };
+        labels.push(label);
+        descriptions.push(info);
+    }
+    let shown = s.hub.artifacts.sources;
+    let label = if shown {
+        localized!(th, "Hide sources", "Ocultar fuentes")
+    } else {
+        localized!(th, "View sources", "Ver fuentes")
+    };
+    let summary = if labels.is_empty() {
+        localized!(th, "Theme only", "Solo el tema")
+    } else {
+        labels.join(" · ")
+    };
+    out.push(
+        studio_line(
+            th,
+            icon::small(&icon::LOCK, palette(th).muted_foreground),
+            localized!(th, "Shared with this page", "Compartido con esta página"),
+            summary,
+            theme::button(th, "artifact-studio-sources", &label, Tone::Secondary)
+                .on_press(move |s: &mut State| s.hub.artifacts.sources = !shown),
+        )
+        .key("artifact-studio-live"),
+    );
+    if shown {
+        descriptions.insert(
+            0,
+            localized!(th, "Current light or dark theme", "Tema claro u oscuro actual"),
+        );
+        out.push(
+            motion::unfold(col())
+                .key("artifact-studio-topics")
+                .w_full()
+                .gap(6.)
+                .pb(16.)
+                .children(
+                    descriptions.into_iter().map(|d| {
+                        text::para(th, d, text::NEW_THREAD_META).color(palette(th).muted_foreground)
+                    }),
                 ),
         );
     }
@@ -949,7 +1022,11 @@ fn reference(th: &Theme, open: &Opened) -> El {
             .gap(space::X2)
             .center_y()
             .child(icon::small(&icon::FILE_TEXT, th.ink3))
-            .child(text::clipped(th, place, text::CODE).color(th.ink))
+            .child(
+                text::clipped(th, place.clone(), text::CODE)
+                    .color(th.ink)
+                    .shrink(),
+            )
             .child(
                 text::line(
                     th,
@@ -960,18 +1037,142 @@ fn reference(th: &Theme, open: &Opened) -> El {
             ),
     );
     if !reference.snippet.is_empty() {
-        // The fence names the file's extension, which the code card highlights by.
-        let language = reference.path.rsplit_once('.').map_or("", |(_, ext)| ext);
-        let fenced = format!("```{language}\n{}\n```\n", reference.snippet.trim_end());
-        card = card.child(crate::thread::markdown::view(th, &fenced, false, None));
+        // A published patch carries its own hunk numbers. Plain snippets use the
+        // checkout's starting line, and stay literal even when they contain fences.
+        // Keep a many-line reference cheap to open. The full span stays in Files.
+        const PREVIEW_LINES: usize = 120;
+        let code = reference.snippet.as_str();
+        let patch = code.starts_with("@@ ") || code.starts_with("diff --git ") || code.starts_with("--- ");
+        let lines = if patch {
+            crate::thread::diff::lines(code)
+        } else {
+            Vec::new()
+        };
+        if !lines.is_empty() {
+            card = card.child(
+                col().key("artifact-ref-patch").w_full().children(
+                    lines
+                        .iter()
+                        .take(PREVIEW_LINES)
+                        .map(|line| crate::thread::diff::line_view(th, line)),
+                ),
+            );
+        } else {
+            let start = reference.line.unwrap_or(1);
+            card = card.child(
+                col().key("artifact-ref-source").w_full().children(
+                    code.lines()
+                        .take(PREVIEW_LINES)
+                        .enumerate()
+                        .map(|(offset, line)| {
+                            let n = start.saturating_add(offset as u32);
+                            row()
+                                .w_full()
+                                .px(10.)
+                                .py(1.)
+                                .gap(16.)
+                                .child(
+                                    text::line(th, n.to_string(), text::NEW_THREAD_TIME)
+                                        .min_w(30.)
+                                        .color(palette(th).muted_foreground),
+                                )
+                                .child(
+                                    text::para(th, line, brand::CODE.lh(23.))
+                                        .grow(1.)
+                                        .shrink()
+                                        .selectable(true)
+                                        .color(palette(th).foreground),
+                                )
+                        }),
+                ),
+            );
+        }
+        if code.lines().nth(PREVIEW_LINES).is_some() {
+            card = card.child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "Open in Files to read the rest.",
+                        "Abre Archivos para leer el resto."
+                    ),
+                    text::NEW_THREAD_META,
+                )
+                .color(palette(th).muted_foreground),
+            );
+        }
     }
-    card
+    card.child(
+        row()
+            .w_full()
+            .pt(18.)
+            .gap(9.)
+            .center_y()
+            .wrap()
+            .border_sides(glass::TOP, palette(th).border)
+            .child(el().grow(1.))
+            .child(
+                theme::button(
+                    th,
+                    "artifact-copy-ref",
+                    &localized!(th, "Copy reference", "Copiar referencia"),
+                    Tone::Quiet,
+                )
+                .on_press_tx(move |_: &mut State, tx: &mut rune::Tx| tx.copy(place.clone())),
+            )
+            .child(
+                theme::button_keys(
+                    th,
+                    "artifact-open-file",
+                    &localized!(th, "Open in Files", "Abrir en Archivos"),
+                    Tone::Primary,
+                    Keys::Return,
+                )
+                .press_on_return()
+                .on_press(|s: &mut State| s.artifact_open_file()),
+            ),
+    )
 }
 
 /// The reader: the head, then the version's body as its kind draws.
 fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec<El> {
-    let mut out = vec![head(s, th, open, wide, picker)];
-    if picker && s.hub.artifacts.picking {
+    let full = full_studio(s);
+    let header = if full {
+        let swarm = crate::hub::outbox::swarm_name(s, s.hub.open.as_ref());
+        let status = format!("{swarm} · {}", th.tr("Live"));
+        row()
+            .w_full()
+            .pt(50.)
+            .pb(27.)
+            .gap(12.)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .w(0.)
+                    .gap(6.)
+                    .child(
+                        text::clipped(th, open.version.title.clone(), text::NEW_THREAD_HEAD)
+                            .color(palette(th).foreground),
+                    )
+                    .child(text::clipped(th, status, brand::BODY).color(palette(th).muted_foreground)),
+            )
+            .child(
+                theme::button_keys(
+                    th,
+                    "artifact-expand",
+                    &localized!(th, "Exit full screen", "Salir de pantalla completa"),
+                    Tone::Secondary,
+                    Keys::Text("Esc"),
+                )
+                .on_press(|s: &mut State| s.artifact_expand(false)),
+            )
+    } else {
+        head(s, th, open, wide, picker)
+    };
+    let mut out = vec![header];
+    if !full && picker && s.hub.artifacts.picking {
         out.push(picker_list(s, th));
     }
     if let Some(error) = &s.hub.artifacts.error {
@@ -1025,6 +1226,7 @@ fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec
         (Kind::CodeRef | Kind::FileRef, _) => reference(th, open),
         (_, None) => quiet(th, "artifact-loading", th.tr("Reading…")),
     });
+    out.extend(studio_lines(s, th, open));
     out
 }
 
@@ -1332,6 +1534,105 @@ fn picker_list(s: &State, th: &Theme) -> El {
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
     let artifacts = &s.hub.artifacts;
     let (wide, picker) = (width >= WIDE, !index_shown(s, width));
+    if empty(s) {
+        let p = palette(th);
+        return motion::screen(col())
+            .key("artifacts-empty")
+            .w_full()
+            .grow(1.)
+            .h(0.)
+            .center()
+            .gap(16.)
+            .px(24.)
+            .pb(40.)
+            .child(text::line(th, th.tr("No artifacts yet"), text::EMPTY_HEAD).color(p.foreground))
+            .child(
+                text::para(
+                    th,
+                    localized!(
+                        th,
+                        "Plans, reports and previews shared by this swarm will appear here.",
+                        "Los planes, informes y vistas previas del enjambre aparecerán aquí."
+                    ),
+                    brand::BODY.lh(23.),
+                )
+                .max_w(505.)
+                .align(rune::Align::Center)
+                .color(p.muted_foreground),
+            )
+            .child(
+                row()
+                    .center_y()
+                    .gap(12.)
+                    .mt(10.)
+                    .child(
+                        theme::button(
+                            th,
+                            "artifacts-to-chat",
+                            &localized!(th, "Message the swarm", "Escribir al enjambre"),
+                            Tone::Secondary,
+                        )
+                        .on_press(|s: &mut State| {
+                            s.close_artifacts();
+                            s.open_chat();
+                        }),
+                    )
+                    .children(
+                        artifacts
+                            .listing
+                            .as_ref()
+                            .filter(|l| l.summary.revision > 0)
+                            .map(|_| {
+                                let on = !artifacts.show_archived;
+                                let label = if on {
+                                    th.tr("Show archived")
+                                } else {
+                                    th.tr("Hide archived")
+                                };
+                                theme::button(th, "artifacts-archived-toggle", label, Tone::Quiet)
+                                    .on_press(move |s: &mut State| s.artifact_show_archived(on))
+                            }),
+                    ),
+            )
+            .children(
+                artifacts
+                    .archived
+                    .as_ref()
+                    .filter(|_| artifacts.show_archived)
+                    .map(|items| {
+                        col()
+                            .max_h(320.)
+                            .w_full()
+                            .max_w(505.)
+                            .scroll(ScrollSpec { stick_bottom: false })
+                            .children(items.iter().map(|item| row_for(s, th, item)))
+                    }),
+            );
+    }
+    // Keep a single native view mounted when the reader fills the workspace.
+    if let Some(open) = artifacts.open.as_ref().filter(|_| full_studio(s)) {
+        return row()
+            .key("artifacts")
+            .role("region")
+            .label(th.tr("Artifacts"))
+            .grow(1.0)
+            .w_full()
+            .h(0.0)
+            .justify_center()
+            .child(
+                motion::page(th, col())
+                    .instant_entrances()
+                    .key("artifact-studio-full")
+                    .max_w(1060. + 2. * space::X6)
+                    .grow(1.0)
+                    .shrink()
+                    .w(0.0)
+                    .h_full()
+                    .px(space::X6)
+                    .pb(space::X6)
+                    .children(reader(s, th, open, wide, picker)),
+            );
+    }
     // Keep the scroll view and the current document mounted when only comments change.
     let body = col()
         .w_full()
@@ -1357,16 +1658,6 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                     State::open_artifacts,
                 ))
         }
-        (None, None, Some(listing)) if listing.artifacts.is_empty() => motion::screen(body)
-            .key("artifacts-empty")
-            .pt(space::X5)
-            .child(crate::hub::overview::empty_tab(
-                th,
-                th.tr("No artifacts yet"),
-                th.tr("Ask an agent to publish a plan or report in the chat."),
-                "artifacts-to-chat",
-                State::close_artifacts,
-            )),
         _ => {
             // A retry needs an immediate acknowledgement. Fading this short label up
             // from a blank frame flashes where the error heading just stood.
@@ -1376,32 +1667,6 @@ pub fn view(s: &State, th: &Theme, width: f32) -> El {
                 .child(quiet(th, "artifact-reading", th.tr("Reading…")))
         }
     };
-    // H1: an expanded live page fills the page, without the reader's measure, scroll or rail.
-    if let Some(open) = artifacts
-        .open
-        .as_ref()
-        .filter(|o| artifacts.expanded && studio_live(s, o))
-    {
-        return row()
-            .key("artifacts")
-            .role("region")
-            .label(th.tr("Artifacts"))
-            .grow(1.0)
-            .w_full()
-            .h(0.0)
-            .child(
-                motion::page(th, col())
-                    .instant_entrances()
-                    .key("artifact-studio-full")
-                    .grow(1.0)
-                    .shrink()
-                    .w(0.0)
-                    .h_full()
-                    .px(space::X6)
-                    .pb(space::X6)
-                    .children(reader(s, th, open, wide, picker)),
-            );
-    }
     // Switch the whole reader at once. Fading its scroll container leaves a second
     // header over the expanded page and dims the preview on the way back.
     let reader = if artifacts.open.as_ref().is_some_and(|open| studio_live(s, open)) {

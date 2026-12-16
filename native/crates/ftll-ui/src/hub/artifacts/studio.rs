@@ -736,8 +736,7 @@ pub fn poll(s: &mut State) -> bool {
 
 /// The studio in the reader: the page's frame over its static preview. `full` fills the page.
 pub fn frame(s: &State, th: &crate::theme::Theme, preview: El) -> El {
-    use crate::i18n::Translate;
-    use crate::theme::{radius, space, text};
+    use crate::theme::radius;
     let studio = &s.hub.artifacts.studio;
     if studio.dark.get() != th.dark {
         studio.dark.set(th.dark);
@@ -762,16 +761,11 @@ pub fn frame(s: &State, th: &crate::theme::Theme, preview: El) -> El {
         } else {
             ftll_design::theme::motion::ENTER
         })
-        .children(studio.host.as_ref().filter(|h| h.stand_in()).map(|_| {
-            // Scenes: where the system webview draws the live page over its preview.
-            text::line(th, th.tr("Webview: the live page draws here"), text::FIGURE)
-                .key("artifact-studio-stand-in")
-                .color(th.ink2)
-                .px(space::X2)
-                .py(space::X1)
-                .fill(th.well)
-        }))
-        .child(preview);
+        .child(if studio.host.as_ref().is_some_and(|h| h.stand_in()) {
+            super::scenes::monitor(th, s.hub.artifacts.expanded)
+        } else {
+            preview
+        });
     if let Some(slot) = &studio.slot {
         page = page.native_view(slot);
     }
