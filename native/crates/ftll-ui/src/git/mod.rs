@@ -23,6 +23,7 @@ mod branches;
 pub mod panel;
 mod preview;
 pub mod repositories;
+pub(crate) mod review_push;
 pub mod scenes;
 pub mod workspace;
 
@@ -1241,10 +1242,23 @@ impl State {
 /// The git actions sheet runs on ⌘Return with no field focused; its fields run it on their own
 /// submit (`actions_view::field`).
 fn sheet_key(s: &mut State, key: &KeyEvent) -> bool {
-    if s.visible_sheet().is_none() || key.key != Key::Enter || !key.mods.cmd {
+    let Some(sheet) = s.visible_sheet() else {
+        return false;
+    };
+    if key.key != Key::Enter {
         return false;
     }
-    s.run_sheet();
+    if sheet.connect {
+        s.check_forge_again();
+    } else if sheet.writing && !sheet.action.opens_pr() {
+        s.write_manually();
+    } else if sheet.action == ftll_protocol::git::GitAction::Push && sheet.error.is_some() {
+        s.git_act(ftll_protocol::git::GitAction::Push);
+    } else if key.mods.cmd || sheet.action == ftll_protocol::git::GitAction::Push {
+        s.run_sheet();
+    } else {
+        return false;
+    }
     true
 }
 

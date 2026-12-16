@@ -79,6 +79,7 @@ pub fn link(s: &mut State, pr: Option<ThreadPr>) {
     }
 }
 
+#[cfg(test)]
 pub fn menu(s: &mut State) {
     base(s, ready());
     s.git.actions.menu = true;
@@ -107,23 +108,19 @@ pub fn sheet(s: &mut State) {
 }
 
 pub fn push_hooks(s: &mut State) {
-    base(s, ready());
-    let mut sheet = sheet_of(GitAction::CommitPushPr);
+    push_preview(s);
+    let sheet = s.git.actions.sheet.as_mut().unwrap();
     sheet.hooks = Some(ftll_protocol::git::PushHooks {
-        preview: None,
+        preview: sheet.preview.clone(),
         project: "p-ftll".into(),
         thread: Some("t-stream".into()),
-        destination: "origin/ftll/outbox-answers".into(),
-        names: vec![
-            ".husky/pre-push".into(),
-            "hook.validate.command (pre-push)".into(),
-        ],
+        destination: "origin/ftll/diff-view".into(),
+        names: vec![".git/hooks/pre-push".into()],
         digest: "a".repeat(64),
     });
-    s.git.actions.sheet = Some(sheet);
 }
 
-pub fn push_preview(s: &mut State) {
+pub fn hook_preview(s: &mut State) {
     push_hooks(s);
     s.git.actions.sheet.as_mut().unwrap().remember_hooks = true;
     s.git.actions.hook_preview = Some((
@@ -162,10 +159,10 @@ pub fn text_model(s: &mut State) {
 }
 
 pub fn sheet_writing(s: &mut State) {
-    base(s, ready());
-    let mut sheet = Sheet::new(THREAD.into(), GitAction::Commit);
+    commit_changes(s);
+    let sheet = s.git.actions.sheet.as_mut().unwrap();
+    sheet.subject.clear();
     sheet.writing = true;
-    s.git.actions.sheet = Some(sheet);
 }
 
 pub fn pr_tab(s: &mut State) {
@@ -261,4 +258,130 @@ pub fn work_on_pr(s: &mut State) {
         }),
         ..Work::new(project)
     });
+}
+
+pub(crate) fn outgoing() -> Box<ftll_protocol::git::PushPreview> {
+    use ftll_protocol::git::{OutgoingCommit, PushPreview};
+    let commits = [
+        ("54bd2e3", "Keep the active line in view", 2, 1),
+        ("b7c319e", "Cover narrow panes", 36, 11),
+    ]
+    .into_iter()
+    .map(|(short, subject, additions, deletions)| OutgoingCommit {
+        short: short.into(),
+        subject: subject.into(),
+        author: "dan".into(),
+        additions,
+        deletions,
+    })
+    .collect();
+    Box::new(PushPreview {
+        source: "ftll/diff-view".into(),
+        destination: "origin/ftll/diff-view".into(),
+        count: 2,
+        files: 2,
+        commits,
+        digest: "b".repeat(64),
+    })
+}
+
+pub(crate) fn host(s: &mut State, thread: &str) {
+    let fleet = crate::machines::scenes::fleet();
+    let row = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == thread)
+        .unwrap();
+    row.machine.clone_from(&fleet.home);
+    if let Some(view) = s.store.threads.get_mut(&row.id) {
+        view.thread.machine.clone_from(&fleet.home);
+    }
+    crate::machines::scenes::with_fleet(s, fleet);
+}
+
+fn changes(s: &mut State, forge: Forge) {
+    crate::scenes::streaming(s);
+    host(s, THREAD);
+    s.git.actions.forge.insert(THREAD.into(), forge);
+    let mut status = super::scenes::status("ftll/diff-view", false);
+    status.unstaged = 2;
+    status.untracked = 0;
+    s.store.git.insert(THREAD.into(), status);
+    s.git.open = true;
+    s.git.tab = Tab::Diff;
+    s.git_follow_selection();
+    s.git.chosen = Some(super::Choice::Uncommitted);
+    let diff = ftll_protocol::git::Diff {
+        kind: ftll_protocol::git::DiffKind::Uncommitted,
+        from: "HEAD".into(),
+        to: "Working tree".into(),
+        files: super::scenes::files(
+            "diff --git a/git/panel.rs b/git/panel.rs
+--- a/git/panel.rs
++++ b/git/panel.rs
+@@ -121,7 +121,8 @@
+ // Restore both panes together
+ fn restore_anchor(view: &mut Diff) {
+     let line = view.active_line();
+     let top = view.top();
+     // Keep the active line visible.
+-    view.left.scroll_to(top);
++    let anchor = top.min(line);
++    view.scroll_to(anchor);
+ }
+diff --git a/git/panel_tests.rs b/git/panel_tests.rs
+--- a/git/panel_tests.rs
++++ b/git/panel_tests.rs
+@@ -1,3 +1,5 @@
+ fn keep_anchor() {
+-    assert_eq!(view.left.top(), 4);
++    view.resize(560.);
++    assert_eq!(view.left.top(), 4);
++    assert_eq!(view.right.top(), 4);
+ }
+",
+        ),
+        blob: None,
+    };
+    s.git_set(THREAD.into(), &diff, None);
+}
+
+pub(crate) fn review_changes(s: &mut State) {
+    changes(s, ready());
+}
+
+pub fn actions_menu(s: &mut State) {
+    changes(s, ready());
+    s.git.actions.menu = true;
+}
+
+pub fn push_preview(s: &mut State) {
+    changes(s, ready());
+    let mut sheet = Sheet::new(THREAD.into(), GitAction::Push);
+    sheet.preview = Some(outgoing());
+    s.git.actions.sheet = Some(sheet);
+}
+
+pub fn connect(s: &mut State) {
+    changes(s, Forge::SignedOut);
+    s.git_connect();
+}
+
+pub fn commit_changes(s: &mut State) {
+    changes(s, ready());
+    let mut sheet = Sheet::new(THREAD.into(), GitAction::Commit);
+    sheet.subject = TextEdit::new("Keep the active diff line in view");
+    sheet.files = [("git/panel.rs", 2, 1), ("git/panel_tests.rs", 3, 1)]
+        .into_iter()
+        .map(|(path, additions, deletions)| super::actions::CommitFile {
+            path: path.into(),
+            old: None,
+            additions,
+            deletions,
+            checked: true,
+        })
+        .collect();
+    s.git.actions.sheet = Some(sheet);
 }

@@ -749,7 +749,7 @@ fn rows(th: &Theme, picker: &Picker) -> El {
     list
 }
 
-fn check(th: &Theme, key: &str, label: &str, checked: bool) -> El {
+pub(crate) fn check(th: &Theme, key: &str, label: &str, checked: bool) -> El {
     let p = brand::palette(th);
     let mut square = row()
         .w(16.)
@@ -772,10 +772,15 @@ fn check(th: &Theme, key: &str, label: &str, checked: bool) -> El {
         .center_y()
         .gap(10.)
         .child(square)
-        .child(text::line(th, label, text::ACTIVITY).color(p.foreground))
+        .child(
+            text::para(th, label, text::ACTIVITY)
+                .wrap_anywhere()
+                .color(p.foreground)
+                .shrink(),
+        )
 }
 
-fn footer(th: &Theme) -> El {
+pub(crate) fn footer(th: &Theme) -> El {
     row()
         .w_full()
         .border_sides(glass::TOP, th.line)

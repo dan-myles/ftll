@@ -216,9 +216,23 @@ pub fn items(f: &Facts) -> Vec<Item> {
     out
 }
 
+#[derive(Debug)]
+pub struct CommitFile {
+    pub path: String,
+    pub old: Option<String>,
+    pub additions: u32,
+    pub deletions: u32,
+    pub checked: bool,
+}
+
 /// The message sheet: an action's messages, editable before it runs.
 #[derive(Debug)]
 pub struct Sheet {
+    pub preview: Option<Box<ftll_protocol::git::PushPreview>>,
+    pub files: Vec<CommitFile>,
+    pub reading: Option<RequestId>,
+    pub connect: bool,
+    pub details: bool,
     pub thread: ThreadId,
     pub action: GitAction,
     pub subject: TextEdit,
@@ -250,6 +264,11 @@ impl Sheet {
         Self {
             thread,
             action,
+            preview: None,
+            files: Vec::new(),
+            reading: None,
+            connect: false,
+            details: false,
             subject: TextEdit::default(),
             body: TextEdit::default(),
             title: TextEdit::default(),
@@ -269,9 +288,23 @@ impl Sheet {
         }
     }
 
+    pub(super) fn has_selection(&self) -> bool {
+        let count = self
+            .files
+            .iter()
+            .filter(|f| f.checked)
+            .map(|f| 1 + usize::from(f.old.is_some()))
+            .sum::<usize>();
+        (1..=ftll_protocol::repo::MAX_RESTORE_FILES).contains(&count)
+    }
+
     /// Everything the action needs is filled in.
     pub fn ready(&self) -> bool {
-        (!self.action.commits() || !self.subject.text.trim().is_empty())
+        self.reading.is_none()
+            && !self.connect
+            && (self.action != GitAction::Push || (self.preview.is_some() && self.error.is_none()))
+            && (!self.action.commits()
+                || (!self.subject.text.trim().is_empty() && (self.action.opens_pr() || self.has_selection())))
             && (!self.action.opens_pr() || !self.title.text.trim().is_empty())
     }
 }
@@ -310,6 +343,9 @@ pub struct Said {
 
 #[derive(Debug, Clone)]
 enum Pending {
+    Review {
+        thread: ThreadId,
+    },
     HookPreview {
         digest: String,
         index: u32,
@@ -517,39 +553,38 @@ impl State {
         })
     }
 
-    /// Runs `action`: a push alone at once, anything that commits or opens a pull request
-    /// through the sheet.
+    /// Push waits for a review. Commits read the file list separately from the model draft.
     pub fn git_act(&mut self, action: GitAction) {
         self.git.actions.menu = false;
         let Some(thread) = self.selected.clone() else {
             return;
         };
-        if !action.commits() && !action.opens_pr() {
-            self.git.actions.generation += 1;
-            let generation = self.git.actions.generation;
-            if self
-                .actions_send(
-                    Command::GitAction {
-                        paths: None,
-                        reviewed: None,
-                        thread: thread.clone(),
-                        action,
-                        commit: None,
-                        pr: None,
-                        approved_hooks: None,
-                    },
-                    Pending::Run {
-                        thread: thread.clone(),
-                        generation,
-                    },
-                )
-                .is_some()
-            {
-                self.git.actions.running.insert(thread);
+        let mut sheet = Sheet::new(thread.clone(), action);
+        if matches!(
+            action,
+            GitAction::Push | GitAction::Commit | GitAction::CommitPush
+        ) {
+            let command = if action == GitAction::Push {
+                Command::GitPushPreview {
+                    thread: thread.clone(),
+                }
+            } else {
+                Command::GitDiff {
+                    thread: thread.clone(),
+                    diff: ftll_protocol::git::DiffKind::Uncommitted,
+                }
+            };
+            sheet.reading = self.actions_send(command, Pending::Review { thread });
+            if sheet.reading.is_none() {
+                sheet.error = Some(self.tr("Disconnected").into());
             }
+        }
+        if action == GitAction::Push {
+            self.git.actions.generation += 1;
+            sheet.generation = self.git.actions.generation;
+            self.git.actions.sheet = Some(sheet);
             return;
         }
-        let mut sheet = Sheet::new(thread, action);
         if action == GitAction::CreatePr
             && let Some(status) = self.git_status()
             && let Some(base) = &status.base
@@ -562,8 +597,28 @@ impl State {
             sheet.base = TextEdit::new(name);
             sheet.default_base = name.to_owned();
         }
+        let disconnected = sheet.error.is_some();
         self.git.actions.sheet = Some(sheet);
-        self.write_again();
+        if !disconnected {
+            self.write_again();
+        }
+    }
+
+    pub(super) fn git_connect(&mut self) {
+        self.git.actions.menu = false;
+        if let Some(thread) = self.selected.clone() {
+            let mut sheet = Sheet::new(thread, GitAction::CreatePr);
+            sheet.connect = true;
+            self.git.actions.sheet = Some(sheet);
+        }
+    }
+
+    pub(super) fn write_manually(&mut self) {
+        self.git.actions.generation += 1;
+        if let Some(sheet) = &mut self.git.actions.sheet {
+            sheet.generation = self.git.actions.generation;
+            sheet.writing = false;
+        }
     }
 
     /// Runs the quick action, or opens the menu when it can't run (its reasons are there).
@@ -713,8 +768,15 @@ impl State {
             draft: sheet.draft,
         });
         let command = Command::GitAction {
-            paths: None,
-            reviewed: None,
+            paths: (!sheet.files.is_empty()).then(|| {
+                sheet
+                    .files
+                    .iter()
+                    .filter(|f| f.checked)
+                    .flat_map(|f| std::iter::once(f.path.clone()).chain(f.old.clone()))
+                    .collect()
+            }),
+            reviewed: sheet.preview.as_ref().map(|p| p.digest.clone()),
             thread: sheet.thread.clone(),
             action: sheet.action,
             commit,
@@ -858,6 +920,40 @@ impl State {
         };
         let a = &mut self.git.actions;
         match pending {
+            Pending::Review { thread } => {
+                let Some(sheet) = a
+                    .sheet
+                    .as_mut()
+                    .filter(|sheet| sheet.thread == thread && sheet.reading.as_ref() == Some(request))
+                else {
+                    return;
+                };
+                sheet.reading = None;
+                match reply {
+                    Ok(Reply::GitPushPreview { preview }) => sheet.preview = Some(preview.clone()),
+                    Ok(Reply::Diff { diff }) => {
+                        if diff.files.is_empty() {
+                            sheet.error = Some(language.tr("There are no changes to commit.").into());
+                        }
+                        sheet.files = diff
+                            .files
+                            .iter()
+                            .map(|file| CommitFile {
+                                path: file.path.clone(),
+                                old: file
+                                    .old_path
+                                    .clone()
+                                    .filter(|_| file.change == ftll_protocol::git::FileChange::Renamed),
+                                additions: file.additions,
+                                deletions: file.deletions,
+                                checked: true,
+                            })
+                            .collect();
+                    }
+                    Err(message) => sheet.error = Some(message),
+                    _ => {}
+                }
+            }
             Pending::HookPreview { digest, index } => {
                 if let Some((d, i, text)) = &mut a.hook_preview
                     && *d == digest
@@ -872,6 +968,9 @@ impl State {
             }
             Pending::Forge { thread } => match reply {
                 Ok(Reply::Forge { forge }) => {
+                    if forge.ready() && a.sheet.as_ref().is_some_and(|s| s.thread == thread && s.connect) {
+                        a.sheet = None;
+                    }
                     a.forge.insert(thread, forge.clone());
                 }
                 // Ask again next time.
@@ -971,6 +1070,9 @@ impl State {
                         if let Some(sheet) = &mut a.sheet {
                             sheet.running = false;
                             sheet.remember_hooks = false;
+                            if let Some(preview) = &hooks.preview {
+                                sheet.preview = Some(preview.clone());
+                            }
                             sheet.hooks = Some(hooks.clone());
                         }
                     }

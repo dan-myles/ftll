@@ -135,6 +135,7 @@ pub struct Restore {
     pub run: RunId,
     asking: Option<RequestId>,
     pub plan: Option<RestorePlan>,
+    pub excluded: std::collections::HashSet<String>,
     restoring: Option<RequestId>,
     pub error: Option<String>,
     // Rewind with files (U6)
@@ -193,7 +194,8 @@ impl ScriptsUi {
 
     /// A dialog of this module is open.
     pub fn dialog(&self) -> bool {
-        self.clone.is_some()
+        self.review.sheet.is_some()
+            || self.clone.is_some()
             || self.init.is_some()
             || self
                 .restore
@@ -534,6 +536,7 @@ impl State {
             run: run.clone(),
         });
         self.scripts.restore = Some(Restore {
+            excluded: Default::default(),
             thread,
             run,
             asking,
@@ -622,8 +625,17 @@ impl State {
         if restore.busy() {
             return;
         }
+        let selected: Vec<_> = plan
+            .files
+            .iter()
+            .filter(|f| !restore.excluded.contains(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
         let command = repo::Command::GitRestore {
-            paths: None,
+            paths: Some(selected),
             thread: restore.thread.clone(),
             run: restore.run.clone(),
             expect: plan.now.clone(),
@@ -789,6 +801,12 @@ impl State {
             if restore.asking.as_ref() == Some(request) {
                 restore.asking = None;
                 if let Some(repo::Reply::RestorePlan { plan }) = repo_reply(reply) {
+                    restore.excluded = plan
+                        .files
+                        .iter()
+                        .filter(|f| f.yours)
+                        .map(|f| f.path.clone())
+                        .collect();
                     restore.plan = Some(plan.clone());
                 }
                 return;

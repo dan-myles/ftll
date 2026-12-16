@@ -4,7 +4,7 @@
 
 use crate::i18n::Translate;
 use ftll_design::theme::brand;
-use ftll_protocol::git::{PrChecks, PrReview, PrState};
+use ftll_protocol::git::{Forge, GitAction, PrChecks, PrReview, PrState};
 use rune::{El, Tx, col, el, row, text_input};
 
 use super::Tab;
@@ -21,7 +21,7 @@ pub const WORK_GLASS: &str = "work-on-pr-glass";
 pub const SAID_GLASS: &str = "git-said-glass";
 
 /// The sheet is wider than a question: a description needs the measure.
-const SHEET_WIDTH: f32 = 560.0;
+const SHEET_WIDTH: f32 = 568.;
 
 /// What each of git actions' floats drew with.
 #[derive(Debug, Default, Clone, Copy)]
@@ -228,32 +228,36 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
 }
 
 fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
-    let mut out = vec![Entry::Heading(s.tr("Git actions").into())];
-    let mut why = None;
+    let mut out = Vec::new();
     for item in actions::items(facts) {
         let action = item.action;
         let key = format!("git-action-{}", item.label.to_lowercase().replace(' ', "-"));
+        let label = match action {
+            GitAction::Commit => localized!(s, "Commit changes…", "Confirmar cambios…"),
+            GitAction::Push => localized!(s, "Push branch…", "Subir rama…"),
+            _ => localized!(s, "Create pull request…", "Crear solicitud de cambios…"),
+        };
         match item.disabled {
-            None => out.push(Entry::item(
-                key,
-                s.tr(item.label),
-                move |s: &mut State, _: &mut Tx| {
-                    s.git_act(action);
-                },
-            )),
+            None => out.push(Entry::item(key, label, move |s: &mut State, _: &mut Tx| {
+                s.git_act(action);
+            })),
             Some(reason) => {
-                // A disabled item says what it is, and under it why it waits.
-                why.get_or_insert(reason);
                 out.push(Entry::Disabled {
                     key,
-                    label: s.tr(item.label).into(),
+                    label,
                     why: s.tr(reason).into(),
                 });
             }
         }
     }
     let forge = s.thread_forge();
-    if let Some(reason) = forge.why() {
+    if matches!(forge, Forge::SignedOut | Forge::Missing) {
+        out.push(Entry::item(
+            "git-connect",
+            localized!(s, "Connect GitHub…", "Conectar GitHub…"),
+            |s: &mut State, _: &mut Tx| s.git_connect(),
+        ));
+    } else if let Some(reason) = forge.why() {
         out.push(Entry::Separator);
         out.push(Entry::Heading(s.tr(reason).into()));
     } else if forge.ready() {
@@ -264,6 +268,17 @@ fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
             |s: &mut State, _: &mut Tx| s.open_work_on_pr(),
         ));
     }
+    out.push(Entry::Separator);
+    out.push(Entry::item(
+        "git-switch-branch",
+        localized!(s, "Switch branch…", "Cambiar de rama…"),
+        |s: &mut State, _: &mut Tx| s.open_branch_picker(),
+    ));
+    out.push(Entry::item(
+        "git-open-worktree",
+        localized!(s, "Open worktree", "Abrir árbol de trabajo"),
+        |s: &mut State, _: &mut Tx| s.open_workspace_menu(),
+    ));
     out
 }
 
@@ -424,36 +439,55 @@ pub(crate) fn hook_prompt(
             );
         }
     }
+    let inbox = open_thread.is_some();
     let (always, toggle) = remember;
     let button = |choice: HookChoice, key: &'static str, tone| {
         let approve = approve.clone();
-        parts::Button::new(if choice == HookChoice::Always {
-            th.tr("Allow")
-        } else {
-            th.tr(choice.label())
-        })
-        .tone(tone)
-        .look(if running { Look::Disabled } else { Look::Rest })
-        .build(th)
-        .key(key)
-        .on_press(move |s: &mut State| approve(s, choice))
+        let label = match choice {
+            HookChoice::Skip => th.tr(choice.label()).to_owned(),
+            _ if inbox => localized!(th, "Allow push", "Permitir envío"),
+            _ => localized!(th, "Allow and push", "Permitir y subir"),
+        };
+        parts::Button::new(label)
+            .tone(tone)
+            .look(if running { Look::Disabled } else { Look::Rest })
+            .build(th)
+            .key(key)
+            .on_press(move |s: &mut State| approve(s, choice))
+    };
+    let machine = hooks
+        .thread
+        .as_ref()
+        .and_then(|id| s.store.shell.thread(id))
+        .and_then(|t| t.machine.as_ref())
+        .map(|id| crate::machines::name_of(s, id));
+    let description = if let Some(machine) = machine
+        && hooks.names.len() == 1
+        && hooks.preview.is_some()
+    {
+        localized!(
+            th,
+            "The repository runs this script on {machine} before pushing.",
+            "El repositorio ejecuta este script en {machine} antes de subir los cambios."
+        )
+    } else {
+        localized!(
+            th,
+            "Git runs these hooks when you push to {}. Expand a hook to inspect it.",
+            "Git ejecuta estos hooks al subir cambios a {}. Despliega uno para examinarlo.",
+            hooks.destination
+        )
     };
     col()
         .gap(space::X3)
-        .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "Git runs these hooks when you push to {}. Expand a hook to inspect it.",
-                    "Git ejecuta estos hooks al subir cambios a {}. Despliega uno para examinarlo.",
-                    hooks.destination
-                ),
-                text::UI,
-            )
-            .color(th.ink2),
+        .children(
+            hooks
+                .preview
+                .as_ref()
+                .map(|preview| super::review_push::outgoing(th, preview, inbox)),
         )
         .child(list)
+        .child(text::para(th, description, text::ACTIVITY).color(th.ink2))
         .child(
             row()
                 .gap(space::X2)
@@ -479,7 +513,15 @@ pub(crate) fn hook_prompt(
                 .children(open_thread)
                 .child(button(HookChoice::Skip, "git-hook-skip", Tone::Quiet))
                 .child(el().grow(1.0))
-                .child(theme::button(th, "git-sheet-cancel", th.tr("Cancel"), Tone::Quiet).on_press(cancel))
+                .child(
+                    theme::button(
+                        th,
+                        "git-sheet-cancel",
+                        th.tr(if inbox { "Deny" } else { "Cancel" }),
+                        Tone::Quiet,
+                    )
+                    .on_press(cancel),
+                )
                 .child(button(
                     if always {
                         HookChoice::Always
@@ -496,8 +538,25 @@ fn sheet(s: &State, th: &Theme) -> El {
     let th = glass::admitted(th, s.git.actions.admission.sheet);
     let th = &th;
     let panel = s.visible_sheet().map(|sheet| {
-        let title = if sheet.hooks.is_some() {
+        let commit = matches!(sheet.action, GitAction::Commit | GitAction::CommitPush);
+        let heading;
+        let title = if sheet.connect {
+            th.tr("Connect GitHub")
+        } else if sheet.hooks.as_ref().is_some_and(|h| h.names.len() == 1) {
+            heading = localized!(th, "Run pre-push hook?", "¿Ejecutar el hook de pre-push?");
+            &heading
+        } else if sheet.hooks.is_some() {
             th.tr("Run Git hooks for this push?")
+        } else if sheet.action == GitAction::Push {
+            heading = localized!(th, "Push preview", "Vista previa del envío");
+            &heading
+        } else if commit {
+            heading = if sheet.writing {
+                localized!(th, "Writing commit message", "Escribiendo mensaje de commit")
+            } else {
+                localized!(th, "Commit changes", "Confirmar cambios")
+            };
+            &heading
         } else if sheet.action == ftll_protocol::git::GitAction::CreatePr {
             th.tr("Create pull request")
         } else {
@@ -506,19 +565,22 @@ fn sheet(s: &State, th: &Theme) -> El {
         let create = sheet.action == ftll_protocol::git::GitAction::CreatePr && sheet.hooks.is_none();
         let writing = sheet.writing;
         let hint = if writing { th.tr("Writing") } else { "" };
+        let review = commit || sheet.connect || sheet.action == GitAction::Push || sheet.hooks.is_some();
         let mut body = col()
             .key("git-sheet")
             .role("dialog")
             .label(title)
-            .w(if create { 576. } else { SHEET_WIDTH })
-            .padding(space::X6)
-            .gap(space::X3)
+            .w(if create && !review { 576. } else { SHEET_WIDTH })
+            .padding(if review { 28. } else { space::X6 })
+            .gap(if review { 21. } else { space::X3 })
             .modal(true, |s: &mut State| s.close_sheet())
             .child(
                 text::para(
                     th,
                     title,
-                    if create {
+                    if review {
+                        text::IMAGE_TITLE
+                    } else if create {
                         brand::geist(24., 480., 36.)
                     } else {
                         text::TITLE
@@ -546,6 +608,21 @@ fn sheet(s: &State, th: &Theme) -> El {
                     .on_mount(|s: &mut State, _: &mut Tx| admit_sheet(s)),
             )
             .child(body);
+        }
+        if review {
+            let contents = if sheet.connect {
+                connect(s, th)
+            } else if commit {
+                commit_form(s, th, sheet)
+            } else {
+                super::review_push::preview(th, sheet)
+            };
+            return glass::sheet(
+                th,
+                el().key(SHEET_GLASS)
+                    .on_mount(|s: &mut State, _: &mut Tx| admit_sheet(s)),
+            )
+            .child(body.child(contents));
         }
         if !create && let Some(line) = branch_line(s, sheet.action.opens_pr()) {
             body = body.child(
@@ -1259,4 +1336,266 @@ pub fn tab(s: &State, th: &Theme) -> El {
             .child(theme::button(th, "pr-refresh", th.tr("Refresh"), Tone::Quiet).on_press(State::refresh_pr))
             .child(theme::button(th, "pr-unlink", th.tr("Unlink"), Tone::Quiet).on_press(State::unlink_pr)),
     )
+}
+
+fn connect(s: &State, th: &Theme) -> El {
+    let machine = crate::machines::thread::of_selected(s).map_or_else(
+        || th.tr("This Mac").to_owned(),
+        |m| crate::machines::name_of(s, &m),
+    );
+    let help = if s.thread_forge() == Forge::Missing {
+        localized!(
+            th,
+            "Install GitHub CLI on {machine}, then sign in to open pull requests from this branch.",
+            "Instala GitHub CLI en {machine} e inicia sesión para abrir solicitudes de cambios desde esta rama."
+        )
+    } else {
+        localized!(
+            th,
+            "Sign in to GitHub CLI on {machine} to open pull requests from this branch.",
+            "Inicia sesión en GitHub CLI en {machine} para abrir solicitudes de cambios desde esta rama."
+        )
+    };
+    let p = brand::palette(th);
+    col()
+        .w_full()
+        .gap(21.)
+        .child(text::para(th, help, text::REPLY).color(p.foreground))
+        .child(
+            row()
+                .w_full()
+                .px(16.)
+                .py(14.)
+                .fill(p.well)
+                .radius(brand::RADIUS_FIELD)
+                .border(1., p.border)
+                .child(text::line(th, "gh auth login", brand::CODE).color(p.foreground)),
+        )
+        .child(
+            super::workspace::footer(th)
+                .child(
+                    theme::button(th, "git-sheet-cancel", th.tr("Cancel"), Tone::Quiet)
+                        .on_press(State::close_sheet),
+                )
+                .child(
+                    theme::button_keys(
+                        th,
+                        "git-verify",
+                        th.tr("Check again"),
+                        Tone::Primary,
+                        Keys::Return,
+                    )
+                    .on_press(State::check_forge_again),
+                ),
+        )
+}
+
+fn commit_form(s: &State, th: &Theme, sheet: &actions::Sheet) -> El {
+    let p = brand::palette(th);
+    let mut form = col().w_full().gap(21.);
+    let mut footer = super::workspace::footer(th).child(
+        theme::button(th, "git-sheet-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::close_sheet),
+    );
+    let n = sheet.files.len();
+    let writing = sheet.writing;
+    if writing || sheet.reading.is_some() {
+        let label = match n {
+            0 => localized!(th, "Reading changed files…", "Leyendo archivos modificados…"),
+            1 => localized!(th, "Reading 1 changed file…", "Leyendo 1 archivo modificado…"),
+            _ => localized!(
+                th,
+                "Reading {n} changed files…",
+                "Leyendo {n} archivos modificados…"
+            ),
+        };
+        form = form.child(
+            row()
+                .w_full()
+                .gap(10.)
+                .center_y()
+                .child(parts::mark(th, Status::Running))
+                .child(text::line(th, label, text::TURN_DETAIL).color(p.muted_foreground)),
+        );
+    }
+    if !writing {
+        let mut message = col()
+            .gap(8.)
+            .w_full()
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(
+                        text::line(th, th.tr("Commit message"), brand::geist(14., 500., 21.))
+                            .color(p.foreground),
+                    )
+                    .child(el().grow(1.))
+                    .child(
+                        theme::button(th, "git-details", th.tr("Details"), Tone::Quiet).on_press(
+                            |s: &mut State| {
+                                if let Some(form) = &mut s.git.actions.sheet {
+                                    form.details = !form.details;
+                                }
+                            },
+                        ),
+                    )
+                    .child(
+                        theme::button(th, "git-sheet-again", th.tr("Write again"), Tone::Quiet)
+                            .disabled(sheet.running || sheet.files.is_empty())
+                            .on_press(State::write_again),
+                    ),
+            )
+            .child(field(
+                th,
+                "git-subject",
+                th.tr("Commit subject"),
+                &sheet.subject,
+                th.tr("What the commit does"),
+                None,
+                subject_seat,
+            ));
+        if sheet.details || !sheet.body.text.is_empty() {
+            message = message.child(field(
+                th,
+                "git-body",
+                th.tr("Commit body"),
+                &sheet.body,
+                th.tr("Details, optional"),
+                Some((64., 100.)),
+                body_seat,
+            ));
+        }
+        form = form.child(message);
+    }
+    if n > 0 {
+        let mut files = col()
+            .key("git-files")
+            .w_full()
+            .max_h(if writing { 280. } else { 138. })
+            .scroll(rune::ScrollSpec { stick_bottom: false });
+        for (i, file) in sheet.files.iter().enumerate() {
+            let entry = if writing {
+                row()
+                    .w_full()
+                    .h(70.)
+                    .gap(10.)
+                    .center_y()
+                    .border_sides(glass::TOP, p.border)
+                    .child(
+                        text::clipped(th, &file.path, text::TURN_TITLE)
+                            .color(p.foreground)
+                            .grow(1.)
+                            .shrink(),
+                    )
+                    .child(text::line(th, format!("+{}", file.additions), brand::CODE).color(p.live))
+                    .child(text::line(th, format!("−{}", file.deletions), brand::CODE).color(p.destructive))
+            } else {
+                super::workspace::check(th, &format!("git-file-{i}"), &file.path, file.checked)
+                    .min_h(35.)
+                    .w_full()
+                    .disabled(sheet.running)
+                    .on_press(move |s: &mut State| {
+                        if let Some(row) = s
+                            .git
+                            .actions
+                            .sheet
+                            .as_mut()
+                            .and_then(|sheet| sheet.files.get_mut(i))
+                        {
+                            row.checked = !row.checked;
+                        }
+                    })
+            };
+            files = files.child(entry);
+        }
+        form = form.child(files);
+    }
+    if writing {
+        footer = footer.child(
+            theme::button_keys(
+                th,
+                "git-manual",
+                &localized!(th, "Write manually", "Escribir a mano"),
+                Tone::Primary,
+                Keys::Return,
+            )
+            .on_press(State::write_manually),
+        );
+    } else {
+        if s.git_status()
+            .is_some_and(|st| st.remote.is_some() && st.behind == 0)
+        {
+            form = form.child(parts::segmented_on(
+                th,
+                "git-commit-kind",
+                &[th.tr("Commit"), th.tr("Commit and push")],
+                usize::from(sheet.action == GitAction::CommitPush),
+                |s: &mut State, i| {
+                    if let Some(sheet) = s.git.actions.sheet.as_mut().filter(|f| !f.running) {
+                        sheet.action = if i == 0 {
+                            GitAction::Commit
+                        } else {
+                            GitAction::CommitPush
+                        };
+                    }
+                },
+            ));
+        }
+        let look = if sheet.running {
+            Look::Busy
+        } else if sheet.ready() {
+            Look::Rest
+        } else {
+            Look::Disabled
+        };
+        footer = footer.child(
+            parts::Button::new(th.tr(actions::label(sheet.action)))
+                .tone(Tone::Primary)
+                .keys(Keys::CmdReturn)
+                .look(look)
+                .build(th)
+                .key("git-sheet-run")
+                .on_press(State::run_sheet),
+        );
+    }
+    if let Some(error) = &sheet.error {
+        form = form.child(
+            text::para(th, error.clone(), text::ACTIVITY)
+                .color(th.fail)
+                .wrap_anywhere(),
+        );
+    } else if let Some(reason) = &sheet.unwritten {
+        let thread = sheet.thread.clone();
+        form = form.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(9.)
+                .child(
+                    text::para(th, reason.clone(), text::TURN_DETAIL)
+                        .grow(1.)
+                        .shrink()
+                        .color(th.ink2)
+                        .wrap_anywhere(),
+                )
+                .child(
+                    theme::button(th, "git-text-model", th.tr("Text model"), Tone::Secondary)
+                        .on_press(move |s: &mut State| s.open_text_model(&thread)),
+                ),
+        );
+    } else if !sheet.has_selection() && sheet.files.iter().any(|f| f.checked) {
+        form = form.child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Choose up to 1,000 paths. Renames use two paths.",
+                    "Elige hasta 1.000 rutas. Cada cambio de nombre usa dos rutas."
+                ),
+                text::TURN_DETAIL,
+            )
+            .color(th.ink2),
+        );
+    }
+    form.child(footer)
 }
