@@ -131,16 +131,14 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
     if !meter.limited && meter.percent < SHOWN_FROM {
         return None;
     }
-    let now = s.sidebar.now();
-    let resets = meter
-        .resets_at
-        .map(|at| crate::hub::automation::view::until(th, now, at));
-    let words = match (&resets, meter.limited) {
-        (Some(when), true) => localized!(
+    let reset = s.reset_at();
+    let words = match (reset, meter.limited) {
+        (Some(at), true) => localized!(
             th,
-            "{} limit reached, resets {when}",
-            "Se alcanzó el límite de {}. Se restablece {when}",
-            meter.label
+            "{} limit reached, resets at {}",
+            "Se alcanzó el límite de {}. Se restablece a las {}",
+            meter.label,
+            crate::sidebar::threads::clock(at)
         ),
         (None, true) => localized!(th, "{} limit reached", "Se alcanzó el límite de {}", meter.label),
         (_, false) => format!("{} {:.0}% used", meter.label, meter.percent),
@@ -150,6 +148,11 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
         .iter()
         .map(|m| format!("{} {:.0}%", m.label, m.percent))
         .collect();
+    let mut help = format!("{}: {}", limits.account, all.join(", "));
+    if let Some(at) = reset {
+        let when = crate::hub::automation::view::until(th, s.sidebar.now(), at);
+        help.push_str(&localized!(th, " · Resets {when}", " · Se restablece {when}"));
+    }
     let mut out = row()
         .key("usage-limits")
         .w_full()
@@ -161,12 +164,12 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
             text::line(th, words, text::FIGURE)
                 .key("usage-limit")
                 .color(if meter.limited { th.ink2 } else { th.ink3 })
-                .help(format!("{}: {}", limits.account, all.join(", "))),
+                .help(help),
         );
     let stopped = s.selected.as_ref().and_then(|t| s.stopped_after(t)).is_some();
     // A known 429 puts the action in the transcript. Retain the meter
     // control for backends which report exhaustion without an error item.
-    if meter.limited && meter.resets_at.is_some() && stopped && !crate::thread::recovery::limit_card(s) {
+    if reset.is_some() && stopped && !crate::thread::recovery::limit_card(s) {
         let armed = s
             .selected
             .as_ref()

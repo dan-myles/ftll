@@ -2111,11 +2111,22 @@ fn a_failed_turn_offers_one_safe_next_step_and_keeps_the_original_error() {
         })
     };
     assert!(rt.find("resume-at-reset").is_some() && !scheduled(&rt));
-    assert!(
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Paused until ")))
-    );
+    let reset = rt.state.reset_at().unwrap();
+    assert_eq!(reset - rt.state.sidebar.now(), 3 * 3_600_000);
+    let when = crate::sidebar::threads::clock(reset);
+    let elements = rt.elements();
+    for expected in [
+        format!("Paused until {when}"),
+        format!("The next allowance resets at {when}."),
+        format!("Rolling limit reached, resets at {when}"),
+    ] {
+        assert!(
+            elements
+                .iter()
+                .any(|e| !e.exiting && e.text.as_ref() == Some(&expected)),
+            "missing {expected}"
+        );
+    }
     assert!(
         !rt.elements()
             .iter()
