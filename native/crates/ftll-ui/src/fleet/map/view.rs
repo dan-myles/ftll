@@ -233,7 +233,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             // A label hangs below the upper peer. Leave room for it.
             let fraction = 0.5 - 0.18 * ((centre[1] - to[1]) / 120.).clamp(0., 1.);
             let (mid, _) = curve.at(curve.len() * fraction);
-            chips.extend(chip(s, th, p, l, route, mid));
+            chips.extend(chip(s, th, p, l, route, mid, to));
             let pulses: Vec<Pulse> = s
                 .fleet
                 .map
@@ -297,7 +297,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         }
     }
     let drift = |v: f32| (v * 0.25).clamp(-FIELD_MARGIN, FIELD_MARGIN);
-    let field = brand::fleet(brand::FleetArt::Field)
+    let field = brand::fleet_field()
         .trace_name(dither::TRACE_MAP)
         .opacity(tint::MAP_FIELD)
         .absolute(-FIELD_MARGIN + drift(pan[0]), -FIELD_MARGIN + drift(pan[1]))
@@ -467,14 +467,15 @@ fn chip(
     p: &Placed,
     link: &LinkFlow,
     route: Option<Route>,
-    mid: [f32; 2],
+    mut mid: [f32; 2],
+    peer: [f32; 2],
 ) -> Option<El> {
     let rate = visible_rates(&s.fleet.map, link);
     let words = route_words(th, route, link.rtt_ms, ", ");
     let open = s.fleet.map.link.as_ref() == Some(&p.node);
     let (w, mark) = if rate > 0 {
         let figure = rate_words(rate);
-        let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
+        let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X1;
         (w, text::figure(th, figure).color(th.ink))
     } else {
         let palette = brand::palette(th);
@@ -486,6 +487,12 @@ fn chip(
         (24., canvas(dot(Shape::new(), [4., 4.], 3., ink)).size(8., 8.))
     };
     let h = 20.0;
+    // The inspector shortens horizontal routes. Leave room for the
+    // largest device (the 76.56 pt viewer) before centring the readout.
+    let dx = mid[0] - peer[0];
+    if (mid[1] - peer[1]).abs() < 39. + h / 2. && dx != 0. {
+        mid[0] = peer[0] + dx.signum() * dx.abs().max(39. + w / 2.);
+    }
     let rect = s.fleet.map.rect;
     if !fits(mid, [w, h], [rect[2], rect[3]]) {
         return None;
@@ -528,21 +535,20 @@ fn fits([x, y]: [f32; 2], [w, h]: [f32; 2], stage: [f32; 2]) -> bool {
     x >= w / 2.0 && y >= h / 2.0 && x + w / 2.0 <= stage[0] && y + h / 2.0 <= stage[1]
 }
 
-/// Keep the centre of the art on the live link endpoint. The label sits below
-/// it, even when the inspector leaves room for only a small avatar.
-fn node_art(p: &Placed, route: Option<Route>) -> brand::FleetArt {
-    match p.kind {
-        Kind::You | Kind::App => brand::FleetArt::Viewer,
-        Kind::Boat => brand::FleetArt::Relay,
-        _ if matches!(
-            route,
-            Some(Route::Relayed | Route::RelayedCommander | Route::RelayedN0)
-        ) =>
-        {
-            brand::FleetArt::Relay
+/// Paper centres a 132 pt NetworkNode on a 64 pt anchor. Only the image
+/// overhangs the anchor. The link endpoint and label stay in place.
+fn node_art(s: &State, p: &Placed) -> El {
+    let (icon, art) = match &p.machine {
+        Some(m) => {
+            let icon = crate::machines::view::machine_icon(s, m);
+            (icon, icon.node(132.))
         }
-        _ => brand::FleetArt::Direct,
-    }
+        None => (brand::MachineIcon::Mac, brand::MachineIcon::viewer(132.)),
+    };
+    el().size(64., 64.).center().child(
+        art.key(format!("map-art-{}-{icon:?}", p.node.key()))
+            .opacity(if p.online { 1. } else { 0.45 }),
+    )
 }
 
 fn detail(s: &State, th: &Theme, p: &Placed) -> String {
@@ -582,13 +588,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo
     let map = &s.fleet.map;
     let [_, _, w, h] = map.rect;
     let room = stage_width(w, map.fit.fraction);
-    let size = if hub {
-        hub_size
-    } else if matches!(p.kind, Kind::You | Kind::App) {
-        74.
-    } else {
-        64.
-    };
+    let size = if hub { hub_size } else { 64. };
     let sub = detail(s, th, p);
     let title = if hub {
         brand::geist(21., 520., 27.)
@@ -665,12 +665,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], hub_size: f32, solo
     let art = if hub {
         brand::construct(th, size).key("map-construct")
     } else {
-        let route = link_of(s.store.flows.as_ref(), &p.node)
-            .and_then(|l| l.route)
-            .or_else(|| p.machine.as_ref().and_then(|m| m.machine.route));
-        brand::fleet(node_art(p, route))
-            .size(size, size)
-            .opacity(if p.online { 1. } else { 0.45 })
+        node_art(s, p)
     };
     let node = p.node.clone();
     let focus = node.clone();
@@ -882,6 +877,14 @@ fn side_card(s: &State, th: &Theme, w: f32, h: f32) -> El {
     )
 }
 
+fn viewer_title(th: &Theme, name: String) -> El {
+    row()
+        .center_y()
+        .gap(space::X3)
+        .child(brand::MachineIcon::viewer(109.).key("map-viewer-art"))
+        .child(text::clipped(th, name, text::READ_STRONG).color(th.ink).shrink())
+}
+
 fn you_card(s: &State, th: &Theme) -> El {
     let link = link_of(s.store.flows.as_ref(), &Node::You);
     col()
@@ -889,7 +892,7 @@ fn you_card(s: &State, th: &Theme) -> El {
         .w_full()
         .padding(space::X4)
         .gap(space::X2)
-        .child(text::line(th, super::you_name(s), text::READ_STRONG).color(th.ink))
+        .child(viewer_title(th, super::you_name(s)))
         .child(text::caption(th, th.tr("You are here")))
         .child(text::caption(
             th,
@@ -917,7 +920,7 @@ fn app_card(s: &State, th: &Theme, id: &ftll_protocol::machine::DeviceId) -> El 
         .w_full()
         .padding(space::X4)
         .gap(space::X2)
-        .child(text::line(th, d.name.clone(), text::READ_STRONG).color(th.ink))
+        .child(viewer_title(th, d.name.clone()))
         .child(text::caption(th, th.tr("App")))
         .child(text::caption(th, scopes))
         .child(text::caption(

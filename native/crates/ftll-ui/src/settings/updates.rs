@@ -285,7 +285,7 @@ fn control(th: &Theme, updates: &Updates) -> El {
 ///
 /// Motion (A1): as the machines follow the commander, each takes its turn down the list (`turn`
 /// seconds): its state and version change as words then, not all at once.
-fn machine_row(th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -> El {
+fn machine_row(s: &State, th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -> El {
     let in_turn = |key: String, words: El| {
         let words = motion::words(th, words);
         if turn > 0.0 {
@@ -309,11 +309,16 @@ fn machine_row(th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -
     } else {
         (Mark::Idle, th.tr("Follows the construct").to_owned())
     };
-    let mut name = col()
-        .grow(1.0)
-        .shrink()
-        .gap(2.0)
-        .child(text::line(th, &machine.name, text::UI_STRONG).color(th.ink));
+    let member = crate::machines::fleet(s).and_then(|f| f.machine(id));
+    let icon = member.map_or(ftll_design::theme::brand::MachineIcon::Terminal, |m| {
+        crate::machines::view::machine_icon(s, m)
+    });
+    let display = member.map_or(machine.name.as_str(), |m| m.machine.display_name());
+    let mut name = col().grow(1.0).shrink().gap(2.0).child(
+        text::clipped(th, display, text::UI_STRONG)
+            .help(display)
+            .color(th.ink),
+    );
     if let Some(error) = &machine.error {
         name = name.child(text::para(th, error, text::UI).color(th.ink3));
     }
@@ -325,6 +330,7 @@ fn machine_row(th: &Theme, current: &str, machine: &MachineVersion, turn: f32) -
             .py(space::X3)
             .gap(space::X3)
             .center_y()
+            .child(icon.icon(34.).key(format!("update-machine-art-{id}")))
             .child(name)
             .child(
                 row()
@@ -446,7 +452,13 @@ pub fn page(s: &State, th: &Theme, settings: Vec<El>) -> Vec<El> {
                 .iter()
                 .enumerate()
                 .map(|(n, machine)| {
-                    machine_row(th, &status.current, machine, (n as f32 * ROW_TURN).min(MOST_WAIT))
+                    machine_row(
+                        s,
+                        th,
+                        &status.current,
+                        machine,
+                        (n as f32 * ROW_TURN).min(MOST_WAIT),
+                    )
                 })
                 .collect(),
         ));

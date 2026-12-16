@@ -2,7 +2,7 @@
 //! Failures stay visible. Details holds load history and healthy services.
 
 use crate::i18n::Translate;
-use ftll_design::theme::brand;
+use ftll_design::theme::brand::{self, MachineIcon};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
 use rune::{El, ScrollSpec, col, el, row, text_input};
@@ -77,7 +77,7 @@ fn arrival(s: &State, th: &Theme) -> El {
         Some(f) => (
             el().size(175., 175.)
                 .center()
-                .child(brand::fleet(brand::FleetArt::Direct).size(84., 84.)),
+                .child(MachineIcon::Mac.node(175.).key("machines-first-mac")),
             if f.admin {
                 th.tr("Add your first machine")
             } else {
@@ -652,15 +652,44 @@ fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: run
 }
 
 /// A label typed by an admin can match a job but cannot identify hardware.
-pub(crate) fn hardware(m: &FleetMachine) -> String {
+fn model(m: &FleetMachine) -> Option<&str> {
     m.host
-        .as_ref()
-        .and_then(|h| h.labels.iter().find(|l| l.detected && l.key == "hardware"))
-        .and_then(|l| l.value.as_deref())
-        .map_or_else(
-            || format!("{} {}", os_name(&m.machine.os), m.machine.arch),
-            |name| name.replace('-', " "),
-        )
+        .as_ref()?
+        .labels
+        .iter()
+        .find(|l| l.detected && l.key == "hardware")?
+        .value
+        .as_deref()
+}
+
+pub(crate) fn hardware(m: &FleetMachine) -> String {
+    model(m).map_or_else(
+        || format!("{} {}", os_name(&m.machine.os), m.machine.arch),
+        |name| name.replace('-', " "),
+    )
+}
+
+/// A route or a display name can change without changing the device. Prefer
+/// the rental record and detected labels, then the reported OS and duties.
+pub(crate) fn machine_icon(s: &State, m: &FleetMachine) -> MachineIcon {
+    let host = m.host.as_ref();
+    if crate::boat::rented_as(s, &m.machine.id).is_some()
+        || host.is_some_and(|h| {
+            h.labels
+                .iter()
+                .any(|l| l.detected && l.key == "provider" && l.value.as_deref() == Some("boat"))
+        })
+    {
+        MachineIcon::Vm
+    } else if model(m).is_some_and(|family| family.starts_with("MacBook")) {
+        MachineIcon::Mac
+    } else if m.machine.os == "macos" {
+        MachineIcon::Studio
+    } else if host.is_some_and(|h| h.roles.build || h.roles.devices) {
+        MachineIcon::Server
+    } else {
+        MachineIcon::Terminal
+    }
 }
 
 pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
@@ -701,12 +730,10 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         format!("{system} · {}", th.tr("Satellite"))
     };
     let inspector = crate::fleet::map::shown(s);
-    let system_line = || {
-        text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
-            .help(kind.clone())
-            .color(th.ink2)
-            .shrink()
-    };
+    let system_line = text::clipped(th, kind.clone(), brand::geist(13., 400., 20.))
+        .help(kind)
+        .color(th.ink2)
+        .shrink();
     let head = row()
         .w_full()
         .h(size::CONTROL)
@@ -728,7 +755,6 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             crate::boat::rented_as(s, &machine.id)
                 .map(|_| parts::chip(th, "Boat", false, Look::Rest).key(format!("machine-boat-{id}"))),
         )
-        .children((!inspector).then(system_line))
         .child(el().grow(1.0));
     let open = s.machines.details.contains(&id);
     let load_words = if !online {
@@ -934,6 +960,7 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         .then(|| crate::fleet::view::roles(s, th, m, fleet(s).is_some_and(|f| f.admin)))
         .flatten();
     let mut strip = None;
+    let setup = roles.as_ref().is_some_and(|r| r.setting_up);
     if let Some(r) = roles {
         facts = facts.children(r.exceptions);
         details.extend(r.details);
@@ -1128,6 +1155,20 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         None if is_rented => theme::motion::folded(foot.key(format!("machine-foot-{id}"))),
         None => foot,
     };
+    let node_size = if inspector || open || machine.diverged.is_some() {
+        109.
+    } else if setup {
+        96.
+    } else {
+        72.
+    };
+    let art = if home && !setup {
+        brand::construct(th, node_size * 0.72)
+    } else {
+        machine_icon(s, m).node(node_size)
+    };
+    // Reserve the expanded artwork's width so Details stays put as the icon grows.
+    let slot = if home { 109. * 0.72 } else { 109. * 0.55 };
     let card = col()
         .key(format!("machine-{id}"))
         .role("group")
@@ -1136,7 +1177,14 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
         .pt(17.)
         .pb(space::X3)
         .gap(16.)
-        .child(col().w_full().child(head).children(inspector.then(system_line)))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::X3)
+                .child(el().w(slot).center().child(art.key(format!("machine-art-{id}"))))
+                .child(col().grow(1.).shrink().w(0.).child(head).child(system_line)),
+        )
         .children(strip)
         .child(facts.gap(space::X2).child(figures))
         // Boat machines (V1): a rented machine's provider side, beside its FTLL health above.

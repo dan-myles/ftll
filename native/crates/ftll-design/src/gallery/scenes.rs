@@ -725,7 +725,7 @@ scenes! {
             .child(brand::construct(th, 360.))
             .child(brand::maya(th, 205.)))),
     "brand/network-devices" => |th, _, _| {
-        use crate::theme::onboarding::Device::*;
+        use brand::MachineIcon::*;
         hug(th, On::Base, row().gap(space::X6).children([Server, Studio, Mac, Vm, Terminal].map(|device| {
             col().items_center().gap(space::X6).children([128., 84., 48.].map(|size| device.icon(size)))
         })))

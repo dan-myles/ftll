@@ -300,9 +300,38 @@ pub fn devices(s: &mut State) {
     s.fleet.tab = Tab::Devices;
 }
 
+/// Paper's setup examples use a Mac Studio. The build and mirror examples
+/// keep their Linux host with the Android SDK.
+fn setup_studio(s: &mut State) {
+    machines(s);
+    let fleet = s.store.fleet.as_mut().unwrap();
+    let studio = fleet
+        .machines
+        .iter_mut()
+        .find(|m| m.machine.id.as_str() == "studio")
+        .unwrap();
+    studio.machine.os = "macos".into();
+    studio.machine.arch = "aarch64".into();
+    let host = studio.host.as_mut().unwrap();
+    host.labels = labels(&[
+        ("os", Some("macos"), true),
+        ("arch", Some("arm64"), true),
+        ("hardware", Some("Mac-Studio"), true),
+        ("xcode", Some("16.4"), true),
+        ("android-sdk", Some("35"), true),
+        ("simlock", Some("0.11.0"), true),
+    ]);
+    for c in &mut host.capabilities {
+        if matches!(c.key.as_str(), "xcode" | "ios") {
+            c.state = CapState::Available;
+            c.reason = None;
+        }
+    }
+}
+
 /// studio is a device host without Simlock: its tile offers to set it up.
 pub fn simlock_missing(s: &mut State) {
-    machines(s);
+    setup_studio(s);
     if let Some(fleet) = s.store.fleet.as_mut()
         && let Some(studio) = fleet
             .machines
@@ -334,7 +363,7 @@ fn caps(entries: &[(&str, CapState, Option<&str>, Option<&str>)]) -> Vec<Capabil
 
 /// `studio`'s Baku as `baku` says, 3D on.
 fn studio_baku(s: &mut State, baku: (CapState, Option<&str>)) {
-    machines(s);
+    setup_studio(s);
     if let Some(fleet) = s.store.fleet.as_mut()
         && let Some(host) = fleet
             .machines
@@ -377,12 +406,12 @@ fn studio_baku(s: &mut State, baku: (CapState, Option<&str>)) {
     }
 }
 
-/// A Linux machine installing Baku by itself.
+/// A Mac Studio installing Baku by itself.
 pub fn baku_installing(s: &mut State) {
     studio_baku(s, (CapState::Installing, Some("Installing Baku")));
 }
 
-/// A Linux machine whose Baku install failed, with Retry.
+/// A Mac Studio whose Baku install failed, with Retry.
 pub fn baku_failed(s: &mut State) {
     studio_baku(s, (CapState::Failed, Some("the download failed (HTTP 503)")));
 }

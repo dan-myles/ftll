@@ -429,6 +429,10 @@ pub const SCENES: &[Scene] = &[
     ("machines-map-four", crate::fleet::map::scenes::four),
     ("machines-list", crate::fleet::map::scenes::list),
     ("machines-map-node", crate::fleet::map::scenes::node),
+    ("machines-map-viewer", |s| {
+        crate::fleet::map::scenes::four(s);
+        s.map_select(Some(crate::fleet::map::Node::You));
+    }),
     ("machines-map-link", crate::fleet::map::scenes::link),
     ("machines-map-quiet", crate::fleet::map::scenes::quiet),
     ("machines-map-one", crate::fleet::map::scenes::one),

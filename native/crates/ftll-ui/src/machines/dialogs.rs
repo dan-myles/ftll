@@ -3,6 +3,7 @@
 //! device, and connecting this app to another commander by pasting a link.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::MachineIcon;
 use ftll_protocol::link::Role;
 use rune::{El, Key, KeyEvent, Tx, col, el, row, text_input};
 
@@ -266,7 +267,14 @@ fn approve(s: &State, th: &Theme) -> Option<El> {
             .label(localized!(th, "Let {} join?", "¿Permitir que se una {}?", device.name))
             .w(size::DIALOG)
             .gap(space::X4)
-            .child(title(th, localized!(th, "Let {} join?", "¿Permitir que se una {}?", device.name)))
+            .child(row().center_y().gap(space::X3)
+                .child(if device.role == Role::Client {
+                    MachineIcon::viewer(96.)
+                } else {
+                    // A pending satellite hasn't reported its hardware yet.
+                    MachineIcon::Studio.node(96.)
+                }.key("approve-device-art"))
+                .child(title(th, localized!(th, "Let {} join?", "¿Permitir que se una {}?", device.name)).shrink()))
             .child(
                 text::para(
                     th,

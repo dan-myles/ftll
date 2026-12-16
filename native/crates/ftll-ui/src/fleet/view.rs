@@ -187,6 +187,8 @@ pub fn tab_line(s: &State, th: &Theme) -> Option<String> {
 pub struct Roles {
     /// Threads, Builds, Devices, 3D and Draining, always all five, so tiles in a row match.
     pub strip: El,
+    /// The tile is also the setup view for this host.
+    pub setting_up: bool,
     /// Only while it holds: host problems, a tool to set up, 3D installing or failed.
     pub exceptions: Vec<El>,
     /// What this machine can't do and why, then its labels.
@@ -442,9 +444,12 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
                 .child(text::caption(th, problem.clone()).color(th.ink).shrink()),
         ));
     }
-    if admin && r.devices {
-        exceptions.extend(setup(s, th, machine, host, Tool::Simlock));
-    }
+    let simlock = (admin && r.devices)
+        .then(|| setup(s, th, machine, host, Tool::Simlock))
+        .flatten();
+    let setting_up =
+        simlock.is_some() || failed || retrying || baku.is_some_and(|b| b.state == CapState::Installing);
+    exceptions.extend(simlock);
     if failed {
         let cause = baku.and_then(|b| b.reason.clone()).unwrap_or_default();
         let id = machine.clone();
@@ -511,6 +516,7 @@ pub fn roles(s: &State, th: &Theme, m: &FleetMachine, admin: bool) -> Option<Rol
         );
     }
     Some(Roles {
+        setting_up,
         strip,
         exceptions,
         details,

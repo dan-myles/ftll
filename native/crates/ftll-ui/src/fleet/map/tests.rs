@@ -83,6 +83,8 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
         "map-node-commander",
         "map-node-m-studio",
         "map-node-m-pi",
+        "map-art-m-pi-Terminal",
+        "map-art-m-studio-Server",
         "map-node-you",
         "map-link-m-studio",
         "map-route-m-studio",
@@ -248,6 +250,22 @@ fn under_reduce_motion_nothing_travels_and_rates_stay_as_figures() {
     let studio = super::link_of(rt.state.store.flows.as_ref(), &Node::Machine("studio".into())).unwrap();
     assert_eq!(super::view::stroke_of(studio.route), super::view::Stroke::Dashed);
     assert_eq!(text(&rt, "map-link-m-studio").as_deref(), Some("4.2 MB/s"));
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect
+    };
+    for (peer, icon) in [("you", "Mac"), ("m-boat-3f9a2c", "Vm")] {
+        let [x, y, w, h] = rect(&format!("map-link-{peer}"));
+        let [a, b, c, d] = rect(&format!("map-art-{peer}-{icon}"));
+        assert!(
+            x + w <= a || a + c <= x || y + h <= b || b + d <= y,
+            "{peer} covers its rate"
+        );
+    }
     // With the inspector open, only the dots fit. Each has a name on hover.
     for kind in FlowKind::ALL {
         let (x, y) = rt.find(&format!("map-filter-{kind:?}")).unwrap();
@@ -304,6 +322,56 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
     );
     press(&mut rt, "map-node-ghost");
     assert!(rt.state.machines.pair.is_some());
+}
+
+#[test]
+fn devices_keep_their_art_across_routes_and_open_the_matching_inspector() {
+    use ftll_protocol::machine::Route;
+    let (mut rt, _) = runtime(scenes::four, true);
+    let check = |rt: &Runtime<State>, key: &str, size: f32| {
+        let rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect;
+        assert!(
+            (rect[2] - size).abs() < 0.6 && (rect[3] - size).abs() < 0.6,
+            "{key} {rect:?}"
+        );
+    };
+    check(&rt, "map-art-m-forge-Server", 72.6);
+    check(&rt, "map-art-m-studio-Studio", 72.6);
+    check(&rt, "map-art-m-boat-3f9a2c-Vm", 72.6);
+    check(&rt, "map-art-you-Mac", 76.56);
+    rt.update(|s, _| {
+        let mut fleet = s.store.fleet.clone().unwrap();
+        let studio = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+            .unwrap();
+        studio.machine.label = Some("boat-7".into());
+        studio.machine.route = Some(Route::Relayed);
+        let flow = s
+            .store
+            .flows
+            .as_mut()
+            .unwrap()
+            .links
+            .iter_mut()
+            .find(|l| l.peer == ftll_protocol::flows::Peer::Machine(studio.machine.id.clone()))
+            .unwrap();
+        flow.route = studio.machine.route;
+        crate::machines::scenes::with_fleet(s, fleet);
+    });
+    rt.frame(0.);
+    check(&rt, "map-art-m-studio-Studio", 72.6);
+    press(&mut rt, "map-node-m-studio");
+    check(&rt, "machine-art-studio", 59.95);
+    press(&mut rt, "map-side-close");
+    press(&mut rt, "map-node-you");
+    check(&rt, "map-viewer-art", 63.22);
 }
 
 #[test]

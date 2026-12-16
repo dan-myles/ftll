@@ -4,6 +4,7 @@
 
 use ftll_client::role::Role;
 use ftll_client::this_mac::Footprint;
+use ftll_design::theme::brand::MachineIcon;
 use rune::{El, col, el, row};
 
 use crate::app::State;
@@ -618,8 +619,39 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             ],
         )];
     };
-    vec![
-        super::view::card(th, th.tr("This Mac"), role_lines(s, th, footprint)),
+    let icon = if ["Mac Studio", "Mac mini", "Mac Pro", "iMac"]
+        .iter()
+        .any(|model| footprint.device.starts_with(model))
+    {
+        MachineIcon::Studio
+    } else {
+        MachineIcon::Mac
+    };
+    let mut cards = vec![
+        super::view::card(
+            th,
+            th.tr("This Mac"),
+            vec![
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(space::X3)
+                    .py(space::X3)
+                    .child(icon.icon(90.).key("this-mac-art"))
+                    .child(
+                        col()
+                            .w(0.)
+                            .grow(1.)
+                            .shrink()
+                            .children((!footprint.device.is_empty()).then(|| {
+                                text::para(th, &footprint.device, text::UI_STRONG)
+                                    .px(space::X5)
+                                    .color(th.ink)
+                            }))
+                            .children(role_lines(s, th, footprint)),
+                    ),
+            ],
+        ),
         // Connection lamp (O2): the same facts the lamp's card has.
         super::view::card(
             th,
@@ -641,5 +673,9 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             &localized!(th, "Remove FTLL from this Mac", "Quitar FTLL de este Mac"),
             vec![remove_body(s, th, footprint)],
         ),
-    ]
+    ];
+    if mac.changing || mac.confirming {
+        cards.extend(super::view::fleet_rows(s, th, false));
+    }
+    cards
 }

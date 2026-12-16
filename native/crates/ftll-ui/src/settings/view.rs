@@ -303,37 +303,37 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
         // The page's title already names Machines: its first rows sit under a rule, no heading.
-        Page::Machines => out.extend([rows(
-            th,
-            vec![
-                // Dogfood follow-ups (F3): who can reach the commander, changed here.
-                col()
-                    .key("settings-reach")
-                    .w_full()
-                    // On the same inset as the rows below it.
-                    .px(space::X1)
-                    .py(space::X3)
-                    .gap(space::X3)
-                    .child(text::line(th, th.tr("Who can reach this construct"), text::UI_STRONG).color(th.ink))
-                    .child(crate::machines::reach::control(s, th)),
-                action_row(
+        Page::Machines => {
+            out.extend(fleet_rows(s, th, true));
+            out.push(rows(
                 th,
-                th.tr("Open Machines"),
-                th.tr("Pair machines, see their load and backend, approve devices and connect to another construct."),
-                theme::button(th, "settings-open-machines", th.tr("Open"), Tone::Secondary).on_press(
-                    |s: &mut State| {
-                        s.close_settings();
-                        s.open_machines();
-                    },
-                ),
-            ),
-            ],
-        )]
-        .into_iter()
-        // Boat machines (V1): the key, the limits and the spend.
-        .chain(crate::boat::view::settings_card(s, th))
-        // Whatever else the page's schema holds.
-        .chain(schema_cards(s, th, page))),
+                vec![
+                    // Dogfood follow-ups (F3): who can reach the commander, changed here.
+                    col()
+                        .key("settings-reach")
+                        .w_full()
+                        // On the same inset as the rows below it.
+                        .px(space::X1)
+                        .py(space::X3)
+                        .gap(space::X3)
+                        .child(text::line(th, th.tr("Who can reach this construct"), text::UI_STRONG).color(th.ink))
+                        .child(crate::machines::reach::control(s, th)),
+                    action_row(
+                        th,
+                        th.tr("Open Machines"),
+                        th.tr("Pair machines, see their load and backend, approve devices and connect to another construct."),
+                        theme::button(th, "settings-open-machines", th.tr("Open"), Tone::Secondary).on_press(
+                            |s: &mut State| {
+                                s.close_settings();
+                                s.open_machines();
+                            },
+                        ),
+                    ),
+                ],
+            ));
+            out.extend(crate::boat::view::settings_card(s, th));
+            out.extend(schema_cards(s, th, page));
+        }
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
@@ -455,6 +455,95 @@ fn unit_for(unit: &'static str, n: i64) -> &'static str {
         ("minutes", 1) => "minute",
         _ => unit,
     }
+}
+
+/// The live fleet in Settings. Role changes and removal show the same machines
+/// for context, without links that would leave the confirmation.
+pub(super) fn fleet_rows(s: &State, th: &Theme, interactive: bool) -> Option<El> {
+    use crate::fleet::map::Node;
+    use crate::machines::view::{machine_icon, route_words};
+    use ftll_design::theme::brand;
+    use ftll_protocol::machine::MachineStatus;
+
+    let fleet = crate::machines::fleet(s)?;
+    if fleet.machines.is_empty() {
+        return None;
+    }
+    let members = fleet
+        .machines
+        .iter()
+        .map(|m| {
+            let machine = &m.machine;
+            let id = &machine.id;
+            let name = machine.display_name();
+            let home = fleet.home.as_ref() == Some(id);
+            let icon = machine_icon(s, m);
+            let (art, role) = if home {
+                (brand::construct(th, 72. * 0.72), th.tr("Construct"))
+            } else {
+                let role = if icon == brand::MachineIcon::Vm {
+                    th.tr("Boat VM")
+                } else if m.host.as_ref().is_some_and(|h| h.roles.build) {
+                    th.tr("Build machine")
+                } else {
+                    th.tr("Satellite")
+                };
+                (icon.node(72.), role)
+            };
+            let route = if machine.status == MachineStatus::Online {
+                machine.route.map_or(th.tr("Linked"), |r| th.tr(route_words(r)))
+            } else {
+                th.tr("Offline")
+            };
+            let line = row()
+                .key(format!("settings-machine-{id}"))
+                .w_full()
+                .center_y()
+                .gap(space::X3)
+                .child(
+                    el().size(72., 72.)
+                        .center()
+                        .child(art.key(format!("settings-machine-art-{id}"))),
+                )
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .w(0.)
+                        .child(text::clipped(th, name, text::UI_STRONG).color(th.ink))
+                        .child(text::caption(th, role).color(th.ink3)),
+                )
+                .child(text::caption(th, route).color(th.ink2));
+            if !interactive {
+                return line;
+            }
+            let node = if home {
+                Node::Commander
+            } else {
+                Node::Machine(id.clone())
+            };
+            theme::motion::hover(
+                line.role("button")
+                    .label(format!("{name}, {role}, {route}"))
+                    .hit()
+                    .focusable(true)
+                    .press_on_return()
+                    .child(parts::glyph_sized(parts::Glyph::Chevron, th.ink3, size::MARK)),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| {
+                s.close_settings();
+                s.open_machines();
+                s.fleet_tab(crate::fleet::Tab::Map);
+                s.map_select(Some(node.clone()));
+            })
+        })
+        .collect();
+    Some(if interactive {
+        rows(th, members).key("settings-fleet")
+    } else {
+        card(th, th.tr("Machines"), members)
+    })
 }
 
 /// Rows under a rule with no heading, where the page title already names them.

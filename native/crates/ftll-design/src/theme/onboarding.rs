@@ -207,27 +207,9 @@ impl Diagram {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Device {
-    Server,
-    Studio,
-    Terminal,
-    Mac,
-    Vm,
-}
+use brand::MachineIcon as Device;
 
 impl Device {
-    pub(crate) fn icon(self, size: f32) -> El {
-        match self {
-            Self::Mac => layer!("particle-mac"),
-            Self::Server => layer!("particle-server"),
-            Self::Studio => layer!("particle-studio"),
-            Self::Terminal => layer!("particle-terminal"),
-            Self::Vm => layer!("particle-vm"),
-        }
-        .size(size, size)
-    }
-
     fn at(self, x: f32, y: f32, size: f32) -> El {
         self.icon(size).absolute(x - size / 2., y - size / 2.)
     }

@@ -423,6 +423,11 @@ stays down. A page's first rows sit under a rule without a heading when the titl
 names them. Steppers read their value as a figure, singular for one ("1 build").
 
 Machines opens on Map. The construct sits in the middle, with satellites and paired apps around it.
+Settings, the map and the machine cards share the five satin device images from onboarding.
+Viewers and MacBooks use the laptop. Other Macs use the Studio, Boat rentals use the VM,
+and other machines use the server for build or device hosts and the terminal for workers.
+The route changes the link while the device keeps its image. In Settings, selecting a machine
+opens its inspector on the map.
 One static dither field fills the map below the tabs. Opaque cards and readouts shield the text.
 Routes stop at the edge of the Construct. A quiet link shows a dot in place of its rate.
 Hover either for the route and round trip, or press it for lane rates. Arrow keys move

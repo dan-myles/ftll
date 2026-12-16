@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 4] = [
 ];
 
 /// The machine names' column; the tools share what is left, equally.
-const NAMES: f32 = 104.0;
+const NAMES: f32 = 128.0;
 /// Motion (A1): how far behind the row above a row's switches follow a default that flips, and
 /// the most any row waits, so a long fleet still settles in a beat.
 const ROW_TURN: f32 = 0.04;
@@ -184,11 +184,22 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X2)
             .border_sides(theme::glass::BOTTOM, th.line)
             .child(
-                el().w(NAMES).child(
-                    text::clipped(th, m.machine.name.clone(), text::UI_STRONG)
-                        .key(format!("worker-tools-name-{id}"))
-                        .color(th.ink),
-                ),
+                row()
+                    .w(NAMES)
+                    .center_y()
+                    .gap(space::X2)
+                    .child(
+                        crate::machines::view::machine_icon(s, m)
+                            .icon(42.)
+                            .key(format!("worker-tools-art-{id}")),
+                    )
+                    .child(
+                        text::clipped(th, m.machine.display_name(), text::UI_STRONG)
+                            .key(format!("worker-tools-name-{id}"))
+                            .help(m.machine.display_name())
+                            .shrink()
+                            .color(th.ink),
+                    ),
             );
         let channels = crate::fleet::view::channels(s, th, &id, &host, admin);
         let turn = (row_n as f32 * ROW_TURN).min(MOST_WAIT);

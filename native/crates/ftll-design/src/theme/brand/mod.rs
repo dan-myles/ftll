@@ -159,23 +159,41 @@ pub fn symbol(_th: &Theme, size: f32) -> El {
     image(p).size(size, size)
 }
 
-/// Paper's fleet artwork. Only the links and traffic depend on live samples.
-#[derive(Clone, Copy)]
-pub enum FleetArt {
-    Field,
-    Direct,
-    Relay,
-    Viewer,
+pub fn fleet_field() -> El {
+    el().role("presentation").pixels(artwork!("fleet-field"))
 }
 
-pub fn fleet(art: FleetArt) -> El {
-    let pixels = match art {
-        FleetArt::Field => artwork!("fleet-field"),
-        FleetArt::Direct => artwork!("fleet-direct"),
-        FleetArt::Relay => artwork!("fleet-relay"),
-        FleetArt::Viewer => artwork!("fleet-viewer"),
-    };
-    el().role("presentation").pixels(pixels)
+/// Paper's MachineIcon, NetworkNode and RouteIcon share one decoded image per device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineIcon {
+    Mac,
+    Server,
+    Studio,
+    Terminal,
+    Vm,
+}
+
+impl MachineIcon {
+    pub fn icon(self, size: f32) -> El {
+        let pixels = match self {
+            Self::Mac => artwork!("../onboarding/particle-mac"),
+            Self::Server => artwork!("../onboarding/particle-server"),
+            Self::Studio => artwork!("../onboarding/particle-studio"),
+            Self::Terminal => artwork!("../onboarding/particle-terminal"),
+            Self::Vm => artwork!("../onboarding/particle-vm"),
+        };
+        el().role("presentation").pixels(pixels).size(size, size)
+    }
+
+    /// NetworkNode sizes its artwork within a larger layout box. A viewer gets
+    /// a slightly larger Mac than a Mac running work.
+    pub fn node(self, size: f32) -> El {
+        self.icon(size * 0.55)
+    }
+
+    pub fn viewer(size: f32) -> El {
+        Self::Mac.icon(size * 0.58)
+    }
 }
 
 /// Paper uses a separate pixel drawing for compact avatars. The larger wisp

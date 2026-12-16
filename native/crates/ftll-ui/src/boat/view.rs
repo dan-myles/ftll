@@ -6,6 +6,7 @@
 //! to it, a failure if any, and its actions or the confirm that says what happens to running work.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::MachineIcon;
 use ftll_protocol::provision::{Provider, Rented};
 use rune::{El, col, el, row, text_input};
 
@@ -590,6 +591,7 @@ pub fn section(s: &State, th: &Theme, width: f32) -> Option<El> {
         .w_full()
         .gap(space::X3)
         .center_y()
+        .child(MachineIcon::Vm.node(100.).key("boat-fleet-art"))
         // Motion (A1): the spend changes as words; the chip fades in once past 80% and out under.
         .child(
             col().key("boat-spend").child(theme::motion::words(
@@ -691,33 +693,39 @@ pub fn settings_card(s: &State, th: &Theme) -> Option<El> {
     } else {
         localized!(th, "Not connected", "Sin conectar")
     };
-    rows.push(
-        col()
-            .key("boat-connection")
-            .w_full()
-            .px(space::X1)
-            .py(space::X3)
-            .gap(space::X1)
-            // Motion (A1): connecting or disconnecting changes the line as words.
-            .child(row().key("boat-connection-line").w_full().child(theme::motion::words(
+    let connection = col()
+        .key("boat-connection")
+        .grow(1.).shrink().w(0.)
+        .px(space::X1)
+        .py(space::X3)
+        .gap(space::X1)
+        // Motion (A1): connecting or disconnecting changes the line as words.
+        .child(row().key("boat-connection-line").w_full().child(theme::motion::words(
+            th,
+            row()
+                .key(format!("boat-connection-line.{}", p.connected))
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, if p.connected { Status::Online } else { Status::Offline }))
+                .child(text::para(th, state_line, text::UI_STRONG).color(th.ink).shrink()),
+        )))
+        .children(p.reference.clone().map(|r| text::caption(th, r).key("boat-reference").color(th.ink3)))
+        .children(p.vault.clone().map(|v| text::para(th, v, text::UI).key("boat-vault").color(th.ink)))
+        .child(
+            text::caption(
                 th,
-                row()
-                    .key(format!("boat-connection-line.{}", p.connected))
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, if p.connected { Status::Online } else { Status::Offline }))
-                    .child(text::line(th, state_line, text::UI_STRONG).color(th.ink)),
-            )))
-            .children(p.reference.clone().map(|r| text::caption(th, r).key("boat-reference").color(th.ink3)))
-            .children(p.vault.clone().map(|v| text::para(th, v, text::UI).key("boat-vault").color(th.ink)))
-            .child(
-                text::caption(
-                    th,
-                    p.scope.clone().unwrap_or_else(|| localized!(th, "Scope not reported: Boat shows it only to keys with account.read, which FTLL doesn't ask for", "Alcance no informado: Boat solo lo muestra a claves con account.read, que FTLL no pide")),
-                )
-                .color(th.ink3),
-            ),
+                p.scope.clone().unwrap_or_else(|| localized!(th, "Scope not reported: Boat shows it only to keys with account.read, which FTLL doesn't ask for", "Alcance no informado: Boat solo lo muestra a claves con account.read, que FTLL no pide")),
+            )
+            .color(th.ink3),
+        );
+    rows.push(
+        row()
+            .w_full()
+            .center_y()
+            .gap(space::X3)
+            .child(MachineIcon::Vm.node(92.).key("boat-account-art"))
+            .child(connection),
     );
     // Motion (A1): the key's form unfolds (Replace key) and folds away once a key is in. Late: it
     // is tall, so its words show once the rows it pushes are past, never under them.

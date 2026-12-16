@@ -1105,6 +1105,27 @@ fn settings_has_a_time_before_its_first_tick_and_stops_ticking_when_closed() {
 }
 
 #[test]
+fn settings_opens_the_selected_machine_in_the_map() {
+    let (mut rt, _, _) = runtime(super::scenes::machines);
+    rt.settle_all();
+    press(&mut rt, "settings-machine-studio");
+    rt.settle_all();
+    assert!(rt.find("machine-art-studio").is_some());
+    assert!(rt.find("map-side-close").is_some());
+    assert!(!rt.state.sidebar.settings);
+    rt.update(|s, _| s.open_settings_page(Page::Machines));
+    step(&mut rt);
+    rt.settle_all();
+    press(&mut rt, "settings-machine-this-mac");
+    rt.settle_all();
+    assert_eq!(
+        rt.state.fleet.map.selected,
+        Some(crate::fleet::map::Node::Commander)
+    );
+    assert!(rt.find("machine-art-this-mac").is_some());
+}
+
+#[test]
 fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_wins() {
     use ftll_protocol::update::{self as wire, Available, Phase, Status};
     let reply = |status: Status| Ok(Reply::Release(wire::Reply::Status { status }));
