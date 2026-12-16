@@ -262,7 +262,8 @@ fn cleanup_actions_open_the_bound_decision_worker_and_fix_and_wait_for_the_setti
     assert_eq!(rt.state.queue.open.as_deref(), Some("cleanup:activate:1"));
     assert!(!rt.state.feedback.open);
     assert!(rt.find("decision-summary").is_some());
-    press(&mut rt, "queue-option-0");
+    press(&mut rt, "option-cleanup:activate:1-0-0");
+    press(&mut rt, "submit-cleanup:activate:1");
     assert!(
         matches!(recorder.last().1, Command::Queue(ftll_protocol::queue::Command::Answer {
         entry, answer: ftll_protocol::queue::Answer::Text {text}
