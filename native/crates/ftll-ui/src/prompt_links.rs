@@ -131,7 +131,7 @@ pub fn link(project: &ProjectId, prompt: &str) -> String {
 }
 
 impl State {
-    /// A prompt link: a new thread starts, and its draft takes the prompt when it opens.
+    /// Resolve the destination and show the prompt before starting a thread.
     pub fn follow_prompt(&mut self, link: PromptLink) {
         self.prompt_link = Some(Pending::Projects(link));
         self.prompt_poll();
@@ -184,7 +184,7 @@ impl State {
             return;
         };
         if !self.store.shell.projects.iter().any(|p| p.id == project) {
-            self.notice = Some(self.tr("This commander doesn't have the linked project.").into());
+            self.notice = Some(self.tr("This construct doesn't have the linked project.").into());
             return;
         }
         self.sidebar.settings = false;
