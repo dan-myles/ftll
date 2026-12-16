@@ -1524,6 +1524,7 @@ async fn a_prompt_link_changes_the_window_and_leaves_an_unsent_draft() {
     let data = temp.path().canonicalize().unwrap();
     let (up, mut app) = start(&data).await;
     let folder = tempfile::tempdir().unwrap();
+    super::e2e_bootstrap::git(folder.path(), &["init", "-q", "-b", "main"]);
     let Reply::Project { project } = command(
         &mut app,
         Command::ProjectAdd {

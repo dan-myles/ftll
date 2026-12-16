@@ -7,8 +7,8 @@
 //!   `ftll://<key>?relay=…#<code>`) opens Connect to a commander with it filled in. The person
 //!   still presses Connect: a link from outside never pairs this app on its own.
 //!
-//! - N2: `ftll://new?prompt=…&project=…` opens a new thread with the prompt in its draft, never
-//!   sent on its own ([`crate::prompt_links`]).
+//! - N2: `ftll://new?prompt=…&project=…` offers a draft for review before opening a thread.
+//!   It never sends the message ([`crate::prompt_links`]).
 //!
 //! Links come from outside the app, so each is checked before anything acts on it.
 

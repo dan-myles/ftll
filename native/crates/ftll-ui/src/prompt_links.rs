@@ -187,6 +187,10 @@ impl State {
             self.notice = Some(self.tr("This construct doesn't have the linked project.").into());
             return;
         }
+        self.start_draft(project, prompt);
+    }
+
+    pub(crate) fn start_draft(&mut self, project: ProjectId, prompt: String) {
         self.sidebar.settings = false;
         self.machines.open = false;
         self.close_picker();

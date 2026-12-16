@@ -17,6 +17,8 @@ pub struct Ask {
     pub message: String,
     /// What it held up, sent again once the user chose.
     pub retry: Command,
+    /// A reviewed draft belongs only to the create that asked for trust.
+    pub prompt: Option<String>,
 }
 
 fn button(th: &Theme, key: &str, label: &str, tone: Tone, choice: ProjectTrust) -> El {

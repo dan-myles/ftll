@@ -218,6 +218,7 @@ async fn review_project_and_private_input() {
     })
     .await
     .expect("private request in the Inbox");
+    desktop.log_until("ftll-desktop: Dock 1").await;
     desktop.click("main", "rail-inbox").await;
     desktop.wait("main", &format!("private-{key}")).await;
     desktop.click("main", "secret-input").await;

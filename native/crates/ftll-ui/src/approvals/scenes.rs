@@ -367,6 +367,7 @@ pub fn approval_edit_expanded(s: &mut State) {
 pub fn trust(s: &mut State) {
     approval_command(s);
     s.approvals.trust = Some(super::trust::Ask {
+        prompt: None,
         message: "This folder has its own OpenCode config (/Users/you/src/ftll/opencode.json), which can run plugins, MCP servers and formatter commands. FTLL's modes cover the agent's tool actions, not what this config runs.".into(),
         retry: ftll_protocol::Command::MessageSend {
             thread: THREAD.into(),
