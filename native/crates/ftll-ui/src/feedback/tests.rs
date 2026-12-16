@@ -115,6 +115,29 @@ fn the_issues_screen_lists_filters_opens_triages_and_jumps_to_threads() {
     let open = keyed(&rt, "issues-scope-Open");
     press(&mut rt, &open);
     let (fresh, _) = recorder.last();
+    let mut first_page = super::scenes::page();
+    first_page.total = 51;
+    answer(
+        &mut rt,
+        fresh,
+        Reply::Feedback(wire::Reply::Page(Box::new(first_page))),
+    );
+    press(&mut rt, "issues-next");
+    let (next, Command::Feedback(wire::Command::List { query })) = recorder.last() else {
+        panic!("expected the second page");
+    };
+    assert_eq!(query.offset, 50);
+    let mut second = super::scenes::page();
+    second.query = query;
+    second.issues.clear();
+    answer(
+        &mut rt,
+        next,
+        Reply::Feedback(wire::Reply::Page(Box::new(second))),
+    );
+    press(&mut rt, "issues-previous");
+    let (fresh, command) = recorder.last();
+    assert!(matches!(command, Command::Feedback(wire::Command::List {query}) if query.offset == 0));
     answer(&mut rt, fresh, page_reply());
     assert!(rt.find("issue-42").is_some());
 

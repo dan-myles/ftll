@@ -27,7 +27,7 @@ use crate::i18n::Translate;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Page(u64),
-    Cleanup(u64),
+    Cleanup(u64, u64),
     Merge(u64, u64, u64),
     /// An issue's page: the order it was asked in, the issue, and whether it was a change.
     Issue(u64, u64, bool),
@@ -102,6 +102,11 @@ impl State {
         if let Some(seq) = self.feedback.viewing {
             self.ask_feedback(wire::Command::Get { seq }, |n| Asked::Issue(n, seq, false));
         }
+    }
+
+    fn feedback_page(&mut self, offset: u32) {
+        self.feedback.query.offset = offset;
+        self.read_feedback();
     }
 
     pub fn feedback_scope(&mut self, scope: Scope) {
@@ -226,7 +231,7 @@ impl State {
             .feedback
             .asked
             .values()
-            .any(|ask| matches!(ask, Asked::Cleanup(_)))
+            .any(|ask| matches!(ask, Asked::Cleanup(..)))
         {
             return;
         }
@@ -235,8 +240,8 @@ impl State {
         let project = issue.summary.project.clone();
         let enabled = !issue.summary.automatic_cleanup;
         self.feedback.error = None;
-        self.ask_feedback(wire::Command::Cleanup { project, enabled }, |_| {
-            Asked::Cleanup(seq)
+        self.ask_feedback(wire::Command::Cleanup { project, enabled }, |order| {
+            Asked::Cleanup(order, seq)
         });
     }
 
@@ -309,9 +314,9 @@ impl State {
                 }
                 result.is_ok()
             }
-            (Asked::Cleanup(seq), result) => {
+            (Asked::Cleanup(order, seq), result) => {
                 if let Err(error) = result {
-                    if issues.viewing == Some(seq) {
+                    if issues.viewing == Some(seq) && order >= issues.shown_issue {
                         issues.error = Some(error.message.clone());
                     }
                 } else if issues.open {

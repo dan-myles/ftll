@@ -198,6 +198,14 @@ pub(crate) fn sort_menu(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
+fn status_label(th: &Theme, status: Status) -> String {
+    if status == Status::Todo {
+        localized!(th, "To do", "Por hacer")
+    } else {
+        th.tr(status_name(status)).to_owned()
+    }
+}
+
 fn filters(s: &State, th: &Theme) -> El {
     let query = &s.feedback.query;
     let stats = s.feedback.page.as_ref().map(|page| &page.stats);
@@ -236,7 +244,7 @@ fn filters(s: &State, th: &Theme) -> El {
                     theme::button(
                         th,
                         &format!("issues-status-{}", status.name()),
-                        &format!("{}  {n}", th.tr(status_name(status))),
+                        &format!("{}  {n}", status_label(th, status)),
                         tone,
                     )
                     .on_press(move |s: &mut State| s.feedback_status(status))
@@ -456,7 +464,7 @@ fn cleanup_control(s: &State, th: &Theme, issue: &Summary) -> El {
 fn issue_row(s: &State, th: &Theme, issue: &Summary) -> El {
     let p = palette(th);
     let seq = issue.seq;
-    let when = crate::machines::ago(s.language(), s.sidebar.now(), issue.updated);
+    let when = crate::sidebar::threads::ago(s.language(), s.sidebar.now(), issue.updated);
     let mut details = vec![issue.reporter.clone()];
     if issue.reports > 1 {
         details.push(localized!(th, "{} reports", "{} reportes", issue.reports));
@@ -558,6 +566,35 @@ fn list(s: &State, th: &Theme) -> El {
             .color(th.ink3),
         );
     };
+    let offset = page.query.offset;
+    let limit = page.query.limit;
+    let next = offset.saturating_add(limit);
+    if offset > 0 || next < page.total {
+        out = out.child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .children((offset > 0).then(|| {
+                    theme::button(
+                        th,
+                        "issues-previous",
+                        &localized!(th, "Previous", "Anterior"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.feedback_page(offset.saturating_sub(limit)))
+                }))
+                .child(el().grow(1.))
+                .children((next < page.total).then(|| {
+                    theme::button(
+                        th,
+                        "issues-next",
+                        &localized!(th, "Next", "Siguiente"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.feedback_page(next))
+                })),
+        );
+    }
     if page.issues.is_empty() {
         let line = if page.stats.open + page.stats.closed == 0 {
             th.tr("No issues yet. Agents file one when something outside their task gets in the way.")
@@ -657,6 +694,32 @@ fn totals(th: &Theme, stats: &Stats) -> El {
         .collect::<Vec<_>>()
         .join(" · ");
     let open = stats.open;
+    let report_count = match (stats.reports, open) {
+        (1, 1) => localized!(th, "report on 1 issue", "reporte en 1 incidencia"),
+        (_, 1) => localized!(th, "reports on 1 issue", "reportes en 1 incidencia"),
+        _ => localized!(
+            th,
+            "reports across {open} issues",
+            "reportes en {open} incidencias"
+        ),
+    };
+    let workarounds = match (open, stats.with_workaround) {
+        (1, 0) => localized!(
+            th,
+            "The open issue has no workaround.",
+            "La incidencia abierta no tiene solución provisional."
+        ),
+        (1, _) => localized!(
+            th,
+            "The open issue has a workaround.",
+            "La incidencia abierta tiene una solución provisional."
+        ),
+        (_, n) => localized!(
+            th,
+            "{n} of {open} open issues have a workaround.",
+            "{n} de {open} incidencias abiertas tienen una solución provisional."
+        ),
+    };
     col()
         .key("issues-totals")
         .gap(19.)
@@ -681,18 +744,10 @@ fn totals(th: &Theme, stats: &Stats) -> El {
                     p.foreground,
                 ))
                 .child(
-                    text::para(
-                        th,
-                        localized!(
-                            th,
-                            "reports across {open} issues",
-                            "reportes en {open} incidencias"
-                        ),
-                        LABEL,
-                    )
-                    .color(p.muted_foreground)
-                    .grow(1.)
-                    .shrink(),
+                    text::para(th, report_count, LABEL)
+                        .color(p.muted_foreground)
+                        .grow(1.)
+                        .shrink(),
                 ),
         )
         .child(distribution(
@@ -710,19 +765,7 @@ fn totals(th: &Theme, stats: &Stats) -> El {
             stats.reports,
         ))
         .child(heading(th, th.tr("Workarounds")))
-        .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "{} of {open} open issues have a workaround.",
-                    "{} de {open} incidencias abiertas tienen una solución provisional.",
-                    stats.with_workaround
-                ),
-                LABEL,
-            )
-            .color(p.muted_foreground),
-        )
+        .child(text::para(th, workarounds, LABEL).color(p.muted_foreground))
         .child(heading(th, th.tr("Priority")))
         .child(text::line(th, priorities, brand::CODE).color(p.foreground))
         .children((!tags.is_empty()).then(|| text::para(th, tags, LABEL).color(p.muted_foreground)))
@@ -939,7 +982,8 @@ fn inspector(s: &State, th: &Theme, issue: &Issue) -> El {
                     .gap(space::X2)
                     .child(text::line(th, th.tr("Checkout"), LABEL).color(p.muted_foreground))
                     .child(
-                        text::para(th, &c.workspace, brand::CODE)
+                        text::clipped(th, &c.workspace, brand::CODE)
+                            .help(c.workspace.clone())
                             .color(p.foreground)
                             .w_full(),
                     ),
@@ -1065,11 +1109,7 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
         .flex_wrap()
         .children(Status::ALL.into_iter().map(|status| {
             let on = summary.status == status;
-            let title = if status == Status::Todo {
-                localized!(th, "To do", "Por hacer")
-            } else {
-                th.tr(status_name(status)).to_owned()
-            };
+            let title = status_label(th, status);
             theme::button(
                 th,
                 &format!("issue-status-{}", status_name(status)),
@@ -1171,32 +1211,25 @@ fn issue_page(s: &State, th: &Theme, issue: &Issue) -> El {
                     .child(text::para(th, &comment.body, text::READ).color(th.ink))
             }))
             .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .center_y()
-                    .child(
-                        field(
-                            th,
-                            "issue-comment",
-                            th.tr("Comment"),
-                            &s.feedback.comment,
-                            th.tr("Add a comment"),
-                            comment_seat,
-                            State::comment_feedback,
-                        )
-                        .grow(1.0)
-                        .shrink(),
+                field(
+                    th,
+                    "issue-comment",
+                    th.tr("Comment"),
+                    &s.feedback.comment,
+                    th.tr("Add a comment"),
+                    comment_seat,
+                    State::comment_feedback,
+                )
+                .pr(space::X2)
+                .child(
+                    theme::button(
+                        th,
+                        "issue-comment-send",
+                        &localized!(th, "Post", "Publicar"),
+                        Tone::Secondary,
                     )
-                    .child(
-                        theme::button(
-                            th,
-                            "issue-comment-send",
-                            &localized!(th, "Post", "Publicar"),
-                            Tone::Secondary,
-                        )
-                        .on_press(State::comment_feedback),
-                    ),
+                    .on_press(State::comment_feedback),
+                ),
             ),
     )
 }
