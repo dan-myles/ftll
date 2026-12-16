@@ -29,14 +29,19 @@ jobs:
   # check was cancelled after 35 minutes unassigned. Only this workflow uses that runner, and it
   # runs only for tags, nightly.yml and maintainers, never for a pull request.
   # A release's tests are the local gate scripts/release.sh runs; its tag message records the pass.
-  # A tag without that record, naming exactly the tagged commit, never builds. Nightlies (tagged here
-  # by nightly.yml) have no record and skip this.
+  # A stable tag without that record, naming exactly the tagged commit, never builds. Nightlies
+  # create their tag at publish time. Keep the job in both paths: skipping a job also skips
+  # downstream builds, even when the intervening checks ran and passed.
   gate:
-    if: ${{ !inputs.tag }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: The planned nightly names this commit
+        if: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{12}\.g"${GITHUB_SHA:0:7}"$ ]]
       - name: The tag records a local gate passed at this commit
+        if: ${{ !inputs.tag }}
         env:
           REPO: ${{ github.server_url }}/${{ github.repository }}
         run: |
@@ -51,8 +56,6 @@ jobs:
 
   checks:
     needs: gate
-    # After the gate record, or without one for a nightly.
-    if: ${{ !cancelled() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     uses: ./.github/workflows/ci.yml
     with:
       macos_runs_on: '["self-hosted","macOS","ARM64","ftll-release"]'
