@@ -150,6 +150,8 @@ pub struct Timeline {
     dirty: bool,
     pub rows: Vec<Row>,
     pub keys: Vec<String>,
+    /// Leading rows copied from the source when a side conversation forked.
+    pub(super) inherited_rows: usize,
     /// Changes whenever `keys` change other than by appending, for `virtual_rows_version`.
     pub version: u64,
     /// Items done inside a subagent, by the subagent item.
@@ -607,9 +609,22 @@ impl Timeline {
             scan = index + 1;
         }
         let from_row = self.rows.len();
+        // A fork copies the items with fresh run IDs, but only the new conversation
+        // has RunStarted records. Keep this boundary with the virtual rows so typing
+        // or streaming in the fork never has to walk the copied history.
+        let mut inherited =
+            view.thread.forked_from.as_ref().is_some_and(|o| o.side_chat) && self.inherited_rows >= from_row;
+        self.inherited_rows = self.inherited_rows.min(from_row);
         let mut rows = std::mem::take(&mut self.rows);
         let mut folded = Vec::new();
         for (run, items, scan) in &turns {
+            inherited = inherited
+                && match run {
+                    Some(id) => !run_at.contains_key(id),
+                    None => view.items[items[0]]
+                        .started_at
+                        .is_some_and(|at| at < view.thread.created_at),
+                };
             let finished = run
                 .as_ref()
                 .and_then(|run| run_at.get(run).copied())
@@ -623,6 +638,9 @@ impl Timeline {
             });
             let Some(at) = finished else {
                 self.emit(view, expanded, items, 0, &mut rows, &mut folded);
+                if inherited {
+                    self.inherited_rows = rows.len();
+                }
                 continue;
             };
             let open = expanded.contains(&turn_key(&view.runs[at].id));

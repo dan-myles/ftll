@@ -15,7 +15,7 @@ use std::cell::OnceCell;
 
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, Message, sel};
-use objc2_app_kit::{NSApplication, NSMenu, NSSpeechSynthesizer};
+use objc2_app_kit::{NSApplication, NSMenu, NSSpeechBoundary, NSSpeechSynthesizer};
 use objc2_foundation::NSString;
 
 thread_local! {
@@ -49,6 +49,24 @@ impl ftll_ui::speech::Speech for MacSpeech {
         with_synth(|synth| {
             synth.stopSpeaking();
             synth.startSpeakingString(&NSString::from_str(text));
+        });
+    }
+
+    fn rate(&self) -> f32 {
+        with_synth(|synth| synth.rate()).unwrap_or(0.)
+    }
+
+    fn set_rate(&self, words_per_minute: f32) {
+        with_synth(|synth| synth.setRate(words_per_minute));
+    }
+
+    fn pause(&self, paused: bool) {
+        with_synth(|synth| {
+            if paused {
+                synth.pauseSpeakingAtBoundary(NSSpeechBoundary::ImmediateBoundary);
+            } else {
+                synth.continueSpeaking();
+            }
         });
     }
 

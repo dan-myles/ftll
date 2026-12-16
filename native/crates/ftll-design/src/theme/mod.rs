@@ -145,7 +145,9 @@ pub mod radius {
     pub const MESSAGE: f32 = 14.;
     pub const COMPOSER: f32 = MESSAGE;
     pub const BUBBLE: f32 = 11.;
-    pub const SCALE: [f32; 8] = [
+    pub const EXCERPT: f32 = 5.;
+    pub const SCALE: [f32; 9] = [
+        EXCERPT,
         MESSAGE,
         BUBBLE,
         PIXEL,

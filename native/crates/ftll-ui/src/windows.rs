@@ -239,8 +239,15 @@ impl State {
             return false;
         };
         let mut config = Some(config.clone());
+        let side = !matches!(open.first, First::Empty)
+            || self
+                .store
+                .shell
+                .thread(&open.thread)
+                .and_then(|t| t.forked_from.as_ref())
+                .is_some_and(|o| o.side_chat);
         let child = self.thread_window(open);
-        let app = crate::window_app((840.0, 760.0))
+        let app = crate::window_app(if side { (1160., 900.) } else { (840., 760.) })
             .color_scheme(child.keys.remembered.scheme.rune())
             .standard_menus()
             .on_quit_request_with_reason(crate::keys::quit::on_quit_request)
@@ -295,49 +302,81 @@ pub(crate) fn slash_scene(s: &mut State) {
         .sidebar
         .can
         .fork = true;
-    s.composer.set_draft("/");
+    s.composer.set_draft("/si");
     s.composer.popover = Popover::Slash {
-        query: String::new(),
-        selected: 3,
+        query: "si".into(),
+        selected: 0,
     };
 }
 
 pub(crate) fn side_scene(s: &mut State) {
-    crate::thread::scenes::quote_chip(s);
-    s.sidebar.closed = true;
-    if let Some(thread) = s
-        .store
-        .shell
-        .threads
-        .iter_mut()
-        .find(|t| Some(&t.id) == s.selected.as_ref())
-    {
-        thread.status = ftll_protocol::ThreadStatus::Idle;
-        thread.title = "Two drops in a row".into();
-        thread.forked_from = Some(Box::new(ftll_protocol::ForkOrigin {
-            side_chat: true,
-            thread: "t-sqlite".into(),
-            title: "Stream recovery".into(),
-            item: None,
-        }));
-        s.store.threads.get_mut(&thread.id).unwrap().thread = thread.clone();
-        let parent = s
-            .store
-            .shell
-            .threads
-            .iter_mut()
-            .find(|t| t.id.as_str() == "t-sqlite")
-            .unwrap();
-        parent.title = "Stream recovery".into();
-        s.sidebar.list = Default::default();
-    }
-    s.composer
-        .set_draft("What happens if the connection drops twice?");
+    conversation(s, false);
 }
 
 pub(crate) fn nested_scene(s: &mut State) {
-    side_scene(s);
-    s.sidebar.closed = false;
+    conversation(s, true);
+}
+
+fn conversation(s: &mut State, nested: bool) {
+    use crate::thread::scenes::{Script, reply, user};
+    use ftll_protocol::{ForkOrigin, ItemStatus::Completed, RunStatus};
+
+    let (question, answer) = if nested {
+        (
+            "Does this affect folded lines too?",
+            "Yes. Resolve the fold to the nearest visible source line.",
+        )
+    } else {
+        (
+            "> The panes restore their positions separately after a resize.\n\nWhat happens when I resize the window?",
+            "The two panes measure text separately. A wrapped line on one side can move every line below it.",
+        )
+    };
+    Script::default()
+        .run("copied", RunStatus::Completed)
+        .item("before", Completed, user("Keep the cursor in view when the diff changes."))
+        .item("source", Completed, reply("I found the jump in the split view. The two panes restore their positions separately after a resize."))
+        .item("result", Completed, reply("Both panes now follow the same line. I’ll check the behavior at narrow widths."))
+        .run("local", RunStatus::Completed)
+        .item("question", Completed, user(question))
+        .item("answer", Completed, reply(answer))
+        .apply_folded(s, if nested { "Folded lines" } else { "Resize" });
+    let source = "Port the diff view";
+    let parent = if nested { "Resize" } else { source };
+    for thread in &mut s.store.shell.threads {
+        match thread.id.as_str() {
+            "t-stream" => {
+                thread.forked_from = Some(Box::new(ForkOrigin {
+                    side_chat: true,
+                    thread: "t-sqlite".into(),
+                    title: parent.into(),
+                    item: None,
+                }));
+                let view = s.store.threads.get_mut(&thread.id).unwrap();
+                view.thread = thread.clone();
+                // A real fork retains the items but does not replay the original RunStarted.
+                view.runs.remove(0);
+            }
+            "t-sqlite" => {
+                thread.title = parent.into();
+                thread.forked_from = nested.then(|| {
+                    Box::new(ForkOrigin {
+                        side_chat: true,
+                        thread: "t-proto".into(),
+                        title: source.into(),
+                        item: None,
+                    })
+                });
+            }
+            "t-proto" if nested => thread.title = source.into(),
+            _ => {}
+        }
+    }
+    s.transcript.timeline.invalidate();
+    s.transcript.sync(s.store.threads.get(&"t-stream".into()));
+    s.sidebar.list = Default::default();
+    s.sidebar.closed = true;
+    s.sidebar.tabs = s.selected.iter().cloned().collect();
 }
 
 pub(crate) fn window_scene(s: &mut State) {
@@ -495,6 +534,30 @@ mod tests {
                 if typed.is_empty() { "/btw Another" } else { typed }
             );
         }
+    }
+
+    #[test]
+    fn a_nested_side_conversation_keeps_both_halves_when_the_sidebar_takes_the_room() {
+        let mut s = crate::initial();
+        nested_scene(&mut s);
+        let mut rt = runtime(s, &Arc::new(Link::default()));
+        let left = rt.presented("item-before").unwrap().0;
+        let right = rt.presented("item-question").unwrap().0;
+        assert!(left[0] + left[2] <= right[0]);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("2 levels deep"))
+        );
+        rt.update(|s, _| s.toggle_sidebar());
+        rt.frame(1. / 60.);
+        assert!(rt.find("side-history").is_none());
+        for key in ["item-before", "item-question", "item-answer"] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+        rt.click("side-parent");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.selected, Some("t-sqlite".into()));
     }
 
     #[test]

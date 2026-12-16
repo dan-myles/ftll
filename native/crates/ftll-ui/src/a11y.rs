@@ -209,6 +209,8 @@ pub fn step_region(s: &mut State, tx: &mut Tx, step: isize) {
 /// F6 has brought the keyboard to the transcript, which shows its focus ring.
 pub fn scene_transcript_focused(s: &mut State) {
     crate::thread::scenes::diagrams(s);
+    s.sidebar.closed = true;
+    s.sidebar.tabs = s.selected.iter().cloned().collect();
     s.a11y.focus_once = Some(crate::thread::FOCUS_ANCHOR);
 }
 

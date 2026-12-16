@@ -128,6 +128,8 @@ pub enum Glyph {
     Return,
     Shift,
     Stop,
+    Play,
+    Pause,
     Close,
     Paperclip,
     Check,
@@ -144,6 +146,8 @@ impl Glyph {
             Glyph::Plus => "M7 2.8 L7 11.2 M2.8 7 L11.2 7",
             Glyph::Return => "M11 3 L11 7.4 L3.4 7.4 M5.8 5 L3.2 7.4 L5.8 9.8",
             Glyph::Shift => "M7 2.4 L11.4 7 L9 7 L9 11 L5 11 L5 7 L2.6 7 Z",
+            Glyph::Play => "M3.5 1.75 L11.67 7 L3.5 12.25 Z",
+            Glyph::Pause => "M4.5 2 L4.5 12 M9.5 2 L9.5 12",
             Glyph::Stop => "M4.2 4.2 L9.8 4.2 L9.8 9.8 L4.2 9.8 Z",
             Glyph::Close => "M3.6 3.6 L10.4 10.4 M10.4 3.6 L3.6 10.4",
             Glyph::Paperclip => {

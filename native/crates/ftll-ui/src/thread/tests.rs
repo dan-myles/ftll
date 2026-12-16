@@ -2032,6 +2032,12 @@ fn a_settled_selection_offers_quote_which_brings_it_to_the_composer() {
         rt.find("quote-selection").is_some(),
         "the toolbar shows over the selection"
     );
+    press(&mut rt, "copy-selection");
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        "instead of one fold"
+    );
+    assert!(rt.state.composer.contexts.is_empty());
     press(&mut rt, "quote-selection");
     let contexts = &rt.state.composer.contexts;
     assert_eq!(contexts.len(), 1);

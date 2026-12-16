@@ -86,6 +86,14 @@ pub(super) fn view(
     match &item.body {
         TurnItemBody::UserMessage { text: body, .. } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
+            // A quote chip arrives on the wire as a Markdown block quote. Only
+            // split the complete prefix the composer writes, leaving pasted text alone.
+            let quote = body.split_once("\n\n").filter(|(prefix, message)| {
+                !message.is_empty()
+                    && !prefix.is_empty()
+                    && prefix.lines().all(|line| line == ">" || line.starts_with("> "))
+            });
+            let message = quote.map_or(body.as_str(), |(_, message)| message);
             let chief = s.chief_thread() == Some(&view.thread.id) && item.parent.is_none();
             let base = col()
                 .key(format!("bubble-{}", item.id))
@@ -102,7 +110,7 @@ pub(super) fn view(
             .child(
                 // A pasted hash, URL or log line with no break opportunity breaks anywhere
                 // rather than running out of the bubble.
-                text::para(th, body.clone(), text::REPLY)
+                text::para(th, message.to_owned(), text::REPLY)
                     .color(th.ink)
                     .wrap_anywhere()
                     .selectable(true),
@@ -115,6 +123,28 @@ pub(super) fn view(
                 .w_full()
                 .items_end()
                 .hover_group()
+                .children(quote.map(|(prefix, _)| {
+                    let ink = ftll_design::theme::brand::palette(th).chart_3;
+                    let lines = prefix
+                        .lines()
+                        .map(|line| line.strip_prefix("> ").unwrap_or(""))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    col()
+                        .key(format!("quoted-{}", item.id))
+                        .w_full()
+                        .fill(ink.alpha(crate::theme::tint::REASONING))
+                        .border_sides([0., 0., 0., 2.], ink)
+                        .py(10.)
+                        .px(15.)
+                        .mb(18.)
+                        .child(
+                            text::para(th, lines, text::REPLY)
+                                .color(th.ink)
+                                .wrap_anywhere()
+                                .selectable(true),
+                        )
+                }))
                 .child(row().w_full().child(el().grow(1.0)).child(bubble))
                 .children(item.started_at.filter(|_| chief).map(|at| {
                     let time = crate::chief::view::date(at, "%-I:%M %p");
