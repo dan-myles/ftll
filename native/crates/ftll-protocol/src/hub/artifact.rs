@@ -647,6 +647,7 @@ pub enum Reply {
         link: Option<String>,
         expires: Option<crate::Millis>,
         /// How many comments were included in the immutable page.
+        #[serde(default)]
         comments: u32,
     },
     #[serde(rename = "artifact.listing")]

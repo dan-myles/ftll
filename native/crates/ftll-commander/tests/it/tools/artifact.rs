@@ -519,6 +519,41 @@ async fn agents_publish_versions_and_the_user_reviews_them() {
         format!("{plan_v1}\n\nReview comments\n\nShould the API come first?")
     );
 
+    // Review text stays literal even when the document itself is HTML.
+    let review = wire::Command::Comment {
+        project: project.id.clone(),
+        slug: "report".into(),
+        version: 1,
+        anchor: Anchor::Document,
+        text: "Compare <draft> & <final>".into(),
+        parent: None,
+    };
+    let Reply::Artifact(wire::Reply::Commented { comment: through, .. }) =
+        artifact(&mut app, review).await.unwrap()
+    else {
+        panic!("HTML review")
+    };
+    let report = |share| wire::Command::Share {
+        project: project.id.clone(),
+        slug: "report".into(),
+        version: 1,
+        share,
+    };
+    let Reply::Artifact(wire::Reply::Share { generation, .. }) =
+        artifact(&mut app, report(wire::Share::Check)).await.unwrap()
+    else {
+        panic!("HTML share status")
+    };
+    let create = report(wire::Share::CreateWithComments { generation, through });
+    let Reply::Artifact(wire::Reply::Share { link: Some(link), .. }) =
+        artifact(&mut app, create).await.unwrap()
+    else {
+        panic!("shared HTML review")
+    };
+    let body = http.get(link).send().await.unwrap().text().await.unwrap();
+    assert!(body.contains("Compare &lt;draft&gt; &amp; &lt;final&gt;"));
+    assert!(!body.contains("<draft>") && !body.contains("onclick"));
+
     let (published, error) = agent(
         &mut app,
         &commander,
