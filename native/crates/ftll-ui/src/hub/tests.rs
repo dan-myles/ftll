@@ -137,7 +137,11 @@ fn a_swarm_row_opens_its_page_whose_buttons_send_the_hub_commands() {
 
 #[test]
 fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
-    let (mut rt, recorder) = runtime(crate::organize::identity::scene);
+    use ftll_protocol::sidebar::ProjectColor;
+    let (mut rt, recorder) = runtime(|s| {
+        crate::organize::identity::scene(s);
+        s.store.shell.projects[0].sidebar.color = Some(ProjectColor::Mint);
+    });
     press(&mut rt, "hub-edit-identity");
     rt.key(rune::KeyEvent {
         key: rune::Key::Text("Handbook".into()),
@@ -182,7 +186,8 @@ fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
         Command::ProjectIdentity {
             project: "p-ftll".into(),
             name: "Handbook".into(),
-            icon: Some(ftll_protocol::sidebar::ProjectIcon::Web)
+            icon: Some(ftll_protocol::sidebar::ProjectIcon::Web),
+            color: Some(ProjectColor::Mint),
         }
     );
     assert!(rt.find("project-identity").is_none());

@@ -530,6 +530,7 @@ mod tests {
                 pinned,
                 archived: false,
                 icon: None,
+                color: None,
                 scratch,
             },
             checkouts: Vec::new(),

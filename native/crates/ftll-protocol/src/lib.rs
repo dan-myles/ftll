@@ -311,7 +311,8 @@ use serde::{Deserialize, Serialize};
 /// 120: C1, Construct dream proposals, return briefs and structured decisions.
 /// 121: AP1, `autopilot.*` controls and status for a linked PR on the Construct.
 /// 122: I2, repository cleanup settings, issue routes and Today counts.
-pub const PROTOCOL_VERSION: u32 = 122;
+/// 123: P1, project colours and the time a project was archived.
+pub const PROTOCOL_VERSION: u32 = 123;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

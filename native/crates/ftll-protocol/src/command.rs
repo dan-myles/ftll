@@ -152,12 +152,14 @@ pub enum Command {
     #[serde(rename = "project.promote")]
     ProjectPromote { project: ProjectId },
     // Project identity (N1)
-    /// Changes the display name and mark together, leaving every checkout in place.
+    /// Changes the display name, mark and colour together, leaving every checkout in place.
     #[serde(rename = "project.identity")]
     ProjectIdentity {
         project: ProjectId,
         name: String,
         icon: Option<crate::sidebar::ProjectIcon>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<crate::sidebar::ProjectColor>,
     },
     #[serde(rename = "project.pin")]
     ProjectPin { project: ProjectId, pinned: bool },

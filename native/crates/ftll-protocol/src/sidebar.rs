@@ -204,6 +204,21 @@ pub struct ProjectSidebar {
     // Project identity (N1)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<ProjectIcon>,
+    /// Unset on projects from before colours and when the user clears the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ProjectColor>,
+}
+
+/// Project colours are names so each appearance can supply its own swatches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectColor {
+    Mint,
+    Blue,
+    Coral,
+    Gold,
+    Mauve,
+    Gray,
 }
 
 /// A project mark from FTLL's icon set, independent of the folder's name.
