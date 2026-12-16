@@ -12,7 +12,7 @@ use crate::theme::{self, Theme, glass, icon, motion, size, space, text};
 use ftll_design::theme::brand::{self, palette};
 
 // Paper 08, Open issues and Simulator image missing.
-const TITLE: rune::TextStyle = brand::geist(32., 450., 40.).tracking(-1.12);
+const TITLE: rune::TextStyle = brand::PAGE_TITLE;
 const HEADING: rune::TextStyle = brand::SECTION;
 const LABEL: rune::TextStyle = brand::geist(14., 400., 21.);
 const INPUT: rune::TextStyle = brand::geist(14., 400., 22.);
@@ -42,11 +42,15 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 )
                 .on_press(State::close_feedback_issue),
             )
-            .child(text::line(th, format!("/ #{seq}"), LABEL).color(th.ink2));
+            .child(
+                text::line(th, format!("/ #{seq}"), LABEL)
+                    .key("issue-number")
+                    .color(th.ink2),
+            );
     } else {
         bar = bar.child(title);
     }
-    bar.child(el().grow(1.))
+    bar.child(el().key("issue-title-spacer").grow(1.))
         .children(s.feedback.issue.as_ref().map(|issue| {
             motion::screen(
                 row()
