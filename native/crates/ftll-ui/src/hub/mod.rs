@@ -221,7 +221,11 @@ impl State {
             self.deselect();
         }
         self.hub.open = Some(project.clone());
-        // Board: its tab follows this project now.
+        // Opening an unstarted swarm normally shows Start. An issue can still
+        // open its board explicitly without starting any agents.
+        if self.hub_of(&project).is_some_and(|hub| !hub.enabled) {
+            self.hub.board.shown = false;
+        }
         self.board_opened(&project);
     }
 
@@ -384,7 +388,8 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .iter()
         .find(|p| &p.id == project)
         .and_then(|p| p.sidebar.icon);
-    let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
+    let fallback = if s.hub.board.shown { "Board" } else { "Starting" };
+    let (status, word) = s.hub_of(project).map_or((Status::Idle, fallback), display);
     let word = th.tr(word);
     row()
         .key("hub-title")
@@ -499,6 +504,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(project) = &s.hub.open else {
         return crate::thread::view(s, th, window);
     };
+    // Issue tasks can exist before the project has a swarm or an overview.
+    if s.board_hides_chat() && !s.hub_of(project).is_some_and(|hub| hub.enabled) {
+        return board::view::view(s, th, project);
+    }
     row()
         .key("hub")
         .role("main")

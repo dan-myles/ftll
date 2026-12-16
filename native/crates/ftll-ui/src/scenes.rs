@@ -656,6 +656,7 @@ pub const SCENES: &[Scene] = &[
     ("fleet-issues-fixing", crate::feedback::scenes::fixing),
     ("fleet-issues-fixed", crate::feedback::scenes::fixed),
     ("fleet-issues-empty", crate::feedback::scenes::issues_empty),
+    ("fleet-issues-assigned", crate::feedback::scenes::issue_assigned),
     ("fleet-issues-task", crate::feedback::scenes::issue_task_done),
     ("motion-issues", crate::feedback::scenes::motion),
     // Portable secrets (K2)

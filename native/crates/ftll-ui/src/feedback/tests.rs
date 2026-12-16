@@ -306,3 +306,32 @@ fn cleanup_actions_open_the_bound_decision_worker_and_fix_and_wait_for_the_setti
     press(&mut rt, "issue-fix");
     assert_eq!(rt.take_url_requests(), ["https://example.org/team/app/pull/42"]);
 }
+
+#[test]
+fn refresh_an_empty_fleet_and_follow_the_reported_task_to_its_own_board() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s: &mut State, _| super::scenes::issues_empty(s));
+    step(&mut rt);
+    press(&mut rt, "issues-refresh");
+    assert!(matches!(
+        recorder.last().1,
+        Command::Feedback(wire::Command::List { .. })
+    ));
+    for (key, expected) in [("issue-open-task", Some(10_412)), ("issue-view-board", None)] {
+        let (mut rt, _) = runtime();
+        rt.update(|s: &mut State, _| {
+            super::scenes::issue_assigned(s);
+            let mut hub = crate::hub::scenes::hub();
+            hub.enabled = false;
+            hub.pm = None;
+            crate::hub::scenes::with_hubs(s, vec![hub]);
+        });
+        step(&mut rt);
+        press(&mut rt, key);
+        assert!(!rt.state.feedback.open && rt.state.hub.board.shown);
+        assert_eq!(rt.state.hub.board.project.as_ref().unwrap().as_str(), "p-ftll");
+        assert_eq!(rt.state.hub.board.open, expected);
+        assert!(rt.find("board").is_some());
+        assert!(rt.find("hub-start-state").is_none());
+    }
+}
