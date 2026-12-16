@@ -540,3 +540,84 @@ async fn workspace_machine_limits_swarm_actions_and_notification_hours() {
         "Machines → Swarms → Notifications. The Construct saved two builds on home only and quiet hours in Europe/London. The project offered Start and Automations. Slack exposed workspace and channel choices and stayed off."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop and OpenCode, run scripts/e2e/settings-ui.sh catalog"]
+async fn workspace_providers_tools_and_diagnostics() {
+    use ftll_protocol::config::{self, Transport};
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let machine = &project.checkouts[0].machine;
+    let model = "opencode/big-pickle";
+    let url = "https://example.invalid/mcp";
+    let script = json!([
+        {"t":0.1,"type":"move","key":format!("project-header-{}",project.id),"wait_s":60},
+        {"t":0.2,"key":"rail-settings","wait_s":60},
+        {"t":0.5,"key":"settings-all","wait_s":60},
+        {"t":0.8,"key":"settings-go-providers","wait_s":60},
+        {"t":1.1,"key":"catalog-scope","wait_s":60},
+        {"t":1.4,"key":format!("context-machine-{machine}"),"wait_s":60},
+        {"t":1.7,"key":"providers-text","wait_s":60},
+        {"t":2.0,"focus_key":"field-models.text","wait_s":60},
+        {"t":2.2,"type":"paste","text":model},
+        {"t":2.5,"key":"save-models.text","wait_s":60},
+        {"t":2.8,"type":"move","key":"reset-models.text","wait_s":60},
+        {"t":3.1,"key":"settings-nav-tools","wait_s":60},
+        {"t":3.4,"key":"tool-add","wait_s":60},
+        {"t":3.7,"focus_key":"tool-form-name","wait_s":60},
+        {"t":3.9,"type":"paste","text":"sample"},
+        {"t":4.2,"focus_key":"tool-form-target","wait_s":60},
+        {"t":4.4,"type":"paste","text":url},
+        {"t":4.7,"key":"tool-form-save","wait_s":60},
+        {"t":5.0,"key":"tool-manage-sample","wait_s":60},
+        {"t":5.3,"type":"move","key":"tool-edit-sample","wait_s":60},
+        {"t":5.6,"type":"mark","name":"before"},
+        {"t":5.9,"key":"settings-all","wait_s":60},
+        {"t":6.2,"key":"settings-go-diagnostics","wait_s":60},
+        {"t":6.5,"type":"move","key":"diagnostics-store-passed","wait_s":60},
+        {"t":6.8,"key":"diagnostics-report","wait_s":60},
+        {"t":7.1,"type":"move","key":format!("diagnose-head-{machine}"),"wait_s":60},
+        {"t":7.4,"type":"mark","name":"after"}
+    ]);
+    let (tools, report) = run_desktop_at_size(data.path(), up.1, script, "1440x1200").await;
+    assert!(
+        tools
+            .iter()
+            .any(|e| e["key"] == "tool-facts-sample" && e["text"] == "HTTP · Not assigned")
+    );
+    assert!(tools.iter().any(|e| e["text"] == url));
+    assert!(
+        report
+            .iter()
+            .any(|e| e["key"] == "diagnostics-store-passed" && e["text"] == "Passed")
+    );
+    assert!(report.iter().any(|e| {
+        e["text"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Store integrity passed for ") && s.ends_with("commander.sqlite."))
+    }));
+    let values = construct_values(&mut client).await;
+    let home = Level::Machine {
+        machine: machine.clone(),
+    };
+    assert_eq!(values.get("models.text", &home), Some(&json!(model)));
+    assert_eq!(values.get("models.text", &Level::Global), None);
+    let Reply::Config(config::Reply::McpServers { servers }) = client
+        .command(Command::Config(config::Command::McpList))
+        .await
+        .unwrap()
+    else {
+        panic!("reading the catalog")
+    };
+    let saved = servers
+        .iter()
+        .find(|entry| entry.server.name == "sample")
+        .unwrap();
+    assert!(matches!(&saved.server.transport, Transport::Remote { url: saved, .. } if saved == url));
+    assert!(saved.used_by.is_empty());
+    println!(
+        "Providers → Tools → Diagnostics. The Construct saved {model} on {machine} only. Manage showed the unassigned HTTP server and its saved address. The live doctor report confirmed the Construct store passed."
+    );
+}

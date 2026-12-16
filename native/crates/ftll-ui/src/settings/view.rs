@@ -136,6 +136,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         || !matches!(
             s.settings.page,
             Page::Accounts
+                | Page::Diagnostics
                 | Page::Tools
                 | Page::Machines
                 | Page::Backups
@@ -695,6 +696,9 @@ fn search_results(th: &Theme, found: &[&Def], language: bool) -> El {
                             if matches!(key, "models.text" | "models.custom") {
                                 s.settings.preference = Some(key);
                             }
+                        }
+                        if page == Page::Diagnostics {
+                            s.settings.preference = Some("diagnostics-report");
                         }
                         if page == Page::Notifications {
                             s.settings.preference =

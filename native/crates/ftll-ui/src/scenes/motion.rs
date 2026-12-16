@@ -629,7 +629,7 @@ pub fn prompt_link(s: &mut State) {
 
 /// Diagnostics: the first check, a failed recheck over the old findings, then a retry.
 pub fn diagnostics(s: &mut State) {
-    crate::settings::scenes::diagnostics(s);
+    crate::settings::scenes::diagnostics_report(s);
     s.settings.diagnostics.found.remove(&"this-mac".into());
     s.outbox = Some(std::sync::Arc::new(Asked::default()));
     let check = || Step::Act(|s| s.diagnose("this-mac".into()));

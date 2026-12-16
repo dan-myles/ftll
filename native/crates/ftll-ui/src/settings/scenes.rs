@@ -549,6 +549,15 @@ pub fn diagnostics(s: &mut State) {
     use ftll_protocol::machine::{Diagnosis, Finding};
     use ftll_protocol::setup::Verdict;
     on(s, Page::Diagnostics);
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::ClientOf(
+        crate::scenes::EXAMPLE_HOST.into(),
+    )));
+    s.store.link = Some(ftll_client::LinkInfo {
+        name: crate::scenes::EXAMPLE_HOST.into(),
+        software: None,
+        route: Some(ftll_protocol::machine::Route::Lan),
+        rtt_ms: Some(4),
+    });
     let finding = |verdict, sentence: &str| Finding {
         area: None,
         verdict,
@@ -563,6 +572,10 @@ pub fn diagnostics(s: &mut State) {
             machine: "this-mac".into(),
             at,
             findings: vec![
+                Finding {
+                    area: Some(ftll_protocol::machine::FindingArea::Store),
+                    ..finding(Verdict::Ok, "Store integrity passed.")
+                },
                 finding(Verdict::Ok, "OpenCode 2.4.6 is on PATH at /opt/homebrew/bin/opencode."),
                 finding(
                     Verdict::Ok,
@@ -591,6 +604,14 @@ pub fn diagnostics(s: &mut State) {
             at,
             findings: vec![
                 Finding {
+                    area: Some(ftll_protocol::machine::FindingArea::Store),
+                    ..finding(Verdict::Ok, "Store integrity passed.")
+                },
+                Finding {
+                    area: Some(ftll_protocol::machine::FindingArea::DeviceMirror),
+                    ..finding(Verdict::Note, "Simlock is missing on studio.")
+                },
+                Finding {
                     fix: Some(ftll_protocol::machine::Remedy::InstallOpencode {
                         version: "2.4.6".into(),
                     }),
@@ -607,6 +628,11 @@ pub fn diagnostics(s: &mut State) {
             ],
         },
     );
+}
+
+pub fn diagnostics_report(s: &mut State) {
+    diagnostics(s);
+    s.settings.preference = Some("diagnostics-report");
 }
 
 // Export, import, backup (P3)

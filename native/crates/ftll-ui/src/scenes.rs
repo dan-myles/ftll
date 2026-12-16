@@ -785,6 +785,10 @@ pub const SCENES: &[Scene] = &[
     ("settings-slack", crate::settings::scenes::slack),
     ("settings-slack-picker", crate::settings::scenes::slack_picker),
     ("settings-diagnostics", crate::settings::scenes::diagnostics),
+    (
+        "settings-diagnostics-report",
+        crate::settings::scenes::diagnostics_report,
+    ),
     // Roles (O2)
     ("settings-this-mac", crate::settings::scenes::this_mac),
     (

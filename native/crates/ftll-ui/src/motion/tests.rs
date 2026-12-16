@@ -2087,6 +2087,9 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("settings-notifications", "hours", |s, _| {
             s.settings.toggle_preference("attention.quiet_from")
         }),
+        ("settings-diagnostics", "report", |s, _| {
+            s.settings.toggle_preference("diagnostics-report")
+        }),
         ("settings-providers", "text", |s, _| {
             s.settings.toggle_preference("models.text")
         }),

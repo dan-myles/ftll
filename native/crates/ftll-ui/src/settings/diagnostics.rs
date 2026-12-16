@@ -9,6 +9,8 @@
 //! finding FTLL can fix itself has the fix beside it (OpenCode, through U6's install), and the
 //! machine is checked again once the fix is done.
 
+mod summary;
+
 use crate::i18n::Translate;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -358,13 +360,17 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
     card(th, &crate::machines::name_of(s, machine), rows).clip_rounded(0.0)
 }
 
-/// The page's cards: a card of findings per machine, what FTLL sends, then `export`, the
-/// OpenTelemetry setting the schema draws.
+/// Each machine keeps its own findings and fixes in the full report.
 pub fn page(s: &State, th: &Theme, export: Vec<El>) -> Vec<El> {
-    let mut out: Vec<El> = machines(s)
-        .into_iter()
-        .map(|(machine, online)| machine_card(s, th, &machine, online))
-        .collect();
+    let mut out = summary::page(s, th);
+    if s.settings.preference != Some("diagnostics-report") {
+        return out;
+    }
+    out.extend(
+        machines(s)
+            .into_iter()
+            .map(|(machine, online)| motion::unfold(machine_card(s, th, &machine, online))),
+    );
     out.push(card(
         th,
         th.tr("Usage data"),

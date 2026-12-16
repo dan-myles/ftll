@@ -1287,6 +1287,10 @@ fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
             })
             .count()
     };
+    assert!(rt.find("diagnostics-store-checking").is_some());
+    assert!(rt.find("diagnose-head-this-mac").is_none());
+    press(&mut rt, "diagnostics-report");
+    assert!(rt.find("diagnose-head-this-mac").is_some());
     assert_eq!(asked(&recorder, "this-mac"), 1);
     assert_eq!(asked(&recorder, "studio"), 1);
     assert_eq!(asked(&recorder, "pi"), 0, "an offline machine isn't asked");
@@ -1419,6 +1423,7 @@ fn diagnostics_saves_a_local_receiver_and_reset_stops_export() {
     step(&mut rt);
     let (get, _) = recorder.find(|c| matches!(c, Command::Settings(settings::Command::Get)));
     values(&mut rt, get, Values::default());
+    press(&mut rt, "diagnostics-report");
     let key = "diagnostics.otlp_endpoint";
     let endpoint = "http://127.0.0.1:4318";
     rt.click("field-diagnostics.otlp_endpoint");
@@ -3090,4 +3095,63 @@ fn a_machine_keeps_its_own_text_and_custom_model_drafts() {
             key, level: Level::Global, value: Some(v), ..
         }) if key == "models.custom" && v[0]["id"] == "private")
     );
+}
+
+#[test]
+fn diagnostics_needs_a_completed_store_check_for_every_online_machine() {
+    use ftll_protocol::machine::FindingArea;
+    use ftll_protocol::setup::Verdict;
+    let (mut rt, recorder, _) = runtime_sized(super::scenes::diagnostics, (1400., 1200.));
+    let visible =
+        |rt: &Runtime<State>, word: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(word));
+    assert!(visible(&rt, "LAN · 4 ms"));
+    assert!(visible(&rt, "Passed"));
+    assert!(visible(&rt, "Check Simlock on studio"));
+    for (verdict, expected) in [
+        (Some(Verdict::Fail), "Failed on studio"),
+        (Some(Verdict::Note), "Not verified"),
+        (None, "Not verified"),
+    ] {
+        rt.update(move |s, _| {
+            let studio = s.settings.diagnostics.found.get_mut(&"studio".into()).unwrap();
+            let store = studio
+                .findings
+                .iter_mut()
+                .find(|f| f.area == Some(FindingArea::Store))
+                .unwrap();
+            if let Some(verdict) = verdict {
+                store.verdict = verdict;
+            } else {
+                store.area = None;
+            }
+        });
+        step(&mut rt);
+        assert!(visible(&rt, expected), "{expected}");
+    }
+    press(&mut rt, "diagnostics-run");
+    assert_eq!(
+        recorder.count_of(|c| matches!(
+            c,
+            Command::Machine(ftll_protocol::machine::Command::Diagnose { .. })
+        )),
+        2
+    );
+    rt.update(|s, _| {
+        s.apply(Update::Disconnected {
+            reason: "offline".into(),
+        })
+    });
+    step(&mut rt);
+    assert!(visible(&rt, "Disconnected"));
+    assert!(rt.find("diagnostics-connection-passed").is_none());
+    assert!(rt.find("diagnostics-store-unverified").is_some());
+    // Rune includes outgoing text in elements() until its exit completes.
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.text.as_deref() != Some("LAN · 4 ms") || e.exiting)
+    );
+    rt.settle_all();
+    step(&mut rt);
+    assert!(!visible(&rt, "LAN · 4 ms"));
 }
