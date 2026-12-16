@@ -33,14 +33,15 @@ fn position(i: usize, n: usize) -> [f32; 2] {
     if n == 4 {
         return [[-0.67, -0.76], [-0.74, 0.88], [0.63, -0.77], [0.71, 0.77]][i];
     }
-    // Leave the lower centre clear for the Construct label and the two lower links.
-    if n == 5 {
+    // Keep the top and bottom centre clear for the Construct and its label.
+    if n == 5 || n == 6 {
         return [
-            [-0.91, -0.63],
-            [0.92, -0.6],
-            [-0.84, 0.86],
-            [0., -1.],
-            [0.83, 0.87],
+            [-0.82, -0.93],
+            [0.82, -0.93],
+            [-1., 0.],
+            [-0.82, 0.93],
+            [0.82, 0.93],
+            [1., 0.],
         ][i];
     }
     let angle = (i as f32 + 0.5) / n as f32 * TAU - FRAC_PI_4;

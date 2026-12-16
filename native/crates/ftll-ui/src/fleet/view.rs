@@ -45,20 +45,18 @@ pub fn switch(s: &State, th: &Theme) -> Option<El> {
         .machines
         .iter()
         .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
-        .filter_map(|m| m.machine.load)
-        .map(|load| u64::from(load.running_runs))
-        .sum::<u64>();
+        .map(|m| m.machine.load.map(|load| u64::from(load.running_runs)))
+        .sum::<Option<u64>>();
     let machines = if count == 1 {
         localized!(th, "1 machine", "1 equipo")
     } else {
         localized!(th, "{count} machines", "{count} equipos")
     };
-    let threads = if running == 1 {
-        localized!(th, "1 thread", "1 hilo")
-    } else {
-        localized!(th, "{running} threads", "{running} hilos")
+    let summary = match running {
+        Some(1) => localized!(th, "{machines} · 1 thread", "{machines} · 1 hilo"),
+        Some(n) => localized!(th, "{machines} · {n} threads", "{machines} · {n} hilos"),
+        None => machines,
     };
-    let summary = format!("{machines} · {threads}");
     let mut x = 0.;
     let mut rule = el()
         .key("fleet-tabs-rule")

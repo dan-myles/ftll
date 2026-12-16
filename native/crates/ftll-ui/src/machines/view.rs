@@ -279,17 +279,14 @@ fn head(s: &State, th: &Theme, home_only: bool) -> El {
                     "{machines}, {online} conectados · {running}"
                 )
             };
-            let invite = f.admin.then(|| {
+            let line = if n > 1 && home.is_some_and(|m| runs(&m)) {
                 localized!(
                     th,
-                    "Add machines to run more threads in parallel.",
-                    "Añade equipos para ejecutar más hilos en paralelo."
+                    "Your construct runs threads here.",
+                    "Tu constructo ejecuta hilos aquí."
                 )
-            });
-            // A join request has its own section below; the head says who and what runs.
-            let line = match invite {
-                Some(invite) => format!("{who} {invite}"),
-                None => who,
+            } else {
+                who
             };
             (fact, line, count)
         }
@@ -610,6 +607,8 @@ pub(crate) fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El 
             "{system} · Runs your construct",
             "{system} · Ejecuta tu constructo"
         )
+    } else if m.host.as_ref().is_some_and(|h| h.roles.build) && crate::boat::rented_as(s, &id).is_none() {
+        format!("{system} · {}", th.tr("Build machine"))
     } else {
         format!("{system} · {}", th.tr("Satellite"))
     };

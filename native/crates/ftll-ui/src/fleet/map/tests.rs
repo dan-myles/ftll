@@ -213,8 +213,15 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     rt.set_live_visible(true);
     rt.frame(1.0 / 60.0);
 
-    // The list still uses the round trips but drops the animation clock.
+    // The previous sample expired while the window was covered. The list
+    // receives fresh round trips on the same subscription, without a dot clock.
     rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
+    rt.update(|s, _| {
+        s.apply(ftll_client::Update::Stream {
+            topic: ftll_client::Topic::Flows,
+            item: ftll_protocol::rpc::StreamItem::Flows(Box::new(scenes::flows())),
+        });
+    });
     rt.frame(1.0 / 60.0);
     assert_eq!(
         text(&rt, "machine-route-studio").as_deref(),
@@ -275,6 +282,8 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.state.fleet.map.clock, clock,
         "local traffic has no visible link"
     );
+    press(&mut rt, "map-node-ghost");
+    assert!(rt.state.machines.pair.is_some());
 }
 
 #[test]

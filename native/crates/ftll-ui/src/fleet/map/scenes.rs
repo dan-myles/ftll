@@ -113,7 +113,8 @@ pub fn four(s: &mut State) {
     fleet
         .devices
         .retain(|d| d.id == laptop() && d.status == DeviceStatus::Active);
-    fleet.machines.retain(|m| m.machine.id.as_str() != "boat-71be04");
+    // Retain the running Boat VM and drop both offline rentals.
+    fleet.machines.truncate(4);
     let (home, peers) = fleet.machines.split_first_mut().unwrap();
     home.machine.label = Some("stapler".into());
     home.host
