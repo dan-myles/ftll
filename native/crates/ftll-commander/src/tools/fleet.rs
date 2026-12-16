@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use ftll_mcp::tools::commands;
 use ftll_mcp::tools::fleet::{
-    ACCOUNT, AUTOMATION, FILES, FILES_USAGE, FilesAction, GIT, GREP_MAX, LOADOUT, MEMORY, PROJECT, QUEUE,
-    SETTINGS, SWARM,
+    ACCOUNT, AUTOMATION, AUTOPILOT, FILES, FILES_USAGE, FilesAction, GIT, GREP_MAX, LOADOUT, MEMORY, PROJECT,
+    QUEUE, SETTINGS, SWARM,
 };
 use ftll_mcp::tools::parse;
 use ftll_protocol::files::{GrepQuery, Scope};
@@ -34,7 +34,8 @@ pub struct FleetTool {
 }
 
 impl FleetTool {
-    pub const ALL: [FleetTool; 10] = [
+    pub const ALL: [FleetTool; 11] = [
+        FleetTool { name: AUTOPILOT },
         FleetTool { name: PROJECT },
         FleetTool { name: SWARM },
         FleetTool { name: QUEUE },

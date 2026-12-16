@@ -419,6 +419,9 @@ pub enum Command {
     // The Chief of Staff (C1)
     #[serde(untagged)]
     Chief(crate::chief::Command),
+    // Autopilot (AP1)
+    #[serde(untagged)]
+    Autopilot(crate::autopilot::Command),
     // Self-update (U6)
     #[serde(untagged)]
     Update(crate::update::Command),
@@ -503,6 +506,7 @@ impl Command {
                 | Command::Feedback(_)
                 // The Chief of Staff (C1): the commander keeps it.
                 | Command::Chief(_)
+                | Command::Autopilot(_)
                 // Agents' visuals (V1): the commander renders them.
                 | Command::Visual(_)
                 // Artifacts (H5)
@@ -755,6 +759,9 @@ pub enum Reply {
     // The Chief of Staff (C1)
     #[serde(untagged)]
     Chief(crate::chief::Reply),
+    // Autopilot (AP1)
+    #[serde(untagged)]
+    Autopilot(crate::autopilot::Reply),
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Reply),

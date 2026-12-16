@@ -145,6 +145,10 @@ pub(crate) async fn run(
         );
     } else {
         carry::push_head(commander, machine, &key, &url, &step.branch, Some(&step)).await?;
+        let thread = step.thread.clone();
+        commander
+            .read(move |core| crate::autopilot::wake(core, &thread))
+            .await;
         done.pushed = Some(format!("origin/{}", step.branch));
     }
     Ok(Reply::GitActionDone { done })

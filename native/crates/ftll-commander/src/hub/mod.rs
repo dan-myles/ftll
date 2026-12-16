@@ -591,6 +591,8 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Hubs> {
     // Batches (H10): ride the same stream.
     let batches = crate::swarm::snapshot(core, now)?;
     Ok(Hubs {
+        // Autopilot (AP1)
+        autopilot: crate::autopilot::snapshot(core)?,
         chief: crate::chief::presence(core)?,
         hubs,
         captains,

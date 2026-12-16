@@ -100,6 +100,11 @@ pub const ROWS: &[Row] = &[
     // Repos, not folders (G1): a project is added as a git repository, by its address.
     row("project", "add", "placement.repo_add"),
     row("project", "github_budget", "placement.github_budget"),
+    // Autopilot (AP1)
+    row("autopilot", "status", "autopilot.status"),
+    row("autopilot", "on", "autopilot.on"),
+    row("autopilot", "off", "autopilot.off"),
+    row("autopilot", "pause", "autopilot.pause"),
     // Session import (N1)
     row("project", "import", "thread.import"),
     // Project identity (N1)

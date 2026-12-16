@@ -248,6 +248,15 @@ Settings › Updates",
     ("repos.receive", REPOS_STEP),
     ("repos.send", REPOS_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
+    // Autopilot (AP1)
+    (
+        "autopilot.configure",
+        Excluded("only a person can authorize spending and merging"),
+    ),
+    (
+        "autopilot.pause_all",
+        Excluded("only a person can pause or resume all Autopilot jobs"),
+    ),
     // The Chief of Staff (C1)
     ("chief.snapshot", Action("chief", "today")),
     ("chief.activity", Action("chief", "activity")),

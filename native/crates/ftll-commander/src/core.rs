@@ -180,6 +180,8 @@ impl Core {
                 &crate::secrets::SECRETS,
                 // Issues agents file (I1)
                 &crate::feedback::ISSUES,
+                // Autopilot (AP1)
+                &crate::autopilot::SUBJECT,
                 // The Chief of Staff (C1)
                 &crate::chief::CHIEF,
             ],
@@ -711,6 +713,18 @@ impl Core {
         } else {
             Vec::new()
         };
+        // Autopilot (AP1)
+        for record in &mirrored {
+            if let Event::ThreadPrLinked { thread, .. }
+            | Event::ThreadPrUpdated { thread, .. }
+            | Event::ThreadPrUnlinked { thread }
+            | Event::ThreadPlaced { thread, .. }
+            | Event::ThreadDeleted { thread } = &record.event
+                && let Err(error) = crate::autopilot::linked_changed(self, thread)
+            {
+                tracing::warn!(%error, "could not refresh the Autopilot binding");
+            }
+        }
         // Hub core: the hubs' feeders. One that fails is fed again with the next batch, or when
         // the commander next opens; mirroring goes on.
         let now = self.now();

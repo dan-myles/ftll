@@ -249,7 +249,7 @@ pub fn held(policy: &Policy, dnd: Option<Millis>, now: Millis) -> (Option<Held>,
 
 // The fold
 
-fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
+pub(crate) fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
     Entry {
         key,
         kind,
@@ -528,6 +528,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     found.extend(crate::hub::board::queue::entries(core, queue::MAX_ENTRIES)?);
     // Dreaming (H8): a dream's proposals, for a person to accept.
     found.extend(crate::hub::dream::queue::entries(core)?);
+    // Autopilot (AP1)
+    found.extend(crate::autopilot::entries(core)?);
     // The Chief of Staff (C1): the decisions Commander asked for.
     found.extend(crate::chief::decide::entries(conn)?);
     Ok((found, next))
@@ -700,6 +702,8 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
     let (kind, rest) = key.split_once(':').ok_or_else(|| bad("no such entry"))?;
     match kind {
         "notice" => crate::hub::outbox::answer(core, key, &NoticeId(rest.to_owned()), answer, now),
+        // Autopilot (AP1)
+        "autopilot" => crate::autopilot::answer(core, key, &answer, now),
         // The Chief of Staff (C1)
         "chief" => crate::chief::decide::answer(core, key, rest, &answer, now),
         "ask" => {
