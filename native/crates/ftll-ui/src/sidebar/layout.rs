@@ -529,6 +529,7 @@ mod tests {
             sidebar: ftll_protocol::ProjectSidebar {
                 pinned,
                 archived: false,
+                archived_at: None,
                 icon: None,
                 color: None,
                 scratch,

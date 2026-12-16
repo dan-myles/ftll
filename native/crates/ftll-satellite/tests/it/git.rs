@@ -408,6 +408,17 @@ async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts
     let cleared = project(&mut client, &docs).await;
     assert_eq!(cleared.sidebar.color, None);
     assert_eq!(cleared.sidebar.icon, again.sidebar.icon);
+    let archive = |archived| Command::ProjectArchive {
+        project: site.id.clone(),
+        archived,
+    };
+    client.command(archive(true)).await.unwrap();
+    let at = project(&mut client, &docs).await.sidebar.archived_at;
+    assert!(at.is_some());
+    client.command(archive(true)).await.unwrap();
+    assert_eq!(project(&mut client, &docs).await.sidebar.archived_at, at);
+    client.command(archive(false)).await.unwrap();
+    assert!(project(&mut client, &docs).await.sidebar.archived_at.is_none());
     let thread = thread_in(&mut client, &again, None, WorkspaceChoice::Local).await;
     watch(&mut client, &thread).await;
     let status = status_where(&mut client, |_| true).await;

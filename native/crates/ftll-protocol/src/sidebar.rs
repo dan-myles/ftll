@@ -197,6 +197,9 @@ pub struct ProjectSidebar {
     pub pinned: bool,
     #[serde(default)]
     pub archived: bool,
+    /// Older events only recorded the flag. Keep the date unknown for those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<crate::Millis>,
     /// A folder the daemon made for a thread started without a project. Its threads list under
     /// Scratch until it's turned into a project.
     #[serde(default)]

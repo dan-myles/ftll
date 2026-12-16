@@ -541,7 +541,10 @@ impl<B: Backend> Orchestrator<B> {
             Command::ProjectArchive { project, archived } => {
                 self.with(move |inner, live| {
                     update_project(inner, live, request, &project, |p| {
-                        p.sidebar.archived = archived;
+                        if p.sidebar.archived != archived {
+                            p.sidebar.archived = archived;
+                            p.sidebar.archived_at = archived.then(now);
+                        }
                         Ok(())
                     })
                 })
