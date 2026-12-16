@@ -221,11 +221,12 @@ impl Commander {
         let queue = core.queue_signal().clone();
         let log = core.log().clone();
         let inner = Arc::new(Mutex::new(Inner { core }));
+        let name = name.into();
         let commander = Arc::new(Self {
             trust,
             log,
             // Portable secrets (K2)
-            secrets: crate::secrets::Secrets::new(&data, secrets, inner.clone()),
+            secrets: crate::secrets::Secrets::new(&data, secrets, inner.clone(), &name),
             inner,
             links: Mutex::new(HashMap::new()),
             links_changed: watch::channel(0).0,
@@ -235,7 +236,7 @@ impl Commander {
             record_gate: Mutex::new(None),
             home,
             home_seen: AtomicBool::new(false),
-            name: name.into(),
+            name,
             network: std::sync::OnceLock::new(),
             reach: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),

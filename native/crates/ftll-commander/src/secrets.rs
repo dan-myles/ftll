@@ -173,16 +173,18 @@ pub struct Secrets {
     dir: PathBuf,
     store: RwLock<(Store, Arc<dyn SecretStore>)>,
     provider_edit: Mutex<()>,
+    host: Arc<str>,
     inner: Arc<Mutex<Inner>>,
 }
 
 impl Secrets {
-    pub(crate) fn new(dir: &Path, choice: Store, inner: Arc<Mutex<Inner>>) -> Self {
+    pub(crate) fn new(dir: &Path, choice: Store, inner: Arc<Mutex<Inner>>, host: &str) -> Self {
         let store = open(&choice, dir);
         Self {
             dir: dir.to_owned(),
             store: RwLock::new((choice, store)),
             provider_edit: Mutex::new(()),
+            host: host.into(),
             inner,
         }
     }
@@ -193,8 +195,11 @@ impl Secrets {
 
     /// The active store, recording every reference it makes, rotates or forgets.
     pub fn store(&self) -> Arc<dyn SecretStore> {
+        let (choice, store) = self.active();
         Arc::new(Recorded {
-            store: self.active().1,
+            store,
+            helper: delivery::helper_key(&choice),
+            host: self.host.clone(),
             inner: self.inner.clone(),
         })
     }
@@ -217,13 +222,17 @@ impl Secrets {
         let (choice, store) = self.active();
         let status = store.status();
         let blocked = SecretError::from_status(status.clone()).map(|error| error.to_string());
-        let (references, revisions) = self.run(|conn| {
+        let (references, revisions, previous_host) = self.run(|conn| {
             let mut stmt =
                 conn.prepare("SELECT name, version FROM config_secrets WHERE length(sealed) = 0")?;
             let revisions = stmt
                 .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?
                 .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
-            Ok((references(conn)?, revisions))
+            Ok((
+                references(conn)?,
+                revisions,
+                delivery::previous_host(conn, &choice, &self.host)?,
+            ))
         })?;
         // Choosing a provider helper never moves loadout secrets out of the Vault.
         let vault = (choice != Store::Vault && !revisions.is_empty()).then(|| open(&Store::Vault, &self.dir));
@@ -267,6 +276,7 @@ impl Secrets {
             .collect();
         Ok(Overview {
             portable: store.scheme().survives_a_move(),
+            previous_host,
             store: choice,
             describe: store.describe(),
             status: match status {
@@ -283,7 +293,7 @@ impl Secrets {
     /// The value of the secret called `name` in the active store, if it has one. Blocking.
     pub fn value_of(&self, name: &str) -> Option<String> {
         let name = ftll_secrets::SecretName::new(name).ok()?;
-        let store = self.active().1;
+        let store = self.store();
         let reference = self
             .run(references)
             .ok()?
@@ -447,6 +457,8 @@ impl Secrets {
 
 /// A store that records the references it makes in the commander's database.
 struct Recorded {
+    helper: Option<String>,
+    host: Arc<str>,
     store: Arc<dyn SecretStore>,
     inner: Arc<Mutex<Inner>>,
 }
@@ -454,9 +466,15 @@ struct Recorded {
 impl Recorded {
     fn write(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<()>) -> Result<(), SecretError> {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        f(inner.core.conn()).map_err(|error| SecretError::Failed {
-            reason: format!("the construct's database: {error}"),
-        })
+        let conn = inner.core.conn();
+        f(conn)
+            .and_then(|()| match &self.helper {
+                Some(key) => delivery::helper_used(conn, key, &self.host),
+                None => Ok(()),
+            })
+            .map_err(|error| SecretError::Failed {
+                reason: format!("the construct's database: {error}"),
+            })
     }
 }
 
@@ -474,7 +492,13 @@ impl SecretStore for Recorded {
     }
 
     fn resolve(&self, reference: &SecretRef) -> Result<SecretValue, SecretError> {
-        self.store.resolve(reference)
+        let value = self.store.resolve(reference)?;
+        // Only consumers use this wrapper. Overview probes the underlying store
+        // directly, so opening Settings cannot erase a move.
+        if self.helper.is_some() {
+            self.write(|_| Ok(()))?;
+        }
+        Ok(value)
     }
 
     fn accepts(&self, reference: &SecretRef) -> bool {

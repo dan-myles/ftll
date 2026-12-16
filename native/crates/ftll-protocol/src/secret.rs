@@ -88,6 +88,13 @@ pub struct Info {
     pub readable: Readable,
 }
 
+/// Most recent use of this helper on a different construct host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousHost {
+    pub name: String,
+    pub last_used_at: crate::Millis,
+}
+
 /// The page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Overview {
@@ -97,6 +104,9 @@ pub struct Overview {
     pub status: Status,
     /// Whether references in this store are still readable after a move.
     pub portable: bool,
+    /// Absent before the first recorded use and once this host has used the helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_host: Option<PreviousHost>,
     pub secrets: Vec<Info>,
 }
 

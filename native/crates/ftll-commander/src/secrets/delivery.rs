@@ -316,12 +316,61 @@ fn allows(scope: &Scope, who: &Use) -> bool {
 }
 
 fn audit(conn: &rusqlite::Connection, name: &str, who: &Use) -> Result<(), RpcError> {
+    append_use(conn, name, who).map_err(internal)
+}
+
+fn append_use(conn: &rusqlite::Connection, name: &str, who: &Use) -> rusqlite::Result<()> {
+    let details = serde_json::to_string(who)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     conn.execute(
         "INSERT INTO secret_uses(name, details) VALUES (?1, ?2)",
-        params![name, serde_json::to_string(who).map_err(internal)?],
-    )
-    .map_err(internal)?;
+        params![name, details],
+    )?;
     Ok(())
+}
+
+/// Keep provider activity separate from each agent secret's history. The
+/// reserved prefix can't be an environment variable. Never log the arguments.
+pub(super) fn helper_key(choice: &secret::Store) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let secret::Store::Helper { argv } = choice else {
+        return None;
+    };
+    let mut hash = Sha256::new();
+    for arg in argv {
+        hash.update((arg.len() as u64).to_le_bytes());
+        hash.update(arg.as_bytes());
+    }
+    Some(format!("@helper/{:x}", hash.finalize()))
+}
+
+pub(super) fn helper_used(conn: &rusqlite::Connection, key: &str, host: &str) -> rusqlite::Result<()> {
+    append_use(conn, key, &service(host, "helper"))
+}
+
+pub(super) fn previous_host(
+    conn: &rusqlite::Connection,
+    choice: &secret::Store,
+    host: &str,
+) -> rusqlite::Result<Option<secret::PreviousHost>> {
+    let Some(key) = helper_key(choice) else {
+        return Ok(None);
+    };
+    let last = conn
+        .query_row(
+            "SELECT details FROM secret_uses WHERE name=?1 ORDER BY id DESC LIMIT 1",
+            [key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let Some(last) = last else { return Ok(None) };
+    let usage: Use = serde_json::from_str(&last).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })?;
+    Ok((usage.machine != host).then_some(secret::PreviousHost {
+        name: usage.machine,
+        last_used_at: usage.at,
+    }))
 }
 
 fn service(machine: &str, action: &str) -> Use {

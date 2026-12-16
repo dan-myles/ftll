@@ -246,7 +246,7 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
     .await
     .unwrap()
     .unwrap();
-    let moved = Commander::open_with(&target, "hq", None).await.unwrap();
+    let moved = Commander::open_with(&target, "new-host", None).await.unwrap();
     let moved_addr = serve(&moved).await;
     let mut moved_app = Client::connect_as(moved_addr, Some(moved.trust().local_credential())).await;
     let page = overview(
@@ -260,6 +260,9 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
         "the choice of vault moved with the construct"
     );
     assert_eq!(page.unreadable(), 2, "{page:?}");
+    let last = page.previous_host.expect("the helper was used before the move");
+    assert_eq!(last.name, "hq");
+    assert!(last.last_used_at > 0);
     assert!(matches!(&page.status, Status::NotAuthorized { hint } if hint.contains("fake-authorise hq")));
     assert_eq!(page.secrets[0].readable, Readable::Elsewhere);
     assert!(
@@ -275,12 +278,24 @@ async fn secrets_move_by_reference_and_resolve_once_the_vault_trusts_the_new_com
     );
     wire.push(serde_json::to_string(&page).unwrap());
     assert_eq!(page.unreadable(), 1, "only the keychain secret stays behind");
+    assert_eq!(
+        page.previous_host,
+        Some(last),
+        "reading status must not count as use"
+    );
     let store = moved.secrets();
     let value =
         tokio::task::spawn_blocking(move || store.resolve(&reference).map(|value| value.expose().to_owned()))
             .await
             .unwrap();
     assert_eq!(value.as_deref(), Ok(CANARY));
+
+    let page = overview(
+        moved_app
+            .command(Command::Secret(secret::Command::Overview))
+            .await,
+    );
+    assert!(page.previous_host.is_none(), "the new host used the helper");
 
     // Removing drops it from the vault and the page.
     let page = overview(
