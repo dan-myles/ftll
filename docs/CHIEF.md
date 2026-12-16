@@ -559,6 +559,11 @@ uses the gateway key.
 - The test sets the nightly slot to the next UTC minute. It checks the finished dream against
   the memory history, including the revision, the worker thread and the author.
 
+On 16 December 2026 the test passed in 78.99 seconds. The desktop approved the deletion of
+the empty thread. Construct received the approval and Activity recorded the deletion once.
+The scheduled dream read 24 inputs and revised four memory files. Its inputs included a
+fixture note about a date conversion shared by the website and ledger projects.
+
 ## 16. Review
 
 An independent reviewer (Claude Opus 5.5, fresh context, reading this doc, COMMANDER.md §3 and the
