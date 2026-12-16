@@ -453,6 +453,7 @@ fn the_palette_keeps_a_contested_blur_solid_until_it_closes() {
     assert!(blur(&rt) > 0.);
     rt.check_live_only(false);
     rt.settle_all();
+    rt.frame(1. / 60.);
     let commits = rt.stats.commits;
     for _ in 0..10 {
         rt.frame(1. / 60.);
