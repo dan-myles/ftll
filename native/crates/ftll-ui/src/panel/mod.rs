@@ -71,7 +71,7 @@ impl State {
         self.panel
             .width
             .unwrap_or(match self.panel.opened_on.get().unwrap_or(self.git.tab) {
-                Tab::Files | Tab::Diff => ftll_design::theme::files::PANEL,
+                Tab::Files | Tab::Diff | Tab::Terminal => ftll_design::theme::files::PANEL,
                 _ => size::PANEL,
             })
     }
@@ -240,15 +240,8 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let close = parts::icon_button(th, &icon::X, th.tr("Close the panel, ⌘D"))
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);
-    // terminal: its own actions in the head, and its body.
-    let terminal = s.git.tab == Tab::Terminal;
-    let actions = terminal
-        .then(|| crate::terminal::view::actions(s, th))
-        .into_iter()
-        .flatten()
-        .chain(crate::git::panel::tools(s, th))
-        .chain([close])
-        .collect();
+    let mut actions = crate::git::panel::tools(s, th);
+    actions.push(close);
     let body = match s.git.tab {
         Tab::Terminal => crate::terminal::view::view(s, th, width),
         // Files panel

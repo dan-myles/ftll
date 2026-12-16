@@ -231,3 +231,68 @@ async fn edit_files_and_restore_the_panel() {
     println!("The stale save showed a conflict and Reload, leaving the external edit intact.");
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/files-panel.sh"]
+async fn split_and_restore_real_terminals() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    // A real PTY with predictable output and no login files. The process exits only after input.
+    let shell = data.path().join("check");
+    fs::write(
+        &shell,
+        r#"#!/bin/sh
+printf '$ '
+read -r task
+printf 'finished %s\n' "$task"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    let (up, _app, thread) = gateway_thread_with(data.path(), project.path(), |cmd| {
+        cmd.env("SHELL", &shell);
+    })
+    .await;
+    let (full, split) = run_desktop_at_size(
+        data.path(),
+        up.addr,
+        json!([
+            {"t":0.1,"key":format!("thread-{}", thread.id),"wait_s":60},
+            {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
+            {"t":0.3,"type":"key","name":"j","cmd":true},
+            {"t":0.4,"focus_key":"terminal-pane-1","wait_s":60},
+            {"t":0.5,"type":"type","text":"tests","every":0.01},
+            {"t":0.6,"type":"key","name":"Enter"},
+            {"t":0.7,"type":"move","key":"terminal-dismiss-1","wait_s":60},
+            {"t":0.8,"key":"terminal-split-down","wait_s":60},
+            {"t":0.9,"key":"terminal-maximize-2","wait_s":60},
+            {"t":1.0,"focus_key":"terminal-pane-2","wait_s":60},
+            {"t":1.1,"type":"mark","name":"before"},
+            {"t":1.2,"key":"terminal-maximize-2","wait_s":60},
+            {"t":1.3,"key":"terminal-new","wait_s":60},
+            {"t":1.4,"type":"move","key":"terminal-pane-3","wait_s":60},
+            {"t":1.5,"key":"terminal-tab-1","wait_s":60},
+            {"t":1.6,"focus_key":"terminal-pane-2","wait_s":60},
+            {"t":1.7,"type":"type","text":"status","every":0.01},
+            {"t":1.8,"type":"key","name":"Enter"},
+            {"t":1.9,"type":"move","key":"terminal-dismiss-2","wait_s":60},
+            {"t":2.0,"type":"mark","name":"after"}
+        ]),
+        "1540x900",
+    )
+    .await;
+    assert!(find(&full, "terminal-pane-1").is_none());
+    assert!(find(&full, "terminal-pane-2").is_some());
+    assert!(find(&split, "terminal-pane-1").is_some());
+    assert!(find(&split, "terminal-pane-2").is_some());
+    for line in ["finished tests", "finished status"] {
+        assert!(
+            split
+                .iter()
+                .any(|el| el["text"].as_str().is_some_and(|s| s.contains(line))),
+            "{line}"
+        );
+    }
+    println!("Two PTYs received separate commands across maximize, restore and a tab switch.");
+    up.stop();
+}
