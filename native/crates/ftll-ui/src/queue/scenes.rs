@@ -190,13 +190,13 @@ pub(crate) fn pending_cleanup(s: &mut State) {
     ask.recommended = Some(0);
     ask.decision_card = Some(Box::new(Decision {
         question: ask.title.clone(),
-        context: "#14 Stale mise shim makes `cargo nextest` fail in fresh worktrees\nUp to 2 cleanup starts per UTC day, within Commander's budget.".into(),
-        links: vec![Evidence::Thread { label: "Issue #14 · reporting thread".into(), thread:"t-sqlite".into() }],
+        context: "#42 Simulator image missing\nUp to 2 cleanup starts per UTC day, within Construct's budget.".into(),
+        links: vec![Evidence::Thread { label: "Issue #42 · reporting thread".into(), thread:"t-sqlite".into() }],
         options: vec![
             OptionChange {label:ask.options[0].clone(), consequence: "Start the project swarm for these issues and future eligible reports. Each worker opens a PR for review. Pause still applies.".into(), diagram: None},
             OptionChange {label:ask.options[1].clone(), consequence: "Leave these issues open. No automatic work starts until you turn cleanup on again.".into(), diagram: None}
         ],
-        recommendation: Some(ask.options[0].clone()),
+        recommendation: None,
         why_human: "The project swarm is asleep. Only you can authorize ongoing work in this repository.".into(),
     }));
     with_queue(s, queue(vec![ask]));

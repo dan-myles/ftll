@@ -28,6 +28,7 @@ use crate::i18n::Translate;
 enum Asked {
     Page(u64),
     Cleanup(u64),
+    Merge(u64, u64, u64),
     /// An issue's page: the order it was asked in, the issue, and whether it was a change.
     Issue(u64, u64, bool),
 }
@@ -45,6 +46,8 @@ pub struct Feedback {
     pub issue: Option<Issue>,
     pub comment: TextEdit,
     pub tags: TextEdit,
+    duplicate: Option<TextEdit>,
+    sort_open: bool,
     asked: HashMap<RequestId, Asked>,
     sent: u64,
     shown_page: u64,
@@ -78,6 +81,7 @@ impl State {
 
     pub fn close_feedback(&mut self) {
         self.feedback.open = false;
+        self.feedback.sort_open = false;
     }
 
     pub fn toggle_feedback(&mut self) {
@@ -125,6 +129,7 @@ impl State {
     }
 
     pub fn feedback_sort(&mut self, sort: Sort) {
+        self.feedback.sort_open = false;
         self.feedback.query.sort = sort;
         self.read_feedback();
     }
@@ -143,9 +148,11 @@ impl State {
 
     pub fn open_feedback_issue(&mut self, seq: u64) {
         let issues = &mut self.feedback;
+        issues.sort_open = false;
         if issues.viewing != Some(seq) {
             issues.issue = None;
             issues.comment = TextEdit::default();
+            issues.duplicate = None;
         }
         issues.viewing = Some(seq);
         issues.error = None;
@@ -182,6 +189,32 @@ impl State {
             }),
             Err(why) => self.feedback.error = Some(why),
         }
+    }
+
+    fn merge_feedback(&mut self) {
+        let Some(seq) = self.feedback.viewing else { return };
+        let Some(field) = self.feedback.duplicate.as_ref() else {
+            return;
+        };
+        if self
+            .feedback
+            .asked
+            .values()
+            .any(|a| matches!(a, Asked::Merge(_, issue, _) if *issue == seq))
+        {
+            return;
+        }
+        let into = field.text.trim().trim_start_matches('#').parse::<u64>();
+        let Some(into) = into.ok().filter(|n| *n != 0 && *n != seq) else {
+            self.feedback.error = Some(localized!(
+                self.language(),
+                "Enter a different issue number.",
+                "Escribe el número de otra incidencia."
+            ));
+            return;
+        };
+        self.feedback.error = None;
+        self.ask_feedback(wire::Command::Merge { seq, into }, |n| Asked::Merge(n, seq, into));
     }
 
     pub(super) fn toggle_cleanup(&mut self) {
@@ -245,7 +278,6 @@ impl State {
     }
 
     pub(crate) fn feedback_update(&mut self, update: &Update) {
-        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -256,6 +288,23 @@ impl State {
             return;
         };
         let changed = match (asked, outcome) {
+            (Asked::Merge(order, seq, into), result) => {
+                if issues.viewing == Some(seq) && order >= issues.shown_issue {
+                    match result {
+                        Ok(Reply::Feedback(wire::Reply::Issue(issue))) if issue.summary.seq == into => {
+                            issues.viewing = Some(into);
+                            issues.shown_issue = order;
+                            issues.tags = TextEdit::new(issue.summary.tags.join(", "));
+                            issues.issue = Some((**issue).clone());
+                            issues.duplicate = None;
+                            issues.comment = TextEdit::default();
+                        }
+                        Err(error) => issues.error = Some(error.message.clone()),
+                        _ => {}
+                    }
+                }
+                result.is_ok()
+            }
             (Asked::Cleanup(seq), result) => {
                 if let Err(error) = result {
                     if issues.viewing == Some(seq) {
@@ -285,12 +334,7 @@ impl State {
             }
             (_, Ok(_)) => false,
             (_, Err(error)) => {
-                issues.error = Some(localized!(
-                    language,
-                    "The construct said: {}",
-                    "El constructo dijo: {}",
-                    error.message
-                ));
+                issues.error = Some(error.message.clone());
                 false
             }
         };

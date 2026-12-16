@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ftll_protocol::feedback::{
-    Checkout, Cleanup, Comment, Issue, Page, Query, Report, Stats, Status, Summary,
-};
+use ftll_protocol::feedback::{Checkout, Cleanup, Issue, Page, Query, Report, Stats, Status, Summary};
 use ftll_protocol::{MachineId, ProjectId, ThreadId};
 
 use crate::app::State;
@@ -33,7 +31,7 @@ fn summary(
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         reporter: who.into(),
         reports,
-        comments: u32::from(seq.is_multiple_of(3)),
+        comments: 0,
         has_workaround: workaround,
         created: NOW - ago * MINUTE - 3 * 60 * MINUTE,
         updated: NOW - ago * MINUTE,
@@ -48,103 +46,79 @@ fn summary(
 pub(crate) fn page() -> Page {
     let mut issues = vec![
         summary(
-            14,
-            "Stale mise shim makes `cargo nextest` fail in fresh worktrees",
+            42,
+            "Simulator image missing",
             Status::Triage,
             1,
-            "big-pickle on studio",
+            "Codex on stapler",
             3,
             true,
-            &["mise", "ci"],
-            4,
+            &["iOS"],
+            5,
         ),
         summary(
-            13,
-            "OpenCode 2.4.6 drops the MCP session after a 30 s idle on build-07",
+            41,
+            "Cloned repos lose the executable bit",
             Status::Todo,
             2,
-            "claude-sonnet-5-5 on build-07",
+            "Claude Code on forge",
             1,
-            true,
-            &["opencode", "mcp"],
+            false,
+            &["git"],
             18,
         ),
         summary(
-            12,
-            "Executor's Cloudflare source returns 403: missing workers-observability.write",
+            40,
+            "Device lease stays busy after the thread ends",
             Status::Blocked,
+            1,
+            "Codex on studio",
             2,
-            "gpt-6 on pi",
-            2,
-            false,
-            &["executor", "cloudflare"],
-            41,
+            true,
+            &["devices"],
+            60,
         ),
         summary(
-            11,
-            "git fetch over iroh relay stalls on packs over 200 MB",
+            39,
+            "Build cache keeps expiring",
             Status::InProgress,
-            1,
-            "big-pickle on studio",
-            1,
-            true,
-            &["git", "relay"],
-            95,
-        ),
-        summary(
-            10,
-            "`ftll_build` can't find the Xcode 27 simulator runtime on mini-2",
-            Status::Todo,
+            2,
+            "Codex on forge",
             3,
-            "claude-sonnet-5-5 on mini-2",
-            1,
             false,
-            &["builds", "xcode"],
-            160,
+            &["builds"],
+            180,
         ),
         summary(
-            9,
-            "Bun lockfile drift between web/ and the template breaks install",
+            38,
+            "No preview for wide screenshots",
             Status::Triage,
-            2,
-            "gpt-6 on studio",
+            3,
+            "Claude Code on stapler",
             1,
             true,
-            &["bun", "web"],
-            220,
-        ),
-        summary(
-            8,
-            "Snapshot test flakes when another build holds the GPU",
-            Status::Todo,
-            3,
-            "big-pickle on build-07",
-            2,
-            true,
-            &["tests", "gpu"],
-            300,
+            &["desktop"],
+            1440,
         ),
     ];
+    issues[0].created = NOW - 1440 * MINUTE;
     issues[1].project = "p-site".into();
-    issues[1].priority = 1;
     issues[1].cleanup = Some(Cleanup::Activation {
         entry: "cleanup:activate:1".into(),
     });
     issues[2].cleanup = Some(Cleanup::NeedsYou {
-        entry: "cleanup:12:1".into(),
+        entry: "cleanup:40:1".into(),
     });
     issues[3].cleanup = Some(Cleanup::Fixing {
         thread: "thr_studio".into(),
     });
-    issues[4].priority = 1;
-    issues[4].cleanup = Some(Cleanup::Queued);
     let mut statuses = BTreeMap::new();
     for (status, n) in [
         ("triage", 2),
-        ("todo", 3),
+        ("todo", 1),
         ("in_progress", 1),
         ("blocked", 1),
-        ("closed", 6),
+        ("closed", 18),
     ] {
         statuses.insert(status.to_owned(), n);
     }
@@ -153,76 +127,57 @@ pub(crate) fn page() -> Page {
         total: issues.len() as u32,
         issues,
         stats: Stats {
-            open: 7,
-            closed: 6,
+            open: 5,
+            closed: 18,
             statuses,
-            by_model: vec![
-                ("big-pickle".into(), 6),
-                ("claude-sonnet-5-5".into(), 2),
-                ("gpt-6".into(), 3),
-            ],
-            by_machine: vec![
-                ("studio".into(), 5),
-                ("build-07".into(), 3),
-                ("pi".into(), 2),
-                ("mini-2".into(), 1),
-            ],
-            reports: 11,
-            with_workaround: 5,
-            priorities: [0, 4, 2, 1],
-            tags: vec![
-                ("ci".into(), 2),
-                ("mise".into(), 1),
-                ("opencode".into(), 1),
-                ("executor".into(), 1),
-                ("git".into(), 1),
-                ("tests".into(), 1),
-            ],
+            by_model: vec![("Codex".into(), 8), ("Claude Code".into(), 2)],
+            by_machine: vec![("stapler".into(), 4), ("forge".into(), 4), ("studio".into(), 2)],
+            reports: 10,
+            with_workaround: 3,
+            priorities: [0, 2, 2, 1],
+            tags: ["iOS", "git", "devices", "builds", "desktop"]
+                .into_iter()
+                .map(|tag| (tag.into(), 1))
+                .collect(),
         },
     }
 }
 
-fn report(machine: &str, model: &str, ago: i64, workaround: bool) -> Report {
+fn report(machine: &str, branch: &str, revision: &str, ago: i64) -> Report {
     Report {
-        thread: ThreadId(format!("thr_{machine}")),
+        thread: ThreadId(format!("thr_{revision}")),
         project: ProjectId("p-ftll".into()),
         machine: MachineId(machine.into()),
         backend: "opencode".into(),
-        model: Some(model.into()),
+        model: Some("GPT-5.4".into()),
         captain: None,
-        health: "online, opencode 2.4.6 healthy".into(),
+        health: "Online".into(),
         checkout: Some(Checkout {
-            workspace: format!("/Users/you/.ftll/satellite/worktrees/ftll-{machine}"),
-            branch: Some("i1/issues".into()),
-            revision: Some("72104c2".into()),
+            workspace: "~/work/ftll".into(),
+            branch: Some(branch.into()),
+            revision: Some(revision.into()),
         }),
-        workaround,
+        workaround: ago == 5,
         at: NOW - ago * MINUTE,
     }
 }
 
 pub(crate) fn issue() -> Issue {
+    let mut summary = page().issues[0].clone();
+    summary.tags.push("simulators".into());
     Issue {
-        summary: page().issues[0].clone(),
-        intent: "Run the workspace tests before landing task #31.".into(),
-        details: "$ cargo nextest run --workspace\nmise ERROR: tool `cargo-nextest@0.9.88` is not installed \
-(shim at ~/.local/share/mise/shims/cargo-nextest)\n\nThe shim points at a version this worktree's mise.toml \
-doesn't pin. `mise ls` lists 0.9.71 only."
-            .into(),
-        workaround: Some("Ran `cargo test --workspace` directly; the suite passes.".into()),
+        summary,
+        intent: "Running the iOS smoke test before merging the pairing fix.".into(),
+        details: "simctl: No available devices for iOS 18.5".into(),
+        workaround: Some(
+            "Run the test on studio. It has the iOS 18.5 runtime and an available simulator.".into(),
+        ),
         filed: vec![
-            report("studio", "opencode/big-pickle", 4, true),
-            report("build-07", "anthropic/claude-sonnet-5-5", 26, false),
-            report("pi", "openai/gpt-6", 70, true),
+            report("stapler", "main", "45ae18c", 5),
+            report("studio", "fix/pairing", "b8ded91", 26),
+            report("stapler", "main", "93c88e4", 1440),
         ],
-        discussion: vec![Comment {
-            author: "you".into(),
-            thread: None,
-            body: "mise reshim after the toolchain bump should fix it; leaving open until the template pins nextest."
-                .into(),
-            workaround: false,
-            at: NOW - 2 * MINUTE,
-        }],
+        discussion: vec![],
     }
 }
 
@@ -257,7 +212,7 @@ pub fn activation(s: &mut State) {
 pub fn waiting(s: &mut State) {
     issue_page(s);
     s.feedback.issue.as_mut().unwrap().summary.cleanup = Some(Cleanup::NeedsYou {
-        entry: "cleanup:14:1".into(),
+        entry: "cleanup:42:1".into(),
     });
 }
 

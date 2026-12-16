@@ -43,7 +43,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             crate::machines::view::view(s, &th, window)
         } else if s.feedback.open {
             // Issues agents file (I1): their screen, from the rail.
-            crate::feedback::view::view(s, &th)
+            crate::feedback::view::view(s, &th, window.0 - s.side_width())
         } else if s.swarms.open {
             // Swarms on the rail (B1): every swarm, and how to start one.
             crate::swarms::view::view(s, &th)
@@ -79,6 +79,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, under);
     overlays.extend(crate::pulls::view::swarm_menu(s, under));
+    overlays.extend(crate::feedback::view::sort_menu(s, under));
     overlays.extend(crate::settings::view::overlay(s, under));
     // Fleet UI
     overlays.push(crate::machines::dialogs::view(s, under));
