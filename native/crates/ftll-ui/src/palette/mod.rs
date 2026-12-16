@@ -620,9 +620,7 @@ impl State {
             || self.git.remove.is_some()
             || self.git.actions.sheet.is_some()
             || self.git.actions.work.is_some()
-            || self.settings.providers.sign_in.is_some()
-            || self.settings.tools.form.is_some()
-            || self.settings.accounts.sheet.is_some()
+            || self.settings_sheet_visible()
     }
 
     pub fn close_palette(&mut self) {

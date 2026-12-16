@@ -1328,7 +1328,10 @@ pub(crate) fn secrets_overview(authorised: bool) -> ftll_protocol::secret::Overv
             }
         },
         portable: true,
-        previous_host: None,
+        previous_host: (!authorised).then(|| ftll_protocol::secret::PreviousHost {
+            name: "studio".into(),
+            last_used_at: 1_796_817_600_000,
+        }),
         secrets: vec![
             info(
                 "local/webhook-signing",
@@ -1427,14 +1430,17 @@ pub fn secrets_revoked(s: &mut State) {
 
 /// A moved commander the vault doesn't trust yet.
 pub fn secrets_moved(s: &mut State) {
-    on(s, Page::Secrets);
+    crate::connection::scene_client(s);
+    s.sidebar.clock = Some(1_797_379_200_000);
+    s.open_settings_page(Page::Secrets);
+    s.settings.commander = Some(values());
     s.settings.secrets.overview = Some(secrets_overview(false));
 }
 
 /// Replacing the Boat key: the new value as dots.
 pub fn secrets_replace(s: &mut State) {
     secrets(s);
-    s.settings.secrets.replacing = Some("provider/boat/api-key".into());
+    s.replace_secret(Some("provider/boat/api-key".into()));
     s.settings.secrets.value = TextEdit::new("boat-fake-0000".to_owned()).secure();
 }
 
