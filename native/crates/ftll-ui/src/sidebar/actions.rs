@@ -460,6 +460,11 @@ impl State {
     pub fn show_view(&mut self, view: View, tx: &mut rune::Tx) {
         self.sidebar.view = view;
         self.sidebar.menu = None;
+        if view == View::Inbox {
+            self.enter_inbox();
+        } else if self.queue.open.is_some() {
+            self.close_entry();
+        }
         if view == View::Threads {
             self.sidebar.pane = Pane::Threads;
         }

@@ -131,7 +131,8 @@ pub(crate) fn dream_question() -> Entry {
 }
 
 fn entries() -> Vec<Entry> {
-    vec![
+    use ftll_protocol::queue::{Decision, Evidence, OptionChange};
+    let mut entries = vec![
         Entry {
             urgent: true,
             swarm: true,
@@ -173,7 +174,51 @@ fn entries() -> Vec<Entry> {
                 "Offline, 2 messages waiting",
             )
         },
-    ]
+    ];
+    for e in &mut entries {
+        let (context, why, changes) = match e.key.as_str() {
+            "approval:t-proto:per_7" => (
+                "The tests run in the current worktree on studio.",
+                "This command falls outside the rules you set for this thread.",
+                [
+                    "Run this command now.",
+                    "Remember this rule for this thread.",
+                    "Send a refusal to the agent.",
+                ],
+            ),
+            "notice:n:merge" => (
+                "The protocol split and the event log both change rpc.rs.",
+                "You decide which review gets priority this week.",
+                [
+                    "Rebase the event log after the merge.",
+                    "Rebase the protocol split after review.",
+                    "Leave both branches open.",
+                ],
+            ),
+            _ => continue,
+        };
+        e.detail.clear();
+        e.decision_card = Some(Box::new(Decision {
+            question: e.title.clone(),
+            context: context.into(),
+            why_human: why.into(),
+            links: vec![Evidence::Source {
+                label: "Source thread".into(),
+            }],
+            options: e
+                .options
+                .iter()
+                .zip(changes)
+                .map(|(label, consequence)| OptionChange {
+                    label: label.clone(),
+                    consequence: consequence.into(),
+                    diagram: None,
+                })
+                .collect(),
+            recommendation: None,
+        }));
+    }
+    entries
 }
 
 fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
@@ -339,14 +384,18 @@ pub(crate) fn brief() -> Brief {
 /// Back from do-not-disturb: the brief at the Inbox's top, open in the main column.
 pub fn catch_up(s: &mut State) {
     base(s);
-    let mut queue = queue(vec![swarm_question()]);
+    let mut queue = queue(
+        entries()
+            .into_iter()
+            .filter(|e| matches!(e.kind, Kind::Approval | Kind::Notice))
+            .collect(),
+    );
     queue.brief = Some(brief());
     with_queue(s, queue);
     s.open_brief();
 }
 
-/// Quiet hours: the Inbox says notifications are held, and keeps everything; the swarm's
-/// question open beside it.
+/// Quiet hours hold notifications. Every request is still available.
 pub fn held(s: &mut State) {
     base(s);
     let mut queue = queue(entries());
@@ -357,7 +406,7 @@ pub fn held(s: &mut State) {
         e.notify = e.urgent;
     }
     with_queue(s, queue);
-    s.open_entry("notice:n:merge".into());
+    s.open_entry(super::HELD.into());
 }
 
 /// The Notifications settings page: the attention policy, and do-not-disturb on.

@@ -1160,10 +1160,15 @@ quiet hours and DND apply to notifications, never to the queue itself.
   queue moves on its own signal. Commands are `queue.answer`, `queue.pause` (do-not-disturb),
   `queue.seen` (presence) and `queue.brief_dismiss`; events `queue.notice`, `queue.answered`,
   `queue.paused`. Its tables are a migration subject of their own (`queue`).
-- **The app.** No "Needs you" panel: the sidebar's Inbox *is* the queue (two-line rows, amber
-  marks, the rail's count is its total), the open entry fills the main column, and a request there
-  is drawn by the transcript's own approval and question cards (each entry carries its item;
-  swarm and `ask_user` questions are drawn as a one-question item). Keys work as in the thread.
+- **The app.** Inbox opens the first waiting request. With no requests it shows the catch-up
+  brief, a notification hold or the empty state. Each approval starts with no selection. Select
+  a scope or Deny, then confirm with the button or Return. Changing the request clears the
+  selection. A standing grant covers the displayed patterns in this thread. Escape leaves the
+  page. Skip for now and Later leave the request pending. Questions keep the same answers,
+  attachments and selection rules as in the thread.
+- **While away.** The brief links to live requests and keeps the record of completed work.
+  Mark as read dismisses the brief across devices. Deliver now ends Do Not Disturb. Scheduled
+  quiet hours follow Notification settings and still allow urgent notifications.
 - **Folding.** Read at snapshot time from the sources, never copied: notices (`queue_notices`),
   the threads waiting on the user (an in-memory index folded from each mirrored batch, rebuilt
   from the mirrors on open), `questions`, `hubs.alert`, `outbox`, `config_machines.error`.

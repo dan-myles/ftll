@@ -686,7 +686,7 @@ fn more(th: &Theme, count: usize) -> El {
 
 fn request(s: &State, th: &Theme, entry: &Entry) -> El {
     let asker = crate::queue::asker(s, entry);
-    let ask = crate::queue::ask_line(th.language, entry);
+    let ask = crate::queue::ask_line(s, entry);
     let place = crate::queue::place(s, entry);
     let detail = if place.is_empty() {
         ask
@@ -694,10 +694,6 @@ fn request(s: &State, th: &Theme, entry: &Entry) -> El {
         format!("{ask} · {place}")
     };
     let key = entry.key.clone();
-    let open = move |s: &mut State, tx: &mut Tx| {
-        s.show_view(crate::sidebar::View::Inbox, tx);
-        s.open_entry(key.clone());
-    };
     motion::enter(
         row()
             .key(format!("home-request-{}", entry.key))
@@ -731,7 +727,7 @@ fn request(s: &State, th: &Theme, entry: &Entry) -> El {
                     Tone::Secondary,
                 )
                 .label(format!("{} · {asker} · {detail}", th.tr("Review")))
-                .on_press_tx(open),
+                .on_press(move |s: &mut State| s.review_inbox_request(&key)),
             ),
     )
 }

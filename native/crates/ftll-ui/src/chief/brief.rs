@@ -49,7 +49,7 @@ pub(crate) fn catch_up(s: &State, th: &Theme) -> Option<El> {
         .child(
             text::para(
                 th,
-                crate::queue::view::counts(th, brief),
+                crate::queue::view::counts(th, brief, queue.total),
                 brand::geist(16., 400., 26.),
             )
             .color(p.foreground),

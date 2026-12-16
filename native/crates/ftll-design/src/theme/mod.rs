@@ -69,6 +69,7 @@ pub mod size {
     /// The icon rail beside the sidebar's list: a 36 pt button and 8 on either side.
     pub const RAIL: f32 = 52.0;
     /// Home and Inbox in Paper.
+    pub const INBOX_ROW: f32 = 62.;
     pub const HOME_WIDTH: f32 = 836.;
     pub const HOME_SYMBOL: f32 = 110.;
     pub const HOME_DETAIL: f32 = 66.;
@@ -147,6 +148,7 @@ pub mod size {
 
 /// Panel joints are square. Controls have a two-point edge break.
 pub mod radius {
+    pub const CHOICE: f32 = super::brand::RADIUS_FIELD;
     pub const PIXEL: f32 = 0.0;
     pub const CHIP: f32 = 2.0;
     pub const CONTROL: f32 = CHIP;

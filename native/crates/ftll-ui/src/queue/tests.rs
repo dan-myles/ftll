@@ -108,6 +108,7 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
         rt.find("queue-source").is_some(),
         "the swarm names itself as the asker"
     );
+    assert!(rt.find("attach-answer-notice:n:merge-0").is_none());
     // The transcript's own question card: pick, then submit.
     press(&mut rt, "option-notice:n:merge-0-0");
     press(&mut rt, "submit-notice:n:merge");
@@ -124,6 +125,8 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
     // The commander clears it on every device: the next decision opens, urgent first.
     queue_now(&mut rt, |q| q.entries.retain(|e| e.key != "notice:n:merge"));
     assert_eq!(rt.state.queue.open.as_deref(), Some("alert:breaker:p-ftll:1"));
+    let stopped = super::entry(&rt.state, "alert:breaker:p-ftll:1").unwrap();
+    assert_eq!(super::ask_line(&rt.state, stopped), "ftll swarm stopped");
     assert!(
         rt.find("queue-notice:n:merge").is_none(),
         "its row left the Inbox"
@@ -160,6 +163,7 @@ fn commander_gets_the_selected_action_from_the_inbox() {
                 .find(|e| e.key == "notice:n:merge")
                 .unwrap();
             e.key = "chief:42".into();
+            e.decision_card = None;
             e.options = vec!["Approve".into(), "Decline".into()];
             e.other = false;
             e.recommended = None;
@@ -174,56 +178,130 @@ fn commander_gets_the_selected_action_from_the_inbox() {
     }
 }
 
-/// Changing requests moves both the top (a note above the card) and the
-/// bottom (the answers). Reverse partway through to check the handover too.
+/// Switching decisions mid-transition must keep the footer attached and
+/// leave only the current decision actionable.
 #[test]
-fn the_inbox_corners_follow_the_card_even_when_another_row_is_picked_mid_flight() {
-    let (mut rt, _, _) = runtime(super::scenes::inbox);
+fn the_inbox_keeps_the_answers_with_the_open_request() {
+    let (mut rt, sent, _) = runtime_at(super::scenes::inbox, 1100.);
     let bounds = |rt: &Runtime<State>| {
         let ([_, top, _, height], _) = rt.presented("inbox-frame").unwrap();
-        let ([_, y, _, _], _) = rt.presented("ticks-approval-tl").unwrap();
-        let ([_, bottom, _, h], _) = rt.presented("ticks-approval-br").unwrap();
         let ([_, buttons, _, row], _) = rt.presented("inbox-answers").unwrap();
-        let inset = top + height - buttons - row;
-        assert!(
-            (inset - crate::theme::space::X4).abs() <= 0.5,
-            "button inset {inset}"
-        );
-        let out = crate::theme::size::TICK_OUT;
-        assert!((y + out - top).abs() <= 0.5, "top bracket at {y}, card at {top}");
-        assert!(
-            (bottom + h - out - top - height).abs() <= 0.5,
-            "bottom bracket at {}, card at {}",
-            bottom + h,
-            top + height
-        );
+        assert!((top + height - buttons - row).abs() <= 0.5);
         top + height
     };
     let start = bounds(&rt);
+    press(&mut rt, "always-per_7");
+    assert_eq!(rt.state.queue.permission, Some(ApprovalDecision::Always));
     press(&mut rt, "queue-notice:n:merge");
-    let first = bounds(&rt);
+    assert_eq!(rt.state.queue.permission, None);
     for _ in 0..6 {
         rt.frame(1.0 / 120.0);
         bounds(&rt);
     }
-    assert!(
-        start < first && first < bounds(&rt),
-        "the larger card grows over several frames"
-    );
     press(&mut rt, "queue-approval:t-proto:per_7");
     for _ in 0..60 {
         rt.frame(1.0 / 120.0);
         bounds(&rt);
     }
     assert!((bounds(&rt) - start).abs() <= 0.5);
+    assert!(rt.state.queue.permission.is_none());
+    press(&mut rt, "decline-per_7");
+    queue_now(&mut rt, |q| {
+        let e = q
+            .entries
+            .iter_mut()
+            .find(|e| e.key == "approval:t-proto:per_7")
+            .unwrap();
+        if let ftll_protocol::TurnItemBody::ApprovalRequest { resources, .. } =
+            &mut e.item.as_mut().unwrap().body
+        {
+            resources.push("cargo test -p ftll-ui".into());
+        }
+    });
+    assert!(rt.state.queue.permission.is_none());
+    press(&mut rt, "queue-later");
+    assert_ne!(rt.state.queue.open.as_deref(), Some("approval:t-proto:per_7"));
+    assert!(answers(&sent).is_empty());
+}
+
+#[test]
+fn inbox_navigation_respects_the_request_or_destination_the_user_picked() {
+    let (mut rt, _, notes) = runtime(crate::scenes::hill::home_review);
+    let second = rt.state.store.queue.as_ref().unwrap().entries[1].key.clone();
+    notes.withdrawn.lock().unwrap().clear();
+    press(&mut rt, &format!("home-review-{second}"));
+    assert_eq!(rt.state.queue.open.as_ref(), Some(&second));
+    assert_eq!(*notes.withdrawn.lock().unwrap(), [super::note_id(&second)]);
+
+    let (mut rt, sent, _) = runtime(crate::scenes::projects);
+    press(&mut rt, "rail-inbox");
+    assert!(rt.find("queue-clear").is_none(), "no empty claim while loading");
+    rt.update(|s, _| super::scenes::swarm_ask(s));
+    rt.frame(0.);
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+
+    assert!(answers(&sent).is_empty());
+    let (mut rt, sent, _) = runtime(crate::scenes::projects);
+    press(&mut rt, "rail-inbox");
+    press(&mut rt, "rail-threads");
+    rt.update(|s, _| super::scenes::swarm_ask(s));
+    rt.frame(0.);
+    assert!(rt.state.queue.open.is_none());
+    assert!(answers(&sent).is_empty());
+}
+
+#[test]
+fn the_inbox_follows_a_hold_a_brief_and_the_last_answer() {
+    let (mut rt, sent, _) = runtime_at(super::scenes::held, 1300.);
+    assert!(rt.find("held-settings").is_some() && rt.find("held-deliver").is_none());
+    assert!(
+        rt.find("held-alert:breaker:p-ftll:1").is_none(),
+        "urgent alerts bypass quiet hours"
+    );
+    queue_now(&mut rt, |q| {
+        q.held = Some(ftll_protocol::hub::outbox::Held::Dnd {
+            until: q.held.unwrap().until(),
+        })
+    });
+    press(&mut rt, "held-deliver");
+    assert!(
+        sent.0
+            .lock()
+            .unwrap()
+            .contains(&Command::Queue(queue::Command::Pause { until: None }))
+    );
+    queue_now(&mut rt, |q| {
+        q.held = None;
+        q.entries.retain(|e| e.key == "notice:n:merge");
+        q.brief = Some(super::scenes::brief());
+    });
+    press(&mut rt, "queue-brief-read");
+    assert!(rt.find("queue-brief-Waiting on you").is_none());
+    assert!(rt.find("queue-brief-Unread from your swarms").is_none());
+    press(&mut rt, "brief-open-notice:n:merge");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    press(&mut rt, "queue-later");
+    assert!(answers(&sent).is_empty());
+    press(&mut rt, "rail-inbox");
+    queue_now(&mut rt, |q| q.entries.clear());
+    press(&mut rt, "queue-brief-page-dismiss");
+    queue_now(&mut rt, |q| q.brief = None);
+    press(&mut rt, "queue-back");
+    assert_eq!(rt.state.sidebar.view, crate::sidebar::View::Threads);
+    assert!(rt.state.queue.open.is_none());
 }
 
 #[test]
 fn an_approval_from_another_machine_is_answered_from_the_inbox_by_click_or_key() {
-    let (mut rt, sent, _) = runtime(super::scenes::inbox);
+    let (mut rt, sent, _) = runtime_at(super::scenes::inbox, 1100.);
     assert_eq!(rt.state.queue.open.as_deref(), Some("approval:t-proto:per_7"));
-    // The thread's own card and its key: ↵ allows once, as in the transcript.
-    assert!(rt.find("approve-per_7").is_some());
+    key(&mut rt, Key::Enter);
+    assert!(answers(&sent).is_empty(), "no default grant");
+    press(&mut rt, "decline-per_7");
+    press(&mut rt, "approve-per_7");
+    assert_eq!(rt.state.queue.permission, Some(ApprovalDecision::Once));
+    assert!(answers(&sent).is_empty(), "selection alone sends nothing");
+    press(&mut rt, "permission-send-per_7");
     key(&mut rt, Key::Enter);
     assert_eq!(
         answers(&sent),

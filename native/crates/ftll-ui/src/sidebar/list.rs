@@ -949,7 +949,7 @@ impl Index {
             Item::Heading { first, .. } => super::heading_height(s.sidebar.section_style, *first),
             Item::Swarm(_) => size::THREAD_TWO,
             // Outbox and the decision queue
-            Item::QueueEntry(_) => size::THREAD_TWO,
+            Item::QueueEntry(_) => size::INBOX_ROW,
             Item::Header { head, first } => {
                 let top = if *first { 0.0 } else { space::X4 };
                 top + match self.heads[*head].of {
@@ -1124,11 +1124,15 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             name,
             0,
         )),
-        Item::InboxEmpty => text::para(th, th.tr("Nothing waits on you."), text::UI)
-            .key("inbox-empty")
-            .color(th.ink3)
-            .px(space::X2)
-            .pt(space::X2),
+        Item::InboxEmpty => text::para(
+            th,
+            localized!(th, "Nothing waiting", "Nada pendiente"),
+            text::LIST_TITLE,
+        )
+        .key("inbox-empty")
+        .color(th.ink3)
+        .px(space::X2)
+        .pt(space::X2),
         // Outbox and the decision queue
         Item::QueueBrief => crate::queue::view::brief_row(s, th),
         Item::QueueEntry(i) => crate::queue::view::row_at(s, th, *i),

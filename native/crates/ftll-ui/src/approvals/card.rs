@@ -7,7 +7,7 @@ use ftll_protocol::{
 };
 use rune::{El, TextEdit, col, row, text_input};
 
-use super::{Draft, keys};
+use super::{Draft, inbox, keys};
 use crate::app::State;
 use crate::theme::parts::{Keys, Tone};
 use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
@@ -18,44 +18,33 @@ const WEB_SEND: &str = "webfetch_send";
 /// Lines of a diff shown before the rest is summarised.
 const DIFF_LINES: usize = 16;
 
-/// Keep the Inbox frame, its corners and the row of answers together as one
-/// request replaces another. Only the question above the answers wipes open.
-fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body: El, actions: El) -> El {
-    let inbox = answers_keys && crate::queue::view::showing(s);
-    let panel = if inbox {
-        let action_key = format!("actions-{key}");
-        let content = col()
-            .key("inbox-content")
-            // Choice hit areas extend one inset to the left of the radio
-            // marks. Include them in the wipe without shifting the text.
-            .ml(-space::X2)
-            .pl(space::X2)
-            .motion(motion::SNAP)
-            .pb(space::X3)
-            .clip_fade(0.0, 0.0, 0.0, space::X3)
-            .child(motion::replace(body.w_full().key(key)));
-        let answers = row()
-            .key("inbox-answers")
+/// Keep a common frame while a new question and its actions take over.
+pub(super) fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body: El, actions: El) -> El {
+    if answers_keys && crate::queue::view::showing(s) {
+        return col()
+            .key("inbox-frame")
             .w_full()
             .motion(motion::SNAP)
-            .child(motion::screen(actions.key(action_key)));
-        col()
-            .key("inbox-frame")
-            .motion(motion::SNAP)
-            .child(content)
-            .child(answers)
-    } else {
-        body.key(key).child(actions)
-    };
-    let card = waiting_frame(th, panel, answers_keys);
-    if inbox {
-        card
-    } else {
-        // The result and the resumed run both occupy the old card's space.
-        motion::rise(card)
-            .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
-            .motion_intent(rune::MotionIntent::CUT)
+            .gap(size::NEW_THREAD_GAP)
+            .child(
+                col()
+                    .key("inbox-content")
+                    .w_full()
+                    .motion(motion::SNAP)
+                    // A different heading can move this whole frame during the swap.
+                    .child(motion::screen(body.w_full().key(key.clone()))),
+            )
+            .child(
+                row()
+                    .key("inbox-answers")
+                    .w_full()
+                    .motion(motion::SNAP)
+                    .child(motion::screen(actions.key(format!("actions-{key}")))),
+            );
     }
+    motion::rise(waiting_frame(th, body.key(key).child(actions), answers_keys))
+        .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
 }
 
 fn waiting_frame(th: &Theme, panel: El, answers_keys: bool) -> El {
@@ -246,7 +235,7 @@ fn diff_view(th: &Theme, id: &ApprovalId, diff: &str, expanded: bool) -> El {
 }
 
 /// "Always allow" names what it allows and where it lasts: FTLL adds it to this thread's rules.
-fn always_label(
+pub(super) fn always_label(
     language: crate::theme::Language,
     action: &str,
     kind: ApprovalKind,
@@ -327,6 +316,12 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             said.to_owned(),
             (detail, true),
         );
+    }
+    if let Some(key) = s.queue_request(approval) {
+        let diff = diff
+            .as_deref()
+            .map(|diff| diff_view(th, approval, diff, s.approvals.expanded.contains(approval)));
+        return inbox::approval(s, th, item, key, diff);
     }
     let ask_words = match kind {
         ApprovalKind::Command if resources.len() > 1 => th.tr("Run these commands?").to_owned(),
@@ -443,9 +438,9 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
     frame(format!("approval-{approval}"), s, th, answers_keys, card, actions)
 }
 
-/// A radio or a checkbox, drawn: a 14 pt ring with a dot, or a rounded square with a check.
-fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
-    let side = icon::SMALL;
+/// A radio or a checkbox, drawn: a 16 pt ring with a dot, or a rounded square with a check.
+pub(super) fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
+    let side = icon::SIZE;
     let edge = if picked { th.ink } else { th.ink3 };
     if multiple {
         let mark = rune::el()
@@ -460,13 +455,13 @@ fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
             mark
         }
     } else {
-        const DOT: f32 = 6.0;
+        const DOT: f32 = 8.0;
         rune::el()
             .size(side, side)
-            .radius(side / 2.0)
+            .radius(radius::pill(side))
             .center()
             .border(1.0, edge)
-            .children(picked.then(|| rune::el().size(DOT, DOT).radius(DOT / 2.0).fill(th.ink)))
+            .children(picked.then(|| rune::el().size(DOT, DOT).radius(radius::pill(DOT)).fill(th.ink)))
     }
 }
 
@@ -514,7 +509,7 @@ fn summarized_in_inbox(s: &State, id: &ApprovalId) -> bool {
     s.queue_request(id)
         .as_deref()
         .and_then(|key| crate::queue::entry(s, key))
-        .is_some_and(|e| e.item.is_none() && e.decision_card.is_some())
+        .is_some_and(|e| e.item.is_none())
 }
 
 fn pending_question(
@@ -528,10 +523,11 @@ fn pending_question(
 ) -> El {
     let asks = question.question != question.header;
     let summarized = summarized_in_inbox(s, id);
+    let queued = s.queue_request(id).is_some();
     let mut block = col()
         .key(format!("question-{id}-{index}"))
         .w_full()
-        .gap(space::X1)
+        .gap(if queued { 5. } else { space::X1 })
         .mt(if index > 0 { space::X2 } else { 0.0 })
         // The header names the question quietly; the question itself is what reads.
         .children((!summarized).then(|| {
@@ -550,8 +546,9 @@ fn pending_question(
         let picked = draft.is_some_and(|d| d.is_picked(question, &option.value));
         let (request, owned) = (id.clone(), question.clone());
         let value = option.value.clone();
+        let draw = if queued { inbox::choice } else { option_row };
         block = block.child(
-            option_row(
+            draw(
                 th,
                 format!("option-{id}-{index}-{at}"),
                 picked,
@@ -598,7 +595,10 @@ fn pending_question(
                 .on_edit(move |s: &mut State| s.typed_answer(&request, &key))
                 .on_submit(move |s: &mut State, _| s.submit_answers(submit_request.clone())),
         );
-        // Agent questions (U6): files for the answer, picked or dropped on the question.
+        // Queue-only notices take text. Only a thread request can receive files.
+        if summarized {
+            return block;
+        }
         let (request, key) = (id.clone(), question.key.clone());
         block = block
             .child(super::files::strip(th, s, id, index, question))
@@ -682,31 +682,48 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         ));
     }
     let (submit, dismiss) = (request.clone(), request.clone());
-    let mut actions = row()
-        .w_full()
-        .min_h(32.0)
-        .gap(space::X2)
-        .center_y()
-        .child(row().grow(1.0))
-        .child(button(
-            th,
-            format!("dismiss-{request}"),
-            th.tr("Dismiss"),
-            None,
-            Tone::Quiet,
-            move |s: &mut State| s.dismiss_questions(dismiss.clone()),
-        ));
+    let queued = s.queue_request(request).is_some();
+    let mut actions = if queued {
+        inbox::actions(th, &localized!(th, "Later", "Más tarde"))
+    } else {
+        row()
+            .w_full()
+            .min_h(32.)
+            .gap(space::X2)
+            .center_y()
+            .child(row().grow(1.))
+    };
+    actions = actions.child(button(
+        th,
+        format!("dismiss-{request}"),
+        th.tr("Dismiss"),
+        None,
+        Tone::Quiet,
+        move |s: &mut State| s.dismiss_questions(dismiss.clone()),
+    ));
     if !questions.is_empty() {
         let key = format!("submit-{request}");
         // ↵ submits when no option is highlighted.
         let keys = (target && highlight.is_none()).then_some(keys::ONCE);
         let on = move |s: &mut State| s.submit_answers(submit.clone());
-        let button = match keys {
-            Some(keys) => theme::button_keys(th, &key, th.tr("Submit"), Tone::Primary, keys),
-            None => theme::button(th, &key, th.tr("Submit"), Tone::Primary),
-        }
-        .disabled(!s.can_submit(request))
-        .on_press(on);
+        let label = if queued {
+            localized!(th, "Send answer", "Enviar respuesta")
+        } else {
+            th.tr("Submit").into()
+        };
+        let button = if !s.can_submit(request) {
+            parts::Button::new(label)
+                .tone(Tone::Primary)
+                .look(parts::Look::Disabled)
+                .build(th)
+                .key(key.clone())
+        } else {
+            match keys {
+                Some(keys) => theme::button_keys(th, &key, &label, Tone::Primary, keys),
+                None => theme::button(th, &key, &label, Tone::Primary),
+            }
+            .on_press(on)
+        };
         actions = actions.child(match keys {
             Some(_) => row().key(format!("{key}-hint")).child(button),
             None => button,
