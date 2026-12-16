@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use ftll_protocol::settings::{Level, Values};
 use ftll_protocol::{Command, Event, Shelf, StreamItem};
 use serde_json::{Value, json};
 
@@ -47,6 +48,16 @@ async fn edit_files_and_restore_the_panel() {
     gateway_tool_turn(&mut app, &id,
         "Use todowrite to record one pending task, 'Check main'. Leave it pending for my next message. Use no other tools and reply with just Ready.",
         &["todo", "todowrite"]).await;
+    // A keyed wait sees a row as soon as Rune builds it, even while it is still
+    // outside the window. Fade the panel in place for pointer input on every launch.
+    let mut device = Values::default();
+    device.put("appearance.motion", Level::Global, Some(json!("reduced")));
+    fs::create_dir_all(data.join("client")).unwrap();
+    fs::write(
+        data.join("client/settings.json"),
+        serde_json::to_vec(&device).unwrap(),
+    )
+    .unwrap();
     // Leave room to dock the panel beside the sidebar and transcript.
     let desktop = async |script| run_desktop_at_size(&data, up.addr, script, "1540x900").await;
     let (closed, reopened) = desktop(json!([
