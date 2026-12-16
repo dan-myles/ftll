@@ -304,7 +304,8 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
                 th,
                 "Checked {}",
                 "Se comprobó {}",
-                super::backups::when(th.language, s.sidebar.clock.or(s.settings.clock), found.at).to_lowercase()
+                super::backups::when(th.language, s.sidebar.clock.or(s.settings.clock), found.at)
+                    .to_lowercase()
             ),
             tally(th, &found.findings),
         ),

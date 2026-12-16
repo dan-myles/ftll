@@ -1011,7 +1011,11 @@ fn settings_has_a_time_before_its_first_tick_and_stops_ticking_when_closed() {
         s.settings.updates.status.as_mut().unwrap().channel = "nightly".into();
     });
     let texts = |rt: &Runtime<State>| {
-        rt.elements().into_iter().filter_map(|e| e.text).collect::<Vec<_>>().join(" ")
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+            .join(" ")
     };
     let line = texts(&rt);
     assert!(line.contains("Up to date on Nightly. Checked at "), "{line}");
