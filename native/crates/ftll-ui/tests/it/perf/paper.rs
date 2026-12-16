@@ -318,6 +318,9 @@ enum Activity {
     Clone,
     Reconnecting,
     Back,
+    Loading,
+    Resuming,
+    Traffic,
 }
 
 fn finish_thread(rt: &mut Runtime<State>) {
@@ -372,7 +375,7 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
             finish_thread(&mut rt);
             rt.frame(FRAME);
         }
-        if !matches!(activity, Activity::Still) {
+        if !matches!(activity, Activity::Still | Activity::Traffic) {
             let tick = rt.state.appearance.pacer.tick();
             for _ in 0..120 {
                 rt.frame(FRAME);
@@ -381,8 +384,36 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
         }
         match activity {
             Activity::Still => {}
+            Activity::Traffic => {
+                let rebuilds = rt.stats.rebuilds;
+                assert!(rt.find("map-traffic").is_some());
+                for _ in 0..60 {
+                    let clock = rt.state.fleet.map.clock;
+                    rt.frame(super::MAP_FRAME);
+                    assert!(rt.state.fleet.map.clock > clock);
+                }
+                assert_eq!(rt.stats.rebuilds, rebuilds, "{name} rebuilt with each sample");
+                let mut sample = rt.state.store.flows.clone().unwrap();
+                sample.at += 1_000;
+                for link in &mut sample.links {
+                    link.rates.clear();
+                }
+                rt.update(move |s, tx| {
+                    let update = ftll_client::Update::Stream {
+                        topic: ftll_client::Topic::Flows,
+                        item: ftll_protocol::StreamItem::Flows(Box::new(sample)),
+                    };
+                    ftll_ui::motion::apply(s, update, tx);
+                });
+            }
             Activity::Setup => rt.set_system_reduced_motion(true),
-            Activity::Thread => finish_thread(&mut rt),
+            Activity::Thread | Activity::Resuming => finish_thread(&mut rt),
+            Activity::Loading => rt.update(|s, _| {
+                s.apply(ftll_client::Update::Unavailable {
+                    topic: ftll_client::Topic::Thread(s.selected.clone().unwrap()),
+                    error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::Unreachable, "Offline"),
+                });
+            }),
             Activity::Reconnecting => {
                 let draft = rt.state.composer.draft.text.clone();
                 let lost = rt.state.offline.lost_at.unwrap();
@@ -410,7 +441,16 @@ fn page_budget_at(name: &str, key: &str, activity: Activity, size: (f32, f32)) {
                 assert!(rt.find(key).is_none(), "Back did not leave");
                 "connection-route"
             }
+            Activity::Traffic => {
+                assert!(rt.find("map-traffic").is_none());
+                key
+            }
             Activity::Reconnecting => "connection-strip",
+            Activity::Loading => "retry-load",
+            Activity::Resuming => {
+                assert!(rt.find(key).is_none(), "still showing a live continuation");
+                "composer-input"
+            }
             _ => key,
         };
         assert!(rt.find(settled).is_some(), "{name} closed before the idle check");
@@ -439,6 +479,9 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("fleet-issues-fixing", "issue-worker"),
         ("fleet-issues-fixed", "issue-fix"),
         ("fleet-issues-off", "issue-cleanup-off"),
+        ("fleet-issues-empty", "issues-refresh"),
+        ("fleet-issues-assigned", "issue-view-board"),
+        ("fleet-issues-task", "issue-close"),
     ] {
         page_budget(name, key, Activity::Still);
     }
@@ -467,10 +510,21 @@ fn construct_conversation_and_inspector_paint_and_rest() {
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::map_ -- --nocapture --test-threads=1"
 )]
-fn map_hub_opens_within_a_frame_and_rests_without_remote_traffic() {
+fn map_and_machine_list_rest_without_remote_traffic() {
     let _alone = budget_alone();
-    for name in ["machines-map-local", "machines-map-quiet"] {
-        page_budget(name, "map-construct", Activity::Still);
+    for (name, key) in [
+        ("machines-map-local", "map-construct"),
+        ("machines-map-quiet", "map-construct"),
+        ("machines-map-four", "map-node-m-forge"),
+        ("machines-list", "machine-studio"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    for (name, key) in [
+        ("machines-map-node", "machine-studio"),
+        ("machines-map-link", "map-link-card-you"),
+    ] {
+        page_budget_at(name, key, Activity::Traffic, (1180., 760.));
     }
 }
 
@@ -594,6 +648,70 @@ fn swarms_batch_sheets_only_tick_with_a_visible_running_thread() {
     page_budget("batch-repos", "batch-repos", Activity::Still);
     page_budget("batch-start", "batch-start-title", Activity::Thread);
     page_budget("batch-review", "batch-collect", Activity::Thread);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::project_workspace -- --nocapture --test-threads=1"
+)]
+fn project_workspace_rests_while_the_chat_is_hidden() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("hub-overview", "workspace-overview"),
+        ("hub-threads", "hub-threads"),
+        ("hub-decision", "workspace-choice-1"),
+        ("hub-empty", "hub-start-state"),
+        ("hub-activity", "hub-activity-chart"),
+        ("hub-activity-tools", "workspace-filter"),
+        ("hub-paused", "workspace-resume"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+    page_budget("hub", "hub-chat", Activity::Thread);
+    page_budget("hub-split", "hub-split-grip", Activity::Thread);
+
+    let mut runs = [Duration::ZERO; 3];
+    for run in &mut runs {
+        let mut rt = window(ftll_ui::hub::scenes::split);
+        rt.frame(0.);
+        for _ in 0..120 {
+            rt.frame(FRAME);
+        }
+        let (x, y) = rt.find("hub-split-grip").unwrap();
+        let width = ftll_ui::hub::split_width(&rt.state, super::WINDOW.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        let mut frames = Vec::with_capacity(120);
+        for step in 1..=120 {
+            let start = Instant::now();
+            rt.pointer_move(x + step as f32, y);
+            rt.frame(FRAME);
+            frames.push(start.elapsed());
+        }
+        rt.pointer_up(x + 120., y);
+        rt.frame(FRAME);
+        assert_eq!(rt.state.hub.split, Some(width - 120.));
+        *run = emit_spread("hub.split.drag", 120, &mut frames).1;
+
+        // The chat keeps running while the full overview covers it.
+        rt.click("hub-full-overview");
+        rt.frame(FRAME);
+        rests(&mut rt, "full overview");
+        assert!(rt.state.running() && rt.find("workspace-overview").is_some());
+        rt.click("panel-tab-swarm-chat");
+        rt.frame(FRAME);
+        assert!(rt.find("hub-chat").is_some());
+        let tick = rt.state.appearance.pacer.tick();
+        for _ in 0..120 {
+            rt.frame(FRAME);
+        }
+        assert_eq!(rt.state.appearance.pacer.tick() - tick, 12);
+        finish_thread(&mut rt);
+        rests(&mut rt, "finished swarm chat");
+    }
+    runs.sort();
+    assert!(runs[1] < Duration::from_millis(8), "split drag p99 {runs:?}");
 }
 
 /// Measure the whole window. A mixed list changes how many titles and machine
