@@ -1948,6 +1948,7 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Share" => "Compartir",
         "Shorten the search before saving." => "Acorta la búsqueda antes de guardarla.",
         "Shift+Return" => "Mayús+Intro",
+        "Show patch" => "Mostrar parche",
         "Show all" => "Mostrar todo",
         "Show archived" => "Mostrar archivados",
         "Show automations" => "Mostrar automatizaciones",
