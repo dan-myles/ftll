@@ -158,6 +158,7 @@ impl State {
         self.automations_update(&update);
         // Memory (H2): answers to the Memory tab's reads and changes.
         self.memory_update(&update);
+        self.board_reply_update(&update);
         // Dreaming (H8): starts, reverts and config changes.
         self.dreams_update(&update);
         // Agents' visuals (V1): renders and browser links.

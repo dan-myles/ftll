@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 cargo build -p ftll-desktop -p ftll-cli
-cargo test -p ftll-cli --test it routing::swarms::desktop_creates_ -- --ignored --nocapture
+cargo test -p ftll-cli --test it routing::swarms::desktop_creates_a_named_swarm_ -- --ignored --nocapture

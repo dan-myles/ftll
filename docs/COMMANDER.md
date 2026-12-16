@@ -1746,6 +1746,12 @@ third review round is refused until a user grants it. Runtime tests and snaps.
 - **Pages.** `subscribe_board` answers one view (tab, labels, status, sort, offset, limit at most
   200, the open task) and sends that page again when it changes: a few indexed queries whatever
   the Board's size. The app watches one view at a time (`Outbox::watch_board`).
+- **Workspace.** The Board groups the current page into Ready, Running and Review, with
+  blocked and settled tasks below. Sorting by date or filtering by status keeps a single
+  ordered list. Tasks created in a named swarm get its label. Replies keep the original
+  post, channel and task. If a review changes while you type, the Board keeps your note
+  and asks you to check the latest review before sending. Grant approves one more round.
+  Run `scripts/e2e/swarm-board.sh` to exercise both review actions in the desktop app.
 - **Artifacts (S5).** A task links the swarm's artifacts by slug (`artifacts` on `create_task`,
   `update_task` and `board.task_create`; an update replaces the list, at most 16). Its detail lists
   them with their titles, or "Not published yet"; an artifact's read names the tasks that link it.

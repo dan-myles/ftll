@@ -1,18 +1,19 @@
 //! The Board tab of a swarm's page (`docs/COMMANDER.md` §3.3): the project's tasks and posts,
-//! as the commander pages them. The swarm's chat and its Board share the page's right column,
-//! picked by tabs above it.
+//! paged by the Construct. The Board takes the full width of the workspace.
 //!
 //! The app never holds the whole Board: it asks for one page ([`BoardView`]: tab, filters, sort,
 //! offset, the open task) with `subscribe_board`, and the commander sends that page again whenever
 //! it changes. Changing a filter, the sort or the page asks for a new one; the page last shown
-//! stays until it comes. A person's only actions are a review round's grant and moving a task;
-//! agents do the rest with `project_board`.
+//! stays until it comes. People create tasks, post, answer and review here. Agents use
+//! `project_board`.
 //!
 //! - [`view`]: the tab, its rows, a task's detail and the empty Board.
+//! - [`write`]: task and post sheets, replies and versioned review notes.
 //! - [`scenes`]: tasks, posts, a task waiting on a grant, and an empty Board.
 
 pub mod scenes;
 pub mod view;
+pub(crate) mod write;
 
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ pub struct BoardUi {
     pub open: Option<u64>,
     /// The view the commander was last asked for.
     pub watching: Option<BoardView>,
+    drafts: write::Drafts,
 }
 
 impl BoardUi {
@@ -111,6 +113,9 @@ impl State {
 
     /// Shows the Board in the page's right column (`false`: back to what was there).
     pub fn show_board(&mut self, on: bool) {
+        if !on {
+            self.hub.board.drafts.leave_task();
+        }
         self.hub.board.shown = on;
         // Batches (H10): a tab pressed leaves the batch's view.
         self.hub.batches.open = None;
@@ -126,6 +131,7 @@ impl State {
             b.tab = tab;
             b.offset = 0;
             b.open = None;
+            b.drafts.leave_task();
         }
         self.board_watch();
     }
@@ -175,6 +181,9 @@ impl State {
 
     /// Opens task `seq`'s detail (`None`: back to the list).
     pub fn board_open(&mut self, seq: Option<u64>) {
+        if self.hub.board.open != seq {
+            self.hub.board.drafts.leave_task();
+        }
         self.hub.board.open = seq;
         self.board_watch();
     }
@@ -185,14 +194,6 @@ impl State {
         self.show_board(false);
         self.open_artifacts();
         self.artifact_pick(slug);
-    }
-
-    /// Lets task `seq` go to review once more. Only a person can.
-    pub fn board_grant(&mut self, seq: u64, ask: u64) {
-        let Some(project) = self.hub.open.clone() else {
-            return;
-        };
-        self.send(Command::Board(board::Command::ReviewGrant { project, seq, ask }));
     }
 
     /// Moves task `seq` by hand: cancel, reopen or done.
