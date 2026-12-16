@@ -271,7 +271,8 @@ impl Registry {
             // Issues agents file (I1): `ftll_issue`.
             .add(Arc::new(crate::feedback::tool::IssueTool))
             // The Chief of Staff (C1): `ftll_chief`.
-            .add(Arc::new(crate::chief::tool::ChiefTool));
+            .add(Arc::new(crate::chief::tool::ChiefTool))
+            .add_agent(Arc::new(crate::chief::idea::Tool));
         registry
     }
 

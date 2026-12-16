@@ -1,0 +1,304 @@
+//! Exercise Construct in a native window. Only the satellite's model is scripted.
+//! Run scripts/e2e/macos.sh up::construct::route_an_idea_and_review_the_brief.
+
+use std::path::Path;
+use std::time::Duration;
+
+use ftll_protocol::{Command, Reply, Request, StreamItem, chief, hub, queue, tool};
+use ftll_testkit::{Client, Daemon};
+use serde_json::{Value, json};
+use tokio::time::timeout;
+
+use super::WAIT;
+use super::macos::Desktop;
+use crate::e2e_captain::{online, project};
+
+async fn snapshot(app: &mut Client) -> chief::Chief {
+    let Reply::Chief(chief::Reply::Chief(snapshot)) = app
+        .command(Command::Chief(chief::Command::Snapshot))
+        .await
+        .unwrap()
+    else {
+        panic!("Construct snapshot")
+    };
+    *snapshot
+}
+
+pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
+    desktop.wait("main", key).await;
+    if let Some(dir) = std::env::var_os("FTLL_KEEP_UI_RUN") {
+        std::fs::create_dir_all(&dir).unwrap();
+        // Covered windows still process input but may never present another
+        // frame. Keep the live tree here and render the visual scenes separately.
+        let tree = desktop.call("tree", json!({"window":"main"})).await;
+        println!(
+            "Native {name} frame {} at animation time {}, reduce motion {}",
+            tree["frame"], tree["tree"]["anim_t"], tree["tree"]["reduced_motion"]
+        );
+        let path = Path::new(&dir).join(format!("construct-{name}.json"));
+        std::fs::write(path, serde_json::to_vec_pretty(&tree["tree"]).unwrap()).unwrap();
+    }
+    println!("Construct {name} showed {key}");
+}
+
+/// Covered windows process events without advancing their animation clock.
+/// Use the window's own accessibility preference in unattended runs.
+pub(super) async fn open_desktop(root: &Path, addr: std::net::SocketAddr) -> Desktop {
+    let mut desktop = Desktop::open_at(root, addr, &["--size", "1440x900", "--theme", "dark"]).await;
+    if std::env::var_os("FTLL_BRIEF_MOTION").is_none() {
+        desktop
+            .call("input", json!({"window":"main","prefer":{"reduce_motion":true}}))
+            .await;
+    }
+    desktop
+}
+
+/// The model follows the scripted satellite. The native client and all links are real.
+pub(super) async fn fleet(
+    root: &Path,
+) -> (
+    std::sync::Arc<ftll_commander::Commander>,
+    Daemon,
+    Client,
+    std::net::SocketAddr,
+) {
+    let commander = ftll_commander::Commander::open_with(&root.join("commander"), "hq", Some("sat-1".into()))
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn({
+        let commander = commander.clone();
+        async move {
+            let _ = commander.serve(listener).await;
+        }
+    });
+    let data = root.join("satellite");
+    std::fs::create_dir_all(&data).unwrap();
+    let mut sat = Daemon::start_with(
+        &data,
+        ftll_satellite::manage::Options {
+            scratch_dir: Some(data.join("scratch")),
+            ..Default::default()
+        },
+    )
+    .await;
+    let auth = commander.trust().local_credential();
+    sat.dial_commander(
+        "sat-1",
+        ftll_satellite::uplink::Target {
+            addr: addr.to_string(),
+            pin: None,
+            auth: Some(auth.clone()),
+            iroh: None,
+        },
+        Duration::from_millis(50),
+    );
+    let mut app = Client::connect_as(addr, Some(auth)).await;
+    online(&mut app).await;
+    (commander, sat, app, addr)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
+async fn route_an_idea_and_review_the_brief() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (commander, _sat, mut app, addr) = fleet(&root).await;
+    let website = project(&mut app, &root.join("website")).await;
+    app.command(Command::Hub(hub::Command::Enable {
+        project: website.id,
+        goal: Some("Maintain the public website".into()),
+        machine: Some("sat-1".into()),
+    }))
+    .await
+    .unwrap();
+
+    let mut desktop = open_desktop(&root, addr).await;
+    desktop.click("main", "chief-open").await;
+    desktop.wait("main", "chief-ideas").await;
+    let thread = snapshot(&mut app).await.thread.unwrap();
+    desktop.wait("main", "composer-input").await;
+    let Reply::ToolResult { result } = app
+        .command(Command::Tool(tool::Command::Call {
+            tool: ftll_mcp::tools::commander::NAME.into(),
+            arguments: json!({"action":"idea","text":"Add a dark mode toggle to the website"}),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("idea receipt")
+    };
+    assert!(!result.error, "{}", result.text);
+    let idea = serde_json::from_str::<Value>(&result.text).unwrap()["idea"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(snapshot(&mut app).await.today.ideas_today, 1);
+    capture(&mut desktop, "chief-inspector", "today").await;
+    desktop.click("main", "chief-ideas").await;
+    let undo = format!("chief-undo-{idea}");
+    capture(&mut desktop, &undo, "activity").await;
+    desktop.click("main", &undo).await;
+    timeout(WAIT, async {
+        while snapshot(&mut app).await.today.ideas_today != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("withdrawal reached Construct");
+
+    desktop.click("main", "chief-tab-1").await;
+    capture(&mut desktop, "chief-edit-0", "memory").await;
+    desktop.click("main", "chief-edit-0").await;
+    desktop.click("main", "chief-discard").await;
+    desktop.click("main", "chief-tab-0").await;
+    desktop.click("main", "chief-pause").await;
+    capture(&mut desktop, "chief-keep", "pause").await;
+    desktop.click("main", "chief-keep").await;
+    desktop.click("main", "chief-resume").await;
+    desktop.wait("main", "chief-pause").await;
+
+    app.request(Request::SubscribeQueue).await.unwrap();
+    app.command(Command::Queue(queue::Command::Pause {
+        until: Some(ftll_store::now() + 3_600_000),
+    }))
+    .await
+    .unwrap();
+    let arguments = json!({
+        "action":"notify_user","title":"Publish the website today?",
+        "options":["Publish now","Wait for review"],"recommended":0,
+        "decision_card":{
+            "context":"All 24 checks passed.", "why_human":"You approve public releases.",
+            "links":[{"kind":"source","label":"Staging checks"}],
+            "options":[
+                {"label":"Publish now","consequence":"Visitors see the new site.",
+                 "diagram":{"action":"mermaid","source":"flowchart LR\nStaging --> Production"}},
+                {"label":"Wait for review","consequence":"Keep the current site live."}
+            ]
+        }
+    });
+    app.command(Command::MessageSend {
+        thread,
+        text: format!("tool project_hub {arguments}"),
+        attachments: vec![],
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    let entry = timeout(WAIT, async {
+        loop {
+            if let StreamItem::Queue(queue) = app.next_item().await
+                && let Some(entry) = queue
+                    .entries
+                    .into_iter()
+                    .find(|e| e.title == "Publish the website today?")
+            {
+                break entry;
+            }
+        }
+    })
+    .await
+    .expect("website decision reached the Inbox");
+    // The catch-up interval excludes its upper bound.
+    timeout(WAIT, async {
+        while ftll_store::now() <= entry.at {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    app.command(Command::Queue(queue::Command::Pause { until: None }))
+        .await
+        .unwrap();
+    capture(&mut desktop, "chief-brief-read", "catch-up").await;
+    desktop.dock("1").await;
+    check_read_target(&mut desktop).await;
+    desktop.wait("main", "brief-construct").await;
+    capture(&mut desktop, "decision-diagram-0", "brief").await;
+    desktop.click("main", "brief-review-decision").await;
+    let key = entry.key;
+    desktop.click("main", &format!("option-{key}-0-0")).await;
+    desktop.click("main", &format!("option-{key}-0-1")).await;
+    let submit = format!("submit-{key}");
+    capture(&mut desktop, &submit, "decision").await;
+    desktop.click("main", &submit).await;
+    let answer = timeout(WAIT, async {
+        loop {
+            if let Some(answer) = commander
+                .read(|core| {
+                    ftll_commander::hub::outbox::notices(core)
+                        .unwrap()
+                        .into_iter()
+                        .find(|notice| notice.title == "Publish the website today?")
+                        .and_then(|notice| notice.answer)
+                })
+                .await
+            {
+                break answer;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("answered notice");
+    assert_eq!(answer, "Wait for review");
+    println!("Construct received only the second choice, {answer}");
+    desktop.quit().await;
+}
+
+/// Click the control's center three times. Escape returns to the conversation
+/// without dismissing the brief. A covered window can leave the fade pending
+/// even with reduced motion, so only the animated run waits for opacity.
+async fn check_read_target(desktop: &mut Desktop) {
+    for pass in 1..=3 {
+        desktop.wait("main", "chief-brief-read").await;
+        let mut first = true;
+        let mut last = None;
+        let (frame, rect) = timeout(WAIT, async {
+            loop {
+                let snapshot = desktop.call("tree", json!({"window":"main"})).await;
+                let frame = snapshot["frame"].as_u64().unwrap();
+                let button = snapshot["tree"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["key"] == "chief-brief-read" && e["exiting"] != true)
+                    .unwrap();
+                let rect = &button["rect"];
+                let target = &button["target"];
+                let alpha = button["opacity"].as_f64().unwrap();
+                let reduced = snapshot["tree"]["reduced_motion"] == true
+                    && std::env::var_os("FTLL_BRIEF_MOTION").is_none();
+                if first {
+                    println!(
+                        "Read {pass} started on frame {frame}, rect {rect}, target {target}, opacity {alpha}, reduced motion {reduced}"
+                    );
+                    first = false;
+                }
+                last = Some((frame, rect.clone(), target.clone(), alpha));
+                if (reduced || alpha >= 0.99) && (target.is_null() || target == rect) {
+                    return (frame, rect.clone());
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Read failed to settle, last sample {last:?}"));
+        let x = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() / 2.;
+        let y = rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap() / 2.;
+        desktop
+            .call("input", json!({"window":"main","type":"click","x":x,"y":y}))
+            .await;
+        desktop.wait("main", "queue-brief-page").await;
+        let after = desktop.call("tree", json!({"window":"main"})).await;
+        println!(
+            "Read {pass} pointer at ({x:.1}, {y:.1}) on frame {frame} opened the brief on frame {}",
+            after["frame"]
+        );
+        if pass < 3 {
+            desktop
+                .call("input", json!({"window":"main","type":"key","name":"Escape"}))
+                .await;
+        }
+    }
+}

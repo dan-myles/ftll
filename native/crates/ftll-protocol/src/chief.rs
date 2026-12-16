@@ -27,6 +27,9 @@ pub struct Presence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
+    /// Present only while the person can withdraw this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idea: Option<u64>,
     pub action: String,
     pub target: Option<String>,
     pub summary: String,
@@ -115,6 +118,9 @@ pub struct Errand {
 /// What is going on across the commander, as the chief and its screen see it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Today {
+    /// Ideas delivered since local midnight and still assigned.
+    #[serde(default)]
+    pub ideas_today: u32,
     /// Active errands first, then the newest results. At most 20.
     #[serde(default)]
     pub errands: Vec<Errand>,
@@ -186,6 +192,9 @@ pub enum Command {
     /// A person accepts the suggestion against the displayed revision, or dismisses it (None).
     #[serde(rename = "chief.review")]
     Review { proposal: u64, revision: Option<u64> },
+    /// Recall an unread idea, or ask the lead to stop if it already read it.
+    #[serde(rename = "chief.undo_idea")]
+    UndoIdea { idea: u64 },
     /// Turns the chief on the first time: makes its project, its named swarm and its drive, on
     /// the captain host. Again later, it changes nothing. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.open")]

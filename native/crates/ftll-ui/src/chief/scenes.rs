@@ -47,6 +47,7 @@ pub fn today(s: &mut State) {
         proposals: Vec::new(),
         at: SCENE_EPOCH,
         today: Today {
+            ideas_today: 2,
             running: vec![("ftll".into(), 3)],
             waiting_on_you: 1,
             open_issues: 6,
@@ -119,6 +120,12 @@ pub fn activity(s: &mut State) {
     s.chief.tab = Tab::Activity;
     s.chief.activity = [
         (
+            "idea.route",
+            "website",
+            "The website swarm owns the color settings.",
+            "Sent to the lead",
+        ),
+        (
             "notify_user",
             "Merge the protocol split first?",
             "Your construct recommends merging the split first. Both changes touch rpc.rs.",
@@ -147,7 +154,12 @@ pub fn activity(s: &mut State) {
     .enumerate()
     .map(|(i, (action, target, reason, outcome))| Activity {
         action: action.into(),
-        summary: action.into(),
+        idea: (i == 0).then_some(17),
+        summary: if i == 0 {
+            "Sent “Add a dark mode toggle” to website".into()
+        } else {
+            action.into()
+        },
         target: Some(target.into()),
         reason: reason.into(),
         outcome: outcome.into(),
@@ -220,4 +232,58 @@ pub fn decision(s: &mut State) {
     morning(s);
     let key = s.store.queue.as_ref().unwrap().entries[0].key.clone();
     s.open_entry(key);
+}
+
+pub fn ideas(s: &mut State) {
+    use ftll_protocol::queue::{Decision, Evidence, Kind, OptionChange};
+    today(s);
+    let entry = &mut s.store.queue.as_mut().unwrap().entries[0];
+    entry.key = "idea:42".into();
+    entry.title = "Which swarm should take this idea?".into();
+    entry.kind = Kind::Question;
+    entry.project = None;
+    entry.thread = None;
+    entry.machine = None;
+    entry.swarm = false;
+    entry.detail.clear();
+    entry.recommended = None;
+    entry.other = false;
+    let options = [
+        (
+            "1. ledger",
+            "Send the idea to ledger for planning under its own rules.",
+        ),
+        (
+            "2. website",
+            "Send the idea to website for planning under its own rules.",
+        ),
+        (
+            "Plan a new swarm",
+            "Ask Construct to draft a scope. No swarm or repository is created.",
+        ),
+        (
+            "Leave unassigned",
+            "Keep the idea in Activity without sending it to a swarm.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, consequence)| OptionChange {
+        label: label.into(),
+        consequence: consequence.into(),
+        diagram: None,
+    })
+    .collect::<Vec<_>>();
+    entry.options = options.iter().map(|o| o.label.clone()).collect();
+    entry.decision_card = Some(Box::new(Decision {
+        question: entry.title.clone(),
+        context: "Translate customer notifications.".into(),
+        links: vec![Evidence::Source {
+            label: "Idea 42 in Activity".into(),
+        }],
+        options,
+        recommendation: None,
+        why_human: "The evidence doesn’t identify one clear owner. You decide which lead should plan it."
+            .into(),
+    }));
+    s.open_entry("idea:42".into());
 }

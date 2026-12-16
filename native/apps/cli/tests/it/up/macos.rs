@@ -88,6 +88,10 @@ impl std::ops::DerefMut for Desktop {
 
 impl Desktop {
     pub(super) async fn open(data: &Path, up: &Up, args: &[&str]) -> Self {
+        Self::open_at(data, up.addr, args).await
+    }
+
+    pub(super) async fn open_at(data: &Path, addr: std::net::SocketAddr, args: &[&str]) -> Self {
         let out = tempfile::tempdir_in("/tmp").unwrap();
         let bin = Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
         // H1: a shell outside the login session starts the window through a launcher.
@@ -107,7 +111,7 @@ impl Desktop {
             .env("FTLL_DATA_DIR", data)
             .env("FTLL_CONFIG_DIR", data)
             .env("FTLL_KEYCHAIN", "file")
-            .env("FTLL_PORT", up.addr.port().to_string())
+            .env("FTLL_PORT", addr.port().to_string())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
@@ -125,6 +129,9 @@ impl Desktop {
                         .split_whitespace()
                         .map(|n| n.parse::<i64>().unwrap())
                         .collect();
+                }
+                if line.starts_with("ftll-desktop: visible ") {
+                    println!("Initial {line}");
                 }
                 if line == "ftll-desktop: Dock clear" {
                     return (menu, frame);
@@ -177,9 +184,12 @@ impl Desktop {
         .unwrap_or_else(|_| panic!("desktop never printed {wanted}"));
     }
 
-    async fn dock(&mut self, expected: &str) {
+    pub(super) async fn dock(&mut self, expected: &str) {
         timeout(WAIT, async {
             while let Some(line) = self.log.next_line().await.unwrap() {
+                if line.starts_with("ftll-desktop: visible ") {
+                    println!("Desktop pid {:?}, {line}", self.child.id());
+                }
                 if let Some(label) = line.strip_prefix("ftll-desktop: Dock ") {
                     assert_eq!(label, expected);
                     println!("AppKit Dock label {label}");

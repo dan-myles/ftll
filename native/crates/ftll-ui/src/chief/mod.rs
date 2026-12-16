@@ -52,7 +52,7 @@ struct Edit {
 }
 
 impl State {
-    fn chief_thread(&self) -> Option<&ThreadId> {
+    pub(crate) fn chief_thread(&self) -> Option<&ThreadId> {
         match &self.store.hubs.chief {
             Some(p) => p.thread.as_ref(),
             None => self.chief.snapshot.as_ref()?.thread.as_ref(),
@@ -94,6 +94,12 @@ impl State {
             self.open_chief();
         }
         self.chief.pause = !self.chief_paused();
+    }
+
+    pub(crate) fn show_idea_activity(&mut self) {
+        self.chief.tab = Tab::Activity;
+        self.open_chief();
+        self.chief.compact_panel = true;
     }
 
     pub fn open_chief(&mut self) {
@@ -285,7 +291,7 @@ impl State {
         match reply {
             Ok(Reply::Chief(wire::Reply::Chief(snapshot))) => {
                 ui.snapshot = Some((**snapshot).clone());
-                if control && self.chief.tab == Tab::Memory {
+                if control && matches!(self.chief.tab, Tab::Memory | Tab::Activity) {
                     self.refresh_tab();
                 }
                 if self.chief.opening

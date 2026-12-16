@@ -25,6 +25,7 @@ pub mod board;
 pub mod hub;
 // The Chief of Staff (C1): `ftll_chief`.
 pub mod chief;
+pub mod commander;
 pub mod decision;
 // Issues agents file (I1): `ftll_issue`.
 pub mod issue;
@@ -71,6 +72,7 @@ pub fn defaults() -> Vec<ToolSpec> {
         issue::SPEC,
         // The Chief of Staff (C1): listed to every thread, answered only for the chief's.
         chief::SPEC,
+        commander::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -108,7 +110,7 @@ pub const THREADS_ONLY: &[&str] = &[
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
 pub fn outside() -> Vec<ToolSpec> {
-    let mut tools = vec![thread::SPEC, machines::SPEC];
+    let mut tools = vec![thread::SPEC, machines::SPEC, commander::SPEC];
     tools.extend(fleet::specs());
     tools
 }

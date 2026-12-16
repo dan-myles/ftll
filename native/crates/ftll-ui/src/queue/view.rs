@@ -463,11 +463,29 @@ fn brief_page(s: &State, th: &Theme) -> El {
         .w_full()
         .gap(space::X6)
         .child(
-            col()
+            row()
                 .w_full()
-                .gap(space::X1)
-                .child(text::line(th, th.tr(brief_title(brief)), text::TITLE).color(th.ink))
-                .child(text::para(th, format!("{span} · {}", counts(th, brief)), text::UI).color(th.ink3)),
+                .center_y()
+                .gap(10.)
+                .children(
+                    s.store
+                        .hubs
+                        .chief
+                        .as_ref()
+                        .and_then(|chief| chief.project.as_ref())
+                        .map(|_| ftll_design::theme::brand::construct(th, 128.).key("brief-construct")),
+                )
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .gap(space::X1)
+                        .child(text::para(th, th.tr(brief_title(brief)), text::TITLE).color(th.ink))
+                        .child(
+                            text::para(th, format!("{span} · {}", counts(th, brief)), text::UI)
+                                .color(th.ink3),
+                        ),
+                ),
         )
         // Pick from the current queue so a decision answered elsewhere disappears.
         .children(s.store.queue.as_ref().and_then(|queue| {

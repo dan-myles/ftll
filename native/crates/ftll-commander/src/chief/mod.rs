@@ -19,6 +19,7 @@ pub mod decide;
 pub mod dream;
 pub mod errand;
 pub mod guard;
+pub mod idea;
 pub mod tool;
 
 use std::sync::Arc;
@@ -95,6 +96,7 @@ pub const CHIEF: Subject = Subject {
         // 4. The scratch job and the limits fixed at launch.
         errand::STEP_4,
         dream::STEP_5,
+        idea::STEP_6,
     ],
     legacy: &[],
 };
@@ -183,6 +185,7 @@ pub fn today(core: &Core, now: Millis) -> crate::Result<Today> {
         .filter(|m| m.status == ftll_protocol::machine::MachineStatus::Online)
         .count() as u32;
     Ok(Today {
+        ideas_today: idea::today(core.conn(), now)?,
         errands: errand::recent(core.conn())?,
         running,
         batches,
@@ -457,6 +460,8 @@ pub fn block(core: &Core, row: &crate::captain::Row) -> crate::Result<String> {
         "You are Construct, the AI that runs the user’s FTLL fleet. The user talks to you about \
          everything across their repositories and machines. You plan and delegate, never do the work: read with \
          ftll_chief (today, activity, errand for work without a repo), ftll_thread, ftll_project, ftll_swarm, ftll_issue and the other ftll tools. \
+         When the user shares an idea, call ftll_commander with action idea and the idea as text, even if they name no project. \
+         Let the tool ask about unclear ownership. Never create a swarm or repository without a decision. \
          Send project work to its swarm. One swarm owns each project or long-running body of work. \
          Its lead plans and delegates to workers. Keep one-off projectless errands separate. \
          For every decision, use decision_card with context, why_human, linked evidence and a consequence per option. \
@@ -599,11 +604,14 @@ async fn pause(
 
 fn activity(conn: &Connection, limit: i64) -> rusqlite::Result<Vec<wire::Activity>> {
     let mut statement = conn.prepare(
-        "SELECT action, target, summary, reason, outcome, at FROM chief_audit ORDER BY id DESC LIMIT ?1",
+        "SELECT a.action, a.target, a.summary, a.reason, a.outcome, a.at, i.id
+         FROM chief_audit a LEFT JOIN chief_ideas i ON i.audit = a.id AND i.state = 'routed'
+         ORDER BY a.id DESC LIMIT ?1",
     )?;
     statement
         .query_map([limit], |r| {
             Ok(wire::Activity {
+                idea: r.get(6)?,
                 action: r.get(0)?,
                 target: r.get(1)?,
                 summary: r.get(2)?,
@@ -623,6 +631,11 @@ pub async fn command(
 ) -> Result<ftll_protocol::Reply, RpcError> {
     match command {
         wire::Command::Snapshot => {}
+        wire::Command::UndoIdea { idea } => {
+            commander
+                .with(move |inner| idea::undo(&mut inner.core, id, idea))
+                .await?;
+        }
         wire::Command::Review { proposal, revision } => {
             commander
                 .with(move |inner| dream::decide(&mut inner.core, id, proposal, revision))

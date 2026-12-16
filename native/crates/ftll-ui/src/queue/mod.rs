@@ -71,6 +71,7 @@ pub fn entry<'a>(s: &'a State, key: &str) -> Option<&'a Entry> {
 pub(crate) fn from_chief(s: &State, e: &Entry) -> bool {
     e.key.starts_with("chief:")
         || e.key.starts_with("cleanup:")
+        || e.key.starts_with("idea:")
         || (e.swarm
             && e.project.is_some()
             && e.project.as_ref() == s.store.hubs.chief.as_ref().and_then(|p| p.project.as_ref()))

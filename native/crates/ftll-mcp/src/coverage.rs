@@ -265,6 +265,10 @@ Settings › Updates",
         "chief.review",
         Excluded("only a person may accept a dream's proposal into Construct’s profile or standing orders"),
     ),
+    (
+        "chief.undo_idea",
+        Excluded("only a person can withdraw an idea from a swarm"),
+    ),
     ("chief.errand", Action("chief", "errand")),
     (
         "chief.open",

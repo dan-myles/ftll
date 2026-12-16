@@ -745,8 +745,18 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     };
     let paused = matches!(*row_, Row::TurnHead { run, .. } | Row::TurnEnd(run)
         if run + 1 == view.runs.len() && recovery::limit_card(s));
+    let byline = match *row_ {
+        Row::Item { index, depth: 0 }
+            if s.chief_thread() == Some(&view.thread.id)
+                && view.items[index].parent.is_none()
+                && matches!(view.items[index].body, TurnItemBody::AssistantMessage { .. }) =>
+        {
+            Some(&view.items[index])
+        }
+        _ => None,
+    };
     let version = (
-        (recovery, paused),
+        (recovery, paused, byline.is_some()),
         timeline.row_revision(view, row_),
         lead.to_bits(),
         card,
@@ -771,7 +781,11 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                 Row::Changes(run) => (diff::changes(s, th, view, run), 0),
             };
             match depth {
-                0 => col().w_full().pt(lead).child(content),
+                0 => col()
+                    .w_full()
+                    .pt(lead)
+                    .children(byline.map(|item| crate::chief::view::byline(th, item)))
+                    .child(content),
                 // A subagent's work hangs under its card on a hairline, one step in per level.
                 depth => col().w_full().pl(space::X4).child(
                     col()

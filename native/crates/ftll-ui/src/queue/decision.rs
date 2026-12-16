@@ -20,6 +20,9 @@ fn evidence(th: &Theme, entry: &Entry, index: usize, link: &Evidence) -> El {
         .child(text::para(th, label, text::UI_STRONG).color(palette(th).primary));
     let row = motion::hover(line, palette(th).accent);
     match link {
+        Evidence::Source { .. } if entry.key.starts_with("idea:") && entry.thread.is_none() => {
+            row.on_press(State::show_idea_activity)
+        }
         Evidence::Web { url, .. } => {
             let url = url.clone();
             row.on_press_tx(move |s: &mut State, tx: &mut rune::Tx| s.open_link(&url, tx))
