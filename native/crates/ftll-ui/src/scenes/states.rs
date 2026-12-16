@@ -162,7 +162,7 @@ pub(crate) fn empty_fleet(s: &mut State) {
     crate::machines::scenes::with_fleet(
         s,
         ftll_protocol::machine::Fleet {
-            commander: "studio".into(),
+            commander: crate::scenes::EXAMPLE_HOST.into(),
             admin: true,
             ..Default::default()
         },
@@ -292,12 +292,12 @@ Connection closed before a final response.",
 pub fn disconnected(s: &mut State) {
     crate::offline::scene(s);
     s.offline.unsent = None;
-    s.offline.commander = Some("stapler".into());
-    s.machines.commander_route = Some("TLS · stapler.local:7420".into());
+    s.offline.commander = Some("Iris".into());
+    s.machines.commander_route = Some("TLS · iris.local:7420".into());
     s.outbox = Some(std::sync::Arc::new(super::motion::Asked::default()));
     s.store.last_error = None;
     s.apply(Update::Disconnected {
-        reason: "Could not connect to stapler: connection refused".into(),
+        reason: "Could not connect to Iris: connection refused".into(),
     });
 }
 

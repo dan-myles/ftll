@@ -40,13 +40,13 @@ Onboarding ends on proof that the whole chain works on this machine.
 
 ## 3. The steps
 
-Real data everywhere. The prototype shows this Mac's actual values, read when it was written:
-computer name `Iris`, macOS 27.0, Apple M5 Max, 64 GB, OpenCode 2.4.6 at
-`/opt/homebrew/bin/opencode`, and the 13 free models `opencode models` returned.
+Setup reads the machine’s actual name, hardware and available models. These examples use
+Iris, a Mac with macOS 27.0, Apple M5 Max, 64 GB and OpenCode 2.4.6 at
+`/opt/homebrew/bin/opencode`. Its network name is `iris.local`.
 
 ### 3.1 Command
 
-- Title: "Make Iris the construct" (the machine's own name).
+- Title: "Run your construct on Iris" (the machine's own name).
 - Lead: "The construct holds your projects, captains, memory and keys. Every other machine you add
   only runs threads for it."
 - Two options. "Iris runs your construct", with the machine's facts and "Everything stays in ~/.ftll

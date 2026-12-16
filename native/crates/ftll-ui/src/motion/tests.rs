@@ -2325,7 +2325,7 @@ fn the_horizon_sweeps_once_without_rebuilding_the_list_or_replaying_when_hidden(
             super::apply(
                 s,
                 Update::Connected {
-                    machine: "this-mac".into(),
+                    machine: crate::scenes::EXAMPLE_HOST.into(),
                     log: "log_demo".into(),
                 },
                 tx,

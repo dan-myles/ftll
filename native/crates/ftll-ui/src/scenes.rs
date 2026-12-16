@@ -2,6 +2,7 @@
 //! Each builds its state by folding the same updates a daemon would send.
 
 use ftll_client::{Topic, Update};
+pub(crate) use ftll_design::theme::onboarding::EXAMPLE_CONSTRUCT as EXAMPLE_HOST;
 use ftll_protocol::{
     ItemStatus, Project, Run, RunStatus, Seq, ShellSnapshot, StreamItem, Thread, ThreadSnapshot,
     ThreadStatus, TurnItem, TurnItemBody,
@@ -856,7 +857,7 @@ pub(crate) const SCENE_EPOCH: i64 = 1_765_000_000_000;
 
 pub(crate) fn connected(s: &mut State) {
     s.apply(Update::Connected {
-        machine: "this-mac".into(),
+        machine: EXAMPLE_HOST.into(),
         log: "log_demo".into(),
     });
     // Rows say how long ago, so scenes read the time from their own data, not the clock.

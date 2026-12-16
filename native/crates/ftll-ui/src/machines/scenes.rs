@@ -13,7 +13,7 @@ use ftll_protocol::placement::Checkout;
 use ftll_protocol::{Reply, StreamItem};
 
 use crate::app::State;
-use crate::scenes::SCENE_EPOCH;
+use crate::scenes::{EXAMPLE_HOST, SCENE_EPOCH};
 
 const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
 
@@ -235,11 +235,14 @@ pub(crate) fn host(kind: HostKind) -> ftll_protocol::fleet::Host {
 /// The fleet every Machines scene starts from.
 pub fn fleet() -> Fleet {
     Fleet {
-        commander: "this-mac".into(),
+        commander: EXAMPLE_HOST.into(),
         home: Some("this-mac".into()),
         machines: vec![
             FleetMachine {
-                machine: machine("this-mac", "macos", "aarch64", true, Some(Route::Local), 1),
+                machine: Machine {
+                    name: EXAMPLE_HOST.into(),
+                    ..machine("this-mac", "macos", "aarch64", true, Some(Route::Local), 1)
+                },
                 history: vec![
                     0, 1, 1, 2, 1, 0, 0, 1, 2, 3, 2, 1, 1, 0, 0, 0, 1, 1, 2, 2, 1, 1, 0, 1,
                 ],
@@ -330,7 +333,7 @@ pub fn screen(s: &mut State) {
     s.fleet.tab = crate::fleet::Tab::Machines;
 }
 
-/// O2: Machines on a MacBook that is a client of the commander `this-mac`, which is its own
+/// O2: Machines on a MacBook that is a client of the Construct on Iris, which is its own
 /// satellite: one machine, the commander's own, running threads.
 pub fn client(s: &mut State) {
     screen(s);
@@ -338,7 +341,6 @@ pub fn client(s: &mut State) {
     fleet
         .machines
         .retain(|m| Some(&m.machine.id) == fleet.home.as_ref());
-    fleet.commander = "this-mac".into();
     let mut laptop = device("dev_laptop", "laptop", Role::Client, DeviceStatus::Active);
     laptop.scopes.push(Scope::Admin);
     fleet.you = Some(laptop.id.clone());
@@ -347,7 +349,7 @@ pub fn client(s: &mut State) {
         device("dev_tablet", "tablet", Role::Client, DeviceStatus::Active),
     ];
     with_fleet(s, fleet);
-    s.machines.connector = Some(std::sync::Arc::new(ClientOf("this-mac".into())));
+    s.machines.connector = Some(std::sync::Arc::new(ClientOf(EXAMPLE_HOST.into())));
 }
 
 /// A connector paired with a commander on another machine.
@@ -387,7 +389,7 @@ pub fn update(s: &mut State) {
         {
             backend.version = Some("2.5.0".into());
         }
-        m.machine.software = if m.machine.name == "this-mac" {
+        m.machine.software = if Some(&m.machine.id) == fleet.home.as_ref() {
             "ftll 0.1.0 (build 4f2a9c1e7b03)".into()
         } else {
             "ftll 0.1.0 (build 91d0e6a2c5f8)".into()
@@ -440,7 +442,7 @@ pub fn connect(s: &mut State) {
 // Roles (O2)
 pub(crate) fn found(s: &mut State) {
     for (seed, name, system, addr) in [
-        (3, "mini", "macos", "192.168.1.20:7421"),
+        (3, EXAMPLE_HOST, "macos", "192.168.1.20:7421"),
         (9, "forge", "linux", "192.168.1.31:7421"),
     ] {
         let nearby = ftll_client::Nearby::sample(seed, name, system, addr.parse().unwrap());
@@ -455,7 +457,7 @@ pub fn connect_nearby(s: &mut State) {
     found(s);
 }
 
-/// Asked `mini` to join: the six words to compare on it.
+/// Asked Iris to join: the six words to compare on it.
 pub fn connect_asking(s: &mut State) {
     connect_nearby(s);
     s.machines.connector = Some(std::sync::Arc::new(Quiet));

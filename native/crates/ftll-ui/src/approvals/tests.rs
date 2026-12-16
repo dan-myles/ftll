@@ -193,7 +193,7 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     assert_eq!(approvals_sent(&recorder), 0);
     rt.update(|s, _| {
         s.apply(Update::Connected {
-            machine: "this-mac".into(),
+            machine: crate::scenes::EXAMPLE_HOST.into(),
             log: "log_demo".into(),
         })
     });

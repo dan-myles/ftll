@@ -190,7 +190,7 @@ fn cancelling_first_contact_keeps_the_target_until_retry() {
     assert!(rt.find("contact-paused").is_some());
     assert_eq!(
         crate::machines::remote_commander(&rt.state).as_deref(),
-        Some("stapler")
+        Some("Iris")
     );
     press(&mut rt, "retry-commander");
     assert_eq!(*recorder.retries.lock().unwrap(), 1);
@@ -405,7 +405,7 @@ fn a_wiped_daemon_clears_the_selection() {
     assert!(rt.state.selected.is_some());
     rt.update(|s: &mut State, _| {
         s.apply(Update::Connected {
-            machine: "this-mac".into(),
+            machine: crate::scenes::EXAMPLE_HOST.into(),
             log: "log_after_wipe".into(),
         })
     });

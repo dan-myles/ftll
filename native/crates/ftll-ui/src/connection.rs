@@ -705,7 +705,7 @@ fn scene_base(s: &mut State, remote: Option<&str>) {
             name.into(),
         )));
     }
-    let name = remote.unwrap_or("this-mac");
+    let name = remote.unwrap_or(crate::scenes::EXAMPLE_HOST);
     let log = s
         .store
         .log
@@ -724,7 +724,7 @@ fn scene_base(s: &mut State, remote: Option<&str>) {
 }
 
 fn scene_dropped(s: &mut State, after_ms: i64, tries: u32) {
-    scene_base(s, Some("stapler"));
+    scene_base(s, Some(crate::scenes::EXAMPLE_HOST));
     for _ in 0..tries {
         s.apply(ftll_client::Update::Disconnected {
             reason: "connection refused".into(),
@@ -734,7 +734,7 @@ fn scene_dropped(s: &mut State, after_ms: i64, tries: u32) {
 }
 
 pub fn scene_client(s: &mut State) {
-    scene_base(s, Some("stapler"));
+    scene_base(s, Some(crate::scenes::EXAMPLE_HOST));
 }
 
 pub fn scene_relay(s: &mut State) {
@@ -746,16 +746,16 @@ pub fn scene_relay(s: &mut State) {
 
 pub fn scene_connecting(s: &mut State) {
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::ClientOf(
-        "stapler".into(),
+        crate::scenes::EXAMPLE_HOST.into(),
     )));
     s.store.connection = ftll_client::Connection::Connecting;
     s.store.link = None;
     s.offline.connected_at = None;
-    s.machines.commander_route = Some("TLS · stapler.local:7420".into());
+    s.machines.commander_route = Some("TLS · iris.local:7420".into());
 }
 
 pub fn scene_card(s: &mut State) {
-    scene_base(s, Some("stapler"));
+    scene_base(s, Some(crate::scenes::EXAMPLE_HOST));
     // The commander on a newer build than this app.
     s.store.link.as_mut().expect("linked").software = Some("ftll 0.2.1 (build 9c3e1a7b2d04)".into());
     s.sidebar.clock = Some(1_000_000 + 47 * 60_000);
@@ -789,7 +789,7 @@ pub fn scene_back(s: &mut State) {
     scene_dropped(s, 20_000, 4);
     let log = s.store.log.clone().expect("a log");
     s.apply(ftll_client::Update::Connected {
-        machine: ftll_protocol::MachineId("stapler".into()),
+        machine: ftll_protocol::MachineId(crate::scenes::EXAMPLE_HOST.into()),
         log,
     });
 }
@@ -808,7 +808,7 @@ pub fn scene_motion(s: &mut State) {
         }))
     };
     let connected = Update::Connected {
-        machine: "stapler".into(),
+        machine: crate::scenes::EXAMPLE_HOST.into(),
         log: s.store.log.clone().unwrap(),
     };
     s.motion.play(Feed::new(vec![
@@ -899,7 +899,7 @@ mod tests {
     fn connected(rt: &mut Runtime<State>, name: &str) {
         // The same commander comes back on its own log; another commander has another.
         let log = match &rt.state.store.log {
-            Some(log) if name == "stapler" => log.clone(),
+            Some(log) if name == "Iris" => log.clone(),
             _ => ftll_protocol::LogId(format!("log-{name}")),
         };
         apply(
@@ -925,12 +925,12 @@ mod tests {
     /// commander that is a new connection, not a return.
     #[test]
     fn the_lamp_and_strip_follow_the_link_through_every_state() {
-        let mut rt = runtime(Some("stapler"));
+        let mut rt = runtime(Some("Iris"));
         assert_eq!(phase(&rt.state), Phase::Connecting);
-        connected(&mut rt, "stapler");
+        connected(&mut rt, "Iris");
         assert_eq!(
             says(&rt, "connection-lamp").as_deref(),
-            Some("Connected to your construct on stapler · LAN · 4 ms")
+            Some("Connected to your construct on Iris · LAN · 4 ms")
         );
         assert_eq!(says(&rt, "connection-route").as_deref(), Some("LAN · 4 ms"));
         assert!(says(&rt, "connection-strip").is_none());
@@ -955,7 +955,7 @@ mod tests {
         }
         assert_eq!(
             says(&rt, "connection-strip").as_deref(),
-            Some("Reconnecting to stapler…")
+            Some("Reconnecting to Iris…")
         );
         assert_eq!(
             says(&rt, "chief-open").as_deref(),
@@ -980,10 +980,10 @@ mod tests {
             says(&rt, "connection-strip")
         );
 
-        connected(&mut rt, "stapler");
+        connected(&mut rt, "Iris");
         assert_eq!(
             says(&rt, "connection-back").as_deref(),
-            Some("Back: connected to stapler.")
+            Some("Back: connected to Iris.")
         );
         assert!(says(&rt, "chief-open").is_some_and(|line| line.contains("waiting on you")));
         at(&mut rt, 1_034_000);
@@ -1044,8 +1044,8 @@ mod tests {
 
     #[test]
     fn a_disconnected_draft_keeps_its_text_and_the_same_thread() {
-        let mut rt = runtime(Some("stapler"));
-        connected(&mut rt, "stapler");
+        let mut rt = runtime(Some("Iris"));
+        connected(&mut rt, "Iris");
         let before = rt.state.selected.clone();
         rt.update(|s: &mut State, _| s.composer.draft = rune::TextEdit::new("Keep the scroll anchor."));
         apply(
@@ -1056,19 +1056,19 @@ mod tests {
         );
         assert_eq!(
             says(&rt, "connection-strip").as_deref(),
-            Some("Disconnected from stapler")
+            Some("Disconnected from Iris")
         );
         rt.click("connection-details");
         rt.frame(1. / 60.);
         assert!(rt.find("connection-error").is_some());
-        connected(&mut rt, "stapler");
+        connected(&mut rt, "Iris");
         assert_eq!(rt.state.composer.draft.text, "Keep the scroll anchor.");
         assert_eq!(rt.state.selected, before);
     }
 
     #[test]
     fn header_keeps_the_route_visible_and_drops_an_old_round_trip() {
-        let name = "stapler-on-the-other-side-of-the-world";
+        let name = "iris-on-the-other-side-of-the-world";
         let mut rt = runtime(Some(name));
         assert_eq!(says(&rt, "connection-route").as_deref(), Some("Connecting"));
         assert!(rt.find("connection-flow").is_none());
@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn on_the_commander_itself_the_lamp_says_so() {
         let mut rt = runtime(None);
-        connected(&mut rt, "this-mac");
+        connected(&mut rt, "Iris");
         assert_eq!(
             says(&rt, "connection-lamp").as_deref(),
             Some("This Mac runs your construct")

@@ -129,7 +129,7 @@ fn scan() -> Scan {
     }
 }
 
-/// The real host is `forge`. Keep it distinct from Iris in the illustrations.
+/// Use a different name from the example so a hard-coded Iris fails the live setup checks.
 fn connected(s: &mut State) {
     s.store.connection = Connection::Connected {
         machine: MachineId("forge".into()),
@@ -1610,6 +1610,7 @@ fn subscription_choices_keep_control_with_the_user() {
 fn nearby_times_leave_same_named_constructs_distinguishable() {
     let (mut rt, _) = runtime(super::scenes::connect);
     let first = rt.state.machines.connect.as_ref().unwrap().nearby[0].clone();
+    assert_eq!(first.name, "Iris");
     let id = first.id;
     let time = format!("discovery-time-{id}");
     let key = format!("nearby-key-{id}");
@@ -1683,6 +1684,8 @@ fn satellite_links_hide_the_invitation_and_expire_before_copy() {
         }))
     ));
     let (mut joined, rec) = runtime(super::scenes::machines_joined);
+    let diagram = joined.elements();
+    assert!(diagram.iter().any(|e| e.text.as_deref() == Some("cedar")));
     let fresh = joined.state.onboarding.pairing.take().unwrap();
     joined.update(|_, _| {});
     joined.frame(1. / 60.);

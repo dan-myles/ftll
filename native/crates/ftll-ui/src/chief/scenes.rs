@@ -42,7 +42,7 @@ pub fn today(s: &mut State) {
     entry.detail.clear();
     entry.other = false;
     entry.recommended = None;
-    entry.machine = Some("stapler".into());
+    entry.machine = Some("Iris".into());
     entry.thread = Some("t-proto".into());
     entry.swarm = false;
     entry.at = SCENE_EPOCH - 120_000;
@@ -54,19 +54,14 @@ pub fn today(s: &mut State) {
     s.store.shell.projects.push(scratch);
     s.store.shell.threads.push(thread.clone());
     for (id, title, status, machine) in [
-        ("t-stream", "Port the diff view", ThreadStatus::Running, "stapler"),
+        ("t-stream", "Port the diff view", ThreadStatus::Running, "Iris"),
         (
             "t-sqlite",
             "Measure text on Metal",
             ThreadStatus::Running,
             "forge",
         ),
-        (
-            "t-proto",
-            "Pair a new machine",
-            ThreadStatus::NeedsInput,
-            "stapler",
-        ),
+        ("t-proto", "Pair a new machine", ThreadStatus::NeedsInput, "Iris"),
     ] {
         let job = s
             .store
@@ -123,7 +118,7 @@ pub fn today(s: &mut State) {
     s.select(thread.id.clone());
     let items = [
         TurnItemBody::UserMessage { text: "What needs my attention before I leave?".into(), attachments: Vec::new() },
-        TurnItemBody::AssistantMessage { text: "One decision is holding up the pairing fix. The agent on stapler wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
+        TurnItemBody::AssistantMessage { text: "One decision is holding up the pairing fix. The agent on Iris wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.".into(), streaming: false },
     ].into_iter().enumerate().map(|(i, body)| TurnItem {
         id: ftll_protocol::TurnItemId(format!("item-{i}")), thread: thread.id.clone(), run: Some("r1".into()), ordinal: i as u64,
         status: ItemStatus::Completed, body, parent: None, started_at: Some(SCENE_EPOCH - 60_000), ended_at: None,
@@ -165,7 +160,7 @@ pub fn memory(s: &mut State) {
         Some((1, SCENE_EPOCH - 259_200_000)),
     ];
     s.chief.files = [
-        Some((2, "## Builds\nUse forge for Linux builds. The macOS simulator only runs on stapler.\n\n## Code review\nFor UI changes, include a short test summary and a screenshot.".into())),
+        Some((2, "## Builds\nUse forge for Linux builds. The macOS simulator only runs on Iris.\n\n## Code review\nFor UI changes, include a short test summary and a screenshot.".into())),
         Some((1, "## Before merging\nWait for all checks to pass and ask me before merging.\n\n## Quiet hours\nHold routine updates between 9 PM and 7 AM Central.".into())),
     ];
 }
@@ -236,7 +231,7 @@ pub fn catch_up(s: &mut State) {
     brief.dnd = false;
     brief.blocked[0].text = "Pair a new machine needs your decision".into();
     brief.completed[0].text = "Cache the file tree · 18 tests passed".into();
-    brief.failed[0].text = "The simulator image is missing on stapler.".into();
+    brief.failed[0].text = "The simulator image is missing on Iris.".into();
     brief.unread[0]
         .text
         .clone_from(&s.store.queue.as_ref().unwrap().entries[0].title);

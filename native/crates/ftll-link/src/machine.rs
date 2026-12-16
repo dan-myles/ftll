@@ -3,7 +3,7 @@
 //!
 //! macOS shells don't export `HOSTNAME`, so the environment alone named every Mac
 //! `this-machine`; the name comes from the system instead (`gethostname`, `COMPUTERNAME` on
-//! Windows), without its domain: `stapler.local` is `stapler`.
+//! Windows), without its domain: `iris.local` is `iris`.
 
 /// The variable that names this machine, over the host's name.
 pub const ENV: &str = "FTLL_MACHINE";
@@ -36,7 +36,7 @@ pub fn host() -> Option<String> {
     short(&name)
 }
 
-/// `name`'s first label, trimmed: `stapler.local` is `stapler`; `None` when nothing is left or
+/// `name`'s first label, trimmed: `iris.local` is `iris`; `None` when nothing is left or
 /// it is only `localhost`.
 fn short(name: &str) -> Option<String> {
     let label = name.trim().split('.').next()?.trim();
@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn a_host_name_loses_its_domain_and_localhost_is_no_name() {
-        assert_eq!(short("stapler.local").as_deref(), Some("stapler"));
+        assert_eq!(short("iris.local").as_deref(), Some("iris"));
         assert_eq!(short(" forge ").as_deref(), Some("forge"));
         assert_eq!(short("localhost.localdomain"), None);
         assert_eq!(short(""), None);

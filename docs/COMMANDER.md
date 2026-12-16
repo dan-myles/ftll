@@ -143,8 +143,9 @@ devices it knows. Away from the LAN, a pairing link (or its QR) works over the r
 client never runs its construct's setup: that is the construct's own.
 
 The app always says which construct it is connected to, and how (`ftll-ui` `connection`). The
-sidebar's lamp row reads "Connected to stapler · LAN · 4 ms" on a client, "This Mac is the
-construct" on the construct, and "Reconnecting to stapler…" or "Offline" when the link is down.
+sidebar shows the host and route, for example “Iris · LAN · 4 ms” for a client connected to
+`iris.local:7420`. On the host it says “This Mac runs your construct”. When the link drops,
+the client shows “Reconnecting to Iris…” or “Offline”.
 The client reports the route and round trip it sees (`Update::Link`). A strip across the content
 counts a reconnect's seconds and tries, then after 30 s says what still works offline, and says
 "Back" for a moment on return. As soon as the link drops, the app disables approval buttons

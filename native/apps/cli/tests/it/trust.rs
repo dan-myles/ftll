@@ -739,7 +739,7 @@ async fn a_remote_client_sees_the_commanders_own_machine() {
             "lan",
             "--no-opencode",
             "--name",
-            "stapler",
+            "Iris",
             "--data-dir",
         ])
         .arg(&data)
@@ -796,12 +796,8 @@ async fn a_remote_client_sees_the_commanders_own_machine() {
                 item: ftll_protocol::StreamItem::Fleet(fleet),
                 ..
             }) => {
-                if let Some(home) = fleet
-                    .machines
-                    .iter()
-                    .find(|m| m.machine.display_name() == "stapler")
-                {
-                    assert_eq!(fleet.home.as_ref().map(|h| h.as_str()), Some("stapler"));
+                if let Some(home) = fleet.machines.iter().find(|m| m.machine.display_name() == "Iris") {
+                    assert_eq!(fleet.home.as_ref().map(|h| h.as_str()), Some("Iris"));
                     let host = home.host.as_ref().expect("its roles");
                     assert!(
                         host.roles.threads,
@@ -812,7 +808,7 @@ async fn a_remote_client_sees_the_commanders_own_machine() {
                 last = Some(fleet);
             }
             Ok(_) => {}
-            Err(_) => panic!("the client's fleet never listed stapler: {last:?}"),
+            Err(_) => panic!("the client's fleet never listed Iris: {last:?}"),
         }
     }
 }

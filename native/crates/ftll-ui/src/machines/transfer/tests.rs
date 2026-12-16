@@ -174,7 +174,7 @@ fn the_transcript_follows_the_move_and_a_failed_one_can_go_again() {
     });
     assert_eq!(
         label(&rt, "move-line").as_deref(),
-        Some("This thread stayed on this-mac")
+        Some("This thread stayed on Iris")
     );
     press(&mut rt, "move-retry");
     assert_eq!(recorder.0.lock().unwrap().as_slice(), [moved_to("studio", false)]);

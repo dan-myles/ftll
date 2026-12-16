@@ -109,14 +109,12 @@ pub fn four(s: &mut State) {
 
     crate::boat::scenes::screen(s);
     let mut fleet = s.store.fleet.take().unwrap();
-    fleet.commander = "stapler".into();
     fleet
         .devices
         .retain(|d| d.id == laptop() && d.status == DeviceStatus::Active);
     // Retain the running Boat VM and drop both offline rentals.
     fleet.machines.truncate(4);
     let (home, peers) = fleet.machines.split_first_mut().unwrap();
-    home.machine.label = Some("stapler".into());
     home.host
         .as_mut()
         .unwrap()
@@ -143,7 +141,7 @@ pub fn four(s: &mut State) {
     macbook(s);
     s.fleet.tab = Tab::Map;
     s.apply(Update::Link(ftll_client::LinkInfo {
-        name: "stapler".into(),
+        name: crate::scenes::EXAMPLE_HOST.into(),
         software: None,
         route: Some(Route::Lan),
         rtt_ms: Some(4),
