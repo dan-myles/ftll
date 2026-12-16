@@ -1667,7 +1667,12 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
     assert!(value.is_secure() && !format!("{value:?}").contains("NEVERSHOWN"));
     press(&mut rt, "secret-save");
     let (set, command) = recorder.last();
-    let Command::Secret(secret::Command::Set { name, value }) = command else {
+    let Command::Secret(secret::Command::Set {
+        name,
+        value,
+        expect: None,
+    }) = command
+    else {
         panic!("expected secret.set");
     };
     assert_eq!(
@@ -1688,8 +1693,138 @@ fn secrets_replace_with_a_wiped_secure_value_remove_on_the_second_press_and_drop
     press(&mut rt, "secret-remove-provider/slack/bot-token");
     let (_, command) = recorder.last();
     assert!(
-        matches!(command, Command::Secret(secret::Command::Remove { name }) if name == "provider/slack/bot-token")
+        matches!(command, Command::Secret(secret::Command::Remove { name, expect: None }) if name == "provider/slack/bot-token")
     );
+}
+
+#[test]
+fn secrets_add_with_initial_access_wipes_on_save_cancel_and_navigation() {
+    use ftll_protocol::secret::{self, Scope, Store};
+    let (mut rt, sent, _) = runtime_sized(super::scenes::secrets, (1180.0, 1340.0));
+    assert!(rt.find("secret-access-provider/boat/api-key").is_none());
+    let fill = |rt: &mut Runtime<State>, name: &str| {
+        press(rt, "secret-add");
+        rt.click("secret-name");
+        rt.paste(name);
+        rt.click("secret-value");
+        rt.paste("fake-canary-NEVERSHOWN");
+        step(rt);
+        assert!(rt.state.settings.secrets.value.is_secure());
+    };
+    fill(&mut rt, "DEPLOY_TOKEN");
+    press(&mut rt, "secret-save");
+    assert!(rt.find("secrets-error").is_some());
+    assert_eq!(sent.count_of(|c| matches!(c, Command::Secret(_))), 0);
+    press(&mut rt, "secret-cancel");
+    assert!(rt.state.settings.secrets.value.text.is_empty());
+
+    fill(&mut rt, "RELEASE");
+    press(&mut rt, "secret-project-p-site");
+    press(&mut rt, "secret-machine-studio");
+    press(&mut rt, "secret-kind-worker");
+    press(&mut rt, "secret-kind-worker");
+    press(&mut rt, "secret-kind-pm");
+    press(&mut rt, "secret-kind-pm");
+    rt.click("secret-value");
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    let (id, command) = sent.last();
+    assert!(
+        matches!(command, Command::Secret(secret::Command::Create { name, value, scope })
+        if name == "RELEASE" && value.expose() == "fake-canary-NEVERSHOWN" && scope == Scope {
+            projects: vec!["p-site".into()], machines: vec!["studio".into()], kinds: vec!["worker".into()]
+        })
+    );
+    assert!(rt.state.settings.secrets.value.text.is_empty());
+    assert!(rt.find("secret-RELEASE").is_none());
+    answer(&mut rt, id, Err(RpcError::new(ErrorCode::Conflict, "Name taken")));
+    assert!(rt.find("secrets-error").is_some());
+    fill(&mut rt, "RELEASE");
+    press(&mut rt, "settings-nav-general");
+    assert!(rt.state.settings.secrets.value.text.is_empty());
+
+    let (mut rt, sent, _) = runtime_sized(super::scenes::secrets_moved, (1180.0, 1400.0));
+    press(&mut rt, "secrets-use-vault");
+    assert!(matches!(
+        sent.last().1,
+        Command::Secret(secret::Command::UseStore { store: Store::Vault })
+    ));
+    assert!(rt.find("secret-add").is_none(), "wait for the commander");
+    rt.click("secrets-helper-command");
+    rt.paste("example-helper --vault shared");
+    step(&mut rt);
+    press(&mut rt, "secrets-use-helper");
+    assert!(
+        matches!(sent.last().1, Command::Secret(secret::Command::UseStore {store: Store::Helper {argv}})
+        if argv == ["example-helper", "--vault", "shared"])
+    );
+}
+
+#[test]
+fn secrets_access_binds_replies_to_the_open_editor_and_keeps_revoked_history() {
+    use ftll_protocol::secret::{self, Scope, Use};
+    let (mut rt, sent, _) = runtime_sized(super::scenes::secrets, (1180.0, 1280.0));
+    let policy = |name: &str, scope| {
+        Ok(Reply::Secret(secret::Reply::Policy {
+            name: name.into(),
+            revision: Some(7),
+            scope,
+            recent: vec![Use {
+                at: crate::scenes::SCENE_EPOCH,
+                machine: "studio".into(),
+                thread: Some("t-copy".into()),
+                project: Some("p-site".into()),
+                kind: "worker".into(),
+                action: "build".into(),
+            }],
+        }))
+    };
+    press(&mut rt, "secret-access-DEPLOY_TOKEN");
+    let (first, _) = sent.last();
+    press(&mut rt, "secret-cancel");
+    press(&mut rt, "secret-access-DEPLOY_TOKEN");
+    let (second, _) = sent.last();
+    let mut scope = Scope {
+        machines: vec!["retired".into()],
+        ..Scope::default()
+    };
+    answer(&mut rt, second, policy("DEPLOY_TOKEN", Some(scope.clone())));
+    assert!(rt.find("secret-machine-retired").is_some());
+    assert!(rt.find("secret-use-0").is_some());
+    press(&mut rt, "secret-machine-*");
+    press(&mut rt, "secret-kind-captain");
+    answer(&mut rt, first, policy("DEPLOY_TOKEN", Some(Scope::default())));
+    press(&mut rt, "secret-save");
+    let (save, command) = sent.last();
+    scope.machines.clear();
+    scope.kinds.push("captain".into());
+    assert!(
+        matches!(command, Command::Secret(secret::Command::SetScope { name, scope: asked, expect: 7 })
+        if name == "DEPLOY_TOKEN" && asked == scope)
+    );
+    assert!(rt.find("secret-save").is_none());
+    answer(&mut rt, save, policy("DEPLOY_TOKEN", Some(scope)));
+    assert!(matches!(
+        sent.last().1,
+        Command::Secret(secret::Command::Overview)
+    ));
+    rt.click("secret-history-name");
+    rt.paste("REVOKED");
+    step(&mut rt);
+    press(&mut rt, "secret-history");
+    let (id, command) = sent.last();
+    assert!(matches!(command, Command::Secret(secret::Command::Policy { name }) if name == "REVOKED"));
+    answer(&mut rt, id, policy("REVOKED", None));
+    assert!(rt.find("secret-use-0").is_some() && rt.find("secret-save").is_none());
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert!(rt.find("secret-add").is_some());
 }
 
 // Worker tools (B1.6)

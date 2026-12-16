@@ -87,6 +87,7 @@ async fn workers_file_one_issue_about_a_broken_command_and_a_person_makes_it_a_t
 
     // A secret the commander keeps (in its file keychain), which the broken command prints.
     let set = Command::Secret(ftll_protocol::secret::Command::Set {
+        expect: None,
         name: "provider/deploy/token".into(),
         value: Secret::new(CANARY),
     });

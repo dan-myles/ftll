@@ -70,6 +70,70 @@ fn current(core: &Core, name: &str) -> Result<(SecretRef, Scope, SecretValue), R
     Ok(row)
 }
 
+fn policy_scope(scope: secret::Scope) -> Scope {
+    Scope {
+        projects: scope.projects,
+        machines: scope.machines,
+        kinds: scope.kinds,
+    }
+}
+
+/// A provider reference can predate the agent namespace. Neither a CLI upsert nor a
+/// private-input answer can claim that name, even when the provider uses another store.
+fn check_agent_name(core: &Core, name: &str) -> Result<(), RpcError> {
+    let reserved = core
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM secret_refs WHERE name = ?1)
+             AND NOT EXISTS(SELECT 1 FROM config_secrets WHERE name = ?1 AND length(sealed) = 0)",
+            [name],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(internal)?;
+    if reserved {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "A private key uses this name. Choose another name.",
+        ));
+    }
+    Ok(())
+}
+
+/// The same core lock covers the name check, the first seal and publication of the reference.
+pub(crate) fn create(
+    core: &Core,
+    name: &str,
+    value: &str,
+    scope: secret::Scope,
+) -> Result<SecretRef, RpcError> {
+    let key = key(name)?;
+    check_agent_name(core, name)?;
+    vault(core)?
+        .put_scoped(
+            &key,
+            &SecretValue::new(value),
+            Metadata {
+                owner: "loadout".into(),
+                ..Metadata::default()
+            },
+            &policy_scope(scope),
+        )
+        .map_err(super::refused)
+}
+
+/// A rotation must never fall back to creating a row with default access if the
+/// authenticated row has gone missing.
+pub(crate) fn replace(core: &Core, name: &str, value: &str) -> Result<Option<SecretRef>, RpcError> {
+    let (reference, _, old) = current(core, name)?;
+    if old.expose() == value {
+        return Ok(None);
+    }
+    vault(core)?
+        .rotate(&reference, &SecretValue::new(value))
+        .map(Some)
+        .map_err(super::refused)
+}
+
 pub(crate) fn save(
     core: &Core,
     name: &str,
@@ -77,6 +141,7 @@ pub(crate) fn save(
     create_only: bool,
 ) -> Result<Option<SecretRef>, RpcError> {
     let key = key(name)?;
+    check_agent_name(core, name)?;
     let vault = vault(core)?;
     let value = SecretValue::new(value);
     let metadata = Metadata {
@@ -87,7 +152,7 @@ pub(crate) fn save(
         Ok(reference) => Ok(Some(reference)),
         Err(SecretError::Exists { .. }) => {
             let (reference, _, old) = vault.scoped(&key).map_err(super::refused)?;
-            if create_only && (reference.metadata.owner != "loadout" || old.expose() != value.expose()) {
+            if reference.metadata.owner != "loadout" || (create_only && old.expose() != value.expose()) {
                 return Err(RpcError::new(
                     ErrorCode::Conflict,
                     "This name already exists in the vault.",
@@ -147,17 +212,24 @@ fn wire(scope: Scope) -> secret::Scope {
 
 pub(crate) fn narrow(core: &Core, name: &str, scope: secret::Scope) -> Result<Option<SecretRef>, RpcError> {
     let (reference, previous, _) = current(core, name)?;
-    let scope = Scope {
-        projects: scope.projects,
-        machines: scope.machines,
-        kinds: scope.kinds,
-    };
+    let scope = policy_scope(scope);
     if scope == previous {
         return Ok(None);
     }
     let vault = vault(core)?;
     vault.set_scope(&reference.name, &scope).map_err(super::refused)?;
     Ok(Some(vault.scoped(&reference.name).map_err(super::refused)?.0))
+}
+
+pub(crate) fn revision(core: &Core, name: &str) -> Result<Option<u64>, RpcError> {
+    core.conn()
+        .query_row(
+            "SELECT version FROM config_secrets WHERE name = ?1 AND length(sealed) = 0",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(internal)
 }
 
 pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply, RpcError> {
@@ -179,7 +251,13 @@ pub(super) async fn policy(commander: &Commander, name: String) -> Result<Reply,
             for row in rows {
                 recent.push(serde_json::from_str(&row.map_err(internal)?).map_err(internal)?);
             }
-            Ok(Reply::Secret(secret::Reply::Policy { name, scope, recent }))
+            let revision = revision(core, &name)?;
+            Ok(Reply::Secret(secret::Reply::Policy {
+                name,
+                revision,
+                scope,
+                recent,
+            }))
         })
         .await
 }
@@ -380,7 +458,7 @@ pub(crate) fn build(core: &Core, machine: &MachineId, id: &str) -> Result<Enviro
 }
 
 /// Try the old key once. On denial or a name clash the encrypted row stays recoverable, but
-/// can't accidentally resolve to someone else's value. An explicit set replaces it.
+/// can't accidentally resolve to someone else's value. Private names stay reserved.
 pub(crate) async fn migrate(commander: &Commander) {
     let pending = commander
         .read(|core| -> crate::Result<_> {
@@ -414,7 +492,7 @@ pub(crate) async fn migrate(commander: &Commander) {
                     tx.commit().map_err(internal)
                 })();
                 if migrated.is_err() {
-                    tracing::warn!(%name, "Could not migrate a loadout secret. Set it again.");
+                    tracing::warn!(%name, "Could not migrate a loadout secret. Set it again, using a new name if a private key already uses this one.");
                 }
             }
             Ok(())
@@ -469,6 +547,10 @@ mod tests {
             .read(|core| {
                 assert_eq!(local(core, "_TOKEN", "catalog").unwrap(), "old-canary");
                 assert!(local(core, "CLASH", "catalog").is_err());
+                // A CLI upsert must also leave the unrelated Vault row alone.
+                assert!(save(core, "CLASH", "replacement", false).is_err());
+                let (_, _, held) = vault(core).unwrap().scoped(&key("CLASH").unwrap()).unwrap();
+                assert!(held.expose() == "unrelated");
                 let rows = store::secrets(core.conn()).unwrap();
                 assert!(rows["_TOKEN"].sealed.is_empty());
                 assert!(!rows["CLASH"].sealed.is_empty());

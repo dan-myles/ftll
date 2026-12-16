@@ -86,6 +86,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("tool.secret_answer", SECRET),
     ("account.add_endpoint", SECRET),
     // Portable secrets (K2)
+    ("secret.create", SECRET),
     ("secret.set", SECRET),
     ("secret.use_store", VAULT),
     ("secret.remove", VAULT),

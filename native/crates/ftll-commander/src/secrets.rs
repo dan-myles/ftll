@@ -1,6 +1,6 @@
 //! The commander's secret store (K2, `docs/SECRETS.md`): where secrets kept by reference live.
 //!
-//! - The operator's choice of store (keychain, their vault through a helper, or Deadbolt) is a row
+//! - The operator's choice of store (FTLL Vault or an external helper) is a row
 //!   in the `secrets` subject, so it moves with the commander's database.
 //! - Every reference made through [`Commander::secrets`] is recorded there too (never a value), so
 //!   Settings › Secrets can list them and a moved commander can say which it can't read.
@@ -61,6 +61,8 @@ pub fn chosen(conn: &Connection) -> rusqlite::Result<Store> {
         .optional()?;
     Ok(text
         .and_then(|text| serde_json::from_str(&text).ok())
+        // Leave old references visible for re-entry without launching a retired helper.
+        .filter(|store| !matches!(store, Store::Deadbolt { .. } | Store::Keychain))
         // The FTLL Vault (K3) is the default: a commander that never chose a store uses it.
         .unwrap_or(Store::Vault))
 }
@@ -170,6 +172,7 @@ impl SecretStore for Unopened {
 pub struct Secrets {
     dir: PathBuf,
     store: RwLock<(Store, Arc<dyn SecretStore>)>,
+    provider_edit: Mutex<()>,
     inner: Arc<Mutex<Inner>>,
 }
 
@@ -179,6 +182,7 @@ impl Secrets {
         Self {
             dir: dir.to_owned(),
             store: RwLock::new((choice, store)),
+            provider_edit: Mutex::new(()),
             inner,
         }
     }
@@ -213,18 +217,34 @@ impl Secrets {
         let (choice, store) = self.active();
         let status = store.status();
         let blocked = SecretError::from_status(status.clone()).map(|error| error.to_string());
-        let secrets = self
-            .run(references)?
+        let (references, revisions) = self.run(|conn| {
+            let mut stmt =
+                conn.prepare("SELECT name, version FROM config_secrets WHERE length(sealed) = 0")?;
+            let revisions = stmt
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?
+                .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+            Ok((references(conn)?, revisions))
+        })?;
+        // Choosing a provider helper never moves loadout secrets out of the Vault.
+        let vault = (choice != Store::Vault && !revisions.is_empty()).then(|| open(&Store::Vault, &self.dir));
+        let secrets = references
             .into_iter()
             .map(|reference| {
-                let readable = if !store.accepts(&reference) {
+                let revision = if reference.scheme == ftll_secrets::Scheme::Vault {
+                    revisions.get(reference.name.as_str()).copied()
+                } else {
+                    None
+                };
+                let agent_store = vault.as_ref().filter(|_| revision.is_some());
+                let source = agent_store.unwrap_or(&store);
+                let readable = if !source.accepts(&reference) {
                     Readable::Elsewhere
-                } else if let Some(message) = &blocked {
+                } else if let Some(message) = blocked.as_ref().filter(|_| agent_store.is_none()) {
                     Readable::Blocked {
                         message: message.clone(),
                     }
                 } else {
-                    match store.resolve(&reference) {
+                    match source.resolve(&reference) {
                         Ok(_) => Readable::Ok,
                         Err(SecretError::NotFound { .. }) => Readable::Missing,
                         Err(error) => Readable::Blocked {
@@ -236,6 +256,7 @@ impl Secrets {
                     scheme: reference.scheme.to_string(),
                     name: reference.name.to_string(),
                     version: reference.version,
+                    revision,
                     label: reference.metadata.label,
                     owner: reference.metadata.owner,
                     created_ms: reference.metadata.created_ms,
@@ -348,6 +369,11 @@ impl Secrets {
 
     /// Keeps secrets in `choice` from now on, durably.
     pub fn use_store(&self, choice: Store) -> Result<(), SecretError> {
+        if matches!(choice, Store::Deadbolt { .. } | Store::Keychain) {
+            return Err(SecretError::Unavailable {
+                reason: "This store has retired. Use the FTLL Vault.".into(),
+            });
+        }
         self.run(|conn| choose(conn, &choice))?;
         let store = open(&choice, &self.dir);
         self.set(choice, store);
@@ -505,50 +531,37 @@ pub async fn command(
         .map_err(|error| RpcError::new(ErrorCode::BadRequest, error))?;
     // Settings and the CLI edit the same agent secrets. Internal names such as Boat's
     // provider/boat/api-key stay outside the environment namespace.
+    use crate::loadout::SecretWrite;
     let command = match command {
-        Command::Policy { name } => return delivery::policy(commander, name).await,
-        Command::SetScope { name, scope } => {
-            crate::loadout::set_scope(commander, id, name.clone(), scope).await?;
-            return delivery::policy(commander, name).await;
-        }
-        Command::Set { name, value }
-            if ftll_protocol::config::is_secret_name(&name)
-                && commander.secrets_state().active().0 == Store::Vault =>
-        {
-            let value = ftll_protocol::config::SecretValue(value.expose().to_owned());
-            crate::loadout::command(
-                commander,
-                id,
-                ftll_protocol::config::Command::SecretSet { name, value },
-            )
-            .await?;
+        Command::Create { name, value, scope } => {
+            if commander.secrets_state().active().0 != Store::Vault {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "Select the FTLL Vault to add an agent secret.",
+                ));
+            }
+            crate::loadout::write_secret(commander, id, name, value, SecretWrite::Create(scope)).await?;
             Command::Overview
         }
-        Command::Remove { name } if ftll_protocol::config::is_secret_name(&name) => {
-            let wanted = name.clone();
-            if commander
-                .read(move |core| {
-                    crate::loadout::store::secrets(core.conn()).map(|rows| rows.contains_key(&wanted))
-                })
-                .await
-                .map_err(delivery::internal)?
-            {
-                if commander.secrets_state().active().0 != Store::Vault {
-                    return Err(RpcError::new(
-                        ErrorCode::Conflict,
-                        "Select the FTLL Vault to remove a loadout secret.",
-                    ));
-                }
-                crate::loadout::command(
-                    commander,
-                    id,
-                    ftll_protocol::config::Command::SecretRemove { name },
-                )
-                .await?;
-                Command::Overview
-            } else {
-                Command::Remove { name }
-            }
+        Command::Policy { name } => return delivery::policy(commander, name).await,
+        Command::SetScope { name, scope, expect } => {
+            crate::loadout::set_scope(commander, id, name.clone(), scope, expect).await?;
+            return delivery::policy(commander, name).await;
+        }
+        Command::Set {
+            name,
+            value,
+            expect: Some(revision),
+        } => {
+            crate::loadout::write_secret(commander, id, name, value, SecretWrite::Replace(revision)).await?;
+            Command::Overview
+        }
+        Command::Remove {
+            name,
+            expect: Some(revision),
+        } => {
+            crate::loadout::remove_secret(commander, id, name, revision).await?;
+            Command::Overview
         }
         other => other,
     };
@@ -556,18 +569,49 @@ pub async fn command(
     tokio::task::spawn_blocking(move || {
         let secrets = commander.secrets_state();
         let name = |name: &str| SecretName::new(name).map_err(refused);
+        // Keep a legacy private reference reserved until its write finishes. A second
+        // Settings client must not remove it between the check and the helper call.
+        let edit = command.changes().then(|| {
+            secrets
+                .provider_edit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        });
+        if let Command::Set { name, .. } | Command::Remove { name, .. } = &command
+            && ftll_protocol::config::is_secret_name(name)
+        {
+            let private = secrets
+                .run(|conn| {
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM secret_refs WHERE name = ?1)
+                         AND NOT EXISTS(SELECT 1 FROM config_secrets WHERE name = ?1)",
+                        [name],
+                        |row| row.get::<_, bool>(0),
+                    )
+                })
+                .map_err(refused)?;
+            if !private {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "Refresh Secrets before editing an agent secret.",
+                ));
+            }
+        }
         match command {
-            Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
+            Command::Create { .. } | Command::SetScope { .. } | Command::Policy { .. } => unreachable!(),
             Command::Overview => {}
             Command::UseStore { store } => secrets.use_store(store).map_err(refused)?,
-            Command::Set { name: which, value } => {
+            Command::Set {
+                name: which, value, ..
+            } => {
                 let secret = SecretValue::new(value.expose());
                 // The protocol's copy zeroes itself as it goes.
                 drop(value);
                 secrets.set_value(&name(&which)?, &secret).map_err(refused)?;
             }
-            Command::Remove { name: which } => secrets.remove(&name(&which)?).map_err(refused)?,
+            Command::Remove { name: which, .. } => secrets.remove(&name(&which)?).map_err(refused)?,
         }
+        drop(edit);
         secrets
             .overview()
             .map(|overview| ftll_protocol::Reply::Secret(Reply::Overview(overview)))

@@ -566,6 +566,12 @@ pub const SCENES: &[Scene] = &[
     ("motion-issues", crate::feedback::scenes::motion),
     // Portable secrets (K2)
     ("settings-secrets", crate::settings::scenes::secrets),
+    ("settings-secrets-add", crate::settings::scenes::secrets_add),
+    ("settings-secrets-access", crate::settings::scenes::secrets_access),
+    (
+        "settings-secrets-revoked",
+        crate::settings::scenes::secrets_revoked,
+    ),
     ("settings-secrets-moved", crate::settings::scenes::secrets_moved),
     (
         "settings-secrets-replace",

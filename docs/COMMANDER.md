@@ -621,7 +621,7 @@ is no automatic rotation. A revoked satellite forgets every account.
 
 **As built (unit C6, loadouts).** Code: `ftll-protocol/src/config.rs`, `ftll-commander/src/loadout/`
 (store, resolution, sealed secrets, push) and `blobs.rs`, `ftll-satellite/src/loadout/` (applying,
-the owned folder, deadbolt), `ftll-opencode/src/config.rs` (the file OpenCode reads, restarts),
+the owned folder), `ftll-opencode/src/config.rs` (the file OpenCode reads, restarts),
 `native/apps/cli/src/loadout.rs` and `secret.rs`. The commander and satellite modules are named `loadout`
 because both crates already have a `config.rs` for their flags; the protocol module and wire names
 stay `config.*`.
@@ -690,16 +690,8 @@ stay `config.*`.
   stream, no pinned TLS for a paired device). `import` reads Claude Code, OpenCode, Codex and
   Cursor setups, shows what it found (secret-looking values hidden, as `secret:` references), and
   writes nothing until confirmed (`--yes` in scripts, `--dry-run` to only look).
-- **deadbolt** (alpha-dependent; github.com/anomalyco/deadbolt). A value may be
-  `deadbolt://[vault/]item/field`, resolved by each satellite from its own vault (the machine is a
-  paired deadbolt device), never by the commander. A local MCP server's environment references and
-  brokered routes start the server under `deadbolt run [--broker --route …] --env K=REF -- cmd`, so
-  OpenCode never holds those values, and with `--broker` neither does the server. A remote server's
-  headers are sent by OpenCode itself, so those references are read on the satellite (`deadbolt
-  read`) into OpenCode's environment like commander secrets. Every reference is checked before
-  anything is written (`deadbolt run --env …=REF -- true`, which prints nothing), with a deadline;
-  a locked vault is an apply error that says how to unlock. `ftll doctor` and `ftll loadout status`
-  say whether deadbolt resolves; `ftll loadout add NAME deadbolt-mcp` adds deadbolt's own MCP server.
+- [Settings › Secrets](SECRETS.md#5-settings--secrets) creates Vault secrets with optional
+  project, machine and agent limits. Access lists recent uses. Replace preserves those limits.
 - **Settings** (unit U2, `ftll_protocol::settings`, `ftll-commander/src/settings/`): the
   commander keeps its settings (`settings.get|set`, table `settings_values` in its own subject,
   a revision every change, receipts by request id, `expect` refused with `Conflict`). Each
@@ -714,8 +706,7 @@ stay `config.*`.
   its OpenCode; credentials never leave it. `ftll settings`, `ftll providers`.
 - **Not yet:** per-location (per worktree) config
   rather than per machine; swarm and captain scopes; blob garbage collection for skills no loadout
-  names; deadbolt's broker in front of OpenCode itself, which would keep remote servers' keys out of
-  OpenCode too (deadbolt's broker re-frames bodies, so streamed MCP responses need checking first).
+  names.
 
 ### 2.7 Executor and the MCP catalog
 
@@ -789,7 +780,7 @@ run on each machine (local file tools) still go in a loadout directly.
   the entry's secrets on each request: a remote entry's request is forwarded with its headers, a
   local entry runs as one process shared by every request (ids rewritten, restarted if it exits or
   changes, stopped after 15 minutes idle). The token is a loopback capability, not the service's
-  credential, which stays in the commander's sealed store. `deadbolt://` references and brokered
+  credential, which stays in the commander's sealed store. Legacy local references and brokered
   routes resolve only on satellites, so the commander refuses them for `test` and `to_executor`.
   Executor Cloud, or an Executor on another machine, can't reach the gateway, so registering asks for
   a managed or local one.

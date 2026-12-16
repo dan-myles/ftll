@@ -558,10 +558,24 @@ async fn secrets_reach_the_backend_in_memory_and_no_file_holds_them() {
 
     // A shared server has a machine, but can't claim a particular project's or worker's scope.
     for restrict_kind in [false, true] {
+        let ftll_protocol::Reply::Secret(ftll_protocol::secret::Reply::Policy {
+            revision: Some(expect),
+            ..
+        }) = world
+            .app
+            .command(Command::Secret(ftll_protocol::secret::Command::Policy {
+                name: "TOKEN".into(),
+            }))
+            .await
+            .unwrap()
+        else {
+            panic!("active loadout secret")
+        };
         world
             .app
             .command(Command::Secret(ftll_protocol::secret::Command::SetScope {
                 name: "TOKEN".into(),
+                expect,
                 scope: ftll_protocol::secret::Scope {
                     machines: vec!["s1".into()],
                     kinds: if restrict_kind {

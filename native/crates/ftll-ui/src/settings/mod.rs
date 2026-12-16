@@ -258,6 +258,7 @@ impl State {
     }
 
     pub fn close_settings(&mut self) {
+        self.settings.secrets.dismiss();
         self.sidebar.settings = false;
         self.close_account_sheet();
         self.settings.slack = None;
@@ -280,6 +281,9 @@ impl State {
 
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
+        if self.settings.page == Page::Secrets {
+            self.settings.secrets.dismiss();
+        }
         self.settings.slack = None;
         self.settings.repositories = None;
         self.settings.page = page;
@@ -598,6 +602,15 @@ impl State {
 
 /// Puts a light, dark or system choice made in Settings into effect, as the palette does.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    // Rail navigation and search can hide the page without calling close_settings.
+    if s.settings.secrets.editing()
+        && (!s.sidebar.settings
+            || s.settings.page != Page::Secrets
+            || !s.settings.query.text.trim().is_empty())
+    {
+        s.settings.secrets.dismiss();
+        return true;
+    }
     if s.settings.slack.as_ref().is_some_and(|picker| !picker.current(s)) {
         s.settings.slack = None;
         return true;
@@ -634,7 +647,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
     }
-    if s.settings.providers.sign_in.is_some() {
+    if s.settings.secrets.editing() {
+        s.settings.secrets.dismiss();
+    } else if s.settings.providers.sign_in.is_some() {
         s.close_sign_in();
     } else if s.settings.accounts.sheet.is_some() {
         s.close_account_sheet();

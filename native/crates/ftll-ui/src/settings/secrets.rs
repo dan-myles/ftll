@@ -1,15 +1,8 @@
-//! Settings › Secrets (K2, `docs/SECRETS.md`): where the commander keeps its own secrets (the Boat
-//! key, for one), whether that store answers, and each secret by reference. Everything is asked of
-//! the commander (`secret.*`); it never sends a value back.
-//!
-//! - The store card: the store, its status, and the choice of store (this machine's keychain, the
-//!   operator's vault through a helper command, or Deadbolt, alpha).
-//! - When this commander can't read some secrets (after a move, or once revoked), a card says how
-//!   many, quotes the vault's own hint, and says how to authorise this commander there.
-//! - Each secret: its name, label, version and whether it reads now, with Replace (a secure field,
-//!   drawn as dots and wiped when sent or closed) and Remove (pressed twice).
-//!
-//! Only the newest request's answer is shown; a late answer to an older one is dropped.
+//! Settings › Secrets. Values leave a secure field only on a live command. The commander
+//! sends back references and usage records. Access replies belong to one open editor.
+
+mod access;
+pub(super) use access::Editor;
 
 use crate::i18n::Translate;
 use std::collections::HashMap;
@@ -32,9 +25,12 @@ pub struct Secrets {
     asked: HashMap<RequestId, u64>,
     sent: u64,
     shown: u64,
+    pub(super) editor: Option<Editor>,
+    history: TextEdit,
     pub error: Option<String>,
     /// The secret whose value is being replaced.
     pub replacing: Option<String>,
+    expect: Option<u64>,
     /// The new value: secure, wiped when sent and when closed.
     pub value: TextEdit,
     /// The secret Remove was pressed on once.
@@ -50,8 +46,11 @@ impl Default for Secrets {
             asked: HashMap::new(),
             sent: 0,
             shown: 0,
+            editor: None,
+            history: TextEdit::default(),
             error: None,
             replacing: None,
+            expect: None,
             value: TextEdit::default().secure(),
             removing: None,
             helper: TextEdit::default(),
@@ -63,6 +62,29 @@ impl Secrets {
     /// Motion (A1): whether `request` is one of the page's own, still unanswered.
     pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
         self.asked.contains_key(request)
+            || self.editor.as_ref().and_then(|e| e.pending.as_ref()) == Some(request)
+    }
+
+    pub(super) fn editing(&self) -> bool {
+        self.editor.is_some() || self.replacing.is_some() || self.removing.is_some()
+    }
+
+    fn revision(&self, name: &str) -> Option<u64> {
+        self.overview
+            .as_ref()?
+            .secrets
+            .iter()
+            .find(|info| info.name == name && info.revision.is_some())?
+            .revision
+    }
+
+    pub(super) fn dismiss(&mut self) {
+        self.expect = None;
+        self.value = TextEdit::default().secure();
+        self.editor = None;
+        self.replacing = None;
+        self.removing = None;
+        self.error = None;
     }
 }
 
@@ -87,41 +109,44 @@ impl State {
 
     pub fn replace_secret(&mut self, name: Option<String>) {
         let secrets = &mut self.settings.secrets;
-        secrets.value = TextEdit::default().secure();
-        secrets.removing = None;
+        secrets.dismiss();
+        secrets.expect = name.as_deref().and_then(|n| secrets.revision(n));
         secrets.replacing = name;
     }
 
     /// Sends the new value and wipes the field at once.
     pub fn save_secret(&mut self) {
+        let language = self.language();
         let secrets = &mut self.settings.secrets;
-        let Some(name) = secrets.replacing.take() else {
+        let Some(name) = secrets.replacing.clone() else {
             return;
         };
-        let value = Secret::new(std::mem::take(&mut secrets.value.text));
-        secrets.value = TextEdit::default().secure();
-        if value.is_empty() {
+        if secrets.value.text.is_empty() {
+            secrets.error = Some(language.tr("Enter a value.").into());
             return;
         }
-        secrets.error = None;
-        self.ask_secrets(wire::Command::Set { name, value });
+        let value = Secret::new(std::mem::take(&mut secrets.value.text));
+        let expect = secrets.expect;
+        secrets.dismiss();
+        self.ask_secrets(wire::Command::Set { name, value, expect });
     }
 
     /// The first press asks; the second removes.
     pub fn remove_secret(&mut self, name: String) {
         let secrets = &mut self.settings.secrets;
         if secrets.removing.as_deref() == Some(name.as_str()) {
-            secrets.removing = None;
-            secrets.error = None;
-            self.ask_secrets(wire::Command::Remove { name });
+            let expect = secrets.expect;
+            secrets.dismiss();
+            self.ask_secrets(wire::Command::Remove { name, expect });
         } else {
-            secrets.replacing = None;
+            secrets.dismiss();
+            secrets.expect = secrets.revision(&name);
             secrets.removing = Some(name);
         }
     }
 
     pub fn use_secret_store(&mut self, store: Store) {
-        self.settings.secrets.error = None;
+        self.settings.secrets.dismiss();
         self.ask_secrets(wire::Command::UseStore { store });
     }
 
@@ -148,25 +173,56 @@ impl State {
             _ => return,
         };
         let secrets = &mut self.settings.secrets;
+        if let Some(editor) = &mut secrets.editor
+            && editor.pending.as_ref() == Some(request)
+        {
+            editor.pending = None;
+            match outcome {
+                Ok(Reply::Secret(wire::Reply::Policy {
+                    name,
+                    revision,
+                    scope,
+                    recent,
+                })) if *name == editor.name.text => {
+                    if editor.scope.is_some() {
+                        // The commander confirmed the save. Reload the reference's new version.
+                        secrets.dismiss();
+                        self.read_secrets();
+                    } else {
+                        editor.scope = scope.clone();
+                        editor.revision = *revision;
+                        editor.recent = Some(recent.clone());
+                    }
+                }
+                Err(error) => secrets.error = Some(error.message.clone()),
+                _ => secrets.error = Some(language.tr("Reopen this secret to check access.").into()),
+            }
+            return;
+        }
         let Some(order) = secrets.asked.remove(request) else {
             return;
         };
+        if order < secrets.shown {
+            return;
+        }
+        secrets.shown = order;
         match outcome {
             Ok(Reply::Secret(wire::Reply::Overview(overview))) => {
-                if order >= secrets.shown {
-                    secrets.shown = order;
-                    secrets.overview = Some(overview.clone());
+                if secrets
+                    .overview
+                    .as_ref()
+                    .is_some_and(|old| old.store != overview.store)
+                {
+                    secrets.dismiss();
+                }
+                secrets.overview = Some(overview.clone());
+                if !secrets.editing() {
+                    secrets.error = None;
                 }
             }
             Ok(_) => {}
-            Err(error) => {
-                secrets.error = Some(localized!(
-                    language,
-                    "The commander said: {}",
-                    "El coordinador dijo: {}",
-                    error.message
-                ));
-            }
+            Err(error) if !secrets.editing() => secrets.error = Some(error.message.clone()),
+            Err(_) => {}
         }
     }
 }
@@ -182,7 +238,9 @@ fn status_mark(th: &Theme, status: &Status) -> El {
 }
 
 fn status_line(th: &Theme, overview: &Overview) -> String {
-    let portable = if overview.portable {
+    let portable = if overview.store == Store::Vault {
+        th.tr("The commander unlocks the Vault at startup. Exports protect it with a passphrase.")
+    } else if overview.portable {
         th.tr("Survives a commander move.")
     } else {
         th.tr("Stays on this machine; a move leaves these secrets behind.")
@@ -199,8 +257,7 @@ fn elsewhere<'a>(th: &'a Theme, scheme: &str) -> &'a str {
     match scheme {
         "keychain" | "file" => th.tr("In the keychain of the machine that made it, such as the old commander. Replace it to keep it here."),
         "helper" => th.tr("In your vault, which this commander isn't using now."),
-        "deadbolt" => th.tr("In Deadbolt, which this commander isn't using now."),
-        _ => th.tr("In a store this commander isn't using now."),
+        _ => th.tr("Replace this secret to keep it in the current store."),
     }
 }
 
@@ -226,17 +283,35 @@ fn readable_mark(th: &Theme, readable: &Readable) -> El {
 fn secret_row(s: &State, th: &Theme, info: &Info) -> El {
     let secrets = &s.settings.secrets;
     let name = info.name.clone();
-    let about = if info.label.is_empty() {
+    let about = if info.revision.is_some() {
+        localized!(
+            th,
+            "Agent secret · Version {}",
+            "Secreto de agente · Versión {}",
+            info.version
+        )
+    } else if info.label.is_empty() {
         localized!(th, "Version {}", "Versión {}", info.version)
     } else {
         localized!(th, "{}. Version {}", "{}. Versión {}", info.label, info.version)
     };
     let removing = secrets.removing.as_deref() == Some(info.name.as_str());
     let remove_name = name.clone();
+    let access_name = name.clone();
     let controls = row()
+        .flex_wrap()
         .gap(space::X2)
         .center_y()
         .child(readable_mark(th, &info.readable))
+        .children(info.revision.is_some().then(|| {
+            theme::button(
+                th,
+                &format!("secret-access-{access_name}"),
+                th.tr("Access"),
+                Tone::Secondary,
+            )
+            .on_press(move |s: &mut State| s.open_access(access_name.clone()))
+        }))
         .child(
             theme::button(
                 th,
@@ -331,25 +406,10 @@ fn field(th: &Theme, edit: &TextEdit, key: &str, label: &str, placeholder: &str)
         .border(1.0, th.line_strong)
 }
 
-/// How to authorise this commander on the store it uses.
-fn authorise_steps(th: &Theme, store: &Store) -> Vec<String> {
+fn authorise(th: &Theme, store: &Store) -> &'static str {
     match store {
-        Store::Deadbolt { vault, .. } => vec![
-            th.tr("On this commander, run the first; on a device that has the vault, the second with the code it shows.")
-                .into(),
-            "deadbolt join".into(),
-            format!("deadbolt approve CODE --vault {vault}"),
-        ],
-        Store::Helper { .. } => vec![
-            th.tr("Give this commander access in your vault (a new service token on this machine, say), and revoke the old commander there.")
-                .into(),
-        ],
-        Store::Keychain => vec![th.tr("Keychain secrets stay on the machine that made them: replace each one here.").into()],
-        // The FTLL Vault (K3)
-        Store::Vault => vec![
-            th.tr("Vault secrets move sealed in an export: import it on the new commander, or set each one again here.")
-                .into(),
-        ],
+        Store::Helper { .. } => th.tr("Give this commander access in your vault, then check again."),
+        _ => th.tr("Import your sealed export or replace the missing secrets here."),
     }
 }
 
@@ -360,6 +420,10 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     if let Some(error) = &secrets.error {
         out.push(failure(th, "secrets-error", error));
     }
+    if let Some(editor) = &secrets.editor {
+        out.extend(access::page(s, th, editor));
+        return out;
+    }
     let Some(overview) = &secrets.overview else {
         out.push(card(
             th,
@@ -369,7 +433,22 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         return out;
     };
 
-    let unreadable = overview.unreadable();
+    // After re-entry several stores may still have a reference to the same name.
+    // Show its active copy once, including in the count of unreadable entries.
+    let mut names = std::collections::BTreeMap::<&str, &Info>::new();
+    for info in &overview.secrets {
+        let priority = |r: &Info| (r.revision.is_some(), r.readable != Readable::Elsewhere);
+        if names
+            .get(info.name.as_str())
+            .is_none_or(|previous| priority(info) > priority(previous))
+        {
+            names.insert(info.name.as_str(), info);
+        }
+    }
+    let unreadable = names
+        .values()
+        .filter(|info| info.readable != Readable::Ok)
+        .count();
     let refused = matches!(
         overview.status,
         Status::Locked { .. } | Status::NotAuthorized { .. }
@@ -378,65 +457,54 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         out.push(card(
             th,
             th.tr("Replace here"),
-            vec![action_row(
-                th,
-                &if unreadable == 1 {
-                    th.tr("One secret can't be read here").to_owned()
-                } else {
-                    localized!(
-                        th,
-                        "{unreadable} secrets can't be read here",
-                        "{unreadable} secretos no se pueden leer aquí"
-                    )
-                },
-                if unreadable == 1 {
-                    th.tr("It stayed in another machine's keychain, or is missing from the vault. Replace it below.")
-                } else {
-                    th.tr("They stayed in another machine's keychain, or are missing from the vault. Replace each one below.")
-                },
-                theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
-                    .on_press(|s: &mut State| s.read_secrets()),
-            )
-            .key("secrets-left")],
+            vec![
+                action_row(
+                    th,
+                    &if unreadable == 1 {
+                        th.tr("One secret can't be read here").to_owned()
+                    } else {
+                        localized!(
+                            th,
+                            "{unreadable} secrets can't be read here",
+                            "{unreadable} secretos no se pueden leer aquí"
+                        )
+                    },
+                    th.tr("Replace missing values here. Copies in other stores stay there."),
+                    theme::button(th, "secrets-check", th.tr("Check again"), Tone::Secondary)
+                        .on_press(|s: &mut State| s.read_secrets()),
+                )
+                .key("secrets-left"),
+            ],
         ));
     }
     if unreadable > 0 && refused {
-        let mut rows =
-            vec![
-                col()
-                    .key("secrets-authorise")
-                    .w_full()
-                    .px(space::X1)
-                    .py(space::X3)
-                    .gap(space::X1)
-                    .child(
-                        row()
-                            .gap(space::X2)
-                            .center_y()
-                            .child(parts::mark(th, Mark::Waiting))
-                            .child(
-                                text::line(
+        let mut rows = vec![
+            col()
+                .key("secrets-authorise")
+                .w_full()
+                .px(space::X1)
+                .py(space::X3)
+                .gap(space::X1)
+                .child(
+                    row()
+                        .gap(space::X2)
+                        .center_y()
+                        .child(parts::mark(th, Mark::Waiting))
+                        .child(
+                            text::line(
+                                th,
+                                localized!(
                                     th,
-                                    localized!(
-                                        th,
-                                        "This commander can't read {unreadable} of its secrets",
-                                        "Este coordinador no puede leer {unreadable} de sus secretos"
-                                    ),
-                                    text::UI_STRONG,
-                                )
-                                .color(th.ink),
-                            ),
-                    )
-                    .children(authorise_steps(th, &overview.store).into_iter().enumerate().map(
-                        |(at, step)| {
-                            if at == 0 {
-                                text::para(th, step, text::UI).color(th.ink2)
-                            } else {
-                                text::line(th, step, text::CODE).color(th.ink2)
-                            }
-                        },
-                    )),
-            ];
+                                    "This commander can't read {unreadable} of its secrets",
+                                    "Este coordinador no puede leer {unreadable} de sus secretos"
+                                ),
+                                text::UI_STRONG,
+                            )
+                            .color(th.ink),
+                        ),
+                )
+                .child(text::para(th, authorise(th, &overview.store), text::UI).color(th.ink2)),
+        ];
         rows.push(action_row(
             th,
             th.tr("Then check again"),
@@ -463,50 +531,69 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         )));
     }
 
-    out.push(card(
-        th,
-        th.tr("Store"),
-        vec![
-            action_row(
+    let vault = overview.store == Store::Vault;
+    let mut controls = row()
+        .center_y()
+        .gap(space::X3)
+        .child(status_mark(th, &overview.status));
+    if vault {
+        controls = controls.child(
+            theme::button(
                 th,
-                &sentence(&overview.describe),
-                &sentence(&status_line(th, overview)),
-                status_mark(th, &overview.status),
+                "secret-add",
+                th.tr("Add secret"),
+                if secrets.editing() {
+                    Tone::Secondary
+                } else {
+                    Tone::Primary
+                },
             )
-            .key("secrets-store"),
-        ],
-    ));
-
-    let rows: Vec<El> = if overview.secrets.is_empty() {
-        vec![action_row(
-            th,
-            th.tr("None yet"),
-            th.tr("Secrets appear here when part of FTLL keeps one, such as a Boat API key."),
-            row(),
-        )]
+            .on_press(|s: &mut State| {
+                let secrets = &mut s.settings.secrets;
+                secrets.dismiss();
+                secrets.editor = Some(Editor::new());
+            }),
+        );
     } else {
-        overview
-            .secrets
-            .iter()
-            .map(|info| secret_row(s, th, info))
-            .collect()
-    };
-    out.push(card(th, th.tr("Secrets"), rows));
+        controls = controls.child(
+            theme::button(th, "secrets-use-vault", th.tr("Use FTLL Vault"), Tone::Primary)
+                .on_press(|s: &mut State| s.use_secret_store(Store::Vault)),
+        );
+    }
+    let mut rows = vec![
+        action_row(
+            th,
+            if vault {
+                th.tr("FTLL Vault")
+            } else {
+                &overview.describe
+            },
+            &sentence(&status_line(th, overview)),
+            controls,
+        )
+        .key("secrets-store"),
+    ];
+    rows.extend(names.values().map(|info| secret_row(s, th, info)));
+    out.push(card(th, th.tr("Store"), rows));
 
-    let keychain = !matches!(overview.store, Store::Keychain);
-    let deadbolt = !matches!(overview.store, Store::Deadbolt { .. });
-    let mut choices = vec![
+    let choices = vec![
+        row().w_full().gap(space::X2).center_y().py(space::X3)
+            .child(field(th, &secrets.history, "secret-history-name", th.tr("Secret name"), th.tr("Name of a removed secret"))
+                .on_edit(|s: &mut State| &mut s.settings.secrets.history)
+                .on_submit(|s: &mut State, _| s.open_access(s.settings.secrets.history.text.clone())).grow(1.0))
+            .child(theme::button(th, "secret-history", th.tr("View history"), Tone::Secondary)
+                .on_press(|s: &mut State| s.open_access(s.settings.secrets.history.text.clone()))),
         col()
             .key("secrets-helper")
             .w_full()
             .px(space::X1)
             .py(space::X3)
             .gap(space::X2)
-            .child(text::line(th, th.tr("Your vault"), text::UI_STRONG).color(th.ink))
+            .child(text::line(th, th.tr("External vault helper"), text::UI_STRONG).color(th.ink))
             .child(
                 text::para(
                     th,
-                    th.tr("A program FTLL asks for one secret at a time (ftll-secret-helper/1): 1Password, pass, Bitwarden or your own. Secrets survive a commander move."),
+                    th.tr("Use a helper for provider keys in 1Password or another store. Agent secrets stay in FTLL Vault. Keep tokens out of this command."),
                     text::UI,
                 )
                 .color(th.ink3),
@@ -528,41 +615,6 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     ),
             ),
     ];
-    if deadbolt {
-        choices.push(
-            action_row(
-                th,
-                th.tr("Deadbolt (alpha)"),
-                th.tr("Items in a Deadbolt vault named ftll. Alpha: it doesn't unlock by itself after a restart, and while unlocked any program running as you can read it."),
-                theme::button(th, "secrets-use-deadbolt", th.tr("Use Deadbolt"), Tone::Secondary).on_press(
-                    |s: &mut State| {
-                        s.use_secret_store(Store::Deadbolt {
-                            program: "deadbolt".into(),
-                            vault: "ftll".into(),
-                        })
-                    },
-                ),
-            )
-            .key("secrets-deadbolt"),
-        );
-    }
-    if keychain {
-        choices.push(
-            action_row(
-                th,
-                th.tr("This machine's keychain"),
-                th.tr("Secrets stay on this machine."),
-                theme::button(
-                    th,
-                    "secrets-use-keychain",
-                    th.tr("Use the keychain"),
-                    Tone::Secondary,
-                )
-                .on_press(|s: &mut State| s.use_secret_store(Store::Keychain)),
-            )
-            .key("secrets-keychain"),
-        );
-    }
-    out.push(card(th, th.tr("Change the store"), choices));
+    out.push(card(th, th.tr("Advanced"), choices));
     out
 }

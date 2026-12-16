@@ -194,7 +194,7 @@ impl Page {
             }
             // Portable secrets (K2)
             Page::Secrets => {
-                "Where the commander keeps its own secrets, such as a Boat API key. Only names and states show here."
+                "Manage provider keys and agent secrets. Choose who can use each agent secret and see when they used it."
             }
             Page::Providers => "The model providers each machine's OpenCode can use, and their models.",
             Page::Tools => {
