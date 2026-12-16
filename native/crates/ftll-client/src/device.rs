@@ -89,6 +89,10 @@ pub trait Device: Send + Sync {
     /// Install the `ftll` command for this device's terminals (`ftll path install`); the
     /// outcome arrives as [`DeviceEvent::Cli`].
     fn install_cli(&self);
+    /// A newer Construct refused the link. Fetch its signed app without that link.
+    fn install_release(&self, _version: String) -> Result<(), String> {
+        Err("This device can't install app updates.".into())
+    }
     // Self-update (U6)
     /// Put the app bundle zipped in `zip` (its `ftll` build `build`) in place of this one and
     /// open it; the answer arrives as [`DeviceEvent::AppInstalled`].
@@ -105,6 +109,8 @@ enum Op {
     InstallCli,
     // Self-update (U6)
     InstallApp(Vec<u8>, String),
+    // Offline upgrades (U7)
+    ReleaseInstalled(Result<(), String>),
 }
 
 /// A worker thread that does the reading and writing. Dropping every handle stops it.
@@ -225,6 +231,7 @@ impl LocalDevice {
                                 result,
                             });
                         }
+                        Op::ReleaseInstalled(result) => on_event(DeviceEvent::AppInstalled(result)),
                         Op::InstallApp(zip, build) => {
                             on_event(DeviceEvent::AppInstalled(crate::app_update::install(
                                 &zip, &build,
@@ -266,6 +273,16 @@ impl Device for LocalDevice {
     fn install_app(&self, zip: Vec<u8>, build: String) {
         let _ = self.ops.send(Op::InstallApp(zip, build));
     }
+
+    fn install_release(&self, version: String) -> Result<(), String> {
+        // A slow download must not hold up preference saves or attachment reads.
+        let ops = self.ops.clone();
+        std::thread::Builder::new().name("ftll-app-release".into()).spawn(move || {
+            let result = crate::app_update::install_release(&version);
+            let _ = ops.send(Op::ReleaseInstalled(result));
+        }).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     fn install_cli(&self) {
         let _ = self.ops.send(Op::InstallCli);
     }

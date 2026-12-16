@@ -68,6 +68,9 @@ pub enum Update {
         topic: Topic,
         error: RpcError,
     },
+    // Offline upgrades (U7)
+    /// A refusal can name an exact release even before a link is up.
+    AppUpgrade(Option<String>),
     // Connection lamp (O2)
     /// What the link to the commander is: on connecting, and again when its route or round trip
     /// changes.
@@ -481,6 +484,8 @@ impl ThreadView {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Store {
     pub connection: Connection,
+    /// A release to offer while disconnected, cleared on a successful link.
+    pub app_upgrade: Option<String>,
     // Connection lamp (O2)
     /// The live link's route and round trip, while connected.
     pub link: Option<LinkInfo>,
@@ -539,6 +544,7 @@ impl Store {
                     self.flows = None;
                 }
                 self.log = Some(log);
+                self.app_upgrade = None;
                 self.connection = Connection::Connected { machine };
             }
             Update::Disconnected { reason } => {
@@ -546,6 +552,7 @@ impl Store {
                 self.link = None;
                 self.flows = None;
             }
+            Update::AppUpgrade(version) => self.app_upgrade = version,
             Update::Link(info) => self.link = Some(info),
             Update::Stream { topic, item } => self.apply_stream(topic, item),
             Update::Replied { .. } => self.last_error = None,

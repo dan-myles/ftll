@@ -414,12 +414,13 @@ async fn run(
             }
             Stopped::Shutdown => return,
             Stopped::Refused(refusal) => {
-                emit(
-                    &sink,
-                    Update::Disconnected {
-                        reason: refused_reason(&target.to_string(), &refusal),
-                    },
-                );
+                let upgrade = crate::app_update::offered(&refusal);
+                let reason = match &upgrade {
+                    Some(version) => format!("Your construct runs FTLL {version}. Update this app to reconnect."),
+                    None => refused_reason(&target.to_string(), &refusal),
+                };
+                emit(&sink, Update::Disconnected { reason });
+                emit(&sink, Update::AppUpgrade(upgrade));
                 tokio::select! {
                     _ = &mut stop => return,
                     _ = tokio::time::sleep(REFUSED_WAIT) => {}
