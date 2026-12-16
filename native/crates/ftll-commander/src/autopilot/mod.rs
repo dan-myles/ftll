@@ -1,9 +1,13 @@
 //! Persistent, opt-in supervision of one linked pull request. The core lock serializes
 //! claims and answers. GitHub reads run outside it and cannot change a superseded job.
 
+mod candidate;
 mod decisions;
+pub(crate) mod delivery;
+mod ledger;
 mod observe;
 mod watch;
+mod work;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +23,7 @@ use crate::{Commander, core::Core};
 pub(crate) use decisions::{answer, entries};
 use observe::{Cause, Observation};
 pub(crate) use watch::{drive, linked_changed, reschedule, wake};
+pub(crate) use work::run_work;
 
 pub const SUBJECT: Subject = Subject {
     name: "autopilot",
@@ -36,7 +41,7 @@ pub const SUBJECT: Subject = Subject {
     CREATE INDEX autopilot_questions_by_pr ON autopilot_questions(repo,number);
     CREATE TABLE autopilot_policy (repo TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
     CREATE TABLE autopilot_receipts (request TEXT PRIMARY KEY, intent TEXT NOT NULL, result TEXT NOT NULL);
-    "],
+    ",delivery::STEP,ledger::STEP],
     legacy: &[],
 };
 
@@ -120,6 +125,14 @@ struct Job {
     turns: u8,
     attempts: BTreeMap<String, u8>,
     decisions: Vec<decisions::Decision>,
+    #[serde(default)]
+    awaiting: Option<String>,
+    #[serde(default)]
+    handed: Option<String>,
+    #[serde(default)]
+    personal: bool,
+    #[serde(default)]
+    history: Vec<ftll_protocol::autopilot::Activity>,
     pending: Option<Cause>,
 }
 
@@ -145,6 +158,10 @@ impl Job {
             turns: 0,
             attempts: BTreeMap::new(),
             decisions: Vec::new(),
+            awaiting: None,
+            handed: None,
+            personal: false,
+            history: Vec::new(),
             pending: None,
         }
     }
@@ -159,6 +176,8 @@ impl Job {
             limits: self.limits,
             spent: self.spent,
             turns: self.turns,
+            personal: self.personal,
+            history: self.history.clone(),
             merge_when_ready: false,
             globally_paused: false,
             chief_paused: false,
@@ -197,6 +216,7 @@ impl Job {
                 serde_json::to_string(&self.projection())?
             ],
         )?;
+        delivery::schedule(tx, self)?;
         self.announce(tx)
     }
 
@@ -205,6 +225,7 @@ impl Job {
         self.decisions.retain(|d| d.cause != "start");
         if !self.active {
             self.started = now;
+            self.handed = None;
             self.view = None;
             self.observed = None;
         }
@@ -217,6 +238,8 @@ impl Job {
 
     fn stop(&mut self, why: &str) {
         self.active = false;
+        self.personal = false;
+        self.awaiting = None;
         self.paused = false;
         self.state = State::Off;
         self.generation = crate::build::random_suffix();
@@ -409,6 +432,7 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
         }
         if j.binding != binding {
             j.stop("Autopilot is off");
+            j.personal = false;
             j.binding = binding;
         }
         j
@@ -457,6 +481,7 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
             "off"
         }
         Command::Configure {
+            personal,
             limits,
             merge_when_ready,
             ..
@@ -469,6 +494,8 @@ fn control(core: &mut Core, id: &RequestId, cmd: Command, proposed: bool) -> Res
                 return Err(conflict("Choose 1 to 5 attempts and 50,000 to 2,000,000 tokens"));
             }
             running.limits = *limits;
+            running.personal = *personal;
+            running.generation = crate::build::random_suffix();
             merge = Some(*merge_when_ready);
             running.due = now;
             "configure"

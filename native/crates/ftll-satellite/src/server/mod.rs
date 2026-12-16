@@ -272,8 +272,16 @@ impl<B: Backend> Server<B> {
                 match &self.repos {
                     Some(repos) if link.remote().role == Role::Commander => {
                         let repos = repos.clone();
+                        let orchestrator = self.orchestrator.clone();
                         tokio::spawn(async move {
-                            let _ = match repos.command(command).await {
+                            let result = match command {
+                                ftll_protocol::repos::Command::Autopilot { work } => orchestrator
+                                    .autopilot(id, *work)
+                                    .await
+                                    .map(|result| ftll_protocol::repos::Reply::Autopilot { result }),
+                                other => repos.command(other).await,
+                            };
+                            let _ = match result {
                                 Ok(reply) => incoming.reply(&ftll_protocol::Reply::Repos(reply)),
                                 Err(error) => incoming.fail(error),
                             };

@@ -97,12 +97,11 @@ pub fn paused(conn: &Connection) -> crate::Result<Option<String>> {
 }
 
 pub fn set_paused(tx: &Connection, paused: Option<&str>, now: Millis) -> crate::Result<()> {
-    crate::autopilot::reschedule(tx, now)?;
     tx.execute(
         "UPDATE chief SET paused = ?1, pause_reason = ?2, updated = ?3 WHERE id = 1",
         params![paused.is_some(), paused, now],
     )?;
-    Ok(())
+    crate::autopilot::reschedule(tx, now)
 }
 
 /// The start of the commander's day (UTC).

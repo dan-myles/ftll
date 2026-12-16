@@ -17,6 +17,13 @@ use tokio::sync::mpsc;
 /// Where a backend reports what its agents do.
 pub type EventSink = mpsc::UnboundedSender<BackendEvent>;
 
+/// A tool-free generation. A provider without a usage report leaves the cost unknown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Generated {
+    pub text: String,
+    pub usage: Option<ftll_protocol::TokenUsage>,
+}
+
 /// A backend's own id for one conversation, such as an OpenCode session id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);
@@ -167,6 +174,9 @@ pub struct Capabilities {
     // Git actions
     /// [`Backend::generate_text`] works.
     pub generate_text: bool,
+    // Autopilot (AP1)
+    /// Session generation can only return text, has no tools and reports token usage.
+    pub metered_proposals: bool,
     // Hub core
     /// [`Backend::set_context`] works.
     pub session_context: bool,
@@ -580,7 +590,7 @@ pub trait Backend: Send + Sync + 'static {
         session: &SessionId,
         prompt: &str,
         model: Option<&str>,
-    ) -> impl Future<Output = Result<String>> + Send;
+    ) -> impl Future<Output = Result<Generated>> + Send;
 
     // Hub core
 
@@ -742,7 +752,7 @@ macro_rules! unsupported {
             _session: &$crate::SessionId,
             _prompt: &str,
             _model: Option<&str>,
-        ) -> $crate::Result<String> {
+        ) -> $crate::Result<$crate::Generated> {
             Err($crate::unsupported(self.id(), "generating text"))
         }
     };

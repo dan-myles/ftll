@@ -232,6 +232,10 @@ pub(crate) fn answer(
                 }
                 job.start(now);
             } else {
+                if d.cause == "read" {
+                    // The owner inspected the remote after a different head was published.
+                    job.awaiting = None;
+                }
                 job.state = State::Waiting;
                 job.summary = "Checking the pull request".into();
                 job.due = now;

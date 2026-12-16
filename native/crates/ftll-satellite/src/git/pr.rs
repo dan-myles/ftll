@@ -155,6 +155,7 @@ pub struct Prs {
     /// Reads made, for tests of backoff and stopping.
     reads: std::sync::atomic::AtomicUsize,
     kick: Notify,
+    pub(super) binding_changed: tokio::sync::watch::Sender<(ThreadId, i64)>,
 }
 
 impl Default for Prs {
@@ -168,6 +169,7 @@ impl Default for Prs {
             discovered_at: Mutex::default(),
             reads: std::sync::atomic::AtomicUsize::new(0),
             kick: Notify::new(),
+            binding_changed: tokio::sync::watch::channel(("".into(), 0)).0,
         }
     }
 }
@@ -480,6 +482,9 @@ impl<B: Backend> Orchestrator<B> {
                             "No pull request is linked to this thread",
                         ));
                     };
+                    if watch && super::autopilot::bound(&inner.store, &id)? {
+                        return Err(bad("Turn off Autopilot before starting Watch"));
+                    }
                     if pr.watch == watch {
                         return Ok(());
                     }
@@ -694,12 +699,22 @@ impl<B: Backend> Orchestrator<B> {
         };
         for wake in wakes {
             let thread = wake.thread.clone();
-            let busy = self
-                .with(move |inner, _| inner.active.contains_key(&thread))
+            let _lock = self.git.prs.thread_lock(&thread).lock_owned().await;
+            let id = wake.id.clone();
+            let attempt = wake.attempt;
+            let deliver = self
+                .with(move |inner, _| {
+                    !inner.active.contains_key(&thread)
+                        && inner.store.pr_wake_current(&id, attempt).unwrap_or(false)
+                        && !super::autopilot::bound(&inner.store, &thread).unwrap_or(true)
+                })
                 .await;
-            if busy {
+            if !deliver {
                 continue;
             }
+            // The pending row fences Bind until Done. Release the PR lock before
+            // taking the composer gate, which an automated turn may already hold.
+            drop(_lock);
             let request = RequestId(format!("prwake-{}-{}", wake.id, wake.attempt));
             let sent = self
                 .handle(

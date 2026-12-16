@@ -715,7 +715,7 @@ impl<B: Backend> Orchestrator<B> {
                 .await;
                 let text = match generated {
                     Ok(Ok(reply)) => {
-                        let line = reply.trim().trim_matches('"').trim();
+                        let line = reply.text.trim().trim_matches('"').trim();
                         (!line.is_empty()
                             && !line.eq_ignore_ascii_case("NONE")
                             && !line.starts_with('/')

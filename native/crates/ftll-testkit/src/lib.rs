@@ -627,6 +627,7 @@ impl Backend for Scripted {
             generate_title: able,
             fork: able,
             generate_text: able,
+            metered_proposals: able,
             session_context: true,
             // Settings and providers
             providers: true,
@@ -1219,22 +1220,37 @@ impl Backend for Scripted {
     }
 
     // Git actions
-    async fn generate_text(&self, _: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
+    async fn generate_text(
+        &self,
+        _: &SessionId,
+        prompt: &str,
+        model: Option<&str>,
+    ) -> Result<ftll_backend::Generated> {
         self.generated.lock().unwrap().push(prompt.to_owned());
         // Text model (U6)
         self.text_models.lock().unwrap().push(model.map(str::to_owned));
         if let Some(message) = self.generation_error.lock().unwrap().clone() {
             return Err(BackendError::Refused(message));
         }
-        if let Some(text) = self.texts.lock().unwrap().pop_front() {
-            return Ok(text);
-        }
-        Ok(if prompt.contains("commit message") {
-            COMMIT_TEXT
-        } else {
-            PR_TEXT
-        }
-        .to_owned())
+        let text = self.texts.lock().unwrap().pop_front().unwrap_or_else(|| {
+            if prompt.contains("commit message") {
+                COMMIT_TEXT
+            } else {
+                PR_TEXT
+            }
+            .to_owned()
+        });
+        Ok(ftll_backend::Generated {
+            text,
+            usage: Some(ftll_protocol::TokenUsage {
+                input: 100,
+                output: 20,
+                reasoning: 10,
+                cache_read: 5,
+                cache_write: 2,
+                cost: 0.0,
+            }),
+        })
     }
 
     // Hub core

@@ -417,7 +417,7 @@ impl Client {
     }
 
     /// Text from the session's model with its context, without adding to its history.
-    pub async fn generate(&self, session: &SessionId, prompt: &str) -> Result<String> {
+    pub async fn generate(&self, session: &SessionId, prompt: &str) -> Result<ftll_backend::Generated> {
         let path = format!("/api/session/{session}/generate");
         let reply = self
             .json(
@@ -426,11 +426,18 @@ impl Client {
                     .json(&json!({ "prompt": prompt })),
             )
             .await?;
-        reply
-            .pointer("/data/text")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| BackendError::Other("opencode session.generate returned no text".into()))
+        let data = &reply["data"];
+        let text = data["text"]
+            .as_str()
+            .ok_or_else(|| BackendError::Other("opencode session.generate returned no text".into()))?;
+        let usage = ["/input", "/output", "/reasoning", "/cache/read", "/cache/write"]
+            .iter()
+            .all(|key| data["tokens"].pointer(key).is_some_and(Value::is_u64))
+            .then(|| crate::mapper::usage_of(data));
+        Ok(ftll_backend::Generated {
+            text: text.to_owned(),
+            usage,
+        })
     }
 
     // Text model (U6)

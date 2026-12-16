@@ -56,6 +56,9 @@ impl Repos {
     /// Answers one of the commander's steps.
     pub async fn command(&self, command: Command) -> Result<Reply, RpcError> {
         match command {
+            Command::Autopilot { .. } => {
+                Err(RpcError::bad_request("An Autopilot step needs the owning thread"))
+            }
             Command::Heads { repo } => {
                 let _turn = self.lock(&repo).lock_owned().await;
                 Ok(Reply::Heads {

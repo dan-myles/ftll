@@ -263,7 +263,7 @@ impl<B: Backend> Orchestrator<B> {
             async move {
                 let writing = backend.generate_text(session, &prompt, model);
                 match tokio::time::timeout(WRITING, writing).await {
-                    Ok(Ok(text)) => Ok(text),
+                    Ok(Ok(text)) => Ok(text.text),
                     Ok(Err(error)) => Err(draft_error(error, drafting).message),
                     Err(_) => Err("The model took too long to write it".to_owned()),
                 }
