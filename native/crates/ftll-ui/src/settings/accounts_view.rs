@@ -122,7 +122,7 @@ fn standing(th: &Theme, account: &Account) -> (Option<Status>, Option<String>) {
             Some(if reason.is_empty() {
                 th.tr("Needs signing in again.").into()
             } else {
-                acc::sentence(reason)
+                ftll_design::theme::text::sentence(reason)
             }),
         ),
         Standing::Rejected { reason } => (
