@@ -212,7 +212,10 @@ impl Live {
 
     /// Assembles the fleet from the registry's `machines` (routes filled), their loadout states
     /// and, for an admin, the devices.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the registry's parts the fleet joins: machines, configs and devices"
+    )]
     pub fn fleet(
         &self,
         commander: String,

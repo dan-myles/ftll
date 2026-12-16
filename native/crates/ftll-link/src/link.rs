@@ -848,7 +848,10 @@ impl Drop for IncomingRequest {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the transport's halves and settings, which each constructor gathers its own way"
+)]
 fn start(
     reader: BoxRead,
     writer: BoxWrite,

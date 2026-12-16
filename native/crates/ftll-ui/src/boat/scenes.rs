@@ -34,7 +34,10 @@ pub fn provider(connected: bool) -> Provider {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per field of a rented machine in a scene"
+)]
 fn rented(
     id: &str,
     name: &str,

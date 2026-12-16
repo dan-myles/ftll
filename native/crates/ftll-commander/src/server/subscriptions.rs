@@ -288,7 +288,10 @@ async fn start_thread(
 
 /// Answers the subscribe and starts following, with `beside` running alongside for as long. The
 /// reply goes out before the first item: both queue on the same link.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the subscription's request, feed, backlog and cursor, gathered before it starts"
+)]
 fn begin(
     commander: &Arc<Commander>,
     incoming: IncomingRequest,

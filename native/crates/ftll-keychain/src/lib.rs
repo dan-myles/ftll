@@ -377,7 +377,10 @@ mod secret_tool {
     }
 }
 
-#[allow(unused_variables)]
+#[allow(
+    unused_variables,
+    reason = "on a platform with neither keychain the arguments go unused"
+)]
 fn native_set(store: Store, account: &str, secret: &str) -> io::Result<()> {
     match store {
         #[cfg(target_os = "macos")]
@@ -388,7 +391,10 @@ fn native_set(store: Store, account: &str, secret: &str) -> io::Result<()> {
     }
 }
 
-#[allow(unused_variables)]
+#[allow(
+    unused_variables,
+    reason = "on a platform with neither keychain the arguments go unused"
+)]
 fn native_get(store: Store, account: &str) -> io::Result<Option<String>> {
     match store {
         #[cfg(target_os = "macos")]
@@ -409,7 +415,10 @@ fn native_accounts(store: Store) -> io::Result<Vec<String>> {
     }
 }
 
-#[allow(unused_variables)]
+#[allow(
+    unused_variables,
+    reason = "on a platform with neither keychain the arguments go unused"
+)]
 fn native_delete(store: Store, account: &str) -> io::Result<()> {
     match store {
         #[cfg(target_os = "macos")]

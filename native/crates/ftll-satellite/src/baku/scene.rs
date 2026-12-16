@@ -694,7 +694,10 @@ pub struct Viewed {
 /// Renders `thread`'s scene from FTLL's viewport camera at `size`, `yaw` and `pitch` into `path`,
 /// keeping `keep`'s framing while the model fits it, with Workbench (`draft`) or EEVEE, falling
 /// back to Cycles where Baku has no GPU. Waits behind the agent's own call, if one runs.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a render's camera (size, yaw, pitch, framing) and quality, set per call"
+)]
 pub async fn view(
     home: &Home,
     scene: &Scene,
@@ -710,7 +713,10 @@ pub async fn view(
 }
 
 /// [`view`], for a caller that already holds the scene's lock.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a render's camera (size, yaw, pitch, framing) and quality, set per call"
+)]
 async fn render_view(
     home: &Home,
     session: &str,

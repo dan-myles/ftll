@@ -16,7 +16,10 @@ mod frame;
 #[cfg(any(not(target_os = "macos"), feature = "openh264"))]
 mod oh264;
 #[cfg(all(target_os = "macos", not(feature = "openh264")))]
-#[allow(unsafe_code)]
+#[allow(
+    unsafe_code,
+    reason = "VideoToolbox's FFI, the workspace's one unsafe module (AGENTS.md)"
+)]
 mod vt;
 
 #[cfg(any(not(target_os = "macos"), feature = "openh264"))]

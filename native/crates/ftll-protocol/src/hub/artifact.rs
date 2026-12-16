@@ -624,8 +624,10 @@ impl Command {
     }
 }
 
-// One reply at a time, never held in bulk: boxing would only cost a hop.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one reply at a time, never held in bulk: boxing would only cost a hop"
+)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {

@@ -398,7 +398,6 @@ pub fn save_receipt(tx: &Transaction<'_>, request: &RequestId, reply: &Reply, at
 }
 
 /// `deadbolt` is `None` to keep the note recorded before (a restart notice carries none).
-#[allow(clippy::too_many_arguments)]
 pub fn record_applied(
     tx: &Transaction<'_>,
     machine: &MachineId,

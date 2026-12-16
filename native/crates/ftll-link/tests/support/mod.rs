@@ -1,4 +1,7 @@
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by the test binary and the echo binary, which each use part of it"
+)]
 
 pub mod echo;
 

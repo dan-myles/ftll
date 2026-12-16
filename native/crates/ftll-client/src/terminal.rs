@@ -275,7 +275,10 @@ pub(crate) async fn drive(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the session's state across reconnects, owned by the loop that calls it"
+)]
 async fn serve(
     link: &Link,
     lane: Lane,

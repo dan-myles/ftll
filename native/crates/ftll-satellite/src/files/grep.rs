@@ -112,7 +112,6 @@ enum Found {
 }
 
 /// Runs the search and streams it to subscription `id` on `link`, until done or dropped.
-#[allow(clippy::too_many_arguments)]
 pub async fn follow(
     root: PathBuf,
     snapshot: Arc<Snapshot>,
