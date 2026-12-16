@@ -13,7 +13,7 @@ use super::construct::{capture, fleet, open_desktop};
 use super::macos::Desktop;
 use crate::e2e_captain::project;
 
-async fn ask(app: &mut Client, project: &ftll_protocol::ProjectId, prompt: &str) -> String {
+async fn ask(app: &mut Client, project: &ftll_protocol::ProjectId, prompt: &str) -> ftll_protocol::ThreadId {
     let Reply::Thread { thread } = app
         .command(Command::ThreadCreate {
             project: project.clone(),
@@ -26,16 +26,22 @@ async fn ask(app: &mut Client, project: &ftll_protocol::ProjectId, prompt: &str)
     else {
         panic!("thread")
     };
-    let key = format!("thread-{}", thread.id);
     app.command(Command::MessageSend {
-        thread: thread.id,
+        thread: thread.id.clone(),
         text: prompt.into(),
         attachments: vec![],
         delivery: Default::default(),
     })
     .await
     .unwrap();
-    key
+    thread.id
+}
+
+async fn open_request(desktop: &mut Desktop, id: &ftll_protocol::ThreadId) {
+    // The thread appears before its first request can move the sidebar row.
+    desktop.log_until("ftll-desktop: Dock 1").await;
+    desktop.click("main", &format!("thread-{id}")).await;
+    desktop.wait("main", &format!("title-of-{id}")).await;
 }
 
 async fn expect_scope(desktop: &mut Desktop, label: &str) {
@@ -85,8 +91,8 @@ async fn review_a_changed_request_and_answer_the_agent() {
     let (_commander, sat, mut app, addr) = fleet(&root).await;
     let garden = project(&mut app, &root.join("garden")).await;
     let mut desktop = open_desktop(&root, addr).await;
-    let row = ask(&mut app, &garden.id, "ask").await;
-    desktop.click("main", &row).await;
+    let id = ask(&mut app, &garden.id, "ask").await;
+    open_request(&mut desktop, &id).await;
     capture(&mut desktop, "approve-per_1", "thread-command").await;
     desktop.click("main", "always-per_1").await;
     expect_scope(&mut desktop, "Always in this thread").await;
@@ -115,8 +121,9 @@ async fn review_a_changed_request_and_answer_the_agent() {
     capture(&mut desktop, "diff-per_1-0-0-1", "thread-patch").await;
     desktop.click("main", "approve-per_1").await;
     capture(&mut desktop, "outcome-per_1", "thread-resolved").await;
-    let row = ask(&mut app, &garden.id, "question files").await;
-    desktop.click("main", &row).await;
+    desktop.log_until("ftll-desktop: Dock clear").await;
+    let id = ask(&mut app, &garden.id, "question files").await;
+    open_request(&mut desktop, &id).await;
     desktop.wait("main", "typed-frm_1-0").await;
     replace(&sat, "question:frm_1", |body| {
         let TurnItemBody::UserInputRequest { questions, .. } = body else {
