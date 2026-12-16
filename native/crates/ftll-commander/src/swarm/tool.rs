@@ -12,11 +12,12 @@
 
 use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, Owner, Placement, Retry};
 use ftll_protocol::tool::ToolResult;
-use ftll_protocol::{Command, ProjectId};
+use ftll_protocol::{Command, ProjectId, RpcError};
 use serde_json::{Value, json};
 
-use crate::tools::Done;
+use crate::core::Core;
 use crate::tools::agent::{self, Act, Agent};
+use crate::tools::{Caller, Done};
 
 fn text(arguments: &Value, name: &str) -> Option<String> {
     arguments
@@ -193,34 +194,49 @@ pub async fn launch(act: &Act, arguments: &Value) -> Done {
     if let Err(result) = agent::allow(act, &command).await {
         return Done::fresh(result);
     }
-    if chief {
-        let (request, items) = (act.derived("batch"), launch.items.len() as u32);
-        let checked = act
-            .commander
-            .with(move |inner| {
-                let now = inner.core.now();
-                let launch = crate::chief::guard::Launch::Batch { items };
-                crate::chief::guard::check(&inner.core, launch, now)?;
-                inner
-                    .core
-                    .write(Vec::new(), |tx| {
-                        crate::chief::guard::reserve(tx, &request, launch, now)
-                    })
-                    .map_err(|e| e.to_string())
-            })
-            .await;
-        if let Err(why) = checked {
-            return ToolResult::error(why).into();
-        }
-    }
+    let request = act.derived("batch");
+    let caller = act.agent.thread().cloned();
     let by = act.agent.key();
     let id = launch.batch.clone();
     let launched = act
         .commander
         .with(move |inner| {
             let now = inner.core.now();
-            let n = launch.planned().map(|p| p.len()).unwrap_or_default();
-            super::launch(&mut inner.core, launch, &by, now).map(|()| n)
+            let n = launch.planned().map_err(super::bad)?.len();
+            let core = &mut inner.core;
+            // Membership can change while the call waits for policy checks.
+            if let Some(caller) = caller {
+                let conn = core.conn();
+                let still_owns = if chief {
+                    crate::chief::is_chief(conn, caller.id()).map_err(super::internal)?
+                } else if launch.owner == Owner::Project {
+                    crate::hub::pm_project(conn, caller.id())
+                        .map_err(super::internal)?
+                        .as_ref()
+                        == Some(&launch.project)
+                } else {
+                    let part = crate::captain::part(conn, caller.id()).map_err(super::internal)?;
+                    belongs(&launch.owner, part.as_ref())
+                };
+                if !still_owns {
+                    return Err(super::bad("The caller no longer belongs to this swarm."));
+                }
+            }
+            if chief {
+                let budget = crate::chief::guard::Launch::Batch { items: n as u32 };
+                if super::load(core.conn(), &launch.batch)
+                    .map_err(super::internal)?
+                    .is_none()
+                {
+                    crate::chief::guard::check(core, budget, now).map_err(super::bad)?;
+                }
+                super::launch_with(core, launch, &by, now, |tx| {
+                    crate::chief::guard::reserve(tx, &request, budget, now)
+                })?;
+            } else {
+                super::launch(core, launch, &by, now)?;
+            }
+            Ok(n)
         })
         .await;
     match launched {
@@ -249,31 +265,34 @@ async fn reach(
         Agent::Outside(_) => {
             agent::allow(act, &Command::Swarm(command(batch.clone()))).await?;
         }
-        Agent::Thread(caller) => {
-            let (wanted, project) = (batch.clone(), caller.project().clone());
-            let thread = caller.id().clone();
-            let found = act
-                .commander
-                .read(move |core| {
-                    let Some(row) = super::load(core.conn(), &wanted)? else {
-                        return Ok::<_, crate::Error>(false);
-                    };
-                    if row.project != project {
-                        return Ok(false);
-                    }
-                    let cross = super::items(core.conn(), &wanted)?
-                        .iter()
-                        .any(|item| item.project != project);
-                    Ok(!cross || belongs(&row.owner, crate::captain::part(core.conn(), &thread)?.as_ref()))
-                })
-                .await
-                .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
-            if !found {
-                return Err(ToolResult::error(format!("No batch {batch} in this project.")));
-            }
-        }
+        // Checked under the same lock as the operation.
+        Agent::Thread(_) => {}
     }
     Ok(batch)
+}
+
+fn check_access(core: &Core, batch: &BatchId, caller: Option<&Caller>) -> Result<(), RpcError> {
+    let Some(caller) = caller else { return Ok(()) };
+    let conn = core.conn();
+    let row = super::load(conn, batch)
+        .map_err(super::internal)?
+        .ok_or_else(|| super::not_found(batch))?;
+    let cross = super::items(conn, batch)
+        .map_err(super::internal)?
+        .iter()
+        .any(|item| &item.project != caller.project());
+    if &row.project != caller.project()
+        || (cross
+            && !belongs(
+                &row.owner,
+                crate::captain::part(conn, caller.id())
+                    .map_err(super::internal)?
+                    .as_ref(),
+            ))
+    {
+        return Err(super::not_found(batch));
+    }
+    Ok(())
 }
 
 /// Results from another repository are for the owning swarm, not every thread at home.
@@ -346,10 +365,12 @@ pub async fn cancel(act: &Act, arguments: &Value) -> Done {
         Err(result) => return result.into(),
     };
     let wanted = batch.clone();
+    let caller = act.agent.thread().cloned();
     let canceled = act
         .commander
         .with(move |inner| {
             let now = inner.core.now();
+            check_access(&inner.core, &wanted, caller.as_ref())?;
             super::cancel(&mut inner.core, &wanted, now)
         })
         .await;
@@ -364,9 +385,13 @@ pub async fn report(act: &Act, arguments: &Value) -> Done {
         Ok(batch) => batch,
         Err(result) => return result.into(),
     };
+    let caller = act.agent.thread().cloned();
     match act
         .commander
-        .read(move |core| super::report(core.conn(), &batch))
+        .read(move |core| {
+            check_access(core, &batch, caller.as_ref())?;
+            super::report(core.conn(), &batch)
+        })
         .await
     {
         Ok(text) => ToolResult::ok(text).into(),

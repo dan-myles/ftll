@@ -91,7 +91,8 @@ impl Job {
             Job::Brief { thread, .. } => !item.briefed && item.thread.as_ref() == Some(thread),
             Job::Stop { .. } => unreachable!(),
         };
-        Ok(same && dispatching(core, &row)?)
+        let allowed = super::held_to(core, &row)?;
+        Ok(same && permits(allowed.as_deref(), &item) && dispatching(core, &row)?)
     }
 
     /// Its command, under the request id made from its item's try, and how it is delivered.
@@ -230,13 +231,27 @@ fn dispatching(core: &Core, batch: &Row) -> crate::Result<bool> {
     crate::feedback::cleanup::may_start(core.conn(), &batch.id)
 }
 
+fn permits(allowed: Option<&[MachineId]>, item: &ItemRow) -> bool {
+    allowed.is_none_or(|machines| item.machine.as_ref().is_some_and(|m| machines.contains(m)))
+}
+
 fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut Plan) -> crate::Result<()> {
+    let allowed = super::held_to(core, batch)?;
     // What the working items' threads say.
     for item in items(core.conn(), &batch.id)?
         .into_iter()
         .filter(|i| i.state.at_work())
     {
-        plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
+        // A narrower machine list applies to every worker that has yet to start.
+        if item.state == ItemState::Starting && !item.briefed && !permits(allowed.as_deref(), &item) {
+            if let Some(thread) = &item.thread {
+                retire(core, thread, now)?;
+            }
+            requeue(core, &item, "the swarm’s allowed machines changed")?;
+            plan.changed = true;
+        } else {
+            plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
+        }
     }
     if !dispatching(core, batch)? {
         plan.changed |= settle(core, &batch.id, now)?;
@@ -245,7 +260,6 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
     // Room under max_parallel goes to the queued items, in order.
     let mut rows = items(core.conn(), &batch.id)?;
     let mut candidates = HashMap::new();
-    let allowed = super::held_to(core, batch)?;
     let mut working = rows.iter().filter(|i| i.state.at_work()).count() as u32;
     for item in rows.iter_mut().filter(|i| i.state == ItemState::Queued) {
         if working >= batch.max_parallel {

@@ -620,6 +620,20 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
     );
     let initial = swarm::plan::plan(world.core(), now).unwrap().jobs;
     assert_eq!(initial.len(), 2);
+    // The swarm's machine list can change after placement but before dispatch.
+    captain::apply(
+        world.core(),
+        &"narrow".into(),
+        restrict(RunsOn::Machines {
+            machines: vec!["sat-1".into()],
+        }),
+        now,
+    )
+    .unwrap();
+    let held = swarm::plan::plan(world.core(), now).unwrap().jobs;
+    assert_eq!(held, initial[..1]);
+    captain::apply(world.core(), &"restore".into(), restrict(RunsOn::Any), now).unwrap();
+    assert_eq!(swarm::plan::plan(world.core(), now).unwrap().jobs, initial);
     world.act(initial[1].clone(), true);
     world.restart();
     let replay = swarm::plan::plan(world.core(), now).unwrap().jobs;
