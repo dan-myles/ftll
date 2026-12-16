@@ -191,7 +191,8 @@ system's 2pt ring from DESIGN.md.
 - The first reply streams with the app's word fade. This is the only place on these screens where
   text arrives over time.
 - One mark breathes, and only while something is running (an install, a clone, waiting for a
-  machine). Otherwise the screen is still and draws no frames.
+  machine). The remote role choice animates its link while the diagram is visible.
+  The other screens draw no frames at rest.
 - Reduced motion: cards cross-fade, nothing travels, nothing breathes.
 
 Performance: no blurred surface at all on these screens (the card is `Pane`: tint and rim over a

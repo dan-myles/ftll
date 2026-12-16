@@ -63,49 +63,74 @@ pub fn field(th: &Theme, connected: bool) -> Option<El> {
     )
 }
 
-/// One liquid-metal loop per diagram, shared by all of its links. Rune paints
-/// the WebP at its own 50 ms deadlines only while a link is on screen.
-#[derive(Default)]
+/// One liquid-metal loop per diagram, shared by all of its links. Rune reads
+/// frame deadlines from the WebP and wakes only while a link is on screen.
 pub struct Mercury {
+    animation: &'static [u8],
+    still: &'static [u8],
+    poster: OnceLock<Pixels>,
     image: OnceLock<rune::Image>,
     playing: bool,
 }
 
+impl Default for Mercury {
+    fn default() -> Self {
+        Self::new(
+            include_bytes!("../../assets/onboarding/mercury.webp"),
+            include_bytes!("../../assets/onboarding/flow-00.png"),
+        )
+    }
+}
+
 impl Mercury {
+    /// Pair a diagram's animated WebP with its matching RGBA PNG.
+    pub fn new(animation: &'static [u8], still: &'static [u8]) -> Self {
+        Self {
+            animation,
+            still,
+            poster: OnceLock::new(),
+            image: OnceLock::new(),
+            playing: false,
+        }
+    }
+
     /// The first visible link starts the decode. Reduce Motion always uses
     /// the poster, including when the preference changes during playback.
     pub fn strand(&self, th: &Theme, waker: Option<&rune::Waker>) -> El {
         if !th.reduced_motion {
             let image = self.image.get_or_init(|| {
                 let wake = waker.cloned().unwrap_or_else(|| std::sync::Arc::new(|| {}));
-                rune::ImageCache::new(wake).load(&include_bytes!("../../assets/onboarding/mercury.webp")[..])
+                rune::ImageCache::new(wake).load(self.animation)
             });
             if self.playing {
                 return el().role("presentation").key("mercury").pixels(image.pixels());
             }
         }
-        static POSTER: OnceLock<Pixels> = OnceLock::new();
-        let pixels =
-            POSTER.get_or_init(|| brand::decode(include_bytes!("../../assets/onboarding/flow-00.png")));
+        let pixels = self.poster.get_or_init(|| brand::decode(self.still));
         el().role("presentation").key("mercury-still").pixels(pixels)
     }
 
     /// Commit once when the decoder finishes. Release the frames when the
     /// diagram closes, but keep them through a temporary window occlusion.
     pub fn poll(&mut self, mounted: bool, tx: &rune::Tx) -> bool {
-        let Some(image) = self.image.get() else {
+        if self.poster.get().is_none() {
             return false;
-        };
+        }
         if !mounted {
+            self.poster.take();
             self.image.take();
             self.playing = false;
-        } else if !self.playing && tx.window_visible() && image.is_animated() {
+        } else if !self.playing
+            && tx.window_visible()
+            && self.image.get().is_some_and(rune::Image::is_animated)
+        {
             self.playing = true;
             return true;
         }
         false
     }
 
+    /// The decoder handle while the diagram is mounted and motion has been requested.
     pub fn image(&self) -> Option<&rune::Image> {
         self.image.get()
     }
