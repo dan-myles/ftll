@@ -61,9 +61,10 @@ to test every push, so `ci.yml` splits it:
 
 - **Every push to main and every pull request**: the fast checks. `cargo fmt --check` and
   `cargo lint` on Linux, web, native-deps and slop. A newer push cancels an older run.
-- **Every two hours** (`schedule`, minute 23): the full run on main's head. fmt, lint and
-  `cargo test --workspace` on hosted macOS and Linux, plus the rest. It is never cancelled, so main
-  always has a recent green or red. Start one by hand with `gh workflow run ci.yml --ref main`.
+- **Every two hours** an external scheduler starts the full run on main via `workflow_dispatch`
+  because GitHub's `schedule` events haven't fired for this repo. CI runs fmt, lint and
+  `cargo test --workspace` on hosted macOS and Linux. Pushes can't cancel it.
+  Start one by hand with `gh workflow run ci.yml --ref main`.
 - **On hosted runners** the two mDNS tests (LAN discovery) skip with a printed reason
   (`FTLL_TEST_NO_LAN_MULTICAST`): hosted VMs don't deliver multicast. Real Macs run them.
 
