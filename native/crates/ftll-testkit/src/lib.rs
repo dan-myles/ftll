@@ -146,6 +146,8 @@ pub struct Scripted {
     pub credentials: Mutex<Vec<ftll_backend::StoredCredential>>,
     /// Logins it says are broken, by credential id.
     pub broken: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Scripted allowances keyed by the local credential id.
+    pub allowances: Mutex<std::collections::BTreeMap<String, Vec<ftll_protocol::credential::Meter>>>,
     /// Removing a credential fails, as if the machine died first.
     pub refuse_deletes: std::sync::atomic::AtomicBool,
     // Thread transfer (H9)
@@ -309,6 +311,7 @@ impl Scripted {
             rewound: Mutex::default(),
             credentials: Mutex::default(),
             broken: Mutex::default(),
+            allowances: Mutex::default(),
             refuse_deletes: Default::default(),
             // Thread transfer (H9)
             imports: Mutex::default(),
@@ -730,6 +733,7 @@ impl Backend for Scripted {
                 CredentialAnswer::Done
             }
             CredentialOp::Problems { .. } => CredentialAnswer::Problems(self.broken.lock().unwrap().clone()),
+            CredentialOp::Usage { local, .. } => CredentialAnswer::Usage(self.allowances.lock().unwrap().get(&local).cloned().unwrap_or_default()),
             CredentialOp::Known { integration } => CredentialAnswer::Known(
                 ["opencode", "acme", "anthropic", "openai"].contains(&integration.as_str()),
             ),

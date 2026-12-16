@@ -333,6 +333,55 @@ pub fn provider_id(name: &str) -> String {
     id
 }
 
+/// A provider's reported allowance for one login. Only numeric measurements and
+/// known labels cross the link. A missing meter means the provider didn't say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Meter {
+    pub window: Window,
+    pub reading: Reading,
+    pub resets_at: Option<Millis>,
+}
+
+/// Providers can report spend without a cap. Never infer a percentage from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reading {
+    /// Whole percentage used, rounded down.
+    Allowance { percent: u8, limited: bool },
+    Spend { usd_micros: u64 },
+}
+
+impl Reading {
+    pub fn valid(self) -> bool {
+        match self {
+            Self::Allowance { percent, .. } => percent <= 100,
+            Self::Spend { .. } => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Window {
+    Rolling,
+    Weekly,
+    Monthly,
+    Budget,
+    Requests,
+    Tokens,
+}
+
+/// A sample belongs to one version of an account, even when two logins share a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub id: AccountId,
+    pub version: u64,
+    pub meters: Vec<Meter>,
+}
+
+/// A small bound for providers that return a long list of spending budgets.
+pub const MAX_METERS: usize = 16;
+
 /// One account. Never its value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -397,7 +446,7 @@ pub enum Where {
     Machine { machine: MachineId },
 }
 
-/// Account commands an app sends its commander. `account.list` and `account.local` need `read`;
+/// Account commands an app sends its commander. Listing accounts, local logins or usage needs `read`;
 /// the rest need `admin`. Those that carry a key go on a live link only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -405,6 +454,10 @@ pub enum Command {
     /// Every account and how each machine's copy stands. Replies [`Reply::Accounts`].
     #[serde(rename = "account.list")]
     List,
+    // Per-login usage (U7)
+    /// Read allowances separately so a slow provider cannot hold up the account list.
+    #[serde(rename = "account.usage")]
+    Usage,
     /// The credentials in `machine`'s OpenCode that FTLL doesn't manage. Replies [`Reply::Local`].
     #[serde(rename = "account.local")]
     Local { machine: MachineId },
@@ -478,7 +531,7 @@ pub enum Command {
 impl Command {
     /// Whether it changes anything (and so needs `admin`).
     pub fn changes(&self) -> bool {
-        !matches!(self, Command::List | Command::Local { .. })
+        !matches!(self, Command::List | Command::Usage | Command::Local { .. })
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -523,7 +576,7 @@ impl Command {
             }
         };
         match self {
-            Command::List | Command::Local { .. } => Ok(()),
+            Command::List | Command::Usage | Command::Local { .. } => Ok(()),
             Command::AddKey {
                 integration: id,
                 label: name,
@@ -605,6 +658,8 @@ impl Command {
 pub enum Reply {
     #[serde(rename = "account.accounts")]
     Accounts { accounts: Vec<Account> },
+    #[serde(rename = "account.usage")]
+    Usage { reports: Vec<Usage> },
     #[serde(rename = "account.account")]
     Account { account: Box<Account> },
     #[serde(rename = "account.local")]
@@ -698,6 +753,9 @@ pub enum Push {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         release: Vec<String>,
     },
+    /// Read only these installed account versions. Never change the active login.
+    #[serde(rename = "credentials.usage")]
+    Usage { accounts: Vec<(AccountId, u64)> },
     /// Delete every FTLL credential on the machine: it is no longer this commander's.
     #[serde(rename = "credentials.forget_all")]
     ForgetAll,

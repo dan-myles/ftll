@@ -447,6 +447,7 @@ fn scopes_narrow_what_a_client_may_ask_and_hand_out() {
     use ftll_protocol::credential::{self, Secret};
     let account = |command| Request::Command(ftll_protocol::Command::Account(command));
     reader.allow(&account(credential::Command::List)).unwrap();
+    reader.allow(&account(credential::Command::Usage)).unwrap();
     let add = account(credential::Command::AddKey {
         integration: "anthropic".into(),
         label: "Work".into(),

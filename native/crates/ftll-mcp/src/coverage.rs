@@ -77,6 +77,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("machine.list", Action("machine", "list")),
     ("provider.list", Action("account", "list")),
     ("provider.account", ACCOUNTS),
+    ("account.usage", Excluded("per-login spending and rate limits are for the person managing their accounts")),
     ("account.activate", ACCOUNTS),
     ("account.rename", ACCOUNTS),
     ("account.set_machines", ACCOUNTS),
