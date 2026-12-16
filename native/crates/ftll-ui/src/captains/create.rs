@@ -10,8 +10,9 @@ use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::captain::{self as wire, CaptainId, RunsOn};
 use ftll_protocol::hub::Settings;
 use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId, ThreadId};
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row};
 
+use super::form::{field, label};
 use crate::app::State;
 use crate::theme::parts::{Keys, Look, Tone};
 use crate::theme::{self, Theme, glass, icon, motion, parts, space, text};
@@ -291,35 +292,6 @@ impl State {
     }
 }
 
-fn label(th: &Theme, words: &str) -> El {
-    text::line(th, words, brand::geist(14., 500., 21.)).color(palette(th).foreground)
-}
-
-fn field(
-    th: &Theme,
-    edit: &TextEdit,
-    key: &str,
-    name: &str,
-    hint: &str,
-    pick: fn(&mut State) -> &mut TextEdit,
-) -> El {
-    let p = palette(th);
-    text_input(edit, th.text(brand::geist(14., 400., 22.)))
-        .key(key.to_owned())
-        .label(name.to_owned())
-        .placeholder(hint.to_owned(), p.muted_foreground)
-        .color(p.foreground)
-        .w_full()
-        .min_h(if key == "named-swarm-goal" { 100. } else { 44. })
-        .px(14.)
-        .py(11.)
-        .radius(brand::RADIUS_CARD)
-        .fill(p.well)
-        .border(1., p.input)
-        .on_edit(pick)
-        .on_submit(|s: &mut State, _| s.create_submit())
-}
-
 /// A choice among machines, as chips: the picked ones lit.
 fn choice(th: &Theme, key: &str, label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
     let chip = parts::chip(th, label, false, Look::Rest)
@@ -338,46 +310,12 @@ fn choice(th: &Theme, key: &str, label: &str, on: bool, press: impl Fn(&mut Stat
 }
 
 fn picker(th: &Theme, create: &Create, kind: Picker, current: &str, choices: impl FnOnce() -> Vec<El>) -> El {
-    let p = palette(th);
     let open = create.picker == Some(kind);
     let key = match kind {
         Picker::Repo => "named-swarm-repo",
         Picker::Model => "named-swarm-lead",
     };
-    let face = row()
-        .key(key)
-        .role("button")
-        .label(current.to_owned())
-        .expanded(open)
-        .focusable(true)
-        .hit()
-        .w_full()
-        .min_h(44.)
-        .px(14.)
-        .center_y()
-        .gap(space::X3)
-        .fill(p.well)
-        .border(1., if open { p.ring } else { p.input })
-        .radius(brand::RADIUS_CARD)
-        .child(
-            text::clipped(th, current, brand::geist(14., 400., 22.))
-                .color(p.foreground)
-                .grow(1.)
-                .shrink()
-                .min_w(0.),
-        )
-        .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
-        .on_press(move |s: &mut State| s.create_picker(kind));
-    col().w_full().gap(space::X1).child(face).children(open.then(|| {
-        col()
-            .key(format!("{key}-items"))
-            .w_full()
-            .max_h(156.)
-            .scroll(ScrollSpec { stick_bottom: false })
-            .border(1., p.border)
-            .radius(brand::RADIUS_CARD)
-            .children(choices())
-    }))
+    super::form::select(th, key, current, open, move |s| s.create_picker(kind), choices)
 }
 
 fn lead(s: &State, th: &Theme, create: &Create, default: &str) -> El {
@@ -466,6 +404,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         th.tr("Name"),
         th.tr("Name"),
         |s| &mut s.hub.captains.create.as_mut().expect("open sheet").name,
+        State::create_submit,
     )));
     if create.choose {
         let repo = picker(th, create, Picker::Repo, &project_name, || {
@@ -491,6 +430,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         th.tr("Goal"),
         th.tr("What it's for"),
         |s| &mut s.hub.captains.create.as_mut().expect("open sheet").goal,
+        State::create_submit,
     )));
     if !promote {
         form = form.child(lead(s, th, create, &default_model));
@@ -543,6 +483,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                             th.tr("Model"),
                             &default_model,
                             |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").model,
+                            State::create_submit,
                         )),
                 );
         }

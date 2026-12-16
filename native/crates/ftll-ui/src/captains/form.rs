@@ -1,0 +1,85 @@
+//! Fields shared by the New swarm and Start a batch sheets.
+use ftll_design::theme::brand::{self, palette};
+use rune::{El, ScrollSpec, TextEdit, col, row, text_input};
+
+use crate::app::State;
+use crate::theme::{Theme, icon, space, text};
+
+pub(super) fn label(th: &Theme, words: &str) -> El {
+    text::line(th, words, brand::geist(14., 500., 21.)).color(palette(th).foreground)
+}
+
+pub(super) fn field(
+    th: &Theme,
+    edit: &TextEdit,
+    key: &str,
+    name: &str,
+    hint: &str,
+    pick: fn(&mut State) -> &mut TextEdit,
+    submit: fn(&mut State),
+) -> El {
+    let p = palette(th);
+    text_input(edit, th.text(brand::geist(14., 400., 22.)))
+        .key(key.to_owned())
+        .label(name.to_owned())
+        .placeholder(hint.to_owned(), p.muted_foreground)
+        .color(p.foreground)
+        .w_full()
+        .min_h(if matches!(key, "named-swarm-goal" | "batch-start-brief") {
+            100.
+        } else {
+            44.
+        })
+        .px(14.)
+        .py(11.)
+        .radius(brand::RADIUS_CARD)
+        .fill(p.well)
+        .border(1., p.input)
+        .on_edit(pick)
+        .on_submit(move |s: &mut State, _| submit(s))
+}
+
+pub(super) fn select(
+    th: &Theme,
+    key: &'static str,
+    current: &str,
+    open: bool,
+    toggle: impl Fn(&mut State) + 'static,
+    choices: impl FnOnce() -> Vec<El>,
+) -> El {
+    let p = palette(th);
+    let face = row()
+        .key(key)
+        .role("button")
+        .label(current.to_owned())
+        .expanded(open)
+        .focusable(true)
+        .hit()
+        .w_full()
+        .min_h(44.)
+        .px(14.)
+        .center_y()
+        .gap(space::X3)
+        .fill(p.well)
+        .border(1., if open { p.ring } else { p.input })
+        .radius(brand::RADIUS_CARD)
+        .child(
+            text::clipped(th, current, brand::geist(14., 400., 22.))
+                .color(p.foreground)
+                .grow(1.)
+                .shrink()
+                .min_w(0.),
+        )
+        .child(icon::small(&icon::CHEVRON_DOWN, p.muted_foreground))
+        .on_press(toggle);
+    col().w_full().gap(space::X1).child(face).children(open.then(|| {
+        col()
+            .key(format!("{key}-items"))
+            .w_full()
+            .max_h(156.)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .border(1., p.border)
+            .radius(brand::RADIUS_CARD)
+            .children(choices())
+    }))
+}
