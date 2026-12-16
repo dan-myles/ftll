@@ -564,7 +564,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let base = if dragging || renaming {
         base
     } else {
-        motion::press(base)
+        motion::press_only(base)
     };
     let mut line = if dragging {
         glass::lit(th, base)

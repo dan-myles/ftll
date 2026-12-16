@@ -108,7 +108,12 @@ pub fn hover(e: El, fill: rune::Color) -> El {
 
 /// Pressed: scale down at once on `HAND`, released with `PRESS`.
 pub fn press(e: El) -> El {
-    press_to(e, PRESS_SCALE)
+    press_only(e.motion(HAND))
+}
+
+/// Give a row press feedback without changing how its selection moves.
+pub fn press_only(e: El) -> El {
+    e.press_scale(PRESS_SCALE).press_motion(HAND, PRESS)
 }
 
 pub fn press_to(e: El, scale: f32) -> El {

@@ -92,6 +92,9 @@ pub fn sidebar(s: &mut State) {
 pub fn frame(s: &mut State) {
     use ftll_protocol::chief::{Presence, State as Phase};
     super::hill::hill(s);
+    // Hill draws sample swarms outside the store. Start with the same
+    // empty list the first real Hub update will derive from the store.
+    s.orchestrators.clear();
     let presence = |state| Presence {
         state,
         thread: None,

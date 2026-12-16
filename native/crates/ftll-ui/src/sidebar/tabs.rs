@@ -149,7 +149,7 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
     )
     .on_press(move |s: &mut State| s.close_tab(&close));
     // The closed title clears before its neighbour slides across the gap.
-    motion::screen(motion::press(base))
+    motion::screen(motion::press_only(base))
         .frame_motion(motion::SNAP)
         .on_press(move |s: &mut State| s.open_thread(open.clone()))
         .children(glance.and_then(|g| g.shows_mark().then(|| g.mark(th))))

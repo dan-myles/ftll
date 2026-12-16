@@ -107,7 +107,7 @@ pub fn nav(s: &State, th: &Theme) -> El {
         .px(size::LIST_MARGIN)
         .pt(space::X1)
         .pb(space::X2)
-        .child(motion::press(entry))
+        .child(motion::press_only(entry))
 }
 
 fn compact(s: &State, width: f32) -> bool {

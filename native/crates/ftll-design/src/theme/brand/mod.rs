@@ -141,7 +141,8 @@ fn fitted(p: &Pixels, width: f32) -> El {
 }
 
 pub(crate) fn chrome_mark(th: &Theme, horizon: usize) -> El {
-    fitted(compact_mark(th, horizon), 60.)
+    // Each pose is a whole Bayer tile phase. Blending would soften the ink.
+    fitted(compact_mark(th, horizon), 60.).motion_intent(rune::MotionIntent::STEP)
 }
 
 pub fn symbol(_th: &Theme, size: f32) -> El {
