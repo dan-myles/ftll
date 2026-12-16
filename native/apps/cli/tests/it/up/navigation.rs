@@ -225,3 +225,49 @@ async fn navigate_and_resume_after_restart() {
     println!("Resume sent continue once and OpenCode remembered the word from before the restart.");
     up.stop();
 }
+
+/// Exercise group selection and a corrected custom time without a model turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/thread-groups.sh"]
+async fn join_a_group_and_correct_a_wake_time() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    super::git::git(folder.path(), &["init", "-q", "-b", "main"]);
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    let notes = draft(&mut app, &thread, "Release notes").await;
+    app.command(Command::ThreadGroupSet {
+        thread: thread.id.clone(),
+        group: Some("Launch week".into()),
+    })
+    .await
+    .unwrap();
+    let script = json!([
+        {"t":0.1,"key":format!("thread-menu-{notes}"),"wait_s":60},
+        {"t":0.2,"key":"menu-group","wait_s":60},
+        {"t":0.3,"key":"group-pick-launch-week","wait_s":60},
+        {"t":0.4,"key":format!("thread-menu-{notes}"),"wait_s":60},
+        {"t":0.5,"type":"move","key":"menu-group-leave","wait_s":60},
+        {"t":0.6,"key":"menu-snooze","wait_s":60},
+        {"t":0.7,"key":"snooze-custom","wait_s":60},
+        {"t":0.8,"focus_key":"snooze-custom-field","wait_s":60},
+        {"t":0.9,"type":"type","text":"yesterday-ish","every":0.003},
+        {"t":1.1,"type":"move","key":"snooze-custom-error","wait_s":60},
+        {"t":1.2,"type":"mark","name":"before"},
+        {"t":1.3,"key":"snooze-custom-go","wait_s":60},
+        {"t":1.4,"type":"type","text":"in 30 minutes","every":0.003},
+        {"t":1.6,"type":"move","key":"snooze-custom-wakes","wait_s":60},
+        {"t":1.7,"type":"mark","name":"after"},
+        {"t":1.8,"key":"snooze-custom-go","wait_s":60},
+        {"t":1.9,"type":"move","key":"toast-undo","wait_s":60}
+    ]);
+    let (bad, good) = run_desktop(data.path(), up.addr, script).await;
+    assert!(bad.iter().any(|e| e["key"] == "snooze-custom-error"));
+    assert!(good.iter().any(|e| e["key"] == "snooze-custom-wakes"));
+    let saved = snapshot(&mut app, &notes).await.thread;
+    assert_eq!(saved.group.as_deref(), Some("Launch week"));
+    assert!(matches!(saved.sidebar.shelf, Shelf::Snoozed { until: Some(_) }));
+    println!(
+        "Release notes joined Launch week. Try again replaced an invalid wake time, then the satellite saved the snooze."
+    );
+    up.stop();
+}
