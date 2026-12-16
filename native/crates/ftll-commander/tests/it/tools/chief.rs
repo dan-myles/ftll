@@ -409,6 +409,12 @@ async fn commander_asks_the_user_before_outward_acts() {
     );
     assert_eq!(entry.options, ["Approve", "Decline"]);
 
+    // A malformed answer must not silently decline a waiting decision.
+    assert_eq!(
+        answer(app, &first, "Unknown").await.unwrap_err().code,
+        ftll_protocol::ErrorCode::BadRequest
+    );
+
     // Paused, approving is refused and it keeps waiting.
     chief_reply(
         app.command(Command::Chief(wire::Command::Pause { stop_work: false }))

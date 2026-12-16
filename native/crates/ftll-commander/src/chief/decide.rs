@@ -5,7 +5,7 @@
 //!   [`OUTWARD`] even at `operate`. One decision per tool call (its request id), so a resend asks
 //!   once.
 //! - **Answering** ([`answer`]): Approve runs exactly the stored command, after its digest is
-//!   checked again; anything else declines it. While Commander is paused, approving is refused and
+//!   checked again. Decline and dismiss refuse it. While Commander is paused, approving is refused and
 //!   the decision keeps waiting.
 //! - **Running** ([`run`]): an approved decision runs as the user, under `queue/chief:<id>/0`, so a
 //!   crash between the answer and the act, or a second driver, runs it once. Its outcome is an
@@ -181,7 +181,12 @@ pub fn answer(
     if state != "waiting" {
         return Err(RpcError::new(ErrorCode::Conflict, format!("already {state}")));
     }
-    let approve = matches!(answer, Answer::Text { text } if text == APPROVE);
+    let approve = match answer {
+        Answer::Text { text } if text == APPROVE => true,
+        Answer::Text { text } if text == DECLINE => false,
+        Answer::Dismiss => false,
+        _ => return Err(RpcError::new(ErrorCode::BadRequest, "Choose Approve or Decline.")),
+    };
     if approve && digest(&command) != stored {
         return Err(RpcError::new(
             ErrorCode::Conflict,
