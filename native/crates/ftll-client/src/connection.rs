@@ -998,12 +998,18 @@ impl Connection {
         let Some(link) = self.link().cloned() else {
             return Ok(());
         };
+        // Match the CLI for a copy of every database or a large archive. A list
+        // request still uses the ordinary deadline, so progress can refresh.
+        let wait = match &command {
+            Command::Backup(action) if action.changes() => Duration::from_secs(30 * 60),
+            _ => COMMAND_WAIT,
+        };
         let body = ClientRequest {
             delivery,
             ..ClientRequest::new(id.clone(), Request::Command(command))
         };
         let body = Payload::json(&body).expect("requests encode");
-        match link.start_request(body, COMMAND_WAIT) {
+        match link.start_request(body, wait) {
             Ok(reply) => {
                 let (done, generation) = (self.done_tx.clone(), self.generation);
                 tokio::spawn(async move {

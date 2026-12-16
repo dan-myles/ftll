@@ -123,11 +123,12 @@ async fn handle(
             let _ = answer(incoming, result);
             return;
         }
-        // Loadouts: skill files go to the commander's blob store before a loadout names them.
+        // Backup downloads use a separate store even when the caller knows the digest.
         Request::BackupGet { blob } => {
             commander.backups().exports.get(incoming, link.clone(), blob);
             return;
         }
+        // Loadouts: skill files go to the commander's blob store before a loadout names them.
         Request::BlobGet { blob } => {
             let link = link.clone();
             commander.loadouts().blobs().get(incoming, link, blob);

@@ -44,7 +44,8 @@ pub fn required(request: &Request) -> Scope {
         | Request::SubscribeFlows => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
-        Request::SubscribeLog { .. } | Request::BackupGet { .. } => Scope::Admin,
+        Request::SubscribeLog { .. } => Scope::Admin,
+        Request::BackupGet { .. } => Scope::Admin,
         Request::Command(command) => command_scope(command),
         // terminal: listing and watching a terminal are reading. Starting one, resizing or closing
         // it, and typing into it (which the relay drops without `operate`) are operating.

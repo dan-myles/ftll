@@ -37,6 +37,7 @@ pub mod this_mac;
 pub mod userdata;
 
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
+pub use tokio::sync::oneshot::error::TryRecvError;
 pub use device::{Budget, Device, DeviceEvent, LocalDevice, LocalFile};
 pub use ftll_link::nearby::{self, Nearby, Seen};
 pub use local::LocalDaemon;

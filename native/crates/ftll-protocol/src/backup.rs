@@ -1,7 +1,7 @@
 //! Backups of the commander (unit P3, `docs/COMMANDER.md` §7.2): copies of its databases taken
 //! with SQLite's online backup while it runs, kept in its data folder and rotated. One is taken
 //! every night, and one whenever someone asks (`backup.now`). Restoring one needs the commander
-//! stopped, so it is the CLI's (`ftll backup restore NAME`), not a command.
+//! stopped. The CLI accepts a local name or an archive from this Construct.
 //!
 //! Export and import of the whole commander (`ftll export`, `ftll import`) are the CLI's too: they
 //! take a file path and a passphrase, neither of which travels over a link.
@@ -61,7 +61,7 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// An admin's copy of a saved backup. Only the Construct resolves its path.
+/// An admin's copy of a saved backup. The path is for display on the client, never a destination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Archive {
     pub name: String,
