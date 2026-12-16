@@ -66,11 +66,17 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
             .px(11.)
             .center_y()
             .gap(9.)
-            .radius(brand::RADIUS_CARD)
+            .radius(theme::radius::CONTROL)
             .role("button")
             .focusable(true)
             .hit()
             .label(format!("{what} · {meta}"))
+            // Fade the selection behind the text without changing the row’s shape.
+            .child(
+                parts::selected_row(th, rune::el().key("selection").absolute(0., 0.).w_full().h_full())
+                    .motion(motion::HAND)
+                    .opacity(if open { 1. } else { 0. }),
+            )
             .child(parts::mark(
                 th,
                 if e.kind == Kind::Alert && !e.urgent {
@@ -96,11 +102,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                 text::line(th, ago(th.language, now, e.at), brand::mono(11., 400., 17.))
                     .color(p.muted_foreground),
             );
-        let row = if open {
-            parts::selected_row(th, base)
-        } else {
-            motion::hover(base, th.hover)
-        };
+        let row = if open { base } else { motion::hover(base, th.hover) };
         let entry = e.key.clone();
         row.on_press(move |s: &mut State| s.open_entry(entry.clone()))
     })
