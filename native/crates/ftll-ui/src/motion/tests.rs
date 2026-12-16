@@ -597,6 +597,19 @@ fn the_beats_spring_without_snapping() {
             );
             assert!(run.rt.find("step-Done").is_some());
         }
+        if name == "motion-pairing-retry" {
+            let mut grids = vec![0; run.rec.frames];
+            for track in &run.rec.tracks {
+                if track.path.ends_with("/pairing-phrase") {
+                    for &(i, sample) in &track.frames {
+                        grids[i] += usize::from(sample.op > 0.);
+                    }
+                }
+            }
+            grids.dedup();
+            assert_eq!(grids, [1, 0, 1, 0], "only the current phrase should be visible");
+            assert!(run.rt.find("connect-link").is_some());
+        }
         if name == "motion-tour" {
             assert!(run.rt.find("tour-Brief").is_some());
         }
@@ -704,7 +717,7 @@ fn the_beats_spring_without_snapping() {
                     "artifact-send-reply-",
                 ],
                 "motion-onboarding" => &["ledger-", "onboarding-progress", "checks-ok/"],
-                "motion-first-run" => &[
+                "motion-first-run" | "motion-pairing-retry" => &[
                     "step-scroll-",
                     "pairing-caption-",
                     "topology-link/",
