@@ -13,6 +13,8 @@ use crate::theme::dither::id;
 use crate::theme::parts::{self, Button, Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
 
+mod accounts;
+
 const SECONDS_W: f32 = 48.0;
 const SLOT_PROGRESS: u32 = id::HOST;
 
@@ -489,7 +491,7 @@ fn approve_here(s: &State, th: &Theme, ask: &crate::machines::Asking, words: &st
 }
 
 /// On first launch the link and the local network are two ways into the same
-/// commander. Discovery reports a name, system and key, but no latency.
+/// construct. A discovery reply time is separate from a connected link’s RTT.
 fn pair(s: &State, th: &Theme) -> El {
     let connect = s.machines.connect.as_ref().expect("connect step");
     if s.onboarding.step == Step::Welcome
@@ -641,6 +643,34 @@ fn pair(s: &State, th: &Theme) -> El {
         .children(connect.nearby.iter().map(|n| {
             let name = n.name.clone();
             let id = n.id;
+            let key = id.fmt_short().to_string();
+            let duplicate = connect
+                .nearby
+                .iter()
+                .any(|other| other.id != id && other.name == name);
+            let mut label = localized!(th, "Ask {name} to join", "Solicitar acceso a {name}");
+            label.push_str(&format!(", {key}"));
+            let time = n.discovery_time.map(|delay| {
+                let ms = if delay.as_millis() == 0 {
+                    "<1".to_owned()
+                } else {
+                    delay.as_millis().to_string()
+                };
+                let hint = localized!(
+                    th,
+                    "Discovery reply in {ms} ms",
+                    "Respuesta de detección en {ms} ms"
+                );
+                label.push_str(&format!(", {hint}"));
+                row()
+                    .key(format!("discovery-time-{id}"))
+                    .gap(5.)
+                    .center_y()
+                    .help(hint)
+                    .child(text::line(th, ms, brand::pixel(16., 400., 16.)).color(th.ink2))
+                    .child(text::line(th, "ms", brand::geist(12.5, 400., 16.)).color(th.ink2))
+            });
+            let show_key = duplicate || time.is_none();
             let ask = motion::hover(
                 row()
                     .key(format!("nearby-ask-{id}"))
@@ -652,7 +682,9 @@ fn pair(s: &State, th: &Theme) -> El {
                     .border_sides(glass::BOTTOM, th.line)
                     .role("button")
                     .press_fill(th.select)
-                    .label(localized!(th, "Ask {name} to join", "Solicitar acceso a {name}"))
+                    .label(label)
+                    .px(10.)
+                    .radius(brand::RADIUS_CARD)
                     .child(
                         text::clipped(th, name, brand::BODY)
                             .color(th.ink)
@@ -660,7 +692,12 @@ fn pair(s: &State, th: &Theme) -> El {
                             .shrink()
                             .min_w(0.),
                     )
-                    .child(text::line(th, n.id.fmt_short().to_string(), brand::CODE).color(th.ink2))
+                    .children(show_key.then(|| {
+                        text::line(th, key, brand::CODE)
+                            .key(format!("nearby-key-{id}"))
+                            .color(th.ink2)
+                    }))
+                    .children(time)
                     .hit(),
                 th.hover,
             )
@@ -705,6 +742,16 @@ fn pair(s: &State, th: &Theme) -> El {
 }
 
 fn stepped(s: &State, th: &Theme, step: Step) -> El {
+    if step == Step::Accounts {
+        if let Some(body) = accounts::browser(s, th) {
+            return body;
+        }
+        if accounts::managing(s)
+            && let Some(body) = crate::settings::accounts_view::sheet(s, th)
+        {
+            return col().key("step-Connect").w_full().child(body.w_full());
+        }
+    }
     let (_, title, lead, content, primary) = match step {
         Step::Accounts => connect(s, th),
         Step::Commander => commander(s, th),
@@ -811,6 +858,12 @@ pub fn primary_action(s: &State) -> Option<String> {
 fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
     let ob = &s.onboarding;
     let busy = ob.running();
+    if ob.connect()
+        && accounts::choosing(s)
+        && let Some((label, enabled)) = &primary
+    {
+        return accounts::foot(s, th, label.clone(), *enabled && !busy);
+    }
     let mut r = row().key("onboarding-foot").w_full().gap(space::X3).center_y();
     if let Some((label, enabled)) = primary {
         r = r.child(action(th, label, enabled && !busy, true));
@@ -1592,122 +1645,11 @@ fn tools(s: &State, th: &Theme) -> Page {
     )
 }
 
-/// The commander supplies both provider names and supported sign-in methods.
-/// Picking a provider opens the same questions and account name as Settings.
-fn subscriptions(s: &State, th: &Theme) -> El {
-    use crate::settings::accounts::{Path, sign_in_methods};
-    let rows = s
-        .settings
-        .providers
-        .catalog
-        .iter()
-        .flat_map(|catalog| &catalog.providers)
-        .filter(|p| !p.disabled)
-        .filter_map(|p| {
-            let method = sign_in_methods(p).next()?;
-            let id = p.id.clone();
-            let provider = row()
-                .key(format!("account-provider-{id}"))
-                .role("button")
-                .label(format!("{}. {}", p.name, method.label))
-                .w_full()
-                .py(space::X4)
-                .center_y()
-                .gap(space::X3)
-                .border_sides(glass::BOTTOM, th.line)
-                .child(
-                    el().size(size::ROW, size::ROW)
-                        .children(ftll_design::theme::provider::mark(th, &id, size::ROW)),
-                )
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(space::X1)
-                        .child(text::line(th, p.name.clone(), text::READ_STRONG).color(th.ink))
-                        .child(text::para(th, method.label.clone(), text::UI).color(th.ink2)),
-                )
-                .child(parts::glyph(parts::Glyph::Chevron, th.ink2));
-            Some(
-                motion::hover(provider.hit(), th.hover)
-                    .on_press(move |s: &mut State| s.pick_account_provider(Some(&id))),
-            )
-        })
-        .collect::<Vec<_>>();
-    let empty = rows.is_empty().then(|| {
-        let copy = if s.settings.providers.loading.is_some() {
-            th.tr("Asking OpenCode for its providers").to_owned()
-        } else {
-            localized!(
-                th,
-                "OpenCode has no subscription sign-ins available here.",
-                "OpenCode no ofrece inicios de sesión con suscripción aquí."
-            )
-        };
-        paper::lead(th, copy).py(space::X4)
-    });
-    col()
-        .key("account-inline")
-        .w_full()
-        .gap(space::X4)
-        .child(
-            col()
-                .key("account-providers")
-                .w_full()
-                .border_sides(glass::TOP, th.line)
-                .children(rows)
-                .children(empty),
-        )
-        .child(row().w_full().center_y().gap(space::X2).children(
-            [Path::Key, Path::Endpoint, Path::Import].into_iter().map(|path| {
-                let label = if path == Path::Key {
-                    localized!(th, "Use an API key", "Usar una clave API")
-                } else {
-                    th.tr(path.label()).to_owned()
-                };
-                Button::new(label)
-                    .tone(Tone::Quiet)
-                    .build(th)
-                    .key(format!("account-path-{}", path.label()))
-                    .on_press(move |s: &mut State| s.account_path(path))
-            }),
-        ))
-}
-
-/// Connect an account: the accounts the commander keeps, then the Accounts add sheet's body, or
-/// the sign-in it started.
 fn connect(s: &State, th: &Theme) -> Page {
     use crate::settings::accounts as acc;
     let list = s.settings.accounts.list.as_deref().unwrap_or_default();
-    let kept = (!list.is_empty()).then(|| {
-        col()
-            .key("connect-accounts")
-            .w_full()
-            .children(list.iter().map(|a| {
-                let waits = matches!(a.state, ftll_protocol::credential::State::NeedsSignIn { .. });
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X3)
-                    .py(space::X3)
-                    .border_sides(glass::BOTTOM, th.line)
-                    .children(ftll_design::theme::provider::mark(th, &a.integration, size::ROW))
-                    .child(
-                        col()
-                            .grow(1.)
-                            .min_w(0.)
-                            .gap(space::X1)
-                            .child(
-                                text::para(th, acc::provider_name(s, &a.integration), text::READ_STRONG)
-                                    .color(th.ink),
-                            )
-                            .child(value(th, acc::summary(s, a))),
-                    )
-                    .children(waits.then(|| parts::mark(th, Status::Waiting)))
-            }))
-    });
     let accounts = &s.settings.accounts;
-    let choosing = accounts.path == acc::Path::SignIn && accounts.provider.is_none();
+    let choosing = accounts::choosing(s);
     if let Some(flow) = &s.settings.providers.sign_in {
         let title = match &flow.step {
             crate::settings::providers::Step::Waiting(sign_in)
@@ -1726,19 +1668,16 @@ fn connect(s: &State, th: &Theme) -> Page {
         );
     }
     let body = if choosing {
-        subscriptions(s, th)
+        accounts::picker(s, th)
     } else {
         crate::settings::accounts_view::add_body(s, th, true)
     };
     // Dogfood follow-ups (F3): the first account made the default model its own.
+    let endpoint = accounts::first_endpoint(s).is_some();
     let first_model = crate::settings::first_model::line(s)
+        .filter(|_| !endpoint && !list.is_empty())
         .map(|line| crate::settings::accounts_view::first_model_line(th, line));
-    let content = col()
-        .w_full()
-        .gap(space::X6)
-        .children(kept)
-        .children(first_model)
-        .child(body);
+    let content = col().w_full().gap(space::X6).children(first_model).child(body);
     let primary = if choosing && list.is_empty() {
         localized!(th, "Use free models", "Usar modelos gratuitos")
     } else if list.is_empty() && !acc::filled(s) {
@@ -1746,21 +1685,45 @@ fn connect(s: &State, th: &Theme) -> Page {
     } else {
         th.tr("Continue").into()
     };
-    let title = if !choosing {
-        th.tr("Connect an account").into()
+    let (title, lead) = if endpoint {
+        (
+            localized!(th, "Your model is ready.", "Tu modelo está listo."),
+            crate::settings::first_model::line(s).unwrap_or_default(),
+        )
+    } else if !choosing {
+        (th.tr("Connect an account").into(), String::new())
     } else if list.is_empty() {
-        localized!(th, "Add a subscription.", "Añade una suscripción.")
+        (
+            localized!(th, "Add a subscription.", "Añade una suscripción."),
+            localized!(
+                th,
+                "Add the accounts you want to use. You choose which account each thread uses.",
+                "Añade las cuentas que quieras usar. Tú eliges qué cuenta usa cada hilo."
+            ),
+        )
+    } else if s.onboarding.more_accounts {
+        (
+            localized!(th, "Add another account.", "Añade otra cuenta."),
+            localized!(
+                th,
+                "Add another account to your construct. You can switch accounts when you choose.",
+                "Añade otra cuenta a tu constructo. Puedes cambiar de cuenta cuando quieras."
+            ),
+        )
     } else {
-        localized!(th, "Your accounts.", "Tus cuentas.")
+        (
+            localized!(th, "Your subscriptions.", "Tus suscripciones."),
+            localized!(
+                th,
+                "You choose which account to use. If you reach a limit, switch accounts or wait for it to reset.",
+                "Tú eliges qué cuenta usar. Si llegas a un límite, cambia de cuenta o espera a que se restablezca."
+            ),
+        )
     };
     (
         th.tr("Accounts"),
         title,
-        localized!(
-            th,
-            "Your construct stores your accounts and shares them with the machines you add. You choose which account to use.",
-            "Tu constructo guarda tus cuentas y las comparte con los equipos que añadas. Tú eliges qué cuenta usar."
-        ),
+        lead,
         content,
         Some((primary, accounts.saving.is_none())),
     )
@@ -2073,19 +2036,25 @@ fn ready_page(s: &State, th: &Theme) -> El {
     } else {
         localized!(th, "FTLL is ready.", "FTLL está listo.")
     };
-    let lead = if ob.paired && matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
-        let name = machine(s);
-        localized!(
-            th,
-            "Connected to your construct on {name}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.",
-            "Conectado a tu constructo en {name}. FTLL es experimental. Haz un recorrido breve para ver dónde se ejecutan los agentes y cómo seguir su trabajo."
-        )
+    let (lead, summary) = if ob.paired {
+        let lead = if matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+            let name = machine(s);
+            localized!(
+                th,
+                "Connected to your construct on {name}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.",
+                "Conectado a tu constructo en {name}. FTLL es experimental. Haz un recorrido breve para ver dónde se ejecutan los agentes y cómo seguir su trabajo."
+            )
+        } else {
+            localized!(
+                th,
+                "This Mac is paired. Waiting for your construct to reconnect.",
+                "Este Mac está emparejado. Esperando a que tu constructo vuelva a conectarse."
+            )
+        };
+        (lead, None)
     } else {
-        localized!(
-            th,
-            "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work.",
-            "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo."
-        )
+        let (lead, rows) = accounts::ready(s, th);
+        (lead, Some(rows))
     };
     let open = if !ob.paired
         && let Some(p) = super::chosen_project(s)
@@ -2094,22 +2063,6 @@ fn ready_page(s: &State, th: &Theme) -> El {
     } else {
         th.tr("Open FTLL").into()
     };
-    let summary = (!ob.paired).then(|| {
-        let choices = [
-            (Step::Commander, "Construct"),
-            (Step::Agent, "Agent"),
-            (Step::Accounts, "Accounts"),
-            (Step::Import, "Your setup"),
-            (Step::Tools, "Tools"),
-            (Step::Project, "First project"),
-            (Step::Machines, "Other machines"),
-        ];
-        let lines = choices
-            .into_iter()
-            .filter_map(|(step, label)| ob.fact(step).map(|f| (th.tr(label), value(th, fact_text(th, f)))))
-            .collect();
-        facts(th, "done-facts", lines)
-    });
     let busy = ob.running();
     col()
         .key("step-Done")

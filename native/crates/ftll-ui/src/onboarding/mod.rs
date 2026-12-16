@@ -111,6 +111,8 @@ pub struct Onboarding {
     /// Continue was pressed with an account filled in: it is being added, and the step moves on
     /// once the commander keeps it.
     pub then_continue: bool,
+    /// Show sign-in choices alongside the accounts already added.
+    pub(crate) more_accounts: bool,
     pub doctor: Ask,
     pub fixing: Ask,
     pub fix: Option<Fix>,
@@ -464,6 +466,7 @@ impl State {
             // BYOK (K1): the Accounts add sheet's body in the step, and the accounts the
             // commander already keeps.
             Step::Accounts => {
+                self.onboarding.more_accounts = false;
                 self.add_account(crate::settings::accounts::Path::SignIn, None);
                 self.list_accounts();
             }
@@ -593,6 +596,18 @@ impl State {
         }
         let step = self.onboarding.step;
         if self.onboarding.connect() {
+            if self.settings.accounts.saving.is_some() {
+                return;
+            }
+            if self.settings.providers.sign_in.is_none()
+                && (self.onboarding.more_accounts
+                    || self.settings.accounts.path != crate::settings::accounts::Path::SignIn
+                    || self.settings.accounts.provider.is_some())
+            {
+                self.onboarding.more_accounts = false;
+                self.add_account(crate::settings::accounts::Path::SignIn, None);
+                return;
+            }
             self.close_sign_in();
             self.close_account_sheet();
             self.onboarding_go(Step::Agent);
@@ -1179,6 +1194,24 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // Fleet UI: the connect dialog's keys first while it is open.
     if s.machines_dialog() {
         return crate::machines::dialogs::on_key(s, key, tx);
+    }
+    if s.onboarding.connect()
+        && let Some(crate::settings::accounts::Sheet::Manage { id, removing }) = &s.settings.accounts.sheet
+        && s.settings.accounts.account(id).is_some()
+        && matches!(key.key, Key::Escape | Key::Enter)
+    {
+        if s.settings.accounts.saving.is_some() {
+            return true;
+        }
+        if *removing {
+            // Only the explicit Remove button confirms deletion.
+            if key.key == Key::Escape {
+                s.ask_remove_account(false);
+            }
+        } else {
+            s.close_account_sheet();
+        }
+        return true;
     }
     // Connect an account: ↵ opens a sign-in's page here, esc leaves the sign-in first.
     if s.onboarding.connect()

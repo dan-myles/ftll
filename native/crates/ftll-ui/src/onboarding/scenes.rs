@@ -34,6 +34,12 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-tour-sharing", tour_sharing),
     ("ob-tour-brief", tour_brief),
     ("ob-accounts-browser", accounts_browser),
+    ("ob-accounts-chatgpt", accounts_chatgpt),
+    ("ob-accounts-choose", accounts_choose),
+    ("ob-accounts-more", accounts_more),
+    ("ob-done-free", done_free),
+    ("ob-done-one", done_one),
+    ("ob-done-both", done_both),
     ("ob-machines-joined", machines_joined),
     ("ob-welcome", welcome),
     // Roles (O2)
@@ -120,11 +126,12 @@ pub fn connect(s: &mut State) {
     welcome(s);
     s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
     s.open_connect();
-    for (seed, name, addr) in [
-        (3, "stapler", "192.168.1.20:7421"),
-        (9, "orbit", "192.168.1.31:7421"),
+    for (seed, name, addr, ms) in [
+        (3, "stapler", "192.168.1.20:7421", 4),
+        (9, "orbit", "192.168.1.31:7421", 11),
     ] {
-        let n = ftll_client::Nearby::sample(seed, name, "macos", addr.parse().unwrap());
+        let mut n = ftll_client::Nearby::sample(seed, name, "macos", addr.parse().unwrap());
+        n.discovery_time = Some(std::time::Duration::from_millis(ms));
         s.nearby_seen(ftll_client::Seen::Found(n));
     }
 }
@@ -522,7 +529,7 @@ pub fn accounts_first_model(s: &mut State) {
     );
     gateway.endpoint = Some(ftll_protocol::credential::Endpoint {
         id: "gateway".into(),
-        name: "gateway".into(),
+        name: "Company gateway".into(),
         base_url: "https://gateway.example.com/v1".into(),
         models: vec![ftll_protocol::credential::EndpointModel {
             id: "claude-haiku-5-5".into(),
@@ -667,4 +674,75 @@ pub fn accounts_browser(s: &mut State) {
 pub fn machines_joined(s: &mut State) {
     machines_lan(s);
     s.onboarding.settle(Step::Machines, "forge joined");
+}
+
+fn subscription(id: &str, integration: &str, label: &str) -> ftll_protocol::credential::Account {
+    let mut a =
+        crate::settings::scenes::account(id, integration, label, ftll_protocol::credential::Kind::Oauth);
+    a.machines
+        .retain(|m| m.applied == ftll_protocol::credential::Applied::Applied);
+    a
+}
+
+pub fn accounts_choose(s: &mut State) {
+    accounts(s);
+    s.settings.accounts.list = Some(vec![
+        subscription("work", "openai", "Work"),
+        subscription("personal", "openai", "Personal"),
+    ]);
+}
+
+pub fn accounts_more(s: &mut State) {
+    accounts_choose(s);
+    s.onboarding.more_accounts = true;
+}
+
+pub fn accounts_chatgpt(s: &mut State) {
+    use crate::settings::providers::{Flow, Step as Phase};
+    accounts(s);
+    s.settings.providers.sign_in = Some(Flow {
+        provider: "openai".into(),
+        name: "OpenAI".into(),
+        machine: None,
+        request: None,
+        open_failed: false,
+        code: Default::default(),
+        start: Some(ftll_protocol::credential::Command::SignIn {
+            integration: "openai".into(),
+            method: "browser".into(),
+            machine: None,
+            answers: Default::default(),
+            label: Some("Work".into()),
+            scope: ftll_protocol::credential::Scope::All,
+            account: None,
+        }),
+        step: Phase::Waiting(ftll_protocol::provider::SignIn {
+            machine: "this-mac".into(),
+            provider: "openai".into(),
+            attempt: "fixture".into(),
+            url: "https://example.invalid/sign-in".into(),
+            instructions: String::new(),
+            code: None,
+            paste: false,
+            expires_at: 0,
+        }),
+    });
+}
+
+pub fn done_free(s: &mut State) {
+    accounts(s);
+    s.onboarding.step = Step::Done;
+}
+
+pub fn done_one(s: &mut State) {
+    done_free(s);
+    s.settings.accounts.list = Some(vec![subscription("work", "openai", "Work")]);
+}
+
+pub fn done_both(s: &mut State) {
+    done_free(s);
+    s.settings.accounts.list = Some(vec![
+        subscription("claude", "anthropic", "Personal"),
+        subscription("work", "openai", "Work"),
+    ]);
 }

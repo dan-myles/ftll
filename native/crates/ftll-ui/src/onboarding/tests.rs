@@ -1412,3 +1412,61 @@ fn changing_role_says_what_moves_then_hands_over_to_setup() {
         }
     }
 }
+
+#[test]
+fn subscription_choices_keep_control_with_the_user() {
+    let (mut rt, rec) = runtime(super::scenes::accounts_choose);
+    assert!(rt.find("account-provider-openai").is_none());
+    rt.click("ob-manage-work");
+    rt.frame(1. / 60.);
+    assert!(rt.find("account-manage").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.onboarding.step, Step::Accounts);
+    rt.click("ob-add-account");
+    rt.frame(1. / 60.);
+    assert!(rt.find("account-provider-openai").is_some());
+    assert!(rt.find("ob-manage-personal").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("account-provider-openai").is_none());
+    assert!(!rec.asked().iter().any(|c| matches!(
+        c,
+        Command::Account(ftll_protocol::credential::Command::Activate { .. })
+    )));
+    rt.click("ob-add-account");
+    rt.frame(1. / 60.);
+    rt.click("onboarding-leave");
+    rt.frame(1. / 60.);
+    assert!(!rt.state.onboarding.open);
+    let (mut model, _) = runtime(super::scenes::accounts_first_model);
+    assert!(
+        model
+            .elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("Your model is ready."))
+    );
+    model.click("ob-add-account");
+    model.frame(1. / 60.);
+    assert!(model.find("account-provider-openai").is_some());
+    let (mut browser, _) = runtime(super::scenes::accounts_chatgpt);
+    assert!(browser.find("sign-in-open").is_some());
+    browser.click("sign-in-cancel");
+    browser.frame(1. / 60.);
+    assert!(browser.state.settings.providers.sign_in.is_none());
+    assert!(browser.find("account-providers").is_some());
+}
+
+#[test]
+fn nearby_times_leave_same_named_constructs_distinguishable() {
+    let (mut rt, _) = runtime(super::scenes::connect);
+    let first = rt.state.machines.connect.as_ref().unwrap().nearby[0].clone();
+    let id = first.id;
+    let time = format!("discovery-time-{id}");
+    let key = format!("nearby-key-{id}");
+    assert!(rt.find(&time).is_some() && rt.find(&key).is_none());
+    let other = ftll_client::Nearby::sample(42, &first.name, "linux", "127.0.0.1:1234".parse().unwrap());
+    let other_key = format!("nearby-key-{}", other.id);
+    rt.update(move |s: &mut State, _| s.nearby_seen(ftll_client::Seen::Found(other)));
+    rt.frame(1. / 60.);
+    assert!(rt.find(&key).is_some() && rt.find(&other_key).is_some());
+    assert!(rt.find(&time).is_some());
+}
