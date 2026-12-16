@@ -87,6 +87,9 @@ pub mod size {
     /// Paper's ThreadRow, with and without a second line.
     pub const THREAD: f32 = 34.0;
     pub const THREAD_TWO: f32 = 50.0;
+    /// Project workspace thread rows in Paper (bH4L).
+    pub const SWARM_AGENT: f32 = 64.;
+    pub const SWARM_USER: f32 = 60.;
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.

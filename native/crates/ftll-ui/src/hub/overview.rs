@@ -1,4 +1,4 @@
-//! A swarm's overview, left of its orchestrator's chat: its name and state, what stopped it (with
+//! A swarm's overview beside its orchestrator's chat: its name and state, what stopped it (with
 //! Resume), its goal, the agents it launched, what waits to wake it, its latest wakes and its
 //! session. Panel sections and rows from `ftll-design`; amber only for what waits on you.
 
@@ -13,16 +13,6 @@ use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space,
 
 /// Agents and wakes listed before the rest are counted.
 const LISTED: usize = 8;
-
-fn status_of(status: ThreadStatus) -> (Status, &'static str) {
-    match status {
-        ThreadStatus::Running => (Status::Running, "working"),
-        ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput => (Status::Waiting, "waiting on you"),
-        ThreadStatus::Failed => (Status::Failed, "failed"),
-        ThreadStatus::Interrupted => (Status::Done, "stopped"),
-        ThreadStatus::Idle => (Status::Done, "done"),
-    }
-}
 
 /// How long ago `at` was, compactly: "now", "2m", "3h", "2d".
 pub fn ago(now: i64, at: i64) -> String {
@@ -88,52 +78,28 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .pt(space::X5)
             .child(text::para(th, th.tr("Starting this swarm."), text::UI).color(th.ink3));
     };
-    // Board: its agents asking and what on its Board waits on you, as its row counts them.
-    let waiting = super::waiting(hub);
-    // The goal leads, in the transcript's voice; under it, one line of where things stand.
-    let goal = hub
-        .settings
-        .goal
-        .as_deref()
-        .map(str::trim)
-        .filter(|g| !g.is_empty());
-    let mut standing = Vec::new();
-    if hub.enabled || !hub.workers.is_empty() {
-        standing.push(plural(th, hub.workers.len(), "agent", "agents"));
-    }
-    if waiting > 0 {
-        standing.push(localized!(
-            th,
-            "{waiting} waiting on you",
-            "Pendientes: {waiting}"
-        ));
-    }
-    let head = col()
+    let palette = ftll_design::theme::brand::palette(th);
+    let head = row()
         .key("hub-head")
         .w_full()
-        .px(space::X4)
-        .pt(space::X5)
-        .pb(space::X4)
-        .gap(space::X2)
-        .border_sides(glass::BOTTOM, th.line)
-        .child(text::line(th, th.tr("Goal"), text::SECTION).color(th.ink2))
-        .child(match goal {
-            Some(goal) => text::para(th, goal, text::READ_STRONG)
-                .key("hub-goal")
-                .color(th.ink),
-            None => text::para(
+        .h(52.)
+        .px(20.)
+        .gap(12.)
+        .center_y()
+        .border_sides(glass::BOTTOM, palette.border)
+        .child(
+            text::line(
                 th,
-                th.tr("No goal yet. Tell the orchestrator what this project is working toward."),
-                text::READ,
+                th.tr("Overview"),
+                ftll_design::theme::brand::geist(15., 520., 23.),
             )
-            .key("hub-goal")
-            .color(th.ink3),
-        })
-        .children((!standing.is_empty()).then(|| {
-            text::figure(th, standing.join(" · "))
-                .key("hub-state")
-                .color(th.ink2)
-        }));
+            .color(palette.foreground),
+        )
+        .child(rune::el().grow(1.))
+        .child(
+            theme::button(th, "hub-full-overview", th.tr("Open overview"), Tone::Quiet)
+                .on_press(State::show_project_overview),
+        );
     let mut sections: Vec<El> = Vec::new();
     // Hub finish (H11): what the swarm asks of you leads the page.
     sections.extend(outbox(s, th, project));
@@ -166,22 +132,19 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .child(
                 row().child(
                     theme::button(th, key, words, tone)
-                        .on_press(move |s: &mut State| s.resume_swarm(project.clone())),
+                        .on_press(move |s: &mut State| s.reset_swarm(project.clone())),
                 ),
             ),
         );
     }
-    // Batches (H10): its batches as A1's cards, and the way to start one.
-    if hub.enabled {
-        sections.extend(crate::captains::swarm::section(
-            s,
-            th,
-            project,
-            &ftll_protocol::swarm::Owner::Project,
-        ));
+    // Keep the active batch tally visible beside its results.
+    let batches = || crate::captains::swarm::section(s, th, project, &ftll_protocol::swarm::Owner::Project);
+    let showing_batch = s
+        .batch_shown(project, &ftll_protocol::swarm::Owner::Project)
+        .is_some();
+    if showing_batch {
+        sections.extend(batches());
     }
-    // Hub finish (H11): the day's numbers.
-    sections.extend(today(th, hub));
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
     sections.push(parts::pane_heading(
         th,
@@ -198,39 +161,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         _ => 2,
     });
     for worker in workers.into_iter().take(LISTED) {
-        let (status, word) = status_of(worker.status);
-        let word = th.tr(word);
-        let thread = worker.thread.clone();
-        let meta = text::caption(
-            th,
-            match &worker.machine {
-                Some(m) => format!("{word} · {m}"),
-                None => word.to_owned(),
-            },
-        )
-        .color(if status == Status::Waiting {
-            th.ink2
-        } else {
-            th.ink3
-        });
-        // Motion (A1): an agent the orchestrator launches rises in.
-        sections.push(
-            motion::hover(
-                motion::enter(parts::two_line_row(
-                    th,
-                    &format!("hub-agent-{}", worker.thread),
-                    &worker.title,
-                    Some(status),
-                    meta,
-                    None,
-                ))
-                .role("button")
-                .label(format!("{}, {word}", worker.title))
-                .hit(),
-                th.hover,
-            )
-            .on_press(move |s: &mut State| s.select(thread.clone())),
-        );
+        sections.push(super::workspace::agent(s, th, worker));
     }
     if hub.workers.is_empty() {
         sections.push(quiet(
@@ -243,6 +174,20 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             localized!(th, "{} more", "{} más", hub.workers.len() - LISTED),
         ));
     }
+    sections.push(super::activity::events(s, th, hub, false).mt(space::X4));
+    if let Some(goal) = hub.settings.goal.as_deref() {
+        sections.push(
+            text::para(th, goal, text::READ)
+                .key("hub-goal")
+                .color(palette.muted_foreground)
+                .py(space::X4),
+        );
+    }
+    if hub.enabled && !showing_batch {
+        sections.extend(batches());
+    }
+    // Hub finish (H11): the day's numbers.
+    sections.extend(today(th, hub));
     // Wakes: what waits to wake it first, then the latest, newest first.
     sections.push(parts::pane_heading(
         th,
@@ -445,10 +390,15 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .py(space::X3)
             .gap(space::X2)
             .border_sides(glass::TOP, th.line)
-            .child(
+            .child(if hub.paused {
+                let revision = hub.pause_revision;
+                theme::button(th, "hub-unpause", th.tr("Resume"), Tone::Secondary)
+                    .on_press(move |s: &mut State| s.pause_swarm(wake.clone(), false, revision))
+            } else {
                 theme::button(th, "hub-wake", th.tr("Wake now"), Tone::Secondary)
-                    .on_press(move |s: &mut State| s.wake_swarm(wake.clone())),
-            )
+                    .disabled(hub.alert.as_ref().is_some_and(|a| a.kind.stops()))
+                    .on_press(move |s: &mut State| s.wake_swarm(wake.clone()))
+            })
             .child(
                 theme::button(th, "hub-stop", th.tr("Stop swarm"), Tone::Quiet)
                     .on_press(move |s: &mut State| s.stop_swarm(stop.clone())),
@@ -467,8 +417,9 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .grow(1.0)
                 .shrink()
                 .h(0.0)
-                .px(space::X2)
-                .pb(space::X4)
+                // The batch index is narrower than the expanded chat overview.
+                .px(if showing_batch { space::X2 } else { 24. })
+                .py(24.)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(sections),
         )

@@ -305,6 +305,84 @@ fn a_swarm_never_started_starts_from_its_page() {
 
 // Hub finish (H11)
 
+#[test]
+fn the_project_overview_routes_activity_and_keeps_an_answer_bound_to_its_question() {
+    let (mut rt, recorder) = runtime(super::scenes::overview);
+    let elements = rt.elements();
+    let words = elements
+        .iter()
+        .filter_map(|e| e.text.as_deref())
+        .collect::<Vec<_>>();
+    assert!(rt.find("activity-key").is_some() && words.contains(&"Running") && words.contains(&"Finished"));
+    assert!(words.iter().any(|t| t.contains("rpc.rs") && !t.contains('`')));
+    press(&mut rt, "workspace-pause");
+    assert!(
+        matches!(last(&recorder), Command::Hub(hub::Command::Pause { project, paused: true, expected_revision: 0 }) if project.as_str() == "p-ftll")
+    );
+    assert!(rt.find("workspace-resume").is_none(), "wait for confirmation");
+    hubs_now(&mut rt, |hub| {
+        hub.paused = true;
+        hub.pause_revision = 1;
+    });
+    assert!(rt.state.swarm_facts().paused);
+    press(&mut rt, "workspace-resume");
+    assert!(
+        matches!(last(&recorder), Command::Hub(hub::Command::Pause { project, paused: false, expected_revision: 1 }) if project.as_str() == "p-ftll")
+    );
+    hubs_now(&mut rt, |hub| {
+        hub.paused = false;
+        hub.pause_revision = 2;
+    });
+    press(&mut rt, "hub-activity-all");
+    assert!(rt.find("hub-recent").is_some());
+    press(&mut rt, "workspace-filter");
+    assert!(rt.find("hub-activity-chart").is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|v| v.starts_with("ftll_thread · ")))
+    );
+    press(&mut rt, "workspace-filter");
+    assert!(rt.find("hub-activity-chart").is_some());
+    press(&mut rt, "workspace-back");
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-1");
+    press(&mut rt, "workspace-later");
+    assert!(rt.find("workspace-send").is_none());
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-1");
+    // A replacement with the same key must not inherit the selection.
+    let before = recorder.0.lock().unwrap().len();
+    rt.update(|s: &mut State, _| {
+        let entry = s
+            .store
+            .queue
+            .as_mut()
+            .unwrap()
+            .entries
+            .iter_mut()
+            .find(|e| e.key == "notice:n:merge")
+            .unwrap();
+        entry.options.swap(0, 1);
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("workspace-send").is_none());
+    assert_eq!(recorder.0.lock().unwrap().len(), before);
+    press(&mut rt, "workspace-answer");
+    press(&mut rt, "workspace-choice-0");
+    press(&mut rt, "workspace-send");
+    assert!(
+        matches!(last(&recorder), Command::Queue(ftll_protocol::queue::Command::Answer{entry,answer:ftll_protocol::queue::Answer::Text{text}})
+        if entry=="notice:n:merge" && text=="Hold it until the event log lands")
+    );
+    press(&mut rt, "panel-tab-swarm-chat");
+    assert!(rt.find("hub-overview").is_some());
+    press(&mut rt, "hub-full-overview");
+    assert!(rt.find("workspace-overview").is_some());
+    press(&mut rt, "panel-tab-swarm-threads");
+    assert!(rt.find("hub-threads").is_some());
+}
+
 /// Drags `key` by `dx`, `dy` in six steps, a frame each.
 fn drag(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
@@ -321,13 +399,17 @@ fn drag(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
 
 #[test]
 fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split() {
-    // Threads: the five groups, Settled folded until opened, archived left out.
+    // Settled and Archived stay folded until opened.
     let (mut rt, _) = runtime(super::scenes::threads);
     for group in ["waiting", "working", "idle", "reminder", "settled"] {
         assert!(rt.find(&format!("hub-threads-{group}")).is_some(), "{group}");
     }
     assert!(rt.find("hub-thread-t-proto").is_some() && rt.find("hub-thread-t-pm").is_none());
     assert!(rt.find("hub-thread-t-icons").is_none() && rt.find("hub-thread-t-old").is_none());
+    rt.wheel(720., 560., -260.);
+    rt.frame(1. / 60.);
+    press(&mut rt, "hub-threads-archived");
+    assert!(rt.find("hub-thread-t-old").is_some());
     press(&mut rt, "hub-threads-settled");
     assert!(rt.find("hub-thread-t-icons").is_some(), "Settled opens");
     press(&mut rt, "hub-thread-t-docs");
@@ -342,9 +424,18 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
     let (mut rt, recorder) = runtime(super::scenes::page);
     assert!(rt.find("turn-rb").is_some() && rt.find("row-hb3").is_none());
     assert!(rt.find("row-h2").is_some(), "the answer to the user stays");
-    press(&mut rt, "turn-rb");
+    // At this width the folded turn can start above the chat viewport.
+    let toggle = |rt: &mut Runtime<State>| {
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_into_view("turn-rb");
+        });
+        rt.frame(1. / 60.);
+        press(rt, "turn-rb");
+    };
+    toggle(&mut rt);
     assert!(rt.find("row-hb3").is_some(), "the folded turn opens in place");
-    press(&mut rt, "turn-rb");
+    toggle(&mut rt);
     assert!(rt.find("row-hb3").is_none());
     // All activity: every turn, its wake a quiet line again.
     press(&mut rt, "hub-filter-All activity");
@@ -354,13 +445,13 @@ fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split(
 
     // The split: the overview's edge drags its width, within the page's bounds.
     let before = super::split_width(&rt.state, 1180.0);
-    drag(&mut rt, "hub-split-grip", 80.0, 0.0);
+    drag(&mut rt, "hub-split-grip", -80.0, 0.0);
     assert_eq!(rt.state.hub.split, Some(before + 80.0));
-    drag(&mut rt, "hub-split-grip", 2_000.0, 0.0);
+    drag(&mut rt, "hub-split-grip", -2_000.0, 0.0);
     assert_eq!(
         rt.state.hub.split,
-        Some((1180.0f32 * 0.45).round()),
-        "never past 45%"
+        Some(super::split_limit(&rt.state, 1180.0).round()),
+        "the composer keeps its minimum width"
     );
 
     // Picking the orchestrator's model in its chat is the swarm's model too.

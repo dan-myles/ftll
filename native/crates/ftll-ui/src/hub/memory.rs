@@ -166,6 +166,7 @@ impl State {
 
     /// Back to the orchestrator's chat.
     pub fn open_chat(&mut self) {
+        self.hub.workspace = super::workspace::Page::Chat;
         self.hub.memory.open = false;
     }
 
@@ -536,6 +537,16 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             icon: &icon::FILES,
         },
     ];
+    specs.push(PanelTab {
+        key: "swarm-overview",
+        name: th.tr("Overview"),
+        icon: &icon::ROWS_2,
+    });
+    specs.push(PanelTab {
+        key: "swarm-automations",
+        name: th.tr("Automations"),
+        icon: &icon::CLOCK,
+    });
     // Artifacts (H5)
     let batch = s.hub.open.as_ref().is_some_and(|project| {
         s.batch_shown(project, &ftll_protocol::swarm::Owner::Project)
@@ -551,7 +562,8 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
         });
     }
     let on = if batch {
-        // Hub finish (H11): the crumb follows the five tabs.
+        7
+    } else if s.viewing_project_overview() {
         5
     } else if s.artifacts_hide_chat() {
         4
@@ -565,8 +577,8 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
     };
     // Artifacts (H5): the tabs beside a docked right panel name only the open one.
     // Hub finish (H11): or the chat column is too narrow for five names (a wide split).
-    let compact = s.git.open || width < TABS_FULL;
-    let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| match n {
+    let compact = s.git.open || width < TABS_FULL * th.text_scale.max(1.);
+    let wire = |tab: El, n| match n {
         0 => tab.on_press(|s: &mut State| {
             s.close_batch();
             s.close_artifacts();
@@ -595,15 +607,55 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
             s.show_threads(false);
             s.open_artifacts();
         }),
+        5 => tab.on_press(State::show_project_overview),
+        6 => tab.on_press(|s: &mut State| s.open_automations(s.hub.open.clone())),
         // Motion (A1): the open batch's crumb; it is where you are.
         _ => tab,
-    })
+    };
+    let strip = if compact {
+        parts::panel_tabs(th, &specs, on, true, wire)
+    } else {
+        let p = ftll_design::theme::brand::palette(th);
+        let mut strip = row().role("tablist").gap(22.).center_y();
+        for n in [5, 1, 2, 3, 4, 6, 0, 7] {
+            let Some(spec) = specs.get(n) else { continue };
+            let selected = on == n;
+            let tab = row()
+                .key(format!("panel-tab-{}", spec.key))
+                .role("tab")
+                .label(spec.name)
+                .checked(selected)
+                .hit()
+                .focusable(true)
+                .h(54.)
+                .center_y()
+                .child(
+                    text::line(
+                        th,
+                        spec.name,
+                        ftll_design::theme::brand::geist(14., if selected { 550. } else { 400. }, 21.),
+                    )
+                    .color(if selected {
+                        p.foreground
+                    } else {
+                        p.muted_foreground
+                    }),
+                );
+            let tab = if selected {
+                tab.border_sides([0., 0., 2., 0.], p.foreground)
+            } else {
+                motion::hover(tab, p.accent)
+            };
+            strip = strip.child(motion::between(wire(tab, n)));
+        }
+        strip
+    }
     .key("hub-tabs");
     row()
         .key("hub-tabs-head")
         .w_full()
-        .h(size::BAR)
-        .px(space::X2)
+        .h(if compact { size::BAR } else { 54. })
+        .px(if compact { space::X2 } else { 24. })
         .center_y()
         .border_sides(glass::BOTTOM, th.line)
         .child(strip)
@@ -613,7 +665,7 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
 
 // Hub finish (H11)
 /// The chat column's width the five tabs need with their names.
-const TABS_FULL: f32 = 470.0;
+const TABS_FULL: f32 = 740.0;
 
 /// The words for who made a revision.
 fn by(actor: Actor) -> &'static str {

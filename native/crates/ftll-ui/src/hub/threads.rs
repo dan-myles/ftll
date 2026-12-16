@@ -1,7 +1,7 @@
-//! A swarm's Threads tab (H11): every thread of its project but its orchestrator's, in five groups,
+//! A swarm's Threads tab (H11): every thread of its project but its orchestrator's, in six groups,
 //! most urgent first: waiting on you, working, idle, with a reminder set, and settled. A thread is
 //! in exactly one, settled first: a settled thread waiting on you is settled until new activity
-//! wakes it. Archived threads are left out. Pressing a row opens the thread.
+//! wakes it. Archived threads start folded. Pressing a row opens the thread.
 //!
 //! The groups are read from the shell's threads and placements the app already holds, so the tab
 //! asks the commander for nothing.
@@ -17,7 +17,8 @@ use rune::{El, GrowthSpec, ScrollSpec, col, row};
 
 use super::overview::{ago, quiet};
 use crate::app::State;
-use crate::theme::{Status, Theme, icon, motion, parts, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, size, space, text};
+use ftll_design::theme::brand::{self, palette};
 
 /// Rows a group lists before the rest are counted.
 const LISTED: usize = 40;
@@ -30,7 +31,7 @@ pub struct ThreadsUi {
     pub open: std::collections::HashSet<Group>,
 }
 
-/// The five groups, in the order the tab draws them.
+/// The groups, in the order the tab draws them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Group {
     Waiting,
@@ -38,15 +39,17 @@ pub enum Group {
     Idle,
     Reminder,
     Settled,
+    Archived,
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [
+    pub const ALL: [Group; 6] = [
         Group::Waiting,
         Group::Working,
         Group::Idle,
         Group::Reminder,
         Group::Settled,
+        Group::Archived,
     ];
 
     pub fn name(self) -> &'static str {
@@ -56,6 +59,7 @@ impl Group {
             Group::Idle => "Idle",
             Group::Reminder => "Reminder set",
             Group::Settled => "Settled",
+            Group::Archived => "Archived",
         }
     }
 
@@ -66,6 +70,7 @@ impl Group {
             Group::Idle => "idle",
             Group::Reminder => "reminder",
             Group::Settled => "settled",
+            Group::Archived => "archived",
         }
     }
 
@@ -76,24 +81,25 @@ impl Group {
             Group::Idle => &icon::MESSAGES_SQUARE,
             Group::Reminder => &icon::CLOCK,
             Group::Settled => &icon::CHECK,
+            Group::Archived => &icon::FILES,
         }
     }
 
     /// Settled starts folded: it is what is done.
     fn folded(self) -> bool {
-        self == Group::Settled
+        matches!(self, Group::Settled | Group::Archived)
     }
 
-    /// The group `thread` is in, or `None` when it is archived.
-    pub fn of(thread: &Thread) -> Option<Group> {
-        Some(match (thread.sidebar.shelf, thread.status) {
-            (Shelf::Archived, _) => return None,
+    /// The group shown for this thread.
+    pub fn of(thread: &Thread) -> Group {
+        match (thread.sidebar.shelf, thread.status) {
+            (Shelf::Archived, _) => Group::Archived,
             (Shelf::Settled, _) => Group::Settled,
             (_, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput) => Group::Waiting,
             (_, ThreadStatus::Running) => Group::Working,
             (Shelf::Snoozed { .. }, _) => Group::Reminder,
             _ => Group::Idle,
-        })
+        }
     }
 }
 
@@ -117,17 +123,15 @@ impl State {
 
     /// `project`'s threads in their groups, newest activity first in each, as their places in the
     /// shell's threads; its orchestrator's threads are left out.
-    pub fn swarm_threads(&self, project: &ProjectId) -> [Vec<usize>; 5] {
+    pub fn swarm_threads(&self, project: &ProjectId) -> [Vec<usize>; 6] {
         let hub = self.hub_of(project);
         let threads = &self.store.shell.threads;
-        let mut groups: [Vec<usize>; 5] = Default::default();
+        let mut groups: [Vec<usize>; 6] = Default::default();
         for (at, thread) in threads.iter().enumerate() {
             if &thread.project != project || hub.is_some_and(|hub| hub.is_pm(&thread.id)) {
                 continue;
             }
-            if let Some(group) = Group::of(thread) {
-                groups[group as usize].push(at);
-            }
+            groups[Group::of(thread) as usize].push(at);
         }
         for group in &mut groups {
             group.sort_by(|&a, &b| {
@@ -145,7 +149,7 @@ fn mark(group: Group, thread: &Thread) -> Option<Status> {
     match group {
         Group::Waiting => Some(Status::Waiting),
         Group::Working => Some(Status::Running),
-        Group::Settled => Some(Status::Done),
+        Group::Settled | Group::Archived => Some(Status::Done),
         Group::Idle | Group::Reminder => (thread.status == ThreadStatus::Failed).then_some(Status::Failed),
     }
 }
@@ -321,20 +325,40 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
         thread.title.as_str()
     };
     let words = meta(s, thread, group);
-    let row = parts::two_line_row(
-        th,
-        &format!("hub-thread-{}", thread.id),
-        title,
-        mark(group, thread),
-        text::clipped(th, words.clone(), text::FIGURE).color(if group == Group::Waiting {
-            th.ink2
+    let p = palette(th);
+    let mut details = vec![words.clone()];
+    if group != Group::Reminder {
+        details.push(ago(s.sidebar.now(), thread.updated_at));
+    }
+    let row = row()
+        .key(format!("hub-thread-{}", thread.id))
+        .w_full()
+        .min_h(if s.store.shell.by_agent(&thread.id) {
+            size::SWARM_AGENT
         } else {
-            th.ink3
-        }),
-        Some(ago(s.sidebar.now(), thread.updated_at)),
-    );
-    // A row of a list in the chat column, aligned with its own kind, as the Board's are.
-    let row = row.trace_name(ftll_design::audit::render::BOARD_ROW_TRACE);
+            size::SWARM_USER
+        })
+        .gap(13.)
+        .center_y()
+        .border_sides(glass::TOP, p.border)
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .gap(3.)
+                .child(text::clipped(th, title, brand::geist(15., 500., 23.)).color(p.foreground))
+                .child(
+                    text::clipped(th, details.join(" · "), brand::geist(13., 400., 20.))
+                        .color(p.muted_foreground),
+                ),
+        )
+        .child(parts::state(
+            th,
+            mark(group, thread).unwrap_or(Status::Idle),
+            th.tr(group.name()),
+        ));
+    let row = row.trace_name(ftll_design::audit::render::SWARM_THREAD_TRACE);
     motion::hover(
         motion::enter(row)
             .role("button")
@@ -350,6 +374,15 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
 /// threads: the rows are virtual, so a rebuild of the tab costs the rows in view (Q2).
 pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     let entries = Rc::new(entries(s, project));
+    let count = entries
+        .iter()
+        .map(|e| match e {
+            Entry::Heading(group, n) if *group != Group::Archived => *n,
+            _ => 0,
+        })
+        .sum::<usize>();
+    let name = super::project_name(s, project);
+    let p = palette(th);
     // The rows' keys change when the groups, their threads or their order do.
     let version = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -363,11 +396,11 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     let list = col()
         .key("hub-threads-rows")
         .w_full()
-        .max_w(720.0)
+        .max_w(940.0)
         .growth(GrowthSpec::default())
         .virtual_rows(
             entries.len(),
-            size::THREAD_TWO,
+            size::SWARM_AGENT,
             move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
             move |s: &State, i| match rows.get(i) {
                 Some(&entry) => col().w_full().child(entry_view(s, &theme, entry)),
@@ -390,9 +423,31 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .grow(1.0)
                 .shrink()
                 .h(0.0)
-                .px(space::X4)
+                .px(32.)
+                .pt(30.)
                 .pb(space::X5)
+                .gap(21.)
+                .items_center()
+                .fill(p.background)
                 .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(940.)
+                        .gap(4.)
+                        .child(
+                            text::line(th, th.tr("Threads"), brand::geist(32., 450., 40.))
+                                .color(p.foreground),
+                        )
+                        .child(
+                            text::line(
+                                th,
+                                localized!(th, "{name} · {count} threads", "{name} · {count} hilos"),
+                                brand::BODY,
+                            )
+                            .color(p.muted_foreground),
+                        ),
+                )
                 .child(list),
         )
 }

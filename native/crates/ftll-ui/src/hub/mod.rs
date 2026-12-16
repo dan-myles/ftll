@@ -3,8 +3,8 @@
 //!
 //! - A project with its hub on is one row in the sidebar's Swarms section
 //!   ([`crate::sidebar::orchestrators`]), filled here from the commander's `subscribe_hub` stream.
-//! - Pressing it opens the swarm's page in the main column: the [`overview`] on the left, the
-//!   orchestrator's chat (its PM thread, the ordinary thread view) beside it.
+//! - The project workspace opens the full overview or the orchestrator's chat with a
+//!   resizable overview on its right.
 //! - A project's menu starts or stops its swarm. Stopping keeps its data and threads.
 //! - Over the chat, tabs switch it with the swarm's [`memory`] (H2).
 //!
@@ -28,9 +28,11 @@ pub mod outbox;
 pub mod overview;
 pub mod scenes;
 // Hub finish (H11)
+mod activity;
 pub mod settings;
 pub mod threads;
 pub mod turn;
+mod workspace;
 
 #[cfg(test)]
 mod tests;
@@ -49,26 +51,31 @@ pub fn overview_width(window: f32) -> f32 {
     (window * 0.23).round().clamp(size::SIDEBAR, 340.0)
 }
 
-// Hub finish (H11)
-/// The overview's width as the user dragged it, kept to the page: never narrower than the
-/// sidebar, never past 45% of the window, so the chat keeps its measure.
-pub fn split_width(s: &State, window: f32) -> f32 {
-    let max = (window * 0.45).max(size::SIDEBAR);
-    s.hub
-        .split
-        .unwrap_or_else(|| overview_width(window))
-        .clamp(size::SIDEBAR, max)
+/// The overview is on the chat's right. Reserve space for the composer even
+/// when the user drags it to the widest position.
+fn split_limit(s: &State, window: f32) -> f32 {
+    (window - s.side_width() - 388.).clamp(size::SIDEBAR, 712.)
 }
 
-/// The split's grip: the overview's right edge drags its width.
+pub fn split_width(s: &State, window: f32) -> f32 {
+    let limit = split_limit(s, window);
+    let preferred = if s.hub.memory.open || s.hub.board.shown || s.hub.batches.open.is_some() {
+        overview_width(window)
+    } else {
+        (window - s.side_width() - 486.).min(614.)
+    };
+    s.hub.split.unwrap_or(preferred).clamp(size::SIDEBAR, limit)
+}
+
+/// The same grip resizes a left-hand index or the right-hand overview.
 const GRIP: f32 = 6.0;
 
-fn split_grip(th: &Theme, width: f32, window: f32) -> El {
+fn split_grip(th: &Theme, width: f32, window: f32, right: bool) -> El {
     rune::el()
         .key("hub-split-grip")
         .role("separator")
         .label(th.tr("Drag to resize the overview"))
-        .absolute(width - GRIP / 2.0, 0.0)
+        .absolute(if right { 0. } else { width - GRIP }, 0.)
         .w(GRIP)
         .h_full()
         .hit()
@@ -77,8 +84,9 @@ fn split_grip(th: &Theme, width: f32, window: f32) -> El {
             move |s: &mut State, d: &mut rune::Drag, _: &mut rune::Tx| match d.phase {
                 rune::Phase::Down => d.data = width,
                 rune::Phase::Move => {
-                    let max = (window * 0.45).max(size::SIDEBAR);
-                    s.hub.split = Some((d.data + d.dx).clamp(size::SIDEBAR, max).round());
+                    let max = split_limit(s, window);
+                    let delta = if right { -d.dx } else { d.dx };
+                    s.hub.split = Some((d.data + delta).clamp(size::SIDEBAR, max).round());
                 }
                 rune::Phase::Up => {}
             },
@@ -88,6 +96,7 @@ fn split_grip(th: &Theme, width: f32, window: f32) -> El {
 /// What the swarm page holds between frames.
 #[derive(Debug, Default)]
 pub struct HubUi {
+    workspace: workspace::Page,
     /// The project whose swarm page shows in the main column.
     pub open: Option<ProjectId>,
     /// Wakes (`hub-wake-<id>`) and wake turns (`wake-<item>`) shown with all their events.
@@ -196,6 +205,7 @@ impl State {
 
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
+        self.hub.workspace = workspace::Page::Chat;
         // Swarms on the rail (B1): one screen in the main column at a time.
         self.swarms.open = false;
         self.machines.open = false;
@@ -246,8 +256,28 @@ impl State {
         self.send(Command::Hub(hub::Command::Disable { project }));
     }
 
-    /// Lets a swarm the circuit breaker stopped run again.
+    fn pause_swarm(&mut self, project: ProjectId, paused: bool, expected_revision: u64) {
+        self.send(Command::Hub(hub::Command::Pause {
+            project,
+            paused,
+            expected_revision,
+        }));
+    }
+
+    /// The palette resumes one hold at a time. A manual hold never clears an alert.
     pub fn resume_swarm(&mut self, project: ProjectId) {
+        if let Some(hub) = self.hub_of(&project)
+            && hub.paused
+        {
+            let revision = hub.pause_revision;
+            self.pause_swarm(project, false, revision);
+        } else {
+            self.reset_swarm(project);
+        }
+    }
+
+    /// Lets a swarm the circuit breaker stopped run again.
+    fn reset_swarm(&mut self, project: ProjectId) {
         self.send(Command::Hub(hub::Command::Reset { project }));
     }
 
@@ -327,6 +357,7 @@ pub fn display(hub: &Hub) -> (Status, &'static str) {
         (_, Some(alert)) if alert.kind == AlertKind::Failures => (Status::Waiting, "Stopped, waiting on you"),
         (_, Some(_)) | (HubState::Waiting, None) => (Status::Waiting, "Paused"),
         _ if waiting(hub) > 0 => (Status::Waiting, "Waiting on you"),
+        _ if hub.paused => (Status::Idle, "Paused"),
         (HubState::Working, None) => (Status::Running, "Working"),
         (HubState::Starting, None) => (Status::Idle, "Starting"),
         (HubState::Idle, None) => (Status::Idle, "Idle"),
@@ -468,6 +499,7 @@ fn chat_width(s: &State, project: &ProjectId, window: f32) -> f32 {
 fn chat_filter_shown(s: &State, project: &ProjectId) -> bool {
     s.hub_of(project)
         .is_some_and(|hub| hub.enabled && hub.pm.is_some() && s.selected == hub.pm)
+        && !s.viewing_project_overview()
         && !s.hub.threads.shown
         && !s.hub.board.shown
         // Batches (H10): nor while a batch's view takes the column.
@@ -485,6 +517,9 @@ pub fn beside(s: &State, window: f32) -> f32 {
         return overview_width(window);
     }
     let Some(project) = &s.hub.open else { return 0.0 };
+    if s.viewing_project_overview() || s.hub.threads.shown {
+        return 0.;
+    }
     if artifacts_open(s, project) {
         return if artifacts::view::index_shown(s, window) {
             artifacts::view::INDEX
@@ -495,7 +530,7 @@ pub fn beside(s: &State, window: f32) -> f32 {
     split_width(s, window)
 }
 
-/// The swarm page: the overview, then the orchestrator's chat filling the rest.
+/// The project workspace, with an optional panel beside the selected tab.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     // Named swarms (H7): a named swarm's page on this frame.
     if s.open_captain_page().is_some() {
@@ -508,74 +543,84 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     if s.board_hides_chat() && !s.hub_of(project).is_some_and(|hub| hub.enabled) {
         return board::view::view(s, th, project);
     }
-    row()
-        .key("hub")
-        .role("main")
-        .label(th.tr("Swarm"))
+    if let Some(hub) = s.hub_of(project) {
+        if !hub.enabled {
+            return start(s, th, project);
+        }
+        if s.viewing_project_overview() || s.hub.threads.shown {
+            let body = if s.hub.threads.shown {
+                threads::view(s, th, project)
+            } else {
+                workspace::view(s, th, hub)
+            };
+            return rune::col()
+                .key("hub")
+                .role("main")
+                .label(th.tr("Swarm"))
+                .grow(1.)
+                .shrink()
+                .w_full()
+                .h(0.)
+                .child(memory::tabs(s, th, window.0 - s.side_width()))
+                .child(motion::screen(body));
+        }
+    }
+    let right = !artifacts_open(s, project)
+        && !memory_open(s, project)
+        && !s.hub.board.shown
+        && s.batch_shown(project, &ftll_protocol::swarm::Owner::Project)
+            .is_none();
+    let panel = (!artifacts_open(s, project) || artifacts::view::index_shown(s, window.0)).then(|| {
+        // Memory (H2): while its tab is open, the memory's index takes the overview's place.
+        let (column, width) = if artifacts_open(s, project) {
+            (artifacts::view::list(s, th), artifacts::view::INDEX)
+        } else if memory_open(s, project) {
+            (memory::list(s, th), split_width(s, window.0))
+        } else {
+            (overview::view(s, th, project), split_width(s, window.0))
+        };
+        // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
+        let resizable = !artifacts_open(s, project);
+        motion::screen(column)
+            .w(width)
+            .h_full()
+            .border_sides(if right { glass::LEFT } else { glass::RIGHT }, th.line)
+            // Drag the inner edge to resize the panel.
+            .children(resizable.then(|| split_grip(th, width, window.0, right)))
+    });
+    let body = rune::col()
+        .key("hub-chat")
         .grow(1.0)
         .shrink()
-        .w_full()
-        .h(0.0)
-        // Artifacts (H5): the index, narrower than the overview, while the window is wide and
-        // the review view is off; otherwise the reader's title picks.
+        .w(0.0)
+        .h_full()
+        // Memory (H2) and Board: Chat, Memory and Board tabs over a started swarm.
         .children(
-            (!artifacts_open(s, project) || artifacts::view::index_shown(s, window.0)).then(|| {
-                // Memory (H2): while its tab is open, the memory's index takes the overview's place.
-                let (column, width) = if artifacts_open(s, project) {
-                    (artifacts::view::list(s, th), artifacts::view::INDEX)
-                } else if memory_open(s, project) {
-                    (memory::list(s, th), split_width(s, window.0))
-                } else {
-                    (overview::view(s, th, project), split_width(s, window.0))
-                };
-                // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
-                let resizable = !artifacts_open(s, project);
-                motion::screen(column)
-                    .w(width)
-                    .h_full()
-                    .border_sides(glass::RIGHT, th.line)
-                    // Hub finish (H11): its right edge drags the split.
-                    .children(resizable.then(|| split_grip(th, width, window.0)))
-            }),
+            s.hub_of(project)
+                .is_some_and(|h| h.enabled)
+                .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
         )
-        .child(
-            rune::col()
-                .key("hub-chat")
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .h_full()
-                // Memory (H2) and Board: Chat, Memory and Board tabs over a started swarm.
-                .children(
-                    s.hub_of(project)
-                        .is_some_and(|h| h.enabled)
-                        .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
-                )
-                // Motion (A1): a tab's page replacing another is a screen too.
-                .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
-                    start(th, project)
-                } else if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
-                    // Batches (H10)
-                    crate::captains::swarm::view(s, th, batch)
-                } else if s.hub.board.shown {
-                    board::view::view(s, th, project)
-                } else if artifacts_open(s, project) {
-                    // Artifacts (H5)
-                    artifacts::view::view(s, th, window.0)
-                } else if memory_open(s, project) {
-                    memory::view(s, th)
-                } else if s.hub.threads.shown {
-                    // Hub finish (H11): below the other tabs, as its tab reads.
-                    threads::view(s, th, project)
-                } else if s.selected.is_some() {
-                    crate::thread::view(s, th, window)
-                } else {
-                    rune::col()
-                        .key("hub-chat-waiting")
-                        .grow(1.0)
-                        .w_full()
-                        .center()
-                        .child(
+        // Motion (A1): a tab's page replacing another is a screen too.
+        .child(motion::screen(
+            if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
+                // Batches (H10)
+                crate::captains::swarm::view(s, th, batch)
+            } else if s.hub.board.shown {
+                board::view::view(s, th, project)
+            } else if artifacts_open(s, project) {
+                // Artifacts (H5)
+                artifacts::view::view(s, th, window.0)
+            } else if memory_open(s, project) {
+                memory::view(s, th)
+            } else if s.selected.is_some() {
+                crate::thread::view(s, th, window)
+            } else {
+                rune::col()
+                    .key("hub-chat-waiting")
+                    .grow(1.0)
+                    .w_full()
+                    .center()
+                    .child(
                         crate::theme::text::para(
                             th,
                             th.tr(
@@ -585,8 +630,21 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         )
                         .color(th.ink3),
                     )
-                })),
-        )
+            },
+        ));
+    let root = row()
+        .key("hub")
+        .role("main")
+        .label(th.tr("Swarm"))
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .h(0.0);
+    if right {
+        root.child(body).children(panel)
+    } else {
+        root.children(panel).child(body)
+    }
 }
 
 // Artifacts (H5)
@@ -605,36 +663,43 @@ fn memory_open(s: &State, project: &ProjectId) -> bool {
 }
 
 /// A swarm set up but never started: what it does, and the one way to begin.
-fn start(th: &Theme, project: &ProjectId) -> El {
+fn start(s: &State, th: &Theme, project: &ProjectId) -> El {
+    use ftll_design::theme::brand::{geist, palette};
+    let p = palette(th);
+    let name = project_name(s, project);
     let project = project.clone();
     rune::col()
         .key("hub-start-state")
-        .grow(1.0)
+        .grow(1.)
         .w_full()
+        .h(0.)
         .center()
+        .gap(16.)
+        .pb(40.)
+        .px(32.)
+        .fill(p.background)
         .child(
-            rune::col()
-                .w_full()
-                .max_w(440.0)
-                .px(space::X6)
-                .gap(space::X3)
-                .child(text::line(th, th.tr("Start a swarm"), text::TITLE).color(th.ink))
-                .child(
-                    text::para(
-                        th,
-                        th.tr(
-                            "An orchestrator plans the work toward this project's goal, launches agents on \
-                         your machines and wakes when they finish or need you. Its chat opens here.",
-                        ),
-                        text::READ,
-                    )
-                    .color(th.ink2),
-                )
-                .child(
-                    rune::row().pt(space::X2).child(
-                        crate::theme::button(th, "hub-start", th.tr("Start swarm"), parts::Tone::Primary)
-                            .on_press(move |s: &mut State| s.start_swarm(project.clone())),
-                    ),
+            text::para(
+                th,
+                localized!(th, "Start a swarm for {name}", "Inicia un enjambre para {name}"),
+                geist(30., 480., 45.),
+            )
+            .color(p.foreground),
+        )
+        .child(
+            text::para(
+                th,
+                localized!(
+                    th,
+                    "Describe the work. FTLL routes each task to an available agent and machine.",
+                    "Describe el trabajo. FTLL asigna cada tarea a un agente y un equipo disponibles."
                 ),
+                geist(15., 400., 23.),
+            )
+            .color(p.muted_foreground),
+        )
+        .child(
+            crate::theme::button(th, "hub-start", th.tr("Start swarm"), parts::Tone::Primary)
+                .on_press(move |s: &mut State| s.start_swarm(project.clone())),
         )
 }

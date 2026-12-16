@@ -48,9 +48,7 @@ pub(crate) fn hub() -> Hub {
         pause_revision: 0,
         state: HubState::Working,
         settings: Settings {
-            goal: Some(
-                "Ship the hub: a swarm per project that plans, delegates and wakes on its own.".into(),
-            ),
+            goal: Some("Ship the protocol split and event log".into()),
             ..Settings::default()
         },
         pm: Some(PM.into()),
@@ -329,6 +327,11 @@ fn chat(s: &mut State) {
 
 fn base(s: &mut State, hub: Hub) {
     crate::scenes::projects(s);
+    for (id, minutes) in [("t-stream", 14), ("t-sqlite", 12), ("t-proto", 10)] {
+        if let Some(t) = s.store.shell.threads.iter_mut().find(|t| t.id.as_str() == id) {
+            t.created_at = SCENE_EPOCH - minutes * 60_000;
+        }
+    }
     s.store.shell.threads.push(pm_thread());
     s.sidebar.clock = Some(SCENE_EPOCH);
     with_hubs(s, vec![hub]);
@@ -391,7 +394,72 @@ pub fn all_activity(s: &mut State) {
 pub fn split(s: &mut State) {
     page(s);
     crate::queue::scenes::swarm_ask(s);
-    s.hub.split = Some(460.0);
+    s.hub.split = Some(712.0);
+}
+
+pub fn overview(s: &mut State) {
+    page(s);
+    // The user has opened these threads, so the chart has run intervals, not just wake times.
+    for (id, intervals) in [
+        ("t-stream", [(14, 11), (9, 6), (5, 0)]),
+        ("t-sqlite", [(12, 9), (8, 6), (4, 1)]),
+        ("t-proto", [(10, 9), (8, 5), (3, 0)]),
+    ] {
+        let Some(thread) = s.store.shell.thread(&id.into()).cloned() else {
+            continue;
+        };
+        let runs = intervals
+            .into_iter()
+            .enumerate()
+            .map(|(i, (start, end))| Run {
+                id: format!("{id}-{i}").as_str().into(),
+                thread: thread.id.clone(),
+                status: if end == 0 {
+                    RunStatus::Running
+                } else {
+                    RunStatus::Completed
+                },
+                started_at: SCENE_EPOCH - start * 60_000,
+                ended_at: (end > 0).then_some(SCENE_EPOCH - end * 60_000),
+            })
+            .collect();
+        s.apply(Update::Stream {
+            topic: Topic::Thread(thread.id.clone()),
+            item: StreamItem::Thread(ThreadSnapshot {
+                seq: Seq(6),
+                thread,
+                runs,
+                items: vec![],
+                log: None,
+                queue: vec![],
+                usage: None,
+                session_from: None,
+                undelivered: vec![],
+            }),
+        });
+    }
+    crate::queue::scenes::swarm_ask(s);
+    s.show_project_overview();
+}
+
+pub fn paused(s: &mut State) {
+    overview(s);
+    s.store.hubs.hubs[0].paused = true;
+}
+
+pub fn decision(s: &mut State) {
+    overview(s);
+    s.inspect_question("notice:n:merge");
+}
+
+pub fn activity(s: &mut State) {
+    overview(s);
+    s.hub.workspace = super::workspace::Page::Activity { tools_only: false };
+}
+
+pub fn tools(s: &mut State) {
+    overview(s);
+    s.hub.workspace = super::workspace::Page::Activity { tools_only: true };
 }
 
 /// The project's threads beside its orchestrator: the three agents it launched, and three of
