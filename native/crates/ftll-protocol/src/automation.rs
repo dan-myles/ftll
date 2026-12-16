@@ -343,11 +343,13 @@ impl BatchAction {
             .iter()
             .map(|item| match item {
                 serde_json::Value::String(key) => Ok(ItemSpec {
+                    project: None,
                     key: key.clone(),
                     input: None,
                     brief: None,
                 }),
                 serde_json::Value::Number(n) => Ok(ItemSpec {
+                    project: None,
                     key: n.to_string(),
                     input: None,
                     brief: None,
@@ -357,6 +359,9 @@ impl BatchAction {
                 other => Err(format!("an item is a key or an object, not {other}")),
             })
             .collect::<Result<Vec<_>, _>>()?;
+        if items.iter().any(|item| item.project.is_some()) {
+            return Err("a webhook cannot select a batch repository".into());
+        }
         Ok(BatchAction {
             items,
             items_from: None,
@@ -389,6 +394,7 @@ impl BatchAction {
         let mut probe = self.clone();
         if probe.items.is_empty() {
             probe.items = vec![ItemSpec {
+                project: None,
                 key: "item".into(),
                 input: None,
                 brief: probe.brief.trim().is_empty().then(|| "brief".into()),
@@ -744,6 +750,7 @@ mod tests {
         assert!(from_hook.with_payload("nope").unwrap_err().contains("JSON"));
         let too_wide = BatchAction {
             items: vec![ItemSpec {
+                project: None,
                 key: "a".into(),
                 input: None,
                 brief: None,

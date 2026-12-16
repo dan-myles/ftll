@@ -317,7 +317,8 @@ use serde::{Deserialize, Serialize};
 /// 126: Construct can pause until a specific instant.
 /// 127: U7, per-login allowances through `account.usage` and `credentials.usage`.
 /// 128: show individual PR checks and reviewers, and select a base branch on creation.
-pub const PROTOCOL_VERSION: u32 = 128;
+/// 129: Named swarm repository attachments, per-item batch targets and project swarm pause.
+pub const PROTOCOL_VERSION: u32 = 129;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

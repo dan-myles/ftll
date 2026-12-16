@@ -115,6 +115,7 @@ async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
         items: KEYS
             .iter()
             .map(|key| ItemSpec {
+                project: None,
                 key: (*key).into(),
                 input: None,
                 brief: None,
@@ -479,6 +480,7 @@ async fn a_comparison_runs_the_same_prompt_in_two_separate_worktrees() {
         title: "Compare replies".into(),
         brief: "{input}".into(),
         items: vec![ItemSpec {
+            project: None,
             key: "Compare".into(),
             input: Some("Reply with exactly COMPARED. No tools.".into()),
             brief: None,
@@ -557,6 +559,7 @@ async fn a_real_batch_reviews_one_result_and_reports_both_answers() {
         title: "Check a sum".into(),
         brief: "Calculate 15 + 27. Reply with the number alone without using any tools.".into(),
         items: vec![ItemSpec {
+            project: None,
             key: "sum".into(),
             input: None,
             brief: None,

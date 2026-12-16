@@ -58,6 +58,10 @@ const TRANSFER_STEP: Cover = Excluded(
 pub const COMMANDS: &[(&str, Cover)] = &[
     ("project.add", Action("project", "add")),
     // Batches (H10): typed, so a thread's batch belongs to its own swarm.
+    (
+        "captain.repositories",
+        Excluded("only a person may extend the set of repositories a swarm can use"),
+    ),
     ("swarm.launch", Action("swarm", "launch")),
     ("swarm.cancel", Action("swarm", "cancel")),
     ("swarm.report", Action("swarm", "report")),

@@ -420,6 +420,7 @@ fn assign(
         title: format!("Cleanup for issue #{seq}"),
         brief,
         items: vec![ItemSpec {
+            project: None,
             key: format!("Fix issue #{seq}"),
             input: None,
             brief: None,

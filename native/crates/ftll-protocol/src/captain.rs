@@ -167,6 +167,11 @@ pub struct DriveRevision {
 /// One captain as clients see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Captain {
+    /// Additional repositories a person attached for batch tasks. The home project is implicit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<ProjectId>,
+    #[serde(default)]
+    pub repository_revision: u64,
     pub id: CaptainId,
     pub project: ProjectId,
     pub name: String,
@@ -265,6 +270,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runs_on: Option<RunsOn>,
     },
+    /// A person changes the additional repositories this swarm can work in.
+    #[serde(rename = "captain.repositories")]
+    Repositories {
+        captain: CaptainId,
+        projects: Vec<ProjectId>,
+        expected_revision: u64,
+    },
     /// Stop its loop and hide it. Everything stays; `captain.restore` picks it up.
     #[serde(rename = "captain.archive")]
     Archive { captain: CaptainId },
@@ -320,6 +332,7 @@ impl Command {
             Command::Create { captain, .. }
             | Command::Promote { captain, .. }
             | Command::Configure { captain, .. }
+            | Command::Repositories { captain, .. }
             | Command::Archive { captain }
             | Command::Restore { captain }
             | Command::Demote { captain }
@@ -395,6 +408,12 @@ pub enum Event {
         name: String,
         settings: Settings,
         runs_on: RunsOn,
+    },
+    #[serde(rename = "captain.repositories_changed")]
+    RepositoriesChanged {
+        captain: CaptainId,
+        projects: Vec<ProjectId>,
+        revision: u64,
     },
     #[serde(rename = "captain.archived")]
     Archived { captain: CaptainId },

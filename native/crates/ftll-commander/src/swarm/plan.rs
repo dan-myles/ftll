@@ -35,6 +35,7 @@ pub enum Job {
         model: Option<String>,
         machine: MachineId,
         worktree: bool,
+        single_repository: bool,
     },
     /// Send an item's thread its brief.
     Brief {
@@ -214,10 +215,11 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
         if working >= batch.max_parallel {
             break;
         }
-        let Some(machine) = pick(core, batch, fleet)? else {
+        let Some(machine) = pick(core, batch, &item.project, fleet)? else {
             // No machine to put it on now: looked at again shortly, and when one comes.
             plan.at(now + RETRY_MS);
-            break;
+            // A different repository may already have a free checkout.
+            continue;
         };
         let changed = core.conn().execute(
             "UPDATE swarm_items SET state = 'starting', machine = ?4, started = coalesce(started, ?5)
@@ -233,6 +235,8 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
             plan.changed = true;
         }
     }
+    // A cross-repository batch must not expand any one task into a grouped workspace.
+    let single_repository = rows.iter().any(|item| item.project != batch.project);
     // The steps of every item starting.
     for item in rows.iter().filter(|i| i.state == ItemState::Starting) {
         match (&item.thread, &item.machine) {
@@ -240,11 +244,12 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
                 batch: batch.id.clone(),
                 idx: item.idx,
                 attempt: item.attempt,
-                project: batch.project.clone(),
+                project: item.project.clone(),
                 title: title(batch, item),
                 model: item.model.clone(),
                 machine: machine.clone(),
                 worktree: batch.worktree,
+                single_repository,
             }),
             (Some(thread), _) if !item.briefed => plan.jobs.push(Job::Brief {
                 batch: batch.id.clone(),
@@ -275,13 +280,22 @@ fn title(batch: &Row, item: &ItemRow) -> String {
 }
 
 /// The least busy online machine this batch may use that holds a checkout of its project.
-fn pick(core: &Core, batch: &Row, fleet: &Fleet) -> crate::Result<Option<MachineId>> {
-    let held = core.checkouts(&batch.project)?;
+fn pick(core: &Core, batch: &Row, project: &ProjectId, fleet: &Fleet) -> crate::Result<Option<MachineId>> {
+    let held = core.checkouts(project)?;
     let allowed = super::held_to(core, batch)?;
     Ok(held
         .into_iter()
         .filter(|h| h.online && fleet.is_online(&h.machine))
         .filter(|h| allowed.as_ref().is_none_or(|a| a.contains(&h.machine)))
+        .filter(|h| {
+            core.place(
+                project,
+                &Place::Machine {
+                    machine: h.machine.clone(),
+                },
+            )
+            .is_ok()
+        })
         .min_by_key(|h| {
             let ours = fleet.ours.get(&h.machine).copied().unwrap_or_default();
             (h.running.max(ours), ours, h.machine.clone())
@@ -511,9 +525,16 @@ fn done(core: &mut Core, batch: &Row, item: &ItemRow, thread: &ThreadId, now: Mi
             && let Some((key, brief)) = next
         {
             tx.execute(
-                "INSERT INTO swarm_items (batch, idx, key, model, brief, state)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'queued')",
-                params![item.batch.as_str(), item.idx + offset, key, item.model, brief],
+                "INSERT INTO swarm_items (batch, idx, key, model, brief, state, project)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)",
+                params![
+                    item.batch.as_str(),
+                    item.idx + offset,
+                    key,
+                    item.model,
+                    brief,
+                    item.project.as_str()
+                ],
             )?;
         }
         Ok(())
@@ -599,6 +620,9 @@ fn report(
         }
         text.push_str(&format!(" · {}\n\n", item.state.name()));
         let mut meta = Vec::new();
+        if item.project != batch.project {
+            meta.push(format!("project {}", item.project));
+        }
         if let Some(machine) = &item.machine {
             meta.push(format!("on {machine}"));
         }
@@ -620,7 +644,7 @@ fn report(
             _ => text.push_str("No answer.\n"),
         }
         if let Some(thread) = &item.thread {
-            let made = artifacts(conn, &batch.project, thread)?;
+            let made = artifacts(conn, &item.project, thread)?;
             if !made.is_empty() {
                 text.push_str(&format!("\nArtifacts: {}\n", made.join(", ")));
             }
@@ -725,7 +749,12 @@ fn retryable(code: ErrorCode) -> bool {
 }
 
 /// The item a step was for, as it stands, if that step still applies to it.
-fn current(core: &Core, batch: &BatchId, idx: u32, attempt: u32) -> crate::Result<Option<(Row, ItemRow)>> {
+pub(super) fn current(
+    core: &Core,
+    batch: &BatchId,
+    idx: u32,
+    attempt: u32,
+) -> crate::Result<Option<(Row, ItemRow)>> {
     let Some(row) = load(core.conn(), batch)? else {
         return Ok(None);
     };
@@ -769,6 +798,17 @@ pub fn record(
                 return Ok(true);
             }
             match outcome {
+                Ok(Reply::Thread { thread }) if thread.project != item.project => {
+                    give_up(
+                        core,
+                        &row,
+                        &item,
+                        "the worker was created in a different repository",
+                        false,
+                        now,
+                    )?;
+                    Ok(true)
+                }
                 Ok(Reply::Thread { thread }) => {
                     let id = thread.id.clone();
                     let captain = match &row.owner {
@@ -787,8 +827,8 @@ pub fn record(
                             params![id.as_str(), batch.as_str(), idx, attempt, now],
                         )?;
                         crate::feedback::cleanup::created(tx, batch, &id, now)?;
-                        // Its threads join its named swarm's.
-                        if let Some(captain) = &captain {
+                        // A task outside the home project never inherits access to the lead’s Drive or crew.
+                        if item.project == row.project && let Some(captain) = &captain {
                             tx.execute(
                                 "INSERT OR IGNORE INTO captain_crew (thread, captain, member, at) VALUES (?1, ?2, 1, ?3)",
                                 params![id.as_str(), captain.as_str(), now],

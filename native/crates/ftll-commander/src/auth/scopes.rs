@@ -162,6 +162,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Config(command) if command.changes() => Scope::Admin,
         Command::Config(_) => Scope::Read,
         // Named swarms (H7): reading a Drive needs `read`.
+        Command::Captain(ftll_protocol::captain::Command::Repositories { .. }) => Scope::Admin,
         Command::Captain(command) if !command.changes() => Scope::Read,
         // Batches (H10): reading a report needs `read`.
         Command::Swarm(command) if !command.changes() => Scope::Read,

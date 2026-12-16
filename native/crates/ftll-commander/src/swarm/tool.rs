@@ -37,20 +37,21 @@ fn batch_id(act: &Act) -> BatchId {
     BatchId(format!("batch-{hash:016x}"))
 }
 
-/// The items an agent gives: strings (keys) or objects `{key, input?, brief?}`.
+/// An item can name a repository already attached to this swarm.
 fn items(arguments: &Value) -> Result<Vec<ItemSpec>, String> {
     let Some(list) = arguments.get("items").and_then(Value::as_array) else {
-        return Err("Give `items`: a list of keys, or of {key, input, brief}.".into());
+        return Err("Give `items`: a list of keys, or of {key, project, input, brief}.".into());
     };
     list.iter()
         .map(|item| match item {
             Value::String(key) => Ok(ItemSpec {
+                project: None,
                 key: key.clone(),
                 input: None,
                 brief: None,
             }),
             Value::Object(_) => serde_json::from_value(item.clone())
-                .map_err(|error| format!("An item doesn't read as {{key, input, brief}}: {error}")),
+                .map_err(|error| format!("An item doesn't read as {{key, project, input, brief}}: {error}")),
             other => Err(format!("An item is a key or an object, not {other}")),
         })
         .collect()
@@ -250,17 +251,35 @@ async fn reach(
         }
         Agent::Thread(caller) => {
             let (wanted, project) = (batch.clone(), caller.project().clone());
+            let thread = caller.id().clone();
             let found = act
                 .commander
-                .read(move |core| super::load(core.conn(), &wanted))
+                .read(move |core| {
+                    let Some(row) = super::load(core.conn(), &wanted)? else {
+                        return Ok::<_, crate::Error>(false);
+                    };
+                    if row.project != project {
+                        return Ok(false);
+                    }
+                    let cross = super::items(core.conn(), &wanted)?
+                        .iter()
+                        .any(|item| item.project != project);
+                    Ok(!cross || belongs(&row.owner, crate::captain::part(core.conn(), &thread)?.as_ref()))
+                })
                 .await
                 .map_err(|error| ToolResult::error(format!("FTLL's construct failed: {error}")))?;
-            if found.is_none_or(|row| row.project != project) {
+            if !found {
                 return Err(ToolResult::error(format!("No batch {batch} in this project.")));
             }
         }
     }
     Ok(batch)
+}
+
+/// Results from another repository are for the owning swarm, not every thread at home.
+fn belongs(owner: &Owner, role: Option<&crate::captain::Part>) -> bool {
+    use crate::captain::Part;
+    matches!((owner, role), (Owner::Named { captain }, Some(Part::Captain(id) | Part::Crew(id))) if captain == id)
 }
 
 pub async fn status(act: &Act, arguments: &Value) -> Done {
@@ -277,9 +296,19 @@ pub async fn status(act: &Act, arguments: &Value) -> Done {
         }
     };
     let only = text(arguments, "batch").map(BatchId);
+    let thread = act.agent.thread().map(|caller| caller.id().clone());
     let listed = act
         .commander
-        .read(move |core| super::snapshot(core, core.now()))
+        .read(move |core| {
+            let mut batches = super::snapshot(core, core.now())?;
+            if let Some(thread) = thread {
+                let role = crate::captain::part(core.conn(), &thread)?;
+                batches.retain(|b| {
+                    b.items.iter().all(|item| item.project == b.project) || belongs(&b.owner, role.as_ref())
+                });
+            }
+            Ok::<_, crate::Error>(batches)
+        })
         .await;
     match listed {
         Ok(batches) => {

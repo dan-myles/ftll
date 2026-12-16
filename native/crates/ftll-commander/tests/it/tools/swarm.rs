@@ -83,6 +83,7 @@ async fn a_batch_over_two_satellites_holds_four_at_work_retries_a_lost_machines_
     // The first four start first, two on each machine, and run long enough to be caught there.
     let items: Vec<ItemSpec> = (0..12)
         .map(|i| ItemSpec {
+            project: None,
             key: format!("k{i}"),
             input: None,
             brief: (i < 4).then(|| "drip 600".to_owned()),

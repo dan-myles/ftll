@@ -23,6 +23,7 @@
 pub mod context;
 pub mod drive;
 pub mod inbox;
+mod repositories;
 pub mod wake;
 
 use std::collections::{HashMap, HashSet};
@@ -137,6 +138,9 @@ pub const CAPTAIN: Subject = Subject {
         at INTEGER NOT NULL
     );
     ",
+        // 2: repositories a person explicitly attached to this named swarm.
+        "ALTER TABLE captains ADD COLUMN repositories TEXT NOT NULL DEFAULT '[]';
+     ALTER TABLE captains ADD COLUMN repository_revision INTEGER NOT NULL DEFAULT 0;",
     ],
     legacy: &[],
 };
@@ -154,6 +158,8 @@ const IDLE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub id: CaptainId,
+    pub repositories: Vec<ProjectId>,
+    pub repository_revision: u64,
     pub project: ProjectId,
     pub name: String,
     pub settings: Settings,
@@ -180,7 +186,7 @@ pub(crate) fn count(value: i64) -> u32 {
 }
 
 const ROW: &str = "SELECT id, project, name, settings, runs_on, archived, thread, machine, model, session_started, \
-                   sessions, placing, failures, pm_failures, alert, created FROM captains";
+                   sessions, placing, failures, pm_failures, alert, created, repositories, repository_revision FROM captains";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -200,6 +206,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         pm_failures: count(r.get(13)?),
         alert: json_col(r.get(14)?),
         created: r.get(15)?,
+        repositories: json_col(Some(r.get(16)?)).unwrap_or_default(),
+        repository_revision: r.get(17)?,
     })
 }
 
@@ -395,6 +403,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Captai
         HubState::Idle
     };
     Ok(Captain {
+        repositories: row.repositories.clone(),
+        repository_revision: row.repository_revision,
         id: row.id.clone(),
         project: row.project.clone(),
         name: row.name.clone(),
@@ -711,6 +721,20 @@ pub fn apply(
                 Ok(())
             })
         }
+        wire::Command::Repositories {
+            projects,
+            expected_revision,
+            ..
+        } => {
+            return repositories::replace(
+                core,
+                request,
+                &held.ok_or_else(|| not_found(&id))?,
+                projects,
+                expected_revision,
+                now,
+            );
+        }
         wire::Command::Configure {
             name,
             settings: change,
@@ -781,6 +805,7 @@ pub fn apply(
                 // Gone already: a resend, or someone else's delete.
                 return Ok(());
             };
+            repositories::check_detach(core, &row, &[])?;
             let delete = matches!(command, wire::Command::Delete { .. });
             let threads = sessions(core.conn(), &id).map_err(RpcError::internal)?;
             events.push(if delete {

@@ -29,6 +29,8 @@ fn worker(id: &str, title: &str, status: ThreadStatus) -> Worker {
 /// A named swarm at work: three agents on studio, one waiting on you.
 pub fn captain() -> Captain {
     Captain {
+        repositories: Vec::new(),
+        repository_revision: 0,
         id: ID.into(),
         project: PROJECT.into(),
         name: "Parity".into(),

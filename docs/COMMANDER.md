@@ -926,7 +926,7 @@ The lead can declare a batch. The construct service distributes the items withou
 ```
 swarm.launch {
   project, owner: captain | pm | user,
-  items: [ { key, brief_vars } ],          // one per repo, file, ticket, or model
+  items: [ { key, project?, input?, brief? } ],  // one per repo, file, ticket, or model
   brief: "<template>",
   model: one | [list]                      // a list fans each item across models
   placement: any | [machines], max_parallel, worktree: true,
@@ -941,6 +941,26 @@ done, failed, needs you) that the UI shows as one row. When every item settles, 
 inbox event with the rollup. `collect: review` starts a reviewer thread per result using the
 project's review model. This replaces T3's client-side load balancing: placement is a construct
 function, used by every spawn.
+
+#### Batches across repositories
+
+A named swarm can own work that spans repositories. Its home project owns the batch,
+the report and the single inbox event. A person with admin access can attach other
+repositories to that swarm. The home project stays attached. The list has a revision
+so one device cannot silently overwrite a newer edit. Finish or cancel an active batch
+before removing a repository it uses.
+
+Each item can name one attached project. An omitted project means home. Construct checks
+every target before accepting any work. A project swarm can only target its own project.
+Agents can choose among existing attachments with `ftll_swarm launch`. A launch cannot
+change the list, and webhook payloads cannot choose a repository.
+
+When any item targets another repository, each worker gets a new worktree in just its
+target repository. Placement uses that repository’s checkouts, the swarm’s machine limits,
+and the machine’s thread role. The target project supplies its own model, trust and setup
+checks. A retry, later stage or review inherits the item’s project. The results return to
+the owning swarm. A worker in another repository does not join the home project’s crew
+or inherit its Drive access. Existing home-only launches keep their workspace choice.
 
 ### 3.6 Automations
 

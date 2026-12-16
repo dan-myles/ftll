@@ -75,6 +75,7 @@ pub fn batch_at(owner: Owner, t: f64) -> Batch {
                 ItemState::Queued
             };
             Item {
+                project: PROJECT.into(),
                 key: (*key).into(),
                 model: None,
                 state,
@@ -237,6 +238,7 @@ pub fn review_results(s: &mut State) {
         item.ended_at = Some(at(t));
         item.answer = Some("Updated the edition and ran the crate tests.".into());
         let reviewer = Item {
+            project: item.project.clone(),
             key: format!("Review #{} · {}", i + 1, item.key),
             state: ItemState::Queued,
             attempt: 1,

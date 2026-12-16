@@ -102,6 +102,9 @@ pub const SWARM: Subject = Subject {
     );
     CREATE INDEX swarm_threads_retired ON swarm_threads (retired) WHERE retired IS NOT NULL;
     ",
+        // 2: the target of an item survives restarts, new attempts and later stages.
+        "ALTER TABLE swarm_items ADD COLUMN project TEXT NOT NULL DEFAULT '';
+     UPDATE swarm_items SET project = (SELECT project FROM swarm_batches WHERE id = swarm_items.batch);",
     ],
     legacy: &[],
 };
@@ -227,6 +230,7 @@ pub fn running(conn: &rusqlite::Connection) -> crate::Result<Vec<Row>> {
 /// One row of `swarm_items`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemRow {
+    pub project: ProjectId,
     pub batch: BatchId,
     pub idx: u32,
     pub key: String,
@@ -244,7 +248,7 @@ pub struct ItemRow {
 }
 
 const ITEM: &str = "SELECT batch, idx, key, model, brief, state, attempt, machine, thread, briefed, started, ended, \
-                    note, answer FROM swarm_items";
+                    note, answer, project FROM swarm_items";
 
 fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemRow> {
     Ok(ItemRow {
@@ -262,6 +266,7 @@ fn item(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemRow> {
         ended: r.get(11)?,
         note: r.get(12)?,
         answer: r.get(13)?,
+        project: ProjectId(r.get(14)?),
     })
 }
 
@@ -297,6 +302,7 @@ fn captain_of(owner: &Owner) -> Option<&CaptainId> {
 
 fn wire_item(row: ItemRow) -> Item {
     Item {
+        project: row.project,
         key: row.key,
         model: row.model,
         state: row.state,
@@ -373,6 +379,7 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
             format!("no such project {}", launch.project),
         ));
     }
+    let mut attached = Vec::new();
     match &launch.owner {
         Owner::Named { captain } => {
             let Some(found) = crate::captain::load(core.conn(), captain).map_err(internal)? else {
@@ -382,8 +389,9 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
                 ));
             };
             if found.project != launch.project {
-                return Err(bad("a swarm's batches run in its own project"));
+                return Err(bad("the batch owner must match the swarm’s home project"));
             }
+            attached = found.repositories;
             if found.archived {
                 return Err(RpcError::new(
                     ErrorCode::Conflict,
@@ -403,17 +411,30 @@ fn check_launch(core: &Core, launch: &wire::Launch) -> Result<Vec<wire::Planned>
             }
         }
     }
-    if let Placement::Machines { machines } = &launch.placement {
-        let held = core.checkouts(&launch.project).map_err(internal)?;
-        if !held.iter().any(|h| machines.contains(&h.machine)) {
-            return Err(bad(format!(
-                "none of {} holds a checkout of this project",
-                machines
-                    .iter()
-                    .map(MachineId::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+    let mut checked = std::collections::HashSet::new();
+    for item in &planned {
+        if !checked.insert(&item.project) {
+            continue;
+        }
+        if item.project != launch.project {
+            if !attached.contains(&item.project) {
+                return Err(bad(
+                    "an item names a repository that is not attached to this swarm",
+                ));
+            }
+            let target = core.project(&item.project).map_err(internal)?;
+            if target.is_none_or(|p| p.sidebar.archived || p.sidebar.scratch || p.git == Some(false)) {
+                return Err(bad("an attached repository is unavailable for new threads"));
+            }
+        }
+        if let Placement::Machines { machines } = &launch.placement {
+            let held = core.checkouts(&item.project).map_err(internal)?;
+            if !held.iter().any(|h| machines.contains(&h.machine)) {
+                return Err(bad(format!(
+                    "no selected machine holds a checkout of {}",
+                    item.project
+                )));
+            }
         }
     }
     Ok(planned)
@@ -487,13 +508,13 @@ pub(crate) fn launch_with(
                 i64::from(launch.retry.failed),
                 collect,
                 models,
-                i64::from(launch.worktree),
+                i64::from(launch.worktree || planned.iter().any(|item| item.project != launch.project)),
                 now,
                 launch.retry.lost_after_s
             ],
         )?;
         let mut insert = tx.prepare(
-            "INSERT INTO swarm_items (batch, idx, key, model, brief, state) VALUES (?1, ?2, ?3, ?4, ?5, 'queued')",
+            "INSERT INTO swarm_items (batch, idx, key, model, brief, state, project) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6)",
         )?;
         for (idx, item) in planned.iter().enumerate() {
             insert.execute(params![
@@ -501,7 +522,8 @@ pub(crate) fn launch_with(
                 idx as i64,
                 item.key,
                 item.model,
-                item.brief
+                item.brief,
+                item.project.as_str()
             ])?;
         }
         assigned(tx)
@@ -698,18 +720,38 @@ pub async fn run(commander: Weak<Commander>) {
 /// Carries out one step and records how it went. Returns whether it went (false: back off).
 async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
     // Pause, cancellation or a repository setting may have changed since planning.
-    if let Job::Create { batch, .. } | Job::Brief { batch, .. } = &job {
-        let batch = batch.clone();
-        if !commander
-            .read(move |core| crate::feedback::cleanup::may_start(core.conn(), &batch))
-            .await
-            .unwrap_or(false)
-        {
+    if let Job::Create {
+        batch, idx, attempt, ..
+    }
+    | Job::Brief {
+        batch, idx, attempt, ..
+    } = &job
+    {
+        let (batch, idx, attempt) = (batch.clone(), *idx, *attempt);
+        let ready = commander
+            .read(move |core| {
+                Ok::<_, crate::Error>(
+                    plan::current(core, &batch, idx, attempt)?.is_some()
+                        && crate::feedback::cleanup::may_start(core.conn(), &batch)?,
+                )
+            })
+            .await;
+        if !ready.unwrap_or(false) {
             return false;
         }
     }
     let (request, command, delivery) = job.command();
-    let outcome = crate::server::router::command(commander, request, command, delivery).await;
+    let outcome = if matches!(
+        job,
+        Job::Create {
+            single_repository: true,
+            ..
+        }
+    ) {
+        crate::server::router::batch_thread(commander, request, command, delivery).await
+    } else {
+        crate::server::router::command(commander, request, command, delivery).await
+    };
     if let Err(error) = &outcome {
         tracing::info!(key = job.key(), %error, "a batch's step didn't go yet");
     }
@@ -731,18 +773,25 @@ async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
 
 /// How the swarm a batch belongs to says where its agents run, when it holds them to machines.
 pub(crate) fn held_to(core: &Core, row: &Row) -> crate::Result<Option<Vec<MachineId>>> {
-    if let Placement::Machines { machines } = &row.placement {
-        return Ok(Some(machines.clone()));
-    }
-    let Some(captain) = captain_of(&row.owner) else {
-        return Ok(None);
+    let requested = match &row.placement {
+        Placement::Machines { machines } => Some(machines.clone()),
+        Placement::Any => None,
     };
-    Ok(
-        crate::captain::load(core.conn(), captain)?.and_then(|found| match found.runs_on {
-            RunsOn::Machines { machines } => Some(machines),
-            RunsOn::Any => None,
-        }),
-    )
+    let Some(captain) = captain_of(&row.owner) else {
+        return Ok(requested);
+    };
+    let Some(found) = crate::captain::load(core.conn(), captain)? else {
+        return Ok(requested);
+    };
+    match found.runs_on {
+        RunsOn::Machines { mut machines } => {
+            if let Some(requested) = requested {
+                machines.retain(|machine| requested.contains(machine));
+            }
+            Ok(Some(machines))
+        }
+        RunsOn::Any => Ok(requested),
+    }
 }
 
 /// The inbox event a settled batch leaves in its swarm's inbox.

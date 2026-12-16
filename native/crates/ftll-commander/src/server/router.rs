@@ -226,7 +226,7 @@ async fn answer(
                 model,
                 workspace,
             };
-            thread_create(commander, id, command, &on, delivery).await
+            thread_create(commander, id, command, &on, delivery, false).await
         }
         // Agent tools
         Command::Tool(command) => crate::tools::ask::command(commander, id, command).await,
@@ -399,7 +399,7 @@ async fn routed(
                 command,
                 Command::ThreadCreate { .. } | Command::ThreadImport { .. }
             ) {
-                return thread_create(commander, id, command, &Place::Auto, delivery).await;
+                return thread_create(commander, id, command, &Place::Auto, delivery, false).await;
             }
             if matches!(command, Command::ProjectAttach { .. }) {
                 return Err(RpcError::new(
@@ -436,12 +436,40 @@ pub(crate) async fn home(commander: &Arc<Commander>) -> Result<MachineId, RpcErr
     commander.read(|core| core.home_machine()).await
 }
 
+/// A batch with tasks in separate repositories must never pull in a second project
+/// through the target’s saved workspace layout.
+pub(crate) async fn batch_thread(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let Command::Placement(placement::Command::ThreadCreate {
+        project,
+        title,
+        model,
+        workspace,
+        on,
+    }) = command
+    else {
+        return Err(internal("expected a batch thread"));
+    };
+    let command = Command::ThreadCreate {
+        project,
+        title,
+        model,
+        workspace,
+    };
+    thread_create(commander, id, command, &on, delivery, true).await
+}
+
 async fn thread_create(
     commander: &Arc<Commander>,
     id: RequestId,
     command: Command,
     on: &Place,
     delivery: Delivery,
+    single_repository: bool,
 ) -> Result<Reply, RpcError> {
     let (Command::ThreadCreate { project, .. } | Command::ThreadImport { project, .. }) = &command else {
         return Err(internal("not a thread.create"));
@@ -452,7 +480,10 @@ async fn thread_create(
     crate::repos::copy_for_thread(commander, &project, &on).await?;
     let machine = commander.read(move |core| core.place(&project, &on)).await?;
     // Settings and providers: the project's default model, and its providers turned off.
-    let command = crate::settings::thread_create(commander, command, &machine).await?;
+    let mut command = crate::settings::thread_create(commander, command, &machine).await?;
+    if single_repository && let Command::ThreadCreate { workspace, .. } = &mut command {
+        *workspace = ftll_protocol::WorkspaceChoice::NewWorktree { base: None };
+    }
     let reply = forward(commander, &machine, id, command, delivery).await?;
     settle(commander, &machine, reply).await
 }
