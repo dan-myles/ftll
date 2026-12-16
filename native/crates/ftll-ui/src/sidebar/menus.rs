@@ -127,7 +127,11 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         with(State::pop_out),
     ));
     if thread.sidebar.can.predates_forks {
-        entries.push(Entry::Heading(s.tr(crate::sidebar::PREDATES_FORKS).into()));
+        entries.push(Entry::Disabled {
+            key: "menu-fork-unavailable".into(),
+            label: localized!(s, "Fork unavailable", "Bifurcación no disponible"),
+            why: s.tr(crate::sidebar::PREDATES_FORKS).into(),
+        });
     } else if thread.sidebar.can.fork {
         entries.push(Entry::item("menu-fork", s.tr("Fork from here"), {
             let id = id.clone();

@@ -90,6 +90,29 @@ async fn organize(data: &Path, up: &Up, app: &mut Client, first: &Thread) {
     );
     assert_eq!(snapshot(app, id).await.thread.sidebar.shelf, Shelf::Pinned);
     println!("Pin moved the last thread to first. Release notes joined Launch week.");
+
+    let script = json!([
+        {"t":0.1,"key":"filter-threads","wait_s":60},
+        {"t":0.2,"focus_key":"thread-filter","wait_s":60},
+        {"t":0.3,"type":"type","text":"launch week","every":0.005},
+        {"t":0.5,"type":"move","key":format!("thread-{notes}"),"wait_s":60},
+        {"t":0.6,"type":"mark","name":"before"},
+        {"t":0.7,"type":"key","name":"Enter"},
+        {"t":0.8,"type":"move","key":format!("title-of-{notes}"),"wait_s":60},
+        {"t":0.9,"key":"thread-filter-close","wait_s":60},
+        {"t":1.0,"type":"move","key":format!("thread-{build}"),"wait_s":60},
+        {"t":1.1,"type":"mark","name":"after"}
+    ]);
+    let (filtered, restored) = run_desktop(data, up.addr, script).await;
+    let visible = |tree: &[serde_json::Value], key: String| {
+        tree.iter()
+            .any(|e| e["key"] == key && e["inert"] != true && e["exiting"] != true)
+    };
+    assert!(visible(&filtered, format!("thread-{notes}")));
+    assert!(!visible(&filtered, format!("thread-{build}")));
+    assert!(visible(&restored, format!("title-of-{notes}")));
+    assert!(visible(&restored, format!("thread-{build}")));
+    println!("Filtering by group kept Release notes. Return opened it and closing restored Build archive.");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

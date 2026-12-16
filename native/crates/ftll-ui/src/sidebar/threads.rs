@@ -101,19 +101,20 @@ impl Glance {
     }
 
     /// The state in words on a row's second line, for the states that need you: waiting and
-    /// failed. Working and stopped have only their mark; unread, its brighter title.
+    /// failed and interrupted. Working has its mark and unread has a brighter title.
     pub fn words(self, language: crate::theme::Language) -> Option<std::borrow::Cow<'static, str>> {
         match self {
-            Glance::NeedsApproval => Some(language.tr("Waits for approval").into()),
-            Glance::NeedsInput => Some(language.tr("Waits for an answer").into()),
-            Glance::Failed => Some(language.tr("Failed").into()),
+            Glance::NeedsApproval => Some(language.tr("Review approval").into()),
+            Glance::NeedsInput => Some(language.tr("Answer a question").into()),
+            Glance::Failed => Some(language.tr("Run failed").into()),
             Glance::Paused => Some(language.tr("Paused at usage limit").into()),
             // Resume at reset (U6)
             Glance::Resuming { at } => {
                 Some(localized!(language, "Resumes at {}", "Se reanuda a las {}", clock(at)).into())
             }
             // The mark says these well enough; the line keeps its room for what isn't drawn.
-            Glance::Running | Glance::Interrupted => None,
+            Glance::Interrupted => Some(language.tr("Interrupted").into()),
+            Glance::Running => None,
             Glance::Unread => None,
         }
     }
@@ -250,18 +251,23 @@ fn worktree_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
 }
 
-/// The machine `thread` runs on, when that says something: a commander reported one other than
-/// the machine this window talks to (the home machine). On one machine it is never shown.
-fn away_machine(s: &State, thread: &Thread) -> Option<String> {
+/// Home is implicit except when a row is shown outside its usual project list.
+pub(super) fn home(s: &State) -> Option<&ftll_protocol::MachineId> {
+    crate::machines::home(s).or(match &s.store.connection {
+        ftll_client::Connection::Connected { machine } => Some(machine),
+        _ => None,
+    })
+}
+
+pub(super) fn away_machine<'a>(s: &'a State, thread: &'a Thread) -> Option<&'a str> {
     let machine = thread.machine.as_ref()?;
-    // Fleet UI: the fleet names home and what a person called the machine.
-    if let Some(home) = crate::machines::home(s) {
-        return (home != machine).then(|| crate::machines::name_of(s, machine));
+    if s.sidebar.filter.is_none()
+        && !super::layout::away_from_project(&s.sidebar, thread)
+        && home(s) == Some(machine)
+    {
+        return None;
     }
-    match &s.store.connection {
-        ftll_client::Connection::Connected { machine: home } if home == machine => None,
-        _ => Some(machine.to_string()),
-    }
+    Some(crate::machines::machine(s, machine).map_or(machine.0.as_str(), |m| m.machine.display_name()))
 }
 
 /// What a row's second line says, left to right, before the time at its right end: the pull
@@ -281,7 +287,11 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
     };
     let mut items = Vec::new();
     // Working section (N1): which project, first.
-    if let Some(project) = working_project(s, thread) {
+    let mut machine = away_machine(s, thread);
+    if let Some(mut project) = working_project(s, thread) {
+        if let Some(name) = machine.take() {
+            project = format!("{project} · {name}");
+        }
         items.push(
             text::clipped(th, project, text::LIST_META)
                 .color(th.ink3)
@@ -335,10 +345,10 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
                 .shrink(),
         ));
     }
-    if let Some(machine) = away_machine(s, thread) {
+    if let Some(machine) = machine {
         items.push(item(
             &icon::SERVER,
-            machine.clone(),
+            machine.to_owned(),
             localized!(th, "On {machine}", "En {machine}"),
         ));
     }

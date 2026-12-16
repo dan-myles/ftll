@@ -222,6 +222,23 @@ pub fn statuses(s: &mut State) {
     s.selected = Some("t-unread".into());
 }
 
+pub fn filtered(s: &mut State) {
+    statuses(s);
+    for thread in &mut s.store.shell.threads {
+        let (title, machine) = match thread.id.0.as_str() {
+            "t-run" => ("Port the diff view", "stapler"),
+            "t-hero" => ("Compare the image diff", "forge"),
+            "t-rune" => ("Measure the diff on Metal", "forge"),
+            _ => continue,
+        };
+        thread.title = title.into();
+        thread.machine = Some(machine.into());
+    }
+    s.selected = Some("t-run".into());
+    s.sidebar.filter = Some(rune::TextEdit::new("diff"));
+    s.sidebar.list = Default::default();
+}
+
 pub fn menu(s: &mut State) {
     statuses(s);
     s.sidebar.menu = Some(MenuState::new(

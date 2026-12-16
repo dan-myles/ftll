@@ -148,6 +148,8 @@ pub(crate) fn built_fresh(s: &State) -> Index {
 pub fn structure(s: &State) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let (shell, sidebar) = (&s.store.shell, &s.sidebar);
+    threads::home(s).hash(&mut h);
+    sidebar.filter.as_ref().map(|e| &e.text).hash(&mut h);
     (
         sidebar.list.changes.get(),
         sidebar.limit_revision,
@@ -291,6 +293,14 @@ impl Keep {
         else {
             return None;
         };
+        if s.sidebar.filter.is_some()
+            && matches!(
+                record.event,
+                Event::ThreadRenamed { .. } | Event::ThreadTitled { .. }
+            )
+        {
+            return None;
+        }
         let thread = match &record.event {
             Event::RunStarted { run } => &run.thread,
             Event::RunFinished { thread, .. }
@@ -810,7 +820,8 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
         }
         return index;
     }
-    let swarms = !s.orchestrators.is_empty();
+    let filtering = s.sidebar.filter.is_some();
+    let swarms = !filtering && !s.orchestrators.is_empty();
     if swarms {
         push(
             &mut index,
@@ -830,26 +841,28 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     if shell.seq.is_none() {
         return index;
     }
-    push(
-        &mut index,
-        Item::Heading {
-            section: Section::Threads,
-            count: layout.groups.iter().map(layout::Group::len).sum(),
-            first: !swarms,
-        },
-        "row-projects-heading".into(),
-    );
-    if s.sidebar.folded.contains(&Section::Threads) {
-        return index;
+    if !filtering {
+        push(
+            &mut index,
+            Item::Heading {
+                section: Section::Threads,
+                count: layout.groups.iter().map(layout::Group::len).sum(),
+                first: !swarms,
+            },
+            "row-projects-heading".into(),
+        );
+        if s.sidebar.folded.contains(&Section::Threads) {
+            return index;
+        }
     }
-    if layout.projects.is_empty() {
+    if layout.projects.is_empty() || (filtering && layout.groups.is_empty()) {
         push(&mut index, Item::NoProjects, "row-no-projects".into());
     }
     let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_) | Head::Working | Head::Named(_));
     for (g, group) in layout.groups.iter().enumerate() {
         let head = group.head();
-        let collapsed = head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
-        let draggable = drags(&head);
+        let collapsed = !filtering && head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
+        let draggable = !filtering && drags(&head);
         let slot = index.heads.len();
         push(
             &mut index,
@@ -1065,6 +1078,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 s.store.shell.seq,
                 s.sidebar.limit_revision,
                 selected,
+                threads::away_machine(s, thread),
                 s.sidebar.drag.as_ref().map(threads::Dragging::position),
                 s.sidebar.clock,
                 s.sidebar.bare,
@@ -1105,6 +1119,14 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             super::section_heading(s, th, *section, *count, *first, actions)
         }
         Item::Swarm(o) => orchestrators::row(s, th, &s.orchestrators[*o]),
+        Item::NoProjects if s.sidebar.filter.is_some() => text::para(
+            th,
+            localized!(th, "No matching threads.", "No hay hilos que coincidan."),
+            text::UI,
+        )
+        .key("thread-filter-empty")
+        .color(th.ink3)
+        .padding(space::X2),
         Item::NoProjects => text::para(th, th.tr("Press + to add a repo."), text::UI)
             .key("no-projects")
             .color(th.ink3)

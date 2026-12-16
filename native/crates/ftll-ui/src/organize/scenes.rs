@@ -81,6 +81,24 @@ pub fn groups(s: &mut State) {
     s.sidebar.list = Default::default();
 }
 
+pub fn working_groups(s: &mut State) {
+    groups(s);
+    s.sidebar.working = true;
+    for thread in &mut s.store.shell.threads {
+        if thread.status == ftll_protocol::ThreadStatus::Running || thread.group.is_some() {
+            thread.machine = Some(
+                if thread.id.0 == "t-stream" {
+                    "stapler"
+                } else {
+                    "forge"
+                }
+                .into(),
+            );
+        }
+    }
+    s.sidebar.list = Default::default();
+}
+
 /// Adding a thread to a group: the groups there are, and a new name.
 pub fn group_dialog(s: &mut State) {
     groups(s);

@@ -1289,15 +1289,58 @@ fn field_text(rt: &Runtime<State>, key: &str) -> Option<String> {
 }
 
 #[test]
+fn filtering_reveals_collapsed_matches_and_tracks_title_changes_locally() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "project-header-p-site");
+    assert!(rt.find("thread-t-hero").is_none());
+    press(&mut rt, "filter-threads");
+    key(&mut rt, Key::Text("HERO".into()), Mods::default());
+    assert!(rt.find("thread-t-hero").is_some());
+    assert!(rt.find("thread-t-copy").is_none());
+    assert!(rt.find("project-header-p-ftll").is_none());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.selected.as_ref().unwrap().0, "t-hero");
+    rt.update(|s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(41),
+                at: 600,
+                event: Event::ThreadRenamed {
+                    thread: "t-hero".into(),
+                    title: "Banner variants".into(),
+                },
+            }),
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("thread-filter-empty").is_some());
+    press(&mut rt, "thread-filter");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("thread-filter").is_none());
+    assert!(rt.find("thread-t-hero").is_none());
+    assert!(rt.find("project-header-p-site").is_some());
+    assert!(
+        !recorder
+            .take()
+            .iter()
+            .any(|c| matches!(c, Command::ThreadSearch { .. }))
+    );
+}
+
+#[test]
 fn ime_composition_shows_in_every_sidebar_field() {
     let preedit = || rune::Ime::Preedit("かな".into(), Some((6, 6)), Vec::new());
-    for field in ["sidebar-search", "rename", "archive-query"] {
+    for field in ["sidebar-search", "rename", "archive-query", "thread-filter"] {
         let (mut rt, _) = runtime(scenes::sidebar_statuses);
         if field == "rename" {
             press(&mut rt, "thread-t-idle");
             key(&mut rt, Key::Function(2), Mods::default());
             rt.update(|s: &mut State, _| s.organize.rename = rune::TextEdit::default());
             frame(&mut rt);
+        }
+        if field == "thread-filter" {
+            press(&mut rt, "filter-threads");
         }
         if field == "archive-query" {
             press(&mut rt, "show-archived");

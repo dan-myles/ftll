@@ -43,7 +43,7 @@ use crate::widgets::MenuAt;
 use parts::BrandPlace;
 
 /// Why a thread from before forks were supported has no Fork.
-pub const PREDATES_FORKS: &str = "This thread started before forks were supported.";
+pub const PREDATES_FORKS: &str = "This conversation predates saved agent sessions.";
 
 /// What the sidebar's list shows: the rail's destinations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -117,6 +117,7 @@ pub struct Sidebar {
     /// A temporary subscription to the Copy menu's thread while it isn't selected.
     copy_watch: Option<ThreadId>,
     pub archive_query: TextEdit,
+    pub filter: Option<TextEdit>,
     pub(crate) regenerating: Option<(RequestId, ThreadId)>,
     pub(crate) title_error: Option<(ThreadId, String)>,
     pub confirm_delete: Option<ThreadId>,
@@ -463,6 +464,16 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     vec![
         projects::icon_button(
             th,
+            "filter-threads".into(),
+            &localized!(th, "Filter threads", "Filtrar hilos"),
+            icon::small(&icon::SEARCH, th.ink3),
+        )
+        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            s.sidebar.filter = Some(TextEdit::default());
+            tx.focus("thread-filter", true);
+        }),
+        projects::icon_button(
+            th,
             "group-toggle".into(),
             if by_time {
                 th.tr("Group by project")
@@ -505,7 +516,18 @@ fn version(s: &State, th: &Theme) -> u64 {
     )
         .hash(&mut h);
     // A TextEdit hashes everything it draws, IME composition included.
-    (&s.sidebar.archive_query, &s.sidebar.search.query).hash(&mut h);
+    (
+        &s.sidebar.filter,
+        &s.sidebar.archive_query,
+        &s.sidebar.search.query,
+    )
+        .hash(&mut h);
+    threads::home(s).hash(&mut h);
+    if let Some(fleet) = &s.store.fleet {
+        for entry in &fleet.machines {
+            (&entry.machine.id, entry.machine.display_name()).hash(&mut h);
+        }
+    }
     let sidebar = &s.sidebar;
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
@@ -735,10 +757,15 @@ fn build(s: &State, th: &Theme) -> El {
         View::Threads if s.sidebar.pane == Pane::Archived => {
             (Some(archived::heading(s, th)), archived::view(s, th))
         }
-        View::Threads => (None, list::view(s, th, "projects")),
+        View::Threads => (
+            s.sidebar.filter.as_ref().map(|edit| filter_field(th, edit)),
+            list::view(s, th, "projects"),
+        ),
     };
     let foot = match s.sidebar.view {
-        View::Threads if s.sidebar.pane == Pane::Threads => quiet_entries(s, th),
+        View::Threads if s.sidebar.pane == Pane::Threads && s.sidebar.filter.is_none() => {
+            quiet_entries(s, th)
+        }
         _ => el(),
     };
     let at_top = s.sidebar.list.at_top.clone();
@@ -750,6 +777,50 @@ fn build(s: &State, th: &Theme) -> El {
         foot.pb(space::X2),
         move |viewport| viewport.on_scroll_offset(move |pos| at_top.set(pos.offset[1] == 0.0)),
     )
+}
+
+fn filter_field(th: &Theme, edit: &TextEdit) -> El {
+    use ftll_design::theme::brand;
+    let p = brand::palette(th);
+    let label = localized!(th, "Filter threads", "Filtrar hilos");
+    row()
+        .key("thread-filter-bar")
+        .center_y()
+        .w_full()
+        .h(46.)
+        .gap(12.)
+        .px(14.)
+        .fill(p.well)
+        .border(1., p.input)
+        .radius(7.)
+        .child(icon::icon(&icon::SEARCH, p.muted_foreground))
+        .child(
+            text_input(edit, th.text(brand::geist(15., 400., 23.)))
+                .key("thread-filter")
+                .label(label.clone())
+                .placeholder(label, p.muted_foreground)
+                .single_line()
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .color(p.foreground)
+                .on_edit(|s: &mut State| s.sidebar.filter.as_mut().unwrap_or(&mut s.git.scratch))
+                .on_input_key(|s: &mut State, key, _| match key.key {
+                    rune::Key::Escape => {
+                        s.sidebar.filter = None;
+                        true
+                    }
+                    rune::Key::Enter => {
+                        s.jump_to(1);
+                        true
+                    }
+                    _ => false,
+                }),
+        )
+        .child(
+            theme::button(th, "thread-filter-close", th.tr("Esc"), parts::Tone::Quiet)
+                .on_press(|s: &mut State| s.sidebar.filter = None),
+        )
 }
 
 /// The sidebar's one-line text field: a `well` with a hairline, 30 pt.

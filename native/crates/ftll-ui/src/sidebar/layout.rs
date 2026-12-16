@@ -355,7 +355,7 @@ impl<'a> Layout<'a> {
         // under it has no header (N1).
         let mut gone_elsewhere: std::collections::HashSet<&ProjectId> = std::collections::HashSet::new();
         // Thread groups (N1): by project, a group's open threads gather under its name, before
-        // the Working section and the projects; pinned ones first. A grouped thread that works
+        // the projects; pinned ones first. A grouped thread that works
         // stays with its group.
         if sidebar.grouping == Grouping::Project {
             let mut named: std::collections::BTreeMap<String, (&str, Vec<&Thread>, Vec<&Thread>)> =
@@ -398,11 +398,14 @@ impl<'a> Layout<'a> {
             gone_elsewhere.extend(busy.iter().map(|t| &t.project));
             if !busy.is_empty() {
                 busy.sort_by(newest);
-                groups.push(Group {
-                    of: Of::Working,
-                    pinned: Vec::new(),
-                    threads: busy,
-                });
+                groups.insert(
+                    0,
+                    Group {
+                        of: Of::Working,
+                        pinned: Vec::new(),
+                        threads: busy,
+                    },
+                );
             }
         }
         match sidebar.grouping {
@@ -467,15 +470,34 @@ impl<'a> Layout<'a> {
             }
         }
 
+        if let Some(edit) = &sidebar.filter {
+            let query = edit.text.trim().to_lowercase();
+            let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+            let matching_projects: std::collections::HashSet<_> = projects
+                .iter()
+                .filter(|p| matches(&p.name))
+                .map(|p| &p.id)
+                .collect();
+            let include = |t: &&Thread| {
+                matching_projects.contains(&t.project)
+                    || matches(&t.title)
+                    || t.group.as_deref().is_some_and(matches)
+            };
+            for group in &mut groups {
+                group.pinned.retain(include);
+                group.threads.retain(include);
+            }
+            groups.retain(|g| !g.is_empty());
+        }
         let mut order: Vec<&ThreadId> = Vec::new();
         for group in groups.iter().filter(|_| sidebar.view != View::Inbox) {
-            if group.id().is_some_and(|id| sidebar.collapsed.contains(&id)) {
+            if sidebar.filter.is_none() && group.id().is_some_and(|id| sidebar.collapsed.contains(&id)) {
                 continue;
             }
             order.extend(group.pinned.iter().chain(&group.threads).map(|t| &t.id));
         }
         for (fold, threads) in [(Fold::Snoozed, &snoozed), (Fold::Settled, &settled)] {
-            if sidebar.open_folds.contains(&fold) && sidebar.view != View::Inbox {
+            if sidebar.filter.is_none() && sidebar.open_folds.contains(&fold) && sidebar.view != View::Inbox {
                 order.extend(threads.iter().map(|t| &t.id));
             }
         }

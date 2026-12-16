@@ -81,6 +81,15 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         } => localized!(th, "{name} · Not a git repo", "{name} · No es un repositorio Git"),
         Head::Named(_) | Head::Project { .. } => group.title(),
     };
+    if s.sidebar.filter.is_some() {
+        return row()
+            .key(group.key())
+            .w_full()
+            .h(if group.id().is_some() { HEADER } else { size::ROW })
+            .pl(threads::INDENT)
+            .center_y()
+            .child(text::clipped(th, title, text::GROUP).color(th.ink3).shrink());
+    }
     // Thread groups (N1): a named group's quiet label, with its menu (rename, ungroup).
     if let Head::Named(name) = &group.of {
         let (menu_name, secondary_name, key) = (name.clone(), name.clone(), group.key());
