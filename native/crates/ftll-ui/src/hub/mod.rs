@@ -562,6 +562,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w_full()
                 .h(0.)
+                // Keep the surface behind the new tab opaque while its
+                // contents arrive over the space the transcript just left.
+                .fill(ftll_design::theme::brand::palette(th).background)
                 .child(memory::tabs(s, th, window.0 - s.side_width()))
                 .child(motion::screen(body));
         }
