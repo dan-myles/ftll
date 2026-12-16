@@ -80,6 +80,28 @@ fn onboarding_launch_reaches_the_role_choice_and_rests() {
         let p99 = emit_spread("onboarding.sand", 1, &mut frames).1;
         *run = p99.max(welcome);
         rests(&mut rt, "Welcome");
+        for (key, target, metric) in [
+            (rune::Key::Down, "topology-Local", "onboarding.local"),
+            (rune::Key::Up, "topology-Welcome", "onboarding.viewer"),
+        ] {
+            let start = Instant::now();
+            rt.key(rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(FRAME);
+            let first = start.elapsed();
+            assert!(rt.find(target).is_some(), "missing {target}");
+            frames.clear();
+            for _ in 0..60 {
+                let start = Instant::now();
+                rt.frame(FRAME);
+                frames.push(start.elapsed());
+            }
+            emit(&format!("{metric}.first"), 1, first);
+            *run = (*run).max(first).max(emit_spread(metric, 1, &mut frames).1);
+            rests(&mut rt, target);
+        }
     }
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "launch and Welcome {runs:?}");
