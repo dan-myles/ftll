@@ -331,6 +331,36 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePat
     cards
 }
 
+/// A transcript patch and a proposed edit identify each file the same way.
+pub(crate) fn file_header(
+    th: &Theme,
+    path: String,
+    status: Option<&str>,
+    additions: u32,
+    deletions: u32,
+) -> El {
+    row()
+        .w_full()
+        .min_h(44.)
+        .pl(14.)
+        .pr(space::X1)
+        .gap(space::X3)
+        .center_y()
+        .border_sides(glass::BOTTOM, th.line)
+        .child(
+            text::clipped(th, path, brand::CODE)
+                .color(th.ink)
+                .grow(1.)
+                .shrink(),
+        )
+        .children(status.map(|label| text::line(th, label, text::UI).color(th.ink2)))
+        .child(if status.is_some() && deletions == 0 {
+            text::line(th, format!("+{additions}"), brand::CODE).color(th.live)
+        } else {
+            counts(th, additions, deletions)
+        })
+}
+
 fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePatch) -> El {
     let open = {
         let (item, path) = (item.id.clone(), diff.path.clone());
@@ -350,22 +380,14 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
             )
         })
     };
-    let header = row()
-        .w_full()
-        .min_h(44.)
-        .pl(14.)
-        .pr(space::X1)
-        .gap(space::X3)
-        .center_y()
-        .border_sides(glass::BOTTOM, th.line)
-        .child(
-            text::clipped(th, tools::in_workspace(s, item, &diff.path), brand::CODE)
-                .color(th.ink)
-                .grow(1.)
-                .shrink(),
-        )
-        .child(counts(th, diff.additions, diff.deletions))
-        .child(open);
+    let header = file_header(
+        th,
+        tools::in_workspace(s, item, &diff.path),
+        None,
+        diff.additions,
+        diff.deletions,
+    )
+    .child(open);
     let card = col()
         .key(format!("diff-card-{}-{index}", item.id))
         .w_full()

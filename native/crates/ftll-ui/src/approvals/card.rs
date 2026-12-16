@@ -2,6 +2,7 @@
 //! or expired, it shrinks to what happened.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::{
     ApprovalDecision, ApprovalId, ApprovalKind, ItemStatus, Question, TurnItem, TurnItemBody,
 };
@@ -14,9 +15,6 @@ use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size
 
 /// A web request that may change something, as the satellite names it.
 const WEB_SEND: &str = "webfetch_send";
-
-/// Lines of a diff shown before the rest is summarised.
-const DIFF_LINES: usize = 16;
 
 /// Keep a common frame while a new question and its actions take over.
 pub(super) fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body: El, actions: El) -> El {
@@ -42,9 +40,14 @@ pub(super) fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body
                     .child(motion::screen(actions.key(format!("actions-{key}")))),
             );
     }
-    motion::rise(waiting_frame(th, body.key(key).child(actions), answers_keys))
-        .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
-        .motion_intent(rune::MotionIntent::CUT)
+    motion::rise(
+        body.key(key)
+            .w_full()
+            .gap(18.)
+            .child(actions.border_sides(glass::TOP, palette(th).border).pt(18.)),
+    )
+    .transition_motion(motion::SETTLE, rune::Anim::INSTANT)
+    .motion_intent(rune::MotionIntent::CUT)
 }
 
 fn waiting_frame(th: &Theme, panel: El, answers_keys: bool) -> El {
@@ -105,26 +108,42 @@ fn settled(
     ok: bool,
     outcome: String,
     detail: (String, bool),
+    at: Option<i64>,
 ) -> El {
     let (detail, mono) = detail;
-    // Settled is history: a quiet check or cross, never the alarm of a failure.
-    let lead = rune::el().size(icon::SMALL, icon::SMALL).center().child(if ok {
-        icon::small(&icon::CHECK, th.ink3)
+    let p = palette(th);
+    let lead = if ok {
+        icon::small(&icon::CHECK, p.live)
     } else {
-        parts::glyph(parts::Glyph::Close, th.ink3)
-    });
+        parts::glyph(parts::Glyph::Close, p.muted_foreground)
+    };
     motion::words(th, row().key(format!("{key}.settled")))
         .w_full()
-        .h(size::TOOL_LINE)
-        .gap(space::X2)
+        .min_h(47.)
+        .gap(10.)
         .center_y()
+        .border_sides(glass::TOP, p.border)
         .child(lead)
-        .child(text::line(th, outcome, text::UI).key(outcome_key).color(th.ink2))
         .child(
-            text::clipped(th, detail, if mono { text::CODE } else { text::UI })
-                .color(th.ink3)
-                .shrink(),
+            text::line(th, outcome, brand::geist(14., 400., 21.))
+                .key(outcome_key)
+                .color(p.foreground),
         )
+        .child(
+            text::clipped(th, detail, if mono { brand::CODE } else { text::NEW_THREAD_META })
+                .color(p.muted_foreground)
+                .shrink()
+                .grow(1.)
+                .w(0.),
+        )
+        .children(at.map(|time| {
+            text::line(
+                th,
+                crate::chief::view::date(time, "%-I:%M %p"),
+                text::NEW_THREAD_TIME,
+            )
+            .color(p.muted_foreground)
+        }))
 }
 
 /// A pill button. With `keys` (it is what they answer), they show inside it, and a marker keyed
@@ -182,55 +201,121 @@ fn edited_files(resources: &[String], diff: Option<&str>) -> Vec<String> {
     files
 }
 
-/// The diff, wrapped so no line is cut off. Folded to its first lines unless `expanded`.
+/// Each file retains its heading. The line number belongs to the old
+/// file on a deletion and the new file on additions and context lines.
 fn diff_view(th: &Theme, id: &ApprovalId, diff: &str, expanded: bool) -> El {
-    let lines = diff_lines(diff);
-    let shown = if expanded {
-        lines.len()
+    let p = palette(th);
+    let toggled = id.clone();
+    let title = if expanded {
+        th.tr("Show less")
     } else {
-        lines.len().min(DIFF_LINES)
+        th.tr("Show patch")
     };
-    let mut view = glass::well(
-        th,
-        col()
-            .key(format!("diff-{id}"))
-            .w_full()
-            .px(space::X3)
-            .py(space::X2),
-        radius::CONTROL,
-    );
-    for (at, line) in lines.iter().take(shown).enumerate() {
-        let color = match line.as_bytes().first() {
-            Some(b'+') if !line.starts_with("+++") => th.ok,
-            Some(b'-') if !line.starts_with("---") => th.fail,
-            Some(b'@') => th.ink3,
-            _ => th.ink,
-        };
-        view = view.child(
-            text::para(th, (*line).to_owned(), text::CODE)
-                .key(format!("diff-{id}-{at}"))
-                .color(color)
-                .selectable(true),
-        );
-    }
-    if lines.len() > DIFF_LINES {
-        let label = if expanded {
-            th.tr("Show less").to_owned()
-        } else {
-            localized!(th, "Show all {} lines", "Mostrar las {} líneas", lines.len())
-        };
-        let toggled = id.clone();
-        view = view.child(
-            row()
-                .key(format!("diff-more-{id}"))
-                .role("button")
-                .label(label.clone())
-                .focusable(true)
-                .pt(space::X2)
-                .child(text::line(th, label, text::UI).color(th.ink))
+    let mut view = col().w_full().gap(8.).child(
+        row().child(
+            theme::button(th, &format!("diff-more-{id}"), title, Tone::Secondary)
+                .expanded(expanded)
                 .on_press(move |s: &mut State| s.toggle_diff(&toggled)),
+        ),
+    );
+    if !expanded {
+        return view;
+    }
+    use crate::thread::diff::file_header;
+    use rune_kit::diff::{FileStatus, LineKind, parse};
+
+    let files = parse(diff);
+    // A malformed hunk must never hide part of the proposed edit.
+    let drawn = files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| h.lines.len())
+        .sum::<usize>();
+    let supplied = diff
+        .lines()
+        .filter(|line| {
+            (line.starts_with(['+', '-', ' ']) || line.is_empty())
+                && !line.starts_with("+++ ")
+                && !line.starts_with("--- ")
+        })
+        .count();
+    if files.is_empty() || drawn != supplied || files.iter().any(|file| file.hunks.is_empty()) {
+        return view.child(
+            text::para(th, diff, brand::CODE)
+                .selectable(true)
+                .color(p.foreground),
         );
     }
+    let mut patch = col().key(format!("diff-{id}")).w_full().gap(space::X3);
+    for (index, file) in files.iter().enumerate() {
+        let status = match file.status {
+            FileStatus::Added => Some(localized!(th, "New file", "Archivo nuevo")),
+            FileStatus::Deleted => Some(localized!(th, "Deleted file", "Archivo eliminado")),
+            FileStatus::Renamed => Some(localized!(th, "Renamed", "Renombrado")),
+            FileStatus::Copied => Some(localized!(th, "Copied", "Copiado")),
+            FileStatus::Modified => None,
+        };
+        let mut section = col()
+            .key(format!("patch-file-{id}-{index}"))
+            .w_full()
+            .radius(radius::CHOICE)
+            .clip_rounded(radius::CHOICE)
+            .border(1., p.border)
+            .fill(p.well)
+            .child(
+                file_header(
+                    th,
+                    file.path().to_owned(),
+                    status.as_deref(),
+                    file.additions() as u32,
+                    file.deletions() as u32,
+                )
+                .pr(14.)
+                .key(format!("patch-header-{id}-{index}")),
+            );
+        for (h, hunk) in file.hunks.iter().enumerate() {
+            if h > 0 {
+                section = section.child(row().w_full().h(space::X2).border_sides(glass::TOP, p.border));
+            }
+            for (n, line) in hunk.lines.iter().enumerate() {
+                let mut row = row()
+                    .key(format!("diff-{id}-{index}-{h}-{n}"))
+                    .w_full()
+                    .px(10.)
+                    .py(1.)
+                    .gap(16.);
+                let (sign, color) = match line.kind {
+                    LineKind::Added => {
+                        row = row.fill(th.add_bg);
+                        ("+", p.live)
+                    }
+                    LineKind::Removed => {
+                        row = row.fill(th.del_bg);
+                        ("−", p.destructive)
+                    }
+                    LineKind::Context => (" ", p.foreground),
+                };
+                let number = line.new.or(line.old).unwrap_or_default();
+                section = section.child(
+                    row.child(
+                        text::line(th, number.to_string(), text::NEW_THREAD_TIME)
+                            .w(30.)
+                            .color(p.muted_foreground),
+                    )
+                    .child(
+                        text::para(th, format!("{sign}{}", line.text), brand::CODE.lh(23.))
+                            .grow(1.)
+                            .shrink()
+                            .w(0.)
+                            .color(color)
+                            .selectable(true),
+                    ),
+                );
+            }
+        }
+        patch = patch.child(section);
+    }
+    view = view.child(patch);
     view
 }
 
@@ -315,6 +400,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             ok,
             said.to_owned(),
             (detail, true),
+            item.ended_at,
         );
     }
     if let Some(key) = s.queue_request(approval) {
@@ -323,11 +409,19 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             .map(|diff| diff_view(th, approval, diff, s.approvals.expanded.contains(approval)));
         return inbox::approval(s, th, item, key, diff);
     }
+    let p = palette(th);
     let ask_words = match kind {
         ApprovalKind::Command if resources.len() > 1 => th.tr("Run these commands?").to_owned(),
-        ApprovalKind::Command => th.tr("Run this command?").to_owned(),
+        ApprovalKind::Command => s
+            .store
+            .shell
+            .thread(&item.thread)
+            .and_then(|t| t.machine.as_ref())
+            .map(|id| crate::machines::name_of(s, id))
+            .map(|name| localized!(th, "Run on {name}?", "¿Ejecutar en {name}?"))
+            .unwrap_or_else(|| th.tr("Run this command?").to_owned()),
         ApprovalKind::FileEdit => match files.as_slice() {
-            [_] => th.tr("Make this edit?").to_owned(),
+            [file] => localized!(th, "Change {file}?", "¿Cambiar {file}?"),
             _ => localized!(
                 th,
                 "Edit these {} files?",
@@ -338,103 +432,148 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         ApprovalKind::Other if action == WEB_SEND => th.tr("Send this web request?").to_owned(),
         ApprovalKind::Other => localized!(th, "Use {action}?", "¿Usar {action}?"),
     };
-    // Shortcuts answer the oldest waiting request, so only its card shows them.
     let answers_keys = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
-    let mut card = col()
-        .gap(space::X3)
-        .child(head(th, subagent.as_deref()))
-        .child(ask(th, ask_words));
-    if !target.is_empty() {
-        let shown = match kind {
-            ApprovalKind::Command => target
-                .lines()
-                .map(|c| format!("$ {c}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            _ => target,
-        };
-        card = card.child(glass::well(
-            th,
-            col().w_full().px(space::X3).py(space::X2).child(
-                text::para(th, shown, text::CODE)
-                    .key(format!("target-{approval}"))
-                    .color(th.ink)
-                    .selectable(true),
+    let mut card = col().gap(18.).child(
+        row()
+            .center_y()
+            .gap(8.)
+            .child(parts::mark(th, Status::Waiting))
+            .child(
+                text::para(th, ask_words, text::NEW_THREAD_META)
+                    .color(p.muted_foreground)
+                    .shrink(),
+            )
+            .children(
+                subagent
+                    .as_ref()
+                    .map(|name| text::line(th, name, brand::CODE).color(p.muted_foreground)),
             ),
-            radius::CONTROL,
-        ));
+    );
+    if !target.is_empty() {
+        let words = text::para(th, target, brand::CODE)
+            .key(format!("target-{approval}"))
+            .color(p.foreground)
+            .selectable(true);
+        if *kind == ApprovalKind::FileEdit {
+            let mut files = row()
+                .w_full()
+                .center_y()
+                .gap(13.)
+                .min_h(70.)
+                .border_sides(glass::TOP, p.border)
+                .child(words.shrink().grow(1.).w(0.));
+            if let Some(patch) = diff {
+                let lines = diff_lines(patch);
+                let count = |sign: &str, header: &str| {
+                    lines
+                        .iter()
+                        .filter(|l| l.starts_with(sign) && !l.starts_with(header))
+                        .count() as u32
+                };
+                files = files.child(crate::thread::diff::counts(
+                    th,
+                    count("+", "+++ "),
+                    count("-", "--- "),
+                ));
+            }
+            card = card.child(files);
+        } else {
+            card = card.child(
+                col()
+                    .w_full()
+                    .px(16.)
+                    .py(14.)
+                    .radius(radius::CHOICE)
+                    .fill(p.well)
+                    .border(1., p.border)
+                    .child(words),
+            );
+        }
     }
     card = card.children(
         reason
             .as_ref()
-            .map(|why| text::para(th, why.clone(), text::UI).color(th.ink2)),
+            .map(|why| text::para(th, why, brand::BODY).color(p.muted_foreground)),
     );
-    let expanded = s.approvals.expanded.contains(approval);
     card = card.children(
         diff.as_deref()
-            .map(|diff| diff_view(th, approval, diff, expanded)),
+            .map(|patch| diff_view(th, approval, patch, s.approvals.expanded.contains(approval))),
     );
-    let choice = |name: &str, label: &str, shortcut, tone, decision| {
+    let remembered = s.approvals.remember.as_deref() == Some(item);
+    if !always.is_empty() {
+        let scope = always_label(th.language, action, *kind, always);
+        let id = approval.clone();
+        let key = format!("always-{id}");
+        let check = if s.can_approve() {
+            let line = row()
+                .key(key.clone())
+                .role("checkbox")
+                .label(scope.clone())
+                .checked(remembered)
+                .hit()
+                .focusable(true)
+                .center_y()
+                .gap(10.)
+                .child(choice_mark(th, true, remembered))
+                .child(
+                    text::para(th, &scope, brand::geist(14., 400., 22.))
+                        .color(p.foreground)
+                        .shrink(),
+                )
+                .children(answers_keys.then(|| parts::key_cap(th, keys::ALWAYS)))
+                .help(localized!(
+                    th,
+                    "{}. * and ? match any text, quotes included.",
+                    "{}. * y ? coinciden con cualquier texto, incluidas las comillas.",
+                    scope
+                ))
+                .on_press(move |s: &mut State| s.toggle_scope(&id));
+            row().key(format!("{key}-hint")).child(line)
+        } else {
+            offline_button(th, key, &scope, Tone::Quiet)
+        };
+        card = card.child(check);
+    }
+    let choose = |name: &str, label: &str, shortcut, tone, decision| {
         let key = format!("{name}-{approval}");
         if !s.can_approve() {
             return offline_button(th, key, label, tone);
         }
         let id = approval.clone();
-        let button = button(th, key, label, answers_keys.then_some(shortcut), tone, move |s| {
-            s.respond_approval(id.clone(), decision)
-        });
-        if decision == ApprovalDecision::Always {
-            button.help(localized!(
-                th,
-                "{}. * and ? match any text, quotes included.",
-                "{}. * y ? coinciden con cualquier texto, incluidas las comillas.",
-                always_label(th.language, action, *kind, always)
-            ))
-        } else {
-            button
-        }
+        let thread = item.thread.clone();
+        let item_id = item.id.clone();
+        button(th, key, label, answers_keys.then_some(shortcut), tone, move |s| {
+            if s.selected.as_ref() != Some(&thread) || crate::queue::view::showing(s) {
+                return;
+            }
+            let valid = s.pending().any(|it| {
+                it.id == item_id
+                    && it.body.request() == Some(&id)
+                    && (decision != ApprovalDecision::Always || s.approvals.remember.as_deref() == Some(it))
+            });
+            if valid {
+                s.respond_approval(id.clone(), decision)
+            }
+        })
     };
-    // What "Always" lets through, when it is narrower than everything of its kind.
-    let scope = (!always.is_empty() && !always.iter().all(|p| p == "*")).then(|| {
-        text::clipped(
-            th,
-            localized!(th, "Always covers {}", "Siempre incluye {}", always.join(", ")),
-            text::FIGURE,
-        )
-        .key(format!("glob-note-{approval}"))
-        .color(th.ink3)
-        .shrink()
-    });
-    let mut actions = row()
+    let (label, decision) = if remembered {
+        (th.tr("Always in this thread"), ApprovalDecision::Always)
+    } else {
+        (th.tr("Allow once"), ApprovalDecision::Once)
+    };
+    let actions = row()
         .w_full()
-        .min_h(32.0)
-        .gap(space::X2)
+        .gap(9.)
         .center_y()
-        .children(scope)
-        .child(row().grow(1.0))
-        .child(choice(
+        .child(row().grow(1.))
+        .child(choose(
             "decline",
             th.tr("Deny"),
             keys::DENY,
             Tone::Quiet,
             ApprovalDecision::Reject,
-        ));
-    if !always.is_empty() {
-        actions = actions.child(choice(
-            "always",
-            th.tr("Always in this thread"),
-            keys::ALWAYS,
-            Tone::Secondary,
-            ApprovalDecision::Always,
-        ));
-    }
-    let actions = actions.child(choice(
-        "approve",
-        th.tr("Allow once"),
-        keys::ONCE,
-        Tone::Primary,
-        ApprovalDecision::Once,
-    ));
+        ))
+        .child(choose("approve", label, keys::ONCE, Tone::Primary, decision));
     frame(format!("approval-{approval}"), s, th, answers_keys, card, actions)
 }
 
@@ -445,9 +584,9 @@ pub(super) fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
     if multiple {
         let mark = rune::el()
             .size(side, side)
-            .radius(radius::CHIP)
+            .radius(radius::CHECKBOX)
             .center()
-            .border(1.0, edge);
+            .border(1.0, if picked { edge } else { palette(th).input });
         if picked {
             mark.fill(th.ink)
                 .child(rune::icon(&icon::CHECK, icon::KEY).color(th.base))
@@ -462,45 +601,6 @@ pub(super) fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
             .center()
             .border(1.0, edge)
             .children(picked.then(|| rune::el().size(DOT, DOT).radius(radius::pill(DOT)).fill(th.ink)))
-    }
-}
-
-fn option_row(
-    th: &Theme,
-    key: String,
-    picked: bool,
-    multiple: bool,
-    label: &str,
-    description: Option<&str>,
-    highlighted: bool,
-) -> El {
-    let line = row()
-        .key(key)
-        .role(if multiple { "checkbox" } else { "radio" })
-        .label(label)
-        .checked(picked)
-        .focusable(true)
-        .hit()
-        .w_full()
-        .min_h(32.0)
-        .gap(space::X3)
-        .px(space::X2)
-        .ml(-space::X2)
-        .center_y()
-        .radius(radius::CONTROL)
-        .child(choice_mark(th, multiple, picked))
-        .child(text::line(th, label.to_owned(), text::UI).color(th.ink))
-        .children(
-            description
-                .filter(|d| *d != label)
-                .map(|d| text::clipped(th, d.to_owned(), text::UI).color(th.ink3).shrink()),
-        )
-        .child(row().grow(1.0))
-        .children(highlighted.then(|| parts::key_cap(th, Keys::Return)));
-    if highlighted {
-        line.fill(th.hover)
-    } else {
-        motion::hover(line, th.hover)
     }
 }
 
@@ -523,11 +623,10 @@ fn pending_question(
 ) -> El {
     let asks = question.question != question.header;
     let summarized = summarized_in_inbox(s, id);
-    let queued = s.queue_request(id).is_some();
     let mut block = col()
         .key(format!("question-{id}-{index}"))
         .w_full()
-        .gap(if queued { 5. } else { space::X1 })
+        .gap(5.)
         .mt(if index > 0 { space::X2 } else { 0.0 })
         // The header names the question quietly; the question itself is what reads.
         .children((!summarized).then(|| {
@@ -546,9 +645,8 @@ fn pending_question(
         let picked = draft.is_some_and(|d| d.is_picked(question, &option.value));
         let (request, owned) = (id.clone(), question.clone());
         let value = option.value.clone();
-        let draw = if queued { inbox::choice } else { option_row };
         block = block.child(
-            draw(
+            inbox::choice(
                 th,
                 format!("option-{id}-{index}-{at}"),
                 picked,
@@ -563,9 +661,9 @@ fn pending_question(
     if question.custom {
         let empty = TextEdit::default();
         let typed = draft.and_then(|d| d.typed.get(&question.key)).unwrap_or(&empty);
-        let (request, key, submit_request) = (id.clone(), question.key.clone(), id.clone());
+        let (request, prompt, submit_request) = (id.clone(), question.clone(), id.clone());
         block = block.child(
-            text_input(typed, th.text(text::UI))
+            text_input(typed, th.text(brand::geist(14., 400., 22.)))
                 // Spellcheck (U6)
                 .spellcheck(crate::settings::spellcheck(s))
                 .key(format!("typed-{id}-{index}"))
@@ -586,23 +684,27 @@ fn pending_question(
                 .color(th.ink)
                 .w_full()
                 .mt(space::X1)
-                .min_h(size::CONTROL + 2.0)
-                .px(space::X3)
-                .py(space::X1 + 2.0)
-                .radius(radius::CONTROL)
-                .fill(th.well)
-                .border(1.0, th.line)
-                .on_edit(move |s: &mut State| s.typed_answer(&request, &key))
+                .min_h(if question.options.is_empty() || !typed.text.is_empty() {
+                    100.
+                } else {
+                    size::FIELD
+                })
+                .px(14.)
+                .py(11.)
+                .radius(radius::CHOICE)
+                .fill(palette(th).well)
+                .border(1., palette(th).input)
+                .on_edit(move |s: &mut State| s.typed_answer(&request, &prompt))
                 .on_submit(move |s: &mut State, _| s.submit_answers(submit_request.clone())),
         );
         // Queue-only notices take text. Only a thread request can receive files.
         if summarized {
             return block;
         }
-        let (request, key) = (id.clone(), question.key.clone());
+        let (request, prompt) = (id.clone(), question.clone());
         block = block
             .child(super::files::strip(th, s, id, index, question))
-            .on_drop_files(move |s: &mut State, paths, _| s.attach_to_answer(&request, &key, paths));
+            .on_drop_files(move |s: &mut State, paths, _| s.attach_to_answer(&request, &prompt, paths));
     }
     block
 }
@@ -648,6 +750,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             ok,
             said.to_owned(),
             (detail, false),
+            item.ended_at,
         );
     }
     // Shortcuts answer the oldest waiting request, so only its card shows them.
@@ -677,7 +780,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             request,
             index,
             question,
-            draft,
+            draft.filter(|d| d.matches(question)),
             highlight.filter(|(q, _)| *q == index).map(|(_, o)| o),
         ));
     }
@@ -706,11 +809,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         // ↵ submits when no option is highlighted.
         let keys = (target && highlight.is_none()).then_some(keys::ONCE);
         let on = move |s: &mut State| s.submit_answers(submit.clone());
-        let label = if queued {
-            localized!(th, "Send answer", "Enviar respuesta")
-        } else {
-            th.tr("Submit").into()
-        };
+        let label = localized!(th, "Send answer", "Enviar respuesta");
         let button = if !s.can_submit(request) {
             parts::Button::new(label)
                 .tone(Tone::Primary)

@@ -90,7 +90,7 @@ const DIFF: &str = r#"Index: apps/daemon/src/store/mod.rs
 ===================================================================
 --- apps/daemon/src/store/mod.rs
 +++ apps/daemon/src/store/mod.rs
-@@ -64,7 +64,8 @@
+@@ -64,4 +64,5 @@
      fn init(mut conn: Connection) -> Result<Self> {
 -        conn.pragma_update(None, "journal_mode", "DELETE")?;
 +        conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -105,7 +105,6 @@ Index: apps/daemon/src/store/checkpoint.rs
 +//! Folds the write-ahead log back into the database at startup.
 +
 +use rusqlite::Connection;
-+
 +/// Checkpoints the WAL so it doesn't grow across restarts.
 +pub fn on_start(conn: &Connection) -> rusqlite::Result<()> {
 +    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
@@ -231,7 +230,8 @@ pub fn question(s: &mut State) {
 pub fn question_files(s: &mut State) {
     question(s);
     let request: ApprovalId = "frm_sync".into();
-    s.typed_answer(&request, "q0").text = "FULL, see the trace".into();
+    let question = s.questions(&request).unwrap()[0].clone();
+    s.typed_answer(&request, &question).text = "FULL, see the trace".into();
     let draft = s.approvals.drafts.entry(request).or_default();
     let files = draft.files.entry("q0".into()).or_default();
     files.push(crate::composer::Pending::bytes(

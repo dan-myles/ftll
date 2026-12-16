@@ -48,6 +48,9 @@ pub struct Ui {
     revision: u64,
     /// The question option the arrow keys are on: request, question index, option index.
     highlight: Option<(ApprovalId, usize, usize)>,
+    /// The exact request whose matching scope the user checked. This is
+    /// only a draft. The primary action still has to be confirmed.
+    remember: Option<Box<TurnItem>>,
     /// Approvals whose whole diff is shown.
     pub expanded: HashSet<ApprovalId>,
     /// A project waiting for the user's choice about its config, and what to do once they chose.
@@ -79,6 +82,23 @@ impl Ui {
     /// Drops a draft once the daemon took its answer, and keeps it when the answer failed. Returns
     /// a command to send again: the one a project's plugins held up, once the user chose.
     pub fn on_update(&mut self, update: &Update) -> Option<Command> {
+        if let Some(checked) = self.remember.as_deref() {
+            let changed = match update {
+                Update::Disconnected { .. } => true,
+                Update::Stream {
+                    item:
+                        ftll_protocol::StreamItem::Event(ftll_protocol::EventRecord {
+                            event: ftll_protocol::Event::ItemUpserted { item },
+                            ..
+                        }),
+                    ..
+                } => item.thread == checked.thread && item.id == checked.id && item != checked,
+                _ => false,
+            };
+            if changed {
+                self.forget_scope();
+            }
+        }
         match update {
             Update::Stream {
                 item:
@@ -128,6 +148,12 @@ impl Ui {
         None
     }
 
+    pub(crate) fn forget_scope(&mut self) {
+        if self.remember.take().is_some() {
+            self.revision += 1;
+        }
+    }
+
     /// Whether a request came in waiting since last asked: the commit that shows it animates, as
     /// it comes from data rather than input.
     pub fn take_arrival(&mut self) -> bool {
@@ -138,6 +164,8 @@ impl Ui {
 /// One question request's unsent answers, by question key.
 #[derive(Debug, Default)]
 struct Draft {
+    /// The agent can change a question without changing its key.
+    questions: HashMap<String, Question>,
     picked: HashMap<String, Vec<String>>,
     typed: HashMap<String, TextEdit>,
     // Agent questions (U6)
@@ -146,6 +174,19 @@ struct Draft {
 }
 
 impl Draft {
+    fn matches(&self, question: &Question) -> bool {
+        self.questions.get(&question.key) == Some(question)
+    }
+
+    fn edit(&mut self, question: &Question) {
+        if !self.matches(question) {
+            self.picked.remove(&question.key);
+            self.typed.remove(&question.key);
+            self.files.remove(&question.key);
+            self.questions.insert(question.key.clone(), question.clone());
+        }
+    }
+
     fn picked(&self, key: &str) -> &[String] {
         self.picked.get(key).map(Vec::as_slice).unwrap_or_default()
     }
@@ -156,11 +197,15 @@ impl Draft {
 
     fn answered(&self, question: &Question) -> bool {
         // Agent questions (U6): files alone answer a question.
-        !self.values(question).is_empty() || self.files.get(&question.key).is_some_and(|f| !f.is_empty())
+        !self.values(question).is_empty()
+            || self.matches(question) && self.files.get(&question.key).is_some_and(|f| !f.is_empty())
     }
 
     /// The options picked and anything typed; on a single-answer question, what's typed wins.
     fn values(&self, question: &Question) -> Vec<String> {
+        if !self.matches(question) {
+            return Vec::new();
+        }
         let typed = self.typed(&question.key);
         let mut values = if question.multiple || typed.is_empty() {
             self.picked(&question.key).to_vec()
@@ -261,6 +306,24 @@ impl State {
         matches!(self.store.connection, ftll_client::Connection::Connected { .. })
     }
 
+    fn toggle_scope(&mut self, request: &ApprovalId) {
+        if !self.can_approve() || crate::queue::view::showing(self) {
+            return;
+        }
+        let Some(item) = self
+            .pending()
+            .find(|item| {
+                matches!(&item.body, TurnItemBody::ApprovalRequest { approval, always, .. }
+                if approval == request && !always.is_empty())
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.approvals.remember = (self.approvals.remember.as_deref() != Some(&item)).then(|| Box::new(item));
+        self.approvals.revision += 1;
+    }
+
     pub fn respond_approval(&mut self, approval: ApprovalId, decision: ApprovalDecision) {
         if !self.can_approve() {
             return;
@@ -271,6 +334,14 @@ impl State {
             return;
         }
         if let Some(thread) = self.selected.clone() {
+            if self
+                .approvals
+                .remember
+                .as_deref()
+                .is_some_and(|item| item.body.request() == Some(&approval))
+            {
+                self.approvals.forget_scope();
+            }
             self.send(Command::ApprovalRespond {
                 thread,
                 approval,
@@ -296,6 +367,7 @@ impl State {
     pub fn pick(&mut self, request: &ApprovalId, question: &Question, value: &str) {
         self.approvals.revision += 1;
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
+        draft.edit(question);
         let picked = draft.picked.entry(question.key.clone()).or_default();
         if let Some(at) = picked.iter().position(|v| v == value) {
             picked.remove(at);
@@ -370,10 +442,11 @@ impl State {
     }
 
     /// The field for a question's typed answer.
-    pub fn typed_answer(&mut self, request: &ApprovalId, key: &str) -> &mut TextEdit {
+    fn typed_answer(&mut self, request: &ApprovalId, question: &Question) -> &mut TextEdit {
         self.approvals.revision += 1;
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
-        draft.typed.entry(key.to_owned()).or_default()
+        draft.edit(question);
+        draft.typed.entry(question.key.clone()).or_default()
     }
 
     fn questions(&self, request: &ApprovalId) -> Option<&[Question]> {
@@ -419,7 +492,7 @@ impl State {
         }
         let draft = self.approvals.drafts.get(&request);
         let answers = draft.map(|d| d.answers(&questions));
-        let files = draft.map(Draft::attachments).unwrap_or_default();
+        let files = draft.map(|d| d.attachments(&questions)).unwrap_or_default();
         if !files.is_empty() {
             self.answer_with_files(request, answers, files);
             return;

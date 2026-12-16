@@ -164,6 +164,7 @@ pub mod radius {
     pub const COMPOSER: f32 = MESSAGE;
     pub const BUBBLE: f32 = 11.;
     pub const EXCERPT: f32 = 5.;
+    pub const ATTACHMENT: f32 = EXCERPT;
     pub const CHECKBOX: f32 = 4.;
     pub const SCALE: [f32; 10] = [
         CHECKBOX,

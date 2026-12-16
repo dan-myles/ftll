@@ -14,13 +14,14 @@ use rune::{El, FileDialogOptions, Tx, row};
 
 use crate::app::State;
 use crate::composer::Pending;
-use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, motion, parts, radius, size, space, text};
+use ftll_design::theme::brand::palette;
 
 /// Whose read it is: the request and question it was attached to.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadFor {
     request: ApprovalId,
-    key: String,
+    question: Question,
 }
 
 /// Reads on their way for question cards, by read id.
@@ -44,24 +45,36 @@ impl super::Draft {
     }
 
     /// The files to send, by question key.
-    pub(super) fn attachments(&self) -> std::collections::BTreeMap<String, Vec<Attachment>> {
+    pub(super) fn attachments(
+        &self,
+        questions: &[Question],
+    ) -> std::collections::BTreeMap<String, Vec<Attachment>> {
         self.files
             .iter()
-            .filter(|(_, files)| !files.is_empty())
+            .filter(|(key, files)| {
+                !files.is_empty()
+                    && questions
+                        .iter()
+                        .any(|q| q.custom && q.key == **key && self.matches(q))
+            })
             .map(|(key, files)| (key.clone(), files.iter().map(Pending::attachment).collect()))
             .collect()
     }
 }
 
 impl State {
-    /// Reads `paths` on this machine for question `key` of `request`; each joins the answer when
+    /// Reads `paths` on this machine for one question of `request`; each joins the answer when
     /// its bytes arrive, if the draft is still there.
-    pub fn attach_to_answer(&mut self, request: &ApprovalId, key: &str, paths: &[PathBuf]) {
+    pub(super) fn attach_to_answer(&mut self, request: &ApprovalId, question: &Question, paths: &[PathBuf]) {
+        if !question.custom || !self.questions(request).is_some_and(|qs| qs.contains(question)) {
+            return;
+        }
         let Some(device) = self.device.clone() else {
             self.notice = Some(self.tr("Attaching files needs the desktop app.").into());
             return;
         };
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
+        draft.edit(question);
         let waiting = self
             .approvals
             .reads
@@ -86,7 +99,7 @@ impl State {
                 id,
                 ReadFor {
                     request: request.clone(),
-                    key: key.to_owned(),
+                    question: question.clone(),
                 },
             );
             device.read(id, path.clone(), budget.clone());
@@ -114,12 +127,15 @@ impl State {
         self.approvals.revision += 1;
         // The draft went (answered, or the question settled): the file goes with it.
         let draft = self.approvals.drafts.get_mut(&owner.request)?;
+        if !draft.matches(&owner.question) {
+            return None;
+        }
         match result {
             Ok(ftll_client::LocalFile::File { name, mime, data }) if data.len() <= MAX_ATTACHMENT_BYTES => {
                 let id = self.composer.next_id();
                 draft
                     .files
-                    .entry(owner.key)
+                    .entry(owner.question.key)
                     .or_default()
                     .push(Pending::bytes(id, name, mime, data));
             }
@@ -170,6 +186,7 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
         .approvals
         .drafts
         .get(id)
+        .filter(|d| d.matches(question))
         .and_then(|d| d.files.get(&question.key))
         .map(Vec::as_slice)
         .unwrap_or_default();
@@ -178,7 +195,7 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
         .reads
         .0
         .values()
-        .filter(|r| r.request == *id && r.key == question.key)
+        .filter(|r| r.request == *id && r.question == *question)
         .count();
     let mut strip = row()
         .key(format!("answer-files-{id}-{index}"))
@@ -197,7 +214,7 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
         };
         strip = strip.child(text::line(th, words, text::FIGURE).color(th.ink3).px(space::X1));
     }
-    let (request, key) = (id.clone(), question.key.clone());
+    let (request, prompt) = (id.clone(), question.clone());
     strip.child(
         motion::hover(
             row()
@@ -221,14 +238,14 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
         .child(parts::glyph(parts::Glyph::Paperclip, th.ink3))
         .child(text::line(th, language.tr("Attach files"), text::UI).color(th.ink2))
         .on_press_tx(move |_: &mut State, tx: &mut Tx| {
-            let (request, key) = (request.clone(), key.clone());
+            let (request, prompt) = (request.clone(), prompt.clone());
             let options = FileDialogOptions {
                 title: language.tr("Attach files to your answer").into(),
                 ..FileDialogOptions::default()
             };
             tx.open_files(options, move |s: &mut State, picked, _| {
                 if let Ok(Some(paths)) = picked {
-                    s.attach_to_answer(&request, &key, &paths);
+                    s.attach_to_answer(&request, &prompt, &paths);
                 }
             });
         }),
@@ -242,40 +259,40 @@ fn chip(th: &Theme, request: &ApprovalId, key: &str, file: &Pending) -> El {
         th.tr("File")
     };
     let (owner, question, id) = (request.clone(), key.to_owned(), file.id);
-    glass::well(
-        th,
-        row()
-            .key(format!("answer-file-{request}-{id}"))
-            .label(format!("{kind} {}", file.name))
-            .h(size::PILL)
-            .max_w(240.0)
-            .min_w(0.0)
-            .shrink()
-            .pl(space::X2)
-            .gap(space::X1 + 2.0)
-            .center_y(),
-        radius::CHIP,
-    )
-    .child(text::line(th, kind, text::FIGURE).color(th.ink3))
-    .child(
-        text::clipped(th, file.name.clone(), text::UI)
-            .color(th.ink)
-            .shrink()
-            .min_w(0.0),
-    )
-    .child(
-        motion::hover(
-            row()
-                .key(format!("remove-answer-file-{request}-{id}"))
-                .role("button")
-                .label(localized!(th, "Remove {}", "Quitar {}", file.name))
-                .hit()
-                .size(size::PILL, size::PILL)
-                .center()
-                .radius(radius::CHIP),
-            th.hover,
+    let p = palette(th);
+    row()
+        .key(format!("answer-file-{request}-{id}"))
+        .label(format!("{kind} {}", file.name))
+        .min_h(30.)
+        .max_w(240.)
+        .min_w(0.)
+        .shrink()
+        .pl(9.)
+        .gap(8.)
+        .center_y()
+        .radius(radius::ATTACHMENT)
+        .fill(p.card)
+        .border(1., p.border)
+        .child(parts::glyph(parts::Glyph::Paperclip, p.muted_foreground))
+        .child(
+            text::clipped(th, file.name.clone(), text::NEW_THREAD_META)
+                .color(p.foreground)
+                .shrink()
+                .min_w(0.),
         )
-        .child(parts::glyph(parts::Glyph::Close, th.ink3))
-        .on_press(move |s: &mut State| s.remove_answer_file(&owner, &question, id)),
-    )
+        .child(
+            motion::hover(
+                row()
+                    .key(format!("remove-answer-file-{request}-{id}"))
+                    .role("button")
+                    .label(localized!(th, "Remove {}", "Quitar {}", file.name))
+                    .hit()
+                    .size(size::PILL, size::PILL)
+                    .center()
+                    .radius(radius::CHIP),
+                th.hover,
+            )
+            .child(parts::glyph(parts::Glyph::Close, th.ink3))
+            .on_press(move |s: &mut State| s.remove_answer_file(&owner, &question, id)),
+        )
 }

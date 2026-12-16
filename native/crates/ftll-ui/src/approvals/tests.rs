@@ -144,19 +144,21 @@ fn each_approval_button_sends_its_decision() {
         rt.find("needs-attention").is_some(),
         "the header says the thread waits"
     );
-    for (key, decision) in [
-        ("approve-per_push", ApprovalDecision::Once),
-        ("always-per_push", ApprovalDecision::Always),
-        ("decline-per_push", ApprovalDecision::Reject),
-    ] {
-        press(&mut rt, key);
-        assert_eq!(recorder.take(), [approval(decision)], "{key}");
-    }
+    press(&mut rt, "approve-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Once)]);
+    press(&mut rt, "always-per_push");
+    assert!(recorder.take().is_empty(), "checking a scope does not grant it");
+    press(&mut rt, "approve-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Always)]);
+    press(&mut rt, "decline-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Reject)]);
 }
 
 #[test]
 fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     let (mut rt, recorder) = runtime(scenes::approval_command);
+    press(&mut rt, "always-per_push");
+    assert!(rt.state.approvals.remember.is_some());
     rt.update(|s, _| {
         s.apply(Update::Disconnected {
             reason: "link lost".into(),
@@ -166,7 +168,7 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     let reason = "Approvals can't be answered while offline.";
     for (key, name) in [
         ("approve-per_push", "Allow once"),
-        ("always-per_push", "Always in this thread"),
+        ("always-per_push", "Always allow git push * in this thread"),
         ("decline-per_push", "Deny"),
     ] {
         let control = rt
@@ -201,8 +203,11 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
         crate::connection::Phase::Back
     );
     assert!(rt.find("always-per_push-hint").is_some());
+    assert!(rt.state.approvals.remember.is_none());
+    // Reconnection refreshes setup. It must not submit the old grant.
+    assert_eq!(approvals_sent(&recorder), 0);
     press(&mut rt, "approve-per_push");
-    assert_eq!(approvals_sent(&recorder), 1);
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Once)]);
 }
 
 #[test]
@@ -424,6 +429,37 @@ fn a_file_dropped_on_a_question_goes_with_its_answer() {
 }
 
 #[test]
+fn a_rewritten_question_cannot_send_the_previous_answer_or_its_files() {
+    let (mut rt, recorder) = runtime(scenes::question_files);
+    let mut item = rt.state.pending().next().unwrap().clone();
+    let ftll_protocol::TurnItemBody::UserInputRequest { questions, .. } = &mut item.body else {
+        unreachable!();
+    };
+    questions[0].question = "Which database should we change?".into();
+    rt.update(move |s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Thread(THREAD.into()),
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(20),
+                at: 0,
+                event: ftll_protocol::Event::ItemUpserted { item },
+            }),
+        })
+    });
+    rt.frame(1. / 60.);
+    let request = "frm_sync".into();
+    assert!(!rt.state.can_submit(&request));
+    assert!(rt.find("answer-file-frm_sync-901").is_none());
+    press(&mut rt, "typed-frm_sync-0");
+    type_text(&mut rt, "staging");
+    bare(&mut rt, Key::Enter, false);
+    assert_eq!(
+        recorder.take(),
+        [answered(&[("q0", &["staging"]), ("q1", &["Busy timeout"])])]
+    );
+}
+
+#[test]
 fn dismissing_a_question_sends_no_answers() {
     let (mut rt, recorder) = runtime(scenes::question);
     press(&mut rt, "dismiss-frm_sync");
@@ -482,16 +518,33 @@ fn the_picker_makes_the_thread_mode_the_default_for_new_threads() {
 #[test]
 fn an_edit_shows_every_file_and_its_whole_diff_on_request() {
     let (mut rt, _) = runtime(scenes::approval_edit);
+    rt.set_viewport((1180., 1650.), 2.);
+    rt.frame(1. / 60.);
     assert!(
         rt.find("target-per_wal").is_some(),
         "the files it edits are listed"
     );
-    assert!(rt.find("diff-per_wal-15").is_some());
-    assert!(rt.find("diff-per_wal-20").is_none(), "a long diff starts folded");
+    assert!(rt.find("diff-per_wal-0-0-0").is_none());
+    assert!(
+        rt.find("diff-per_wal-1-0-15").is_none(),
+        "a long diff starts folded"
+    );
     press(&mut rt, "diff-more-per_wal");
-    assert!(rt.find("diff-per_wal-20").is_some(), "and unfolds to every line");
+    assert!(rt.find("patch-header-per_wal-1").is_some());
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("New file")));
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("+16")));
+    assert!(!elements.iter().filter_map(|e| e.text.as_deref()).any(|line| {
+        ["--- ", "+++ ", "@@ "]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+    }));
+    assert!(
+        rt.find("diff-per_wal-1-0-15").is_some(),
+        "and unfolds to every line"
+    );
     press(&mut rt, "diff-more-per_wal");
-    assert!(rt.find("diff-per_wal-20").is_none());
+    assert!(rt.find("diff-per_wal-1-0-15").is_none());
 }
 
 #[test]

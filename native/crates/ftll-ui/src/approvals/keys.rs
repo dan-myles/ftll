@@ -1,8 +1,8 @@
 //! Shortcuts, as design v3 draws them on the card.
 //!
 //! - mod+shift+A opens or closes the runtime mode picker; while it is open, 1 to 4 pick a mode.
-//! - On the oldest waiting approval in the open thread: ↵ allows once, ⇧↵ always allows in this
-//!   thread, esc denies.
+//! - On the oldest waiting approval in the open thread: ↵ confirms the displayed scope,
+//!   ⇧↵ always allows in this thread, esc denies.
 //! - On the oldest waiting question: ↑ and ↓ move through its options, ↵ picks the highlighted
 //!   one, and ↵ with nothing highlighted submits.
 //!
@@ -70,6 +70,9 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
             let decision = match (&ev.key, ev.mods.shift) {
+                (Key::Enter, false) if s.approvals.remember.as_deref() == Some(item) => {
+                    ApprovalDecision::Always
+                }
                 (Key::Enter, false) => ApprovalDecision::Once,
                 (Key::Enter, true) if !always.is_empty() => ApprovalDecision::Always,
                 (Key::Escape, false) => ApprovalDecision::Reject,
