@@ -129,6 +129,8 @@ pub struct Map {
     sample_at: Option<i64>,
     /// Whether `fleet.flows` is followed now.
     watching: bool,
+    /// Whether there was a traffic canvas on the preceding frame.
+    traffic: bool,
     /// The clock the traffic canvas paints at: set each frame without rebuilding the view.
     pub(crate) ticker: Ticker,
 }
@@ -174,6 +176,7 @@ impl Default for Map {
             last: BTreeMap::new(),
             sample_at: None,
             watching: false,
+            traffic: false,
             ticker: Ticker::default(),
         }
     }
@@ -355,8 +358,8 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
     let lift = 18.0;
     for (i, p) in ring.iter_mut().enumerate() {
         // From the right, clockwise, so two nodes sit either side of the commander.
-        let angle = s.fleet.map.ring.at(&p.node, i, n);
-        p.at = [rx * angle.cos(), ry * angle.sin() - lift];
+        let [x, y] = s.fleet.map.ring.at(&p.node, i, n);
+        p.at = [rx * x, ry * y - lift];
     }
     commander.at = [0.0, -lift];
     all
@@ -424,6 +427,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         if !shown || reduced {
             map.glide = None;
+            map.traffic = false;
             map.ring = motion::Ring::default();
             return false;
         }
@@ -477,7 +481,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             .iter()
             .any(|l| visible_rates(map, l) > 0 && map.ring.online.contains(&l.peer))
     });
-    let had_pulses = !map.pulses.is_empty();
     map.pulses
         .retain(|p| now - p.start < PULSE && !map.hidden.contains(&p.kind));
     if let Some(g) = map.glide.as_mut()
@@ -488,7 +491,15 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let gliding = map.gliding();
     let settled = !gliding && map.glide.take().is_some();
     let arranging = map.ring.step(now);
-    let moving = flowing || !map.pulses.is_empty() || gliding || arranging;
+    let traffic = flowing || !map.pulses.is_empty();
+    let stopped = map.traffic && !traffic;
+    map.traffic = traffic;
+    if stopped {
+        // Let the last dots fade away together. Ordinary samples and changes
+        // of speed never animate the layout.
+        tx.animated();
+    }
+    let moving = traffic || gliding || arranging;
     if moving {
         map.clock = now;
         // Dots and pulses repaint their canvas alone; only the camera and ring move the layout.
@@ -497,7 +508,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Paint the exact destination once, even if dots keep travelling.
     // Drop the last pulse from the live canvas when the link has gone quiet.
-    gliding || settled || arranging || (had_pulses && map.pulses.is_empty() && !flowing)
+    gliding || settled || arranging || stopped
 }
 
 impl State {

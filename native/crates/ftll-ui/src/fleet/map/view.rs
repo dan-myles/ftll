@@ -249,7 +249,10 @@ pub fn view(s: &State, th: &Theme) -> El {
         .on_key(move |s: &mut State, k: &KeyEvent, tx: &mut Tx| keys(s, k, &order, tx))
         .child(field)
         .child(canvas(lines).key("map-links").absolute(0.0, 0.0).size(w, h))
-        .children((!lanes.is_empty()).then(|| traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h)))
+        .children(
+            (!lanes.is_empty())
+                .then(|| theme::motion::appear(traffic(s, th, lanes).absolute(0.0, 0.0).size(w, h))),
+        )
         .children(chips)
         .children(cards)
         .child(bar(s, th, w, h))

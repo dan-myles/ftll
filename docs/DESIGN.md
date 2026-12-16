@@ -419,7 +419,7 @@ pushes. Files includes build artifacts and updates. Logs, Terminals, Devices and
 own lanes. Under Reduce Motion, figures and steady line weights carry the rates. The map stops
 following traffic when you leave it or hide the window.
 
-When a machine joins or leaves, the other nodes take the shorter arc to their new places on
+When a machine joins or leaves, the other nodes glide straight to their new places on
 `GLIDE`. Each curve, rate and card follows the same position. A second change starts from the
 position on screen. Busier lanes carry more dots and move them faster. A new sample changes
 their speed without resetting their position. The pulse stays faster than the dots. Only the

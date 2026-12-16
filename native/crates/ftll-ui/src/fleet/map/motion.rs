@@ -2,7 +2,7 @@
 //! membership or order starts a spring. Traffic uses the live canvas between samples.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f32::consts::{FRAC_PI_4, PI, TAU};
+use std::f32::consts::{FRAC_PI_4, TAU};
 
 use super::{Node, PULSE, Peer, Placed};
 use crate::theme::motion::GLIDE;
@@ -13,18 +13,24 @@ pub(super) struct Ring {
     pub viewer: bool,
     pub order: Vec<Node>,
     pub online: BTreeSet<Peer>,
-    offsets: BTreeMap<Node, f32>,
+    offsets: BTreeMap<Node, [f32; 2]>,
     start: f64,
     remaining: f32,
 }
 
-fn angle(i: usize, n: usize) -> f32 {
-    (i as f32 + 0.5) / n as f32 * TAU - FRAC_PI_4
+/// Unit coordinates keep the same path if the window changes size mid-glide.
+fn position(i: usize, n: usize) -> [f32; 2] {
+    let angle = (i as f32 + 0.5) / n as f32 * TAU - FRAC_PI_4;
+    [angle.cos(), angle.sin()]
 }
 
 impl Ring {
-    pub fn at(&self, node: &Node, i: usize, n: usize) -> f32 {
-        angle(i, n) + self.offsets.get(node).copied().unwrap_or_default() * self.remaining
+    /// Take the chord. Following the ellipse around its widest point would
+    /// pull the card away from its new position before moving it toward it.
+    pub fn at(&self, node: &Node, i: usize, n: usize) -> [f32; 2] {
+        let [x, y] = position(i, n);
+        let [dx, dy] = self.offsets.get(node).copied().unwrap_or_default();
+        [x + dx * self.remaining, y + dy * self.remaining]
     }
 
     pub fn arrange(&mut self, nodes: Vec<Placed>, now: f64) {
@@ -50,9 +56,9 @@ impl Ring {
             .iter()
             .enumerate()
             .filter_map(|(i, node)| {
-                let delta = before.get(node)? - angle(i, order.len());
-                let shortest = (delta + PI).rem_euclid(TAU) - PI;
-                (shortest.abs() > f32::EPSILON).then(|| (node.clone(), shortest))
+                let &[x, y] = before.get(node)?;
+                let [u, v] = position(i, order.len());
+                (x != u || y != v).then(|| (node.clone(), [x - u, y - v]))
             })
             .collect();
         self.order = order;
