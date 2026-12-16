@@ -231,12 +231,12 @@ fn question(s: &State, th: &Theme, entry: &Entry, selected: Option<usize>) -> El
             .border(1., if checked { p.muted_foreground } else { p.border })
             .child(
                 el().size(16., 16.)
-                    .radius(crate::theme::radius::PILL)
+                    .radius(crate::theme::radius::pill(16.))
                     .border(1., p.muted_foreground)
                     .center()
                     .children(checked.then(|| {
                         el().size(8., 8.)
-                            .radius(crate::theme::radius::PILL)
+                            .radius(crate::theme::radius::pill(8.))
                             .fill(p.foreground)
                     })),
             )
