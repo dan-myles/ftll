@@ -409,9 +409,16 @@ async fn commander_asks_the_user_before_outward_acts() {
     );
     assert_eq!(entry.options, ["Approve", "Decline"]);
 
-    // A malformed answer must not silently decline a waiting decision.
+    // Older Inbox clients sent a thread question instead of an option.
+    // Reject that shape and keep the decision open for the person.
+    let malformed = Command::Queue(queue::Command::Answer {
+        entry: entry.key.clone(),
+        answer: Answer::Answers {
+            answers: [("answer".into(), vec!["Approve".into()])].into(),
+        },
+    });
     assert_eq!(
-        answer(app, &first, "Unknown").await.unwrap_err().code,
+        app.command(malformed).await.unwrap_err().code,
         ftll_protocol::ErrorCode::BadRequest
     );
 
