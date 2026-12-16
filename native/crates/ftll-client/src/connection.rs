@@ -67,6 +67,11 @@ pub trait Outbox: Send + Sync {
     fn reconnect(&self) -> bool {
         false
     }
+    /// Stop dialing until a retry, keeping the pairing. Once a link has
+    /// come up, a late Cancel must leave that session alone.
+    fn pause_connecting(&self) -> bool {
+        false
+    }
     /// Follow a thread's transcript until [`Outbox::unwatch`].
     fn watch(&self, thread: ThreadId);
     fn unwatch(&self, thread: ThreadId);
@@ -198,9 +203,19 @@ enum Op {
     ),
 }
 
+/// Cancel and the first successful handshake race across two threads.
+/// Whichever takes the lock first decides whether the link can come up.
+#[derive(Clone, Copy, PartialEq)]
+enum FirstDial {
+    Trying,
+    Paused,
+    Finished,
+}
+
 /// A handle to a running connection. Dropping every handle closes it.
 #[derive(Clone)]
 pub struct Client {
+    first: Arc<Mutex<FirstDial>>,
     retry: mpsc::Sender<()>,
     ops: mpsc::UnboundedSender<Op>,
     /// Dropped with the last handle, which stops the connection wherever it is.
@@ -215,6 +230,8 @@ impl Client {
     /// Connects on a background thread and reports through `on_update` from that thread.
     pub fn start(config: ClientConfig, on_update: impl Fn(Update) + Send + 'static) -> std::io::Result<Self> {
         let (ops, rx) = mpsc::unbounded_channel();
+        let first = Arc::new(Mutex::new(FirstDial::Trying));
+        let dial = first.clone();
         let (retry, retries) = mpsc::channel(1);
         let (alive, stop) = oneshot::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -227,14 +244,24 @@ impl Client {
             // frame, and waking a task is a queue push where waking `block_on` is a driver unpark.
             .spawn(move || {
                 runtime.block_on(async move {
-                    let _ = tokio::spawn(run(config, rx, stop, retries, sink)).await;
+                    let _ = tokio::spawn(run(config, rx, stop, retries, dial, sink)).await;
                 })
             })?;
         Ok(Self {
             ops,
+            first,
             retry,
             _alive: Arc::new(alive),
         })
+    }
+
+    /// Wake the dialer. Requests can share a wake because it always reads
+    /// the latest intent, even when Retry follows Cancel immediately.
+    fn wake_dialer(&self) -> bool {
+        match self.retry.try_send(()) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => true,
+            Err(mpsc::error::TrySendError::Closed(())) => false,
+        }
     }
 
     /// Fetches a blob over a lane of this connection, waiting for a link if there is none.
@@ -271,10 +298,20 @@ impl Client {
 
 impl Outbox for Client {
     fn reconnect(&self) -> bool {
-        match self.retry.try_send(()) {
-            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => true,
-            Err(mpsc::error::TrySendError::Closed(())) => false,
+        let mut first = self.first.lock().expect("first dial lock");
+        if *first == FirstDial::Paused {
+            *first = FirstDial::Trying;
         }
+        self.wake_dialer()
+    }
+
+    fn pause_connecting(&self) -> bool {
+        let mut first = self.first.lock().expect("first dial lock");
+        if *first == FirstDial::Finished {
+            return false;
+        }
+        *first = FirstDial::Paused;
+        self.wake_dialer()
     }
 
     // Files panel
@@ -355,6 +392,7 @@ async fn run(
     ops: mpsc::UnboundedReceiver<Op>,
     mut stop: oneshot::Receiver<()>,
     mut retries: mpsc::Receiver<()>,
+    first: Arc<Mutex<FirstDial>>,
     sink: Sink,
 ) {
     let launched = Arc::new(AtomicBool::new(false));
@@ -373,6 +411,7 @@ async fn run(
     link.software = Some(concat!("ftll-client ", env!("CARGO_PKG_VERSION")).into());
     let (done_tx, done) = mpsc::unbounded_channel();
     let mut session = Connection {
+        first,
         ops,
         sink: sink.clone(),
         launched,
@@ -387,6 +426,12 @@ async fn run(
     };
     let cursor = Cursor::<()>::new();
     loop {
+        while *session.first.lock().expect("first dial lock") == FirstDial::Paused {
+            // The last Client drops the sender even while paused.
+            if retries.recv().await.is_none() {
+                return;
+            }
+        }
         if config.launch.is_some() {
             link.auth = crate::local::local_auth().or_else(|| config.auth.clone());
         }
@@ -585,6 +630,7 @@ enum BlobDone {
 }
 
 struct Connection {
+    first: Arc<Mutex<FirstDial>>,
     ops: mpsc::UnboundedReceiver<Op>,
     sink: Sink,
     launched: Arc<AtomicBool>,
@@ -621,6 +667,13 @@ impl Session for Connection {
         let (Some(machine), Some(log)) = (welcome.machine.clone(), welcome.log.clone()) else {
             return Err(LinkError::closed("the other side serves no event log"));
         };
+        if self.generation == 0 {
+            let mut first = self.first.lock().expect("first dial lock");
+            if *first == FirstDial::Paused {
+                return Err(LinkError::closed("connection cancelled"));
+            }
+            *first = FirstDial::Finished;
+        }
         if self.state.log.as_ref() != Some(&log) {
             // Another log (wiped data, another machine): cursors from the old one mean nothing.
             self.state.shell = None;
