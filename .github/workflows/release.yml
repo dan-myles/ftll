@@ -126,7 +126,7 @@ jobs:
           FTLL_KEYCHAIN: file
         run: |
           opencode --version
-          scripts/bundle-macos.sh --check --out stage
+          ${{ runner.environment == 'self-hosted' && 'nice -n 10' || '' }} scripts/bundle-macos.sh --check --out stage
           # The format the app's self-update unpacks.
           ditto -c -k --sequesterRsrc --keepParent stage/FTLL.app dist/FTLL-macos-arm64.zip
           tar -czf dist/ftll-${{ matrix.target }}.tar.gz -C stage/FTLL.app/Contents/MacOS ftll

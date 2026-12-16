@@ -26,6 +26,9 @@ runs:
           echo "RUSTUP_HOME=$real/.rustup"
           echo "HOME=$fresh"
           echo "FTLL_KEYCHAIN=file"
+          # This Mac also runs local builds. Limit both Cargo and each test binary.
+          echo "CARGO_BUILD_JOBS=6"
+          echo "RUST_TEST_THREADS=6"
         } >> "$GITHUB_ENV"
         # The rustup proxies (cargo, rustc, rustfmt, clippy) only; nothing is installed there.
         echo "$real/.cargo/bin" >> "$GITHUB_PATH"
