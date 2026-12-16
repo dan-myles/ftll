@@ -1146,3 +1146,20 @@ fn changes_scroll_a_large_split_and_find_the_last_file_beyond_the_preview() {
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "split scroll p99 {runs:?}");
 }
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::settings_editors -- --nocapture --test-threads=1"
+)]
+fn settings_editors_rest_until_the_next_change() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("settings-usage", "usage-prices"),
+        ("settings-prices", "price-editor"),
+        ("settings-tools", "tool-add"),
+        ("settings-tools-add", "tool-form-name"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
+}
