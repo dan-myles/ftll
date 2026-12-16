@@ -29,6 +29,8 @@ pub enum Phase {
     Connected,
     /// Connecting for the first time (a launch, or a switch).
     Connecting,
+    /// Redialing cannot restore this link until the app updates.
+    UpdateRequired { installing: bool },
     /// The link dropped a moment ago and is being tried again.
     Reconnecting { secs: i64, attempt: u32 },
     /// The link has been down for a while.
@@ -50,6 +52,11 @@ pub fn commander(s: &State) -> String {
 }
 
 pub fn phase(s: &State) -> Phase {
+    if s.store.app_upgrade.is_some() {
+        return Phase::UpdateRequired {
+            installing: s.app_update.installing,
+        };
+    }
     let now = s.sidebar.now();
     let off = &s.offline;
     if let Some(lost) = off.lost_at {
@@ -118,6 +125,18 @@ pub fn lamp_line(s: &State, th: &Theme) -> (Status, String) {
             }
             (Status::Online, parts.join(" · "))
         }
+        Phase::UpdateRequired { installing: true } => (
+            Status::Running,
+            localized!(th, "Updating this app…", "Actualizando esta aplicación…"),
+        ),
+        Phase::UpdateRequired { installing: false } => (
+            Status::Offline,
+            localized!(
+                th,
+                "Your construct needs a newer app",
+                "Tu constructo requiere una app más reciente"
+            ),
+        ),
         Phase::Connecting => (
             Status::Running,
             localized!(th, "Connecting to {name}…", "Conectando con {name}…"),

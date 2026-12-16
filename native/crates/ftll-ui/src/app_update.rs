@@ -330,10 +330,20 @@ mod tests {
         rt.frame(0.0);
         assert!(rt.find("update-this-app").is_some());
         assert!(rt.find("contact-connecting").is_none());
+        let label = |rt: &Runtime<State>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .and_then(|e| e.label)
+                .unwrap()
+        };
+        assert_eq!(label(&rt, "connection-lamp"), "Your construct needs a newer app");
+        assert_eq!(label(&rt, "chief-open"), "Construct, Offline");
         assert!(device.0.lock().unwrap().is_empty());
         rt.click("update-this-app");
         rt.frame(1.0 / 60.0);
         assert!(rt.find("update-this-app").is_none());
+        assert_eq!(label(&rt, "connection-lamp"), "Updating this app…");
         rt.update(|s, _| {
             s.apply(Update::Connecting);
             s.apply(Update::AppUpgrade(Some("0.2.0".into())));
@@ -342,6 +352,7 @@ mod tests {
         });
         rt.frame(1.0 / 60.0);
         assert_eq!(*device.0.lock().unwrap(), ["0.2.0"]);
+        assert_eq!(label(&rt, "connection-lamp"), "Your construct needs a newer app");
         assert!(!rt.state.app_update.quit);
         assert!(
             rt.elements()
