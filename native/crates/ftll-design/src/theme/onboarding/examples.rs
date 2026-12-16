@@ -6,7 +6,7 @@ use rune::Color;
 
 pub(super) fn picture(th: &Theme, tour: Tour, mac: &str, scale: f32) -> El {
     match tour {
-        Tour::Commander => cascade(th, Diagram::Example(tour), mac, "stapler"),
+        Tour::Commander => cascade(th, Diagram::Example(tour), mac, EXAMPLE_CONSTRUCT),
         Tour::Setup => setup(th, scale),
         Tour::Direct => direct(th, mac),
         Tour::Swarm | Tour::Chief => orchestration(th, tour == Tour::Chief),
@@ -76,7 +76,7 @@ fn setup(th: &Theme, scale: f32) -> El {
         row().h(106.).pl(80.).center_y().child(
             col()
                 .gap(6.)
-                .child(text::line(th, "stapler", brand::TITLE).color(th.ink))
+                .child(text::line(th, EXAMPLE_CONSTRUCT, brand::TITLE).color(th.ink))
                 .child(data(th, "Construct")),
         ),
     );
@@ -158,7 +158,7 @@ fn direct(th: &Theme, mac: &str) -> El {
         .child(brand::construct(th, 200.).absolute(350., 312.))
         .child(Device::Server.at(744., 413., 76.))
         .child(label(th, 157., 472., mac, "Viewer"))
-        .child(label(th, 450., 512., "stapler", "Construct"))
+        .child(label(th, 450., 512., EXAMPLE_CONSTRUCT, "Construct"))
         .child(label(th, 744., 472., "forge", "Build host"))
         .child(note(th, 294., 357., "Direct · 32 ms", th.live))
         .child(note(th, 626., 357., "Direct · 8 ms", th.live))
@@ -195,7 +195,7 @@ fn orchestration(th: &Theme, decision: bool) -> El {
         .child(Device::Mac.at(147., 191., 68.))
         .child(label(th, 147., 234., "You", ""))
         .child(brand::construct(th, 148.).absolute(381., 100.))
-        .child(label(th, 454., 250., "Construct", "All projects"));
+        .child(label(th, 454., 250., EXAMPLE_CONSTRUCT, "All projects"));
     for (x, title) in [(244., "Desktop swarm"), (666., "iOS swarm")] {
         art = art
             .child(Device::Terminal.at(x, 444., 64.))
@@ -233,7 +233,7 @@ fn routing(th: &Theme) -> El {
     let mut art = el()
         .child(trail(layer!("project-flow"), 1.))
         .child(brand::construct(th, 172.).absolute(369., 297.))
-        .child(label(th, 455., 460., "Construct", ""));
+        .child(label(th, 455., 460., EXAMPLE_CONSTRUCT, ""));
     for (x, y, title, task, color, image) in [
         (260., 113., "Chat", "", p.chart_3, layer!("chat")),
         (650., 113., "FTLL MCP", "", th.live, layer!("mcp")),
@@ -608,7 +608,7 @@ fn sharing(th: &Theme) -> El {
     el().child(trail(layer!("maya-hive-braid-1"), 1.))
         .child(brand::construct(th, 205.).absolute(109., 191.))
         .child(brand::maya(th, 205.).absolute(596., 191.))
-        .child(label(th, 210., 392., "Your construct", ""))
+        .child(label(th, 210., 392., EXAMPLE_CONSTRUCT, ""))
         .child(label(th, 699., 392., "Maya’s construct", ""))
         .child(
             sheet(164., 500.)

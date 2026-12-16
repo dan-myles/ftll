@@ -11,7 +11,7 @@ a look-alike.
 
 Setting up FTLL settles six things: a construct, a harness, models, a project, a thread, and
 optionally a second machine. The screen has two parts. On the left, the ledger: six lines. A line
-that is settled is a fact with a check ("stapler runs your construct", "OpenCode 2.4.6 is ready"). The
+that is settled is a fact with a check ("Iris runs your construct", "OpenCode 2.4.6 is ready"). The
 line being settled is marked and bold. The rest are plain words. On the right, one card with one
 question in 44pt type.
 
@@ -41,15 +41,15 @@ Onboarding ends on proof that the whole chain works on this machine.
 ## 3. The steps
 
 Real data everywhere. The prototype shows this Mac's actual values, read when it was written:
-computer name `stapler`, macOS 27.0, Apple M5 Max, 64 GB, OpenCode 2.4.6 at
+computer name `Iris`, macOS 27.0, Apple M5 Max, 64 GB, OpenCode 2.4.6 at
 `/opt/homebrew/bin/opencode`, and the 13 free models `opencode models` returned.
 
 ### 3.1 Command
 
-- Title: "Make stapler the construct" (the machine's own name).
+- Title: "Make Iris the construct" (the machine's own name).
 - Lead: "The construct holds your projects, captains, memory and keys. Every other machine you add
   only runs threads for it."
-- Two options. "stapler runs your construct", with the machine's facts and "Everything stays in ~/.ftll
+- Two options. "Iris runs your construct", with the machine's facts and "Everything stays in ~/.ftll
   on this Mac", is chosen by default. "Connect to a construct you already run" takes a pairing link
   or a scanned code.
 - Before this card appears, the app has already started its embedded `ftll up` with no prompt
@@ -114,7 +114,7 @@ port is taken.
 ### 3.4 First project
 
 - Title: "Where is the code?"
-- Two options. "A folder on stapler" holds a path field and "Choose" (the system folder picker);
+- Two options. "A folder on Iris" holds a path field and "Choose" (the system folder picker);
   "Threads work in worktrees beside it, so your own checkout is never touched." "Clone a repository"
   takes a URL and a destination under `~/ftll`.
 - The hint reports what was found at the path: "Git repository on main", or "Not a git repository
@@ -129,7 +129,7 @@ port is taken.
   pong") and "Send". The user may type their own.
 - The reply streams into the card with the app's real streaming text. When it settles, the title
   becomes "Your first thread answered" and the lead says what was proved: "That was a real reply from
-  big-pickle, running through OpenCode on stapler."
+  big-pickle, running through OpenCode on Iris."
 - A line under the message gives the model id, the time and the token count.
 - Button: "Open FTLL", which lands in that same thread in the main window. The hint offers the last
   step: "Or add another machine first".
@@ -138,7 +138,7 @@ port is taken.
 
 ### 3.6 Another machine (optional)
 
-- Title: "Add another machine". Lead: "Run one line on it and it joins stapler. The link works
+- Title: "Add another machine". Lead: "Run one line on it and it joins Iris. The link works
   once, for 15 minutes."
 - A real QR code of the pairing link on the left. On the right, the one line to run
   (`ftll join ftll://…`) in a `well`, "Copy the line", "Add over SSH" (which asks for `user@host` and
@@ -283,7 +283,7 @@ The Onboarding page in Paper pairs a diagram on the left with a form on the righ
 The artwork pairs the Lorenz field and network paths with the shared blue Construct and green Maya illustrations.
 Five blue particle icons show the same machines throughout setup and the tour. The laptop
 and monitor carry a small Construct. On the remote role choice a liquid-metal strand links
-the laptop to the Construct. Rune plays 72 frames in 3.6 seconds while the diagram is visible.
+the laptop to Iris, the example Construct. Rune plays 72 frames in 3.6 seconds while the diagram is visible.
 Reduce Motion shows the first frame. On a narrow window the diagram gives way to the form.
 Rune lays out the labels and controls.
 Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
@@ -293,14 +293,14 @@ back and ⌘. skips an optional step. The final page lists what the construct co
 
 | Step | Runs | Settles as |
 | --- | --- | --- |
-| Welcome | “Connect to my construct” opens the pairing page. “Set up this Mac” starts `ftll up` and waits for it | "stapler runs your construct" |
-| Construct | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "stapler runs your construct" |
+| Welcome | “Connect to my construct” opens the pairing page. “Set up this Mac” starts `ftll up` and waits for it | "Iris runs your construct" |
+| Construct | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "Iris runs your construct" |
 | Agent | `setup.doctor` on the home satellite: the `opencode` binary and its version, its server answering, a default model, the data folder. A failed check's fix runs with `setup.fix` (`npm install --global @opencode/cli@2.4.6` then a restart, or a restart alone) | "OpenCode 2.4.6 is ready" |
 | Accounts | OpenCode lists available sign-ins. Users can also add keys and endpoints, import accounts or continue with free models. | Connected accounts or “No account yet” |
-| Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the construct's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
+| Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the construct's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from Iris" |
 | Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
 | First project | a repo URL or `owner/name`, `RepoAdd` and the choice of a worktree or the checkout | "ftll is the first project" |
-| Other machines | Enable LAN access, then request a one-use link with `device.pair` (satellite). Copy command or ⌘C copies the full `ftll join` line. The screen masks the link unless you show the QR code. FTLL asks `machine.list` once a second until a worker joins or the link expires. | "forge joined" or "Only stapler, for now" |
+| Other machines | Enable LAN access, then request a one-use link with `device.pair` (satellite). Copy command or ⌘C copies the full `ftll join` line. The screen masks the link unless you show the QR code. FTLL asks `machine.list` once a second until a worker joins or the link expires. | "forge joined" or "Only Iris, for now" |
 | Done | Open FTLL immediately or take the feature tour. Opening FTLL creates the first thread if a repo was chosen. | |
 
 Where onboarding is (`setup.state`, `setup.save`) lives on the construct, in the `setup` subject:

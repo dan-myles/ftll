@@ -276,6 +276,7 @@ impl Language {
             "Cancel" => "Cancelar",
             "Command palette" => "Paleta de comandos",
             "Construct" => "Constructo",
+            "Construct · Another machine" => "Constructo · Otro equipo",
             "Copy" => "Copiar",
             "Denied" => "Denegado",
             "Deny" => "Denegar",

@@ -13,7 +13,7 @@ use crate::theme::{Theme, glass, mark as ftll_mark, motion, radius, size, space}
 
 use super::G;
 
-pub const MACHINE: &str = "stapler";
+pub const MACHINE: &str = crate::theme::onboarding::EXAMPLE_CONSTRUCT;
 const SYSTEM: &str = "macOS 27.0, Apple M5 Max, 64 GB";
 const VERSION: &str = "FTLL 0.1.0";
 /// The hero field's height.
@@ -115,7 +115,7 @@ fn ledger(th: &Theme, at: usize, running: bool) -> El {
         "Adding a machine, if you want",
     ];
     let lines = [
-        ("Construct", "stapler runs your construct"),
+        ("Construct", "Iris runs your construct"),
         ("Harness", "OpenCode 2.4.6 is ready"),
         ("Models", "13 free models, no account"),
         ("Project", "ftll on main"),
@@ -516,14 +516,7 @@ fn answered(th: &Theme, width: f32) -> (El, El) {
             ),
         )
         .child(line(th, "pong", text::READ_STRONG).color(th.ink))
-        .child(
-            line(
-                th,
-                "opencode/big-pickle on stapler, 1.2 s, 41 tokens",
-                text::FIGURE,
-            )
-            .color(th.ink3),
-        );
+        .child(line(th, "opencode/big-pickle on Iris, 1.2 s, 41 tokens", text::FIGURE).color(th.ink3));
     let body = col()
         .w_full()
         .gap(space::X5)
@@ -531,7 +524,7 @@ fn answered(th: &Theme, width: f32) -> (El, El) {
             th,
             "The first thread",
             "Your first thread answered",
-            "That was a real reply from big-pickle, running through OpenCode on stapler.",
+            "That was a real reply from big-pickle, running through OpenCode on Iris.",
         ))
         .child(exchange)
         .child(foot(

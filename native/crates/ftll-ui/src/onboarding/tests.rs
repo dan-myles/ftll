@@ -129,8 +129,7 @@ fn scan() -> Scan {
     }
 }
 
-/// A connected app that hasn't opened onboarding yet; the machine is `forge`, not the prototype's
-/// `stapler`, so every name on screen has to come from the commander.
+/// The real host is `forge`. Keep it distinct from Iris in the illustrations.
 fn connected(s: &mut State) {
     s.store.connection = Connection::Connected {
         machine: MachineId("forge".into()),
@@ -197,6 +196,12 @@ fn welcome_strand_only_plays_on_the_visible_remote_choice() {
     let (mut rt, _) = runtime_sized(super::scenes::welcome, (1440., 900.));
     rt.poll = Some(crate::app::poll);
     assert!(rt.find("mercury-still").is_some());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Iris")));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Construct · Another machine"))
+    );
     let image = rt.state.onboarding.mercury.image().unwrap();
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while !image.is_ready() {

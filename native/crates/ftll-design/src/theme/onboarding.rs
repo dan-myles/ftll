@@ -149,6 +149,9 @@ pub fn world(th: &Theme) -> El {
 
 mod examples;
 
+/// The illustrated host in Welcome and the tour. Pairing uses the actual machine name.
+pub const EXAMPLE_CONSTRUCT: &str = "Iris";
+
 pub fn tour_title(th: &Theme, title: String) -> El {
     text::para(th, title, brand::geist(40., 300., 44.).tracking(-1.2)).color(th.ink)
 }
@@ -309,12 +312,12 @@ fn cascade(th: &Theme, diagram: Diagram, mac: &str, name: &str) -> El {
 fn radial(th: &Theme, name: &str) -> El {
     use Device::*;
     let nodes: &[(Device, f32, f32, &str)] = &[
-        (Server, 180., 197., "Build host"),
-        (Studio, 707., 195., "Mac Studio"),
-        (Terminal, 798., 468., "Satellite"),
-        (Vm, 678., 720., "VM"),
-        (Studio, 188., 680., "Mac"),
-        (Server, 101., 413., "Server"),
+        (Server, 180., 197., "forge"),
+        (Studio, 707., 195., "studio"),
+        (Terminal, 798., 468., "atlas"),
+        (Vm, 678., 720., "boat-1"),
+        (Studio, 188., 680., "cedar"),
+        (Server, 101., 413., "swift"),
     ];
     let mut picture = el().child(trail(layer!("stream-fleet"), 0.27));
     let mut lines = Shape::new();
@@ -337,7 +340,7 @@ fn radial(th: &Theme, name: &str) -> El {
         );
         picture = picture
             .child(device.at(x, y, 54.))
-            .child(caption(th, x, y + 36., th.word(label), ""));
+            .child(caption(th, x, y + 36., label, ""));
     }
     picture
         .child(paths(lines))
@@ -378,8 +381,10 @@ pub fn topology(
                     .w(240.)
                     .items_center()
                     .gap(4.)
-                    .child(text::line(th, th.word("Construct"), brand::geist(16., 510., 24.)).color(th.ink))
-                    .child(text::line(th, th.word("Another machine"), brand::CODE).color(th.ink2)),
+                    .child(text::line(th, EXAMPLE_CONSTRUCT, brand::geist(16., 510., 24.)).color(th.ink))
+                    .child(
+                        text::line(th, th.word("Construct · Another machine"), brand::CODE).color(th.ink2),
+                    ),
             )
             .child(Device::Mac.at(750., 447., 84.))
             .child(
