@@ -110,6 +110,7 @@ pub async fn start(
                         "Open Construct and wait for its thread first.",
                     )
                 })?;
+            let model = crate::hub::mirrored(core, &parent).and_then(|thread| thread.model);
             let now = core.now();
             let launch = guard::Launch::Threads(1);
             let active: usize = conn
@@ -149,11 +150,11 @@ pub async fn start(
             }
             core.write(Vec::new(), |tx| {
                 tx.execute(
-                    "INSERT INTO chief_errands (id, parent, machine, brief, output, state, at, deadline, turns)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 'starting', ?6, ?7, ?8)",
+                    "INSERT INTO chief_errands (id, parent, machine, brief, output, state, at, deadline, turns, model)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'starting', ?6, ?7, ?8, ?9)",
                     params![
                         id, parent.as_str(), machine.as_str(), spec.brief, spec.output, now,
-                        now + i64::from(spec.minutes) * 60_000, spec.turns
+                        now + i64::from(spec.minutes) * 60_000, spec.turns, model
                     ],
                 )?;
                 tx.execute(
@@ -206,6 +207,7 @@ pub struct Job {
     pub id: String,
     machine: MachineId,
     parent: String,
+    model: Option<String>,
     brief: String,
     output: Option<String>,
     thread: Option<ThreadId>,
@@ -216,7 +218,7 @@ pub struct Job {
 
 fn jobs(conn: &Connection) -> crate::Result<Vec<Job>> {
     let mut query = conn.prepare(
-        "SELECT id, machine, parent, brief, output, thread, state, deadline, turns
+        "SELECT id, machine, parent, brief, output, thread, state, deadline, turns, model
          FROM chief_errands WHERE settled IS NULL ORDER BY at LIMIT 2",
     )?;
     let rows = query.query_map([], |r| {
@@ -230,6 +232,7 @@ fn jobs(conn: &Connection) -> crate::Result<Vec<Job>> {
             state: r.get(6)?,
             deadline: r.get(7)?,
             turns: r.get(8)?,
+            model: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -423,7 +426,12 @@ fn finish(core: &mut Core, job: &Job, state: &str, result: &str, now: Millis) ->
 /// retries the same request, including after a commander restart.
 pub async fn execute(commander: &Arc<Commander>, job: Job, step: Step) -> bool {
     let (name, command) = match &step {
-        Step::Create => ("create", Command::ScratchCreate { model: None }),
+        Step::Create => (
+            "create",
+            Command::ScratchCreate {
+                model: job.model.clone(),
+            },
+        ),
         Step::Send(thread) => {
             let output = job.output.as_ref().map_or_else(
                 || "Return the result in your final reply.".to_owned(),

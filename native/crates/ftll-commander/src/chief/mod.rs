@@ -100,6 +100,8 @@ pub const CHIEF: Subject = Subject {
         "ALTER TABLE chief ADD COLUMN resume_at INTEGER;
          CREATE INDEX chief_audit_control ON chief_audit(request)
            WHERE action IN ('chief.pause', 'chief.resume');",
+        // An accepted errand keeps the model selected in Construct across restarts.
+        "ALTER TABLE chief_errands ADD COLUMN model TEXT;",
     ],
     legacy: &[],
 };
