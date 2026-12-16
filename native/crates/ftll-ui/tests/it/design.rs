@@ -33,6 +33,22 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
     rt.poll = Some(app::poll);
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
+    // These scenes share a display formula. The virtual clock can outrun the
+    // renderer and leave the source card fading when we sample its fill.
+    if matches!(
+        scene,
+        "diagrams" | "quote" | "quote-chip" | "read-aloud" | "focus-transcript"
+    ) {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while rt.find("math").is_none() {
+            assert!(
+                std::time::Instant::now() < limit,
+                "{scene}: formula did not render"
+            );
+            std::thread::yield_now();
+            rt.frame(0.0);
+        }
+    }
     // The first launch runs for 1.6 seconds, longer than the usual settle window.
     // Measure rest on the role choice once the launch has finished.
     if scene == "ob-launch" {
