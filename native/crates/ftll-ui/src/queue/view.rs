@@ -428,12 +428,20 @@ fn brief_page(s: &State, th: &Theme) -> El {
     let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
         return done(th);
     };
+    let relative = |at| {
+        let age = ago(th.language, s.sidebar.now(), at);
+        if age == th.tr("now") {
+            age
+        } else {
+            localized!(th, "{age} ago", "hace {age}")
+        }
+    };
     let span = localized!(
         th,
         "{} to {}",
         "{} a {}",
-        ago(th.language, s.sidebar.now(), brief.from),
-        ago(th.language, s.sidebar.now(), brief.to)
+        relative(brief.from),
+        relative(brief.to)
     );
     let sections: [(&str, Status, &Vec<Line>); 6] = [
         (th.tr("Waiting on you"), Status::Waiting, &brief.blocked),
@@ -452,19 +460,7 @@ fn brief_page(s: &State, th: &Theme) -> El {
                 .w_full()
                 .gap(space::X1)
                 .child(text::line(th, th.tr(brief_title(brief)), text::TITLE).color(th.ink))
-                .child(
-                    text::line(
-                        th,
-                        localized!(
-                            th,
-                            "From {span} ago · {}",
-                            "Desde hace {span} · {}",
-                            counts(th, brief)
-                        ),
-                        text::UI,
-                    )
-                    .color(th.ink3),
-                ),
+                .child(text::para(th, format!("{span} · {}", counts(th, brief)), text::UI).color(th.ink3)),
         )
         // Pick from the current queue so a decision answered elsewhere disappears.
         .children(s.store.queue.as_ref().and_then(|queue| {

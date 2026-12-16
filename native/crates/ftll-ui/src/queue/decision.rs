@@ -99,7 +99,7 @@ pub(super) fn summary(th: &Theme, entry: &Entry) -> Option<El> {
             .border_sides(glass::TOP, palette(th).border)
             .pt(space::X3);
         if let Some(source) = &option.diagram {
-            choice = choice.child(col().w(264.0).child(diagram(th, i, source)));
+            choice = choice.child(col().w(312.0).shrink().child(diagram(th, i, source)));
         }
         body = body.child(
             choice.child(
