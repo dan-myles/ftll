@@ -934,10 +934,7 @@ pub fn onboarding_usage(s: &mut State) {
 fn show_limits(s: &mut State, near: &str, limited: &str) {
     use credential::{Meter, Usage, Window};
     let at = s.sidebar.now() + 86 * 60_000;
-    for (id, window, percent) in [
-        (near, Window::Requests, 86),
-        (limited, Window::Weekly, 100),
-    ] {
+    for (id, window, percent) in [(near, Window::Requests, 86), (limited, Window::Weekly, 100)] {
         let id = AccountId(id.into());
         s.settings.accounts.usage.insert(
             id.clone(),

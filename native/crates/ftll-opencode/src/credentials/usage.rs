@@ -38,7 +38,10 @@ async fn fetch(
         // a different login to ask about its limits.
         let workspace = login.pointer("/metadata/orgID")?.as_str()?;
         let installed = async || {
-            super::list(client).await.ok()?.into_iter()
+            super::list(client)
+                .await
+                .ok()?
+                .into_iter()
                 .find(|c| c.integration == integration && c.id == local && c.value == *value)
                 .map(|c| c.active)
         };
@@ -157,21 +160,37 @@ async fn direct_console(login: &Value, workspace: &str) -> Option<Vec<Meter>> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(WAIT)
-        .build().ok()?;
+        .build()
+        .ok()?;
     let get = async |url: &str, header: &str| {
-        let response = http.get(url).bearer_auth(token).header(header, workspace)
-            .send().await.ok()?.error_for_status().ok()?;
+        let response = http
+            .get(url)
+            .bearer_auth(token)
+            .header(header, workspace)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
         if !response.status().is_success() {
             return None;
         }
-        let bytes = crate::http::bounded_body("Console usage", response, 256 * 1024).await.ok()?;
+        let bytes = crate::http::bounded_body("Console usage", response, 256 * 1024)
+            .await
+            .ok()?;
         serde_json::from_slice::<Value>(&bytes).ok()
     };
     let (go, budgets) = tokio::join!(
         get("https://opencode.ai/zen/go/v1/usage", "x-opencode-org-id"),
-        get("https://opencode.ai/console/api/policies/current-budgets", "x-org-id")
+        get(
+            "https://opencode.ai/console/api/policies/current-budgets",
+            "x-org-id"
+        )
     );
-    Some(console_meters(go.as_ref().and_then(|g|g.get("usage")), budgets.as_ref()))
+    Some(console_meters(
+        go.as_ref().and_then(|g| g.get("usage")),
+        budgets.as_ref(),
+    ))
 }
 
 fn percent(window: Window, used: f64, limited: bool, resets_at: Option<i64>) -> Option<Meter> {
@@ -191,17 +210,12 @@ fn resets(data: &Value) -> Option<i64> {
 }
 
 fn budget(data: &Value, spent: &str) -> Option<Meter> {
-    let limit = data.get("limit").or_else(||data.get("limitDollars"))?.as_f64()?;
+    let limit = data.get("limit").or_else(|| data.get("limitDollars"))?.as_f64()?;
     let used = data.get(spent)?.as_f64()?;
     if limit <= 0.0 {
         return None;
     }
-    percent(
-        Window::Budget,
-        100.0 * used / limit,
-        used >= limit,
-        resets(data),
-    )
+    percent(Window::Budget, 100.0 * used / limit, used >= limit, resets(data))
 }
 
 /// A resetting key's all-time spend is not the spend in the current window.
@@ -255,11 +269,14 @@ fn console_meters(go: Option<&Value>, budgets: Option<&Value>) -> Vec<Meter> {
     ] {
         if let Some(m) = go.and_then(|go| go.get(key))
             && let Some(used) = m.get("percent").and_then(Value::as_f64)
-            && let Some(limited) = m.get("limited").and_then(Value::as_bool).or_else(|| match m.get("status")?.as_str()? {
-                "rate-limited" => Some(true),
-                "ok" => Some(false),
-                _ => None,
-            })
+            && let Some(limited) =
+                m.get("limited")
+                    .and_then(Value::as_bool)
+                    .or_else(|| match m.get("status")?.as_str()? {
+                        "rate-limited" => Some(true),
+                        "ok" => Some(false),
+                        _ => None,
+                    })
         {
             meters.extend(percent(window, used, limited, resets(m)));
         }
@@ -269,7 +286,7 @@ fn console_meters(go: Option<&Value>, budgets: Option<&Value>) -> Vec<Meter> {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|b| budget(b, "spent").or_else(||budget(b, "spentDollars"))),
+            .filter_map(|b| budget(b, "spent").or_else(|| budget(b, "spentDollars"))),
     );
     meters
 }
@@ -353,8 +370,12 @@ mod tests {
     #[test]
     fn allowances_need_complete_measurements_and_the_right_workspace() {
         assert!(public_console(&json!({"metadata":{"orgID":"work"}})));
-        assert!(public_console(&json!({"metadata":{"server":"https://console.opencode.ai/"}})));
-        assert!(!public_console(&json!({"metadata":{"server":"https://example.org/console"}})));
+        assert!(public_console(
+            &json!({"metadata":{"server":"https://console.opencode.ai/"}})
+        ));
+        assert!(!public_console(
+            &json!({"metadata":{"server":"https://example.org/console"}})
+        ));
         let data = json!({"data": {
             "workspace":{"id":"work"},
             "go":{"weekly":{"percent":91.8, "limited":false, "resetsAt":77000},
@@ -370,10 +391,18 @@ mod tests {
         );
         assert_eq!(meters[1].reading, allowance(100));
         let inactive = console_meters(
-            Some(&json!({"rolling":{"percent":99,"status":"rate-limited","resetsAt":"2026-12-16T03:17:00Z"}})),
+            Some(
+                &json!({"rolling":{"percent":99,"status":"rate-limited","resetsAt":"2026-12-16T03:17:00Z"}}),
+            ),
             Some(&json!([{"limitDollars":20,"spentDollars":4}])),
         );
-        assert_eq!(inactive[0].reading, Reading::Allowance { percent: 99, limited: true });
+        assert_eq!(
+            inactive[0].reading,
+            Reading::Allowance {
+                percent: 99,
+                limited: true
+            }
+        );
         assert!(inactive[0].resets_at.is_some());
         assert_eq!(inactive[1].reading, allowance(20));
         let codex = codex(&json!({"rate_limit":{
