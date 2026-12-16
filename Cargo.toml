@@ -6,6 +6,7 @@ members = [
     "native/crates/ftll-protocol",
     "native/crates/ftll-provision",
     "native/crates/ftll-backend",
+    "native/crates/ftll-blobs",
     "native/crates/ftll-opencode",
     "native/crates/ftll-client",
     "native/crates/ftll-ui",
@@ -36,6 +37,7 @@ publish = false
 # Ours
 ftll-protocol = { path = "native/crates/ftll-protocol" }
 ftll-backend = { path = "native/crates/ftll-backend" }
+ftll-blobs = { path = "native/crates/ftll-blobs" }
 ftll-opencode = { path = "native/crates/ftll-opencode" }
 ftll-client = { path = "native/crates/ftll-client" }
 ftll-ui = { path = "native/crates/ftll-ui" }

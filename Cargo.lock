@@ -2268,6 +2268,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftll-blobs"
+version = "0.1.1"
+dependencies = [
+ "ftll-link",
+ "ftll-protocol",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "ftll-chart"
 version = "0.1.1"
 dependencies = [
@@ -2551,6 +2565,7 @@ dependencies = [
  "bytes",
  "cap-std",
  "ftll-backend",
+ "ftll-blobs",
  "ftll-client",
  "ftll-keychain",
  "ftll-link",
