@@ -262,17 +262,48 @@ fn onboarding_accounts_and_ready_pages_paint_and_rest() {
 )]
 fn account_usage_in_settings_and_setup_paints_and_rests() {
     let _alone = budget_alone();
-    page_budget(
-        "settings-account-usage",
-        "account-usage-acc_work",
-        Activity::Still,
-    );
+    for (name, key) in [
+        ("settings-account-manager", "account-subscriptions"),
+        ("settings-subscriptions", "subscriptions-list"),
+        ("settings-accounts-empty", "accounts-empty"),
+        ("settings-accounts-failed", "accounts-retry"),
+        ("settings-account-usage", "account-usage-acc_work"),
+        ("settings-accounts-manage", "account-done"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
     page_budget_at(
         "ob-account-usage",
         "ob-usage-work",
         Activity::Still,
         (1350., 900.),
     );
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::account_sheets -- --nocapture --test-threads=1"
+)]
+fn account_sheets_wait_for_input_or_a_provider_reply() {
+    let _alone = budget_alone();
+    for (name, key) in [
+        ("settings-accounts-choose", "account-continue"),
+        ("settings-accounts-key", "account-key"),
+        ("settings-accounts-codex", "account-submit"),
+        ("settings-accounts-sign-in", "account-answer-enterpriseUrl"),
+        ("settings-accounts-signing-in", "sign-in-code"),
+        ("settings-accounts-endpoint", "endpoint-url"),
+        ("settings-accounts-import", "import-list"),
+        ("settings-sign-in-starting", "sign-in-close"),
+        ("settings-sign-in-code", "sign-in-code"),
+        ("settings-sign-in-paste", "sign-in-paste"),
+        ("settings-sign-in-done", "sign-in-done"),
+        ("settings-sign-in-expired", "sign-in-again"),
+        ("settings-sign-in-failed", "sign-in-failed"),
+    ] {
+        page_budget(name, key, Activity::Still);
+    }
 }
 
 /// A joined machine can sit beside a fresh invitation. The new invitation
