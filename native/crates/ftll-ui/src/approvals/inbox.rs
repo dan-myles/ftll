@@ -150,6 +150,10 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
                 ),
         )
         .children(diff);
+    let mut changes = crate::queue::entry(s, &key)
+        .and_then(crate::queue::decision::inline_choices)
+        .unwrap_or_default()
+        .iter();
     let selected = s.queue.permission;
     let waiting = s.queue.sent.iter().any(|(k, _)| k == &key);
     let online = s.can_approve();
@@ -189,6 +193,11 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
         if selected == Some(decision) {
             confirm = label;
         }
+        let detail = match (changes.next(), decision) {
+            // Keep the exact thread scope and rule from the agent's request.
+            (_, ApprovalDecision::Always) | (None, _) => description.as_str(),
+            (Some(change), _) => change.consequence.as_str(),
+        };
         let entry = key.clone();
         let id = approval.clone();
         choices = choices.child(
@@ -198,7 +207,7 @@ pub(super) fn approval(s: &State, th: &Theme, item: &TurnItem, key: String, diff
                 selected == Some(decision),
                 false,
                 label,
-                Some(&description),
+                Some(detail),
                 false,
             )
             .disabled(waiting || !online)

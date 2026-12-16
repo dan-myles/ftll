@@ -221,6 +221,25 @@ fn the_inbox_keeps_the_answers_with_the_open_request() {
 }
 
 #[test]
+fn opening_the_inbox_before_its_first_snapshot_respects_later_navigation() {
+    let (mut rt, sent, _) = runtime(crate::scenes::projects);
+    press(&mut rt, "rail-inbox");
+    assert!(rt.find("queue-clear").is_none(), "no empty claim while loading");
+    rt.update(|s, _| super::scenes::swarm_ask(s));
+    rt.frame(0.);
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+
+    assert!(answers(&sent).is_empty());
+    let (mut rt, sent, _) = runtime(crate::scenes::projects);
+    press(&mut rt, "rail-inbox");
+    press(&mut rt, "rail-threads");
+    rt.update(|s, _| super::scenes::swarm_ask(s));
+    rt.frame(0.);
+    assert!(rt.state.queue.open.is_none());
+    assert!(answers(&sent).is_empty());
+}
+
+#[test]
 fn the_inbox_follows_a_hold_a_brief_and_the_last_answer() {
     let (mut rt, sent, _) = runtime_at(super::scenes::held, 1300.);
     assert!(rt.find("held-settings").is_some() && rt.find("held-deliver").is_none());

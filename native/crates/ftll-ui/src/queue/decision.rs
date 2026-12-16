@@ -70,14 +70,20 @@ fn diagram(th: &Theme, index: usize, diagram: &Diagram) -> El {
 }
 
 /// Share the same label and index check between the summary and the form.
-pub(super) fn inline_choices(entry: &Entry) -> Option<&[ftll_protocol::queue::OptionChange]> {
+pub(crate) fn inline_choices(entry: &Entry) -> Option<&[ftll_protocol::queue::OptionChange]> {
     let card = entry.decision_card.as_ref()?;
-    let same_options = entry.item.is_none()
-        && !entry.options.is_empty()
-        && entry.options.iter().eq(card.options.iter().map(|o| &o.label));
-    let permission = entry.kind == ftll_protocol::queue::Kind::Approval && entry.item.is_some();
-    ((permission || same_options) && card.options.iter().all(|o| o.diagram.is_none()))
-        .then_some(&card.options)
+    let same_options =
+        !entry.options.is_empty() && entry.options.iter().eq(card.options.iter().map(|o| &o.label));
+    let choices = match entry.item.as_ref().map(|i| &i.body) {
+        None => {
+            !entry.key.starts_with("autopilot:") && entry.push_hooks.is_none() && entry.secret_name.is_none()
+        }
+        Some(ftll_protocol::TurnItemBody::ApprovalRequest { always, .. }) => {
+            entry.options.len() == if always.is_empty() { 2 } else { 3 }
+        }
+        _ => false,
+    };
+    (choices && same_options && card.options.iter().all(|o| o.diagram.is_none())).then_some(&card.options)
 }
 
 pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
@@ -98,7 +104,7 @@ pub(super) fn summary(s: &State, th: &Theme, entry: &Entry) -> Option<El> {
         )
         .children(brief.then(|| text::para(th, &card.question, brand::TITLE).color(palette(th).foreground)))
         .children(
-            (brief || (card.context != card.question && entry.kind != ftll_protocol::queue::Kind::Approval))
+            (brief || card.context != card.question)
                 .then(|| text::para(th, &card.context, brand::BODY).color(palette(th).muted_foreground)),
         )
         .child(

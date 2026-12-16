@@ -13,7 +13,7 @@
 
 use crate::i18n::Translate;
 mod candidate;
-mod decision;
+pub(crate) mod decision;
 mod overview;
 mod private;
 pub mod scenes;
@@ -55,6 +55,8 @@ const NOTE_PREFIX: &str = "queue-";
 pub struct QueueUi {
     candidate: candidate::Preview,
     pub private: private::Input,
+    /// The rail was pressed before the first queue arrived. Opening a thread cancels it.
+    awaiting_first: bool,
     pub remember_hooks: bool,
     /// Applies only to this open entry. New snapshots can replace a request in place.
     pub(super) permission: Option<ApprovalDecision>,
@@ -157,6 +159,10 @@ impl State {
     /// answered gives way to the next, and what newly waits notifies.
     pub(crate) fn queue_update(&mut self) {
         self.queue.version = self.queue.version.wrapping_add(1);
+        if std::mem::take(&mut self.queue.awaiting_first) && self.sidebar.view == crate::sidebar::View::Inbox
+        {
+            self.enter_inbox();
+        }
         let Some(queue) = self.store.queue.as_ref() else {
             return;
         };
@@ -269,6 +275,8 @@ impl State {
     pub(crate) fn enter_inbox(&mut self) {
         if let Some(queue) = self.store.queue.as_ref() {
             self.open_entry(first_page(queue));
+        } else {
+            self.queue.awaiting_first = true;
         }
     }
 
@@ -292,6 +300,7 @@ impl State {
 
     /// Opens entry `key` in the main column.
     pub fn open_entry(&mut self, key: String) {
+        self.queue.awaiting_first = false;
         if self.queue.open.as_ref() != Some(&key) {
             self.queue.permission = None;
             self.queue.remember_hooks = false;
@@ -361,6 +370,7 @@ impl State {
 
     /// Leaves the decision page for the thread beneath it.
     pub fn close_entry(&mut self) {
+        self.queue.awaiting_first = false;
         self.queue.private = Default::default();
         self.queue.open = None;
         self.queue.candidate = Default::default();
@@ -484,6 +494,8 @@ impl State {
         self.sidebar.view = crate::sidebar::View::Inbox;
         if entry(self, key).is_some() {
             self.open_entry(key.to_owned());
+        } else {
+            self.enter_inbox();
         }
         true
     }

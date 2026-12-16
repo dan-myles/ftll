@@ -52,11 +52,6 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
             ask_line(th.language, e)
         };
         let p = brand::palette(th);
-        let label = if e.kind == Kind::Approval {
-            localized!(th, "Approve a request", "Aprobar una solicitud")
-        } else {
-            what.clone()
-        };
         let meta = if source.is_empty() || e.swarm {
             &title
         } else {
@@ -88,7 +83,11 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                     .shrink()
                     .w(0.)
                     .gap(3.)
-                    .child(text::clipped(th, label, brand::geist(14., 410., 21.)).color(p.sidebar_foreground))
+                    .child(
+                        text::clipped(th, &what, brand::geist(14., 410., 21.))
+                            .color(p.sidebar_foreground)
+                            .help(what.clone()),
+                    )
                     .child(text::clipped(th, meta, brand::geist(12., 400., 18.)).color(p.muted_foreground)),
             )
             .child(
@@ -219,7 +218,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
     let total = s.store.queue.as_ref().map_or(0, |q| q.total);
     let note = match total {
         0 => th.tr("Nothing waits on you").to_owned(),
-        1 => "1 waiting".to_owned(),
+        1 => localized!(th, "1 waiting", "1 pendiente"),
         n => localized!(th, "{n} waiting", "{n} pendientes"),
     };
     row()
@@ -324,6 +323,7 @@ fn head(s: &State, th: &Theme, e: &Entry) -> El {
         _ => e
             .decision_card
             .as_ref()
+            .filter(|card| !card.question.trim().is_empty())
             .map(|card| card.question.clone())
             .unwrap_or_else(|| ask_line(th.language, e)),
     };
