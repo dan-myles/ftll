@@ -8,6 +8,7 @@ use ftll_protocol::flows::{FlowKind, LinkFlow};
 use ftll_protocol::machine::Route;
 use rune::{El, Key, KeyEvent, LineCap, Shape, Tx, canvas, canvas_with_live, col, el, row};
 
+use super::motion::Travel;
 use super::{Kind, MAX_PARTICLES, Node, PULSE, Placed, Pulse, link_of, placed, rate_words, visible_rates};
 use crate::app::State;
 use crate::i18n::Translate;
@@ -22,8 +23,6 @@ const COMMANDER_CARD: [f32; 2] = [236.0, 92.0];
 const SIDE: f32 = 340.0;
 /// How far the dither field reaches past the stage, so panning reveals no edge.
 const FIELD_MARGIN: f32 = 80.0;
-/// The dots' one speed along a link, in points a second, and the gap in a trail.
-const SPEED: f32 = 72.0;
 /// The length of a dot's trail in points.
 const TRAIL: f32 = 14.0;
 /// Points each curve is drawn through.
@@ -146,7 +145,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     let centre = nodes.first().map(place).unwrap_or([w / 2.0, h / 2.0]);
 
     let mut lines = Shape::new();
-    let mut lanes: Vec<(Curve, LinkFlow, Vec<Pulse>)> = Vec::new();
+    let mut lanes: Vec<(Curve, Vec<Direction>, Vec<Pulse>)> = Vec::new();
     let mut chips: Vec<El> = Vec::new();
     for p in nodes.iter().skip(1) {
         let to = place(p);
@@ -186,9 +185,30 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .cloned()
                 .collect();
             if !reduced && (rate > 0 || !pulses.is_empty()) {
-                let mut l = l.clone();
-                l.rates.retain(|r| !s.fleet.map.hidden.contains(&r.kind));
-                lanes.push((curve, l, pulses));
+                let mut directions = Vec::new();
+                for rate in &l.rates {
+                    if s.fleet.map.hidden.contains(&rate.kind) {
+                        continue;
+                    }
+                    for (out, bytes) in [(true, rate.out_bytes), (false, rate.in_bytes)] {
+                        if bytes > 0 {
+                            let key = (l.peer.clone(), rate.kind, out);
+                            let travel = s
+                                .fleet
+                                .map
+                                .last
+                                .get(&key)
+                                .copied()
+                                .unwrap_or_else(|| Travel::sample(None, bytes, s.fleet.map.clock));
+                            directions.push(Direction {
+                                kind: rate.kind,
+                                out,
+                                travel,
+                            });
+                        }
+                    }
+                }
+                lanes.push((curve, directions, pulses));
             }
         }
     }
@@ -233,7 +253,7 @@ pub fn view(s: &State, th: &Theme) -> El {
         .children(chips)
         .children(cards)
         .child(bar(s, th, w, h))
-        .children(side.then(|| side_card(s, th, w, h)))
+        .children(side.then(|| theme::motion::page(th, side_card(s, th, w, h))))
 }
 
 fn keys(s: &mut State, k: &KeyEvent, order: &[Node], tx: &mut Tx) -> bool {
@@ -269,23 +289,28 @@ fn ghost_frame(mut shape: Shape, c: [f32; 2], th: &Theme) -> Shape {
     shape
 }
 
+struct Direction {
+    kind: FlowKind,
+    out: bool,
+    travel: Travel,
+}
+
 /// The traffic canvas: built with the view, painted at the map's ticker, so dots move without
 /// rebuilding the screen.
-fn traffic(s: &State, th: &Theme, lanes: Vec<(Curve, LinkFlow, Vec<Pulse>)>) -> El {
+fn traffic(s: &State, th: &Theme, lanes: Vec<(Curve, Vec<Direction>, Vec<Pulse>)>) -> El {
     let ticker = s.fleet.map.ticker.clone();
     let inks = th.flow;
     let rev = ticker.rev().clone();
     // Divide the cap across active directions. A busy first link must never starve the last.
     let directions = lanes
         .iter()
-        .flat_map(|(_, link, _)| &link.rates)
-        .map(|r| usize::from(r.out_bytes > 0) + usize::from(r.in_bytes > 0))
+        .map(|(_, directions, _)| directions.len())
         .sum::<usize>();
     canvas_with_live(&rev, move |_, _, mut shape| {
         let clock = ticker.get();
         let mut budget = (MAX_PARTICLES, directions);
         for (curve, link, pulses) in &lanes {
-            shape = flow(&inks, clock as f32, shape, curve, link, &mut budget);
+            shape = flow(&inks, clock, shape, curve, link, &mut budget);
             shape = pulse(&inks, clock, shape, curve, pulses);
         }
         shape
@@ -298,53 +323,48 @@ fn ink_of(inks: &[rune::Color; 6], kind: FlowKind) -> rune::Color {
     inks[FlowKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)]
 }
 
-/// A link's traffic: for each kind shown, dots toward the side that receives, all at one speed,
-/// as many as the log of the rate, each with a short trail. The way out and the way back run
-/// 5 pt apart.
+/// Extra dots fill the gaps at halves, quarters and eighths. A change in density
+/// preserves every dot the two samples share, even when a filter hides another lane.
 fn flow(
     inks: &[rune::Color; 6],
-    clock: f32,
+    clock: f64,
     mut shape: Shape,
     curve: &Curve,
-    link: &LinkFlow,
+    directions: &[Direction],
     budget: &mut (usize, usize),
 ) -> Shape {
     let len = curve.len().max(1.0);
-    for (k, r) in link.rates.iter().enumerate() {
-        let ink = ink_of(inks, r.kind);
-        for (bytes, out) in [(r.out_bytes, true), (r.in_bytes, false)] {
-            if bytes == 0 {
-                continue;
-            }
-            let n = ((bytes as f32 / 2048.0).log2().clamp(0.0, 16.0) * 1.1 + 1.0) as usize;
-            let n = n.min(budget.0.div_ceil(budget.1));
-            budget.0 -= n;
-            budget.1 -= 1;
-            if n == 0 {
-                return shape;
-            }
-            let gap = len / n as f32;
-            let side = if out { 5.0 } else { -5.0 };
-            for i in 0..n {
-                let d = (clock * SPEED + i as f32 * gap + k as f32 * 17.0).rem_euclid(len);
-                let along = |back: f32| {
-                    // A trail ends at its source, even when its head has just wrapped.
-                    let d = (d - back).max(0.0);
-                    let d = if out { d } else { len - d };
-                    let (p, nrm) = curve.at(d);
-                    [p[0] + nrm[0] * side, p[1] + nrm[1] * side]
-                };
-                // One stroke for the trail, one dot for the head: two instances a dot.
-                let head = along(0.0);
-                shape = shape.line(
-                    along(TRAIL),
-                    head,
-                    2.0,
-                    LineCap::Round,
-                    ink.alpha(tint::MAP_TRAIL),
-                );
-                shape = dot(shape, head, 2.2, ink);
-            }
+    for &Direction { kind, out, travel } in directions {
+        let ink = ink_of(inks, kind);
+        let n = travel.count.min(budget.0.div_ceil(budget.1));
+        budget.0 -= n;
+        budget.1 -= 1;
+        if n == 0 {
+            return shape;
+        }
+        let side = if out { 5.0 } else { -5.0 };
+        let lane = FlowKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+        let phase = travel.distance(clock).fract() as f32 + lane as f32 / FlowKind::ALL.len() as f32;
+        for i in 0..n {
+            let offset = (i as u32).reverse_bits() as f32 / (1u64 << 32) as f32;
+            let d = (phase + offset).fract() * len;
+            let along = |back: f32| {
+                // A trail ends at its source, even when its head has just wrapped.
+                let d = (d - back).max(0.0);
+                let d = if out { d } else { len - d };
+                let (p, nrm) = curve.at(d);
+                [p[0] + nrm[0] * side, p[1] + nrm[1] * side]
+            };
+            // One stroke for the trail, one dot for the head: two instances a dot.
+            let head = along(0.0);
+            shape = shape.line(
+                along(TRAIL),
+                head,
+                2.0,
+                LineCap::Round,
+                ink.alpha(tint::MAP_TRAIL),
+            );
+            shape = dot(shape, head, 2.2, ink);
         }
     }
     shape
@@ -412,7 +432,7 @@ fn chip(
         .border(1.0, if open { th.line_strong } else { th.line })
         .child(text::figure(th, figure).color(if rate > 0 { th.ink } else { th.ink3 }))
         .on_press(move |s: &mut State| s.map_open_link(Some(node.clone())));
-    Some(theme::motion::hover(e, th.hover))
+    Some(theme::motion::between(theme::motion::hover(e, th.hover)))
 }
 
 /// A link's route in the connection lamp's words (O2): "LAN · 4 ms", "Relay · 38 ms", "This Mac";
@@ -537,7 +557,6 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
         .px(space::X3)
         .py(space::X2 + if commander { 2.0 } else { 0.0 })
         .gap(space::X1)
-        .motion(theme::motion::GLIDE)
         .child(
             row()
                 .w_full()
@@ -584,7 +603,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2]) -> El {
         (_, true, true) => theme::elevation_lift(th, glass::card(th, e).border(1.0, th.ink2)),
         (_, true, false) => theme::elevation_lift(th, glass::card(th, e)),
     };
-    theme::motion::appear(theme::motion::hover(e, th.hover))
+    theme::motion::between(theme::motion::hover(e, th.hover))
 }
 
 /// One quiet glass bar, bottom left: each traffic kind (a filter), the route legend, and zoom.

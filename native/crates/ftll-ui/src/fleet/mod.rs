@@ -325,7 +325,10 @@ impl State {
             Update::Stream {
                 item: StreamItem::Fleet(fleet),
                 ..
-            } => self.read_build_log(Some(&fleet.activity.builds)),
+            } => {
+                self.fleet.map.fleet_changed();
+                self.read_build_log(Some(&fleet.activity.builds));
+            }
             Update::Replied {
                 request,
                 reply:

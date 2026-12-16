@@ -153,10 +153,20 @@ fn the_map_opens_on_the_fleet_follows_its_traffic_and_opens_what_is_pressed() {
     key(&mut rt, rune::Key::Enter);
     assert_eq!(rt.state.fleet.map.selected, Some(Node::Machine("pi".into())));
 
+    // A covered window unsubscribes too. Bringing it back starts one fresh watch.
+    rt.set_live_visible(false);
+    rt.frame(1.0 / 60.0);
+    let clock = rt.state.fleet.map.clock;
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.fleet.map.clock, clock);
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false]);
+    rt.set_live_visible(true);
+    rt.frame(1.0 / 60.0);
+
     // Leaving the Map stops following its traffic.
     rt.update(|s: &mut State, _| s.fleet_tab(crate::fleet::Tab::Machines));
     rt.frame(1.0 / 60.0);
-    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false]);
+    assert_eq!(watched.0.lock().unwrap().as_slice(), [true, false, true, false]);
 }
 
 #[test]
@@ -199,4 +209,62 @@ fn with_nothing_flowing_the_map_rests_and_a_fleet_of_one_offers_a_pair() {
         rt.state.fleet.map.clock, clock,
         "local traffic has no visible link"
     );
+}
+
+/// New samples change speed without moving a dot across its link. A machine
+/// leaving mid-glide redirects the same curve the card is sitting on.
+#[test]
+fn the_ring_and_traffic_retarget_from_their_drawn_positions() {
+    use super::motion::Travel;
+    let slow = Travel::sample(None, 2048, 0.0);
+    let fast = Travel::sample(Some(&slow), 24_000_000, 0.25);
+    assert_eq!(slow.distance(0.25), fast.distance(0.25));
+    assert!(fast.distance(0.5) > slow.distance(0.5) && fast.count > slow.count);
+
+    let (mut rt, _) = runtime(scenes::map, false);
+    let studio = |s: &State| {
+        super::placed(s, [500.0, 400.0])
+            .into_iter()
+            .find(|p| p.node == Node::Machine("studio".into()))
+            .unwrap()
+            .at
+    };
+    let original = studio(&rt.state);
+    let full = rt.state.store.fleet.clone().unwrap();
+    let mut smaller = full.clone();
+    smaller.machines.retain(|m| m.machine.id.as_str() != "pi");
+    rt.update(|s, _| crate::machines::scenes::with_fleet(s, smaller));
+    rt.frame(1.0 / 60.0);
+    let start = studio(&rt.state);
+    assert!((start[0] - original[0]).hypot(start[1] - original[1]) < 0.5);
+    for _ in 0..6 {
+        rt.frame(1.0 / 60.0);
+    }
+    let turning = studio(&rt.state);
+    assert!((turning[0] - original[0]).hypot(turning[1] - original[1]) > 5.0);
+    rt.update(|s, _| crate::machines::scenes::with_fleet(s, full));
+    rt.frame(1.0 / 60.0);
+    let back = studio(&rt.state);
+    assert!((turning[0] - back[0]).hypot(turning[1] - back[1]) < 0.5);
+    for _ in 0..45 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(studio(&rt.state), original);
+
+    // The old sample may outlive the last remote machine.
+    rt.update(|s, _| {
+        let mut local = s.store.fleet.clone().unwrap();
+        local
+            .machines
+            .retain(|m| Some(&m.machine.id) == local.home.as_ref());
+        s.store.flows.as_mut().unwrap().links.truncate(1);
+        crate::machines::scenes::with_fleet(s, local);
+    });
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(rt.find("map-traffic").is_none());
+    let clock = rt.state.fleet.map.clock;
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.fleet.map.clock, clock);
 }
