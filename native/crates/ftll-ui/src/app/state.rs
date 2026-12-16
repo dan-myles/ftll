@@ -454,6 +454,21 @@ impl State {
         }
     }
 
+    /// A search may open a message in the thread already selected behind another
+    /// page. Reveal it without replacing its subscription or resetting its draft.
+    pub(crate) fn show_thread_pane(&mut self) {
+        self.leave_chief();
+        self.machines.open = false;
+        self.feedback.open = false;
+        self.swarms.open = false;
+        self.hub.open = None;
+        self.board_watch();
+        self.hub.automations.open = false;
+        self.close_entry();
+        self.sidebar.settings = false;
+        self.close_pulls();
+    }
+
     /// Opens `thread` without touching the history.
     fn show(&mut self, thread: ThreadId) {
         if self.selected.as_ref() == Some(&thread) {
@@ -466,27 +481,8 @@ impl State {
             }
             outbox.watch(thread.clone());
         }
-        self.leave_chief();
-        // Fleet UI: opening a thread leaves the Machines screen.
-        self.machines.open = false;
-        // Issues agents file (I1): and the Issues screen.
-        self.feedback.open = false;
-        // Swarms on the rail (B1): one screen in the main column at a time.
-        self.swarms.open = false;
-        // Palette, keys and notifications: its notification has been seen.
+        self.show_thread_pane();
         self.notify_opened(&thread);
-        // Hub core: and the swarm page, which opens its chat after this.
-        self.hub.open = None;
-        // Board: and its Board, which stops following.
-        self.board_watch();
-        // Automations: and their screen.
-        self.hub.automations.open = false;
-        // Outbox and the decision queue: and the decision page.
-        self.close_entry();
-        // Settings and providers: and Settings.
-        self.sidebar.settings = false;
-        // Pull requests (N3): and the pull requests.
-        self.close_pulls();
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());

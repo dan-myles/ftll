@@ -222,6 +222,9 @@ impl State {
         self.pulls.preview = Some(caption);
         self.pulls.tab = Tab::Conversation;
         self.pulls_select(number);
+        if self.pulls.viewing.is_none() && self.pulls.page.is_none() {
+            self.pulls.page_error = self.notice.take();
+        }
     }
 
     fn show_pulls(&mut self, project: ProjectId) {
@@ -229,8 +232,10 @@ impl State {
         self.swarms.open = false;
         // One screen in the main column at a time.
         self.machines.open = false;
+        self.feedback.open = false;
         self.sidebar.settings = false;
         self.hub.open = None;
+        self.board_watch();
         self.hub.automations.open = false;
         self.close_entry();
         if self.pulls.open.as_ref() != Some(&project) {

@@ -748,7 +748,7 @@ impl State {
         self.close_palette();
 
         match pick {
-            Pick::Thread(id) => self.open_thread(id),
+            Pick::Thread(id) => self.open_search_thread(id),
             Pick::Project(id) => self.new_thread(id),
             Pick::Action(index) => {
                 self.run_action(index, tx);

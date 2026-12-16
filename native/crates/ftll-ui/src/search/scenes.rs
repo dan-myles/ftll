@@ -105,6 +105,18 @@ pub(crate) fn background(s: &mut State) {
             reply("Both panes now follow the same line. I’ll check the behavior at narrow widths."),
         )
         .apply(s, "Port the diff view");
+    let now = s.sidebar.now();
+    if let Some(row) = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "t-sqlite")
+    {
+        row.title = "Explain the event log".into();
+        row.updated_at = now - 2 * 60_000;
+        row.machine = Some("this-mac".into());
+    }
 }
 
 /// The sidebar's Search with hits from three machines, the second highlighted.
@@ -131,7 +143,9 @@ pub fn palette(s: &mut State) {
     s.palette.open = true;
     s.palette.query = rune::TextEdit::new("event");
     s.search_ui.palette_sent = "event".into();
-    s.search_ui.palette_hits = hits();
+    let mut hits = hits();
+    hits[0].thread = "t-sqlite".into();
+    s.search_ui.palette_hits = hits;
     s.search_ui.palette_revision += 1;
     s.palette_refresh();
 }
@@ -176,8 +190,11 @@ pub fn pull(s: &mut State) {
         deletions,
     })
     .collect();
-    s.pulls.page = Some(Box::new(page));
-    s.notice = None;
+    s.pulls.viewing = Some("search-pr".into());
+    s.apply(Update::Replied {
+        request: "search-pr".into(),
+        reply: Reply::Pulls(ftll_protocol::pulls::Reply::View { view: Box::new(page) }),
+    });
 }
 
 /// The message reached from fleet search, with the other hits still visible.

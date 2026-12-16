@@ -166,8 +166,6 @@ impl State {
         if hit.item.is_none() {
             self.clear_search();
         }
-        // A message can belong to the thread already selected behind a pull request.
-        self.close_pulls();
         self.search_ui.reveal = hit.item.clone().map(|item| {
             let word = hit
                 .snippet
@@ -184,7 +182,14 @@ impl State {
                 word,
             }
         });
-        self.open_thread(hit.thread.clone());
+        self.open_search_thread(hit.thread.clone());
+    }
+
+    pub(crate) fn open_search_thread(&mut self, thread: ThreadId) {
+        if self.selected.as_ref() == Some(&thread) {
+            self.show_thread_pane();
+        }
+        self.open_thread(thread);
     }
 
     /// Takes a reply to the palette's search.

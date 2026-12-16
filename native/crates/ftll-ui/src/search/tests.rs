@@ -187,6 +187,20 @@ fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     let find = rt.state.transcript.find.as_ref().expect("the find bar opened");
     assert_eq!(find.query.text, "event");
     assert_eq!(find.current_item().map(|i| i.as_str()), Some("a1"));
+    rt.click("hit-t-approve");
+    frame(&mut rt);
+    assert!(rt.find("pulls-page-loading").is_some());
+    rt.click("hit-t-run");
+    frame(&mut rt);
+    assert!(rt.state.pulls.open.is_none());
+    assert!(
+        rt.find("find-count").is_some(),
+        "the same conversation is visible again"
+    );
+    rt.click("find-close");
+    frame(&mut rt);
+    assert!(rt.state.transcript.find.is_none());
+    assert!(rt.find("hit-t-run").is_some());
 }
 
 #[test]
