@@ -11,7 +11,7 @@ use rune::Runtime;
 
 use super::{FRAME, budget_alone, emit, emit_spread, runtime};
 
-fn window(scene: impl FnOnce(&mut State)) -> Runtime<State> {
+pub(super) fn window(scene: impl FnOnce(&mut State)) -> Runtime<State> {
     let mut state = State::default();
     state.appearance.look = ftll_ui::APP_LOOK;
     state.apply_device();
@@ -230,9 +230,8 @@ fn onboarding_pairing_pages_only_tick_while_waiting() {
 /// Time first paint separately so one slow frame cannot disappear among the
 /// settling frames. Only pages with visible activity may run the 12 Hz clock.
 fn page_budget(name: &str, key: &str, waiting: bool) {
-    let setup = scenes::SCENES
+    let setup = ftll_ui::scenes::SCENES
         .iter()
-        .chain(ftll_ui::scenes::SCENES)
         .find(|(scene, _)| *scene == name)
         .unwrap()
         .1;
@@ -242,8 +241,8 @@ fn page_budget(name: &str, key: &str, waiting: bool) {
         let start = Instant::now();
         rt.frame(0.);
         let first = start.elapsed();
-        let mut frames = Vec::with_capacity(180);
-        for _ in 0..180 {
+        let mut frames = Vec::with_capacity(120);
+        for _ in 0..120 {
             let start = Instant::now();
             rt.frame(FRAME);
             frames.push(start.elapsed());
@@ -260,6 +259,9 @@ fn page_budget(name: &str, key: &str, waiting: bool) {
             rt.set_system_reduced_motion(true);
         }
         rests(&mut rt, name);
+        if !rt.state.onboarding.open {
+            pinned_mark(&rt);
+        }
     }
     runs.sort();
     assert!(runs[1] < Duration::from_millis(8), "{name} {runs:?}");
@@ -276,7 +278,7 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("fleet-issues", "issue-42"),
         ("fleet-issues-page", "issue-page-42"),
         ("fleet-issues-activation", "issue-decision"),
-        ("fleet-issues-decision", "queue-page"),
+        ("fleet-issues-decision", "decision-summary"),
         ("fleet-issues-queued", "issue-cleanup-on"),
         ("fleet-issues-waiting", "issue-decision"),
         ("fleet-issues-fixing", "issue-worker"),
@@ -285,6 +287,18 @@ fn issues_and_cleanup_results_paint_within_a_frame_and_rest() {
         ("commander", "chief-cleanup"),
     ] {
         page_budget(name, key, false);
+    }
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::paper::map_ -- --nocapture --test-threads=1"
+)]
+fn map_hub_opens_within_a_frame_and_rests_without_remote_traffic() {
+    let _alone = budget_alone();
+    for name in ["machines-map-local", "machines-map-quiet"] {
+        page_budget(name, "map-construct", false);
     }
 }
 
@@ -310,8 +324,17 @@ fn sidebar(threads: usize) -> Runtime<State> {
     })
 }
 
+/// The 22 pt drawing stays above the scroll area on every desktop page.
+fn pinned_mark(rt: &Runtime<State>) -> [f32; 4] {
+    let (rect, opacity) = rt.presented("chief-mark").expect("pinned Construct");
+    assert!(opacity > 0.);
+    assert_eq!(rect[2..], [22., 22.]);
+    rect
+}
+
 fn scroll_sidebar(rt: &mut Runtime<State>) -> Vec<Duration> {
     use ftll_design::theme::size;
+    let pinned = pinned_mark(rt);
     let mut seen = std::collections::HashSet::new();
     let mut heights = std::collections::BTreeSet::new();
     let mut times = Vec::with_capacity(240);
@@ -321,6 +344,7 @@ fn scroll_sidebar(rt: &mut Runtime<State>) -> Vec<Duration> {
         rt.frame(FRAME);
         times.push(start.elapsed());
         if step % 10 == 0 {
+            assert_eq!(pinned_mark(rt), pinned, "Construct scrolled with the rows");
             for e in rt.elements() {
                 if (180.0..800.).contains(&e.rect[1])
                     && let Some(k) = e.key.filter(|k| k.starts_with("row-thread-"))
@@ -376,8 +400,6 @@ fn sidebar_scrolls_moves_rows_and_rests() {
     }
 }
 
-/// Time the first paint separately. A single slow result should not disappear
-/// among the following animation frames, most of which do very little work.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -395,30 +417,7 @@ fn search_and_command_results_paint_within_a_frame_and_rest() {
         ("palette-action", "palette-action-sidebar.toggle"),
         ("palette-no-command", "palette-no-command"),
     ] {
-        let setup = ftll_ui::scenes::SCENES
-            .iter()
-            .find(|(name, _)| *name == scene)
-            .unwrap()
-            .1;
-        let mut worst = [Duration::ZERO; 3];
-        for time in &mut worst {
-            let mut rt = window(setup);
-            let start = Instant::now();
-            rt.frame(0.);
-            let first = start.elapsed();
-            let mut frames = Vec::with_capacity(120);
-            for _ in 0..120 {
-                let start = Instant::now();
-                rt.frame(FRAME);
-                frames.push(start.elapsed());
-            }
-            assert!(rt.find(key).is_some(), "{scene} never drew {key}");
-            emit(&format!("{scene}.first"), 1, first);
-            *time = first.max(emit_spread(scene, 1, &mut frames).1);
-            rests(&mut rt, scene);
-        }
-        worst.sort();
-        assert!(worst[1] < Duration::from_millis(8), "{scene} {worst:?}");
+        page_budget(scene, key, false);
     }
 }
 
