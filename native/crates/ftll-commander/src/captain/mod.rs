@@ -319,10 +319,10 @@ pub fn crew(core: &Core, captain: &CaptainId, limit: usize) -> crate::Result<Vec
 pub fn linked_pulls(core: &Core, project: &ProjectId, captain: &CaptainId) -> Result<HashSet<u64>, RpcError> {
     let conn = core.conn();
     if !load(conn, captain)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_some_and(|row| row.project == *project)
     {
-        return Err(bad("Choose a swarm in this project."));
+        return Err(RpcError::bad_request("Choose a swarm in this project."));
     }
     let mut query = conn
         .prepare(
@@ -332,18 +332,18 @@ pub fn linked_pulls(core: &Core, project: &ProjectId, captain: &CaptainId) -> Re
             WHERE s.captain=?1 AND NOT EXISTS (SELECT 1 FROM captain_crew k WHERE k.thread=c.thread)
          LIMIT 4097",
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let ids = query
         .query_map([captain.as_str()], |r| Ok(ThreadId(r.get(0)?)))
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     let mut numbers = HashSet::new();
     for (i, id) in ids.enumerate() {
         if i == 4096 {
-            return Err(bad(
+            return Err(RpcError::bad_request(
                 "This swarm has too many threads to filter its pull requests.",
             ));
         }
-        if let Some(thread) = mirrored(core, &id.map_err(internal)?)
+        if let Some(thread) = mirrored(core, &id.map_err(RpcError::internal)?)
             && thread.project == *project
             && let Some(pr) = thread.pr
         {
@@ -442,7 +442,7 @@ pub fn place_crew(
     project: &ProjectId,
 ) -> Result<Option<MachineId>, RpcError> {
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
-    let Some(captain) = captain_of(core.conn(), caller).map_err(internal)? else {
+    let Some(captain) = captain_of(core.conn(), caller).map_err(RpcError::internal)? else {
         return Ok(None);
     };
     place_for(core, &captain, project)
@@ -457,13 +457,13 @@ pub fn place_for(
     project: &ProjectId,
 ) -> Result<Option<MachineId>, RpcError> {
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
-    let Some(row) = load(core.conn(), captain).map_err(internal)? else {
+    let Some(row) = load(core.conn(), captain).map_err(RpcError::internal)? else {
         return Ok(None);
     };
     let RunsOn::Machines { machines } = &row.runs_on else {
         return Ok(None);
     };
-    let held = core.checkouts(project).map_err(internal)?;
+    let held = core.checkouts(project).map_err(RpcError::internal)?;
     let allowed: Vec<_> = held.iter().filter(|h| machines.contains(&h.machine)).collect();
     if allowed.is_empty() {
         return Err(RpcError::new(
@@ -499,14 +499,6 @@ fn place_captain(core: &Core, row: &Row) -> Result<MachineId, RpcError> {
 
 // Commands
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn not_found(id: &CaptainId) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no such swarm {id}"))
 }
@@ -516,14 +508,17 @@ type Write = Box<dyn FnOnce(&rusqlite::Transaction<'_>) -> crate::Result<()>>;
 /// A thread that can't join a crew or become a captain, and why.
 fn taken(core: &Core, thread: &ThreadId, captain: &CaptainId) -> Result<(), RpcError> {
     let conn = core.conn();
-    if crate::hub::pm_project(conn, thread).map_err(internal)?.is_some() {
+    if crate::hub::pm_project(conn, thread)
+        .map_err(RpcError::internal)?
+        .is_some()
+    {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "that thread runs its project's swarm",
         ));
     }
     if crate::hub::worker_project(conn, thread)
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .is_some()
     {
         return Err(RpcError::new(
@@ -531,7 +526,7 @@ fn taken(core: &Core, thread: &ThreadId, captain: &CaptainId) -> Result<(), RpcE
             "that thread is one of its project swarm's agents",
         ));
     }
-    if let Some(other) = captain_of(conn, thread).map_err(internal)?
+    if let Some(other) = captain_of(conn, thread).map_err(RpcError::internal)?
         && &other != captain
     {
         return Err(RpcError::new(
@@ -568,9 +563,9 @@ fn spec_json(command: &wire::Command) -> String {
 
 /// Checks and normalises a new captain's name, settings and machines.
 fn checked(name: &str, settings: &Settings, runs_on: &RunsOn) -> Result<String, RpcError> {
-    let name = wire::check_name(name).map_err(bad)?;
-    settings.check().map_err(bad)?;
-    runs_on.check().map_err(bad)?;
+    let name = wire::check_name(name).map_err(RpcError::bad_request)?;
+    settings.check().map_err(RpcError::bad_request)?;
+    runs_on.check().map_err(RpcError::bad_request)?;
     Ok(name)
 }
 
@@ -582,8 +577,8 @@ pub fn apply(
     now: Millis,
 ) -> Result<(), RpcError> {
     let id = command.captain().clone();
-    wire::check_id(&id).map_err(bad)?;
-    let held = load(core.conn(), &id).map_err(internal)?;
+    wire::check_id(&id).map_err(RpcError::bad_request)?;
+    let held = load(core.conn(), &id).map_err(RpcError::internal)?;
     let mut events = Vec::new();
     let write: Write = match command.clone() {
         wire::Command::Create {
@@ -597,7 +592,7 @@ pub fn apply(
             if let Some(row) = &held {
                 return same_spec(core, row, &spec);
             }
-            if core.project(&project).map_err(internal)?.is_none() {
+            if core.project(&project).map_err(RpcError::internal)?.is_none() {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
                     format!("no such project {project}"),
@@ -610,10 +605,10 @@ pub fn apply(
                 name: name.clone(),
                 thread: None,
             });
-            let ends = first_cursors(core).map_err(internal)?;
+            let ends = first_cursors(core).map_err(RpcError::internal)?;
             let (settings, runs_on) = (
-                serde_json::to_string(&settings).map_err(internal)?,
-                serde_json::to_string(&runs_on).map_err(internal)?,
+                serde_json::to_string(&settings).map_err(RpcError::internal)?,
+                serde_json::to_string(&runs_on).map_err(RpcError::internal)?,
             );
             let id = id.clone();
             Box::new(move |tx| {
@@ -644,14 +639,17 @@ pub fn apply(
                 ));
             };
             taken(core, &thread, &id)?;
-            if captain_of(core.conn(), &thread).map_err(internal)?.is_some() {
+            if captain_of(core.conn(), &thread)
+                .map_err(RpcError::internal)?
+                .is_some()
+            {
                 return Err(RpcError::new(
                     ErrorCode::Conflict,
                     "that thread already runs a swarm",
                 ));
             }
             let name = checked(&name, &settings, &runs_on)?;
-            let was_crew = crew_of(core.conn(), &thread).map_err(internal)?;
+            let was_crew = crew_of(core.conn(), &thread).map_err(RpcError::internal)?;
             events.push(wire::Event::Created {
                 captain: id.clone(),
                 project: found.project.clone(),
@@ -664,10 +662,10 @@ pub fn apply(
                     thread: thread.clone(),
                 });
             }
-            let ends = first_cursors(core).map_err(internal)?;
+            let ends = first_cursors(core).map_err(RpcError::internal)?;
             let (settings, runs_on) = (
-                serde_json::to_string(&settings).map_err(internal)?,
-                serde_json::to_string(&runs_on).map_err(internal)?,
+                serde_json::to_string(&settings).map_err(RpcError::internal)?,
+                serde_json::to_string(&runs_on).map_err(RpcError::internal)?,
             );
             let id = id.clone();
             let machine = found.machine.clone();
@@ -723,12 +721,12 @@ pub fn apply(
         } => {
             let row = held.ok_or_else(|| not_found(&id))?;
             let name = match name {
-                Some(name) => wire::check_name(&name).map_err(bad)?,
+                Some(name) => wire::check_name(&name).map_err(RpcError::bad_request)?,
                 None => row.name.clone(),
             };
-            change.check().map_err(bad)?;
+            change.check().map_err(RpcError::bad_request)?;
             if let Some(runs_on) = &runs_on {
-                runs_on.check().map_err(bad)?;
+                runs_on.check().map_err(RpcError::bad_request)?;
             }
             let settings = row.settings.merged(&change);
             let runs_on = runs_on.unwrap_or_else(|| row.runs_on.clone());
@@ -742,8 +740,8 @@ pub fn apply(
                 runs_on: runs_on.clone(),
             });
             let (settings, runs_on) = (
-                serde_json::to_string(&settings).map_err(internal)?,
-                serde_json::to_string(&runs_on).map_err(internal)?,
+                serde_json::to_string(&settings).map_err(RpcError::internal)?,
+                serde_json::to_string(&runs_on).map_err(RpcError::internal)?,
             );
             let id = id.clone();
             Box::new(move |tx| {
@@ -763,7 +761,7 @@ pub fn apply(
             let ends = if archive {
                 Vec::new()
             } else {
-                first_cursors(core).map_err(internal)?
+                first_cursors(core).map_err(RpcError::internal)?
             };
             events.push(if archive {
                 wire::Event::Archived { captain: id.clone() }
@@ -786,7 +784,7 @@ pub fn apply(
                 return Ok(());
             };
             let delete = matches!(command, wire::Command::Delete { .. });
-            let threads = sessions(core.conn(), &id).map_err(internal)?;
+            let threads = sessions(core.conn(), &id).map_err(RpcError::internal)?;
             events.push(if delete {
                 wire::Event::Deleted { captain: id.clone() }
             } else {
@@ -822,13 +820,16 @@ pub fn apply(
                 ));
             };
             if found.project != row.project {
-                return Err(bad("a swarm's threads are in its own project"));
+                return Err(RpcError::bad_request("a swarm's threads are in its own project"));
             }
             taken(core, &thread, &id)?;
-            if captain_of(core.conn(), &thread).map_err(internal)?.is_some() {
+            if captain_of(core.conn(), &thread)
+                .map_err(RpcError::internal)?
+                .is_some()
+            {
                 return Err(RpcError::new(ErrorCode::Conflict, "that thread runs a swarm"));
             }
-            let before = crew_of(core.conn(), &thread).map_err(internal)?;
+            let before = crew_of(core.conn(), &thread).map_err(RpcError::internal)?;
             if before.as_ref() == Some(&id) {
                 return Ok(());
             }
@@ -854,7 +855,11 @@ pub fn apply(
         }
         wire::Command::CrewRelease { thread, .. } => {
             held.ok_or_else(|| not_found(&id))?;
-            if crew_of(core.conn(), &thread).map_err(internal)?.as_ref() != Some(&id) {
+            if crew_of(core.conn(), &thread)
+                .map_err(RpcError::internal)?
+                .as_ref()
+                != Some(&id)
+            {
                 return Ok(());
             }
             events.push(wire::Event::CrewReleased {
@@ -911,11 +916,11 @@ pub fn apply(
         | wire::Command::DriveRead { .. }
         | wire::Command::DriveHistory { .. }
         | wire::Command::DriveWrite { .. } => {
-            return Err(bad("a Drive command answers on its own"));
+            return Err(RpcError::bad_request("a Drive command answers on its own"));
         }
     };
     let events = events.into_iter().map(ftll_protocol::Event::Captain).collect();
-    core.write(events, write).map_err(internal)?;
+    core.write(events, write).map_err(RpcError::internal)?;
     core.hub_signal().bump();
     Ok(())
 }
@@ -929,7 +934,7 @@ fn same_spec(core: &Core, row: &Row, spec: &str) -> Result<(), RpcError> {
             [row.id.as_str()],
             |r| r.get(0),
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if kept == spec {
         Ok(())
     } else {

@@ -20,10 +20,6 @@ fn failed(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Internal, message)
 }
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// This machine's copies.
 pub struct Repos {
     dir: PathBuf,
@@ -226,7 +222,7 @@ impl Repos {
         branch: &str,
         not: &[String],
     ) -> Result<(String, Option<BlobRef>), RpcError> {
-        check_branch(branch).map_err(bad)?;
+        check_branch(branch).map_err(RpcError::bad_request)?;
         let path = self.path(key);
         if !tokio::fs::try_exists(path.join(".git"))
             .await

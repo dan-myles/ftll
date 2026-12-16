@@ -37,15 +37,11 @@ const GRACE: Duration = Duration::from_secs(60);
 /// How often a running build's log length is written down while it grows.
 const RECORD_EVERY: Duration = Duration::from_secs(2);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 fn link_error(error: LinkError) -> RpcError {
     match error {
         LinkError::Remote(error) => error,
         other if other.is_link_lost() => RpcError::new(ErrorCode::Unreachable, other.to_string()),
-        other => internal(other),
+        other => RpcError::internal(other),
     }
 }
 
@@ -70,7 +66,11 @@ async fn call(
         .await;
         match sent {
             Ok(MachineReply::Build(reply)) => return Ok(reply),
-            Ok(_) => return Err(internal("the machine answered a build step with something else")),
+            Ok(_) => {
+                return Err(RpcError::internal(
+                    "the machine answered a build step with something else",
+                ));
+            }
             Err(error) if error.code == ErrorCode::Unreachable && Instant::now() < deadline => {
                 let _ = tokio::time::timeout_at(deadline.into(), changes.changed()).await;
             }
@@ -156,7 +156,7 @@ async fn carry(
         let (store, blob) = (store.clone(), blob.blob.clone());
         tokio::task::spawn_blocking(move || store.has(&blob))
             .await
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
     };
     let link_of = |machine: &MachineId| {
         commander
@@ -191,7 +191,7 @@ async fn prepare(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Res
         untracked,
     } = snapshot
     else {
-        return Err(internal("the snapshot came back as something else"));
+        return Err(RpcError::internal("the snapshot came back as something else"));
     };
     let have = call(
         commander,
@@ -204,7 +204,9 @@ async fn prepare(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Res
     )
     .await?;
     let Reply::Have { has, heads } = have else {
-        return Err(internal("the host's answer came back as something else"));
+        return Err(RpcError::internal(
+            "the host's answer came back as something else",
+        ));
     };
     let bundle = if has {
         None
@@ -222,7 +224,7 @@ async fn prepare(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Res
         )
         .await?;
         let Reply::Bundle { bundle } = made else {
-            return Err(internal("the bundle came back as something else"));
+            return Err(RpcError::internal("the bundle came back as something else"));
         };
         Some(bundle)
     };
@@ -296,7 +298,7 @@ async fn sync(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result
     }
     let started = call(commander, host, step("start"), Command::Start(Box::new(start))).await?;
     if !matches!(started, Reply::Status(_)) {
-        return Err(internal("the host's start came back as something else"));
+        return Err(RpcError::internal("the host's start came back as something else"));
     }
     change(commander, &build.id, |row| row.build.state = BuildState::Running).await;
     Ok(())
@@ -365,7 +367,7 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
             commander
                 .read(move |core| queue::get(core.conn(), &id))
                 .await
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
         };
         let Some(current) = current.filter(|row| !row.build.state.is_done()) else {
             return Ok(());
@@ -408,7 +410,7 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
         );
         let ticket = match link.request::<_, MachineReply>(&watch).await {
             Ok(MachineReply::Build(Reply::Watching { ticket })) => ticket,
-            Ok(_) => return Err(internal("the host's watch came back as something else")),
+            Ok(_) => return Err(RpcError::internal("the host's watch came back as something else")),
             Err(error) if error.is_link_lost() => continue,
             Err(LinkError::Remote(error)) if error.code == ErrorCode::NotFound => {
                 return Err(RpcError::new(
@@ -427,7 +429,7 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
         let finished = loop {
             match lane.recv().await {
                 Ok(Some(bytes)) => {
-                    let len = logs.append(&id, &bytes).await.map_err(internal)?;
+                    let len = logs.append(&id, &bytes).await.map_err(RpcError::internal)?;
                     commander.builds().logged();
                     if recorded.elapsed() >= RECORD_EVERY {
                         recorded = Instant::now();
@@ -449,7 +451,9 @@ async fn run(commander: &Arc<Commander>, row: &Row, host: &MachineId) -> Result<
         )
         .await?;
         let Reply::Status(status) = status else {
-            return Err(internal("the host's status came back as something else"));
+            return Err(RpcError::internal(
+                "the host's status came back as something else",
+            ));
         };
         if status.running {
             // The lane ended early; watch again from where it got to.

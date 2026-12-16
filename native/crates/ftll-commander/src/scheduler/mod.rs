@@ -159,8 +159,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         id: AutomationId(r.get(0)?),
         project: ProjectId(r.get(1)?),
         name: r.get(2)?,
-        trigger: serde_json::from_str(&json(3)?).map_err(bad)?,
-        action: serde_json::from_str(&json(4)?).map_err(bad)?,
+        trigger: serde_json::from_str(&json(3)?).map_err(RpcError::bad_request)?,
+        action: serde_json::from_str(&json(4)?).map_err(RpcError::bad_request)?,
         paused: r.get::<_, i64>(5)? != 0,
         owner: r.get::<_, Option<String>>(6)?.map(ThreadId),
         cancel_on: r.get(7)?,
@@ -301,14 +301,6 @@ pub fn snapshot(core: &Core, hook_base: Option<String>) -> crate::Result<Automat
 
 // Commands
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message.into())
-}
-
 fn missing(id: &AutomationId) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no automation {id}"))
 }
@@ -328,29 +320,31 @@ fn in_project(core: &Core, thread: &ThreadId, project: &ProjectId) -> bool {
 /// Checks `draft` for `project`: what it names exists, and what it asks for is something this
 /// commander does.
 pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcError> {
-    draft.check().map_err(bad)?;
-    if core.project(project).map_err(internal)?.is_none() {
+    draft.check().map_err(RpcError::bad_request)?;
+    if core.project(project).map_err(RpcError::internal)?.is_none() {
         return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no such project {project}"),
         ));
     }
     match &draft.trigger {
-        Trigger::Schedule { schedule } => schedule::check(schedule).map_err(bad)?,
+        Trigger::Schedule { schedule } => schedule::check(schedule).map_err(RpcError::bad_request)?,
         Trigger::ThreadFinished {
             thread: Some(thread), ..
         }
         | Trigger::PrChanged { thread: Some(thread) }
             if !in_project(core, thread, project) =>
         {
-            return Err(bad(format!("{thread} is not a thread of this project")));
+            return Err(RpcError::bad_request(format!(
+                "{thread} is not a thread of this project"
+            )));
         }
         // Board: a state it can name.
         Trigger::TaskChanged { state: Some(state) }
             if ftll_protocol::hub::board::TaskStatus::parse(state).is_none()
                 && !["unblocked", "lease_expired"].contains(&state.as_str()) =>
         {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "{state:?} is not a task state: todo, in_progress, in_review, done, cancelled, unblocked or lease_expired"
             )));
         }
@@ -364,7 +358,7 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
         Action::ContinueThread { .. } => None,
     };
     if let Some(captain) = named {
-        let found = crate::captain::load(core.conn(), captain).map_err(internal)?;
+        let found = crate::captain::load(core.conn(), captain).map_err(RpcError::internal)?;
         if found.is_none_or(|row| &row.project != project) {
             return Err(RpcError::new(
                 ErrorCode::NotFound,
@@ -384,7 +378,9 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
             }
         }
         Action::ContinueThread { thread, .. } if !in_project(core, thread, project) => {
-            return Err(bad(format!("{thread} is not a thread of this project")));
+            return Err(RpcError::bad_request(format!(
+                "{thread} is not a thread of this project"
+            )));
         }
         _ => {}
     }
@@ -416,7 +412,7 @@ pub struct New {
 /// Inserts `new` unless one of its id is there: returns whether it was made. Checks the
 /// project's cap; starts the event feeds when it is the first event trigger.
 pub fn insert(core: &mut Core, new: New, sealed: Option<Vec<u8>>, now: Millis) -> Result<bool, RpcError> {
-    if load(core.conn(), &new.id).map_err(internal)?.is_some() {
+    if load(core.conn(), &new.id).map_err(RpcError::internal)?.is_some() {
         return Ok(false);
     }
     let held: i64 = core
@@ -426,7 +422,7 @@ pub fn insert(core: &mut Core, new: New, sealed: Option<Vec<u8>>, now: Millis) -
             [new.project.as_str()],
             |r| r.get(0),
         )
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if held as usize >= auto::MAX_PER_PROJECT {
         return Err(RpcError::new(
             ErrorCode::Conflict,
@@ -439,13 +435,13 @@ pub fn insert(core: &mut Core, new: New, sealed: Option<Vec<u8>>, now: Millis) -
     };
     let kind = kind(&new.draft.trigger);
     let starts_feed = matches!(kind, "thread_finished" | "pr_changed") || new.cancel_on.is_some();
-    let ends = if starts_feed && !fire::any_watching(core.conn()).map_err(internal)? {
+    let ends = if starts_feed && !fire::any_watching(core.conn()).map_err(RpcError::internal)? {
         fire::ends(core)
     } else {
         Vec::new()
     };
-    let trigger = serde_json::to_string(&new.draft.trigger).map_err(internal)?;
-    let action = serde_json::to_string(&new.draft.action).map_err(internal)?;
+    let trigger = serde_json::to_string(&new.draft.trigger).map_err(RpcError::internal)?;
+    let action = serde_json::to_string(&new.draft.action).map_err(RpcError::internal)?;
     let event = ftll_protocol::Event::Automation(auto::Event::Created {
         automation: new.id.clone(),
         project: new.project.clone(),
@@ -473,7 +469,7 @@ pub fn insert(core: &mut Core, new: New, sealed: Option<Vec<u8>>, now: Millis) -
         fire::start_cursors(tx, &ends)?;
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(true)
 }
 
@@ -516,7 +512,7 @@ pub fn apply(
                         |r| r.get(0),
                     )
                     .optional()
-                    .map_err(internal)?
+                    .map_err(RpcError::internal)?
                     .flatten();
                 return Ok(Applied {
                     reply: Reply::Automation(auto::Reply::Created {
@@ -533,7 +529,7 @@ pub fn apply(
         }
         auto::Command::Update { automation, draft } => {
             let held = load(core.conn(), &automation)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| missing(&automation))?;
             check(core, &held.project, &draft)?;
             let next_at = match &draft.trigger {
@@ -548,13 +544,13 @@ pub fn apply(
             let made_secret = set_secret.is_some();
             let kind = kind(&draft.trigger);
             let starts_feed = matches!(kind, "thread_finished" | "pr_changed");
-            let ends = if starts_feed && !fire::any_watching(core.conn()).map_err(internal)? {
+            let ends = if starts_feed && !fire::any_watching(core.conn()).map_err(RpcError::internal)? {
                 fire::ends(core)
             } else {
                 Vec::new()
             };
-            let trigger = serde_json::to_string(&draft.trigger).map_err(internal)?;
-            let action = serde_json::to_string(&draft.action).map_err(internal)?;
+            let trigger = serde_json::to_string(&draft.trigger).map_err(RpcError::internal)?;
+            let action = serde_json::to_string(&draft.action).map_err(RpcError::internal)?;
             let id = automation.clone();
             core.write(
                 vec![ftll_protocol::Event::Automation(auto::Event::Updated {
@@ -570,7 +566,7 @@ pub fn apply(
                     Ok(())
                 },
             )
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             if made_secret {
                 Reply::Automation(auto::Reply::Created {
                     automation,
@@ -582,16 +578,16 @@ pub fn apply(
         }
         auto::Command::Pause { automation } => {
             let held = load(core.conn(), &automation)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| missing(&automation))?;
             if !held.paused {
-                pause(core, &automation, "", now).map_err(internal)?;
+                pause(core, &automation, "", now).map_err(RpcError::internal)?;
             }
             Reply::Accepted
         }
         auto::Command::Resume { automation } => {
             let held = load(core.conn(), &automation)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| missing(&automation))?;
             if held.paused {
                 // In place: the schedule goes on from its next time after now; what passed while
@@ -613,32 +609,37 @@ pub fn apply(
                         Ok(())
                     },
                 )
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             }
             Reply::Accepted
         }
         auto::Command::Delete { automation } => {
-            if load(core.conn(), &automation).map_err(internal)?.is_some() {
-                delete(core, &automation, "", now).map_err(internal)?;
+            if load(core.conn(), &automation)
+                .map_err(RpcError::internal)?
+                .is_some()
+            {
+                delete(core, &automation, "", now).map_err(RpcError::internal)?;
             }
             Reply::Accepted
         }
         auto::Command::Run { automation } => {
             let held = load(core.conn(), &automation)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| missing(&automation))?;
             let key = format!("{automation}/run/{request}");
-            fire::claim(core, &held, &key, "run by hand", "", now).map_err(internal)?;
+            fire::claim(core, &held, &key, "run by hand", "", now).map_err(RpcError::internal)?;
             Reply::Accepted
         }
         auto::Command::RotateSecret { automation } => {
             let held = load(core.conn(), &automation)
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .ok_or_else(|| missing(&automation))?;
             if held.trigger != Trigger::Webhook {
-                return Err(bad("only a webhook automation has a secret"));
+                return Err(RpcError::bad_request("only a webhook automation has a secret"));
             }
-            let sealed_bytes = sealed.sealed.ok_or_else(|| internal("no secret was made"))?;
+            let sealed_bytes = sealed
+                .sealed
+                .ok_or_else(|| RpcError::internal("no secret was made"))?;
             let id = automation.clone();
             core.write(Vec::new(), move |tx| {
                 tx.execute(
@@ -647,14 +648,14 @@ pub fn apply(
                 )?;
                 Ok(())
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             Reply::Automation(auto::Reply::Created {
                 automation,
                 secret: sealed.secret,
             })
         }
         auto::Command::Preview { schedule } => {
-            let preview = schedule::preview(&schedule, now, local_zone()).map_err(bad)?;
+            let preview = schedule::preview(&schedule, now, local_zone()).map_err(RpcError::bad_request)?;
             return Ok(accepted(Reply::Automation(auto::Reply::Preview { preview })));
         }
     };
@@ -700,7 +701,7 @@ pub fn delete(core: &mut Core, automation: &AutomationId, reason: &str, _now: Mi
 /// 32 random bytes, as hex: a webhook's secret.
 pub fn new_secret() -> Result<String, RpcError> {
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| internal("no randomness for a secret"))?;
+    getrandom::fill(&mut bytes).map_err(|_| RpcError::internal("no randomness for a secret"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -740,7 +741,7 @@ pub async fn command(
             let secret = new_secret()?;
             let sealed = sealer
                 .seal(&sealed_name(automation), &secret)
-                .map_err(|error| internal(format!("sealing the secret: {error}")))?;
+                .map_err(|error| RpcError::internal(format!("sealing the secret: {error}")))?;
             Sealed {
                 secret: Some(secret),
                 sealed: Some(sealed),
@@ -758,7 +759,7 @@ pub async fn command(
         (Some(replayed), Some(sealer), Some(automation)) => {
             let secret = sealer
                 .open(&sealed_name(&automation), &replayed)
-                .map_err(|error| internal(format!("the secret: {error}")))?;
+                .map_err(|error| RpcError::internal(format!("the secret: {error}")))?;
             Ok(Reply::Automation(auto::Reply::Created {
                 automation,
                 secret: Some(secret),
@@ -786,7 +787,7 @@ fn payload(id: &RequestId, all: Automations) -> Result<Payload, RpcError> {
         subscription: id.clone(),
         item: StreamItem::Automations(Box::new(all)),
     })
-    .map_err(internal)
+    .map_err(RpcError::internal)
 }
 
 async fn read_all(commander: &Commander) -> Result<Automations, RpcError> {
@@ -794,7 +795,7 @@ async fn read_all(commander: &Commander) -> Result<Automations, RpcError> {
     commander
         .read(move |core| snapshot(core, base))
         .await
-        .map_err(internal)
+        .map_err(RpcError::internal)
 }
 
 /// `subscribe_automations`: every automation now, then again whenever they differ from what this

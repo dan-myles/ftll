@@ -25,10 +25,6 @@ use ftll_protocol::composer::{
 use ftll_protocol::{Attachment, AttachmentKind, AttachmentMeta, ErrorCode, RpcError};
 use serde::{Deserialize, Serialize};
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 fn megabytes(bytes: usize) -> usize {
     bytes / (1024 * 1024)
 }
@@ -47,16 +43,16 @@ fn inline_bytes(attachments: &[Attachment]) -> usize {
 /// bytes, one by one or in all.
 pub fn check(text: &str, attachments: &[Attachment]) -> Result<(), RpcError> {
     if text.trim().is_empty() && attachments.is_empty() {
-        return Err(bad("the message is empty"));
+        return Err(RpcError::bad_request("the message is empty"));
     }
     let chars = text.chars().count();
     if chars > MAX_PROMPT_CHARS {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "the message has {chars} characters; the limit is {MAX_PROMPT_CHARS}. Attach long text as a file."
         )));
     }
     if attachments.len() > MAX_ATTACHMENTS {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "a message can carry at most {MAX_ATTACHMENTS} attachments"
         )));
     }
@@ -64,7 +60,7 @@ pub fn check(text: &str, attachments: &[Attachment]) -> Result<(), RpcError> {
         if let Attachment::Inline { name, data, .. } = attachment
             && data.len() > MAX_ATTACHMENT_BYTES
         {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "{name} is {} MB; one attachment can be at most {} MB",
                 megabytes(data.len()),
                 megabytes(MAX_ATTACHMENT_BYTES)
@@ -79,7 +75,7 @@ pub fn check(text: &str, attachments: &[Attachment]) -> Result<(), RpcError> {
 }
 
 fn over_total(bytes: usize) -> RpcError {
-    bad(format!(
+    RpcError::bad_request(format!(
         "the attachments come to over {} MB; a message can carry at most {} MB",
         megabytes(bytes),
         megabytes(MAX_MESSAGE_BYTES)
@@ -140,10 +136,10 @@ fn relative(root: &Path, path: &str) -> Result<PathBuf, RpcError> {
     if !given.is_absolute() {
         return Ok(given.to_path_buf());
     }
-    let outside = || bad(format!("{path} is outside the project"));
+    let outside = || RpcError::bad_request(format!("{path} is outside the project"));
     let target = given
         .canonicalize()
-        .map_err(|_| bad(format!("{path} doesn't exist")))?;
+        .map_err(|_| RpcError::bad_request(format!("{path} doesn't exist")))?;
     let root_canonical = root.canonicalize().map_err(|_| outside())?;
     if let Ok(inside) = target.strip_prefix(&root_canonical) {
         return Ok(inside.to_path_buf());
@@ -160,10 +156,12 @@ fn relative(root: &Path, path: &str) -> Result<PathBuf, RpcError> {
 
 fn open_error(path: &str, error: &std::io::Error) -> RpcError {
     match error.kind() {
-        std::io::ErrorKind::NotFound => bad(format!("{path} doesn't exist in the project")),
+        std::io::ErrorKind::NotFound => RpcError::bad_request(format!("{path} doesn't exist in the project")),
         // cap-std's answer to a path, or a symlink on it, that leads out of the folder.
-        std::io::ErrorKind::PermissionDenied => bad(format!("{path} is outside the project")),
-        _ => bad(format!("{path} can't be read: {error}")),
+        std::io::ErrorKind::PermissionDenied => {
+            RpcError::bad_request(format!("{path} is outside the project"))
+        }
+        _ => RpcError::bad_request(format!("{path} can't be read: {error}")),
     }
 }
 
@@ -177,7 +175,7 @@ pub fn resolve(root: &str, attachments: &[Attachment]) -> Result<Resolved, RpcEr
     }
     let root_path = Path::new(root);
     let project = Dir::open_ambient_dir(root_path, ambient_authority())
-        .map_err(|e| bad(format!("the project folder {root} can't be opened: {e}")))?;
+        .map_err(|e| RpcError::bad_request(format!("the project folder {root} can't be opened: {e}")))?;
     let mut budget = MAX_MESSAGE_BYTES.saturating_sub(inline_bytes(attachments));
     for attachment in attachments {
         let Attachment::Path { path } = attachment else {
@@ -205,7 +203,7 @@ pub fn resolve(root: &str, attachments: &[Attachment]) -> Result<Resolved, RpcEr
             return Err(if limit < MAX_ATTACHMENT_BYTES {
                 over_total(MAX_MESSAGE_BYTES + 1)
             } else {
-                bad(format!(
+                RpcError::bad_request(format!(
                     "{path} is over {} MB; one attachment can be at most that",
                     megabytes(MAX_ATTACHMENT_BYTES)
                 ))

@@ -30,10 +30,6 @@ fn refused(code: ErrorCode, message: impl Into<String>) -> RpcError {
     RpcError::new(code, message.into())
 }
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// Where a claimed bootstrap stands.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Claim {
@@ -54,7 +50,7 @@ pub fn claim(
     now: Millis,
 ) -> Result<Claim, RpcError> {
     let conn = core.conn();
-    if core.project(target).map_err(internal)?.is_none() {
+    if core.project(target).map_err(RpcError::internal)?.is_none() {
         return Err(refused(
             ErrorCode::NotFound,
             format!("There is no project {target}."),
@@ -63,9 +59,9 @@ pub fn claim(
     let cross = target != caller_project;
     if cross {
         let orchestrates = load(conn, caller_project)
-            .map_err(internal)?
+            .map_err(RpcError::internal)?
             .is_some_and(|row| row.enabled)
-            && pm_project(conn, caller).map_err(internal)?.as_ref() == Some(caller_project);
+            && pm_project(conn, caller).map_err(RpcError::internal)?.as_ref() == Some(caller_project);
         if !orchestrates {
             return Err(refused(
                 ErrorCode::Forbidden,
@@ -80,10 +76,12 @@ pub fn claim(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     match kept {
         Some((same, Some(result))) if same == key => {
-            return Ok(Claim::Done(serde_json::from_str(&result).map_err(internal)?));
+            return Ok(Claim::Done(
+                serde_json::from_str(&result).map_err(RpcError::internal)?,
+            ));
         }
         Some((same, None)) if same == key => return Ok(Claim::Seed),
         Some((other, None)) => {
@@ -105,7 +103,7 @@ pub fn claim(
         }
         None => {}
     }
-    if let Some(row) = load(conn, target).map_err(internal)? {
+    if let Some(row) = load(conn, target).map_err(RpcError::internal)? {
         if row.settings.goal.is_some() {
             return Err(refused(
                 ErrorCode::Conflict,
@@ -136,7 +134,7 @@ pub fn claim(
         )?;
         Ok(())
     })
-    .map_err(internal)?;
+    .map_err(RpcError::internal)?;
     Ok(Claim::Seed)
 }
 
@@ -229,7 +227,7 @@ pub async fn seed(ctx: &Ctx, target: ProjectId, key: String, boot: Bootstrap) ->
             })
             .await
             .map_err(RpcError::from)?;
-        files.push(serde_json::to_value(written).map_err(internal)?);
+        files.push(serde_json::to_value(written).map_err(RpcError::internal)?);
     }
     // Artifacts, published and pinned.
     let blobs = artifact::tool::blobs(&ctx.commander);
@@ -241,7 +239,7 @@ pub async fn seed(ctx: &Ctx, target: ProjectId, key: String, boot: Bootstrap) ->
         let (blob, size, mime) =
             tokio::task::spawn_blocking(move || artifact::prepare(&blobs, Kind::Markdown, &bytes))
                 .await
-                .map_err(internal)?
+                .map_err(RpcError::internal)?
                 .map_err(RpcError::from)?;
         let body = artifact::Body {
             slug: seed.slug.clone(),
@@ -328,7 +326,7 @@ pub async fn seed(ctx: &Ctx, target: ProjectId, key: String, boot: Bootstrap) ->
         "artifacts": artifacts,
         "tasks": tasks,
     });
-    let kept = serde_json::to_string(&result).map_err(internal)?;
+    let kept = serde_json::to_string(&result).map_err(RpcError::internal)?;
     let from = ctx.caller.project().clone();
     ctx.commander
         .with(move |inner| {
@@ -362,7 +360,7 @@ pub async fn seed(ctx: &Ctx, target: ProjectId, key: String, boot: Bootstrap) ->
                 )?;
                 Ok(())
             })
-            .map_err(internal)?;
+            .map_err(RpcError::internal)?;
             core.hub_signal().bump();
             Ok::<_, RpcError>(())
         })

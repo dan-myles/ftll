@@ -20,27 +20,25 @@ pub type Files = BTreeMap<String, Vec<Attachment>>;
 /// The longest file name kept, in bytes; longer ones are cut at a character boundary.
 const MAX_NAME_BYTES: usize = 96;
 
-fn bad(message: impl Into<String>) -> RpcError {
-    RpcError::new(ErrorCode::BadRequest, message)
-}
-
 /// Refuses files for questions it didn't ask or that take no words of the user's own, paths
 /// instead of bytes, and more than a message's attachments may carry.
 pub fn check(questions: &[Question], files: &Files) -> Result<(), RpcError> {
     let (mut count, mut bytes) = (0usize, 0usize);
     for (key, attached) in files {
         let Some(question) = questions.iter().find(|q| q.key == *key) else {
-            return Err(bad(format!("files name a question it didn't ask: {key}")));
+            return Err(RpcError::bad_request(format!(
+                "files name a question it didn't ask: {key}"
+            )));
         };
         if !question.custom && !attached.is_empty() {
-            return Err(bad(format!(
+            return Err(RpcError::bad_request(format!(
                 "\"{}\" takes one of its options, not files",
                 question.header
             )));
         }
         for file in attached {
             let Attachment::Inline { data, .. } = file else {
-                return Err(bad(
+                return Err(RpcError::bad_request(
                     "attach a file's bytes; a path on the machine goes in the answer's words",
                 ));
             };
@@ -49,12 +47,12 @@ pub fn check(questions: &[Question], files: &Files) -> Result<(), RpcError> {
         }
     }
     if count > MAX_ATTACHMENTS {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "an answer can carry at most {MAX_ATTACHMENTS} files"
         )));
     }
     if bytes > MAX_MESSAGE_BYTES {
-        return Err(bad(format!(
+        return Err(RpcError::bad_request(format!(
             "an answer's files can come to at most {} MB",
             MAX_MESSAGE_BYTES / (1024 * 1024)
         )));

@@ -28,10 +28,6 @@ pub use store::CATALOG;
 /// How long a test waits for a server's tools.
 const TEST: Duration = Duration::from_secs(60);
 
-fn internal(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new(ErrorCode::Internal, error.to_string())
-}
-
 /// The catalog's live state beside the core.
 #[derive(Default)]
 pub struct Catalog {
@@ -65,7 +61,7 @@ async fn server(commander: &Arc<Commander>, name: &str) -> Result<McpServer, Rpc
     commander
         .read(move |core| entry(core.conn(), &wanted))
         .await
-        .map_err(internal)?
+        .map_err(RpcError::internal)?
         .ok_or_else(|| {
             RpcError::new(
                 ErrorCode::NotFound,
@@ -91,7 +87,7 @@ pub async fn command(
                     .map(|(name, row)| (name, row.exposed))
                     .collect(),
             })
-            .map_err(internal)?,
+            .map_err(RpcError::internal)?,
         Command::Test { name } => test(commander, &name).await?,
         Command::ToExecutor { name } => to_executor(commander, id, &name).await?,
     };
@@ -148,7 +144,7 @@ async fn test(commander: &Arc<Commander>, name: &str) -> Result<Reply, RpcError>
 /// A token for an entry's gateway URL.
 fn token() -> Result<String, RpcError> {
     let mut bytes = [0u8; 24];
-    getrandom::fill(&mut bytes).map_err(internal)?;
+    getrandom::fill(&mut bytes).map_err(RpcError::internal)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -163,7 +159,7 @@ async fn to_executor(commander: &Arc<Commander>, id: RequestId, name: &str) -> R
             Ok::<_, crate::Error>((receipt, existing))
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     if let Some(reply) = receipt {
         return Ok(reply);
     }
@@ -191,7 +187,7 @@ async fn to_executor(commander: &Arc<Commander>, id: RequestId, name: &str) -> R
                     Ok::<_, crate::Error>(())
                 })
                 .await
-                .map_err(internal)?;
+                .map_err(RpcError::internal)?;
             token
         }
     };
@@ -203,7 +199,7 @@ async fn to_executor(commander: &Arc<Commander>, id: RequestId, name: &str) -> R
         .catalog()
         .gateway()
         .url(name, &token)
-        .ok_or_else(|| internal("the catalog gateway isn't running"))?;
+        .ok_or_else(|| RpcError::internal("the catalog gateway isn't running"))?;
     let registered = crate::executor::apps::register(commander.executor(), name, &gateway, app.as_deref())
         .await
         .map_err(|error| RpcError::new(ErrorCode::Backend, error))?;
@@ -229,6 +225,6 @@ async fn to_executor(commander: &Arc<Commander>, id: RequestId, name: &str) -> R
             })
         })
         .await
-        .map_err(internal)?;
+        .map_err(RpcError::internal)?;
     Ok(reply)
 }
