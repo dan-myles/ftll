@@ -231,7 +231,8 @@ pub fn question(s: &mut State) {
 pub fn question_files(s: &mut State) {
     question(s);
     let request: ApprovalId = "frm_sync".into();
-    s.typed_answer(&request, "q0").text = "FULL, see the trace".into();
+    let question = s.questions(&request).unwrap()[0].clone();
+    s.typed_answer(&request, &question).text = "FULL, see the trace".into();
     let draft = s.approvals.drafts.entry(request).or_default();
     let files = draft.files.entry("q0".into()).or_default();
     files.push(crate::composer::Pending::bytes(

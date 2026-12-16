@@ -427,6 +427,37 @@ fn a_file_dropped_on_a_question_goes_with_its_answer() {
 }
 
 #[test]
+fn a_rewritten_question_cannot_send_the_previous_answer_or_its_files() {
+    let (mut rt, recorder) = runtime(scenes::question_files);
+    let mut item = rt.state.pending().next().unwrap().clone();
+    let ftll_protocol::TurnItemBody::UserInputRequest { questions, .. } = &mut item.body else {
+        unreachable!();
+    };
+    questions[0].question = "Which database should we change?".into();
+    rt.update(move |s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Thread(THREAD.into()),
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(20),
+                at: 0,
+                event: ftll_protocol::Event::ItemUpserted { item },
+            }),
+        })
+    });
+    rt.frame(1. / 60.);
+    let request = "frm_sync".into();
+    assert!(!rt.state.can_submit(&request));
+    assert!(rt.find("answer-file-frm_sync-901").is_none());
+    press(&mut rt, "typed-frm_sync-0");
+    type_text(&mut rt, "staging");
+    bare(&mut rt, Key::Enter, false);
+    assert_eq!(
+        recorder.take(),
+        [answered(&[("q0", &["staging"]), ("q1", &["Busy timeout"])])]
+    );
+}
+
+#[test]
 fn dismissing_a_question_sends_no_answers() {
     let (mut rt, recorder) = runtime(scenes::question);
     press(&mut rt, "dismiss-frm_sync");

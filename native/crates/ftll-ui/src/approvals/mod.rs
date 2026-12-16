@@ -164,6 +164,8 @@ impl Ui {
 /// One question request's unsent answers, by question key.
 #[derive(Debug, Default)]
 struct Draft {
+    /// The agent can change a question without changing its key.
+    questions: HashMap<String, Question>,
     picked: HashMap<String, Vec<String>>,
     typed: HashMap<String, TextEdit>,
     // Agent questions (U6)
@@ -172,6 +174,19 @@ struct Draft {
 }
 
 impl Draft {
+    fn matches(&self, question: &Question) -> bool {
+        self.questions.get(&question.key) == Some(question)
+    }
+
+    fn edit(&mut self, question: &Question) {
+        if !self.matches(question) {
+            self.picked.remove(&question.key);
+            self.typed.remove(&question.key);
+            self.files.remove(&question.key);
+            self.questions.insert(question.key.clone(), question.clone());
+        }
+    }
+
     fn picked(&self, key: &str) -> &[String] {
         self.picked.get(key).map(Vec::as_slice).unwrap_or_default()
     }
@@ -182,11 +197,15 @@ impl Draft {
 
     fn answered(&self, question: &Question) -> bool {
         // Agent questions (U6): files alone answer a question.
-        !self.values(question).is_empty() || self.files.get(&question.key).is_some_and(|f| !f.is_empty())
+        !self.values(question).is_empty()
+            || self.matches(question) && self.files.get(&question.key).is_some_and(|f| !f.is_empty())
     }
 
     /// The options picked and anything typed; on a single-answer question, what's typed wins.
     fn values(&self, question: &Question) -> Vec<String> {
+        if !self.matches(question) {
+            return Vec::new();
+        }
         let typed = self.typed(&question.key);
         let mut values = if question.multiple || typed.is_empty() {
             self.picked(&question.key).to_vec()
@@ -348,6 +367,7 @@ impl State {
     pub fn pick(&mut self, request: &ApprovalId, question: &Question, value: &str) {
         self.approvals.revision += 1;
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
+        draft.edit(question);
         let picked = draft.picked.entry(question.key.clone()).or_default();
         if let Some(at) = picked.iter().position(|v| v == value) {
             picked.remove(at);
@@ -422,10 +442,11 @@ impl State {
     }
 
     /// The field for a question's typed answer.
-    pub fn typed_answer(&mut self, request: &ApprovalId, key: &str) -> &mut TextEdit {
+    fn typed_answer(&mut self, request: &ApprovalId, question: &Question) -> &mut TextEdit {
         self.approvals.revision += 1;
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
-        draft.typed.entry(key.to_owned()).or_default()
+        draft.edit(question);
+        draft.typed.entry(question.key.clone()).or_default()
     }
 
     fn questions(&self, request: &ApprovalId) -> Option<&[Question]> {
@@ -471,7 +492,7 @@ impl State {
         }
         let draft = self.approvals.drafts.get(&request);
         let answers = draft.map(|d| d.answers(&questions));
-        let files = draft.map(Draft::attachments).unwrap_or_default();
+        let files = draft.map(|d| d.attachments(&questions)).unwrap_or_default();
         if !files.is_empty() {
             self.answer_with_files(request, answers, files);
             return;

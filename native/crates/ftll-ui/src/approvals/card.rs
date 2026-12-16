@@ -631,7 +631,7 @@ fn pending_question(
     if question.custom {
         let empty = TextEdit::default();
         let typed = draft.and_then(|d| d.typed.get(&question.key)).unwrap_or(&empty);
-        let (request, key, submit_request) = (id.clone(), question.key.clone(), id.clone());
+        let (request, prompt, submit_request) = (id.clone(), question.clone(), id.clone());
         block = block.child(
             text_input(typed, th.text(brand::geist(14., 400., 22.)))
                 // Spellcheck (U6)
@@ -664,17 +664,17 @@ fn pending_question(
                 .radius(radius::CHOICE)
                 .fill(palette(th).well)
                 .border(1., palette(th).input)
-                .on_edit(move |s: &mut State| s.typed_answer(&request, &key))
+                .on_edit(move |s: &mut State| s.typed_answer(&request, &prompt))
                 .on_submit(move |s: &mut State, _| s.submit_answers(submit_request.clone())),
         );
         // Queue-only notices take text. Only a thread request can receive files.
         if summarized {
             return block;
         }
-        let (request, key) = (id.clone(), question.key.clone());
+        let (request, prompt) = (id.clone(), question.clone());
         block = block
             .child(super::files::strip(th, s, id, index, question))
-            .on_drop_files(move |s: &mut State, paths, _| s.attach_to_answer(&request, &key, paths));
+            .on_drop_files(move |s: &mut State, paths, _| s.attach_to_answer(&request, &prompt, paths));
     }
     block
 }
@@ -750,7 +750,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             request,
             index,
             question,
-            draft,
+            draft.filter(|d| d.matches(question)),
             highlight.filter(|(q, _)| *q == index).map(|(_, o)| o),
         ));
     }
