@@ -77,6 +77,9 @@ pub struct Spec {
     pub ttl_secs: u64,
     /// The VM's display name at the provider.
     pub name: String,
+    /// Named rentals join with a generated satellite id. Older rentals joined with `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub satellite: Option<String>,
     /// Every label, the ownership ones included.
     pub labels: BTreeMap<String, String>,
 }

@@ -75,6 +75,7 @@ async fn a_rented_machine_through_the_commander() {
     let error = ask(
         &mut client,
         Command::Add {
+            name: None,
             provider: "boat".into(),
             size: "small".into(),
             ttl_secs: None,
@@ -132,6 +133,7 @@ async fn a_rented_machine_through_the_commander() {
     let error = ask(
         &mut client,
         Command::Add {
+            name: None,
             provider: "boat".into(),
             size: "small".into(),
             ttl_secs: None,
@@ -142,21 +144,40 @@ async fn a_rented_machine_through_the_commander() {
     .unwrap_err();
     assert!(error.contains("never host iOS"), "{error}");
 
-    let Reply::Machine { machine } = ask(
-        &mut client,
-        Command::Add {
-            provider: "boat".into(),
-            size: "small".into(),
-            ttl_secs: None,
-            duties: vec!["builds".into()],
-        },
-    )
-    .await
-    .unwrap() else {
+    let add = |name: &str| Command::Add {
+        name: Some(name.into()),
+        provider: "boat".into(),
+        size: "small".into(),
+        ttl_secs: None,
+        duties: vec!["builds".into()],
+    };
+    for invalid in ["", "a b", "boat-", "-x", &"a".repeat(41)] {
+        assert!(
+            ask(&mut client, add(invalid))
+                .await
+                .unwrap_err()
+                .contains("lowercase")
+        );
+    }
+    let request = Request::Command(Any::Provision(add("boat-4")));
+    let id = client.id();
+    let AnyReply::Provision(Reply::Machine { machine }) =
+        client.request_as(id.clone(), request.clone()).await.unwrap()
+    else {
         panic!()
     };
+    let AnyReply::Provision(Reply::Machine { machine: replay }) =
+        client.request_as(id, request).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(machine.id, replay.id);
+    assert_eq!(machine.name, "boat-4");
     assert!(!machine.ready);
 
+    // Closing the client that started setup leaves it running for another client to inspect.
+    drop(client);
+    let mut client = linked(&commander, addr).await;
     // It runs at the provider and was set up, but no satellite has registered: not ready, and
     // the two states say so apart.
     let deadline = Instant::now() + WAIT;
@@ -177,6 +198,7 @@ async fn a_rented_machine_through_the_commander() {
     let error = ask(
         &mut client,
         Command::Add {
+            name: None,
             provider: "boat".into(),
             size: "small".into(),
             ttl_secs: None,
@@ -186,6 +208,30 @@ async fn a_rented_machine_through_the_commander() {
     .await
     .unwrap_err();
     assert!(error.contains("already running"), "{error}");
+
+    // Cancellation interrupts the five-minute registration wait, then frees the name and slot.
+    ask(
+        &mut client,
+        Command::Cancel {
+            id: machine.id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !machines(&mut client).await.is_empty() {
+        assert!(Instant::now() < deadline, "setup didn't cancel");
+    }
+    assert!(mock.vms().is_empty());
+    let Reply::Machine { machine: second } = ask(&mut client, add("boat-4")).await.unwrap() else {
+        panic!()
+    };
+    assert_ne!(machine.id, second.id);
+    let deadline = Instant::now() + WAIT;
+    while mock.vms().is_empty() {
+        assert!(Instant::now() < deadline, "replacement never started");
+        tokio::task::yield_now().await;
+    }
 
     // Disconnect leaves it at the provider and says so.
     let Reply::Disconnected { remaining, message } = ask(

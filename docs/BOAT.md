@@ -22,9 +22,14 @@ emulators. It is never an iOS or macOS host.
 3. FTLL checks the key with one read-only call and stores it in the construct's vault.
 4. Set the guardrails: `ftll providers boat guard --sizes small,default --ttl 1h --ttl-max 8h
    --running 2 --cap 20`.
-5. Add a machine: `ftll machines boat add --size default --ttl 1h --roles builds`. Then follow it
+5. Add a machine: `ftll machines boat add --name boat-4 --size default --ttl 1h --roles builds`. Then follow it
    with `ftll machines boat`, and act on it with `stop`, `resume`, `drain`, `delete` or `retry`
    and its id.
+
+The optional name appears at Boat and in the fleet. Use up to 40 lowercase letters, digits or
+hyphens, starting and ending with a letter or digit. Each live rental needs its own name.
+FTLL generates a separate satellite id so you can reuse a deleted rental's name without
+inheriting its identity. Retrying the same request returns the original rental.
 
 ## The key
 
@@ -128,6 +133,11 @@ moment after Boat stopped its VM.
 
 ## Operations
 
+- **Cancel setup** with `ftll machines boat cancel ID`. Confirm to delete the unfinished VM and
+  its disk. The default is No. Scripts must pass `--yes`. Hiding progress or closing the client
+  leaves setup running. If Boat is still creating the VM, FTLL waits for the result and then
+  removes it. Cancellation survives a Construct restart. Once the machine is ready, Cancel
+  refuses so you can review it before choosing Delete.
 - **Stop** keeps the disk. Work running on the machine ends. Boat bills nothing while a machine is
   stopped and keeps its disk for at least 14 days.
 - **Resume** checks the guardrails, starts the VM, and waits until the same satellite is back and

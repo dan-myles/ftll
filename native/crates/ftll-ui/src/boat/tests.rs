@@ -186,6 +186,7 @@ fn adding_sends_the_size_auto_stop_and_roles_chosen() {
     press(&mut rt, "boat-add-go");
     match sent(&recorder).last() {
         Some(Command::Add {
+            name: None,
             provider,
             size,
             ttl_secs,

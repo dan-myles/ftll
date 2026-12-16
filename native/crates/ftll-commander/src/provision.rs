@@ -365,7 +365,7 @@ impl CommanderFleet {
 
 /// The machine a rented machine's satellite registers as: the name it joined with.
 pub fn machine_of(intent: &Intent) -> MachineId {
-    MachineId(intent.spec.name.clone())
+    MachineId(intent.satellite().to_owned())
 }
 
 impl Fleet for CommanderFleet {
@@ -411,9 +411,18 @@ impl Fleet for CommanderFleet {
             };
             let id = machine_of(intent);
             let wanted = id.clone();
+            let label = (intent.machine.is_none() && intent.spec.satellite.is_some())
+                .then(|| intent.spec.name.clone());
             let (machine, builds) = commander
-                .read(move |core| {
+                .with(move |inner| {
+                    let core = &mut inner.core;
                     let machine = core.machines().into_iter().find(|m| m.id == wanted);
+                    if let Some(label) = label
+                        && machine.as_ref().is_some_and(|m| m.label.is_none())
+                        && let Err(error) = core.rename(&wanted, Some(label), now())
+                    {
+                        tracing::warn!(%error, "couldn't name a new Boat machine");
+                    }
                     let builds = crate::build::queue::busy(core.conn())
                         .unwrap_or_default()
                         .into_iter()
@@ -629,7 +638,11 @@ fn check_provider(provider: &str) -> Result<(), RpcError> {
 }
 
 /// Answers one `provision.*` command.
-pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftll_protocol::Reply, RpcError> {
+pub async fn command(
+    commander: &Arc<Commander>,
+    request_id: ftll_protocol::RequestId,
+    command: Command,
+) -> Result<ftll_protocol::Reply, RpcError> {
     if let Some(provider) = command.provider() {
         check_provider(provider)?;
     }
@@ -671,6 +684,7 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
             }
         }
         Command::Add {
+            name,
             size,
             ttl_secs,
             duties,
@@ -684,19 +698,45 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
                     )));
                 }
             }
-            let suffix = uuid_suffix();
+            if name.as_deref().is_some_and(|n| !wire::valid_name(n)) {
+                return Err(refused(format!(
+                    "Use 1 to {} lowercase letters, digits or hyphens. Start and end with a letter or digit.",
+                    wire::MAX_NAME
+                )));
+            }
+            if request_id.0.is_empty() || request_id.0.len() > 256 {
+                return Err(refused("The request id must be 1 to 256 bytes."));
+            }
             let request = Request {
                 provider: BOAT.into(),
                 size,
                 ttl_secs,
                 duties,
-                name: format!("boat-{suffix}"),
+                name,
             };
-            let intent = parts.driver.record(&request).map_err(refused)?;
-            spawn_run(parts.driver.clone(), intent.id.clone());
+            let driver = parts.driver.clone();
+            let (intent, created) =
+                tokio::task::spawn_blocking(move || driver.record_once(&request, &request_id.0))
+                    .await
+                    .map_err(internal)?
+                    .map_err(refused)?;
+            if created {
+                spawn_run(parts.driver.clone(), intent.id.clone());
+            }
             Reply::Machine {
                 machine: Box::new(one(provision, &intent.id)?),
             }
+        }
+        Command::Cancel { id } => {
+            parts.driver.request_cancel(&id).map_err(refused)?;
+            let machine = Box::new(one(provision, &id)?);
+            let driver = parts.driver.clone();
+            tokio::spawn(async move {
+                if let Err(error) = driver.finish_cancel(&id).await {
+                    tracing::warn!(intent = id, "couldn't cancel Boat setup: {error}");
+                }
+            });
+            Reply::Machine { machine }
         }
         Command::Retry { id } => {
             one(provision, &id)?;
@@ -742,11 +782,4 @@ pub async fn command(commander: &Arc<Commander>, command: Command) -> Result<ftl
     };
     commander.fleet().touch();
     Ok(ftll_protocol::Reply::Provision(reply))
-}
-
-/// Six characters from Boat-safe letters, for a machine's name.
-fn uuid_suffix() -> String {
-    let mut bytes = [0u8; 3];
-    getrandom::fill(&mut bytes).expect("the OS's random numbers");
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

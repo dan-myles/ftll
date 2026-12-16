@@ -373,7 +373,7 @@ async fn answer(
             "the construct carries repositories to its machines itself",
         )),
         // Boat machines (V1)
-        Command::Provision(command) => crate::provision::command(commander, command).await,
+        Command::Provision(command) => crate::provision::command(commander, id, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this construct does not do that yet",

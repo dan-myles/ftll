@@ -60,6 +60,10 @@ async fn a_crash_between_create_and_saving_the_id_adopts_the_vm() {
     assert!(ready.is_ready());
     assert_eq!(provider.vms().len(), 1, "adopted, not created again");
     assert_eq!(ready.provider_id.as_deref(), Some(provider.vms()[0].id.as_str()));
+    assert!(
+        rig.driver.request_cancel(&intent.id).is_err(),
+        "a stale cancel must leave a ready VM alone"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -99,6 +103,56 @@ async fn a_crash_before_the_create_was_sent_creates_once() {
         })
         .collect();
     assert_eq!(creates, vec![intent.idempotency_key.clone()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_survives_a_lost_create_reply_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("commander.db");
+    let provider = MockProvider::new();
+    let mut named = request(Size::Small);
+    named.name = Some("boat-4".into());
+    let intent = {
+        let rig = Rig::new(provider.clone(), Ledger::open(&db).unwrap());
+        rig.connect().await;
+        let (intent, created) = rig.driver.record_once(&named, "first").unwrap();
+        assert!(created);
+        assert!(
+            rig.driver
+                .record_once(&named, "second")
+                .unwrap_err()
+                .to_string()
+                .contains("already has that name")
+        );
+        provider
+            .create(&intent.spec, &intent.idempotency_key)
+            .await
+            .unwrap();
+        rig.driver.request_cancel(&intent.id).unwrap();
+        intent
+    };
+    let rig = Rig::new(provider.clone(), Ledger::open(&db).unwrap());
+    assert_eq!(
+        rig.driver.reconcile().await.unwrap().resume,
+        std::slice::from_ref(&intent.id)
+    );
+    let (a, b) = tokio::join!(rig.driver.run(&intent.id), rig.driver.finish_cancel(&intent.id));
+    assert_eq!(a.unwrap().provider_state, ProviderState::Deleted);
+    assert_eq!(b.unwrap().provider_state, ProviderState::Deleted);
+    let (replay, created) = rig.driver.record_once(&named, "first").unwrap();
+    assert!(!created);
+    assert_eq!(replay.id, intent.id);
+    assert!(provider.vms().is_empty());
+    assert_eq!(provider.creates(), 1);
+    assert!(provider.stdins().is_empty());
+    assert_eq!(
+        provider
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, Call::Delete(_)))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

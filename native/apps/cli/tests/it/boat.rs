@@ -19,7 +19,7 @@ use base64::Engine;
 use ftll_protocol::credential::Secret;
 use ftll_protocol::link::Role;
 use ftll_protocol::provision::{Command, Rented, Reply};
-use ftll_protocol::{Command as Any, MachineId, Reply as AnyReply, Request};
+use ftll_protocol::{Command as Any, Reply as AnyReply, Request};
 use ftll_provision::boat::KeySource;
 use ftll_provision::bootstrap::{Artifact, Check, Layout};
 use ftll_provision::mock::MockProvider;
@@ -269,6 +269,7 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
     let Reply::Machine { machine } = ask(
         &mut client,
         Command::Add {
+            name: Some("boat-4".into()),
             provider: "boat".into(),
             size: "small".into(),
             ttl_secs: None,
@@ -281,6 +282,27 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
     };
     let started = Instant::now();
 
+    // A script without explicit confirmation leaves setup running.
+    let declined = tokio::process::Command::new(FTLL)
+        .args([
+            "machines",
+            "boat",
+            "cancel",
+            &machine.id,
+            "--port",
+            &addr.port().to_string(),
+            "--data-dir",
+        ])
+        .arg(&dir)
+        .env("HOME", root)
+        .env(KEYCHAIN.0, KEYCHAIN.1)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .unwrap();
+    assert!(!declined.status.success());
+    assert!(String::from_utf8_lossy(&declined.stderr).contains("pass --yes"));
+
     // Ready: running at the provider, and its satellite registered, linked and healthy.
     let ready = wait_for(&mut client, &machine.id, "ready", |m| m.ready).await;
     println!("ready in {:.1} s: {ready:?}", started.elapsed().as_secs_f64());
@@ -288,8 +310,15 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
         (ready.provider_state.as_str(), ready.health.as_str()),
         ("running", "healthy")
     );
-    let joined = MachineId(ready.name.clone());
-    assert_eq!(ready.machine.as_ref(), Some(&joined));
+    assert_eq!(ready.name, "boat-4");
+    let joined = ready.machine.clone().unwrap();
+    assert_ne!(joined.0, ready.name);
+    let wanted = joined.clone();
+    let registered = commander
+        .read(move |core| core.machines().into_iter().find(|m| m.id == wanted))
+        .await
+        .unwrap();
+    assert_eq!(registered.display_name(), "boat-4");
     assert!(commander.is_online(&joined));
     let satellites = || {
         commander
@@ -297,7 +326,7 @@ async fn a_boat_machine_joins_as_a_satellite_and_is_ready_only_when_healthy() {
             .list()
             .unwrap()
             .into_iter()
-            .filter(|d| d.role == Role::Satellite && d.name == ready.name)
+            .filter(|d| d.role == Role::Satellite && d.name == joined.0)
             .count()
     };
     assert_eq!(satellites(), 1);

@@ -212,6 +212,6 @@ pub fn request(size: Size) -> Request {
         size,
         ttl_secs: None,
         duties: vec!["builds".into()],
-        name: "boat-test".into(),
+        name: None,
     }
 }

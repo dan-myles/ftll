@@ -58,6 +58,9 @@ pub const SUBJECT: ftll_store::Subject = ftll_store::Subject {
         connected_at INTEGER
     );
     ",
+        // 2: keep the client request with the intent, including after the VM is deleted.
+        "ALTER TABLE provision_intents ADD COLUMN request_id TEXT;
+         CREATE UNIQUE INDEX provision_request ON provision_intents(request_id);",
     ],
     legacy: &[],
 };
@@ -174,6 +177,7 @@ impl Health {
 pub enum Op {
     Create,
     Bootstrap,
+    Cancel,
     Stop,
     Resume,
     Drain,
@@ -185,6 +189,7 @@ impl Op {
         match self {
             Op::Create => "create",
             Op::Bootstrap => "bootstrap",
+            Op::Cancel => "cancel",
             Op::Stop => "stop",
             Op::Resume => "resume",
             Op::Drain => "drain",
@@ -196,6 +201,7 @@ impl Op {
         Some(match text {
             "create" => Op::Create,
             "bootstrap" => Op::Bootstrap,
+            "cancel" => Op::Cancel,
             "stop" => Op::Stop,
             "resume" => Op::Resume,
             "drain" => Op::Drain,
@@ -229,6 +235,11 @@ pub struct Intent {
 }
 
 impl Intent {
+    /// The satellite identity used for pairing, health and revocation.
+    pub fn satellite(&self) -> &str {
+        self.spec.satellite.as_deref().unwrap_or(&self.spec.name)
+    }
+
     /// Ready means the VM runs and its satellite registered and passed the health check.
     pub fn is_ready(&self) -> bool {
         self.provider_state == ProviderState::Running && self.health == Health::Healthy
@@ -251,7 +262,7 @@ pub struct Request {
     pub size: Size,
     pub ttl_secs: Option<u64>,
     pub duties: Vec<String>,
-    pub name: String,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -262,6 +273,8 @@ pub enum LedgerError {
     Db(#[from] rusqlite::Error),
     #[error("the construct's database failed: {0}")]
     Store(String),
+    #[error("A Boat machine already has that name. Choose another name.")]
+    NameTaken,
     #[error("no such machine")]
     NotFound,
 }
@@ -442,9 +455,32 @@ impl Ledger {
     /// Records a new intent after checking the guardrails, in one write transaction: two racing
     /// creates can't both take the last slot or the last of the budget.
     pub fn begin_create(&mut self, request: &Request, commander: &str, now: i64) -> Result<Intent> {
+        self.record(request, commander, now, None)
+            .map(|(intent, _)| intent)
+    }
+
+    /// Returns the original intent on a resend. Only the writer of a new row starts setup.
+    pub(crate) fn record(
+        &mut self,
+        request: &Request,
+        commander: &str,
+        now: i64,
+        request_id: Option<&str>,
+    ) -> Result<(Intent, bool)> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(key) = request_id
+            && let Some(intent) = tx
+                .query_row(
+                    &format!("SELECT {COLUMNS} FROM provision_intents WHERE request_id = ?1"),
+                    [key],
+                    intent_of,
+                )
+                .optional()?
+        {
+            return Ok((intent, false));
+        }
         let connected: Option<String> = tx
             .query_row(
                 "SELECT secret FROM provision_providers WHERE name = ?1",
@@ -475,10 +511,21 @@ impl Ledger {
         let mut labels = std::collections::BTreeMap::new();
         labels.insert(crate::provider::OWNER_LABEL.to_owned(), commander.to_owned());
         labels.insert(crate::provider::INTENT_LABEL.to_owned(), id.clone());
+        let satellite = format!("boat-{}", &id[..16]);
+        let name = request.name.clone().unwrap_or_else(|| satellite.clone());
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM provision_intents WHERE provider_state != 'deleted'
+             AND json_extract(spec, '$.name') = ?1)",
+            [&name],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(LedgerError::NameTaken);
+        }
         let spec = Spec {
             size: request.size,
             ttl_secs: ttl,
-            name: request.name.clone(),
+            satellite: request.name.as_ref().map(|_| satellite),
+            name,
             labels,
         };
         let intent = Intent {
@@ -500,8 +547,14 @@ impl Ledger {
             updated_at: now,
         };
         insert(&tx, &intent)?;
+        if let Some(key) = request_id {
+            tx.execute(
+                "UPDATE provision_intents SET request_id = ?2 WHERE id = ?1",
+                params![intent.id, key],
+            )?;
+        }
         tx.commit()?;
-        Ok(intent)
+        Ok((intent, true))
     }
 
     /// Checks the guardrails for resuming `id` (a stopped VM starting again).
@@ -584,6 +637,10 @@ impl Ledger {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut intent = get(&tx, id)?.ok_or(LedgerError::NotFound)?;
+        // A list fetched before a concurrent delete must never resurrect the VM.
+        if intent.provider_state == ProviderState::Deleted {
+            return Ok(intent);
+        }
         let state = ProviderState::from(vm.state);
         let billed = vm.state.is_billed();
         match (intent.running_since, billed) {
