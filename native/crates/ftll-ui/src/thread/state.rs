@@ -52,7 +52,7 @@ pub struct TranscriptState {
     /// How many rows have been built rather than reused, to prove what a change costs.
     pub row_builds: std::cell::Cell<u64>,
     /// N2: this window's part in math rendering, which wakes it when a formula is drawn.
-    pub math: rune_kit::math::Client,
+    pub(crate) math: rune::Provided<super::markdown::Math>,
     /// N2: a selection has settled in the transcript, so the Quote toolbar shows over it.
     pub quoting: bool,
     /// N2, scenes only: a selection to make once the transcript is drawn (a key path and a
@@ -77,7 +77,7 @@ impl Default for TranscriptState {
             outputs: super::output::Outputs::default(),
             epoch: 0,
             row_builds: std::cell::Cell::new(0),
-            math: rune_kit::math::Client::default(),
+            math: rune::Provided::new(super::markdown::Math::default()),
             quoting: false,
             select_once: None,
         }
@@ -114,7 +114,7 @@ impl TranscriptState {
     pub fn reset(&mut self) {
         let images = self.images.take_cache();
         let mode = self.timeline.mode();
-        let math = std::mem::take(&mut self.math);
+        let math = self.math.clone();
         *self = TranscriptState::default();
         self.timeline.set_mode(mode);
         self.images.set_cache(images);

@@ -63,6 +63,36 @@ fn press(rt: &mut Runtime<State>, key: &str) {
     rt.frame(1.0 / 60.0);
 }
 
+fn render_formula_in_another_window() {
+    use crate::thread::markdown::Math;
+    use crate::thread::scenes::{Script, reply};
+    use std::time::{Duration, Instant};
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut state = State::default();
+    state.transcript.math = rune::Provided::new(Math::with_waker(Arc::new(move || {
+        let _ = tx.send(());
+    })));
+    Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "a",
+            ftll_protocol::ItemStatus::Completed,
+            reply("$$\nx^{239} + 17\n$$"),
+        )
+        .apply(&mut state, "Formula");
+    let mut other = Runtime::new(state, view, (1180., 760.), Env::new(true, 2.));
+    other.poll = Some(crate::thread::poll);
+    other.frame(0.);
+    assert!(other.find("math").is_none());
+    let limit = Instant::now() + Duration::from_secs(60);
+    while other.find("math").is_none() {
+        rx.recv_timeout(limit.saturating_duration_since(Instant::now()))
+            .expect("formula never appeared");
+        other.frame(1. / 60.);
+    }
+}
+
 #[test]
 fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
     use crate::captains::swarm;
@@ -92,6 +122,11 @@ fn mounted_sheets_rest_and_release_the_blur_when_hidden_or_closed() {
         settle(&mut rt);
         assert_eq!(rt.state.appearance.blur.holder(), Some(glass));
         let commits = rt.stats.commits;
+        if glass == swarm::start::GLASS {
+            // A formula finishing in another window bumps Rune's process-wide
+            // math generation. Only the window that drew it needs a commit.
+            render_formula_in_another_window();
+        }
         for _ in 0..10 {
             rt.frame(1. / 60.);
         }

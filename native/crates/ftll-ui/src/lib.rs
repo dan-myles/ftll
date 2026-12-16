@@ -316,7 +316,7 @@ fn window_app(size: (f32, f32)) -> App<State> {
             s.motion.waker = Some(waker.clone());
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
             // N2: a formula finished rendering off the UI thread.
-            s.transcript.math.set_waker(waker.clone());
+            s.transcript.math = rune::Provided::new(thread::markdown::Math::with_waker(waker.clone()));
             // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
             s.visuals
                 .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
