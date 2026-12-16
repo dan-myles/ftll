@@ -1467,10 +1467,17 @@ fn the_fleet_map_moves_its_dots_within_2_ms_without_rebuilding_the_page() {
         let rebuilds = rt.stats.rebuilds;
         let mut frames = Vec::with_capacity(240);
         for _ in 0..240 {
+            // The live canvas asks for a timed wake. Runtime::frame returns whether
+            // continuous animation is active, which can be false even as the dots move.
+            assert!(
+                rt.next_wake()
+                    .is_some_and(|d| d <= Duration::from_secs_f64(MAP_FRAME))
+            );
+            let clock = rt.state.fleet.map.clock;
             let started = Instant::now();
-            let drawn = rt.frame(MAP_FRAME);
+            rt.frame(MAP_FRAME);
             frames.push(started.elapsed());
-            assert!(drawn, "the traffic canvas paints each tick");
+            assert!(rt.state.fleet.map.clock > clock, "the traffic clock advanced");
         }
         assert_eq!(rt.stats.rebuilds, rebuilds, "only the canvas needs to change");
         let moved = rt
@@ -1500,7 +1507,12 @@ fn the_fleet_map_rests_without_traffic_and_off_screen() {
         assert_eq!(rt.find("fleet-map").is_some(), visible, "{name}");
         assert!(rt.find("map-traffic").is_none());
         let rebuilds = rt.stats.rebuilds;
-        let draws = (0..120).filter(|_| rt.frame(MAP_FRAME)).count();
-        assert_eq!((draws, rt.stats.rebuilds - rebuilds), (0, 0), "{name}");
+        let clock = rt.state.fleet.map.clock;
+        for _ in 0..120 {
+            assert_eq!(rt.next_wake(), None, "{name} scheduled a wake");
+            assert!(!rt.frame(MAP_FRAME), "{name} is animating");
+            assert_eq!(rt.state.fleet.map.clock, clock, "{name} advanced the clock");
+        }
+        assert_eq!(rt.stats.rebuilds, rebuilds, "{name} rebuilt");
     }
 }
