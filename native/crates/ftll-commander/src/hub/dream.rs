@@ -50,6 +50,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::memory::{self, Refused, Signed};
+use crate::chief::dream as chief;
 use crate::core::Core;
 
 /// Dreaming's tables. A step on main never changes.
@@ -139,9 +140,14 @@ pub fn config(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Result
             |r| r.get(0),
         )
         .optional()?;
-    Ok(json
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default())
+    if let Some(config) = json.and_then(|j| serde_json::from_str(&j).ok()) {
+        return Ok(config);
+    }
+    Ok(if chief::owns(conn, project)? {
+        chief::config()
+    } else {
+        Config::default()
+    })
 }
 
 pub fn configure(core: &mut Core, project: &ProjectId, config: &Config, now: Millis) -> Result<(), RpcError> {
@@ -401,6 +407,9 @@ pub fn waiting(conn: &rusqlite::Connection, project: &ProjectId) -> crate::Resul
 
 /// One page of a run's inputs past its cursors, moving them on. For `dream_inputs`.
 pub fn inputs(core: &Core, run: &Row, now: Millis) -> crate::Result<Value> {
+    if chief::owns(core.conn(), &run.project)? {
+        return chief::inputs(core, run, now);
+    }
     input_page(core, run, now, wire::PAGE_JOURNAL, wire::PAGE_ACTIVITY)
 }
 
@@ -541,8 +550,19 @@ pub fn claim(
     if let Some(id) = known {
         return Ok((u64::try_from(id).unwrap_or_default(), false));
     }
-    let hub = super::load(conn, project).map_err(internal)?;
-    let Some(hub) = hub.filter(|h| h.enabled) else {
+    let settings = if chief::owns(conn, project).map_err(internal)? {
+        crate::chief::guard::check(core, crate::chief::guard::Launch::Threads(1), now)
+            .map_err(|e| RpcError::new(ErrorCode::Conflict, e))?;
+        crate::captain::load(conn, &ftll_protocol::captain::CaptainId(crate::chief::ID.into()))
+            .map_err(internal)?
+            .map(|row| row.settings)
+    } else {
+        super::load(conn, project)
+            .map_err(internal)?
+            .filter(|h| h.enabled)
+            .map(|h| h.settings)
+    };
+    let Some(settings) = settings else {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "This project's swarm is off. Start it to dream over its memory.",
@@ -556,8 +576,8 @@ pub fn claim(
     }
     let config = config(conn, project).map_err(internal)?;
     let (journal, activity) = coverage(conn, project).map_err(internal)?;
-    let machine = place(core, &hub.settings, project).ok();
-    let model = config.model.clone().or(hub.settings.model.clone());
+    let machine = place(core, &settings, project).ok();
+    let model = config.model.clone().or(settings.model);
     let cap_at = now + Millis::from(config.cap_minutes) * MINUTE;
     let (project_owned, request_owned) = (project.clone(), request.to_owned());
     let mut id = 0i64;
@@ -579,6 +599,14 @@ pub fn claim(
             ],
         )?;
         id = tx.last_insert_rowid();
+        if chief::owns(tx, &project_owned)? {
+            crate::chief::guard::reserve(
+                tx,
+                &RequestId(format!("chief/dream/{id}")),
+                crate::chief::guard::Launch::Threads(1),
+                now,
+            )?;
+        }
         Ok(())
     })
     .map_err(internal)?;
@@ -692,7 +720,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn at(&mut self, when: Millis) {
+    pub(crate) fn at(&mut self, when: Millis) {
         self.next = Some(self.next.map_or(when, |next| next.min(when)));
     }
 }
@@ -711,6 +739,7 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for run in going {
         step(core, run, now, &mut plan)?;
     }
+    chief::schedule(core, now, &mut plan)?;
     for hub in super::rows(core.conn())?.into_iter().filter(|h| h.enabled) {
         if live(core.conn(), &hub.project)?.is_some() {
             continue;
@@ -721,7 +750,7 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
 }
 
 /// The latest `HH:MM` slot of `config`'s nightly time at or before `now`, and the next after it.
-fn nightly_slots(config: &Config, now: Millis) -> (Option<Millis>, Option<Millis>) {
+pub(crate) fn nightly_slots(config: &Config, now: Millis) -> (Option<Millis>, Option<Millis>) {
     let schedule = ftll_protocol::automation::Schedule::FixedTime {
         time: config.nightly_at.clone(),
         weekdays: Vec::new(),
@@ -785,7 +814,14 @@ fn trigger(core: &mut Core, project: &ProjectId, now: Millis, plan: &mut Plan) -
     Ok(())
 }
 
-fn claimed(core: &mut Core, project: &ProjectId, trigger: Trigger, key: &str, now: Millis, plan: &mut Plan) {
+pub(crate) fn claimed(
+    core: &mut Core,
+    project: &ProjectId,
+    trigger: Trigger,
+    key: &str,
+    now: Millis,
+    plan: &mut Plan,
+) {
     match claim(core, project, trigger, key, now) {
         Ok((_, true)) => {
             plan.changed = true;
@@ -887,6 +923,10 @@ fn wrote(conn: &rusqlite::Connection, run: u64) -> crate::Result<bool> {
 
 fn step(core: &mut Core, run: Row, now: Millis, plan: &mut Plan) -> crate::Result<()> {
     let config = config(core.conn(), &run.project)?;
+    if chief::owns(core.conn(), &run.project)? && crate::chief::guard::paused(core.conn())?.is_some() {
+        stop_and_end(core, &run, RunState::Partial, "Commander paused.", now, plan)?;
+        return Ok(());
+    }
     // The cap: what it wrote is kept, and its worker is stopped.
     if now >= run.cap_at {
         let message = format!(
@@ -952,7 +992,11 @@ fn step(core: &mut Core, run: Row, now: Millis, plan: &mut Plan) -> crate::Resul
         plan.jobs.push(Job::Brief {
             run: run.id,
             thread,
-            text: brief(&run, &config),
+            text: if chief::owns(core.conn(), &run.project)? {
+                chief::BRIEF.into()
+            } else {
+                brief(&run, &config)
+            },
         });
         return Ok(());
     }
@@ -1025,7 +1069,7 @@ fn stop_and_end(
 /// Ends `run` as `state`. A finished or partial run moves its swarm's coverage to what it read,
 /// and tells the swarm's orchestrator. Changes nothing on a run already ended.
 pub fn end(core: &mut Core, run: &Row, state: RunState, message: &str, now: Millis) -> crate::Result<bool> {
-    end_with(core, run, state, Some(message), None, now)
+    end_with(core, run, state, Some(message), None, &[], now)
 }
 
 fn end_with(
@@ -1034,6 +1078,7 @@ fn end_with(
     state: RunState,
     message: Option<&str>,
     summary: Option<&str>,
+    proposals: &[(&str, &str)],
     now: Millis,
 ) -> crate::Result<bool> {
     let kept = matches!(state, RunState::Finished | RunState::Partial);
@@ -1070,6 +1115,14 @@ fn end_with(
             return Ok(());
         }
         changed = true;
+        let commander = chief::owns(tx, &project)?;
+        if commander {
+            let request = RequestId(format!("chief/dream/{id}"));
+            if thread.is_none() || !run.sent {
+                tx.execute("UPDATE chief_reservations SET released = 1 WHERE request = ?1", [request.as_str()])?;
+            }
+            crate::chief::guard::audit(tx, &request, "chief.dream", Some(&detail), state.name(), now)?;
+        }
         if kept {
             let (journal, activity): (i64, i64) = tx.query_row(
                 "SELECT journal_upto, activity_upto FROM dream_runs WHERE id = ?1",
@@ -1082,6 +1135,16 @@ fn end_with(
                    activity = max(activity, excluded.activity), at = excluded.at",
                 params![project.as_str(), journal, activity, now],
             )?;
+            if commander {
+                for (path, text) in proposals {
+                    tx.execute("INSERT OR IGNORE INTO chief_proposals (run,path,text) VALUES (?1,?2,?3)",
+                        params![id, path, text])?;
+                }
+                let captain = ftll_protocol::captain::CaptainId(crate::chief::ID.into());
+                crate::captain::inbox::insert(tx, &captain, InboxKind::DreamCompleted,
+                    thread.as_ref(), machine.as_ref(), "Commander’s dream ended", &detail, &format!("dream:{id}"), now)?;
+                return Ok(());
+            }
             super::inbox::insert(
                 tx,
                 &project,
@@ -1122,6 +1185,13 @@ pub fn created(
     }
     match outcome {
         Ok(Reply::Thread { thread }) => {
+            if chief::owns(core.conn(), &found.project)? {
+                crate::chief::guard::reserved_for(
+                    core.conn(),
+                    &RequestId(format!("chief/dream/{run}")),
+                    &thread.id,
+                )?;
+            }
             core.conn().execute(
                 "UPDATE dream_runs SET thread = ?2, touched = ?3 WHERE id = ?1 AND thread IS NULL",
                 params![run as i64, thread.id.as_str(), now],
@@ -1344,6 +1414,25 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
             message: "This dream has no worker yet.".into(),
         });
     };
+    if chief::owns(core.conn(), &run.project)? {
+        if !finish.tasks.is_empty() {
+            return Err(Refused {
+                code: ErrorCode::BadRequest,
+                message: "Commander dreams propose profile changes and standing orders only.".into(),
+            });
+        }
+        let proposals = chief::proposals(&finish.habits)?;
+        end_with(
+            core,
+            run,
+            RunState::Finished,
+            None,
+            Some(summary),
+            &proposals,
+            now,
+        )?;
+        return Ok(json!({"run":run.id, "state":"finished", "proposed":proposals.len()}));
+    }
     let machine = run.machine.clone().unwrap_or_else(|| MachineId(String::new()));
     let who = super::board::Who::Agent {
         thread: thread.clone(),
@@ -1401,7 +1490,7 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
         "UPDATE dream_runs SET tasks = ?2, habits = ?3 WHERE id = ?1 AND state IN ('starting', 'running')",
         params![run.id as i64, tasks_json, habits_json],
     )?;
-    end_with(core, run, RunState::Finished, None, Some(summary), now)?;
+    end_with(core, run, RunState::Finished, None, Some(summary), &[], now)?;
     Ok(json!({
         "run": run.id,
         "state": "finished",
@@ -1524,6 +1613,20 @@ pub fn revert(
             "UPDATE dream_runs SET state = 'reverted', reverted = ?2 WHERE id = ?1 AND state != 'reverted'",
             params![run as i64, now],
         )?;
+        if chief::owns(tx, project)? {
+            tx.execute(
+                "UPDATE chief_proposals SET decision = 'reverted' WHERE run = ?1 AND decision IS NULL",
+                [run],
+            )?;
+            crate::chief::guard::audit(
+                tx,
+                &RequestId(request.to_owned()),
+                "chief.dream",
+                None,
+                "reverted",
+                now,
+            )?;
+        }
         Ok(())
     })
     .map_err(internal)?;

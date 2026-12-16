@@ -944,6 +944,7 @@ pub fn pause(core: &mut Core, until: Option<Millis>, now: Millis) -> Result<(), 
         set_state(tx, key::DND_UNTIL, until.as_ref())?;
         set_state(tx, key::DND_FROM, start.as_ref())?;
         if let Some(brief) = brief.filter(|b| !b.is_empty()) {
+            crate::chief::dream::on_return(tx, &brief)?;
             set_state(tx, key::BRIEF, Some(&brief))?;
         }
         Ok(())
@@ -984,6 +985,7 @@ pub fn seen(core: &mut Core, now: Millis) -> crate::Result<bool> {
             set_state(tx, key::DND_UNTIL, None::<&Millis>)?;
         }
         if let Some(brief) = brief.filter(|b| !b.is_empty()) {
+            crate::chief::dream::on_return(tx, &brief)?;
             set_state(tx, key::BRIEF, Some(&brief))?;
         }
         Ok(())
@@ -1357,6 +1359,7 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
             commander
                 .with(move |inner| pause(&mut inner.core, until, ftll_store::now()))
                 .await?;
+            commander.hub_signal().bump();
             commander.queue_signal().bump();
         }
         queue::Command::Seen => {
@@ -1365,6 +1368,7 @@ pub async fn command(commander: &Arc<Commander>, command: queue::Command) -> Res
                 .await
                 .map_err(internal)?;
             if changed {
+                commander.hub_signal().bump();
                 commander.queue_signal().bump();
             }
         }

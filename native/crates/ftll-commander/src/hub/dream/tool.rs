@@ -177,7 +177,7 @@ pub async fn finish(ctx: &Ctx, summary: String, tasks: Vec<DreamTask>, habits: V
 /// The live run `thread` works for, once its project's swarm is on.
 fn worker_run(core: &crate::core::Core, project: &ProjectId, thread: &ThreadId) -> Result<Row, Refused> {
     let on = crate::hub::load(core.conn(), project)?.is_some_and(|row| row.enabled);
-    if !on {
+    if !on && !crate::chief::dream::owns(core.conn(), project)? {
         return Err(Refused {
             code: ErrorCode::Conflict,
             message: "This project has no swarm on, so it has no memory to dream over.".into(),

@@ -22,6 +22,7 @@ pub enum InboxKind {
     // Commander errands (C1)
     ErrandFinished,
     ErrandFailed,
+    BriefDue,
     // Automations
     /// An automation that wakes the swarm fired: a schedule, a webhook, an agent's follow-up.
     AutomationFired,
@@ -73,6 +74,7 @@ impl InboxKind {
         matches!(
             self,
             InboxKind::ManualWake
+                | InboxKind::BriefDue
                 | InboxKind::OutboxAnswered
                 | InboxKind::BoardAnswer
                 | InboxKind::ArtifactComment
@@ -84,6 +86,7 @@ impl InboxKind {
             InboxKind::ThreadCompleted => "thread_completed",
             InboxKind::ThreadFailed => "thread_failed",
             InboxKind::ManualWake => "manual_wake",
+            InboxKind::BriefDue => "brief_due",
             InboxKind::ErrandFinished => "errand_finished",
             InboxKind::ErrandFailed => "errand_failed",
             // Automations
@@ -120,6 +123,7 @@ impl InboxKind {
             InboxKind::ThreadCompleted,
             InboxKind::ThreadFailed,
             InboxKind::ManualWake,
+            InboxKind::BriefDue,
             InboxKind::ErrandFinished,
             InboxKind::ErrandFailed,
             InboxKind::AutomationFired,

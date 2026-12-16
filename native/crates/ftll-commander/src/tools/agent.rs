@@ -167,6 +167,14 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     if let Some(refusal) = crate::chief::outside_refusal(command) {
         return Err(ToolResult::error(refusal.message));
     }
+    if matches!(
+        command,
+        Command::Chief(ftll_protocol::chief::Command::Review { .. })
+    ) {
+        return Err(ToolResult::error(
+            "Only you can review Commander’s memory proposals.",
+        ));
+    }
     // The app signs Drive commands as the user. An MCP command must never borrow
     // that signature for Commander's human-edited files.
     if let Command::Captain(ftll_protocol::captain::Command::DriveWrite { captain, path, .. }) = command

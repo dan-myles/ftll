@@ -729,3 +729,53 @@ fn an_errand_keeps_its_turn_limit_and_result_across_restarts() {
         .count();
     assert_eq!(reports, 1);
 }
+
+#[test]
+fn commander_dreams_once_at_four_even_after_a_restart() {
+    use ftll_protocol::hub::dream::{Config, Trigger};
+    let mut w = World::new(600_000);
+    let now = w.now;
+    let db = rusqlite::Connection::open(w.dir.path().join(ftll_commander::core::DATABASE)).unwrap();
+    db.execute(
+        "INSERT INTO chief (id, project, created, updated) VALUES (1, ?1, ?2, ?2)",
+        rusqlite::params![PROJECT, now],
+    )
+    .unwrap();
+    captain::apply(
+        w.core(),
+        &"make-chief".into(),
+        wire::Command::Create {
+            captain: CaptainId("chief".into()),
+            project: PROJECT.into(),
+            name: "Commander".into(),
+            settings: Default::default(),
+            runs_on: RunsOn::Any,
+        },
+        now,
+    )
+    .unwrap();
+    let config = hub::dream::config(&db, &PROJECT.into()).unwrap();
+    assert_eq!(config.nightly_at, "04:00");
+    hub::dream::configure(
+        w.core(),
+        &PROJECT.into(),
+        &Config {
+            timezone: Some("UTC".into()),
+            ..config
+        },
+        now,
+    )
+    .unwrap();
+    let day = 86_400_000;
+    let slot = now - now.rem_euclid(day) + day + 4 * 3_600_000;
+    // Always use the first slot after opt-in.
+    let slot = if slot - now > day { slot - day } else { slot };
+    hub::dream::plan(w.core(), slot - 1).unwrap();
+    assert!(hub::dream::audit(w.core()).unwrap().is_empty());
+    hub::dream::plan(w.core(), slot).unwrap();
+    w.restart();
+    hub::dream::plan(w.core(), slot + 1).unwrap();
+    let runs = hub::dream::audit(w.core()).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].trigger, Trigger::Nightly);
+}

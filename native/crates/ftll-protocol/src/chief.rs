@@ -141,6 +141,15 @@ pub struct Today {
     pub paused: Option<String>,
 }
 
+/// An addition from a dream that a person has yet to accept or dismiss.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: u64,
+    pub run: u64,
+    pub path: String,
+    pub text: String,
+}
+
 /// The chief as clients see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chief {
@@ -153,6 +162,8 @@ pub struct Chief {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineId>,
     pub today: Today,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<Proposal>,
     pub at: Millis,
 }
 
@@ -166,6 +177,9 @@ pub enum Command {
     /// The last 100 audit entries, newest first. Needs read.
     #[serde(rename = "chief.activity")]
     Activity,
+    /// A person accepts the suggestion against the displayed revision, or dismisses it (None).
+    #[serde(rename = "chief.review")]
+    Review { proposal: u64, revision: Option<u64> },
     /// Turns the chief on the first time: makes its project, its named swarm and its drive, on
     /// the captain host. Again later, it changes nothing. Needs `operate`. Replies [`Reply::Chief`].
     #[serde(rename = "chief.open")]

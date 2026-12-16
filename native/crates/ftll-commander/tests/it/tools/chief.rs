@@ -800,3 +800,110 @@ async fn commander_owns_its_notices_and_the_user_owns_its_orders() {
         assert!(error && reply.contains("Only you"), "{reply}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dream_proposes_profile_and_order_changes_and_a_person_decides() {
+    use ftll_protocol::captain::{self, CaptainId};
+    let mut w = world().await;
+    let chief = open(&mut w).await;
+    let app = &mut w.app;
+    let (run, worker) = super::dream::dream_now(app, &w.commander, &chief.project).await;
+    let (facts, error) = agent(
+        app,
+        &w.commander,
+        &worker,
+        "project_memory",
+        json!({"action":"dream_inputs"}),
+    )
+    .await;
+    assert!(
+        !error && facts.contains("orders") && facts.contains("followups"),
+        "{facts}"
+    );
+    let (result, error) = agent(
+        app,
+        &w.commander,
+        &worker,
+        "project_memory",
+        json!({
+            "action":"dream_finish", "summary":"The user prefers a short report.",
+            "habits":["profile: Keep reports short.", "order: Ask before merging."]
+        }),
+    )
+    .await;
+    assert!(!error, "{result}");
+    let snapshot = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await);
+    assert_eq!(snapshot.proposals.len(), 2);
+    let db = rusqlite::Connection::open(world_db(&w.root)).unwrap();
+    let read = |path: &str| {
+        ftll_commander::captain::drive::read(&db, &CaptainId(wire::ID.into()), path, None).unwrap()
+    };
+    assert_eq!(read(wire::PROFILE).0, 0);
+    for p in snapshot.proposals {
+        assert_eq!(p.run, run);
+        let review = wire::Command::Review {
+            proposal: p.id,
+            revision: (p.path == wire::PROFILE).then_some(0),
+        };
+        for _ in 0..2 {
+            let _ = chief_reply(app.command(Command::Chief(review.clone())).await);
+        }
+    }
+    assert_eq!(read(wire::PROFILE), (1, "Keep reports short.\n".into()));
+    assert_eq!(read(captain::AGENTS).0, 1);
+    let current = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await);
+    assert!(current.proposals.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn coming_back_delivers_one_brief_and_keeps_the_facts() {
+    use ftll_protocol::queue;
+    let mut w = world().await;
+    let chief = open(&mut w).await;
+    let app = &mut w.app;
+    app.command(Command::Queue(queue::Command::Pause {
+        until: Some(ftll_store::now() + 3_600_000),
+    }))
+    .await
+    .unwrap();
+    let (sent, error) = agent(
+        app,
+        &w.commander,
+        &chief,
+        "project_hub",
+        json!({
+            "action":"notify_user", "level":"silent", "title":"The build passed"
+        }),
+    )
+    .await;
+    assert!(!error, "{sent}");
+    // The interval excludes its upper bound. Wait for the next clock tick.
+    let sent_at = ftll_store::now();
+    until("end of the notice millisecond", async || {
+        (ftll_store::now() > sent_at).then_some(())
+    })
+    .await;
+    app.command(Command::Queue(queue::Command::Pause { until: None }))
+        .await
+        .unwrap();
+    app.command(Command::Queue(queue::Command::Seen)).await.unwrap();
+    let db = rusqlite::Connection::open(world_db(&w.root)).unwrap();
+    let count: i64 = db.query_row("SELECT count(*) FROM captain_inbox WHERE captain = 'chief' AND kind = 'brief_due' AND detail LIKE '%The build passed%'", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 1);
+    let facts = w
+        .commander
+        .read(|core| {
+            ftll_commander::queue::snapshot(core, ftll_store::now())
+                .unwrap()
+                .0
+                .brief
+        })
+        .await
+        .unwrap();
+    assert!(
+        facts
+            .unread
+            .iter()
+            .any(|line| line.text.contains("The build passed"))
+    );
+}
