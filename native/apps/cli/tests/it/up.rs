@@ -359,6 +359,8 @@ mod chief;
 #[cfg(unix)]
 mod cleanup;
 #[cfg(target_os = "macos")]
+mod approvals;
+#[cfg(target_os = "macos")]
 mod construct;
 #[cfg(unix)]
 mod contexts;

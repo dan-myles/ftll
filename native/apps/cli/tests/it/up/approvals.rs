@@ -1,0 +1,173 @@
+//! In a native thread, a scope check must not send a grant. A changed
+//! request must not inherit the draft. Run scripts/e2e/macos.sh
+//! up::approvals::review_a_changed_request_and_answer_the_agent.
+
+use ftll_backend::BackendEventKind;
+use ftll_protocol::{ApprovalKind, Command, ItemStatus, QuestionOption, Reply, TurnItemBody};
+use ftll_testkit::{Client, Daemon};
+use serde_json::json;
+use tokio::time::timeout;
+
+use super::WAIT;
+use super::construct::{capture, fleet, open_desktop};
+use super::macos::Desktop;
+use crate::e2e_captain::project;
+
+async fn ask(app: &mut Client, project: &ftll_protocol::ProjectId, prompt: &str) -> String {
+    let Reply::Thread { thread } = app
+        .command(Command::ThreadCreate {
+            project: project.clone(),
+            title: Some(format!("Review {prompt}")),
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("thread")
+    };
+    let key = format!("thread-{}", thread.id);
+    app.command(Command::MessageSend {
+        thread: thread.id,
+        text: prompt.into(),
+        attachments: vec![],
+        delivery: Default::default(),
+    })
+    .await
+    .unwrap();
+    key
+}
+
+async fn expect_scope(desktop: &mut Desktop, label: &str) {
+    timeout(WAIT, async {
+        loop {
+            desktop.wait("main", "approve-per_1").await;
+            let tree = desktop.call("tree", json!({"window":"main"})).await;
+            if tree["tree"]["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["exiting"] != true && e["key"] == "approve-per_1" && e["label"] == label)
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("approval button never showed {label}"));
+}
+
+/// The scripted backend can amend a request while a person reads it.
+fn replace(sat: &Daemon, key: &str, edit: impl FnOnce(&mut TurnItemBody)) {
+    let (session, run, body) = {
+        let mut pending = sat.backend.asking.lock().unwrap();
+        let (session, run, _, body) = pending.iter_mut().find(|(_, _, k, _)| k == key).unwrap();
+        edit(body);
+        (session.clone(), run.clone(), body.clone())
+    };
+    sat.backend.emit(
+        &session,
+        &run,
+        BackendEventKind::Item {
+            key: key.into(),
+            status: ItemStatus::Running,
+            body,
+            parent: None,
+        },
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a macOS desktop and ftll-desktop next to ftll"]
+async fn review_a_changed_request_and_answer_the_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (_commander, sat, mut app, addr) = fleet(&root).await;
+    let garden = project(&mut app, &root.join("garden")).await;
+    let mut desktop = open_desktop(&root, addr).await;
+    let row = ask(&mut app, &garden.id, "ask").await;
+    desktop.click("main", &row).await;
+    capture(&mut desktop, "approve-per_1", "thread-command").await;
+    desktop.click("main", "always-per_1").await;
+    expect_scope(&mut desktop, "Always in this thread").await;
+    assert!(sat.backend.answered.lock().unwrap().is_empty());
+    replace(&sat, "approval:per_1", |body| {
+        let TurnItemBody::ApprovalRequest {
+            kind,
+            action,
+            resources,
+            always,
+            diff,
+            ..
+        } = body
+        else {
+            panic!("command")
+        };
+        *kind = ApprovalKind::FileEdit;
+        *action = "edit".into();
+        *resources = vec!["garden.md".into()];
+        *always = vec!["garden.md".into()];
+        *diff = Some("--- garden.md\n+++ garden.md\n@@ -1 +1 @@\n-basil\n+carrots".into());
+    });
+    capture(&mut desktop, "diff-more-per_1", "thread-file").await;
+    expect_scope(&mut desktop, "Allow once").await;
+    desktop.click("main", "diff-more-per_1").await;
+    capture(&mut desktop, "diff-per_1-4", "thread-patch").await;
+    desktop.click("main", "approve-per_1").await;
+    capture(&mut desktop, "outcome-per_1", "thread-resolved").await;
+    let row = ask(&mut app, &garden.id, "question files").await;
+    desktop.click("main", &row).await;
+    desktop.wait("main", "typed-frm_1-0").await;
+    replace(&sat, "question:frm_1", |body| {
+        let TurnItemBody::UserInputRequest { questions, .. } = body else {
+            panic!("question")
+        };
+        questions[0].options = ["Herbs", "Vegetables"]
+            .into_iter()
+            .map(|name| QuestionOption {
+                value: name.into(),
+                label: name.into(),
+                description: None,
+            })
+            .collect();
+    });
+    capture(&mut desktop, "option-frm_1-0-0", "thread-choice").await;
+    desktop.click("main", "option-frm_1-0-0").await;
+    replace(&sat, "question:frm_1", |body| {
+        let TurnItemBody::UserInputRequest { questions, .. } = body else {
+            panic!("question")
+        };
+        let mut second = questions[0].clone();
+        second.key = "q1".into();
+        second.question = "Any special instructions?".into();
+        second.header = "Notes".into();
+        second.options.clear();
+        questions.push(second);
+    });
+    capture(&mut desktop, "typed-frm_1-1", "thread-questions").await;
+    desktop.click("main", "typed-frm_1-1").await;
+    desktop
+        .call(
+            "input",
+            json!({"window":"main","type":"type","text":"Keep the basil."}),
+        )
+        .await;
+    capture(&mut desktop, "attach-answer-frm_1-1", "thread-typed").await;
+    desktop.click("main", "submit-frm_1").await;
+    desktop.wait("main", "outcome-frm_1").await;
+    timeout(WAIT, async {
+        while sat.backend.answered.lock().unwrap().len() != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both answers reached the satellite");
+    let answers = sat.backend.answered.lock().unwrap().clone();
+    assert_eq!(answers[0], "per_1 Once");
+    assert!(
+        answers[1].contains("Herbs") && answers[1].contains("Keep the basil."),
+        "{answers:?}"
+    );
+    println!("One file grant and both question answers reached the satellite.");
+    desktop.quit().await;
+}

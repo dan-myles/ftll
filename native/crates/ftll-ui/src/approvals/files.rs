@@ -14,7 +14,8 @@ use rune::{El, FileDialogOptions, Tx, row};
 
 use crate::app::State;
 use crate::composer::Pending;
-use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, motion, parts, radius, size, space, text};
+use ftll_design::theme::brand::palette;
 
 /// Whose read it is: the request and question it was attached to.
 #[derive(Debug, Clone, PartialEq)]
@@ -242,40 +243,40 @@ fn chip(th: &Theme, request: &ApprovalId, key: &str, file: &Pending) -> El {
         th.tr("File")
     };
     let (owner, question, id) = (request.clone(), key.to_owned(), file.id);
-    glass::well(
-        th,
-        row()
-            .key(format!("answer-file-{request}-{id}"))
-            .label(format!("{kind} {}", file.name))
-            .h(size::PILL)
-            .max_w(240.0)
-            .min_w(0.0)
-            .shrink()
-            .pl(space::X2)
-            .gap(space::X1 + 2.0)
-            .center_y(),
-        radius::CHIP,
-    )
-    .child(text::line(th, kind, text::FIGURE).color(th.ink3))
-    .child(
-        text::clipped(th, file.name.clone(), text::UI)
-            .color(th.ink)
-            .shrink()
-            .min_w(0.0),
-    )
-    .child(
-        motion::hover(
-            row()
-                .key(format!("remove-answer-file-{request}-{id}"))
-                .role("button")
-                .label(localized!(th, "Remove {}", "Quitar {}", file.name))
-                .hit()
-                .size(size::PILL, size::PILL)
-                .center()
-                .radius(radius::CHIP),
-            th.hover,
+    let p = palette(th);
+    row()
+        .key(format!("answer-file-{request}-{id}"))
+        .label(format!("{kind} {}", file.name))
+        .min_h(30.)
+        .max_w(240.)
+        .min_w(0.)
+        .shrink()
+        .pl(9.)
+        .gap(8.)
+        .center_y()
+        .radius(radius::ATTACHMENT)
+        .fill(p.card)
+        .border(1., p.border)
+        .child(parts::glyph(parts::Glyph::Paperclip, p.muted_foreground))
+        .child(
+            text::clipped(th, file.name.clone(), text::NEW_THREAD_META)
+                .color(p.foreground)
+                .shrink()
+                .min_w(0.),
         )
-        .child(parts::glyph(parts::Glyph::Close, th.ink3))
-        .on_press(move |s: &mut State| s.remove_answer_file(&owner, &question, id)),
-    )
+        .child(
+            motion::hover(
+                row()
+                    .key(format!("remove-answer-file-{request}-{id}"))
+                    .role("button")
+                    .label(localized!(th, "Remove {}", "Quitar {}", file.name))
+                    .hit()
+                    .size(size::PILL, size::PILL)
+                    .center()
+                    .radius(radius::CHIP),
+                th.hover,
+            )
+            .child(parts::glyph(parts::Glyph::Close, th.ink3))
+            .on_press(move |s: &mut State| s.remove_answer_file(&owner, &question, id)),
+        )
 }

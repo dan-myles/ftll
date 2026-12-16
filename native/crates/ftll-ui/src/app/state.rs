@@ -482,6 +482,7 @@ impl State {
             outbox.watch(thread.clone());
         }
         self.show_thread_pane();
+        self.approvals.forget_scope();
         self.notify_opened(&thread);
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {

@@ -144,19 +144,21 @@ fn each_approval_button_sends_its_decision() {
         rt.find("needs-attention").is_some(),
         "the header says the thread waits"
     );
-    for (key, decision) in [
-        ("approve-per_push", ApprovalDecision::Once),
-        ("always-per_push", ApprovalDecision::Always),
-        ("decline-per_push", ApprovalDecision::Reject),
-    ] {
-        press(&mut rt, key);
-        assert_eq!(recorder.take(), [approval(decision)], "{key}");
-    }
+    press(&mut rt, "approve-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Once)]);
+    press(&mut rt, "always-per_push");
+    assert!(recorder.take().is_empty(), "checking a scope does not grant it");
+    press(&mut rt, "approve-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Always)]);
+    press(&mut rt, "decline-per_push");
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Reject)]);
 }
 
 #[test]
 fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     let (mut rt, recorder) = runtime(scenes::approval_command);
+    press(&mut rt, "always-per_push");
+    assert!(rt.state.approvals.remember.is_some());
     rt.update(|s, _| {
         s.apply(Update::Disconnected {
             reason: "link lost".into(),
@@ -166,7 +168,7 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     let reason = "Approvals can't be answered while offline.";
     for (key, name) in [
         ("approve-per_push", "Allow once"),
-        ("always-per_push", "Always in this thread"),
+        ("always-per_push", "Always allow git push * in this thread"),
         ("decline-per_push", "Deny"),
     ] {
         let control = rt
@@ -201,8 +203,9 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
         crate::connection::Phase::Back
     );
     assert!(rt.find("always-per_push-hint").is_some());
+    assert!(rt.state.approvals.remember.is_none());
     press(&mut rt, "approve-per_push");
-    assert_eq!(approvals_sent(&recorder), 1);
+    assert_eq!(recorder.take(), [approval(ApprovalDecision::Once)]);
 }
 
 #[test]
@@ -482,11 +485,13 @@ fn the_picker_makes_the_thread_mode_the_default_for_new_threads() {
 #[test]
 fn an_edit_shows_every_file_and_its_whole_diff_on_request() {
     let (mut rt, _) = runtime(scenes::approval_edit);
+    rt.set_viewport((1180., 1650.), 2.);
+    rt.frame(1. / 60.);
     assert!(
         rt.find("target-per_wal").is_some(),
         "the files it edits are listed"
     );
-    assert!(rt.find("diff-per_wal-15").is_some());
+    assert!(rt.find("diff-per_wal-0").is_none());
     assert!(rt.find("diff-per_wal-20").is_none(), "a long diff starts folded");
     press(&mut rt, "diff-more-per_wal");
     assert!(rt.find("diff-per_wal-20").is_some(), "and unfolds to every line");
