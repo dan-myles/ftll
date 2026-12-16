@@ -706,6 +706,7 @@ pub const SCENES: &[Scene] = &[
     ("import-conversation", crate::organize::import::scene),
     ("move-project", crate::organize::relocate::scene),
     ("group-dialog", crate::organize::scenes::group_dialog),
+    ("all-projects", crate::organize::projects::scene),
     ("project-identity", crate::organize::identity::scene),
     (
         "project-identity-details",

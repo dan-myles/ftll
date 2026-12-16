@@ -74,6 +74,15 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 (s.pulls.open.is_some() && !s.machines.open && !s.sidebar.settings && !issues)
                     .then(|| crate::pulls::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
+            .children(s.organize.projects.as_ref().map(|_| {
+                row()
+                    .grow(1.)
+                    .shrink()
+                    .w(0.)
+                    .px(space::X5)
+                    .center_y()
+                    .child(text::line(th, th.tr("Projects"), text::BAR_TITLE).color(th.ink))
+            }))
             // Hub core: a swarm's page has its own title row, its state matching the page's.
             .children(
                 (!s.machines.open
@@ -113,6 +122,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     && s.hub.open.is_none()
                     && !s.hub.automations.open
                     && !crate::queue::view::showing(s)
+                    && s.organize.projects.is_none()
                     && crate::thread::header_in_bar(s))
                 .then(|| {
                     let title = if s.chief_selected() {

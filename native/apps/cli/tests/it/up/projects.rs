@@ -402,3 +402,78 @@ esac
     );
     up.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn find_and_restore_a_repo_in_projects() {
+    use crate::e2e_composer::run_desktop_at_size;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    for name in ["orchard", "grove"] {
+        git(&root, &["init", "-q", "-b", "main", name]);
+        git(
+            &root.join(name),
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Initial",
+            ],
+        );
+    }
+    let (up, mut app, seed) = super::gateway_thread(&data, &root.join("orchard")).await;
+    let Reply::Project { project: archived } = app
+        .command(Command::ProjectAdd {
+            path: root.join("grove").to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("second project")
+    };
+    app.command(Command::ProjectArchive {
+        project: archived.id.clone(),
+        archived: true,
+    })
+    .await
+    .unwrap();
+    let id = &archived.id;
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{}",seed.id),"wait_s":60},
+        {"t":0.2,"key":"show-projects","wait_s":60},
+        {"t":0.3,"type":"move","key":format!("projects-row-{}",seed.project),"wait_s":60},
+        {"t":0.4,"type":"key","name":"f","cmd":true},
+        {"t":0.5,"focus_key":"projects-search","wait_s":60},
+        {"t":0.6,"type":"type","text":"grove","every":0.01},
+        {"t":0.8,"type":"mark","name":"before"},
+        {"t":0.9,"key":format!("projects-restore-{id}"),"wait_s":60},
+        {"t":1.0,"key":format!("projects-row-{id}"),"wait_s":60},
+        {"t":1.1,"type":"move","key":"project-identity-details","wait_s":60},
+        {"t":1.2,"type":"mark","name":"after"}
+    ]);
+    let (filtered, details) = run_desktop_at_size(&data, up.addr, script, "1440x900").await;
+    assert!(
+        filtered
+            .iter()
+            .any(|e| e["key"] == format!("projects-restore-{id}"))
+    );
+    assert!(
+        !filtered
+            .iter()
+            .any(|e| e["key"] == format!("projects-row-{}", seed.project) && e["exiting"] != true)
+    );
+    assert!(details.iter().any(|e| e["key"] == "project-identity-details"));
+    let saved = project(&mut app, id).await;
+    assert!(!saved.sidebar.archived && saved.sidebar.archived_at.is_none());
+    println!(
+        "Projects filtered to grove, restored its row and opened its details. The persisted archive flag and date cleared."
+    );
+    up.stop();
+}

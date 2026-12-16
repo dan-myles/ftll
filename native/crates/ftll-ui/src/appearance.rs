@@ -133,6 +133,7 @@ impl State {
         }
         // The selected thread keeps running behind these pages.
         if self.sidebar.settings
+            || self.organize.projects.is_some()
             || self.machines.open
             || self.pulls.open.is_some()
             || self.hub.automations.open

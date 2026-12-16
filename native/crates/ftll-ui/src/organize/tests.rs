@@ -589,3 +589,63 @@ fn move_project_waits_for_the_destination_and_preserves_a_draft() {
     });
     assert_eq!(rt.state.selected, Some("moved".into()));
 }
+
+#[test]
+fn projects_search_opens_details_and_restores_only_the_chosen_repo() {
+    let (mut rt, sent) = runtime();
+    rt.update(|s, _| {
+        let site = s
+            .store
+            .shell
+            .projects
+            .iter_mut()
+            .find(|p| p.id.0 == "p-site")
+            .unwrap();
+        site.sidebar.archived = true;
+        site.sidebar.archived_at = Some(NOW - 86_400_000);
+    });
+    press(&mut rt, "show-projects");
+    assert!(rt.find("projects-row-p-scratch").is_none());
+    assert_eq!(
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| matches!(c, Command::GitWorktrees { .. }))
+            .count(),
+        2
+    );
+    press(&mut rt, "projects-row-p-ftll");
+    assert!(rt.find("project-identity-details").is_some());
+    key(&mut rt, Key::Escape);
+    rt.key(KeyEvent {
+        key: Key::Command('f'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(1. / 60.);
+    key(&mut rt, Key::Text("MARKETING".into()));
+    assert!(rt.find("projects-row-p-ftll").is_none());
+    press(&mut rt, "projects-restore-p-site");
+    assert!(
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c,Command::ProjectArchive{project,archived:false} if project.0=="p-site"))
+    );
+    assert!(
+        rt.find("projects-restore-p-site").is_some(),
+        "wait for the server's change"
+    );
+    press(&mut rt, "projects-new");
+    assert!(rt.find("new-project-name").is_some());
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "projects-add");
+    assert!(rt.state.scripts.dialog());
+    key(&mut rt, Key::Escape);
+    press(&mut rt, "thread-t-pin");
+    assert!(rt.find("all-projects").is_none());
+}

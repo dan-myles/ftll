@@ -461,6 +461,13 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     vec![
         projects::icon_button(
             th,
+            "show-projects".into(),
+            th.tr("Projects"),
+            icon::small(&icon::FILES, th.ink3),
+        )
+        .on_press(State::all_projects),
+        projects::icon_button(
+            th,
             "group-toggle".into(),
             if by_time {
                 th.tr("Group by project")

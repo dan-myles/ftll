@@ -4,6 +4,7 @@
 use crate::i18n::Translate;
 pub mod identity;
 pub mod import;
+pub(crate) mod projects;
 pub mod relocate;
 pub mod scenes;
 pub(crate) mod sheet;
@@ -31,6 +32,7 @@ pub struct Organize {
     // Thread groups (N1)
     /// The group dialog, while open.
     pub group: Option<GroupDialog>,
+    pub(crate) projects: Option<projects::Projects>,
     pub identity: Option<identity::Editor>,
     pub import: import::Import,
     pub relocate: relocate::Relocate,

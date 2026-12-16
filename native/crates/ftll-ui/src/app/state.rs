@@ -176,6 +176,7 @@ impl State {
         self.app_update_reply(&update);
         // Usage limits (U6): a finished run asks for the allowance again.
         self.limits_update(&update);
+        let project_answer = self.projects_update(&update);
         // Pull requests (N3): the screen's lists, pages, diffs and acts. It says their failures
         // itself, so they don't also take the banner.
         let pulls_failed = self.pulls_update(&update) | self.issues_update(&update);
@@ -271,7 +272,7 @@ impl State {
         if let Some(run) = finished {
             self.suggest_after(run);
         }
-        if pulls_failed || inline_failure || folder_failed || offered || title_failed {
+        if project_answer || pulls_failed || inline_failure || folder_failed || offered || title_failed {
             self.store.last_error = None;
         }
         let shell_changed =
@@ -415,6 +416,7 @@ impl State {
     }
 
     pub fn select(&mut self, thread: ThreadId) {
+        self.organize.projects = None;
         if self.selected.as_ref() == Some(&thread) {
             return;
         }
@@ -456,6 +458,7 @@ impl State {
 
     /// Opens `thread` without touching the history.
     fn show(&mut self, thread: ThreadId) {
+        self.organize.projects = None;
         if self.selected.as_ref() == Some(&thread) {
             return;
         }
