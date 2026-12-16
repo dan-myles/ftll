@@ -1,12 +1,11 @@
-//! A named swarm's page, on the swarm page's frame: its overview at the left (what it's for,
-//! where things stand, its agents, its wakes, where it runs, its actions), and at the right its
-//! chat with Board and Drive as tabs over it. Parts from `ftll-design`; amber only for what waits
-//! on you.
+//! Chat keeps the swarm overview on the right. An open batch has its own index
+//! on the left. Drive and Board use the full workspace width.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand::{self, palette};
+use ftll_protocol::MachineId;
 use ftll_protocol::captain::{Captain, RunsOn};
 use ftll_protocol::hub::WakeState;
-use ftll_protocol::{MachineId, ThreadStatus};
 use rune::{El, ScrollSpec, col, row};
 
 use super::Tab;
@@ -15,21 +14,13 @@ use crate::hub::overview::{ago, quiet};
 use crate::theme::parts::{PanelTab, Tone};
 use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space, text};
 
+const BATCH_WIDTH: f32 = 292.;
+
 /// Agents and wakes listed before the rest are counted.
 const LISTED: usize = 8;
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
-}
-
-fn status_of(status: ThreadStatus) -> (Status, &'static str) {
-    match status {
-        ThreadStatus::Running => (Status::Running, "working"),
-        ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput => (Status::Waiting, "waiting on you"),
-        ThreadStatus::Failed => (Status::Failed, "failed"),
-        ThreadStatus::Interrupted => (Status::Done, "stopped"),
-        ThreadStatus::Idle => (Status::Done, "done"),
-    }
 }
 
 /// Where its agents run, in words.
@@ -82,7 +73,19 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         }))
 }
 
-/// The page: the overview, then the chat (or Board, or the Drive) filling the rest.
+pub(crate) fn beside(s: &State, captain: &Captain, window: f32) -> f32 {
+    let owner = ftll_protocol::swarm::Owner::Named {
+        captain: captain.id.clone(),
+    };
+    if s.batch_shown(&captain.project, &owner).is_some() {
+        BATCH_WIDTH
+    } else if s.hub.captains.tab == Tab::Chat {
+        crate::hub::split_width(s, window)
+    } else {
+        0.
+    }
+}
+
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(captain) = s.open_captain_page() else {
         return crate::thread::view(s, th, window);
@@ -116,19 +119,12 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .shrink()
         .w_full()
         .h(0.0)
-        .child(
-            motion::screen(match shown {
-                Some(batch) => super::swarm::overview(s, th, captain, batch),
-                None => overview(s, th, captain),
-            })
-            .w(if shown.is_some() {
-                292.
-            } else {
-                crate::hub::overview_width(window.0)
-            })
-            .h_full()
-            .border_sides(glass::RIGHT, th.line),
-        )
+        .children(shown.map(|batch| {
+            motion::screen(super::swarm::overview(s, th, captain, batch))
+                .w(BATCH_WIDTH)
+                .h_full()
+                .border_sides(glass::RIGHT, th.line)
+        }))
         .child(
             col()
                 .key("hub-chat")
@@ -140,6 +136,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 // Keep the incoming tab readable throughout the switch.
                 .child(motion::page(th, body)),
         )
+        .children((tab == Tab::Chat && shown.is_none()).then(|| {
+            let width = beside(s, captain, window.0);
+            motion::screen(overview(s, th, captain))
+                .w(width)
+                .h_full()
+                .border_sides(glass::LEFT, palette(th).border)
+                .child(crate::hub::split_grip(th, width, window.0, true))
+        }))
 }
 
 fn tabs(s: &State, th: &Theme) -> El {
@@ -228,30 +232,70 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             "Pendientes: {waiting}"
         ));
     }
-    let head = col()
+    let colors = palette(th);
+    let head = row()
         .key("hub-head")
         .w_full()
-        .px(space::X4)
-        .pt(space::X5)
-        .pb(space::X2)
-        .gap(space::X2)
-        .child(text::line(th, th.tr("Goal"), text::FIGURE).color(th.ink3))
-        .child(match goal {
-            Some(goal) => text::para(th, goal, text::READ).key("hub-goal").color(th.ink),
-            None => text::para(
-                th,
-                th.tr("No goal yet. Tell it in its chat what it's for."),
-                text::READ,
-            )
-            .key("hub-goal")
-            .color(th.ink3),
+        .h(52.)
+        .center_y()
+        .px(20.)
+        .border_sides(glass::BOTTOM, colors.border)
+        .child(text::line(th, th.tr("Overview"), brand::geist(15., 520., 23.)).color(colors.foreground));
+    let mut sections = Vec::new();
+    let waiting = s.store.queue.iter().flat_map(|q| &q.entries).filter(|entry| {
+        entry.thread.as_ref().is_some_and(|thread| {
+            captain.is_captain(thread) || captain.crew.iter().any(|w| &w.thread == thread)
         })
-        .child(
-            text::line(th, standing.join(" · "), text::FIGURE)
-                .key("hub-state")
-                .color(th.ink2),
+    });
+    for entry in waiting.take(LISTED) {
+        let key = entry.key.clone();
+        sections.push(
+            row()
+                .key(format!("named-question-{key}"))
+                .w_full()
+                .center_y()
+                .gap(14.)
+                .py(18.)
+                .border_sides(glass::BOTTOM, colors.border)
+                .child(
+                    col()
+                        .grow(1.)
+                        .shrink()
+                        .min_w(0.)
+                        .gap(3.)
+                        .child(
+                            text::para(th, &entry.title, brand::geist(15., 510., 23.))
+                                .color(colors.foreground),
+                        )
+                        .child(
+                            text::clipped(th, entry.detail.replace('`', ""), brand::geist(14., 400., 21.))
+                                .color(colors.muted_foreground),
+                        ),
+                )
+                .child(
+                    theme::button(
+                        th,
+                        &format!("named-inbox-{key}"),
+                        th.tr("Open Inbox"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.open_entry(key.clone())),
+                ),
         );
-    let mut sections: Vec<El> = Vec::new();
+    }
+    let summary = col()
+        .w_full()
+        .gap(4.)
+        .children(goal.map(|goal| {
+            text::para(th, goal, brand::geist(15., 400., 23.))
+                .key("hub-goal")
+                .color(colors.foreground)
+        }))
+        .child(
+            text::para(th, standing.join(" · "), brand::geist(13., 400., 20.))
+                .key("hub-state")
+                .color(colors.muted_foreground),
+        );
     if let Some(alert) = &captain.alert {
         let id = captain.id.clone();
         let (key, words, tone) = if alert.kind.stops() {
@@ -294,50 +338,21 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             captain: captain.id.clone(),
         },
     ));
-    // Its agents: a thread's row each, the machine under the title.
-    sections.push(parts::pane_heading(
-        th,
-        "named-agents",
-        &icon::BOT,
-        th.tr("Agents"),
-        Some(captain.crew.len()),
-    ));
-    for worker in captain.crew.iter().take(LISTED) {
-        let (status, word) = status_of(worker.status);
-        let word = th.tr(word);
-        let thread = worker.thread.clone();
-        let meta = text::clipped(
-            th,
-            match &worker.machine {
-                Some(m) => format!("{word} · {m}"),
-                None => word.to_owned(),
-            },
-            text::FIGURE,
-        )
-        .color(if status == Status::Waiting {
-            th.ink2
-        } else {
-            th.ink3
-        });
-        // Motion (A1): an agent it launches rises in.
-        sections.push(
-            motion::hover(
-                motion::enter(parts::two_line_row(
-                    th,
-                    &format!("named-agent-{}", worker.thread),
-                    &worker.title,
-                    Some(status),
-                    meta,
-                    None,
-                ))
-                .role("button")
-                .label(format!("{}, {word}", worker.title))
-                .hit(),
-                th.hover,
-            )
-            .on_press(move |s: &mut State| s.select(thread.clone())),
-        );
-    }
+    sections.push(summary);
+    sections.push(
+        text::line(th, th.tr("Agents"), brand::SECTION)
+            .key("named-agents")
+            .color(colors.foreground),
+    );
+    sections.push(
+        col().w_full().children(
+            captain
+                .crew
+                .iter()
+                .take(LISTED)
+                .map(|w| crate::hub::workspace::agent_row(s, th, w, "named-agent")),
+        ),
+    );
     if captain.crew.is_empty() {
         sections.push(quiet(th, th.tr("None yet. It launches them as it works.")));
     } else if captain.crew.len() > LISTED {
@@ -347,13 +362,15 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         ));
     }
     // Wakes: what waits to wake it, then the latest.
-    sections.push(parts::pane_heading(
-        th,
-        "named-wakes",
-        &icon::CLOCK,
-        th.tr("Wakes"),
-        None,
-    ));
+    sections.push(
+        text::line(
+            th,
+            localized!(th, "Recent activity", "Actividad reciente"),
+            brand::SECTION,
+        )
+        .key("named-wakes")
+        .color(colors.foreground),
+    );
     let now = s.sidebar.now();
     if let Some(first) = captain.pending.first() {
         let what = match captain.pending.len() {
@@ -515,8 +532,8 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
                 .grow(1.0)
                 .shrink()
                 .h(0.0)
-                .px(space::X2)
-                .pb(space::X4)
+                .padding(24.)
+                .gap(18.)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(sections),
         )

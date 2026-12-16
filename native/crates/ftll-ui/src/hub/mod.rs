@@ -32,7 +32,7 @@ mod activity;
 pub mod settings;
 pub mod threads;
 pub mod turn;
-mod workspace;
+pub(crate) mod workspace;
 
 #[cfg(test)]
 mod tests;
@@ -70,7 +70,7 @@ pub fn split_width(s: &State, window: f32) -> f32 {
 /// The same grip resizes a left-hand index or the right-hand overview.
 const GRIP: f32 = 6.0;
 
-fn split_grip(th: &Theme, width: f32, window: f32, right: bool) -> El {
+pub(crate) fn split_grip(th: &Theme, width: f32, window: f32, right: bool) -> El {
     rune::el()
         .key("hub-split-grip")
         .role("separator")
@@ -364,7 +364,7 @@ pub fn display(hub: &Hub) -> (Status, &'static str) {
     }
 }
 
-fn project_name(s: &State, project: &ProjectId) -> String {
+pub(crate) fn project_name(s: &State, project: &ProjectId) -> String {
     s.store
         .shell
         .projects
@@ -512,9 +512,8 @@ fn chat_filter_shown(s: &State, project: &ProjectId) -> bool {
 /// artifact index column, or 0 on any other page. A docked side panel leaves the chat its room
 /// after this column.
 pub fn beside(s: &State, window: f32) -> f32 {
-    // Named swarms (H7) keep their overview at its own width.
-    if s.open_captain_page().is_some() {
-        return overview_width(window);
+    if let Some(c) = s.open_captain_page() {
+        return crate::captains::view::beside(s, c, window);
     }
     let Some(project) = &s.hub.open else { return 0.0 };
     if s.viewing_project_overview() || s.hub.threads.shown {

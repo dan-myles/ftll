@@ -194,11 +194,32 @@ pub fn sidebar(s: &mut State) {
     });
 }
 
+pub fn directory(s: &mut State) {
+    base(s);
+    s.store.hubs.captains[0].repositories = vec!["p-site".into()];
+    s.open_swarms();
+    s.swarms.named = true;
+}
+
+pub fn named_create(s: &mut State) {
+    directory(s);
+    s.new_named_across_projects();
+    s.toggle_create_repository("p-site".into());
+    if let Some(create) = &mut s.hub.captains.create {
+        create.name = TextEdit::new("Desktop release".to_owned());
+        create.goal = TextEdit::new("Prepare the next desktop release and report any blockers.".to_owned());
+    }
+}
+
 /// The named swarm's page: its agents beside its chat.
 pub fn page(s: &mut State) {
     base(s);
     s.open_captain(ID.into());
     chat(s);
+    crate::queue::scenes::swarm_ask(s);
+    if let Some(queue) = s.store.queue.as_mut() {
+        queue.entries[0].thread = Some(LEAD.into());
+    }
 }
 
 /// Its Drive, on the rules its threads get.

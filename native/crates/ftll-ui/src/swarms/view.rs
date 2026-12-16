@@ -32,6 +32,9 @@ pub fn bar_title(_: &State, th: &Theme) -> El {
 }
 
 pub fn view(s: &State, th: &Theme, width: f32) -> El {
+    if s.swarms.named {
+        return crate::captains::directory::view(s, th);
+    }
     let wide = width >= 820. * th.text_scale;
     let body = if s.orchestrators.is_empty() {
         empty(s, th)
@@ -128,6 +131,10 @@ fn head(s: &State, th: &Theme) -> El {
                     .color(p.muted_foreground),
                 ),
         )
+        .children((!s.orchestrators.is_empty()).then(|| {
+            theme::button(th, "swarms-by-type", th.tr("Named swarms"), Tone::Secondary)
+                .on_press(|s: &mut State| s.swarms.named = true)
+        }))
         .children((has_repo(s) && !s.orchestrators.is_empty()).then(|| {
             theme::button(th, "swarms-new", th.tr("New swarm"), Tone::Primary)
                 .on_press(State::new_swarm_anywhere)

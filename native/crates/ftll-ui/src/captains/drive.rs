@@ -1,4 +1,4 @@
-//! A named swarm's Drive tab: its files on the left of the reader (the three root files always,
+//! A named swarm’s Drive tab has a file picker (the three root files always,
 //! then what agents added under skills/, reports/ and handoffs/), the picked one rendered as the
 //! transcript renders Markdown, with Edit. Saves name the revision they build on; a save the
 //! Drive moved past is refused, and the editor keeps the text and says so.
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use ftll_client::Update;
+use ftll_design::theme::brand::{self, palette};
 use ftll_protocol::captain::{self as wire, CaptainId, DriveFile, ROOT_FILES};
 use ftll_protocol::hub::memory::Actor;
 use ftll_protocol::{Command, ErrorCode, Reply, RequestId};
@@ -34,6 +35,10 @@ pub struct DriveUi {
     pub draft: TextEdit,
     pub error: Option<String>,
     asked: HashMap<RequestId, Asked>,
+    files_open: bool,
+    history: bool,
+    revisions: Option<Vec<wire::DriveRevision>>,
+    preview: Option<(u64, Option<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +46,8 @@ enum Asked {
     List(CaptainId),
     Read(CaptainId, String),
     Save(CaptainId, String),
+    History(CaptainId, String),
+    Preview(CaptainId, String, u64),
 }
 
 impl DriveUi {
@@ -53,7 +60,15 @@ impl DriveUi {
 impl State {
     fn drive_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Captain(command)) {
-            self.hub.captains.drive.asked.insert(id, asked);
+            // A second read supersedes the first, including a return to the same file.
+            let requests = &mut self.hub.captains.drive.asked;
+            requests.retain(|_, prior| std::mem::discriminant(prior) != std::mem::discriminant(&asked));
+            requests.insert(id, asked);
+        } else if matches!(asked, Asked::Save(..)) {
+            if let Some((_, saving)) = self.hub.captains.drive.editing.as_mut() {
+                *saving = false;
+            }
+            self.hub.captains.drive.error = self.notice.take();
         }
     }
 
@@ -89,8 +104,17 @@ impl State {
                 path: path.clone(),
                 revision: None,
             },
-            Asked::Read(captain, path),
+            Asked::Read(captain.clone(), path.clone()),
         );
+        if self.hub.captains.drive.history {
+            self.drive_ask(
+                wire::Command::DriveHistory {
+                    captain: captain.clone(),
+                    path: path.clone(),
+                },
+                Asked::History(captain, path),
+            );
+        }
     }
 
     /// Whether a named swarm's Drive hides its chat, which then draws nothing live.
@@ -111,8 +135,59 @@ impl State {
         }
     }
 
+    fn drive_history(&mut self) {
+        let drive = &mut self.hub.captains.drive;
+        let Some(captain) = drive.captain.clone() else {
+            return;
+        };
+        if drive.editing.is_some() {
+            return;
+        }
+        let path = drive.path.clone();
+        drive.files_open = false;
+        drive.history = true;
+        drive.revisions = None;
+        drive.preview = None;
+        drive.error = None;
+        self.drive_ask(
+            wire::Command::DriveHistory {
+                captain: captain.clone(),
+                path: path.clone(),
+            },
+            Asked::History(captain, path),
+        );
+    }
+
+    fn drive_preview(&mut self, revision: u64) {
+        let drive = &mut self.hub.captains.drive;
+        let Some(captain) = drive.captain.clone() else {
+            return;
+        };
+        if !drive.history {
+            return;
+        }
+        let path = drive.path.clone();
+        drive.preview = Some((revision, None));
+        drive.error = None;
+        self.drive_ask(
+            wire::Command::DriveRead {
+                captain: captain.clone(),
+                path: path.clone(),
+                revision: Some(revision),
+            },
+            Asked::Preview(captain, path, revision),
+        );
+    }
+
     pub fn drive_pick(&mut self, path: String) {
         let drive = &mut self.hub.captains.drive;
+        if drive.editing.is_some() {
+            return;
+        }
+        drive.files_open = false;
+        drive.history = false;
+        drive.preview = None;
+        drive.error = None;
         if drive.path == path {
             return;
         }
@@ -128,17 +203,22 @@ impl State {
         let Some((path, revision, text)) = drive.shown.clone() else {
             return;
         };
-        if path != drive.path {
+        if path != drive.path || drive.history {
             return;
         }
+        drive.files_open = false;
         drive.draft = TextEdit::new(text);
         drive.editing = Some((revision, false));
         drive.error = None;
     }
 
     pub fn drive_cancel(&mut self) {
+        if matches!(self.hub.captains.drive.editing, Some((_, true))) {
+            return;
+        }
         self.hub.captains.drive.editing = None;
         self.hub.captains.drive.error = None;
+        self.drive_refresh();
     }
 
     pub fn drive_save(&mut self) {
@@ -174,6 +254,15 @@ impl State {
         // A late answer for another swarm or file is dropped.
         let fits = match &asked {
             Asked::List(c) => drive.captain.as_ref() == Some(c),
+            Asked::History(c, path) => {
+                drive.history && drive.captain.as_ref() == Some(c) && &drive.path == path
+            }
+            Asked::Preview(c, path, rev) => {
+                drive.history
+                    && drive.captain.as_ref() == Some(c)
+                    && &drive.path == path
+                    && drive.preview.as_ref().is_some_and(|(r, _)| r == rev)
+            }
             Asked::Read(c, path) | Asked::Save(c, path) => {
                 drive.captain.as_ref() == Some(c) && &drive.path == path
             }
@@ -182,13 +271,49 @@ impl State {
             return;
         }
         match (asked, outcome) {
-            (Asked::List(_), Ok(Reply::Captain(wire::Reply::Drive { files, .. }))) => {
+            (Asked::List(c), Ok(Reply::Captain(wire::Reply::Drive { captain, files, .. })))
+                if c == *captain =>
+            {
                 drive.files = files.clone();
             }
-            (Asked::Read(_, path), Ok(Reply::Captain(wire::Reply::File { revision, text, .. }))) => {
+            (
+                Asked::Read(c, path),
+                Ok(Reply::Captain(wire::Reply::File {
+                    captain,
+                    path: file,
+                    revision,
+                    text,
+                })),
+            ) if *captain == c && *file == path => {
                 drive.shown = Some((path, *revision, text.clone()));
             }
-            (Asked::Save(..), Ok(Reply::Captain(wire::Reply::Written { .. }))) => {
+            (
+                Asked::History(c, path),
+                Ok(Reply::Captain(wire::Reply::History {
+                    captain,
+                    path: file,
+                    revisions,
+                })),
+            ) if *captain == c && *file == path => {
+                drive.revisions = Some(revisions.clone());
+            }
+            (
+                Asked::Preview(c, path, rev),
+                Ok(Reply::Captain(wire::Reply::File {
+                    captain,
+                    path: file,
+                    revision,
+                    text,
+                })),
+            ) if *captain == c && *file == path && *revision == rev => {
+                drive.preview = Some((rev, Some(text.clone())));
+            }
+            (
+                Asked::Save(c, path),
+                Ok(Reply::Captain(wire::Reply::Written {
+                    captain, path: file, ..
+                })),
+            ) if c == *captain && path == *file => {
                 drive.editing = None;
                 drive.error = None;
                 self.drive_refresh();
@@ -245,53 +370,200 @@ fn paths(files: &[DriveFile]) -> Vec<String> {
     out
 }
 
-/// The Drive tab: the file list, then the picked file.
 pub fn view(s: &State, th: &Theme) -> El {
-    let drive = &s.hub.captains.drive;
-    let list = paths(&drive.files).into_iter().map(|path| {
-        let file = drive.files.iter().find(|f| f.path == path);
-        let tail = file.map(|f| text::line(th, format!("r{}", f.revision), text::FIGURE).color(th.ink3));
-        parts::nav_row(th, &path, path == drive.path, tail)
-            .key(format!("drive-file-{path}"))
-            .on_press(move |s: &mut State| s.drive_pick(path.clone()))
-    });
-    let files = col()
-        .key("drive-files")
-        .w(240.0)
-        .h_full()
-        .px(space::X2)
-        .pt(space::X3)
-        .border_sides(glass::RIGHT, th.line)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .children(list);
-    row()
+    let p = palette(th);
+    col()
         .key("drive")
         .role("region")
         .label(th.tr("Drive"))
-        .grow(1.0)
+        .grow(1.)
         .w_full()
-        .h(0.0)
-        .child(files)
+        .h(0.)
+        .shrink()
+        .fill(p.background)
+        .scroll(ScrollSpec { stick_bottom: false })
         .child(
-            col()
-                .key("drive-reader")
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .h_full()
-                .px(space::X6)
-                .pb(space::X5)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .children(reader(s, th)),
+            row().w_full().justify_center().child(
+                col()
+                    .key("drive-reader")
+                    .w_full()
+                    .max_w(1016.)
+                    .px(38.)
+                    .py(30.)
+                    .gap(21.)
+                    .children(reader(s, th)),
+            ),
         )
+}
+
+fn tabs(s: &State, th: &Theme) -> El {
+    let d = &s.hub.captains.drive;
+    let p = palette(th);
+    let mut tabs = row()
+        .key("drive-tabs")
+        .role("tablist")
+        .w_full()
+        .center_y()
+        .gap(24.)
+        .flex_wrap()
+        .border_sides(glass::BOTTOM, p.border);
+    let active = if d.files_open {
+        "files"
+    } else if d.history {
+        "history"
+    } else {
+        match d.path.as_str() {
+            wire::CREW => "rules",
+            wire::NOTES => "notes",
+            _ => "files",
+        }
+    };
+    for (key, title) in [
+        ("rules", "Rules"),
+        ("notes", "Notes"),
+        ("history", "History"),
+        ("habits", "Habits"),
+        ("dreams", "Dreams"),
+        ("files", "Files"),
+    ] {
+        let selected = active == key;
+        let project_tab = matches!(key, "habits" | "dreams");
+        let Some(captain) = s.open_captain_page() else {
+            break;
+        };
+        if project_tab && !s.hub_of(&captain.project).is_some_and(|h| h.enabled) {
+            continue;
+        }
+        let project = captain.project.clone();
+        let title = th.tr(title);
+        let mut tab = row()
+            .key(format!("drive-tab-{key}"))
+            .role("tab")
+            .label(title)
+            .checked(selected)
+            .hit()
+            .focusable(true)
+            .h(54.)
+            .center_y()
+            .child(
+                text::line(
+                    th,
+                    title,
+                    brand::geist(14., if selected { 550. } else { 400. }, 21.),
+                )
+                .color(if selected {
+                    p.foreground
+                } else {
+                    p.muted_foreground
+                }),
+            );
+        if selected {
+            tab = tab.border_sides([0., 0., 2., 0.], p.foreground);
+        }
+        if project_tab {
+            tab = tab.help(localized!(
+                th,
+                "Open project memory",
+                "Abrir memoria del proyecto"
+            ));
+        }
+        tabs = tabs.child(
+            theme::motion::hover(tab, p.accent).on_press(move |s: &mut State| match key {
+                "rules" => s.drive_pick(wire::CREW.to_owned()),
+                "notes" => s.drive_pick(wire::NOTES.to_owned()),
+                "history" => s.drive_history(),
+                "files" => {
+                    let d = &mut s.hub.captains.drive;
+                    d.files_open = !d.files_open;
+                }
+                _ => {
+                    use crate::hub::memory::Pick;
+                    s.open_hub(project.clone());
+                    s.close_batch();
+                    s.close_artifacts();
+                    s.show_threads(false);
+                    s.show_board(false);
+                    s.open_memory();
+                    s.memory_pick(if key == "habits" {
+                        Pick::Habits
+                    } else {
+                        Pick::Dreams
+                    });
+                }
+            }),
+        );
+    }
+    tabs
+}
+
+fn history(s: &State, th: &Theme) -> El {
+    let d = &s.hub.captains.drive;
+    let p = palette(th);
+    let mut list = col().key("drive-history").w_full().gap(8.);
+    if let Some((rev, src)) = &d.preview {
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.)
+                .child(
+                    text::line(
+                        th,
+                        localized!(th, "Revision {rev}", "Revisión {rev}"),
+                        brand::SECTION,
+                    )
+                    .color(p.foreground),
+                )
+                .child(
+                    theme::button(th, "drive-revisions", th.tr("History"), Tone::Quiet)
+                        .on_press(|s: &mut State| s.hub.captains.drive.preview = None),
+                ),
+        );
+        return list.child(match src {
+            Some(src) => {
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                (theme::key(th), &d.captain, &d.path, rev, src).hash(&mut hash);
+                let (theme, src) = (*th, src.clone());
+                rune::memo("drive-preview", hash.finish(), move || {
+                    crate::thread::markdown::view(&theme, &src, false, None)
+                })
+            }
+            None => text::line(th, th.tr("Reading…"), brand::BODY).color(p.muted_foreground),
+        });
+    }
+    let Some(revisions) = &d.revisions else {
+        return list.child(text::line(th, th.tr("Reading…"), brand::BODY).color(p.muted_foreground));
+    };
+    if revisions.is_empty() {
+        return list.child(
+            text::line(
+                th,
+                localized!(th, "No revisions yet.", "Aún no hay revisiones."),
+                brand::BODY,
+            )
+            .color(p.muted_foreground),
+        );
+    }
+    list.children(revisions.iter().map(|entry| {
+        let rev = entry.revision;
+        let author = th.tr(by(entry.actor));
+        let age = ago(s.sidebar.now(), entry.at);
+        let words = localized!(
+            th,
+            "Revision {rev} · {author} · {age}",
+            "Revisión {rev} · {author} · {age}"
+        );
+        parts::nav_row(th, &words, false, None)
+            .key(format!("drive-revision-{rev}"))
+            .on_press(move |s: &mut State| s.drive_preview(rev))
+    }))
 }
 
 fn head(th: &Theme, name: &str, meta: String, actions: Vec<El>) -> El {
     row()
         .key("drive-head")
         .w_full()
-        .pt(space::X5)
-        .pb(space::X3)
+        .flex_wrap()
         .gap(space::X3)
         .center_y()
         .child(
@@ -300,9 +572,9 @@ fn head(th: &Theme, name: &str, meta: String, actions: Vec<El>) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(space::X1)
-                .child(text::clipped(th, name.to_owned(), text::TITLE).color(th.ink))
+                .child(text::clipped(th, name.to_owned(), brand::PAGE_TITLE).color(th.ink))
                 .child(
-                    text::clipped(th, meta, text::FIGURE)
+                    text::para(th, meta, brand::geist(15., 400., 23.))
                         .key("drive-meta")
                         .color(th.ink3),
                 ),
@@ -322,9 +594,11 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
             if saving { th.tr("Saving…") } else { th.tr("Save") },
             Tone::Primary,
         )
-        .on_press(|s: &mut State| s.drive_save());
+        .disabled(saving)
+        .on_press(State::drive_save);
         let cancel = theme::button(th, "drive-cancel", th.tr("Cancel"), Tone::Quiet)
-            .on_press(|s: &mut State| s.drive_cancel());
+            .disabled(saving)
+            .on_press(State::drive_cancel);
         out.push(head(
             th,
             &localized!(th, "Editing {path}", "Editando {path}"),
@@ -335,6 +609,8 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
         out.push(
             text_input(&drive.draft, th.text(text::CODE))
                 .key("drive-editor")
+                .disabled(saving)
+                .read_only(saving)
                 .label(localized!(th, "Text of {path}", "Texto de {path}"))
                 .return_inserts_newline(true)
                 .color(th.ink)
@@ -348,28 +624,47 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
         );
         return out;
     }
-    let now = s.sidebar.now();
-    let meta = match (shown, drive.files.iter().find(|f| f.path == path)) {
-        (Some((_, revision, _)), Some(f)) if *revision > 0 => {
-            localized!(
-                th,
-                "revision {revision} · {} · {}",
-                "revisión {revision} · {} · {}",
-                th.tr(by(f.actor)),
-                ago(now, f.at)
-            )
+    let (title, subtitle) = if drive.files_open {
+        (th.tr("Files"), path.clone())
+    } else if drive.history {
+        (th.tr("History"), path.clone())
+    } else {
+        match path.as_str() {
+            wire::CREW => (
+                th.tr("Rules"),
+                localized!(
+                    th,
+                    "Shared with agents in this swarm.",
+                    "Se comparten con los agentes de este enjambre."
+                ),
+            ),
+            wire::NOTES => (th.tr("Notes"), th.tr(purpose(&path)).to_owned()),
+            _ => (path.as_str(), th.tr(purpose(&path)).to_owned()),
         }
-        (Some((_, revision, _)), None) if *revision > 0 => {
-            localized!(th, "revision {revision}", "revisión {revision}")
-        }
-        _ => th.tr(purpose(&path)).to_owned(),
     };
-    let edit = shown.map(|_| {
-        theme::button(th, "drive-edit", th.tr("Edit"), Tone::Secondary)
-            .on_press(|s: &mut State| s.drive_edit())
-    });
-    out.push(head(th, &path, meta, edit.into_iter().collect()));
+    let edit = shown
+        .filter(|_| !drive.history && !drive.files_open)
+        .map(|_| theme::button(th, "drive-edit", th.tr("Edit"), Tone::Secondary).on_press(State::drive_edit));
+    out.push(head(th, title, subtitle, edit.into_iter().collect()));
+    out.push(tabs(s, th));
     out.extend(error(s, th));
+    if drive.files_open {
+        out.push(
+            col()
+                .key("drive-files")
+                .w_full()
+                .children(paths(&drive.files).into_iter().map(|path| {
+                    parts::nav_row(th, &path, path == drive.path, None)
+                        .key(format!("drive-file-{path}"))
+                        .on_press(move |s: &mut State| s.drive_pick(path.clone()))
+                })),
+        );
+        return out;
+    }
+    if drive.history {
+        out.push(history(s, th));
+        return out;
+    }
     match shown {
         None => out.push(text::para(th, th.tr("Reading…"), text::READ).key("drive-loading").color(th.ink3)),
         Some((_, _, text)) if text.trim().is_empty() => out.push(
@@ -389,7 +684,7 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
         ),
         Some((path, revision, src)) => {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (theme::key(th), &drive.captain, path, revision, src.len()).hash(&mut hasher);
+            (theme::key(th), &drive.captain, path, revision, src).hash(&mut hasher);
             let (theme, src) = (*th, src.clone());
             out.push(rune::memo("drive-text", hasher.finish(), move || {
                 col()
@@ -398,6 +693,41 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
                     .child(crate::thread::markdown::view(&theme, &src, false, None))
             }));
         }
+    }
+    if let Some((_, rev, _)) = shown.filter(|(_, rev, _)| *rev > 0) {
+        let mut summary = col().grow(1.).min_w(0.).shrink().gap(3.).child(
+            text::line(
+                th,
+                localized!(th, "Revision {rev}", "Revisión {rev}"),
+                brand::geist(15., 500., 23.),
+            )
+            .color(th.ink),
+        );
+        if let Some(file) = drive.files.iter().find(|f| f.path == path && f.revision == *rev) {
+            let who = th.tr(by(file.actor));
+            let when = crate::machines::ago(s.language(), s.sidebar.now(), file.at);
+            summary = summary.child(
+                text::para(
+                    th,
+                    localized!(th, "Updated by {who} · {when}", "Actualizó {who} · {when}"),
+                    brand::geist(13., 400., 20.),
+                )
+                .color(th.ink3),
+            );
+        }
+        out.push(
+            row()
+                .w_full()
+                .center_y()
+                .min_h(70.)
+                .gap(13.)
+                .border_sides(glass::TOP, palette(th).border)
+                .child(summary)
+                .child(
+                    theme::button(th, "drive-history-open", th.tr("History"), Tone::Secondary)
+                        .on_press(State::drive_history),
+                ),
+        );
     }
     out
 }
