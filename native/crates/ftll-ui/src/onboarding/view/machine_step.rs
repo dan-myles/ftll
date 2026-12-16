@@ -216,7 +216,14 @@ pub(super) fn page(s: &State, th: &Theme) -> Page {
                 .key("machine-joined")
                 .w_full()
                 .gap(14.)
-                .child(text::para(th, fact_text(th, joined), brand::BODY).color(th.ink)),
+                .child(text::para(th, fact_text(th, joined), brand::BODY).color(th.ink))
+                .children(outside.then(|| {
+                    if ob.pairing.is_some() {
+                        invitation(s, th)
+                    } else {
+                        row().child(create(th, ob.pairing_ask.busy(), false))
+                    }
+                })),
             localized!(th, "Open fleet map", "Abrir mapa de la flota"),
         )
     } else if outside && ob.pairing.is_some() {

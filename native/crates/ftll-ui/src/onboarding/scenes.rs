@@ -710,7 +710,8 @@ pub fn accounts_browser(s: &mut State) {
 }
 
 pub fn machines_joined(s: &mut State) {
-    machines_lan(s);
+    // The user has requested a fresh invitation for the next machine.
+    machines_pairing(s);
     s.onboarding.online_machines = Some(2);
     s.onboarding.settle(Step::Machines, "forge joined");
 }

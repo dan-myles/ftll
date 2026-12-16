@@ -1571,7 +1571,21 @@ fn satellite_links_hide_the_invitation_and_expire_before_copy() {
             ..
         }))
     ));
-    let (mut joined, _) = runtime(super::scenes::machines_joined);
+    let (mut joined, rec) = runtime(super::scenes::machines_joined);
+    let fresh = joined.state.onboarding.pairing.take().unwrap();
+    joined.update(|_, _| {});
+    joined.frame(1. / 60.);
+    assert!(joined.find("pairing-copy").is_none());
+    joined.click("machine-add");
+    joined.frame(1. / 60.);
+    let request = rec.id_of(|c| {
+        matches!(
+            c,
+            Command::Machine(ftll_protocol::machine::Command::DevicePair { .. })
+        )
+    });
+    reply(&mut joined, request, Reply::Pairing { pairing: fresh });
+    assert!(joined.find("pairing-copy").is_some() && joined.state.onboarding.waiting_for_machine());
     enter(&mut joined);
     assert!(joined.state.machines.open && !joined.state.onboarding.open);
     assert_eq!(joined.state.fleet.tab, crate::fleet::Tab::Map);

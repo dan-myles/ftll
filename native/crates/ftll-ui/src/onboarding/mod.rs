@@ -243,9 +243,9 @@ impl Onboarding {
     }
 
     fn active_invitation(&self) -> Option<&Pairing> {
-        self.pairing
-            .as_ref()
-            .filter(|p| p.expires > now_ms() && self.joined_machine().is_none())
+        // A join clears the redeemed link. The next one is usable even
+        // while the previous machine's confirmation stays on screen.
+        self.pairing.as_ref().filter(|p| p.expires > now_ms())
     }
 
     /// Poll only while there is an invitation that could still be redeemed.
