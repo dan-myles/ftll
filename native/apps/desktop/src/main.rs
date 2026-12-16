@@ -172,6 +172,10 @@ fn inspect_desktop(window: &rune::WindowHandle) {
         );
     }
     let label = app.dockTile().badgeLabel();
+    let visible = app
+        .occlusionState()
+        .contains(objc2_app_kit::NSApplicationOcclusionState::Visible);
+    eprintln!("ftll-desktop: visible {visible}");
     eprintln!(
         "ftll-desktop: Dock {}",
         label.as_deref().map_or_else(|| "clear".into(), |s| s.to_string())

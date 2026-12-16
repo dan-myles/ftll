@@ -31,6 +31,10 @@ pub(super) async fn capture(desktop: &mut Desktop, key: &str, name: &str) {
         // Covered windows still process input but may never present another
         // frame. Keep the live tree here and render the visual scenes separately.
         let tree = desktop.call("tree", json!({"window":"main"})).await;
+        println!(
+            "Native {name} frame {} at animation time {}",
+            tree["frame"], tree["tree"]["anim_t"]
+        );
         let path = Path::new(&dir).join(format!("construct-{name}.json"));
         std::fs::write(path, serde_json::to_vec_pretty(&tree["tree"]).unwrap()).unwrap();
     }
@@ -225,7 +229,12 @@ async fn route_an_idea_and_review_the_brief() {
         .await
         .unwrap();
     capture(&mut desktop, "chief-brief-read", "catch-up").await;
-    activate(&mut desktop, "chief-brief-read").await;
+    if std::env::var_os("FTLL_CHECK_BRIEF_POINTER").is_some() {
+        desktop.dock("1").await;
+        check_read_target(&mut desktop).await;
+    } else {
+        activate(&mut desktop, "chief-brief-read").await;
+    }
     desktop.wait("main", "brief-construct").await;
     capture(&mut desktop, "decision-diagram-0", "brief").await;
     activate(&mut desktop, "brief-review-decision").await;
@@ -257,4 +266,58 @@ async fn route_an_idea_and_review_the_brief() {
     assert_eq!(answer, "Wait for review");
     println!("Construct received only the second choice, {answer}");
     desktop.quit().await;
+}
+
+/// Repeat the pointer path in an exposed desktop window. Escape returns
+/// to the conversation without dismissing the brief.
+async fn check_read_target(desktop: &mut Desktop) {
+    for pass in 1..=3 {
+        desktop.wait("main", "chief-brief-read").await;
+        let mut initial = None;
+        let mut last = None;
+        let (frame, rect) = timeout(WAIT, async {
+            loop {
+                let snapshot = desktop.call("tree", json!({"window":"main"})).await;
+                let frame = snapshot["frame"].as_u64().unwrap();
+                let button = snapshot["tree"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["key"] == "chief-brief-read" && e["exiting"] != true)
+                    .unwrap();
+                let rect = &button["rect"];
+                let target = &button["target"];
+                let alpha = button["opacity"].as_f64().unwrap();
+                if initial.is_none() {
+                    println!(
+                        "Read {pass} started on frame {frame}, rect {rect}, target {target}, opacity {alpha}"
+                    );
+                    initial = Some(frame);
+                }
+                last = Some((frame, rect.clone(), target.clone(), alpha));
+                if alpha >= 0.99 && (target.is_null() || target == rect) {
+                    return (frame, rect.clone());
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Read failed to settle, last sample {last:?}"));
+        let x = rect[0].as_f64().unwrap() + rect[2].as_f64().unwrap() / 2.;
+        let y = rect[1].as_f64().unwrap() + rect[3].as_f64().unwrap() / 2.;
+        desktop
+            .call("input", json!({"window":"main","type":"click","x":x,"y":y}))
+            .await;
+        desktop.wait("main", "queue-brief-page").await;
+        let after = desktop.call("tree", json!({"window":"main"})).await;
+        println!(
+            "Read {pass} pointer at ({x:.1}, {y:.1}) on frame {frame} opened the brief on frame {}",
+            after["frame"]
+        );
+        if pass < 3 {
+            desktop
+                .call("input", json!({"window":"main","type":"key","name":"Escape"}))
+                .await;
+        }
+    }
 }

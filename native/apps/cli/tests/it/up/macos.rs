@@ -130,6 +130,9 @@ impl Desktop {
                         .map(|n| n.parse::<i64>().unwrap())
                         .collect();
                 }
+                if line.starts_with("ftll-desktop: visible ") {
+                    println!("Initial {line}");
+                }
                 if line == "ftll-desktop: Dock clear" {
                     return (menu, frame);
                 }
@@ -181,9 +184,12 @@ impl Desktop {
         .unwrap_or_else(|_| panic!("desktop never printed {wanted}"));
     }
 
-    async fn dock(&mut self, expected: &str) {
+    pub(super) async fn dock(&mut self, expected: &str) {
         timeout(WAIT, async {
             while let Some(line) = self.log.next_line().await.unwrap() {
+                if line.starts_with("ftll-desktop: visible ") {
+                    println!("Desktop pid {:?}, {line}", self.child.id());
+                }
                 if let Some(label) = line.strip_prefix("ftll-desktop: Dock ") {
                     assert_eq!(label, expected);
                     println!("AppKit Dock label {label}");

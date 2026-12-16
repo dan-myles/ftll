@@ -194,6 +194,36 @@ fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts
     assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-proto");
 }
 
+/// A click on the drawn control must reach it before the transition settles.
+/// Runtime::click would first finish the animation and hide a stale hit area.
+#[test]
+fn read_opens_the_brief_at_its_painted_position_during_a_screen_change() {
+    for frames in [4, 9, 36] {
+        let (mut rt, _) = runtime(|s| {
+            scenes::catch_up(s);
+            s.select("t-copy".into());
+        });
+        rt.click("chief-open");
+        for _ in 0..frames {
+            rt.frame(1. / 60.);
+        }
+        let (rect, opacity) = rt.presented("chief-brief-read").expect("Read is drawn");
+        let [x, y, w, h] = rect;
+        let (x, y) = (x + w / 2., y + h / 2.);
+        assert!(
+            opacity > 0. && x < 1440. && y < 900.,
+            "frame {frames}, {rect:?} at {opacity}"
+        );
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(
+            rt.find("queue-brief-page").is_some(),
+            "Read missed on frame {frames} at {rect:?}"
+        );
+    }
+}
+
 #[test]
 fn today_opens_idea_activity_and_undo_targets_the_selected_route() {
     let (mut rt, sent) = runtime(scenes::today);
