@@ -161,6 +161,118 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
     calls.pop().unwrap()
 }
 
+fn receipt(output: &str) -> u64 {
+    let receipt: serde_json::Value = serde_json::from_str(output).unwrap();
+    assert_eq!(receipt["received"], true);
+    receipt["idea"].as_u64().unwrap()
+}
+
+async fn ideas(
+    root: &Path,
+    up: &Up,
+    app: &mut Client,
+    watch: &mut Client,
+    thread: &ThreadId,
+    lead: &ThreadId,
+    model: &str,
+) {
+    let site = project(app, root, "website").await;
+    let ledger = project(app, root, "ledger").await;
+    for id in [&site, &ledger] {
+        enable(app, watch, id, model, model, model).await;
+    }
+
+    let prompt = "Idea: add a dark mode toggle to the website. \
+        Send this idea to the right swarm for planning. Report the receipt only.";
+    let script = json!([
+        {"t":0.2,"key":"chief-open","wait_s":60},
+        {"t":0.4,"type":"move","key":"chief-title","wait_s":60},
+        {"t":0.6,"focus_key":"composer-input","wait_s":60},
+        {"t":0.7,"type":"type","text":prompt,"every":0.005},
+        {"t":1.6,"type":"key","name":"Enter"},
+        {"t":2.0,"type":"mark","name":"done"}
+    ]);
+    desktop(root, up, script).await;
+    let run = gateway_reply(app, thread, &["ftll_commander"]).await.0;
+    let log = transcript(app, thread).await;
+    let messages: Vec<_> = log
+        .items
+        .iter()
+        .filter(|i| i.run.as_ref() == Some(&run))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|i| matches!(&i.body, TurnItemBody::UserMessage { text, .. } if text.contains(prompt)))
+    );
+    let website = messages
+        .iter()
+        .find_map(|item| match &item.body {
+            TurnItemBody::Tool {
+                name,
+                input,
+                output: Some(output),
+                ..
+            } if name == "ftll_commander" && input["action"] == "idea" => Some(receipt(output)),
+            _ => None,
+        })
+        .expect("idea from chat");
+    // A different thread submits through OpenCode's MCP link. Its own project
+    // is colors, so it must find the owner from the text.
+    let csv = "Use ftll_commander exactly once with action idea and text \
+        'Export ledger entries as CSV'. Report the receipt only.";
+    let both = "Submit exactly 'Make website and ledger notifications consistent' once with \
+        ftll_commander action idea. Give no repo hint. Report the receipt only.";
+    let accounts = receipt(&ask(app, lead, csv, "ftll_commander", "idea").await);
+    let unclear = receipt(&ask(app, thread, both, "ftll_commander", "idea").await);
+    // Inspect the persistent origin. A lead can consume its inbox before the
+    // test sees the pending message, and a receipt alone says nothing about routing.
+    {
+        let db = rusqlite::Connection::open_with_flags(
+            root.join("data/commander/commander.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let deliveries = |id| {
+            db.prepare("SELECT project FROM hub_inbox WHERE origin = ?1")
+                .unwrap()
+                .query_map([format!("idea:{id}")], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        assert_eq!(deliveries(website), [site.as_str()]);
+        assert_eq!(deliveries(accounts), [ledger.as_str()]);
+        assert!(deliveries(unclear).is_empty());
+    }
+    assert_eq!(state(app, chief::Command::Snapshot).await.today.ideas_today, 2);
+    let mut observer = client(up, root).await;
+    observer.request(Request::SubscribeQueue).await.unwrap();
+    let StreamItem::Queue(q) = observer.next_item().await else {
+        panic!("Inbox")
+    };
+    let asks: Vec<_> = q.entries.iter().filter(|e| e.key.starts_with("idea:")).collect();
+    let [ask] = asks.as_slice() else {
+        panic!("one choice")
+    };
+    assert_eq!(ask.key, format!("idea:{unclear}"));
+    for name in ["website", "ledger"] {
+        assert!(ask.options.iter().any(|o| o.contains(name)));
+    }
+    ask.decision_card
+        .clone()
+        .unwrap()
+        .check(Some(&ask.title), &ask.options)
+        .unwrap();
+    app.command(Command::Queue(queue::Command::Answer {
+        entry: ask.key.clone(),
+        answer: queue::Answer::Dismiss,
+    }))
+    .await
+    .unwrap();
+    println!("Chat reached website and MCP reached ledger. The shared idea asked once and reached neither.");
+}
+
 async fn limits(app: &mut Client, thread: &ThreadId, project: &ProjectId, model: &str, target: &ThreadId) {
     // The real Today turn spent tokens. Twenty reservations alone use the entire daily
     // budget, so even the smaller of these two requests must stop before dispatch.
@@ -520,7 +632,7 @@ async fn desktop(root: &Path, up: &Up, script: serde_json::Value) {
     .unwrap();
     assert!(
         output.status.success(),
-        "Inbox: {}",
+        "Desktop script: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 }
@@ -673,9 +785,10 @@ async fn construct_delegates_with_limits_and_dreams() {
     let today = ask(&mut app, &thread, prompt, "ftll_chief", "today").await;
     assert!(today.contains("running") && today.contains("online"), "{today}");
     println!("Construct answered from Today.");
-    enable(&mut app, &mut watch, &project, &model, &model, &model).await;
+    let lead = enable(&mut app, &mut watch, &project, &model, &model, &model).await;
     limits(&mut app, &thread, &project, &model, &target.id).await;
     delegate(&mut app, &mut watch, &thread, &project, &model).await;
+    ideas(&root, &up, &mut app, &mut watch, &thread, &lead, &model).await;
     pause(&mut app, &thread, &project).await;
     approve(&root, &up, &mut app, &thread, &target.id).await;
     nightly(&mut app, &mut watch, &scratch, &model).await;
