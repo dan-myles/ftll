@@ -41,9 +41,9 @@ thread ids, never the conversation) and asks the agent to redact only secrets.
   that moment (its status and its backend's last health line).
 - The conversation is never attached.
 
-**Dedup.** A report in the same repository with the same cause, or a title that shares at least 60% of its words with an open issue's (word
-overlap, after dropping short and common words) is added to that issue as another report, and the
-reply names it. Its workaround becomes a comment marked as one. The duplicate check and the write
+**Dedup.** In the same repository, a report joins an open issue if their causes match or their
+titles share at least 60% of their words after dropping short and common words. The reply names
+the issue. Its workaround becomes a comment marked as one. The duplicate check and the write
 run in one transaction under the construct's lock, so two agents reporting at once end on one issue.
 
 **Rate.** A thread files at most 6 reports and comments in 10 minutes. Past that, the tool says so
@@ -116,24 +116,24 @@ issues span every project and machine.
 - **A Board task.** "Make a task" on an issue's page makes it a task on the Board of the project
   that first hit it. The task is titled `Issue #N: …`, with the intent, the details quoted and the
   workaround in its body, and labelled `issue` plus the issue's tags. The Board commits
-  the task and the issue link together. A second press or a resend lands on the same task. The issue shows `Board task #N`,
-  and once that task is done, the page offers to close the issue.
+  the task and the issue link together. A second press or a resend lands on the same task.
+  The issue shows `Board task #N`. When the task is done, the page offers to close the issue.
 
 ### Automatic cleanup
 
-Construct, the Chief of Staff, groups reports by repository. A checkout without a known remote uses its project id.
+Construct groups reports by repository. A checkout without a known remote uses its project id.
 A matching title or a matching cause joins the open issue. Each new reporting thread raises its
 priority one step. P0 and P1 qualify for cleanup, as do three independent reports. Lower priorities
 stay in the digest. Reports about spending or architectural changes go straight to a decision.
 The card links the evidence and explains what each choice changes. Only a person can answer.
 
-Automatic cleanup defaults to on. The Chief must be running. Pause holds new work. If the
-project swarm is asleep, the Chief asks once to activate cleanup for that repository. The card
+Automatic cleanup defaults to on. Construct must be running. Pause holds new work. If the
+project swarm is asleep, Construct asks once to activate cleanup for that repository. The card
 lists the waiting issues and daily cap. Approval covers future reports. Declining turns automatic
-cleanup off. The Chief creates the project swarm with the goal "fix the friction agents report"
+cleanup off. Construct creates the project swarm with the goal "fix the friction agents report"
 when it first has work. An existing swarm keeps its goal. Each accepted issue gets one
 low-priority Board task and one project-owned batch. Its single worker gets a fresh worktree and
-the usual PR review. Cleanup admits at most two starts per repo per UTC day, within the Chief's
+the usual PR review. Cleanup admits at most two starts per repo per UTC day, within Construct's
 own limits. A budget decision can defer work or leave it for manual triage. It cannot raise a cap.
 
 Construct records the assignment before dispatch. Replay uses the same task and batch.
