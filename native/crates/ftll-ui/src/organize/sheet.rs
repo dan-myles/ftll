@@ -14,7 +14,7 @@ pub(crate) fn sheet(th: &Theme, key: &'static str, title: &str) -> El {
         .w(552. - 2. * space::X6)
         .padding(28. - space::X6)
         .gap(21.)
-        .child(text::para(th, title, brand::geist(24., 480., 36.)).color(brand::palette(th).foreground))
+        .child(text::para(th, title, brand::SHEET_TITLE).color(brand::palette(th).foreground))
 }
 
 pub(crate) fn actions(th: &Theme) -> El {
@@ -44,7 +44,7 @@ pub(crate) fn field(
         .min_h(44.)
         .px(14.)
         .py(11.)
-        .radius(7.)
+        .radius(brand::RADIUS_INPUT)
         .fill(p.well)
         .border(1., p.input)
         .single_line()

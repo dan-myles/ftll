@@ -255,7 +255,7 @@ fn hook_review(s: &State, th: &Theme, dialog: &super::Publish, hooks: &ftll_prot
                 .gap(3.)
                 .px(16.)
                 .py(14.)
-                .radius(7.)
+                .radius(brand::RADIUS_INPUT)
                 .fill(p.well)
                 .border(1., p.border)
                 .child(crate::git::actions_view::hook_list(s, th, hooks))

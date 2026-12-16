@@ -142,10 +142,11 @@ pub mod radius {
     pub const CARD: f32 = PIXEL;
     pub const FLOAT: f32 = CONTROL;
     pub const STAGE: f32 = PIXEL;
-    pub const SCALE: [f32; 4] = [
+    pub const SCALE: [f32; 5] = [
         PIXEL,
         CONTROL,
         super::brand::RADIUS_CARD,
+        super::brand::RADIUS_INPUT,
         super::brand::RADIUS_SHEET,
     ];
     /// Round ends on switches, counters and other compact indicators.
