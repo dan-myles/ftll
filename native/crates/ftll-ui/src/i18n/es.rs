@@ -1184,7 +1184,6 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "Satellite" => "Satélite",
         "Viewer" => "Visor",
         "You are here" => "Estás aquí",
-        "Relay" => "Relé",
         "Fit" => "Ajustar",
         "Zoom in" => "Acercar",
         "Zoom out" => "Alejar",
