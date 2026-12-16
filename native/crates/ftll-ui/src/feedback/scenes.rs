@@ -149,7 +149,7 @@ fn report(machine: &str, branch: &str, revision: &str, ago: i64) -> Report {
         project: ProjectId("p-ftll".into()),
         machine: MachineId(machine.into()),
         backend: "opencode".into(),
-        model: Some("GPT-5.4".into()),
+        model: Some("GPT-6.3".into()),
         captain: None,
         health: "Online".into(),
         checkout: Some(Checkout {

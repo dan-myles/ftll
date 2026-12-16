@@ -387,8 +387,8 @@ fn cleanup_control(s: &State, th: &Theme, issue: &Summary) -> El {
         .map_or(issue.project.as_str(), |p| p.name.as_str());
     let label = localized!(
         th,
-        "Automatic cleanup for {name}",
-        "Corrección automática para {name}"
+        "Automatic cleanup in {name} · repo setting",
+        "Corrección automática en {name} · ajuste del repositorio"
     );
     let mut line = row()
         .w_full()
