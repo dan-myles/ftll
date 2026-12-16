@@ -130,7 +130,7 @@ pub struct GitStatus {
     /// The folder the thread works in.
     pub workspace: String,
     pub worktree: bool,
-    /// `false` when the folder is not in a git repository; everything below is then empty.
+    /// `false` when Git could not read the checkout or any member of a group.
     pub repo: bool,
     /// The checked-out branch; `None` when HEAD is detached or the repository has no commits.
     pub branch: Option<String>,
@@ -157,6 +157,20 @@ pub struct GitStatus {
     /// Commits on HEAD that `base` doesn't have: what a pull request would carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ahead_of_base: Option<u32>,
+    /// In layout order for a grouped thread. Ordinary checkouts use the fields above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkouts: Vec<CheckoutStatus>,
+}
+
+/// One member of a grouped workspace, from the same read as the aggregate counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckoutStatus {
+    /// Relative to the thread root, as in [`Repository::folder`].
+    pub folder: String,
+    pub repo: bool,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub changed: u32,
 }
 
 impl GitStatus {
