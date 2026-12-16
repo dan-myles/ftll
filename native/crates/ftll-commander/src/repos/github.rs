@@ -1,37 +1,36 @@
-//! The one GitHub API client (docs/REPOS.md §2.5): every REST and GraphQL call FTLL makes goes
-//! through the commander's, so every machine and app shares its cache and its budget.
-//!
-//! - **Conditional requests.** Each GET's `etag` and `last-modified` are kept with its body; the
-//!   next GET of that URL sends them, and a 304 (free when authenticated) returns the kept body.
-//! - **Serial.** One request at a time.
-//! - **Backoff as GitHub says.** On a 403 or 429 that is a limit: `retry-after` seconds, else until
-//!   `x-ratelimit-reset` when `x-ratelimit-remaining` is 0, else a minute, doubling each time it
-//!   happens again, to half an hour. Until then every call answers [`Error::Limited`] at once
-//!   without asking GitHub: nothing retries in a loop.
-//! - **The budget** (remaining, limit, reset, and any wait) is on show through [`GitHub::budget`].
+//! Shared GitHub request gateway for the Construct. Reads may share a flight.
+//! Publication checks and mutations always get their own request.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+mod cache;
+mod policy;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use ftll_protocol::Millis;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::{OnceCell, Semaphore};
+
+use cache::{Cache, Entry, Key};
+use policy::Policy;
+pub use policy::{Class, Resource};
 
 /// Where GitHub's API is.
 pub const API: &str = "https://api.github.com";
 /// The longest one request may take.
 const DEADLINE: Duration = Duration::from_secs(30);
 /// Bodies kept for conditional requests, and their total size.
-const CACHE_ENTRIES: usize = 512;
 const CACHE_BYTES: usize = 16 * 1024 * 1024;
-/// The wait when GitHub limits without saying how long, doubling to [`WAIT_MAX`].
-const WAIT_FIRST: Duration = Duration::from_secs(60);
-const WAIT_MAX: Duration = Duration::from_secs(30 * 60);
 
 /// Why a call gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// GitHub limited us: nothing is sent until `until` (Unix ms).
+    /// GitHub limited us: try again at `until` (Unix ms).
     #[error("GitHub asked FTLL to wait until {until}")]
     Limited { until: Millis },
     #[error("GitHub answered {status}: {message}")]
@@ -47,7 +46,7 @@ pub struct Budget {
     pub limit: Option<u64>,
     /// When the budget refills (Unix ms).
     pub reset: Option<Millis>,
-    /// Nothing goes to GitHub before this (Unix ms).
+    /// Background work waits until this (Unix ms).
     pub waiting_until: Option<Millis>,
     /// Limits in a row, for the doubling wait.
     pub strikes: u32,
@@ -55,53 +54,44 @@ pub struct Budget {
     pub authenticated: bool,
 }
 
-struct Kept {
-    at: std::time::Instant,
-    etag: Option<String>,
-    modified: Option<String>,
-    body: Arc<Value>,
-    size: usize,
+/// Where the token comes from: called before each request, so a token set later is used.
+pub type Token = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+type Answer = Result<Arc<Value>, Error>;
+type Flight = OnceCell<Answer>;
+type Flights = HashMap<(Key, u64, bool), Weak<Flight>>;
+
+#[derive(Default)]
+struct Account {
+    policy: Mutex<Policy>,
+    revision: AtomicU64,
 }
 
 #[derive(Default)]
-struct Cache {
-    entries: HashMap<String, Kept>,
-    order: VecDeque<String>,
-    bytes: usize,
+struct Accounts {
+    active: Option<(Key, bool)>,
+    by_key: HashMap<Key, Arc<Account>>,
 }
 
-impl Cache {
-    fn put(&mut self, key: String, kept: Kept) {
-        if let Some(old) = self.entries.remove(&key) {
-            self.bytes -= old.size;
-            self.order.retain(|k| k != &key);
-        }
-        self.bytes += kept.size;
-        self.entries.insert(key.clone(), kept);
-        self.order.push_back(key);
-        while self.entries.len() > CACHE_ENTRIES || self.bytes > CACHE_BYTES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(gone) = self.entries.remove(&oldest) {
-                self.bytes -= gone.size;
-            }
-        }
-    }
+struct Request {
+    account: Arc<Account>,
+    scope: Key,
+    class: Class,
+    resource: Resource,
+    url: String,
+    token: Option<String>,
+    payload: Option<Value>,
 }
-
-/// Where the token comes from: called before each request, so a token set later is used.
-pub type Token = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 pub struct GitHub {
     base: Mutex<String>,
     http: reqwest::Client,
     token: Mutex<Token>,
-    serial: tokio::sync::Mutex<()>,
-    cache: Mutex<Cache>,
-    budget: Mutex<Budget>,
-    /// Requests that reached GitHub, for tests and the doctor.
-    sent: std::sync::atomic::AtomicU64,
+    slots: Semaphore,
+    cache: Cache,
+    accounts: Mutex<Accounts>,
+    flights: Mutex<Flights>,
+    sent: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -127,14 +117,6 @@ async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-fn header(response: &reqwest::Response, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
-}
-
 impl GitHub {
     pub fn new(token: Token) -> GitHub {
         GitHub {
@@ -145,259 +127,289 @@ impl GitHub {
                 .build()
                 .unwrap_or_default(),
             token: Mutex::new(token),
-            serial: tokio::sync::Mutex::new(()),
-            cache: Mutex::default(),
-            budget: Mutex::default(),
-            sent: Default::default(),
+            slots: Semaphore::new(8),
+            cache: Cache::default(),
+            accounts: Mutex::default(),
+            flights: Mutex::default(),
+            sent: AtomicU64::new(0),
         }
     }
 
-    /// Takes its token from `token` from now on.
+    pub(super) fn persistent(data: &std::path::Path) -> Self {
+        Self {
+            cache: Cache::new(data.join("github.sqlite")),
+            ..Self::new(Arc::new(|| None))
+        }
+    }
+
     pub fn set_token(&self, token: Token) {
         *lock(&self.token) = token;
     }
 
     #[doc(hidden)]
-    /// For tests: talk to `base` (a fake GitHub) with `token`.
+    /// For tests, talk to a fake GitHub.
     pub fn point_at(&self, base: &str, token: Token) {
         *lock(&self.base) = base.trim_end_matches('/').to_owned();
-        *lock(&self.token) = token;
+        self.set_token(token);
     }
 
     pub fn budget(&self) -> Budget {
-        lock(&self.budget).clone()
+        let accounts = lock(&self.accounts);
+        let Some((scope, authenticated)) = accounts.active else {
+            return Budget::default();
+        };
+        lock(&accounts.by_key[&scope].policy).budget(authenticated, ftll_store::now())
     }
 
-    /// Requests that reached GitHub since the commander started.
-    pub fn sent(&self) -> u64 {
-        self.sent.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    fn waiting(&self, now: Millis) -> Option<Millis> {
-        lock(&self.budget).waiting_until.filter(|until| *until > now)
-    }
-
-    /// `GET {path}` (`/user/repos?per_page=100`), conditional on what an earlier GET of it gave.
-    pub async fn get(&self, path: &str) -> Result<Arc<Value>, Error> {
-        let _turn = self.serial.lock().await;
+    pub(crate) fn interval_scale(&self) -> Millis {
+        let accounts = lock(&self.accounts);
+        let Some((scope, _)) = accounts.active else {
+            return 1;
+        };
+        let policy = lock(&accounts.by_key[&scope].policy);
         let now = ftll_store::now();
-        if let Some(until) = self.waiting(now) {
-            return Err(Error::Limited { until });
-        }
-        let token = self.token().await;
-        let url = format!("{}{path}", lock(&self.base));
-        // Fine-grained tokens share a prefix. A new account needs its own cache entries.
-        use sha2::{Digest, Sha256};
-        let identity = Sha256::digest(token.as_deref().unwrap_or_default().as_bytes());
-        let key = format!("{identity:x}\0{url}");
-        let mut request = self.request(reqwest::Method::GET, &url, token.as_deref());
-        if let Some(kept) = lock(&self.cache).entries.get(&key) {
-            if let Some(etag) = &kept.etag {
-                request = request.header("if-none-match", etag);
-            } else if let Some(modified) = &kept.modified {
-                request = request.header("if-modified-since", modified);
-            }
-        }
-        let response = self.send(request).await?;
-        self.note(&response);
-        match response.status().as_u16() {
-            304 => lock(&self.cache)
-                .entries
-                .get(&key)
-                .map(|kept| kept.body.clone())
-                .ok_or_else(|| Error::Http {
-                    status: 304,
-                    message: "not modified, but nothing was kept".into(),
-                }),
-            200..=299 => {
-                let (etag, modified) = (header(&response, "etag"), header(&response, "last-modified"));
-                let bytes = body(response).await?;
-                let body: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Http {
-                    status: 200,
-                    message: format!("not JSON: {e}"),
-                })?;
-                let body = Arc::new(body);
-                if etag.is_some() || modified.is_some() {
-                    lock(&self.cache).put(
-                        key,
-                        Kept {
-                            at: std::time::Instant::now(),
-                            etag,
-                            modified,
-                            body: body.clone(),
-                            size: bytes.len(),
-                        },
-                    );
-                }
-                Ok(body)
-            }
-            status => Err(self.refused(status, response, now).await),
-        }
+        policy
+            .scale(Resource::Core, now)
+            .max(policy.scale(Resource::Graphql, now))
     }
 
-    /// A GraphQL query: one request for what would be many REST calls (PR status of many
-    /// branches). Not cached: GitHub answers POSTs in full.
+    pub fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    pub async fn get(&self, path: &str) -> Answer {
+        self.get_for(Class::Interactive, path).await
+    }
+
+    pub(crate) async fn get_for(&self, class: Class, path: &str) -> Answer {
+        let request = self.request(class, path, None).await;
+        if class == Class::Action {
+            return self.send(&request, None).await;
+        }
+        self.read(request, true).await
+    }
+
+    /// Publication preflights and mutations must never join an earlier read.
     pub async fn graphql(&self, query: &str, variables: Value) -> Result<Value, Error> {
-        self.graphql_request(query, variables, None).await
+        self.graphql_for(Class::Interactive, query, variables).await
     }
 
-    /// Identical background reads share one result for a minute. A manual refresh replaces it.
+    pub(crate) async fn graphql_for(
+        &self,
+        class: Class,
+        query: &str,
+        variables: Value,
+    ) -> Result<Value, Error> {
+        let request = self
+            .request(
+                class,
+                "/graphql",
+                Some(json!({ "query": query, "variables": variables })),
+            )
+            .await;
+        if class == Class::Watch && query.trim_start().starts_with("query") {
+            return self.read(request, true).await.map(|v| (*v).clone());
+        }
+        let result = self.send(&request, None).await;
+        if query.trim_start().starts_with("mutation") {
+            // Even a lost response may have changed the repository.
+            self.cache.invalidate(request.scope).await;
+            request.account.revision.fetch_add(1, Ordering::Release);
+        }
+        result.map(|v| (*v).clone())
+    }
+
+    /// A manual refresh replaces the snapshot shared by background readers.
     pub(super) async fn read_graphql(
         &self,
         query: &str,
         variables: Value,
         fresh: bool,
     ) -> Result<Value, Error> {
-        self.graphql_request(query, variables, Some(fresh)).await
-    }
-
-    async fn graphql_request(
-        &self,
-        query: &str,
-        variables: Value,
-        read: Option<bool>,
-    ) -> Result<Value, Error> {
-        let _turn = self.serial.lock().await;
-        let now = ftll_store::now();
-        if let Some(until) = self.waiting(now) {
-            return Err(Error::Limited { until });
-        }
-        let token = self.token().await;
-        let url = format!("{}/graphql", lock(&self.base));
-        let key = read.map(|_| {
-            use sha2::{Digest, Sha256};
-            let identity = Sha256::digest(token.as_deref().unwrap_or_default().as_bytes());
-            format!("{identity:x}\0{url}\0{query}\0{variables}")
-        });
-        if read == Some(false)
-            && let Some(key) = &key
-            && let Some(kept) = lock(&self.cache).entries.get(key)
-            && kept.at.elapsed() < Duration::from_secs(60)
-        {
-            return Ok(kept.body.as_ref().clone());
-        }
+        let class = if fresh { Class::Interactive } else { Class::Watch };
         let request = self
-            .request(reqwest::Method::POST, &url, token.as_deref())
-            .json(&serde_json::json!({ "query": query, "variables": variables }));
-        let response = self.send(request).await?;
-        self.note(&response);
-        match response.status().as_u16() {
-            200..=299 => {
-                let bytes = body(response).await?;
-                let body: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Http {
-                    status: 200,
-                    message: format!("not JSON: {e}"),
-                })?;
-                if body["errors"]
-                    .as_array()
-                    .is_some_and(|errors| errors.iter().any(|e| e["type"] == "RATE_LIMITED"))
-                {
-                    let mut budget = lock(&self.budget);
-                    let until = budget.reset.filter(|at| *at > now).unwrap_or(now + 60_000);
-                    budget.waiting_until = Some(until);
-                    return Err(Error::Limited { until });
-                }
-                if let Some(key) = key
-                    && body.get("errors").is_none()
-                {
-                    let size = bytes.len() + key.len();
-                    lock(&self.cache).put(
-                        key,
-                        Kept {
-                            at: std::time::Instant::now(),
-                            etag: None,
-                            modified: None,
-                            body: Arc::new(body.clone()),
-                            size,
-                        },
-                    );
-                }
-                Ok(body)
-            }
-            status => Err(self.refused(status, response, now).await),
-        }
+            .request(
+                class,
+                "/graphql",
+                Some(json!({ "query": query, "variables": variables })),
+            )
+            .await;
+        self.read(request, fresh).await.map(|v| (*v).clone())
     }
 
-    /// The token now. Reading it can block (the secret store, `gh`), so off the async workers.
+    /// Reading the secret store or gh can block.
     pub(crate) async fn token(&self) -> Option<String> {
         let source = lock(&self.token).clone();
         tokio::task::spawn_blocking(move || source()).await.ok().flatten()
     }
 
-    fn request(&self, method: reqwest::Method, url: &str, token: Option<&str>) -> reqwest::RequestBuilder {
-        let mut request = self
-            .http
-            .request(method, url)
+    async fn request(&self, class: Class, path: &str, payload: Option<Value>) -> Request {
+        let token = self.token().await;
+        let base = lock(&self.base).clone();
+        let scope: Key = Sha256::new()
+            .chain_update(&base)
+            .chain_update([0])
+            .chain_update(token.as_deref().unwrap_or_default())
+            .finalize()
+            .into();
+        let account = {
+            let mut accounts = lock(&self.accounts);
+            accounts.active = Some((scope, token.is_some()));
+            accounts.by_key.entry(scope).or_default().clone()
+        };
+        let resource = if payload.is_some() {
+            Resource::Graphql
+        } else if path.starts_with("/search/") {
+            Resource::Search
+        } else {
+            Resource::Core
+        };
+        Request {
+            account,
+            scope,
+            class,
+            resource,
+            url: format!("{base}{path}"),
+            token,
+            payload,
+        }
+    }
+
+    async fn read(&self, request: Request, fresh: bool) -> Answer {
+        let mut hash = Sha256::new()
+            .chain_update(request.scope)
+            .chain_update(&request.url);
+        if let Some(payload) = &request.payload {
+            hash.update(payload.to_string());
+        }
+        let key: Key = hash.finalize().into();
+        let revision = request.account.revision.load(Ordering::Acquire);
+        let flight = {
+            let mut flights = lock(&self.flights);
+            flights.retain(|_, f| f.strong_count() != 0);
+            let slot = flights.entry((key, revision, fresh)).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let flight = Arc::new(OnceCell::new());
+                *slot = Arc::downgrade(&flight);
+                flight
+            })
+        };
+        flight
+            .get_or_init(|| async {
+                let now = ftll_store::now();
+                let cached = self.cache.get(request.scope, key, now).await;
+                if !fresh
+                    && let Some(entry) = &cached.entry
+                    && now - entry.at < 60_000 * self.interval_scale()
+                    && let Ok(value) = serde_json::from_slice(&entry.body)
+                {
+                    return Ok(Arc::new(value));
+                }
+                self.send(&request, Some((key, cached))).await
+            })
+            .await
+            .clone()
+    }
+
+    async fn send(&self, request: &Request, cached: Option<(Key, cache::Snapshot)>) -> Answer {
+        let slot = self.slots.acquire().await.expect("GitHub slots stay open");
+        let mut builder = if let Some(payload) = &request.payload {
+            self.http.post(&request.url).json(payload)
+        } else {
+            let mut get = self.http.get(&request.url);
+            if let Some(entry) = cached.as_ref().and_then(|(_, s)| s.entry.as_ref()) {
+                if let Some(etag) = &entry.etag {
+                    get = get.header("if-none-match", etag);
+                } else if let Some(modified) = &entry.modified {
+                    get = get.header("if-modified-since", modified);
+                }
+            }
+            get
+        };
+        builder = builder
             .header("accept", "application/vnd.github+json")
             .header("x-github-api-version", "2022-11-28");
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
+        if let Some(token) = &request.token {
+            builder = builder.bearer_auth(token);
         }
-        lock(&self.budget).authenticated = token.is_some();
-        request
-    }
 
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Error> {
-        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        request
+        let policy = &request.account.policy;
+        let jitter = getrandom::u32().unwrap_or_default() % 5000;
+        let generation =
+            lock(policy).admit(request.resource, request.class, ftll_store::now(), jitter.into())?;
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        let response = builder
+            .timeout(DEADLINE)
             .send()
             .await
-            .map_err(|e| Error::Unreachable(e.to_string()))
-    }
-
-    /// Keeps what GitHub said about the budget; a success ends any run of limits.
-    fn note(&self, response: &reqwest::Response) {
-        let number = |name: &str| header(response, name).and_then(|v| v.parse::<u64>().ok());
-        let mut budget = lock(&self.budget);
-        if let Some(remaining) = number("x-ratelimit-remaining") {
-            budget.remaining = Some(remaining);
-        }
-        if let Some(limit) = number("x-ratelimit-limit") {
-            budget.limit = Some(limit);
-        }
-        if let Some(reset) = number("x-ratelimit-reset") {
-            budget.reset = Some(i64::try_from(reset).unwrap_or(i64::MAX).saturating_mul(1000));
-        }
-        if response.status().is_success() || response.status().as_u16() == 304 {
-            budget.strikes = 0;
-            budget.waiting_until = None;
-        }
-    }
-
-    /// A refusal: a limit sets the wait (as the module says); anything else is an HTTP error.
-    async fn refused(&self, status: u16, response: reqwest::Response, now: Millis) -> Error {
-        let retry_after = header(&response, "retry-after").and_then(|v| v.parse::<u64>().ok());
-        let remaining = header(&response, "x-ratelimit-remaining").and_then(|v| v.parse::<u64>().ok());
-        let bytes = body(response).await.unwrap_or_default();
-        let message = String::from_utf8_lossy(&bytes[..bytes.len().min(16 * 1024)]).into_owned();
-        let limited = status == 429
-            || (status == 403
-                && (retry_after.is_some() || remaining == Some(0) || message.contains("rate limit")));
-        if !limited {
-            let message = serde_json::from_str::<Value>(&message)
-                .ok()
-                .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or(message);
-            return Error::Http { status, message };
-        }
-        let mut budget = lock(&self.budget);
-        let doubled = WAIT_FIRST
-            .saturating_mul(1u32 << budget.strikes.min(5))
-            .min(WAIT_MAX);
-        let until = match (retry_after, remaining, budget.reset) {
-            (Some(secs), _, _) => {
-                now.saturating_add(i64::try_from(secs).unwrap_or(i64::MAX).saturating_mul(1000))
-            }
-            (None, Some(0), Some(reset)) if reset > now => reset,
-            _ => now + i64::try_from(doubled.as_millis()).unwrap_or(i64::MAX / 2),
-        };
-        budget.strikes = budget.strikes.saturating_add(1);
-        budget.waiting_until = Some(until);
-        tracing::warn!(
+            .map_err(|e| Error::Unreachable(e.to_string()))?;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        lock(policy).observe(request.resource, &headers, status, ftll_store::now());
+        let bytes = body(response).await;
+        let raw = bytes.as_deref().unwrap_or_default();
+        let parsed = serde_json::from_slice::<Value>(raw);
+        let now = ftll_store::now();
+        lock(policy).settle(
+            generation,
             status,
-            until,
-            "GitHub limited FTLL; nothing goes to it until then"
-        );
-        Error::Limited { until }
+            &headers,
+            raw,
+            request.payload.as_ref().and(parsed.as_ref().ok()),
+            now,
+        )?;
+        drop(slot);
+        let bytes = bytes?;
+        if status == 304 {
+            let Some((
+                key,
+                cache::Snapshot {
+                    revision,
+                    entry: Some(mut entry),
+                },
+            )) = cached
+            else {
+                return Err(Error::Http {
+                    status,
+                    message: "GitHub returned 304 without a cached response".into(),
+                });
+            };
+            entry.at = now;
+            let value = parse(status, serde_json::from_slice(&entry.body))?;
+            self.cache.put(request.scope, key, revision, entry).await;
+            return Ok(value);
+        }
+        if !(200..300).contains(&status) {
+            let message = parsed
+                .as_ref()
+                .ok()
+                .and_then(|v| v["message"].as_str())
+                .map_or_else(
+                    || String::from_utf8_lossy(&bytes[..bytes.len().min(16 * 1024)]).into_owned(),
+                    |s| s.chars().take(4096).collect(),
+                );
+            return Err(Error::Http { status, message });
+        }
+        let value = parse(status, parsed)?;
+        if let Some((key, snapshot)) = cached
+            && (request.payload.is_none() || value.get("errors").is_none())
+        {
+            let header = |name: &str| headers.get(name)?.to_str().ok().map(str::to_owned);
+            let entry = Entry {
+                at: now,
+                etag: header("etag"),
+                modified: header("last-modified"),
+                body: bytes,
+            };
+            self.cache.put(request.scope, key, snapshot.revision, entry).await;
+        }
+        Ok(value)
     }
+}
+
+fn parse(status: u16, parsed: serde_json::Result<Value>) -> Answer {
+    parsed.map(Arc::new).map_err(|e| Error::Http {
+        status,
+        message: format!("not JSON: {e}"),
+    })
 }

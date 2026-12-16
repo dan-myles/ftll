@@ -2,7 +2,7 @@
 //! Every outward step checks both the local lease and fresh host evidence.
 
 use super::*;
-use crate::repos::{self, carry, mirror::git};
+use crate::repos::{self, carry, github::Class, mirror::git};
 use candidate::Index;
 use ftll_protocol::autopilot::{Activity, Response, Step};
 use ftll_protocol::hub::outbox::{Level, Notice, NoticeId};
@@ -39,7 +39,7 @@ async fn fresh(c: &Commander, w: &Work) -> StepResult<Observation> {
     if !w.check(c).await {
         return Err(Outcome::Later);
     }
-    match observe::read(&c.repos().github, &w.binding, w.started).await {
+    match observe::read(&c.repos().github, &w.binding, w.started, Class::Action).await {
         observe::Read::Open(v) if w.check(c).await => Ok(v),
         observe::Read::Closed => Err(Outcome::Check),
         _ => Err(Outcome::Later),
@@ -59,7 +59,11 @@ impl Work {
             return Err(Outcome::Later);
         }
         // A read after the call, including on a lost response, establishes the result.
-        let _ = c.repos().github.graphql(query, json!({"input":input})).await;
+        let _ = c
+            .repos()
+            .github
+            .graphql_for(Class::Action, query, json!({"input":input}))
+            .await;
         Ok(())
     }
 

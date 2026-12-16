@@ -115,7 +115,7 @@ fn opt_in_and_answers_survive_restart_and_inflight_reads_cannot_undo_pause() {
     )
     .unwrap();
     control(&mut core, &"resume".into(), on, false).unwrap();
-    finish(&mut core, &b, revision, Some(Read::Closed)).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Closed), 1).unwrap();
     let (_, revision) = due(&core);
     control(
         &mut core,
@@ -132,10 +132,10 @@ fn opt_in_and_answers_survive_restart_and_inflight_reads_cannot_undo_pause() {
         false,
     )
     .unwrap();
-    finish(&mut core, &b, revision, Some(Read::Closed)).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Closed), 1).unwrap();
     for _ in 0..3 {
         let (_, revision) = due(&core);
-        finish(&mut core, &b, revision, Some(Read::Incomplete)).unwrap();
+        finish(&mut core, &b, revision, Some(Read::Incomplete), 1).unwrap();
         core.set_clock(Some(core.now() + 10 * MINUTE));
     }
     let questions = entries(&core).unwrap();
@@ -143,7 +143,7 @@ fn opt_in_and_answers_survive_restart_and_inflight_reads_cannot_undo_pause() {
     assert!(questions[0].detail.contains("https://github.com/org/app/pull/42"));
     queue_answer(&mut core, &questions[0].key, queue::Answer::Dismiss).unwrap();
     let (_, revision) = due(&core);
-    finish(&mut core, &b, revision, Some(Read::Incomplete)).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Incomplete), 1).unwrap();
     assert!(entries(&core).unwrap().is_empty());
     let running = job(core.conn(), &thread).unwrap().unwrap();
     assert_eq!(
@@ -500,7 +500,7 @@ fn a_crash_after_acceptance_charges_one_turn_and_a_late_reply_cannot_resume_it()
     core.conn()
         .execute("UPDATE autopilot_delivery SET due=NULL", [])
         .unwrap();
-    finish(&mut core, &b, revision, Some(Read::Open(failing()))).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Open(failing())), 1).unwrap();
     let claim = ledger::next(&core).unwrap().unwrap();
     assert!(claim.work.current(&core).unwrap());
     wake(&core, &thread);
@@ -572,7 +572,7 @@ fn the_review_digest_survives_restart_even_before_the_construct_has_a_session() 
             .execute("UPDATE autopilot_delivery SET due=NULL", [])
             .unwrap();
         let (b, revision) = due(&core);
-        finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+        finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
         let claim = ledger::next(&core).unwrap().unwrap();
         assert!(!claim.work.merge && claim.work.cause.is_none());
         work::finish(&mut core, &claim.work, work::Outcome::Ready).unwrap();
@@ -621,7 +621,7 @@ fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
     let mut view = failing();
     view.causes.remove(0);
     let (b, revision) = due(&core);
-    finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
     let claim = ledger::next(&core).unwrap().unwrap();
     assert!(ledger::settle(&mut core, &claim.work, Some(1234)).unwrap());
     let mut candidate = Candidate {
@@ -660,14 +660,14 @@ fn approving_a_large_fix_survives_restart_but_cannot_follow_a_moving_head() {
     )
     .unwrap();
     let (_, revision) = due(&core);
-    finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Open(view.clone())), 1).unwrap();
     let resumed = ledger::next(&core).unwrap().unwrap();
     assert_eq!(crate::chief::guard::tokens(core.conn(), 101).unwrap(), (1234, 0));
     assert!(job(core.conn(), &thread).unwrap().unwrap().reviews["check/ci/tests"].approved);
     work::finish(&mut core, &resumed.work, work::Outcome::Check).unwrap();
     view.head = "e".repeat(40);
     let (_, revision) = due(&core);
-    finish(&mut core, &b, revision, Some(Read::Open(view))).unwrap();
+    finish(&mut core, &b, revision, Some(Read::Open(view)), 1).unwrap();
     let updated = job(core.conn(), &thread).unwrap().unwrap();
     assert!(updated.reviews.is_empty());
     assert_eq!(updated.turns, 1);
