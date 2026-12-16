@@ -1,6 +1,7 @@
 //! FTLL / Desktop, 00 Brand guide. The launch and both app icons keep their night colours.
 
 mod palette;
+pub(super) use palette::NIGHT;
 pub use palette::{Palette, palette};
 
 use std::sync::OnceLock;
@@ -145,7 +146,13 @@ pub fn maya(_th: &Theme, size: f32) -> El {
 }
 
 pub fn app_icon(size: f32, beta: bool) -> El {
-    let p = if beta { artwork!("beta") } else { artwork!("app") };
+    let p = match (beta, size) {
+        (false, _) => artwork!("app"),
+        (true, ..=16.) => artwork!("beta-16"),
+        (true, ..=32.) => artwork!("beta-32"),
+        (true, ..=64.) => artwork!("beta-64"),
+        (true, _) => artwork!("beta"),
+    };
     image(p)
         .size(size, size)
         .label(if beta { "FTLL Beta" } else { "FTLL" })

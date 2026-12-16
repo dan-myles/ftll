@@ -49,7 +49,7 @@ pub struct Palette {
     pub chart_5: Color,
 }
 
-pub(super) static NIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(true));
+pub(in crate::theme) static NIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(true));
 static LIGHT: LazyLock<Palette> = LazyLock::new(|| resolve(false));
 
 pub fn palette(th: &Theme) -> &'static Palette {

@@ -7,6 +7,12 @@ use super::Theme;
 
 const TNUM: &str = "'tnum' 1";
 
+/// ThreadRow, GroupHead and TitleBar in Paper.
+pub const LIST_TITLE: TextStyle = super::brand::geist(14., 400., 19.);
+pub const LIST_STRONG: TextStyle = super::brand::geist(14., 500., 19.);
+pub const LIST_META: TextStyle = super::brand::mono(12., 400., 17.);
+pub const GROUP: TextStyle = super::brand::geist(13., 500., 17.);
+pub const BAR_TITLE: TextStyle = super::brand::geist(13., 500., 20.);
 /// Rows, meta, controls.
 pub const UI: TextStyle = TextStyle::new(13.0, 470.0).lh(20.0).features(TNUM);
 /// Names, the selected row, buttons.

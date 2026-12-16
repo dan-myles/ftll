@@ -14,7 +14,7 @@ use rune::{El, ScrollSpec, col, el, row, text_input};
 use super::{ago, fleet};
 use crate::app::State;
 use crate::theme::parts::{Look, Tone};
-use crate::theme::{self, Status, Theme, dither, glass, icon, parts, size, space, text};
+use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text};
 
 /// A tile's width: three across a wide main column, two in a narrow one.
 const TILE: f32 = size::MACHINE;
@@ -145,7 +145,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     col()
                         .w_full()
                         .px(space::X8)
-                        .pt(space::X8)
+                        .pt(space::X4)
                         .pb(space::X4)
                         .items_center()
                         .child(body),
@@ -1093,27 +1093,4 @@ fn backend_name(id: &str) -> &str {
         "opencode" => "OpenCode",
         other => other,
     }
-}
-
-/// The rail's Machines button: lit while the screen shows.
-pub fn rail_button(s: &State, th: &Theme) -> El {
-    let on = s.machines.open;
-    let base = el()
-        .key("rail-machines")
-        .role("button")
-        .help(th.tr("Machines"))
-        .label(th.tr("Machines"))
-        .expanded(on)
-        .focusable(true)
-        .hit()
-        .size(size::ICON_BUTTON, size::ICON_BUTTON)
-        .center()
-        .border(1., th.line_strong);
-    let base = if on {
-        base
-    } else {
-        theme::motion::hover(base, th.hover)
-    };
-    base.child(icon::icon(&icon::SERVER, if on { th.on_action } else { th.ink2 }))
-        .on_press(State::toggle_machines)
 }

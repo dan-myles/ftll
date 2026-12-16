@@ -133,8 +133,8 @@ pub fn field(s: &State, th: &Theme) -> El {
     motion::hover(
         row()
             .w_full()
-            .h(size::ROW)
-            .pl(space::X2)
+            .h(size::ROW_TWO)
+            .pl(size::LIST_INSET)
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
@@ -145,10 +145,10 @@ pub fn field(s: &State, th: &Theme) -> El {
     )
     .child(icon::icon(&icon::SEARCH, th.ink2))
     .child(
-        text_input(&s.sidebar.search.query, th.text(text::UI))
+        text_input(&s.sidebar.search.query, th.text(text::LIST_TITLE))
             .key("sidebar-search")
             .label(th.tr("Search threads"))
-            .placeholder(th.tr("Search"), th.ink)
+            .placeholder(th.tr("Search"), th.ink3)
             .color(th.ink)
             .single_line()
             .grow(1.0)

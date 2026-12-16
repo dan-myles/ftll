@@ -62,20 +62,14 @@ pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
         .pl(threads::INDENT)
         .pr(space::X2)
         .center_y()
-        .child(text::caption(th, name).shrink())
+        .child(text::clipped(th, name, text::GROUP).color(th.ink3).shrink())
         .child(rune::el().grow(1.0))
 }
 
 /// Height of the project heading above each group.
 pub const HEADER: f32 = 28.0;
 
-/// A group's header. By project it is a row of its own, a step stronger than its threads: the
-/// folder in the icon column, the name in ink, how many wait (amber) and how many there are
-/// (quiet); under the pointer the counts give way to the project's menu and a + for a new
-/// thread. A press folds the group away; a secondary press opens the menu. By time it is a
-/// small muted label.
-/// A group's header: the project's name, quiet, with its menu and + under the pointer; by time,
-/// the time.
+/// A project or group header keeps its count until the pointer reveals its actions.
 pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     let title = match &group.of {
         Head::When(w) => th.tr(w.title()).to_owned(),
@@ -105,7 +99,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             .hover_group()
             .w_full()
             .h(size::ROW)
-            .pl(space::X2)
+            .pl(threads::INDENT)
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
@@ -117,7 +111,12 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             })
             // A group's one cue beside a project's header: its glyph, as quiet as the name.
             .child(icon::small(&icon::LIST_TREE, th.ink3))
-            .child(text::caption(th, title).grow(1.0).shrink())
+            .child(
+                text::clipped(th, title, text::GROUP)
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
+            )
             .child(
                 icon_button(th, button_key, th.tr("Group actions"), more(th.ink2))
                     .group_opacity(0.0, 1.0)
@@ -134,22 +133,26 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
             .key(group.key())
             .w_full()
             .h(size::ROW)
-            .pl(space::X2)
+            .pl(threads::INDENT)
             .center_y()
-            .child(text::caption(th, title).grow(1.0).shrink());
+            .child(
+                text::clipped(th, title, text::GROUP)
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
+            );
     };
     let mark = match &group.of {
         Head::Project { icon: Some(mark), .. } => crate::organize::identity::mark(*mark, th),
-        _ => icon::small(&icon::FOLDER, th.ink3),
+        _ => icon::small(&icon::GIT_BRANCH, th.ink3),
     };
     let collapsed = s.sidebar.collapsed.contains(&id);
     let waiting = group.waiting;
-    // Folded away, it says how many it holds; open, the rows say it.
     let counts = row()
         .gap(space::X2)
         .center_y()
         .group_opacity(1.0, 0.0)
-        .children(collapsed.then(|| text::figure(th, group.len.to_string())));
+        .child(text::line(th, group.len.to_string(), text::LIST_META).color(th.ink3));
     let threads = thread_count(th, group.len);
     let label = match waiting {
         0 => format!("{title}, {threads}"),
@@ -185,8 +188,8 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
     .child(mark)
-    .child(text::caption(th, title).color(th.ink2).shrink())
-    .child(rune::el().grow(1.0).h(1.0).fill(th.line))
+    .child(text::clipped(th, title, text::GROUP).color(th.ink3).shrink())
+    .child(rune::el().grow(1.0))
     .child(counts);
     let actions = row()
         .key(format!("project-actions-{id}"))

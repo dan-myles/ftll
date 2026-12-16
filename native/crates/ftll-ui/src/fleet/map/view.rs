@@ -523,6 +523,8 @@ fn card_size(kind: Kind, width: f32) -> [f32; 2] {
 fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
     let commander = p.kind == Kind::Commander;
     let size_of = card_size(p.kind, width);
+    // The inspector narrows the ring. Keep the hub name in view beside its avatar.
+    let compact = commander && size_of[0] < CARD[0];
     let selected = s.fleet.map.selected.as_ref() == Some(&p.node);
     let runs = p
         .machine
@@ -546,7 +548,7 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
         _ => parts::mark(th, if p.online { Status::Online } else { Status::Offline }),
     };
     let figure: Option<El> = runs.map(|n| {
-        if commander {
+        if commander && !compact {
             theme::instrument::number(th, n as usize, theme::instrument::INDEX, th.ink)
         } else {
             text::figure(th, n.to_string()).color(th.ink2)
@@ -577,14 +579,17 @@ fn card(s: &State, th: &Theme, p: &Placed, centre: [f32; 2], width: f32) -> El {
         .hit()
         .absolute(centre[0] - size_of[0] / 2.0, centre[1] - size_of[1] / 2.0)
         .size(size_of[0], size_of[1])
-        .px(space::X3)
+        .px(if compact { space::X2 } else { space::X3 })
         .py(space::X2 + if commander { 2.0 } else { 0.0 })
         .gap(space::X1)
         .child(
             row()
                 .w_full()
-                .gap(space::X2)
+                .gap(if compact { space::X1 } else { space::X2 })
                 .center_y()
+                .children(
+                    commander.then(|| ftll_design::theme::brand::construct(th, 24.).key("map-construct")),
+                )
                 .child(lead)
                 .child(
                     text::clipped(

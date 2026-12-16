@@ -1865,7 +1865,14 @@ fn the_rail_highlight_retargets_in_flight_and_rests_on_the_selected_button() {
                 "{mid:?} -> {next:?} -> {inbox:?}"
             );
         }
-        for button in ["rail-inbox", "rail-threads", "rail-settings", "rail-machines"] {
+        for button in [
+            "rail-inbox",
+            "rail-threads",
+            "rail-swarms",
+            "rail-issues",
+            "rail-settings",
+            "rail-machines",
+        ] {
             if button != "rail-inbox" {
                 rt.click(button);
             }

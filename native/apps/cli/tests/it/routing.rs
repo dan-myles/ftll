@@ -622,6 +622,77 @@ async fn third_threads(sat: &ftll_testkit::fleet::Satellite) -> Vec<Thread> {
     }
 }
 
+/// The real desktop against a disposable fleet, with a scripted satellite and no model account.
+/// Search opens the same thread in the title bar. The map keeps the pinned Construct visible.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e/frame.sh"]
+async fn desktop_frame_opens_a_search_hit_as_a_tab_and_inspects_its_machine() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (_, thread) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let id = thread.id;
+    client
+        .command(Command::ThreadRename {
+            thread: id.clone(),
+            title: "Quartz rendering".into(),
+        })
+        .await
+        .unwrap();
+
+    let script = serde_json::json!([
+        {"t": 0.1, "type": "move", "key": format!("thread-{id}"), "wait_s": 60},
+        {"t": 0.2, "key": "rail-search"},
+        {"t": 0.3, "focus_key": "sidebar-search", "wait_s": 60},
+        {"t": 0.4, "type": "type", "text": "quartz", "every": 0.01},
+        {"t": 0.6, "key": format!("hit-{id}"), "wait_s": 60},
+        {"t": 0.8, "type": "move", "key": format!("title-of-{id}"), "wait_s": 60},
+        {"t": 1.0, "key": "sidebar-toggle"},
+        {"t": 1.1, "type": "move", "key": format!("tab-{id}"), "wait_s": 60},
+        {"t": 1.4, "type": "mark", "name": "before"},
+        {"t": 1.6, "key": "sidebar-toggle"},
+        {"t": 1.9, "key": "rail-machines", "wait_s": 60},
+        {"t": 2.2, "key": "fleet-tabs-Map", "wait_s": 60},
+        {"t": 2.6, "key": "map-node-m-sat-0", "wait_s": 60},
+        {"t": 3.5, "type": "mark", "name": "after"}
+    ]);
+    let (tabs, map) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    let tab = format!("tab-{id}");
+    assert!(
+        tabs.iter()
+            .any(|e| e["key"] == tab && e["label"] == "Quartz rendering" && e["inert"] != true)
+    );
+    for key in [
+        "chief-open",
+        "chief-mark",
+        "map-construct",
+        "machine-sat-0",
+        "map-side-close",
+    ] {
+        assert!(
+            map.iter().any(|e| e["key"] == key && e["inert"] != true),
+            "missing {key}"
+        );
+    }
+    // The inspector slides in. Its controls exist before they can be hit,
+    // so check the settled button at the final mark instead of moving to it mid-slide.
+    let close = map
+        .iter()
+        .find(|e| e["key"] == "map-side-close" && e["inert"] != true)
+        .unwrap();
+    let [x, y, w, h]: [f64; 4] = serde_json::from_value(close["rect"].clone()).unwrap();
+    assert!(
+        x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= 1180. && y + h <= 760.,
+        "{close}"
+    );
+    println!(
+        "Found Quartz rendering on sat-0, opened its tab, then inspected sat-0 beside the Construct hub."
+    );
+    fleet.stop().unwrap();
+}
+
 /// Start on the more recent of two conversations. Send once to move down the sidebar,
 /// then use the palette to send again and start a fresh thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

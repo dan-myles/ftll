@@ -13,8 +13,12 @@
 //! An icon names an action or a kind of thing (a folder, a branch, a terminal). It never carries
 //! state: status is a pixel mark (`parts::mark`), so the two registers stay apart.
 
+pub mod rail;
+
 use rune::{Color, El, Icon};
 
+/// A destination in the rail.
+pub const RAIL: f32 = 20.0;
 /// An icon on a row or a button: 16 pt.
 pub const SIZE: f32 = 16.0;
 /// An icon inside a line of meta text: 14 pt.
@@ -22,7 +26,7 @@ pub const SMALL: f32 = 14.0;
 /// A key's glyph (return, shift) inside a key cap or a button's key hint: the hint's text size.
 pub const KEY: f32 = 13.0;
 /// Every size an icon may be drawn at. Pixel marks (`size::MARK`) are the other icon role.
-pub const SIZES: [f32; 3] = [SIZE, SMALL, KEY];
+pub const SIZES: [f32; 4] = [SIZE, SMALL, KEY, RAIL];
 /// The stroke, in grid units (24 to the icon): 1.75, which is 1.17 pt at 16 pt and 1.02 pt at
 /// 14 pt. Lucide's own 2 read a little heavy beside Geist at 13 pt.
 pub const STROKE: &str = "1.75";
@@ -319,7 +323,7 @@ lucide!(
     r#"<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>"#
 );
 
-/// Every icon in the set, for the audit and the gallery.
+/// Every general-purpose icon, for the audit and the gallery.
 pub fn all() -> [&'static Icon; 56] {
     [
         // Swarms on the rail (B1)

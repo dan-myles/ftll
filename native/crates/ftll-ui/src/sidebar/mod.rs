@@ -337,7 +337,7 @@ pub(super) fn section_heading(
         .label(format!("{name}, {count}"))
         .hover_group()
         .w_full()
-        .pl(space::X2)
+        .pl(threads::INDENT)
         .pr(space::X1)
         .gap(space::X2)
         .center_y();
@@ -345,7 +345,7 @@ pub(super) fn section_heading(
     if style == SectionStyle::Plain {
         return col().w_full().pt(space::X3).pb(size::SECTION_GAP).child(
             base.h(size::ROW)
-                .child(text::line(th, name, text::UI).color(th.ink3).grow(1.0))
+                .child(text::line(th, name, text::GROUP).color(th.ink3).grow(1.0))
                 .children(actions),
         );
     }
@@ -359,7 +359,7 @@ pub(super) fn section_heading(
     let head = base
         .h(HEADING)
         .child(el().size(icon::SMALL, icon::SMALL).center().child(lead))
-        .child(text::line(th, name, text::SECTION).color(th.ink))
+        .child(text::line(th, name, text::GROUP).color(th.ink2))
         // Motion (A1): the count rolls as rows come and go.
         .child(motion::count(
             th,
@@ -368,7 +368,7 @@ pub(super) fn section_heading(
             text::READING,
             th.ink3,
         ))
-        .child(el().grow(1.0).h(1.).fill(th.line))
+        .child(el().grow(1.0))
         .children(actions);
     let head = if style == SectionStyle::Chevron {
         motion::hover(
@@ -570,7 +570,7 @@ thread_local! {
 
 /// Where the sidebar's toggle sits in the window, from its left edge: past the traffic lights,
 /// in the same place whether the sidebar is open or closed, so it never moves under the pointer.
-pub const TOGGLE_X: f32 = 86.0;
+pub const TOGGLE_X: f32 = 98.0;
 
 /// How wide the sidebar is inside its frame: the rail and the list.
 pub const INNER: f32 = size::RAIL + size::SIDEBAR;

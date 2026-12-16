@@ -9,7 +9,7 @@ use rune::{El, col, el, row};
 use super::threads::Glance;
 use super::{TOGGLE_X, projects, toggle};
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, radius, size, space, text};
 use ftll_design::theme::wallpaper;
 
 /// A tab's width: room for about 22 characters of title.
@@ -137,7 +137,7 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
         .center_y()
         .radius(radius::CONTROL);
     let base = if active {
-        glass::lit(th, base).checked(true)
+        parts::selected_row(th, base).checked(true)
     } else {
         motion::hover(base, th.hover).checked(false)
     };
@@ -151,7 +151,7 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
     base.on_press(move |s: &mut State| s.open_thread(open.clone()))
         .children(glance.and_then(|g| g.shows_mark().then(|| g.mark(th))))
         .child(
-            text::clipped(th, thread.title.clone(), text::UI)
+            text::clipped(th, thread.title.clone(), text::BAR_TITLE)
                 .color(if strong { th.ink } else { th.ink2 })
                 .grow(1.0)
                 .shrink(),

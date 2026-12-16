@@ -28,10 +28,10 @@ pub const FONT_LICENSE: &str = concat!(
     include_str!("../assets/fonts/jetbrainsmono-OFL.txt")
 );
 
-/// Where macOS draws the first traffic light, in window points: centred on the top bar's 48 pt
+/// Where macOS draws the first traffic light, in window points: centred on the top bar's 44 pt
 /// row (macOS 26 draws 14 pt buttons), and the close button centred on the rail's column below
-/// (`size::RAIL`, 44 pt: centre 22).
-pub const TRAFFIC_LIGHTS: (f32, f32) = (15.0, 17.0);
+/// (`size::RAIL`, 52 pt: centre 26).
+pub const TRAFFIC_LIGHTS: (f32, f32) = (19.0, 15.0);
 
 /// The macOS traffic lights' rects `[x, y, w, h]` for [`TRAFFIC_LIGHTS`]: three 14 pt discs on a
 /// 23 pt pitch (macOS 26, as `rune::Chrome` draws them under `--chrome`), so tests can check

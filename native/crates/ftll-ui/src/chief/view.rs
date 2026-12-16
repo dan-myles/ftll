@@ -22,45 +22,88 @@ fn status(s: &State) -> wire::State {
         .unwrap_or(wire::State::Off)
 }
 
-pub fn nav_version(s: &State) -> (bool, u8, bool) {
-    let waiting = s
-        .store
-        .queue
+/// Only the summary and the current state affect the pinned row. In particular,
+/// don't scan the thread list when the sidebar checks its memo key.
+pub fn nav_version(s: &State) -> (bool, u8, u32, usize) {
+    let state = s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state);
+    let running = s
+        .chief
+        .snapshot
         .as_ref()
-        .is_some_and(|q| q.entries.iter().any(|e| crate::queue::from_chief(s, e)));
-    (
-        s.chief_visible(),
-        s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state) as u8,
-        waiting,
-    )
+        .map_or(0, |snapshot| snapshot.today.running.iter().map(|(_, n)| *n).sum());
+    let waiting = s.store.queue.as_ref().map_or(0, |queue| {
+        queue
+            .entries
+            .iter()
+            .filter(|e| crate::queue::from_chief(s, e))
+            .count()
+    });
+    (s.chief_visible(), state as u8, running, waiting)
 }
 
 pub fn nav(s: &State, th: &Theme) -> El {
-    let (selected, _, waiting) = nav_version(s);
+    let (selected, _, running, waiting) = nav_version(s);
     let state = s.store.hubs.chief.as_ref().map_or(status(s), |p| p.state);
-    let mark = match state {
-        _ if waiting => Some(Status::Waiting),
-        wire::State::Working | wire::State::Starting => Some(Status::Running),
-        wire::State::NoHost | wire::State::Paused => Some(Status::Offline),
-        _ => None,
+    let mut line = match state {
+        wire::State::NoHost => localized!(th, "No host online", "Sin servidor en línea"),
+        wire::State::Paused => th.tr("Paused").into(),
+        wire::State::Starting => th.tr("Starting…").into(),
+        _ if running > 0 => localized!(th, "{running} running", "{running} en curso"),
+        wire::State::Working => th.tr("Working").into(),
+        _ => th.tr("Ready").into(),
     };
-    let tail = row()
-        .gap(space::X2)
+    if waiting > 0 {
+        line.push_str(&localized!(
+            th,
+            " · {waiting} waiting on you",
+            " · {waiting} pendientes"
+        ));
+    }
+    let name = th.tr("Construct");
+    let entry = row()
+        .key("chief-open")
+        .role("button")
+        .label(format!("{name}, {line}"))
+        .help(line.clone())
+        .focusable(true)
+        .hit()
+        .w_full()
+        .padding(space::X3)
+        .radius(brand::RADIUS_CARD)
+        .border(1., if selected { th.line_strong } else { th.line })
+        .gap(space::X3)
         .center_y()
-        .children(mark.map(|status| parts::mark(th, status)))
-        .children(
-            (state == wire::State::Paused)
-                .then(|| text::line(th, th.tr("Paused"), text::UI).color(palette(th).muted_foreground)),
+        .child(brand::construct(th, 22.).key("chief-mark"))
+        .child(
+            col()
+                .grow(1.)
+                .shrink()
+                .w(0.)
+                .gap(1.)
+                .child(text::line(th, name, text::LIST_STRONG).color(th.ink))
+                .child(text::clipped(th, line, text::FIGURE).color(if waiting > 0 {
+                    th.signal
+                } else {
+                    th.ink3
+                })),
         )
-        .children(s.keys.label("chief.open").map(|keys| {
-            text::line(th, keys, brand::mono(12., 400., 16.)).color(palette(th).muted_foreground)
-        }));
-    col().w_full().px(10.).py(space::X2).child(
-        parts::nav_row(th, th.tr("Construct"), selected, Some(tail))
-            .px(space::X3)
-            .key("chief-open")
-            .on_press(State::open_chief),
-    )
+        .children(
+            s.keys
+                .label("chief.open")
+                .map(|keys| text::line(th, keys, text::READING).color(th.ink3)),
+        )
+        .on_press(State::open_chief);
+    let entry = if selected {
+        entry.current(rune::Current::Page).fill(th.select)
+    } else {
+        motion::hover(entry.fill(th.base), th.hover)
+    };
+    col()
+        .w_full()
+        .px(size::LIST_MARGIN)
+        .pt(space::X1)
+        .pb(space::X2)
+        .child(entry)
 }
 
 fn compact(s: &State, width: f32) -> bool {

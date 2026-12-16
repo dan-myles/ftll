@@ -7,10 +7,10 @@ use crate::theme::{
     tint,
 };
 
-/// Square selection for lists, with the same edge as a selected thread.
+/// A selected list row shares the thread row’s fill and key radius.
 pub fn selected_row(th: &Theme, row: El) -> El {
     glass::lit(th, row)
-        .radius(radius::PIXEL)
+        .radius(radius::CONTROL)
         .border(1.0, th.line_strong)
 }
 
@@ -609,11 +609,10 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
         .label(label)
         .w_full()
         .h(size::THREAD_TWO)
-        .radius(radius::PIXEL)
-        .pl(space::X2)
-        .pr(space::X2)
+        .radius(radius::CONTROL)
+        .px(size::LIST_INSET)
         .items_start()
-        .pt((size::THREAD_TWO - 40.0) / 2.0)
+        .pt((size::THREAD_TWO - text::LIST_TITLE.line_height - 2. - text::LIST_META.line_height) / 2.0)
         .child(
             col()
                 .grow(1.0)
@@ -623,13 +622,25 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                 .child(
                     row()
                         .w_full()
-                        .h(24.0)
+                        .h(text::LIST_TITLE.line_height)
                         .gap(space::X2)
                         .center_y()
-                        .child(clipped(th, r.name, text::UI).color(th.ink).shrink())
+                        .child(
+                            clipped(
+                                th,
+                                r.name,
+                                if r.unread > 0 {
+                                    text::LIST_STRONG
+                                } else {
+                                    text::LIST_TITLE
+                                },
+                            )
+                            .color(th.ink)
+                            .shrink(),
+                        )
                         .child(el().grow(1.0))
                         .child(
-                            el().size(icon::SIZE, 24.0)
+                            el().size(icon::SIZE, text::LIST_TITLE.line_height)
                                 .center()
                                 .children(row_mark(th, r.status)),
                         ),
@@ -637,7 +648,8 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                 .child(
                     row()
                         .w_full()
-                        .h(16.0)
+                        .mt(2.)
+                        .h(text::LIST_META.line_height)
                         .center_y()
                         .child(text::figure(th, format!("{} {agents} · ", r.agents)))
                         .child(text::caption(th, standing).shrink().color(if waits {

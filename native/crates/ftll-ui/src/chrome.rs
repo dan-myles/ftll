@@ -6,7 +6,7 @@ use rune::{El, el, row};
 
 use crate::app::State;
 use crate::sidebar::{TOGGLE_X, tabs, toggle};
-use crate::theme::{Theme, icon, parts, size, space, text};
+use crate::theme::{Theme, glass, icon, parts, size, space, text};
 
 /// The bar, `window` points big.
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
@@ -50,12 +50,15 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // column, its left edge on the column's.
         bar = bar
             .child(
-                left.w(open_width).child(el().grow(1.0)).child(
-                    parts::icon_button(th, &icon::SQUARE_PEN, th.tr("New thread"))
-                        .key("brand-new-thread")
-                        .mr(space::X3)
-                        .on_press(|s: &mut State| s.new_thread_here()),
-                ),
+                left.w(open_width)
+                    .border_sides(glass::RIGHT, th.line)
+                    .child(el().grow(1.0))
+                    .child(
+                        parts::icon_button(th, &icon::PLUS, th.tr("New thread"))
+                            .key("brand-new-thread")
+                            .mr(space::X3)
+                            .on_press(|s: &mut State| s.new_thread_here()),
+                    ),
             )
             // Fleet UI: the Machines screen's own title row.
             .children(
@@ -116,7 +119,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         crate::chief::view::header(s, th, window)
                     } else if s.selected.is_none() {
                         row().px(space::X5).center_y().child(
-                            text::line(th, localized!(th, "Home", "Inicio"), text::READ_STRONG).color(th.ink),
+                            text::line(th, localized!(th, "Home", "Inicio"), text::BAR_TITLE).color(th.ink),
                         )
                     } else {
                         crate::thread::header(s, th, window, true)
