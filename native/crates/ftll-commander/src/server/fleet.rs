@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ftll_link::{IncomingRequest, Link, Payload};
 use ftll_protocol::machine::{Fleet, Scope};
-use ftll_protocol::{ErrorCode, Notification, Reply, RequestId, RpcError, StreamItem};
+use ftll_protocol::{Notification, Reply, RequestId, RpcError, StreamItem};
 use tokio::task::AbortHandle;
 
 use super::Commander;

@@ -441,7 +441,6 @@ pub fn place_crew(
     caller: &ThreadId,
     project: &ProjectId,
 ) -> Result<Option<MachineId>, RpcError> {
-    let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     let Some(captain) = captain_of(core.conn(), caller).map_err(RpcError::internal)? else {
         return Ok(None);
     };
@@ -456,7 +455,6 @@ pub fn place_for(
     captain: &CaptainId,
     project: &ProjectId,
 ) -> Result<Option<MachineId>, RpcError> {
-    let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     let Some(row) = load(core.conn(), captain).map_err(RpcError::internal)? else {
         return Ok(None);
     };
