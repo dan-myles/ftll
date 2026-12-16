@@ -426,14 +426,14 @@ fn chip(
     mid: [f32; 2],
 ) -> Option<El> {
     let rate = visible_rates(&s.fleet.map, link);
-    let words = route_words(th, route, link.rtt_ms);
+    let words = route_words(th, route, link.rtt_ms, ", ");
     let open = s.fleet.map.link.as_ref() == Some(&p.node);
     let figure = if rate > 0 {
         rate_words(rate)
     } else {
         route_chip(th, route, link.rtt_ms)
     };
-    let w = rune::text::measure(&figure, &[], th.text(text::CAPTION), None).0 + 2.0 * space::X2;
+    let w = rune::text::measure(&figure, &[], th.text(text::READING), None).0 + 2.0 * space::X2;
     let h = 20.0;
     let rect = s.fleet.map.rect;
     if !fits(mid, [w, h], [rect[2], rect[3]]) {
@@ -474,13 +474,13 @@ fn route_chip(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
     }
 }
 
-fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>) -> String {
+fn route_words(th: &Theme, route: Option<Route>, rtt: Option<u32>, separator: &str) -> String {
     let route = route.map_or(th.tr("Linked"), |r| th.tr(crate::machines::view::route_words(r)));
     match rtt {
         Some(ms) => localized!(
             th,
-            "{route}, {ms} ms round trip",
-            "{route}, {ms} ms de ida y vuelta"
+            "{route}{separator}{ms} ms round trip",
+            "{route}{separator}{ms} ms de ida y vuelta"
         ),
         None => route.to_owned(),
     }
@@ -833,7 +833,7 @@ fn link_card(s: &State, th: &Theme, node: &Node) -> El {
         .child(
             text::para(
                 th,
-                route_words(th, route, link.and_then(|l| l.rtt_ms)),
+                route_words(th, route, link.and_then(|l| l.rtt_ms), "\n"),
                 text::CAPTION,
             )
             .trace_name(text::CAPTION_TRACE)
