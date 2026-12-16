@@ -231,10 +231,14 @@ fn question(s: &State, th: &Theme, entry: &Entry, selected: Option<usize>) -> El
             .border(1., if checked { p.muted_foreground } else { p.border })
             .child(
                 el().size(16., 16.)
-                    .radius(8.)
+                    .radius(crate::theme::radius::PILL)
                     .border(1., p.muted_foreground)
                     .center()
-                    .children(checked.then(|| el().size(8., 8.).radius(4.).fill(p.foreground))),
+                    .children(checked.then(|| {
+                        el().size(8., 8.)
+                            .radius(crate::theme::radius::PILL)
+                            .fill(p.foreground)
+                    })),
             )
             .child(words);
         body = body.child(motion::hover(option, p.accent).on_press(move |s: &mut State| {
