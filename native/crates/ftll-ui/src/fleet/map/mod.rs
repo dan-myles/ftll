@@ -4,13 +4,14 @@
 //!
 //! - **Data**: the fleet snapshot for the nodes, and `fleet.flows` ([`ftll_protocol::flows`]) for
 //!   each link's route, round trip and rates, followed only while the Map shows.
-//! - **Motion**: dots travel each link at one steady speed, as many as its rate says, each with a
+//! - **Motion**: a busier lane carries more dots, moving faster. Each dot leaves a
 //!   short trail. Their places are a pure function of the map's clock, so nothing is kept per dot.
 //!   A burst (a rate that jumps) sends one pulse along the link. The camera eases to a selection.
-//!   The clock runs only while something flows, a pulse travels or the camera moves, and only
+//!   The clock runs only while something flows, a pulse travels or the layout moves, and only
 //!   while the Map shows; at rest nothing draws, and under Reduce Motion nothing moves and a
 //!   link's rate is a figure and a steady weight.
 
+mod motion;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -121,12 +122,16 @@ pub struct Map {
     /// The stage as last laid out, in window points: x, y, width, height.
     pub rect: [f32; 4],
     pub pulses: Vec<Pulse>,
-    /// Each link's last rates, to tell a burst from steady traffic.
-    last: BTreeMap<(Peer, FlowKind, bool), u64>,
+    ring: motion::Ring,
+    fit: motion::Fit,
+    /// Distance and rate at the last sample, per lane and direction.
+    last: BTreeMap<(Peer, FlowKind, bool), motion::Travel>,
     /// The sample last read, by its time.
     sample_at: Option<i64>,
     /// Whether `fleet.flows` is followed now.
     watching: bool,
+    /// Whether there was a traffic canvas on the preceding frame.
+    traffic: bool,
     /// The clock the traffic canvas paints at: set each frame without rebuilding the view.
     pub(crate) ticker: Ticker,
 }
@@ -168,15 +173,22 @@ impl Default for Map {
             clock: 0.0,
             rect: [0.0, 0.0, 960.0, 560.0],
             pulses: Vec::new(),
+            ring: motion::Ring::default(),
+            fit: motion::Fit::default(),
             last: BTreeMap::new(),
             sample_at: None,
             watching: false,
+            traffic: false,
             ticker: Ticker::default(),
         }
     }
 }
 
 impl Map {
+    pub(super) fn fleet_changed(&mut self) {
+        self.ring.dirty = true;
+    }
+
     /// The camera now: where a glide has reached, eased out.
     pub fn view(&self) -> ([f32; 2], f32) {
         let Some(g) = self.glide else {
@@ -228,11 +240,9 @@ pub fn you_name(s: &State) -> String {
         .map_or_else(|| s.tr("This app").to_owned(), |d| d.name.clone())
 }
 
-/// Every node, placed. The commander sits at the centre; machines, apps and this app lie on an
-/// ellipse around it in a stable order (machines, Boat machines, apps, this app, each by name), so
-/// a node that joins takes the next place and the others only ease along the ring. A fleet with
+/// The commander, then the ring in stable order by kind and name. A fleet with
 /// fewer than two machines keeps a ghost place for the next.
-pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
+fn nodes(s: &State) -> Vec<Placed> {
     let Some(fleet) = s.store.fleet.as_ref() else {
         return Vec::new();
     };
@@ -330,7 +340,17 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
         Kind::Commander => 5,
     };
     ring.sort_by(|a, b| (order(a.kind), &a.name).cmp(&(order(b.kind), &b.name)));
-    let n = ring.len().max(1) as f32;
+    ring.insert(0, commander);
+    ring
+}
+
+/// The same positions drive the nodes, curves, link readouts and particles.
+pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
+    let mut all = nodes(s);
+    let Some((commander, ring)) = all.split_first_mut() else {
+        return all;
+    };
+    let n = ring.len();
     // As wide as the stage allows with each card inside it, so links run long enough to read.
     let (rx, ry) = (
         (half[0] - CARD_HALF[0] - 40.0).max(half[0] * 0.45),
@@ -340,12 +360,10 @@ pub fn placed(s: &State, half: [f32; 2]) -> Vec<Placed> {
     let lift = 18.0;
     for (i, p) in ring.iter_mut().enumerate() {
         // From the right, clockwise, so two nodes sit either side of the commander.
-        let angle = (i as f32 + 0.5) / n * std::f32::consts::TAU - std::f32::consts::FRAC_PI_4;
-        p.at = [rx * angle.cos(), ry * angle.sin() - lift];
+        let [x, y] = s.fleet.map.ring.at(&p.node, i, n);
+        p.at = [rx * x, ry * y - lift];
     }
     commander.at = [0.0, -lift];
-    let mut all = vec![commander];
-    all.extend(ring);
     all
 }
 
@@ -393,7 +411,7 @@ fn node_of(peer: &Peer) -> Node {
 /// Follows `fleet.flows` while the Map shows; notes bursts in each new sample; and runs the
 /// clock while dots flow, a pulse travels or the camera glides.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let shown = shown(s);
+    let shown = tx.window_visible() && shown(s);
     if shown != s.fleet.map.watching {
         s.fleet.map.watching = shown;
         if let Some(outbox) = &s.outbox {
@@ -401,8 +419,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     let reduced = s.motion.reduced();
+    let map = &mut s.fleet.map;
+    let side = map.selected.is_some() || map.link.is_some();
+    let fitting = map.fit.step(side, now, reduced || !shown);
     if !shown || reduced || s.store.flows.is_none() {
-        let map = &mut s.fleet.map;
         map.pulses.clear();
         map.last.clear();
         map.sample_at = None;
@@ -411,10 +431,25 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         if !shown || reduced {
             map.glide = None;
-            return false;
+            map.traffic = false;
+            map.ring = motion::Ring::default();
+            return shown && fitting;
         }
     }
     let client = crate::machines::remote_commander(s).is_some();
+    let viewer = client
+        && s.store
+            .flows
+            .as_ref()
+            .is_some_and(|f| f.link(&Peer::Viewer).is_some());
+    if s.fleet.map.ring.dirty || viewer != s.fleet.map.ring.viewer || s.fleet.map.ring.order.is_empty() {
+        let placed = nodes(s);
+        let map = &mut s.fleet.map;
+        map.ring.viewer = viewer;
+        map.ring.arrange(placed, now);
+        map.pulses
+            .retain(|p| p.node.peer().is_some_and(|peer| map.ring.online.contains(&peer)));
+    }
     // A new sample: a kind whose rate at least triples sends a pulse.
     if let Some(flows) = s.store.flows.as_ref()
         && s.fleet.map.sample_at != Some(flows.at)
@@ -422,14 +457,15 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.fleet.map.sample_at = Some(flows.at);
         let mut last = BTreeMap::new();
         for link in &flows.links {
-            if link.peer == Peer::Viewer && !client {
+            if !s.fleet.map.ring.online.contains(&link.peer) {
                 continue;
             }
             for r in &link.rates {
                 for (bytes, out) in [(r.out_bytes, true), (r.in_bytes, false)] {
                     let key = (link.peer.clone(), r.kind, out);
-                    let before = s.fleet.map.last.get(&key).copied().unwrap_or(0);
-                    last.insert(key, bytes);
+                    let previous = s.fleet.map.last.get(&key);
+                    let before = previous.map_or(0, |lane| lane.bytes);
+                    last.insert(key, motion::Travel::sample(previous, bytes, now));
                     if bytes >= 4_096 && bytes >= before.saturating_mul(3) && before > 0 {
                         s.fleet.map.pulses.push(Pulse {
                             node: node_of(&link.peer),
@@ -447,7 +483,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let flowing = s.store.flows.as_ref().is_some_and(|f| {
         f.links
             .iter()
-            .any(|l| visible_rates(map, l) > 0 && (l.peer != Peer::Viewer || client))
+            .any(|l| visible_rates(map, l) > 0 && map.ring.online.contains(&l.peer))
     });
     map.pulses
         .retain(|p| now - p.start < PULSE && !map.hidden.contains(&p.kind));
@@ -458,45 +494,43 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let gliding = map.gliding();
     let settled = !gliding && map.glide.take().is_some();
-    let moving = flowing || !map.pulses.is_empty() || gliding;
+    let arranging = map.ring.step(now);
+    let traffic = flowing || !map.pulses.is_empty();
+    let stopped = map.traffic && !traffic;
+    map.traffic = traffic;
+    if stopped {
+        // Let the last dots fade away together. Ordinary samples and changes
+        // of speed never animate the layout.
+        tx.animated();
+    }
+    let moving = traffic || gliding || arranging || fitting;
     if moving {
         map.clock = now;
-        // Dots and pulses repaint their canvas alone; only a moving camera rebuilds the view.
+        // Dots and pulses repaint their canvas alone; only the camera and ring move the layout.
         map.ticker.set(now);
         tx.wake_at(now + 1.0 / 60.0);
     }
     // Paint the exact destination once, even if dots keep travelling.
-    gliding || settled
+    // Drop the last pulse from the live canvas when the link has gone quiet.
+    gliding || settled || arranging || fitting || stopped
 }
 
 impl State {
-    /// Opens `node` in the side card and eases the camera toward it.
+    /// Fit the whole fleet beside either inspector. Close returns to the full stage.
     pub fn map_select(&mut self, node: Option<Node>) {
         if node == Some(Node::Ghost) {
             self.pair_machine();
             return;
         }
         self.fleet.map.link = None;
-        let target = match &node {
-            Some(n) => {
-                let map = &self.fleet.map;
-                let half = [map.rect[2] / 2.0, map.rect[3] / 2.0];
-                placed(self, half).into_iter().find(|p| &p.node == n).map(|p| {
-                    let zoom = 1.25;
-                    // Left of centre, clear of the side card.
-                    ([-p.at[0] * zoom - half[0] * 0.18, -p.at[1] * zoom], zoom)
-                })
-            }
-            None => Some(([0.0, 0.0], 1.0)),
-        };
         self.fleet.map.selected = node;
-        if let Some(to) = target {
-            self.map_glide(to);
-        }
+        self.map_fit();
     }
 
     pub fn map_open_link(&mut self, node: Option<Node>) {
+        self.fleet.map.selected = None;
         self.fleet.map.link = node;
+        self.map_fit();
     }
 
     pub fn map_toggle_kind(&mut self, kind: FlowKind) {
@@ -576,7 +610,7 @@ impl State {
     pub fn map_wheel(&mut self, ev: &rune::WheelEvent) -> bool {
         let map = &self.fleet.map;
         let at = [
-            ev.x - map.rect[0] - map.rect[2] / 2.0,
+            ev.x - map.rect[0] - view::stage_width(map.rect[2], map.fit.fraction) / 2.0,
             ev.y - map.rect[1] - map.rect[3] / 2.0,
         ];
         if ev.precise && !ev.mods.cmd && !ev.mods.ctrl {
@@ -595,7 +629,7 @@ impl State {
     pub fn map_magnify(&mut self, ev: &rune::MagnifyEvent) -> bool {
         let map = &self.fleet.map;
         let at = [
-            ev.x - map.rect[0] - map.rect[2] / 2.0,
+            ev.x - map.rect[0] - view::stage_width(map.rect[2], map.fit.fraction) / 2.0,
             ev.y - map.rect[1] - map.rect[3] / 2.0,
         ];
         self.map_zoom_at(1.0 + ev.delta, at);

@@ -165,3 +165,46 @@ pub fn quiet(s: &mut State) {
     crate::boat::scenes::screen(s);
     s.fleet.tab = Tab::Map;
 }
+
+/// A machine joins and leaves during an offload. Studio sends a burst, the user
+/// inspects its link, then traffic stops and the map rests.
+pub fn motion(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    map(s);
+    let full = s.store.fleet.clone().unwrap();
+    let mut smaller = full.clone();
+    smaller.machines.retain(|m| m.machine.id.as_str() != "pi");
+    crate::machines::scenes::with_fleet(s, smaller.clone());
+    let fleet = |f| {
+        Step::update(Update::Stream {
+            topic: Topic::Fleet,
+            item: StreamItem::Fleet(Box::new(f)),
+        })
+    };
+    let sample = |flows| {
+        Step::update(Update::Stream {
+            topic: Topic::Flows,
+            item: StreamItem::Flows(Box::new(flows)),
+        })
+    };
+    let mut busy = flows();
+    busy.at = 1000;
+    busy.links[0].rates[1] = rate(FlowKind::Files, 24_000_000, 180_000);
+    let mut quiet = busy.clone();
+    quiet.at = 4600;
+    for link in &mut quiet.links {
+        link.rates.clear();
+    }
+    s.motion.play(Feed::new(vec![
+        (0.35, fleet(full)),
+        (1.0, sample(busy)),
+        (
+            1.4,
+            Step::Act(|s| s.map_open_link(Some(super::Node::Machine("studio".into())))),
+        ),
+        // Read the rates, then close. The Runtime test also interrupts the fit.
+        (2.7, Step::Act(|s| s.map_open_link(None))),
+        (3.65, fleet(smaller)),
+        (4.6, sample(quiet)),
+    ]));
+}
