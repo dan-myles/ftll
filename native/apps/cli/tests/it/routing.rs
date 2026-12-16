@@ -21,6 +21,7 @@ use ftll_protocol::{
 use ftll_testkit::fleet::Launcher;
 use ftll_testkit::{Client, Fleet};
 
+mod changes;
 mod issues;
 mod swarms;
 

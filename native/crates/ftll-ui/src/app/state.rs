@@ -358,9 +358,17 @@ impl State {
 
     /// Starts a thread in `project` on `on`, and opens it once the machine made it.
     pub(crate) fn create_thread(&mut self, project: ProjectId, on: ftll_protocol::placement::Place) {
-        use ftll_protocol::placement::{self, Place};
-        // git: where the user last chose to start this project's threads.
         let workspace = self.new_thread_workspace(&project);
+        self.create_thread_in(project, on, workspace);
+    }
+
+    pub(crate) fn create_thread_in(
+        &mut self,
+        project: ProjectId,
+        on: ftll_protocol::placement::Place,
+        workspace: ftll_protocol::WorkspaceChoice,
+    ) {
+        use ftll_protocol::placement::{self, Place};
         // Composer: new threads start on the model last picked.
         let model = self.composer.prefs.default_model.clone();
         let cold = match &on {
@@ -457,6 +465,7 @@ impl State {
     /// A search may open a message in the thread already selected behind another
     /// page. Reveal it without replacing its subscription or resetting its draft.
     pub(crate) fn show_thread_pane(&mut self) {
+        self.git.overview = None;
         self.leave_chief();
         self.machines.open = false;
         self.feedback.open = false;

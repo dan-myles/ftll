@@ -249,6 +249,27 @@ pub fn diff_commits(s: &mut State) {
     s.git.load = super::Load::Shown;
 }
 
+pub fn diff_commit(s: &mut State) {
+    diff_commits(s);
+    let commit = &s.git.commits.as_ref().unwrap()[0];
+    let sha = commit.sha.clone();
+    s.git.chosen = Some(Choice::Commit {
+        sha: sha.clone(),
+        subject: commit.subject.clone(),
+    });
+    s.git_set(
+        THREAD.into(),
+        &Diff {
+            kind: DiffKind::Commit { sha },
+            from: "Parent".into(),
+            to: "1f2e3d7".into(),
+            files: files(PATCH),
+            blob: None,
+        },
+        None,
+    );
+}
+
 pub fn diff_empty(s: &mut State) {
     with_diff(
         s,
@@ -284,9 +305,9 @@ pub fn diff_large(s: &mut State) {
     let patch = large_patch(20_000, 40);
     with_diff(
         s,
-        Some(Choice::Uncommitted),
-        DiffKind::Uncommitted,
-        "HEAD",
+        Some(Choice::Branch),
+        DiffKind::Branch,
+        "origin/main",
         "Working tree",
         &patch,
     );
@@ -430,13 +451,24 @@ pub fn reply(s: &mut State, request: &str, reply: Reply) {
 
 pub fn grouped(s: &mut State) {
     worktree_bar(s);
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
     s.apply(Update::Stream {
         topic: Topic::Thread(THREAD.into()),
         item: StreamItem::Git(GitStatus {
             workspace: "/worktrees/group".into(),
             worktree: true,
             repo: true,
-            unstaged: 2,
+            unstaged: 1,
+            checkouts: [("crates/ftll", "ftll/diff-view", 1), ("apps/website", "main", 0)]
+                .into_iter()
+                .map(|(folder, branch, changed)| ftll_protocol::git::CheckoutStatus {
+                    folder: folder.into(),
+                    branch: Some(branch.into()),
+                    head: None,
+                    repo: true,
+                    changed,
+                })
+                .collect(),
             ..Default::default()
         }),
     });
@@ -447,6 +479,7 @@ pub fn grouped(s: &mut State) {
         .iter_mut()
         .find(|t| t.id.as_str() == THREAD)
         .unwrap();
+    t.machine = Some("studio".into());
     t.workspace = Some(Box::new(ftll_protocol::git::Workspace {
         worktree: true,
         parked: None,
@@ -462,4 +495,33 @@ pub fn grouped(s: &mut State) {
             },
         ],
     }));
+}
+
+pub fn repositories(s: &mut State) {
+    grouped(s);
+    let relay = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "t-sqlite")
+        .unwrap();
+    relay.machine = Some("studio".into());
+    relay.workspace = Some(Box::new(ftll_protocol::git::Workspace {
+        path: "/Users/you/.ftll/worktrees/ftll/relay".into(),
+        worktree: true,
+        parked: None,
+        repositories: Vec::new(),
+    }));
+    s.open_repositories();
+    s.notice = None;
+    let page = s.git.overview.as_mut().unwrap();
+    page.counts = vec![(38, 12, 2), (0, 0, 0)];
+    page.worktrees = vec![WorktreeInfo {
+        path: "/Users/you/.ftll/worktrees/ftll/relay".into(),
+        branch: Some("ftll/relay".into()),
+        head: None,
+        main: false,
+        ours: true,
+    }];
 }

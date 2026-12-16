@@ -205,19 +205,20 @@ async fn review(up: &Up, data: &Path, app: &mut Client, thread: &Thread) {
         {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
         {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
         {"t":0.3,"key":"panel-toggle","wait_s":60},
-        {"t":0.4,"key":"diff-kind-Uncommitted","wait_s":60},
-        {"t":0.5,"type":"move","key":"plus","wait_s":60},
-        {"t":0.6,"key":"plus","wait_s":60},
-        {"t":0.7,"focus_key":"review-draft","wait_s":60},
-        {"t":0.8,"type":"type","text":"Name the release","every":0.003},
-        {"t":1.0,"key":"review-add","wait_s":60},
-        {"t":1.1,"type":"move","key":"review-chip","wait_s":60},
-        {"t":1.2,"type":"mark","name":"before"},
-        {"t":1.4,"key":"panel-close","wait_s":60},
-        {"t":1.8,"key":"composer-input","wait_s":60},
-        {"t":1.9,"type":"type","text":"Reply only OK. Do not use tools.","every":0.003},
-        {"t":2.2,"key":"send","wait_s":60},
-        {"t":2.6,"type":"mark","name":"after"}
+        {"t":1.0,"key":"diff-turn","wait_s":60},
+        {"t":1.05,"key":"diff-kind-Uncommitted","wait_s":60},
+        {"t":1.15,"type":"move","key":"plus","wait_s":60},
+        {"t":1.25,"key":"plus","wait_s":60},
+        {"t":1.35,"focus_key":"review-draft","wait_s":60},
+        {"t":1.45,"type":"type","text":"Name the release","every":0.003},
+        {"t":1.65,"key":"review-add","wait_s":60},
+        {"t":1.75,"type":"move","key":"review-chip","wait_s":60},
+        {"t":1.85,"type":"mark","name":"before"},
+        {"t":2.05,"key":"panel-close","wait_s":60},
+        {"t":2.45,"key":"composer-input","wait_s":60},
+        {"t":2.55,"type":"type","text":"Reply only OK. Do not use tools.","every":0.003},
+        {"t":2.85,"key":"send","wait_s":60},
+        {"t":3.25,"type":"mark","name":"after"}
     ]);
     let (before, after) = run_desktop(data, up.addr, script).await;
     for key in ["review-comment-1", "review-chip"] {

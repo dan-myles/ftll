@@ -25,6 +25,8 @@ pub struct Panel {
     /// `None` until dragged: the design's width.
     pub width: Option<f32>,
     pub dragging: bool,
+    /// Keep the column widths stable across tab switches until the panel closes.
+    pub(crate) opened_on: std::cell::Cell<Option<Tab>>,
     /// The tab and width the window's file holds now.
     saved: Option<(Tab, Option<u32>)>,
 }
@@ -60,12 +62,18 @@ const GRIP: f32 = 6.0;
 const MAX_WIDTH: f32 = 960.0;
 
 impl State {
+    pub(crate) fn diff_layout(&self) -> bool {
+        self.panel.opened_on.get().unwrap_or(self.git.tab) == Tab::Diff && self.hub.open.is_none()
+    }
+
     /// The width the panel docks at, given room: the dragged one, or the design's.
     pub fn panel_wanted(&self) -> f32 {
-        self.panel.width.unwrap_or(match self.git.tab {
-            Tab::Files => ftll_design::theme::files::PANEL,
-            _ => size::PANEL,
-        })
+        self.panel
+            .width
+            .unwrap_or(match self.panel.opened_on.get().unwrap_or(self.git.tab) {
+                Tab::Files | Tab::Diff => ftll_design::theme::files::PANEL,
+                _ => size::PANEL,
+            })
     }
 
     /// Opens the panel on the tab it last showed, or closes it.
@@ -206,7 +214,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     Some(pane.child(grip))
 }
 
-/// The panel's inside at `width`: the head with the tabs this thread has, the diff's stat and
+/// The panel's inside at `width`: the head with the tabs this thread has, a button to
 /// Close, a hairline, then the open tab's body.
 pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let tabs = crate::git::panel::tabs(s);
@@ -220,31 +228,32 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
         .collect();
     let on = tabs.iter().position(|t| *t == s.git.tab).unwrap_or(0);
     // Narrow, the tabs keep their icons and drop their names.
-    let compact = width < parts::PANEL_TABS_FULL;
+    let compact = s.git.tab == Tab::Diff || width < parts::PANEL_TABS_FULL;
     let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| {
         let target = tabs[n];
-        tab.on_press(move |s: &mut State| s.git.tab = target)
+        tab.on_press(move |s: &mut State| {
+            if s.git.tab != target {
+                s.toggle_panel(target);
+            }
+        })
     });
     let close = parts::icon_button(th, &icon::X, th.tr("Close the panel, ⌘D"))
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);
     // terminal: its own actions in the head, and its body.
     let terminal = s.git.tab == Tab::Terminal;
-    let actions = crate::git::panel::stat(s, th)
+    let actions = terminal
+        .then(|| crate::terminal::view::actions(s, th))
         .into_iter()
-        .chain(
-            terminal
-                .then(|| crate::terminal::view::actions(s, th))
-                .into_iter()
-                .flatten(),
-        )
+        .flatten()
+        .chain(crate::git::panel::tools(s, th))
         .chain([close])
         .collect();
     let body = match s.git.tab {
         Tab::Terminal => crate::terminal::view::view(s, th, width),
         // Files panel
         Tab::Files => crate::files::view::tab(s, th, width),
-        _ => crate::git::panel::body(s, th),
+        _ => crate::git::panel::body(s, th, width),
     };
     parts::panel(th, strip, actions, body)
 }

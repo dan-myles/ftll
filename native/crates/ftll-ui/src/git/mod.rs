@@ -20,6 +20,8 @@ pub mod actions_view;
 // Autopilot (AP1)
 pub mod autopilot;
 pub mod panel;
+mod preview;
+pub mod repositories;
 pub mod scenes;
 pub mod workspace;
 
@@ -32,7 +34,7 @@ use ftll_protocol::git::{
     Commit, DIRTY_WORKTREE, Diff, DiffKind, GitRef, GitStatus, WorkspaceChoice, WorktreeInfo,
 };
 use ftll_protocol::{
-    Command, ErrorCode, ProjectId, Reply, RequestId, RunId, RunStatus, StreamItem, ThreadId, TurnItemBody,
+    Command, ErrorCode, ProjectId, Reply, RequestId, RunId, StreamItem, ThreadId, TurnItemBody,
 };
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Mark, Side};
@@ -186,6 +188,12 @@ pub struct GitState {
     pub tab: Tab,
     pub chosen: Option<Choice>,
     pub diff: DiffState,
+    counts: Vec<(u32, u32)>,
+    full_patch: Option<Vec<FileDiff>>,
+    expanded: bool,
+    pub overview: Option<repositories::Overview>,
+    turn_offset: usize,
+    chosen_turn: Option<usize>,
     pub shown: Option<Shown>,
     pub load: Load,
     /// Bumped whenever what the diff is of changes: another thread, another kind.
@@ -229,6 +237,12 @@ impl Default for GitState {
             tab: Tab::Diff,
             chosen: None,
             diff: DiffState::default(),
+            counts: Vec::new(),
+            full_patch: None,
+            expanded: false,
+            overview: None,
+            turn_offset: 0,
+            chosen_turn: None,
             shown: None,
             load: Load::Idle,
             generation: 0,
@@ -390,20 +404,13 @@ impl State {
         self.store.git.get(self.selected.as_ref()?)
     }
 
-    /// The selected thread's runs, oldest first, with their status.
-    pub fn git_turns(&self) -> Vec<(RunId, RunStatus)> {
-        self.thread()
-            .map(|v| v.runs.iter().map(|r| (r.id.clone(), r.status)).collect())
-            .unwrap_or_default()
-    }
-
     /// What the diff is of: the user's choice, or the latest turn, or uncommitted changes.
     pub fn git_choice(&self) -> Choice {
         if let Some(choice) = &self.git.chosen {
             return choice.clone();
         }
-        match self.git_turns().last() {
-            Some((run, _)) => Choice::Turn(run.clone()),
+        match self.thread().and_then(|v| v.runs.last()) {
+            Some(run) => Choice::Turn(run.id.clone()),
             None => Choice::Uncommitted,
         }
     }
@@ -414,6 +421,7 @@ impl State {
             self.git.open = false;
             return;
         }
+        self.git.overview = None;
         self.git.open = true;
         self.git.tab = tab;
         if tab == Tab::Diff {
@@ -422,11 +430,22 @@ impl State {
     }
 
     pub fn choose_diff(&mut self, choice: Choice) {
+        self.git_follow_selection();
         self.git.menu = None;
         if self.git_choice() == choice && self.git.chosen.is_some() {
             self.git_reload();
             return;
         }
+        if !matches!(choice, Choice::Commit { .. }) {
+            self.git.commits = None;
+        }
+        self.clear_patch();
+        self.git.chosen_turn = match &choice {
+            Choice::Turn(id) => self
+                .thread()
+                .and_then(|v| v.runs.iter().position(|r| &r.id == id)),
+            _ => None,
+        };
         self.git.chosen = Some(choice);
         self.git.generation += 1;
         self.git.find = None;
@@ -442,6 +461,9 @@ impl State {
     }
 
     pub fn set_split(&mut self, split: bool) {
+        // At the inspector's normal width each side fits about 36 columns. Rune
+        // keeps paired rows aligned and gives continuation lines a blank gutter.
+        self.git.diff.set_wrap(split);
         self.git
             .diff
             .set_mode(if split { DiffMode::Split } else { DiffMode::Unified });
@@ -492,6 +514,28 @@ impl State {
             })
     }
 
+    fn clear_patch(&mut self) {
+        self.git.shown = None;
+        self.git.full_patch = None;
+        self.git.counts.clear();
+        self.git.expanded = false;
+        self.git.waiting = None;
+        // A previous blob worker can only wake its own, now discarded slot.
+        self.git.fetched = Arc::default();
+        self.git.diff.set_files(Vec::new());
+        self.git.diff.set_annotations(Vec::new());
+        self.git.load = Load::Idle;
+        self.git.stale = false;
+    }
+
+    fn expand_patch(&mut self) {
+        if let Some(files) = self.git.full_patch.take() {
+            self.git.expanded = true;
+            self.git.diff.set_files(files);
+            self.review_sync();
+        }
+    }
+
     /// Another thread selected: what the panel showed was the old one's.
     fn git_follow_selection(&mut self) {
         if self.git.thread == self.selected {
@@ -503,13 +547,14 @@ impl State {
         self.git.thread = self.selected.clone();
         self.git.generation += 1;
         self.git.chosen = None;
-        self.git.shown = None;
+        self.git.chosen_turn = None;
+        self.git.overview = None;
+        self.git.reveal = None;
+        self.clear_patch();
         self.git.commits = None;
         self.git.find = None;
         self.git.picker = None;
         self.git.menu = None;
-        self.git.load = Load::Idle;
-        self.git.diff.set_files(Vec::new());
     }
 
     /// The app regained focus: read the selected thread's status again.
@@ -524,6 +569,7 @@ impl State {
     pub fn git_update(&mut self, update: &Update) {
         // Git actions: replies to its own requests.
         self.actions_update(update);
+        self.overview_update(update);
         match update {
             Update::Replied { request, reply } => {
                 if let Some(pending) = self.git.pending.remove(request) {
@@ -575,6 +621,7 @@ impl State {
                     if let StreamItem::Event(record) = item
                         && matches!(record.event, ftll_protocol::Event::RunStarted { .. })
                     {
+                        self.clear_patch();
                         self.git.generation += 1;
                     }
                     self.git_reload_after(update);
@@ -708,7 +755,13 @@ impl State {
     }
 
     fn git_set(&mut self, thread: ThreadId, diff: &Diff, blob: Option<&str>) {
-        let (files, too_large) = files_of(diff, blob);
+        let (mut files, too_large) = files_of(diff, blob);
+        self.git.counts = diff.files.iter().map(|f| (f.additions, f.deletions)).collect();
+        self.git.full_patch = if self.git.expanded || self.git.reveal.is_some() || self.git.find.is_some() {
+            None
+        } else {
+            preview::first(&mut files)
+        };
         let shown = Shown {
             thread,
             kind: diff.kind.clone(),
@@ -777,7 +830,7 @@ impl State {
         {
             self.git_refs();
         }
-        if self.git.stale && !self.git_busy() {
+        if self.git.open && self.git.tab == Tab::Diff && self.git.stale && !self.git_busy() {
             self.git_reload();
             changed = true;
         }
@@ -807,6 +860,7 @@ impl State {
             .and_then(|i| i.run.clone());
         self.git.open = true;
         self.git.tab = Tab::Diff;
+        self.expand_patch();
         self.git.reveal = Some(path);
         match run {
             Some(run) => self.choose_diff(Choice::Turn(run)),
@@ -818,6 +872,7 @@ impl State {
     // Find
 
     pub fn open_diff_find(&mut self) {
+        self.expand_patch();
         if self.git.find.is_none() {
             self.git.find = Some(DiffFind::default());
         }
@@ -981,6 +1036,7 @@ impl State {
     }
 
     pub fn open_turns_menu(&mut self) {
+        self.git.turn_offset = 0;
         self.git.menu = Some(Menu::Turns);
     }
 
@@ -1223,6 +1279,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         if s.git.menu.is_some() {
             s.close_git_menu();
+            return true;
+        }
+        if s.git.overview.is_some() {
+            s.close_repositories();
             return true;
         }
     }

@@ -357,7 +357,9 @@ pub const SCENES: &[Scene] = &[
     ("stress", crate::thread::scenes::stress),
     ("real-run", crate::thread::scenes::real_run),
     // git
-    ("git-repositories", crate::git::scenes::grouped),
+    ("git-repositories", crate::git::scenes::repositories),
+    ("git-grouped", crate::git::scenes::grouped),
+    ("git-diff-commit", crate::git::scenes::diff_commit),
     ("git-diff-turn", crate::git::scenes::diff_turn),
     ("git-diff-split", crate::git::scenes::diff_split),
     ("git-diff-uncommitted", crate::git::scenes::diff_uncommitted),

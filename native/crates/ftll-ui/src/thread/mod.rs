@@ -58,6 +58,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     if s.selected.is_none() {
         return crate::home::view(s, th);
     }
+    if let Some(page) = &s.git.overview {
+        return crate::git::repositories::view(s, th, page, window.0 - s.side_width());
+    }
     let header = (!header_in_bar(s) && !s.chief_selected()).then(|| header(s, th, window, false));
     let mut thread = col()
         .key("thread")
