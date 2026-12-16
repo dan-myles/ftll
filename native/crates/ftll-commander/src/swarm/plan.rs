@@ -81,7 +81,7 @@ impl Job {
             } => (batch, *idx, *attempt),
             Job::Stop { .. } => return Ok(true),
         };
-        let Some((_, item)) = current(core, batch, idx, attempt)? else {
+        let Some((row, item)) = current(core, batch, idx, attempt)? else {
             return Ok(false);
         };
         let same = match self {
@@ -91,7 +91,7 @@ impl Job {
             Job::Brief { thread, .. } => !item.briefed && item.thread.as_ref() == Some(thread),
             Job::Stop { .. } => unreachable!(),
         };
-        Ok(same && crate::feedback::cleanup::may_start(core.conn(), batch)?)
+        Ok(same && dispatching(core, &row)?)
     }
 
     /// Its command, under the request id made from its item's try, and how it is delivered.
@@ -221,6 +221,15 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     Ok(plan)
 }
 
+fn dispatching(core: &Core, batch: &Row) -> crate::Result<bool> {
+    if batch.owner == Owner::Project
+        && crate::hub::load(core.conn(), &batch.project)?.is_some_and(|h| h.paused)
+    {
+        return Ok(false);
+    }
+    crate::feedback::cleanup::may_start(core.conn(), &batch.id)
+}
+
 fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut Plan) -> crate::Result<()> {
     // What the working items' threads say.
     for item in items(core.conn(), &batch.id)?
@@ -229,7 +238,7 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
     {
         plan.changed |= observe(core, batch, &item, fleet, now, plan)?;
     }
-    if !crate::feedback::cleanup::may_start(core.conn(), &batch.id)? {
+    if !dispatching(core, batch)? {
         plan.changed |= settle(core, &batch.id, now)?;
         return Ok(());
     }

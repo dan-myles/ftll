@@ -197,6 +197,11 @@ pub const HUB: Subject = Subject {
     CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at, kind);
     CREATE INDEX hub_inbox_by_project ON hub_inbox (project, id, kind, at);
     ",
+        // 4: pause dispatch without losing the inbox, settings or cleanup approval.
+        "ALTER TABLE hubs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE hubs ADD COLUMN pause_revision INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE hub_pause_receipts(request TEXT PRIMARY KEY, at INTEGER NOT NULL);
+         CREATE INDEX hub_pause_receipts_by_age ON hub_pause_receipts(at);",
     ],
     legacy: &[],
 };
@@ -271,6 +276,8 @@ pub struct Placing {
 pub struct Row {
     pub project: ProjectId,
     pub enabled: bool,
+    pub paused: bool,
+    pub pause_revision: u64,
     pub settings: Settings,
     pub pm: Option<ThreadId>,
     pub machine: Option<MachineId>,
@@ -294,12 +301,14 @@ fn count(value: i64) -> u32 {
 }
 
 const ROW: &str = "SELECT project, enabled, settings, pm, machine, model, session_started, sessions, placing, \
-                   failures, pm_failures, alert, rank FROM hubs";
+                   failures, pm_failures, alert, rank, paused, pause_revision FROM hubs";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
         project: ProjectId(r.get(0)?),
         enabled: r.get::<_, i64>(1)? != 0,
+        paused: r.get(13)?,
+        pause_revision: r.get(14)?,
         settings: json_col(Some(r.get(2)?)).unwrap_or_default(),
         pm: r.get::<_, Option<String>>(3)?.map(ThreadId),
         machine: r.get::<_, Option<String>>(4)?.map(MachineId),
@@ -551,6 +560,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
     Ok(Hub {
         project: row.project.clone(),
         enabled: row.enabled,
+        paused: row.paused,
+        pause_revision: row.pause_revision,
         state,
         settings: row.settings.clone(),
         pm: row.pm.clone(),
@@ -640,6 +651,18 @@ pub(crate) fn enable_cleanup(
     )
 }
 
+fn remember_pause(tx: &rusqlite::Connection, request: &RequestId, now: Millis) -> crate::Result<()> {
+    tx.execute(
+        "INSERT INTO hub_pause_receipts VALUES (?1, ?2)",
+        params![request.as_str(), now],
+    )?;
+    tx.execute(
+        "DELETE FROM hub_pause_receipts WHERE at < ?1",
+        [now - 7 * 86_400_000],
+    )?;
+    Ok(())
+}
+
 fn apply_inner(
     core: &mut Core,
     request: &RequestId,
@@ -720,6 +743,52 @@ fn apply_inner(
                 )?;
                 inbox::start_cursors(tx, &ends)?;
                 Ok(())
+            })
+        }
+        hub::Command::Pause {
+            paused,
+            expected_revision,
+            ..
+        } => {
+            if core
+                .conn()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM hub_pause_receipts WHERE request = ?1)",
+                    [request.as_str()],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(internal)?
+            {
+                return Ok(());
+            }
+            let Some(row) = held.filter(|row| row.enabled) else {
+                return Err(refused("Start this project's swarm first."));
+            };
+            let request = request.clone();
+            if row.paused == paused {
+                return core
+                    .write(Vec::new(), |tx| remember_pause(tx, &request, now))
+                    .map_err(internal);
+            }
+            if row.pause_revision != expected_revision {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This swarm changed. Check its status and try again.",
+                ));
+            }
+            let revision = row.pause_revision + 1;
+            events.push(hub::Event::PauseChanged {
+                project: project.clone(),
+                paused,
+                revision,
+            });
+            let project = project.clone();
+            Box::new(move |tx| {
+                tx.execute(
+                    "UPDATE hubs SET paused = ?2, pause_revision = ?3, updated = ?4 WHERE project = ?1",
+                    params![project.as_str(), paused, revision, now],
+                )?;
+                remember_pause(tx, &request, now)
             })
         }
         hub::Command::Disable { .. } => {
@@ -1064,6 +1133,18 @@ pub async fn run(commander: Weak<Commander>) {
 
 /// Does one planned action and records how it went. Returns whether it went (false: back off).
 async fn execute(commander: &Arc<Commander>, action: Action) -> bool {
+    // A person may have paused the project since this action was planned.
+    let project = match &action {
+        Action::CreatePm { project, .. } | Action::Send { project, .. } => project.clone(),
+    };
+    if !commander
+        .read(move |core| {
+            load(core.conn(), &project).is_ok_and(|row| row.is_some_and(|h| h.enabled && !h.paused))
+        })
+        .await
+    {
+        return false;
+    }
     match action {
         Action::CreatePm {
             project,

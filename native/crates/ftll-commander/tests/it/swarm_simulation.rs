@@ -1056,6 +1056,45 @@ fn cleanup_survives_lost_replies_and_a_crash_after_the_merge() {
     let mut launch = swarm::plan::plan(world.core(), now).unwrap().jobs;
     assert_eq!(launch.len(), 1);
     assert!(matches!(launch[0], Job::Create { worktree: true, .. }));
+    let pause = |world: &mut World, paused, expected_revision| {
+        ftll_commander::hub::apply(
+            world.core(),
+            &RequestId(format!("pause-{expected_revision}")),
+            ftll_protocol::hub::Command::Pause {
+                project: PROJECT.into(),
+                paused,
+                expected_revision,
+            },
+            now,
+        )
+    };
+    pause(&mut world, true, 0).unwrap();
+    world.restart();
+    assert!(swarm::plan::plan(world.core(), now).unwrap().jobs.is_empty());
+    assert!(
+        ftll_commander::hub::wake::plan(world.core(), now)
+            .unwrap()
+            .actions
+            .is_empty()
+    );
+    pause(&mut world, false, 1).unwrap();
+    // A retried request gets its original answer. A different device with a stale
+    // revision cannot rewind the resume.
+    pause(&mut world, true, 0).unwrap();
+    assert!(
+        ftll_commander::hub::apply(
+            world.core(),
+            &"different-device".into(),
+            ftll_protocol::hub::Command::Pause {
+                project: PROJECT.into(),
+                paused: true,
+                expected_revision: 0
+            },
+            now
+        )
+        .is_err()
+    );
+    assert_eq!(swarm::plan::plan(world.core(), now).unwrap().jobs, launch);
     let task = issue().task.unwrap().seq;
     let entry = queue::snapshot(world.core(), now)
         .unwrap()

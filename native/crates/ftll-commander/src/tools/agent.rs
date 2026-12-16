@@ -136,6 +136,11 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    if matches!(command, Command::Hub(ftll_protocol::hub::Command::Pause { .. })) {
+        return Err(ToolResult::error(
+            "Only a person can pause or resume a project swarm.",
+        ));
+    }
     // The decision belongs to a person, including on devices that can operate the fleet.
     if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. })
         if entry.starts_with("autopilot:"))

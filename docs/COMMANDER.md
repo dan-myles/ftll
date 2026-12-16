@@ -919,6 +919,15 @@ thread but is narrower than the project: a feature, a triage queue, a janitor.
   the catch-up brief. Captains own slices and report to the Board. A project can run with a PM and
   no captains, or captains and no PM.
 
+#### Pausing a project swarm
+
+Pause holds a project swarm’s automatic wakes, cleanup starts and batch dispatch. It
+keeps its inbox, settings and cleanup approval across restarts. A turn already running
+can finish, and its result still counts. Named swarms and scheduled automations have
+their own controls. Resume releases the pending work under the same limits. It cannot
+clear a circuit breaker. Only a person can change the pause. The Construct checks the
+revision shown on that device and remembers accepted requests for seven days.
+
 ### 3.5 Batches (`swarm.launch`)
 
 The lead can declare a batch. The construct service distributes the items without a model.

@@ -112,6 +112,10 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ),
     // Hub finish (H11)
     (
+        "hub.pause",
+        Excluded("only a person may resume a project swarm they paused"),
+    ),
+    (
         "hub.reorder",
         Excluded("the sidebar's drag order of swarms, the person's own arrangement"),
     ),

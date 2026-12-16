@@ -107,7 +107,10 @@ pub fn plan(core: &mut Core, now: Millis) -> crate::Result<Plan> {
     for log in logs {
         plan.changed |= inbox::feed(core, &log, now)?;
     }
-    for row in rows(core.conn())?.into_iter().filter(|row| row.enabled) {
+    for row in rows(core.conn())?
+        .into_iter()
+        .filter(|row| row.enabled && !row.paused)
+    {
         if !crate::feedback::cleanup::quiet(core.conn(), &row.project)? {
             plan_one(core, row, now, &mut plan)?;
         }

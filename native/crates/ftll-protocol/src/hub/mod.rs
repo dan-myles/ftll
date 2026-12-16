@@ -52,6 +52,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineId>,
     },
+    /// Hold automatic wakes and new batch workers. Running turns finish normally.
+    #[serde(rename = "hub.pause")]
+    Pause {
+        project: ProjectId,
+        paused: bool,
+        expected_revision: u64,
+    },
     /// Turn the hub off. Its data and threads stay; nothing wakes the PM until it is on again.
     #[serde(rename = "hub.disable")]
     Disable { project: ProjectId },
@@ -79,6 +86,7 @@ impl Command {
     pub fn project(&self) -> Option<&ProjectId> {
         match self {
             Command::Enable { project, .. }
+            | Command::Pause { project, .. }
             | Command::Disable { project }
             | Command::Configure { project, .. }
             | Command::Wake { project }
@@ -95,6 +103,12 @@ impl Command {
 pub enum Event {
     #[serde(rename = "hub.enabled")]
     Enabled { project: ProjectId },
+    #[serde(rename = "hub.pause_changed")]
+    PauseChanged {
+        project: ProjectId,
+        paused: bool,
+        revision: u64,
+    },
     #[serde(rename = "hub.disabled")]
     Disabled { project: ProjectId },
     #[serde(rename = "hub.configured")]
