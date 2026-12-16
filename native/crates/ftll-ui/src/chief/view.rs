@@ -56,7 +56,7 @@ pub fn nav(s: &State, th: &Theme) -> El {
             text::line(th, keys, brand::mono(12., 400., 16.)).color(palette(th).muted_foreground)
         }));
     col().w_full().px(10.).py(space::X2).child(
-        parts::nav_row(th, "Construct", selected, Some(tail))
+        parts::nav_row(th, th.tr("Construct"), selected, Some(tail))
             .px(space::X3)
             .key("chief-open")
             .on_press(State::open_chief),
@@ -76,7 +76,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .px(space::X5)
         .center_y()
         .gap(space::X3)
-        .child(text::line(th, "Construct", text::READ_STRONG).color(palette(th).foreground))
+        .child(text::line(th, th.tr("Construct"), text::READ_STRONG).color(palette(th).foreground))
         .child(
             text::clipped(th, crate::connection::commander(s), text::UI)
                 .color(palette(th).muted_foreground)

@@ -306,7 +306,7 @@ use serde::{Deserialize, Serialize};
 /// 117: C1, `chief.activity` and Commander on the hub stream.
 /// 118: G1, `repos.publish`, `repos.fetch`, `repos.pull_read` and `repos.forge` for managed checkouts, `Forge::CommanderSignedOut`.
 /// 119: K3, `secret.create` with initial scope, and revision checks on scope, rotation and removal.
-/// 120: C1, Commander dream proposals, return briefs and structured decisions.
+/// 120: C1, Construct dream proposals, return briefs and structured decisions.
 pub const PROTOCOL_VERSION: u32 = 120;
 
 /// Encodes one message as a single line, newline included.

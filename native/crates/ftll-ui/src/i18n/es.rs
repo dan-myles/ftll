@@ -3,8 +3,9 @@
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
         // Construct (C1)
-        "Open Construct before pausing it." => "Abre Constructo antes de pausarlo.",
-        "Resume Construct to send your draft." => "Reanuda Constructo para enviar el borrador.",
+        "Construct" => "Constructo",
+        "Open Construct before pausing it." => "Abre el constructo antes de pausarlo.",
+        "Resume Construct to send your draft." => "Reanuda el constructo para enviar el borrador.",
         "Message your construct" => "Escribe a tu constructo",
         "Needs your call" => "Requiere tu decisión",
         "Review decision" => "Revisar decisión",
@@ -12,18 +13,18 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
             "Solo tú puedes cambiar estas instrucciones. Incorporar añade el texto. Descartar las deja como están."
         }
         "Promote" => "Incorporar",
-        "Open Construct" => "Abrir Constructo",
-        "Ask Construct to start one" => "Pedirle a Constructo que inicie uno",
+        "Open Construct" => "Abrir el constructo",
+        "Ask Construct to start one" => "Pedirle al constructo que inicie uno",
         "Overview" => "Resumen",
-        "Pause Construct" => "Pausar Constructo",
+        "Pause Construct" => "Pausar el constructo",
         "Construct won’t start new work until you resume. What should happen to its running threads?" => {
-            "Constructo no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
+            "El constructo no iniciará más trabajo hasta que lo reanudes. ¿Qué quieres hacer con los hilos en curso?"
         }
         "Keep them running" => "Dejarlos en marcha",
         "Stop running work" => "Detener el trabajo en curso",
         "No captain host is online." => "No hay equipos para capitanes en línea.",
-        "Construct couldn’t open." => "No se pudo abrir Constructo.",
-        "Opening Construct…" => "Abriendo Constructo…",
+        "Construct couldn’t open." => "No se pudo abrir el constructo.",
+        "Opening Construct…" => "Abriendo el constructo…",
         "Activity" => "Actividad",
         "Needs you" => "Te necesita",
         "Open issues" => "Incidencias abiertas",

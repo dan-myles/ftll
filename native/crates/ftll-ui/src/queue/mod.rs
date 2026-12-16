@@ -78,7 +78,7 @@ pub(crate) fn from_chief(s: &State, e: &Entry) -> bool {
 /// Who asks: the swarm, the thread, or FTLL itself.
 pub fn asker(s: &State, e: &Entry) -> String {
     if from_chief(s, e) {
-        return "Construct".into();
+        return s.tr("Construct").into();
     }
     if e.swarm {
         return crate::hub::outbox::swarm_name(s, e.project.as_ref());
