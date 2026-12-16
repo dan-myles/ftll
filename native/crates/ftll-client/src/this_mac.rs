@@ -54,6 +54,93 @@ impl Places {
     }
 }
 
+/// Reveal only FTLL's own data folder. Finder receives no path from a remote machine.
+#[cfg(target_os = "macos")]
+pub fn show_in_finder() -> Result<(), String> {
+    let root = role::root().ok_or("FTLL couldn't find its data folder.")?;
+    let path = root
+        .canonicalize()
+        .map_err(|e| format!("Couldn't find FTLL's data folder. {e}"))?;
+    let status = Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| format!("Couldn't open Finder. {e}"))?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| "Finder couldn't show FTLL's data folder.".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_in_finder() -> Result<(), String> {
+    Err("Finder is only available on macOS.".into())
+}
+
+/// The short description shown on This Mac. Keep only model, processor and OS version.
+#[cfg(any(target_os = "macos", test))]
+fn description(hardware: &[u8], version: &str) -> String {
+    let report = serde_json::from_slice::<serde_json::Value>(hardware).unwrap_or_default();
+    let hardware = &report["SPHardwareDataType"][0];
+    let field = |key: &str| {
+        hardware
+            .get(key)?
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let mut parts = Vec::new();
+    if let Some(name) = field("machine_name").or_else(|| field("machine_model")) {
+        parts.push(name.to_owned());
+    }
+    if let Some(chip) = field("chip_type").or_else(|| field("cpu_type")) {
+        parts.push(chip.to_owned());
+    }
+    let version = version.trim();
+    if !version.is_empty() {
+        parts.push(format!("macOS {version}"));
+    }
+    parts.join(" · ")
+}
+
+fn device_description() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        // The model and OS stay the same across surveys in one app session.
+        static DEVICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        DEVICE
+            .get_or_init(|| {
+                let read = |tool: &str, args: &[&str]| {
+                    Command::new(tool)
+                        .args(args)
+                        .stdin(Stdio::null())
+                        .output()
+                        .ok()
+                        .filter(|output| output.status.success())
+                        .map(|output| output.stdout)
+                        .unwrap_or_default()
+                };
+                let hardware = read(
+                    "/usr/sbin/system_profiler",
+                    &[
+                        "SPHardwareDataType",
+                        "-detailLevel",
+                        "mini",
+                        "-timeout",
+                        "5",
+                        "-json",
+                    ],
+                );
+                let version = read("/usr/bin/sw_vers", &["-productVersion"]);
+                description(&hardware, &String::from_utf8_lossy(&version))
+            })
+            .clone()
+    }
+    #[cfg(not(target_os = "macos"))]
+    String::new()
+}
+
 /// A folder FTLL keeps, and how much it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
@@ -74,6 +161,8 @@ pub enum FolderKind {
 /// What FTLL has put on this Mac.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Footprint {
+    /// Model, processor and macOS version when available. Independent of FTLL's files.
+    pub device: String,
     pub role: Option<Role>,
     pub folders: Vec<Folder>,
     /// Keychain items, by account, and where they are ("the macOS Keychain").
@@ -197,6 +286,7 @@ pub fn survey(places: &Places) -> Footprint {
         .then(|| ftll_on(places.port).map(|_| places.port))
         .flatten();
     Footprint {
+        device: device_description(),
         role,
         folders,
         keychain: places.keychain.accounts().unwrap_or_default(),
@@ -312,6 +402,17 @@ mod tests {
             ftll: home.join("no-ftll"),
             port: 1,
         }
+    }
+
+    #[test]
+    fn the_device_description_keeps_no_hardware_identifiers() {
+        let report = br#"{"SPHardwareDataType":[{"machine_name":"MacBook Pro","chip_type":"Apple M4 Pro","serial_number":"private","platform_UUID":"private"}]}"#;
+        assert_eq!(
+            description(report, "26.2\n"),
+            "MacBook Pro · Apple M4 Pro · macOS 26.2"
+        );
+        assert_eq!(description(b"unavailable", "26.2"), "macOS 26.2");
+        assert!(description(b"{}", "").is_empty());
     }
 
     /// A client's footprint is its folder and its keychain items; removing it leaves nothing,
