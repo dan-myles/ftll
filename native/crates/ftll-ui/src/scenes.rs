@@ -627,6 +627,10 @@ pub const SCENES: &[Scene] = &[
     ),
     // Auto-updates (U7)
     ("settings-updates", crate::settings::scenes::updates),
+    ("settings-updates-no-clock", |s| {
+        crate::settings::scenes::updates(s);
+        s.sidebar.clock = None;
+    }),
     ("settings-updates-ready", crate::settings::scenes::updates_ready),
     ("motion-updates", crate::settings::scenes::updates_motion),
     (

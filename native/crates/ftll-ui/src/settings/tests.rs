@@ -1004,6 +1004,34 @@ fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
 
 // Auto-updates (U7)
 #[test]
+fn settings_has_a_time_before_its_first_tick_and_stops_ticking_when_closed() {
+    let (mut rt, _, _) = runtime(|s| {
+        super::scenes::updates(s);
+        s.sidebar.clock = None;
+        s.settings.updates.status.as_mut().unwrap().channel = "nightly".into();
+    });
+    let texts = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let line = texts(&rt);
+    assert!(line.contains("Up to date on Nightly. Checked at "), "{line}");
+    assert!(!line.contains("Checked ."));
+    assert!(rt.state.settings.next_minute.is_some());
+    rt.update(|s, tx| {
+        assert!(super::poll(s, 61.0, tx));
+        assert!(s.settings.clock.is_some());
+        s.close_settings();
+        super::poll(s, 62.0, tx);
+        assert!(s.settings.next_minute.is_none());
+        assert!(s.settings.clock.is_none());
+    });
+}
+
+#[test]
 fn updates_check_then_update_now_waits_on_the_commander_and_a_late_status_never_wins() {
     use ftll_protocol::update::{self as wire, Available, Phase, Status};
     let reply = |status: Status| Ok(Reply::Release(wire::Reply::Status { status }));

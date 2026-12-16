@@ -140,17 +140,24 @@ impl State {
     }
 }
 
-/// How long ago a backup was taken: "Just now", "9 h ago". Without a clock, nothing.
+/// Relative to the supplied clock, or a local date and time when it isn't available.
 pub fn when(language: crate::theme::Language, now: Option<i64>, at: i64) -> String {
     match now {
-        Some(now) if now - at < 60_000 => language.tr("Just now").into(),
+        Some(now) if now.saturating_sub(at) < 60_000 => language.tr("Just now").into(),
         Some(now) => localized!(
             language,
             "{} ago",
             "hace {}",
             crate::machines::ago(language, now, at)
         ),
-        None => String::new(),
+        None => jiff::Timestamp::from_millisecond(at)
+            .map(|time| {
+                let local = time.to_zoned(jiff::tz::TimeZone::system());
+                let date = local.strftime("%Y-%m-%d");
+                let time = local.strftime("%H:%M");
+                localized!(language, "at {time} on {date}", "a las {time} del {date}")
+            })
+            .unwrap_or_else(|_| localized!(language, "at an unknown time", "a una hora desconocida")),
     }
 }
 
@@ -193,7 +200,7 @@ fn control(s: &State, th: &Theme) -> El {
 fn last_line(s: &State, status: Option<&Status>) -> (String, String) {
     match status.and_then(Status::last) {
         Some(last) => (
-            when(s.language(), s.sidebar.clock, last.at),
+            when(s.language(), s.sidebar.clock.or(s.settings.clock), last.at),
             format!("{}. {}.", size(last.bytes), s.tr(reason(last.reason))),
         ),
         None if status.is_some() => (
@@ -223,7 +230,7 @@ fn backup_row(s: &State, th: &Theme, backup: &Backup) -> El {
                     .child(
                         text::line(
                             th,
-                            when(s.language(), s.sidebar.clock, backup.at),
+                            when(s.language(), s.sidebar.clock.or(s.settings.clock), backup.at),
                             text::UI_STRONG,
                         )
                         .color(th.ink),

@@ -300,15 +300,13 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
             format!("{}.", error.trim_end_matches('.')),
         ),
         (Some(found), None) => (
-            match s.sidebar.clock {
-                Some(now) => localized!(
-                    th,
-                    "Checked {}",
-                    "Se comprobó {}",
-                    super::backups::when(th.language, Some(now), found.at).to_lowercase()
-                ),
-                None => th.tr("Checked").to_owned(),
-            },
+            localized!(
+                th,
+                "Checked {}",
+                "Se comprobó {}",
+                super::backups::when(th.language, s.sidebar.clock.or(s.settings.clock), found.at)
+                    .to_lowercase()
+            ),
             tally(th, &found.findings),
         ),
         (None, None) if !online => (

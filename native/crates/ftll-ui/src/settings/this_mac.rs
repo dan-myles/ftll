@@ -472,7 +472,7 @@ fn backup_line(s: &State, th: &Theme) -> El {
             th,
             "Last backup: {}",
             "Última copia: {}",
-            super::backups::when(s.language(), s.sidebar.clock, last.at)
+            super::backups::when(s.language(), s.sidebar.clock.or(s.settings.clock), last.at)
         ),
         None if status.is_some() => localized!(th, "No backup yet", "Aún no hay copias"),
         None => String::new(),

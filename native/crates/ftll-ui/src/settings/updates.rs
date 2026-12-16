@@ -168,10 +168,9 @@ fn headline(s: &State, th: &Theme, status: Option<&Status>) -> (String, String, 
     };
     let title = format!("FTLL {}", status.current);
     let channel = channel_name(th, &status.channel);
-    let checked = status
-        .checked
-        .as_ref()
-        .map(|checked| super::backups::when(s.language(), s.sidebar.clock, checked.at));
+    let checked = status.checked.as_ref().map(|checked| {
+        super::backups::when(s.language(), s.sidebar.clock.or(s.settings.clock), checked.at).to_lowercase()
+    });
     let ready_line = |version: &str| {
         if !status.auto {
             localized!(

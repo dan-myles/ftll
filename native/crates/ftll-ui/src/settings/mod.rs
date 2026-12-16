@@ -62,6 +62,9 @@ pub use view::view;
 /// What the Settings screen holds.
 #[derive(Default)]
 pub struct Settings {
+    /// The next minute when visible Settings needs fresh timestamps.
+    next_minute: Option<f64>,
+    clock: Option<i64>,
     pub page: Page,
     /// The search field. With text in it, the page shows every setting it finds.
     pub query: TextEdit,
@@ -634,8 +637,30 @@ impl State {
     }
 }
 
-/// Puts a light, dark or system choice made in Settings into effect, as the palette does.
-pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+/// Refresh visible timestamps once a minute and apply theme changes.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    // Only live clients need a timer. Static previews have no outbox and scenes
+    // can pin the sidebar clock to a fixed time.
+    let visible = s.sidebar.settings
+        && s.outbox.is_some()
+        && s.sidebar.clock.is_none()
+        && s.settings.query.text.trim().is_empty()
+        && matches!(
+            s.settings.page,
+            Page::Accounts | Page::Backups | Page::Diagnostics | Page::ThisMac | Page::Updates
+        );
+    let tick = visible && s.settings.next_minute.is_some_and(|due| now >= due);
+    if visible {
+        let due = s.settings.next_minute.get_or_insert(now + 60.0);
+        if tick {
+            *due = now + 60.0;
+            s.settings.clock = Some(s.sidebar.now());
+        }
+        tx.wake_at(*due);
+    } else {
+        s.settings.next_minute = None;
+        s.settings.clock = None;
+    }
     // Rail navigation and search can hide the page without calling close_settings.
     if s.settings.secrets.editing()
         && (!s.sidebar.settings
@@ -654,7 +679,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.set_scheme(scheme, tx);
             true
         }
-        None => false,
+        None => tick,
     }
 }
 
