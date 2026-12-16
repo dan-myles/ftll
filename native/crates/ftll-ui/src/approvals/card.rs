@@ -221,69 +221,99 @@ fn diff_view(th: &Theme, id: &ApprovalId, diff: &str, expanded: bool) -> El {
     if !expanded {
         return view;
     }
-    let mut patch = col()
-        .key(format!("diff-{id}"))
-        .w_full()
-        .py(10.)
-        .radius(radius::CHOICE)
-        .border(1., p.border)
-        .fill(p.well);
-    let mut numbers: (Option<u32>, Option<u32>) = (None, None);
-    for (at, line) in diff_lines(diff).into_iter().enumerate() {
-        let header = line.starts_with("--- ") || line.starts_with("+++ ");
-        let mut row = row()
-            .key(format!("diff-{id}-{at}"))
-            .w_full()
-            .px(10.)
-            .py(1.)
-            .gap(16.);
-        let (number, color) = if let Some(header) = line.strip_prefix("@@ ") {
-            let mut sides = header.split_whitespace();
-            let mut start = |sign| sides.next()?.strip_prefix(sign)?.split(',').next()?.parse().ok();
-            numbers = (start('-'), start('+'));
-            (None, p.muted_foreground)
-        } else if header {
-            numbers = (None, None);
-            (None, p.muted_foreground)
-        } else {
-            let old = !line.starts_with('+');
-            let new = !line.starts_with('-');
-            let number = if new { numbers.1 } else { numbers.0 };
-            if old {
-                numbers.0 = numbers.0.and_then(|n| n.checked_add(1));
-            }
-            if new {
-                numbers.1 = numbers.1.and_then(|n| n.checked_add(1));
-            }
-            if !old {
-                row = row.fill(th.add_bg);
-                (number, p.live)
-            } else if !new {
-                row = row.fill(th.del_bg);
-                (number, p.destructive)
-            } else {
-                (number, p.foreground)
-            }
-        };
-        patch = patch.child(
-            row.child(
-                text::line(
-                    th,
-                    number.map(|n| n.to_string()).unwrap_or_default(),
-                    text::NEW_THREAD_TIME,
-                )
-                .w(30.)
-                .color(p.muted_foreground),
-            )
-            .child(
-                text::para(th, line, brand::CODE.lh(23.))
-                    .grow(1.)
-                    .shrink()
-                    .w(0.)
-                    .color(color)
-                    .selectable(true),
-            ),
+    use crate::thread::diff::file_header;
+    use rune_kit::diff::{FileStatus, LineKind, parse};
+
+    let files = parse(diff);
+    // A malformed hunk must never hide part of the proposed edit.
+    let drawn = files
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| h.lines.len())
+        .sum::<usize>();
+    let supplied = diff
+        .lines()
+        .filter(|line| {
+            (line.starts_with(['+', '-', ' ']) || line.is_empty())
+                && !line.starts_with("+++ ")
+                && !line.starts_with("--- ")
+        })
+        .count();
+    if files.is_empty() || drawn != supplied || files.iter().any(|file| file.hunks.is_empty()) {
+        return view.child(
+            text::para(th, diff, brand::CODE)
+                .selectable(true)
+                .color(p.foreground),
         );
+    }
+    let mut patch = col().key(format!("diff-{id}")).w_full().gap(space::X3);
+    for (index, file) in files.iter().enumerate() {
+        let status = match file.status {
+            FileStatus::Added => Some(localized!(th, "New file", "Archivo nuevo")),
+            FileStatus::Deleted => Some(localized!(th, "Deleted file", "Archivo eliminado")),
+            FileStatus::Renamed => Some(localized!(th, "Renamed", "Renombrado")),
+            FileStatus::Copied => Some(localized!(th, "Copied", "Copiado")),
+            FileStatus::Modified => None,
+        };
+        let mut section = col()
+            .key(format!("patch-file-{id}-{index}"))
+            .w_full()
+            .radius(radius::CHOICE)
+            .clip_rounded(radius::CHOICE)
+            .border(1., p.border)
+            .fill(p.well)
+            .child(
+                file_header(
+                    th,
+                    file.path().to_owned(),
+                    status.as_deref(),
+                    file.additions() as u32,
+                    file.deletions() as u32,
+                )
+                .pr(14.)
+                .key(format!("patch-header-{id}-{index}")),
+            );
+        for (h, hunk) in file.hunks.iter().enumerate() {
+            if h > 0 {
+                section = section.child(row().w_full().h(space::X2).border_sides(glass::TOP, p.border));
+            }
+            for (n, line) in hunk.lines.iter().enumerate() {
+                let mut row = row()
+                    .key(format!("diff-{id}-{index}-{h}-{n}"))
+                    .w_full()
+                    .px(10.)
+                    .py(1.)
+                    .gap(16.);
+                let (sign, color) = match line.kind {
+                    LineKind::Added => {
+                        row = row.fill(th.add_bg);
+                        ("+", p.live)
+                    }
+                    LineKind::Removed => {
+                        row = row.fill(th.del_bg);
+                        ("−", p.destructive)
+                    }
+                    LineKind::Context => (" ", p.foreground),
+                };
+                let number = line.new.or(line.old).unwrap_or_default();
+                section = section.child(
+                    row.child(
+                        text::line(th, number.to_string(), text::NEW_THREAD_TIME)
+                            .w(30.)
+                            .color(p.muted_foreground),
+                    )
+                    .child(
+                        text::para(th, format!("{sign}{}", line.text), brand::CODE.lh(23.))
+                            .grow(1.)
+                            .shrink()
+                            .w(0.)
+                            .color(color)
+                            .selectable(true),
+                    ),
+                );
+            }
+        }
+        patch = patch.child(section);
     }
     view = view.child(patch);
     view

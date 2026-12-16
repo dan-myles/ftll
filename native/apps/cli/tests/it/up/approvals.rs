@@ -112,7 +112,7 @@ async fn review_a_changed_request_and_answer_the_agent() {
     capture(&mut desktop, "diff-more-per_1", "thread-file").await;
     expect_scope(&mut desktop, "Allow once").await;
     desktop.click("main", "diff-more-per_1").await;
-    capture(&mut desktop, "diff-per_1-4", "thread-patch").await;
+    capture(&mut desktop, "diff-per_1-0-0-1", "thread-patch").await;
     desktop.click("main", "approve-per_1").await;
     capture(&mut desktop, "outcome-per_1", "thread-resolved").await;
     let row = ask(&mut app, &garden.id, "question files").await;

@@ -204,6 +204,8 @@ fn pending_approvals_wait_for_the_link_and_work_again_on_back() {
     );
     assert!(rt.find("always-per_push-hint").is_some());
     assert!(rt.state.approvals.remember.is_none());
+    // Reconnection refreshes setup. It must not submit the old grant.
+    assert_eq!(approvals_sent(&recorder), 0);
     press(&mut rt, "approve-per_push");
     assert_eq!(recorder.take(), [approval(ApprovalDecision::Once)]);
 }
@@ -522,12 +524,27 @@ fn an_edit_shows_every_file_and_its_whole_diff_on_request() {
         rt.find("target-per_wal").is_some(),
         "the files it edits are listed"
     );
-    assert!(rt.find("diff-per_wal-0").is_none());
-    assert!(rt.find("diff-per_wal-20").is_none(), "a long diff starts folded");
+    assert!(rt.find("diff-per_wal-0-0-0").is_none());
+    assert!(
+        rt.find("diff-per_wal-1-0-15").is_none(),
+        "a long diff starts folded"
+    );
     press(&mut rt, "diff-more-per_wal");
-    assert!(rt.find("diff-per_wal-20").is_some(), "and unfolds to every line");
+    assert!(rt.find("patch-header-per_wal-1").is_some());
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("New file")));
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("+16")));
+    assert!(!elements.iter().filter_map(|e| e.text.as_deref()).any(|line| {
+        ["--- ", "+++ ", "@@ "]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+    }));
+    assert!(
+        rt.find("diff-per_wal-1-0-15").is_some(),
+        "and unfolds to every line"
+    );
     press(&mut rt, "diff-more-per_wal");
-    assert!(rt.find("diff-per_wal-20").is_none());
+    assert!(rt.find("diff-per_wal-1-0-15").is_none());
 }
 
 #[test]
