@@ -895,6 +895,7 @@ pub const SCENES: &[Scene] = &[
     // New and publish (N1)
     ("new-project", crate::create::scenes::new_project),
     ("publish", crate::create::scenes::publish),
+    ("publish-owners", crate::create::scenes::publish_owners),
     ("publish-hooks", crate::create::scenes::publish_hooks),
     ("published", crate::create::scenes::published),
 ];

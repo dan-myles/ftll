@@ -11,13 +11,14 @@ use crate::app::{self, State};
 use crate::{scenes, view};
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<Command>>);
+struct Recorder(Mutex<Vec<(RequestId, Command)>>);
 
 impl Outbox for Recorder {
     fn send(&self, command: Command) -> RequestId {
-        let mut sent = self.0.lock().unwrap();
-        sent.push(command);
-        RequestId(format!("r{}", sent.len()))
+        // Clearing recorded calls must not reuse an ID still held by a background request.
+        let id = ftll_client::new_request_id();
+        self.0.lock().unwrap().push((id.clone(), command));
+        id
     }
     fn watch(&self, _: ThreadId) {}
     fn unwatch(&self, _: ThreadId) {}
@@ -26,19 +27,17 @@ impl Outbox for Recorder {
 impl Recorder {
     /// What was sent, with its request id, but the composer's catalog fetches.
     fn take(&self) -> Vec<(RequestId, Command)> {
-        // Ids are as `send` numbered them: the list is only ever cleared whole.
         self.0
             .lock()
             .unwrap()
             .iter()
-            .enumerate()
-            .map(|(i, c)| (RequestId(format!("r{}", i + 1)), c.clone()))
             .filter(|(_, c)| {
                 matches!(
                     c,
                     Command::Repo(_) | Command::ThreadCreate { .. } | Command::Placement(_)
                 )
             })
+            .cloned()
             .collect()
     }
 }
@@ -199,7 +198,41 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
         "the sign-in is named before Publish"
     );
 
+    // The project's checkout can differ from both the selected thread and the first worktree.
+    let trees = rt.state.create.publish.as_ref().unwrap().trees.clone().unwrap();
+    let path = project.path.clone();
+    rt.update(move |s, _| {
+        let tree = |path: String, branch: &str, main| ftll_protocol::git::WorktreeInfo {
+            path,
+            branch: Some(branch.into()),
+            head: Some("c0ffee".into()),
+            main,
+            ours: false,
+        };
+        s.apply(Update::Replied {
+            request: trees,
+            reply: Reply::Worktrees {
+                worktrees: vec![
+                    tree("/another".into(), "unrelated", true),
+                    tree(path, "garden-check", false),
+                ],
+            },
+        });
+    });
+    frame(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Create dan-myles/ftll on GitHub and push garden-check."))
+    );
+
     // Under the organization, in public.
+    rt.click("publish-owner-toggle");
+    frame(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("publish-owner-options").is_none());
+    rt.click("publish-owner-toggle");
+    frame(&mut rt);
     rt.click("publish-owner-acme");
     frame(&mut rt);
     rt.click("publish-private-Public");
@@ -216,6 +249,10 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
             approved_hooks: None,
         })]
     );
+    key(&mut rt, Key::Enter);
+    rt.click("publish-private-Private");
+    frame(&mut rt);
+    assert!(!rt.state.create.publish.as_ref().unwrap().private);
     let request = sent[0].0.clone();
     rt.update(move |s, _| {
         s.apply(Update::Replied {
@@ -245,10 +282,133 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
             ..
         })
     ));
+    assert_eq!(
+        sent[1].1,
+        Command::Repo(RepoCommand::GitPublish {
+            project: project.id,
+            name: Some(format!("acme/{folder}")),
+            private: false,
+            approved_hooks: Some(ftll_protocol::git::HookApproval {
+                digest: "a".repeat(64),
+                choice: ftll_protocol::git::HookChoice::Once,
+            }),
+        })
+    );
     let url = format!("https://github.com/acme/{folder}");
+    let expected = url.clone();
     reply(&mut rt, sent[1].0.clone(), Ok(RepoReply::Published { url }));
     assert!(rt.find("publish-done").is_some());
     assert!(rt.find("publish-url").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Public repository · main"))
+    );
+    rt.click("publish-copy");
+    frame(&mut rt);
+    assert_eq!(rt.take_copy_request().as_deref(), Some(expected.as_str()));
+    assert!(rt.take_url_requests().is_empty());
     key(&mut rt, Key::Enter);
     assert!(rt.find("publish-done").is_none(), "Return closes it");
+    assert_eq!(rt.take_url_requests(), [expected]);
+}
+
+#[test]
+fn publish_checks_the_typed_destination_and_inspects_hooks_before_skipping_them() {
+    let (mut rt, recorder) = runtime();
+    run(&mut rt, super::PUBLISH);
+    reply(
+        &mut rt,
+        recorder.take()[0].0.clone(),
+        Ok(RepoReply::PublishOwners {
+            login: Some("tester".into()),
+            orgs: vec!["garden".into()],
+            why: None,
+        }),
+    );
+    key(&mut rt, Key::Text("other/".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(recorder.take().len(), 1);
+    key(&mut rt, Key::Text("station".into()));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("other/station")))
+    );
+    rt.click("publish-owner-toggle");
+    frame(&mut rt);
+    rt.click("publish-owner-garden");
+    frame(&mut rt);
+    rt.click("publish-go");
+    frame(&mut rt);
+    let (request, command) = recorder.take().pop().unwrap();
+    assert!(
+        matches!(command, Command::Repo(RepoCommand::GitPublish {name: Some(name), private:true, ..}) if name == "garden/station")
+    );
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::PushHooks {
+                hooks: super::scenes::hooks(),
+            },
+        })
+    });
+    frame(&mut rt);
+    rt.click("git-hook-0");
+    frame(&mut rt);
+    let (request, command) = recorder.take().pop().unwrap();
+    assert!(matches!(
+        command,
+        Command::Repo(RepoCommand::GitHookPreview { index: 0, .. })
+    ));
+    reply(
+        &mut rt,
+        request,
+        Ok(RepoReply::GitHookPreview {
+            text: "echo review".into(),
+        }),
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("echo review"))
+    );
+    rt.click("git-hook-always");
+    frame(&mut rt);
+    rt.click("git-hook-0");
+    frame(&mut rt);
+    assert!(rt.find("git-hook-preview").is_none());
+    assert!(
+        rt.find("git-hook-always").is_some(),
+        "persistent approval stays visible"
+    );
+    rt.update(|_, tx| tx.focus("git-hook-allow", false));
+    frame(&mut rt);
+    key(&mut rt, Key::Enter);
+    let (request, command) = recorder.take().pop().unwrap();
+    assert!(
+        matches!(command, Command::Repo(RepoCommand::GitPublish { approved_hooks: Some(a), .. })
+        if a.choice == ftll_protocol::git::HookChoice::Always && a.digest == "a".repeat(64))
+    );
+
+    // A new fingerprint clears persistent consent, even on the same project.
+    rt.update(move |s, _| {
+        let mut hooks = super::scenes::hooks();
+        hooks.digest = "b".repeat(64);
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::PushHooks { hooks },
+        });
+    });
+    frame(&mut rt);
+    assert!(!rt.state.create.publish.as_ref().unwrap().remember_hooks);
+    rt.click("git-hook-0");
+    frame(&mut rt);
+    rt.click("git-hook-skip");
+    frame(&mut rt);
+    let (_, command) = recorder.take().pop().unwrap();
+    assert!(
+        matches!(command, Command::Repo(RepoCommand::GitPublish { approved_hooks: Some(a), .. })
+        if a.choice == ftll_protocol::git::HookChoice::Skip && a.digest == "b".repeat(64))
+    );
 }

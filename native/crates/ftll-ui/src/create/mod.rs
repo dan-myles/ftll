@@ -1,9 +1,10 @@
 //! New and publish (N1): a project from nothing (a folder, `git init`, a README and a first
 //! commit, on the machine the person picks), and a project's repository made on GitHub and
-//! pushed, through that machine's `gh`. Both are asked of the commander; nothing here touches a
+//! pushed, through the Construct's mirror. Both are asked of the commander; nothing here touches a
 //! machine.
 
 use crate::i18n::Translate;
+mod publish;
 pub mod scenes;
 pub mod view;
 
@@ -90,10 +91,15 @@ pub struct Publish {
     pub error: Option<String>,
     /// The new repository's address, once published.
     pub url: Option<String>,
-    /// Whose accounts it can land under, as the machine's `gh` says.
+    /// Whose accounts it can land under, from the Construct's GitHub sign-in.
     pub owners: Owners,
     /// The owner picked; `None` is the sign-in itself.
     pub owner: Option<String>,
+    pub choosing_owner: bool,
+    /// Ask the project checkout, which can differ from the thread on screen.
+    trees: Option<RequestId>,
+    /// A hook review names the exact destination and supersedes the opening lookup.
+    pub push_branch: Option<String>,
 }
 
 /// Where a publish can land, as the machine said.
@@ -105,29 +111,38 @@ pub enum Owners {
         login: Option<String>,
         orgs: Vec<String>,
     },
-    /// No `gh`, or not signed in: why.
+    /// Why GitHub is unavailable.
     Unavailable(String),
 }
 
-/// The most organizations the sheet offers as a choice; more are typed as `owner/name`.
-pub const OWNER_CHOICES: usize = 4;
-
 impl Publish {
-    /// The name to send: as typed when it names its owner, else under the owner picked.
-    pub fn full_name(&self) -> Option<String> {
-        let typed = self.name.text.trim();
-        if typed.is_empty() {
+    fn owner_name(&self) -> Option<&str> {
+        let Owners::Known { login, .. } = &self.owners else {
             return None;
-        }
-        Some(match &self.owner {
-            Some(owner) if !typed.contains('/') => format!("{owner}/{typed}"),
-            _ => typed.to_owned(),
-        })
+        };
+        self.name
+            .text
+            .trim()
+            .split_once('/')
+            .map(|(owner, _)| owner)
+            .or(self.owner.as_deref())
+            .or(login.as_deref())
     }
 
-    /// Whether Publish can be pressed: the account is known and nothing is on its way.
-    pub fn ready(&self) -> bool {
-        matches!(self.owners, Owners::Known { .. }) && self.sending.is_none() && self.url.is_none()
+    /// Bind the request to the displayed account, even if the sign-in changes mid-dialog.
+    fn full_name(&self) -> Option<String> {
+        let typed = self.name.text.trim();
+        let name = typed.split_once('/').map_or(typed, |(_, name)| name);
+        if name.starts_with('-') || name.len() > repo::MAX_PROJECT_NAME {
+            return None;
+        }
+        let full = format!("{}/{name}", self.owner_name()?);
+        let repo = ftll_protocol::repos::RepoKey::parse(&format!("github.com/{full}"))?;
+        repo.short().eq_ignore_ascii_case(&full).then_some(full)
+    }
+
+    fn ready(&self) -> bool {
+        self.sending.is_none() && self.url.is_none() && !self.choosing_owner && self.full_name().is_some()
     }
 }
 
@@ -191,6 +206,10 @@ impl State {
         let asking = self.send(Command::Repo(RepoCommand::GitPublishOwners {
             project: project.clone(),
         }));
+        let trees = self.send(Command::GitWorktrees {
+            project: project.clone(),
+            thread: None,
+        });
         self.create.publish = Some(Publish {
             project,
             name,
@@ -202,24 +221,46 @@ impl State {
             url: None,
             owners: Owners::Asking(asking),
             owner: None,
+            choosing_owner: false,
+            trees,
+            push_branch: None,
         });
     }
 
     /// Picks the account it lands under; `None` is the sign-in.
     pub fn set_publish_owner(&mut self, owner: Option<String>) {
-        if let Some(dialog) = &mut self.create.publish {
+        if let Some(dialog) = &mut self.create.publish
+            && dialog.choosing_owner
+            && dialog.sending.is_none()
+        {
+            if let Some((_, name)) = dialog.name.text.trim().split_once('/') {
+                dialog.name = TextEdit::new(name);
+            }
             dialog.owner = owner;
+            dialog.choosing_owner = false;
         }
     }
 
     pub fn set_publish_private(&mut self, private: bool) {
-        if let Some(dialog) = &mut self.create.publish {
+        if let Some(dialog) = &mut self.create.publish
+            && dialog.sending.is_none()
+        {
             dialog.private = private;
         }
     }
 
     pub fn submit_publish(&mut self) {
         self.publish_with_hooks(None);
+    }
+
+    fn approve_publish(&mut self) {
+        use ftll_protocol::git::HookChoice;
+        let remember = self.create.publish.as_ref().is_some_and(|d| d.remember_hooks);
+        self.publish_with_hooks(Some(if remember {
+            HookChoice::Always
+        } else {
+            HookChoice::Once
+        }));
     }
 
     pub(super) fn publish_with_hooks(&mut self, approve: Option<ftll_protocol::git::HookChoice>) {
@@ -284,6 +325,8 @@ impl State {
                 {
                     dialog.sending = None;
                     dialog.hooks = None;
+                    dialog.trees = None;
+                    dialog.push_branch = None;
                     dialog.error = Some(sentence(&message));
                 }
                 if let Some(dialog) = self
@@ -300,6 +343,22 @@ impl State {
     }
 
     fn new_publish_replied(&mut self, request: &RequestId, reply: &Reply) {
+        if let Reply::Worktrees { worktrees } = reply
+            && let Some(d) = &mut self.create.publish
+            && d.trees.as_ref() == Some(request)
+        {
+            d.trees = None;
+            let project = self.store.shell.projects.iter().find(|p| p.id == d.project);
+            d.push_branch = project
+                .and_then(|p| worktrees.iter().find(|w| w.path == p.path))
+                .filter(|w| {
+                    w.head
+                        .as_ref()
+                        .is_some_and(|head| head.bytes().any(|b| b != b'0'))
+                })
+                .and_then(|w| w.branch.clone());
+            return;
+        }
         if let Some(dialog) = self
             .create
             .publish
@@ -311,6 +370,8 @@ impl State {
                 dialog.sending = None;
                 self.git.actions.hook_preview = None;
                 dialog.remember_hooks = false;
+                dialog.trees = None;
+                dialog.push_branch = hooks.destination.strip_prefix("origin/").map(str::to_owned);
                 dialog.hooks = Some(hooks.clone());
                 return;
             }
@@ -351,6 +412,7 @@ impl State {
                     .filter(|d| d.sending.as_ref() == Some(request))
                 {
                     dialog.sending = None;
+                    dialog.trees = None;
                     dialog.url = Some(url.clone());
                 }
             }

@@ -789,7 +789,22 @@ pub fn publish(s: &mut State) {
     s.motion.play(Feed::new(vec![
         (0.4, Step::Answer(publish_owners)),
         (1.2, Step::Act(crate::app::State::submit_publish)),
-        (2.2, Step::Answer(published)),
+        (
+            1.5,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.create.publish.as_ref()?.sending.clone()?,
+                    reply: ftll_protocol::Reply::PushHooks {
+                        hooks: crate::create::scenes::hooks(),
+                    },
+                })
+            }),
+        ),
+        (
+            2.1,
+            Step::Act(|s| s.publish_with_hooks(Some(ftll_protocol::git::HookChoice::Once))),
+        ),
+        (2.7, Step::Answer(published)),
     ]));
 }
 

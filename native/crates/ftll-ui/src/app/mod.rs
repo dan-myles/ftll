@@ -111,7 +111,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // Organize (N1): the custom snooze dialog.
     overlays.push(crate::organize::view::overlay(s, under));
     // New and publish (N1): New project and Publish.
-    overlays.extend(crate::create::view::overlays(s, under));
+    overlays.extend(crate::create::view::overlays(s, under, window));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, under));
     // Files panel: the Open in menu and Go to file.

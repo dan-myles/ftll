@@ -389,16 +389,12 @@ fn branch_line(s: &State, opens_pr: bool) -> Option<String> {
     })
 }
 
-pub(crate) fn hook_prompt(
+pub(crate) fn hook_list(
     s: &State,
     th: &Theme,
     hooks: &ftll_protocol::git::PushHooks,
-    running: bool,
-    remember: (bool, impl Fn(&mut State) + 'static),
-    (open_thread, cancel): (Option<El>, impl Fn(&mut State) + 'static),
-    approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
+    style: rune::TextStyle,
 ) -> El {
-    use ftll_protocol::git::HookChoice;
     let mut list = col()
         .key("git-push-hooks")
         .gap(space::X2)
@@ -422,23 +418,38 @@ pub(crate) fn hook_prompt(
             row()
                 .key(format!("git-hook-{i}"))
                 .role("button")
+                .focusable(true)
                 .label(name.clone())
                 .w_full()
                 .gap(space::X2)
                 .center_y()
                 .child(icon::small(icon, th.ink2))
-                .child(text::para(th, name.clone(), text::CODE).color(th.ink).shrink())
+                .child(text::para(th, name.clone(), style).color(th.ink).shrink())
                 .on_press(move |s: &mut State| s.toggle_hook(request.clone(), index)),
         );
         if let Some((_, _, text)) = preview {
             list = list.child(
-                text::para(th, text.clone(), text::CODE)
+                text::para(th, text.clone(), style)
                     .key("git-hook-preview")
                     .pl(space::X6)
                     .color(th.ink2),
             );
         }
     }
+    list
+}
+
+pub(crate) fn hook_prompt(
+    s: &State,
+    th: &Theme,
+    hooks: &ftll_protocol::git::PushHooks,
+    running: bool,
+    remember: (bool, impl Fn(&mut State) + 'static),
+    (open_thread, cancel): (Option<El>, impl Fn(&mut State) + 'static),
+    approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
+) -> El {
+    use ftll_protocol::git::HookChoice;
+    let list = hook_list(s, th, hooks, text::CODE);
     let inbox = open_thread.is_some();
     let (always, toggle) = remember;
     let button = |choice: HookChoice, key: &'static str, tone| {

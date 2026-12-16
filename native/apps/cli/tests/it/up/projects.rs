@@ -260,23 +260,12 @@ async fn review(up: &Up, data: &Path, app: &mut Client, thread: &Thread) {
     println!("The desktop sent the inline comment and line excerpt once in the original scratch thread.");
 }
 
-/// Exercise both sheets against one real local checkout. The stand-in only
-/// accepts the exact private publish requested here. Only the mirror can reach the bare repo.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
-async fn create_and_publish_from_the_desktop() {
-    use crate::e2e_composer::run_desktop;
-    use ftll_protocol::{Request, StreamItem};
+/// GitHub answers on loopback. Only the Construct's mirror maps its URL to the bare fixture.
+async fn github_fixture(root: &Path, data: &Path) -> (u16, tokio::task::JoinHandle<()>) {
     use serde_json::json;
     use std::fs;
     use tokio::io::AsyncWriteExt;
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let data = root.join("data");
-    let parent = root.join("projects");
-    let seed = root.join("seed");
-    fs::create_dir(&seed).unwrap();
-    fs::create_dir(&parent).unwrap();
+
     let bare = root.join("origin.git");
     let mirror = data.join("commander/repos/github.com/garden/weather-station.git");
     for dir in [&bare, &mirror] {
@@ -331,6 +320,26 @@ async fn create_and_publish_from_the_desktop() {
             stream.write_all(message.as_bytes()).await.unwrap();
         }
     });
+    (port, github)
+}
+
+/// Exercise both sheets against one real local checkout. The stand-in only
+/// accepts the exact private publish requested here. Only the mirror can reach the bare repo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, Git, OpenCode and the e2e gateway"]
+async fn create_and_publish_from_the_desktop() {
+    use crate::e2e_composer::run_desktop;
+    use ftll_protocol::{Request, StreamItem};
+    use serde_json::json;
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let parent = root.join("projects");
+    let seed = root.join("seed");
+    fs::create_dir(&seed).unwrap();
+    fs::create_dir(&parent).unwrap();
+    let (port, github) = github_fixture(&root, &data).await;
     let (up, mut app, seed) = super::gateway_thread_with(&data, &seed, |cmd| {
         cmd.env("FTLL_TEST_GITHUB_PORT", port.to_string())
             .env("GIT_ALLOW_PROTOCOL", "file")
@@ -358,6 +367,7 @@ async fn create_and_publish_from_the_desktop() {
         {"t":1.9,"focus_key":"palette-query","wait_s":60},
         {"t":2.0,"type":"type","text":"Publish this project","every":0.003},
         {"t":2.2,"key":"palette-action-project.publish","wait_s":60},
+        {"t":2.25,"key":"publish-owner-toggle","wait_s":60},
         {"t":2.3,"key":"publish-owner-garden","wait_s":60},
         {"t":2.5,"type":"mark","name":"before"},
         {"t":2.6,"key":"publish-go","wait_s":60},
@@ -494,5 +504,132 @@ async fn run_and_stop_a_project_script_from_the_desktop() {
     desktop.quit().await;
     println!(
         "Ran Run desktop, saw Juniper ready from the PTY, opened its terminal, stopped it and opened ftll.json for editing."
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a macOS desktop and Git. Run scripts/e2e/macos.sh up::projects::publish_with_hook_from_the_desktop"]
+async fn publish_with_hook_from_the_desktop() {
+    use super::construct::{capture, open_desktop};
+    use serde_json::json;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    async fn wait_for_text(desktop: &mut super::macos::Desktop, key: &str, expected: &str) {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                desktop.wait("main", key).await;
+                let tree = desktop.call("tree", json!({"window":"main"})).await;
+                if tree["tree"]["elements"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["key"] == key && e["text"].as_str().is_some_and(|t| t.contains(expected)))
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{key} should contain {expected}"));
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let repo = root.join("weather-station");
+    git(&root, &["init", "-q", "-b", "garden-check", "weather-station"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "First reading",
+        ],
+    );
+    let hook = repo.join(".git/hooks/pre-push");
+    fs::write(&hook, "#!/bin/sh\necho reviewed >> .git/hook-runs\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let marker = repo.join(".git/hook-runs");
+    let (port, github) = github_fixture(&root, &data).await;
+    let up = Up::start_with(&data, |cmd| {
+        cmd.arg("--no-opencode")
+            .env("FTLL_TEST_GITHUB_PORT", port.to_string())
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+    })
+    .unwrap();
+    let mut app = Client::connect_as(up.addr, Some(local_auth(&data.join("commander")))).await;
+    home_online(&mut app).await;
+    let Reply::Project { project } = app
+        .command(Command::ProjectAdd {
+            path: repo.to_str().unwrap().into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("disposable checkout")
+    };
+
+    let mut desktop = open_desktop(&data, up.addr).await;
+    desktop
+        .click("main", &format!("project-menu-{}", project.id))
+        .await;
+    desktop.click("main", "menu-project-publish").await;
+    desktop.click("main", "publish-owner-toggle").await;
+    desktop.click("main", "publish-owner-garden").await;
+    wait_for_text(
+        &mut desktop,
+        "publish-summary",
+        "Create garden/weather-station on GitHub and push garden-check",
+    )
+    .await;
+    capture(&mut desktop, "publish-go", "publish").await;
+    desktop.click("main", "publish-go").await;
+    capture(&mut desktop, "git-hook-allow", "publish-hooks").await;
+    wait_for_text(
+        &mut desktop,
+        "publish-route",
+        "garden-check   →   origin/garden-check",
+    )
+    .await;
+    desktop.click("main", "git-hook-0").await;
+    wait_for_text(&mut desktop, "git-hook-preview", "echo reviewed").await;
+    assert!(!marker.exists(), "inspection must not run the hook");
+    assert!(git(&repo, &["remote"]).is_empty());
+    desktop.click("main", "git-hook-allow").await;
+    capture(&mut desktop, "publish-url", "published").await;
+    let tree = desktop.call("tree", json!({"window":"main"})).await;
+    let elements = tree["tree"]["elements"].as_array().unwrap();
+    for (key, value) in [
+        ("publish-url", "https://github.com/garden/weather-station"),
+        ("publish-detail", "Private repository · garden-check"),
+    ] {
+        assert!(
+            elements.iter().any(|e| e["key"] == key && e["text"] == value),
+            "{key} should show {value}"
+        );
+    }
+    assert_eq!(fs::read_to_string(marker).unwrap(), "reviewed\n");
+    assert_eq!(
+        git(&repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/garden-check"
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        git(&root.join("origin.git"), &["rev-parse", "garden-check"])
+    );
+    desktop.click("main", "publish-close").await;
+    desktop.quit().await;
+    up.stop();
+    github.abort();
+    println!(
+        "Reviewed the hook before execution. Ran it once, verified the private URL, branch, upstream and bare commit."
     );
 }

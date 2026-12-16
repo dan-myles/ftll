@@ -12,7 +12,7 @@ cargo test -p ftll-cli --test it --no-run --message-format=json-render-diagnosti
 bin=$(python3 -c 'import json,sys; print(next(r["executable"] for r in map(json.loads,sys.stdin) if r.get("executable") and r["target"]["name"]=="it"))' <"$root/build")
 touch "$root/out" "$root/err"
 environment=(--env FTLL_KEYCHAIN=file --env "FTLL_DATA_DIR=$FTLL_DATA_DIR" --env "FTLL_CONFIG_DIR=$FTLL_CONFIG_DIR")
-if [[ ${1:-} == up::projects::run_and_stop_a_project_script_from_the_desktop || ${1:-} == up::construct::* || ${1:-} == up::home::* || ${1:-} == up::inbox::* || ${1:-} == up::approvals::* || ${1:-} == up::artifacts::* ]]; then
+if [[ ${1:-} == up::projects::publish_with_hook_from_the_desktop || ${1:-} == up::projects::run_and_stop_a_project_script_from_the_desktop || ${1:-} == up::construct::* || ${1:-} == up::home::* || ${1:-} == up::inbox::* || ${1:-} == up::approvals::* || ${1:-} == up::artifacts::* ]]; then
     environment+=(--env "HOME=$root" --env FTLL_PORT=0)
     if [[ -n ${FTLL_BRIEF_MOTION:-} ]]; then
         environment+=(--env FTLL_BRIEF_MOTION=1)

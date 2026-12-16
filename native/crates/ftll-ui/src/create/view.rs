@@ -31,7 +31,7 @@ fn labelled(th: &Theme, label: &str, child: El) -> El {
         .child(child)
 }
 
-fn error_line(th: &Theme, key: &str, error: Option<&String>) -> Option<El> {
+pub(super) fn error_line(th: &Theme, key: &str, error: Option<&String>) -> Option<El> {
     // Motion (A1): why it couldn't rises in where the sheet says it.
     error.map(|error| {
         motion::enter(row())
@@ -166,248 +166,31 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-fn publish(s: &State, th: &Theme) -> Option<El> {
-    let dialog = s.create.publish.as_ref()?;
-    if let Some(hooks) = &dialog.hooks {
-        return Some(motion::screen(
-            col()
-                .key("publish")
-                .role("dialog")
-                .label(th.tr("Publish to GitHub"))
-                .w(size::DIALOG)
-                .gap(space::X4)
-                .child(text::para(th, th.tr("Run Git hooks when publishing?"), text::TITLE).color(th.ink))
-                .child(crate::git::actions_view::hook_prompt(
-                    s,
-                    th,
-                    hooks,
-                    dialog.sending.is_some(),
-                    (dialog.remember_hooks, |s| {
-                        if let Some(dialog) = &mut s.create.publish {
-                            dialog.remember_hooks = !dialog.remember_hooks;
-                        }
-                    }),
-                    (None, State::close_new_publish),
-                    |s, choice| s.publish_with_hooks(Some(choice)),
-                )),
-        ));
-    }
-    let project = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == dialog.project)
-        .map_or_else(|| th.tr("this project").to_owned(), |p| p.name.clone());
-    if let Some(url) = &dialog.url {
-        let open = url.clone();
-        // Motion (A1): the result is a screen: it fades in and the form goes at once.
-        return Some(motion::screen(
-            col()
-                .key("publish-done")
-                .role("dialog")
-                .label(th.tr("Published"))
-                .w(size::DIALOG)
-                .gap(space::X3)
-                .child(text::para(th, localized!(th, "{project} is on GitHub", "{project} está en GitHub"), text::TITLE).color(th.ink))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X2)
-                        .center_y()
-                        .child(parts::mark(th, Status::Done))
-                        .child(
-                            text::para(th, url.clone(), text::CODE)
-                                .key("publish-url")
-                                .color(th.ink)
-                                .grow(1.0)
-                                .shrink(),
-                        ),
-                )
-                .child(
-                    text::para(
-                        th,
-                        th.tr("Its branch is pushed and tracks origin, so Push and pull requests work from here."),
-                        text::READ,
-                    )
-                    .color(th.ink2),
-                )
-                .child(parts::sheet_actions(th).children(vec![
-                    theme::button(th, "publish-open", th.tr("Open on GitHub"), Tone::Quiet).on_press_tx(
-                        move |s: &mut State, tx: &mut Tx| {
-                            let _ = tx.open_url(&open);
-                            s.close_new_publish();
-                        },
-                    ),
-                    parts::Button::new(th.tr("Done"))
-                        .tone(Tone::Secondary)
-                        .keys(Keys::Return)
-                        .build(th)
-                        .key("publish-close")
-                        .on_press(State::close_new_publish),
-                ])),
-        ));
-    }
-    let name = field(
-        th,
-        &dialog.name,
-        "publish-name",
-        th.tr("Repository"),
-        "name or owner/name",
-        true,
-    )
-    .on_edit(|s: &mut State| match &mut s.create.publish {
-        Some(d) => &mut d.name,
-        None => &mut s.git.scratch,
-    })
-    .on_submit(|s: &mut State, _| s.submit_publish());
-    let visibility = row()
-        .key("publish-visibility")
-        .w_full()
-        .gap(space::X3)
-        .center_y()
-        .child(text::line(th, th.tr("Visibility"), text::UI).color(th.ink2))
-        .child(parts::segmented_with(
-            th,
-            "publish-private",
-            &[th.tr("Private"), th.tr("Public")],
-            usize::from(!dialog.private),
-            |s: &mut State, i| s.set_publish_private(i == 0),
-        ));
-    let under = under(th, dialog);
-    let busy = dialog.sending.is_some();
-    let go = parts::Button::new(th.tr("Publish"))
-        .tone(Tone::Primary)
-        .keys(Keys::Return)
-        .look(if busy {
-            Look::Busy
-        } else if dialog.ready() {
-            Look::Rest
-        } else {
-            Look::Disabled
-        })
-        .build(th)
-        .key("publish-go")
-        .on_press(State::submit_publish);
-    Some(motion::screen(
-        col()
-            .key("publish")
-            .role("dialog")
-            .label(th.tr("Publish to GitHub"))
-            .w(size::DIALOG)
-            .gap(space::X4)
-            .child(text::para(th, localized!(th, "Publish {project} to GitHub", "Publicar {project} en GitHub"), text::TITLE).color(th.ink))
-            .child(
-                text::para(
-                    th,
-                    th.tr("Makes the repository with this machine's GitHub sign-in (gh), adds it as origin and pushes the branch."),
-                    text::READ,
-                )
-                .color(th.ink2),
-            )
-            .child(labelled(th, th.tr("Repository"), name))
-            .child(under)
-            .child(visibility)
-            .children(error_line(th, "publish-error", dialog.error.as_ref()))
-            .child(parts::sheet_actions(th).children(vec![
-                theme::button_keys(th, "publish-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
-                    .on_press(State::close_new_publish),
-                go,
-            ])),
-    ))
-}
-
-/// Whose account the repository lands under, said before Publish: the sign-in, or a choice of
-/// it and its organizations; while asked, that it's being checked; without `gh`, why not.
-fn under(th: &Theme, dialog: &super::Publish) -> El {
-    use super::Owners;
-    let words = |key: &str, words: String, color| {
-        text::para(th, words, text::UI)
-            .key(key.to_owned())
-            .color(color)
-            .grow(1.0)
-            .shrink()
-    };
-    let mut more = None;
-    let value = match &dialog.owners {
-        // Motion (A1): without `gh` there is nowhere to publish, said in its own line.
-        Owners::Unavailable(why) => {
-            return motion::screen(parts::failure(th, why.clone()).key("publish-under-missing"));
-        }
-        Owners::Asking(_) => words(
-            "publish-under-asking",
-            th.tr("Checking this machine's GitHub sign-in…").into(),
-            th.ink3,
-        ),
-        Owners::Known { login, orgs } if orgs.is_empty() => words(
-            "publish-under-login",
-            login
-                .clone()
-                .unwrap_or_else(|| th.tr("this machine's GitHub account").into()),
-            th.ink,
-        ),
-        Owners::Known { login, orgs } => {
-            let mut names: Vec<String> = vec![login.clone().unwrap_or_else(|| th.tr("You").into())];
-            names.extend(orgs.iter().take(super::OWNER_CHOICES).cloned());
-            let on = dialog
-                .owner
-                .as_ref()
-                .and_then(|owner| names.iter().skip(1).position(|n| n == owner).map(|i| i + 1))
-                .unwrap_or(0);
-            let picks: Vec<Option<String>> = std::iter::once(None)
-                .chain(orgs.iter().take(super::OWNER_CHOICES).cloned().map(Some))
-                .collect();
-            let labels: Vec<&str> = names.iter().map(String::as_str).collect();
-            more = (orgs.len() > super::OWNER_CHOICES).then(|| {
-                motion::appear(
-                    text::para(th, "Type owner/name for another organization.", text::UI)
-                        .key("publish-under-more")
-                        .color(th.ink3),
-                )
-            });
-            parts::segmented_with(th, "publish-owner", &labels, on, move |s: &mut State, i| {
-                s.set_publish_owner(picks[i].clone())
-            })
-        }
-    };
-    // Motion (A1): "Under" stays where it is; what follows it is a screen of its own, so
-    // "Checking…" gives way to the choice without the two showing through each other.
-    col()
-        .key("publish-under")
-        .w_full()
-        .gap(space::X2)
-        .child(
-            row()
-                .key("publish-under-line")
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(text::line(th, th.tr("Under"), text::UI).color(th.ink2))
-                .child(motion::screen(value)),
-        )
-        .children(more)
-}
-
 /// The dialogs, over the window, while one is open or its glass is leaving.
-pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
+pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     let leaving = s.appearance.blur.holder() == Some(super::GLASS);
     if !s.create.dialog() && !leaving {
         return Vec::new();
     }
     let th = glass::admitted(th, s.create.admission);
-    let content = new_project(s, &th).or_else(|| publish(s, &th));
-    vec![widgets::sheet(
+    let content = new_project(s, &th).or_else(|| super::publish::sheet(s, &th, window));
+    vec![widgets::sheet_with(
         &th,
         "create-dialog",
         super::GLASS,
         content,
         State::close_new_publish,
         State::admit_new_publish,
+        if s.create.publish.is_some() {
+            glass::dialog
+        } else {
+            glass::sheet
+        },
     )]
 }
 
 /// Escape closes the open dialog; Return presses its main button.
-pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.create.dialog() {
         return false;
     }
@@ -416,9 +199,20 @@ pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
             s.close_new_publish();
             true
         }
-        // Return is the dialog's main button wherever focus is (a segment, a button).
+        // A bare Return must never answer a waiting approval behind this sheet.
+        Key::Enter
+            if s.create
+                .publish
+                .as_ref()
+                .is_some_and(|p| p.hooks.is_some() || p.choosing_owner) =>
+        {
+            if tx.focused() == Some("git-hook-allow") {
+                s.approve_publish();
+            }
+            true
+        }
         Key::Enter if s.create.publish.as_ref().is_some_and(|p| p.url.is_some()) => {
-            s.close_new_publish();
+            super::publish::open(s, tx);
             true
         }
         Key::Enter if s.create.publish.is_some() => {
