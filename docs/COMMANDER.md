@@ -803,6 +803,12 @@ run on each machine (local file tools) still go in a loadout directly.
 
 ### 3.1 The one mechanism
 
+The user talks to one [Construct](CHIEF.md). Each project or long-running body of work has
+one swarm, even when it spans repositories. The swarm’s orchestrator is its chief of staff.
+Construct routes the work and follows up with that lead. The lead plans it, delegates to
+workers and owns the Board. A new swarm needs a human decision. A batch is a finite set of
+jobs a lead can launch. The older wire names below still use `swarm` for batches.
+
 Every orchestrator in FTLL is the same thing: **an OpenCode thread with a role, whose durable state
 lives on the commander and is reached through FTLL's MCP tools**. The thread is disposable: it can be
 rotated to a fresh session or moved to another machine and loses nothing, because nothing lives in
@@ -810,9 +816,10 @@ its context that is not also in the hub.
 
 | Orchestrator | Scope | Lives until | Origin |
 | --- | --- | --- | --- |
-| **Project manager (PM)** | one project, exactly one per hub-enabled project | the hub is turned off | B3's Coordinator |
+| **Construct** | all swarms | the installation ends | [CHIEF.md](CHIEF.md) |
+| **Project manager (PM)** | one swarm for a project or ongoing body of work | the hub is turned off | B3's Coordinator |
 | **Captain** | one feature or area inside a project; many per project | the user demotes or deletes it | Capy |
-| **Swarm** | one batch of like tasks | the batch finishes | FTLL, after Capy fan-out |
+| **Batch** | one set of like tasks | the batch finishes | FTLL, after Capy fan-out |
 | **Dream worker** | one reflection run | `dream_finish` or its time cap | B3 |
 | **Worker / crew thread** | one task | settled | all three |
 
@@ -912,9 +919,9 @@ thread but is narrower than the project: a feature, a triage queue, a janitor.
   the catch-up brief. Captains own slices and report to the Board. A project can run with a PM and
   no captains, or captains and no PM.
 
-### 3.5 Swarms (FTLL original)
+### 3.5 Batches (`swarm.launch`)
 
-A swarm is a declared batch, a commander primitive that needs no model to fan out:
+The lead can declare a batch. The construct service distributes the items without a model.
 
 ```
 swarm.launch {
@@ -1103,6 +1110,10 @@ The commander folds four sources into one ordered queue, served on `subscribe_fl
 2. approval requests from any thread on any machine,
 3. agent questions (`ask_user`, OpenCode's question tool) from any thread,
 4. system alerts (circuit breaker tripped, machine offline with queued work, config drift).
+
+Every decision includes the [structured card](CHIEF.md#what-every-decision-must-explain) that
+explains each option, links the evidence and says why a person must choose. The morning brief
+and Inbox use the same card. Incomplete authored decisions go back to the caller for correction.
 
 Each entry names its source thread, machine, project and captain. Answering in the queue routes the
 answer to wherever it was asked. The app shows the queue as a "Needs you" panel and a dock badge;

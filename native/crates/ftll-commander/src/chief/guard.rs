@@ -142,6 +142,11 @@ fn running(core: &Core) -> crate::Result<u32> {
             count += 1;
         }
     }
+    if let Some(project) = super::project(core.conn())?
+        && crate::hub::dream::live(core.conn(), &project)?.is_some()
+    {
+        count += 1;
+    }
     Ok(count)
 }
 

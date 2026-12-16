@@ -79,6 +79,8 @@ pub struct Ask {
     pub body: String,
     #[serde(default)]
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_card: Option<Box<crate::queue::Decision>>,
     /// Which option is recommended, by its place in `options`.
     #[serde(default)]
     pub recommended: Option<u32>,
@@ -155,6 +157,8 @@ pub struct Notice {
     pub body: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_card: Option<Box<crate::queue::Decision>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

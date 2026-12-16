@@ -29,6 +29,7 @@ fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
         approval: None,
@@ -239,7 +240,7 @@ pub fn push_hooks(s: &mut State) {
     s.open_entry("ask:push:test".into());
 }
 
-fn brief() -> Brief {
+pub(crate) fn brief() -> Brief {
     let line = |text: &str, thread: Option<&str>| Line {
         text: text.into(),
         thread: thread.map(Into::into),

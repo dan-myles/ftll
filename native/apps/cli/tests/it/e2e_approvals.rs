@@ -665,7 +665,7 @@ async fn answer_in_the_inbox_then_stop_at_a_write_approval() {
         .await
         .unwrap();
     let prompt = "Use ftll_ask_user (not the question tool) to ask exactly \"Which label?\" \
-                  with options Red and Blue. Then use the write tool to create label.txt \
+                  with options Red and Blue. Include a decision_card with context, why_human, a source link and consequences for both labels. Then use the write tool to create label.txt \
                   containing the user's answer. Do not use any other tools.";
     client
         .command(Command::MessageSend {

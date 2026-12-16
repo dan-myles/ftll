@@ -434,6 +434,7 @@ impl Tools {
                 let act = agent::Act {
                     commander,
                     agent: agent::Agent::Outside(outside),
+                    decision_card: None,
                     request,
                 };
                 found.run(&act, arguments).await
@@ -507,11 +508,11 @@ impl Tools {
         // The Chief of Staff (C1): the reason it gives for a call, kept for the audit.
         let mut call = call;
         let thread = caller.id().clone();
-        if commander
+        let chief = commander
             .read(move |core| crate::chief::is_chief(core.conn(), &thread))
             .await
-            .unwrap_or(false)
-        {
+            .unwrap_or(false);
+        if chief {
             crate::chief::guard::take_reason(&call.request, &mut call.arguments);
         }
         // MCP for everything: a tool any agent may call runs with the thread as its agent.
@@ -522,7 +523,22 @@ impl Tools {
             .get_agent(&call.tool)
             .cloned();
         if let Some(any) = any {
+            // Metadata goes to the approval card, never into the executable command.
+            let decision_card = if chief
+                && let Some(value) = call
+                    .arguments
+                    .as_object_mut()
+                    .and_then(|args| args.remove("decision_card"))
+            {
+                match ftll_mcp::tools::parse(&value, ftll_mcp::tools::decision::USAGE) {
+                    Ok(card) => Some(card),
+                    Err(error) => return Done::fresh(error),
+                }
+            } else {
+                None
+            };
             let act = agent::Act {
+                decision_card,
                 commander: commander.clone(),
                 agent: agent::Agent::Thread(caller),
                 request: call.request,

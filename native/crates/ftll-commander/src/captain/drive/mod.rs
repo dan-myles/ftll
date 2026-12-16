@@ -172,6 +172,18 @@ pub fn write(
     change: Change,
     expected: Option<u64>,
 ) -> Result<u64, RpcError> {
+    write_with(core, signed, path, change, expected, |_| Ok(()))
+}
+
+/// Commit the caller's associated decision only with a successful revision.
+pub(crate) fn write_with(
+    core: &mut Core,
+    signed: &Signed,
+    path: &str,
+    change: Change,
+    expected: Option<u64>,
+    record: impl FnOnce(&rusqlite::Connection) -> crate::Result<()>,
+) -> Result<u64, RpcError> {
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     let receipt: Option<String> = core
         .conn()
@@ -223,6 +235,7 @@ pub fn write(
     let written = row.clone();
     core.write(events, move |tx| {
         if let Some((revision, text)) = written {
+            record(tx)?;
             tx.execute(
                 "INSERT INTO captain_drive (captain, path, revision, actor, thread, text, at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

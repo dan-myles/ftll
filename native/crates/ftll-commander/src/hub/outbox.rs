@@ -166,7 +166,15 @@ pub fn notify(
             "Only Commander or a swarm's lead thread can notify the user. To ask the user something, call `ftll_ask_user`.",
         ));
     }
-    let ask = ask.check().map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?;
+    let mut ask = ask.check().map_err(|e| RpcError::new(ErrorCode::BadRequest, e))?;
+    if !ask.options.is_empty() || ask.decision_card.is_some() {
+        let card = ask
+            .decision_card
+            .as_mut()
+            .ok_or_else(|| RpcError::new(ErrorCode::BadRequest, ftll_mcp::tools::decision::USAGE))?;
+        ftll_mcp::tools::decision::check(card, Some(&ask.title), &ask.options)
+            .map_err(|e| RpcError::new(ErrorCode::BadRequest, e.text))?;
+    }
     let dedupe = ask.dedupe.clone().unwrap_or_else(|| ask.title.to_lowercase());
     let window = crate::queue::policy(core).map_err(internal)?.dedupe_ms();
     if window > 0 {
@@ -221,6 +229,7 @@ pub fn notify(
         title: ask.title,
         body: ask.body,
         options: ask.options,
+        decision_card: ask.decision_card,
         recommended: ask.recommended,
         dedupe: ask.dedupe,
         repeats: 0,
@@ -230,7 +239,7 @@ pub fn notify(
     };
     let json = serde_json::to_string(&notice).map_err(internal)?;
     let event = Event::Queue(queue::Event::Notice {
-        notice: notice.clone(),
+        notice: Box::new(notice.clone()),
     });
     core.write(vec![event], move |tx| {
         tx.execute(

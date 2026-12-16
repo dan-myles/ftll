@@ -16,12 +16,12 @@ pub const NAME: &str = "project_hub";
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Your project's own tools, by `action`.\n\n\
-Commander and project leads can call `notify_user` to report news or ask for a decision. It runs without waiting: it returns at once, and the \
+Construct and project leads can call `notify_user` to report news or ask for a decision. It runs without waiting: it returns at once, and the \
 user's answer comes back later as an `outbox_answered` event in your inbox. Pick the level by what the user \
 must do: `silent` (only kept, for their catch-up brief), `digest` (gathered into one update every so often), \
 `attention` (waits for them in their Inbox; the default) or `urgent` (first in their Inbox, and it notifies \
 at night too: use it only when work is stopped and costly). To ask, give 2 to 6 `options` and the place of \
-the one you recommend in `recommended`; the user can always write their own answer instead. Give a `dedupe` \
+the one you recommend in `recommended`, with `decision_card` explaining the options; the user can always write their own answer instead. Give a `dedupe` \
 key to keep repeats of the same news to one notice.\n\n\
 `schedule_timer` sets a follow-up for yourself: when it fires, FTLL sends you its `note` as a new message \
 (or, for a swarm's orchestrator, wakes you with it). Give exactly one of `in_minutes`, `at` \
@@ -74,6 +74,7 @@ fn schema() -> Value {
             "maxLength": MAX_BODY,
             "description": "notify_user: what the user needs to know to decide."
         },
+        "decision_card": super::decision::schema(),
         "options": {
             "type": "array",
             "items": { "type": "string" },
@@ -101,7 +102,7 @@ fn schema() -> Value {
 }
 
 pub const USAGE: &str = "Call it with `action: \"notify_user\"`, a `title`, and optionally `level`, \
-`body`, `options` with `recommended`, and `dedupe`.";
+`body`, `options` with `recommended` and `decision_card`, and `dedupe`.";
 
 /// `notify_user`'s arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +119,8 @@ pub enum NotifyArgs {
         #[serde(default)]
         recommended: Option<u32>,
         #[serde(default)]
+        decision_card: Option<Box<ftll_protocol::queue::Decision>>,
+        #[serde(default)]
         dedupe: Option<String>,
     },
 }
@@ -131,6 +134,7 @@ impl NotifyArgs {
             body,
             options,
             recommended,
+            decision_card,
             dedupe,
         } = self;
         Ask {
@@ -139,6 +143,7 @@ impl NotifyArgs {
             body,
             options,
             recommended,
+            decision_card,
             dedupe,
         }
         .check()

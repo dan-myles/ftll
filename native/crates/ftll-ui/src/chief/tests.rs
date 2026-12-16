@@ -162,3 +162,31 @@ fn asking_from_swarms_waits_for_the_thread_and_leaves_an_unsent_draft() {
     press(&mut rt, "swarms-ask-commander");
     assert_eq!(rt.state.composer.draft.text, "I’m still writing");
 }
+
+#[test]
+fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts() {
+    let (mut rt, sent) = runtime(scenes::memory);
+    press(&mut rt, "chief-promote-12");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Review {
+            proposal: 12,
+            revision: Some(2)
+        }))
+    ));
+    let (mut rt, _) = runtime(scenes::memory);
+    press(&mut rt, "chief-source-12");
+    assert_eq!(rt.state.selected, Some("t-proto".into()));
+    let (mut rt, _) = runtime(scenes::catch_up);
+    press(&mut rt, "chief-brief-read");
+    assert!(rt.find("queue-brief-page").is_some());
+    let (mut rt, _) = runtime(scenes::morning);
+    assert!(rt.find("decision-diagram-0").is_some());
+    assert!(rt.find("decision-diagram-1").is_some());
+    press(&mut rt, "brief-review-decision");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    assert!(rt.find("decision-summary").is_some());
+    press(&mut rt, "decision-link-0");
+    assert!(rt.state.queue.open.is_none());
+    assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-proto");
+}

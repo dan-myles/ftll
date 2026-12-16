@@ -1,4 +1,4 @@
-//! Commander scenes for the desktop snapshots and Runtime tests.
+//! Construct scenes for the desktop snapshots and Runtime tests.
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::chief::{Activity, Chief, Presence, State as Phase, Today};
@@ -14,7 +14,7 @@ pub fn today(s: &mut State) {
     crate::scenes::projects(s);
     crate::queue::scenes::swarm_ask(s);
     s.sidebar.clock = Some(SCENE_EPOCH);
-    let mut thread = scene_thread("chief-chat", "chief-project", "Commander", ThreadStatus::Idle);
+    let mut thread = scene_thread("chief-chat", "chief-project", "Construct", ThreadStatus::Idle);
     thread.machine = Some("this-mac".into());
     let mut scratch = s.store.shell.projects[0].clone();
     scratch.id = thread.project.clone();
@@ -44,6 +44,7 @@ pub fn today(s: &mut State) {
         thread: Some(thread.id.clone()),
         project: Some(thread.project.clone()),
         machine: thread.machine.clone(),
+        proposals: Vec::new(),
         at: SCENE_EPOCH,
         today: Today {
             running: vec![("ftll".into(), 3)],
@@ -92,6 +93,13 @@ pub fn today(s: &mut State) {
 pub fn memory(s: &mut State) {
     today(s);
     s.chief.tab = Tab::Memory;
+    s.chief.snapshot.as_mut().unwrap().proposals = vec![ftll_protocol::chief::Proposal {
+        id: 12,
+        thread: Some("t-proto".into()),
+        run: 8,
+        path: ftll_protocol::chief::PROFILE.into(),
+        text: "Include the simulator version when reporting a failing build.".into(),
+    }];
     s.chief.files = [
         Some((2, "Use forge for Linux builds. The macOS simulator only runs on stapler.\n\nFor UI changes, include a short test summary and a screenshot.".into())),
         Some((1, "Wait for all checks to pass and ask me before merging.\n\nHold routine updates between 9 PM and 7 AM Central.".into())),
@@ -105,7 +113,7 @@ pub fn activity(s: &mut State) {
         (
             "notify_user",
             "Merge the protocol split first?",
-            "Both changes touch rpc.rs.",
+            "Your construct recommends merging the split first. Both changes touch rpc.rs.",
             "attention",
         ),
         (
@@ -143,4 +151,65 @@ pub fn activity(s: &mut State) {
 pub fn pause(s: &mut State) {
     today(s);
     s.chief.pause = true;
+}
+
+pub fn catch_up(s: &mut State) {
+    today(s);
+    s.store.queue.as_mut().unwrap().brief = Some(crate::queue::scenes::brief());
+}
+
+/// The architecture question from the morning brief, with the live answer controls.
+pub fn morning(s: &mut State) {
+    use ftll_protocol::queue::{Decision, Diagram, Evidence, OptionChange};
+    catch_up(s);
+    let queue = s.store.queue.as_mut().unwrap();
+    let entry = &mut queue.entries[0];
+    entry.title = "Should offline drafts sync when users reconnect?".into();
+    entry.detail.clear();
+    entry.project = Some("chief-project".into());
+    entry.thread = Some("t-proto".into());
+    let options = [
+        (
+            "Keep drafts on this device",
+            "Drafts stay private on the device. Lose it and the drafts are gone.",
+            "flowchart LR\n  Mac --> Storage[Local disk]",
+        ),
+        (
+            "Sync across devices",
+            "Users can switch devices, but the server gets a copy of every draft.",
+            "flowchart LR\n  Mac --> Server --> Laptop",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, consequence, source)| OptionChange {
+        label: label.into(),
+        consequence: consequence.into(),
+        diagram: Some(Diagram::Mermaid {
+            source: source.into(),
+        }),
+    })
+    .collect::<Vec<_>>();
+    entry.options = options.iter().map(|o| o.label.clone()).collect();
+    entry.decision_card = Some(Box::new(Decision {
+        question: entry.title.clone(),
+        context: "Drafts now survive a restart, even without a connection.".into(),
+        links: vec![Evidence::Source { label: "Offline drafts · 12 tests passed".into() },
+            Evidence::Web { label: "PR #41".into(), url: "https://github.com/example/editor/pull/41".into() }],
+        options,
+        recommendation: Some("Your construct recommends keeping drafts on the device.".into()),
+        why_human: "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.".into(),
+    }));
+    let brief = queue.brief.as_mut().unwrap();
+    brief.dnd = false;
+    brief.from = SCENE_EPOCH - 14 * 3_600_000;
+    brief.to = SCENE_EPOCH;
+    brief.unread[0].text.clone_from(&entry.title);
+    brief.unread[0].thread.clone_from(&entry.thread);
+    s.open_brief();
+}
+
+pub fn decision(s: &mut State) {
+    morning(s);
+    let key = s.store.queue.as_ref().unwrap().entries[0].key.clone();
+    s.open_entry(key);
 }

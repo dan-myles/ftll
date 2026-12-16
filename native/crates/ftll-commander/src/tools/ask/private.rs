@@ -52,6 +52,7 @@ impl Handler for RequestSecret {
                         asked_at: ftll_store::now(),
                         answer: None,
                         answered_at: None,
+                        decision_card: None,
                         push_hooks: None,
                         secret_name: Some(name),
                     };

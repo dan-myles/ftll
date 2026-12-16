@@ -1066,6 +1066,7 @@ pub fn queue_entries(core: &Core) -> crate::Result<Vec<Entry>> {
             recommended: None,
             other: true,
             in_thread: false,
+            decision_card: None,
             push_hooks: None,
             secret_name: None,
             approval: None,

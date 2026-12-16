@@ -288,6 +288,32 @@ fn a_question_is_answered_by_picking_an_option_and_submitting() {
 }
 
 #[test]
+fn an_inbox_recommendation_starts_unselected_and_only_the_last_choice_is_sent() {
+    use ftll_protocol::queue::{self, Answer};
+
+    let (mut rt, recorder) = runtime(crate::chief::scenes::decision);
+    rt.set_viewport((1440., 1100.), 2.);
+    rt.frame(1.0 / 60.0);
+    let id = ftll_protocol::ApprovalId::from("notice:n:merge");
+    assert!(!rt.state.can_submit(&id));
+    press(&mut rt, "option-notice:n:merge-0-0");
+    assert_eq!(
+        rt.state.approvals.drafts[&id].picked("answer"),
+        ["Keep drafts on this device"]
+    );
+    press(&mut rt, "option-notice:n:merge-0-1");
+    assert_eq!(
+        rt.state.approvals.drafts[&id].picked("answer"),
+        ["Sync across devices"]
+    );
+    press(&mut rt, "submit-notice:n:merge");
+    assert!(recorder.take().iter().any(|command| matches!(command,
+        Command::Queue(queue::Command::Answer { entry, answer: Answer::Text { text } })
+            if entry == "notice:n:merge" && text == "Sync across devices"
+    )));
+}
+
+#[test]
 fn a_question_is_answered_with_typed_text_and_the_keyboard() {
     let (mut rt, recorder) = runtime(scenes::question);
     bare(&mut rt, Key::Enter, false);

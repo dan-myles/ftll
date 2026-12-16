@@ -294,7 +294,7 @@ macro_rules! jump {
 const NAVIGATION: &[Action] = &[
     action(
         "chief.open",
-        "Open Commander",
+        "Open Construct",
         Group::Navigation,
         &["mod+0"],
         None,
@@ -302,7 +302,7 @@ const NAVIGATION: &[Action] = &[
     ),
     action(
         "chief.pause",
-        "Pause Commander",
+        "Pause Construct",
         Group::Navigation,
         &[],
         None,

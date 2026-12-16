@@ -104,6 +104,14 @@ fn project_context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate
         return Ok(None);
     }
     let conn = core.conn();
+    if crate::chief::dream::owns(conn, &found.project)?
+        && super::dream::tool::worker_of(conn, &found.project, thread)?.is_some()
+    {
+        return Ok(Some(Context {
+            role: Role::Dream,
+            text: ftll_protocol::hub::dream::DREAM_LINE.into(),
+        }));
+    }
     let Some(row) = load(conn, &found.project)?.filter(|row| row.enabled) else {
         return Ok(None);
     };

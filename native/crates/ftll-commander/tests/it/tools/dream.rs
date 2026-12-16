@@ -66,10 +66,14 @@ async fn read(app: &mut Client, project: &Project, path: &str) -> (u64, String) 
 }
 
 /// Starts a dream and waits for its worker to be briefed: the run and its worker.
-async fn dream_now(app: &mut Client, commander: &Commander, project: &Project) -> (u64, Thread) {
+pub(super) async fn dream_now(
+    app: &mut Client,
+    commander: &Commander,
+    project: &ftll_protocol::ProjectId,
+) -> (u64, Thread) {
     let run = match app
         .command(Command::Dream(dream_wire::Command::Start {
-            project: project.id.clone(),
+            project: project.clone(),
         }))
         .await
     {
@@ -79,6 +83,7 @@ async fn dream_now(app: &mut Client, commander: &Commander, project: &Project) -
     let worker = until("the dream's worker briefed", async || {
         let runs = commander.read(hub::dream::audit).await.ok()?;
         let found = runs.into_iter().find(|r| r.id == run)?;
+        assert!(found.state.live(), "dream ended before its brief: {found:?}");
         (found.state == RunState::Running).then_some(found.thread?)
     })
     .await;
@@ -134,7 +139,7 @@ async fn a_scripted_dream_folds_two_facts_proposes_a_task_and_a_habit_and_revert
     .await;
     assert!(!error, "{noted}");
 
-    let (run, worker) = dream_now(&mut app, &commander, &project).await;
+    let (run, worker) = dream_now(&mut app, &commander, &project.id).await;
     // Its session runs read-only: the planner's denies, with the dream's own role line.
     let context = {
         let (machine, id) = (worker.machine.clone().unwrap(), worker.id.clone());
@@ -263,7 +268,7 @@ async fn a_scripted_dream_folds_two_facts_proposes_a_task_and_a_habit_and_revert
     assert_eq!(dreams(&mut app, &project).await[0].state, RunState::Reverted);
 
     // A second dream edits a fact; the person edits it after; reverting that dream is refused.
-    let (second, worker) = dream_now(&mut app, &commander, &project).await;
+    let (second, worker) = dream_now(&mut app, &commander, &project.id).await;
     let (edited, error) = agent(
         &mut app,
         &commander,
@@ -362,7 +367,7 @@ async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
     for path in &journal {
         write(&mut app, &project, path, &"🌙".repeat(4000), 0).await;
     }
-    let (_, worker) = dream_now(&mut app, &commander, &project).await;
+    let (_, worker) = dream_now(&mut app, &commander, &project.id).await;
     let (inputs, error) = agent(
         &mut app,
         &commander,

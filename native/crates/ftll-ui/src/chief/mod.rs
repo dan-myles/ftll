@@ -1,4 +1,4 @@
-//! Commander is a normal conversation. The hub stream tells us which session to
+//! Construct is a normal conversation. The hub stream tells us which session to
 //! follow. Only the open panel reads the rollup, Drive files or audit log.
 
 pub mod scenes;
@@ -87,7 +87,7 @@ impl State {
 
     pub(crate) fn pause_chief(&mut self) {
         if self.chief_thread().is_none() {
-            self.notice = Some(self.tr("Open Commander before pausing it.").into());
+            self.notice = Some(self.tr("Open Construct before pausing it.").into());
             return;
         }
         if !self.chief_visible() {
@@ -285,6 +285,9 @@ impl State {
         match reply {
             Ok(Reply::Chief(wire::Reply::Chief(snapshot))) => {
                 ui.snapshot = Some((**snapshot).clone());
+                if control && self.chief.tab == Tab::Memory {
+                    self.refresh_tab();
+                }
                 if self.chief.opening
                     && self.chief_visible()
                     && let Some(thread) = self.chief_thread().cloned()

@@ -68,7 +68,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
-fn counts(th: &Theme, brief: &Brief) -> String {
+pub(crate) fn counts(th: &Theme, brief: &Brief) -> String {
     [
         (brief.completed.len(), "finished"),
         (brief.blocked.len(), "waiting"),
@@ -84,7 +84,7 @@ fn counts(th: &Theme, brief: &Brief) -> String {
     .join(" · ")
 }
 
-fn brief_title(brief: &Brief) -> &'static str {
+pub(crate) fn brief_title(brief: &Brief) -> &'static str {
     if brief.dnd {
         "While notifications were paused"
     } else {
@@ -339,6 +339,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         .w_full()
         .gap(space::X3)
         .child(head(s, th, e))
+        .children(super::decision::summary(s, th, e))
         .children(detail)
         .child(card);
     if let Some((_, message)) = s.queue.error.as_ref().filter(|(k, _)| *k == e.key) {
@@ -427,12 +428,20 @@ fn brief_page(s: &State, th: &Theme) -> El {
     let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
         return done(th);
     };
+    let relative = |at| {
+        let age = ago(th.language, s.sidebar.now(), at);
+        if age == th.tr("now") {
+            age
+        } else {
+            localized!(th, "{age} ago", "hace {age}")
+        }
+    };
     let span = localized!(
         th,
         "{} to {}",
         "{} a {}",
-        ago(th.language, s.sidebar.now(), brief.from),
-        ago(th.language, s.sidebar.now(), brief.to)
+        relative(brief.from),
+        relative(brief.to)
     );
     let sections: [(&str, Status, &Vec<Line>); 6] = [
         (th.tr("Waiting on you"), Status::Waiting, &brief.blocked),
@@ -451,20 +460,28 @@ fn brief_page(s: &State, th: &Theme) -> El {
                 .w_full()
                 .gap(space::X1)
                 .child(text::line(th, th.tr(brief_title(brief)), text::TITLE).color(th.ink))
-                .child(
-                    text::line(
-                        th,
-                        localized!(
-                            th,
-                            "From {span} ago · {}",
-                            "Desde hace {span} · {}",
-                            counts(th, brief)
-                        ),
-                        text::UI,
-                    )
-                    .color(th.ink3),
-                ),
+                .child(text::para(th, format!("{span} · {}", counts(th, brief)), text::UI).color(th.ink3)),
         )
+        // Pick from the current queue so a decision answered elsewhere disappears.
+        .children(s.store.queue.as_ref().and_then(|queue| {
+            let entry = queue.entries.iter().find(|entry| entry.decision_card.is_some())?;
+            let key = entry.key.clone();
+            Some(
+                col()
+                    .w_full()
+                    .gap(space::X4)
+                    .child(super::decision::summary(s, th, entry)?)
+                    .child(
+                        row().child(
+                            Button::new(th.tr("Review decision"))
+                                .tone(Tone::Secondary)
+                                .build(th)
+                                .key("brief-review-decision")
+                                .on_press(move |s: &mut State| s.open_entry(key.clone())),
+                        ),
+                    ),
+            )
+        }))
         // A ledger, as Home's: numbered divisions on a rule, their lines on hairlines, no boxes.
         .children(
             sections

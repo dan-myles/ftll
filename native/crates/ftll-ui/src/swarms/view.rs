@@ -109,7 +109,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                                 theme::button(
                                     th,
                                     "swarms-ask-commander",
-                                    th.tr("Ask Commander to start one"),
+                                    th.tr("Ask Construct to start one"),
                                     Tone::Quiet,
                                 )
                                 .on_press(|s: &mut State| {

@@ -460,14 +460,13 @@ fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
             mark
         }
     } else {
-        // One of several: a square hairline cell, a filled inner square once chosen, as the
-        // status marks and keys are drawn.
+        const DOT: f32 = 6.0;
         rune::el()
             .size(side, side)
-            .radius(radius::PIXEL)
+            .radius(side / 2.0)
             .center()
             .border(1.0, edge)
-            .children(picked.then(|| rune::el().size(6.0, 6.0).radius(radius::PIXEL).fill(th.ink)))
+            .children(picked.then(|| rune::el().size(DOT, DOT).radius(DOT / 2.0).fill(th.ink)))
     }
 }
 
@@ -510,6 +509,14 @@ fn option_row(
     }
 }
 
+/// The Inbox already prints the title and waiting mark above a synthetic choice.
+fn summarized_in_inbox(s: &State, id: &ApprovalId) -> bool {
+    s.queue_request(id)
+        .as_deref()
+        .and_then(|key| crate::queue::entry(s, key))
+        .is_some_and(|e| e.item.is_none() && e.decision_card.is_some())
+}
+
 fn pending_question(
     th: &Theme,
     s: &State,
@@ -520,13 +527,14 @@ fn pending_question(
     highlight: Option<usize>,
 ) -> El {
     let asks = question.question != question.header;
+    let summarized = summarized_in_inbox(s, id);
     let mut block = col()
         .key(format!("question-{id}-{index}"))
         .w_full()
         .gap(space::X1)
         .mt(if index > 0 { space::X2 } else { 0.0 })
         // The header names the question quietly; the question itself is what reads.
-        .child(
+        .children((!summarized).then(|| {
             row()
                 .gap(space::X2)
                 .center_y()
@@ -535,8 +543,8 @@ fn pending_question(
                 } else {
                     text::line(th, question.header.clone(), text::READ_STRONG).color(th.ink)
                 })
-                .children(question.multiple.then(|| text::caption(th, th.tr("pick any")))),
-        )
+                .children(question.multiple.then(|| text::caption(th, th.tr("pick any"))))
+        }))
         .children(asks.then(|| ask(th, question.question.clone()).pb(space::X1)));
     for (at, option) in question.options.iter().enumerate() {
         let picked = draft.is_some_and(|d| d.is_picked(question, &option.value));
@@ -644,7 +652,10 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
     }
     // Shortcuts answer the oldest waiting request, so only its card shows them.
     let target = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
-    let mut card = col().gap(space::X3).child(head(th, subagent.as_deref()));
+    let summarized = summarized_in_inbox(s, request);
+    let mut card = col()
+        .gap(space::X3)
+        .children((!summarized).then(|| head(th, subagent.as_deref())));
     let draft = s.approvals.drafts.get(request);
     if questions.is_empty() {
         card = card.child(

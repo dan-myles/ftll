@@ -206,7 +206,7 @@ async fn dock_and_window_on_a_live_thread() {
     app.command(Command::MessageSend {
         thread: id.clone(),
         text: concat!(
-            "Use only ftll_ask_user. Ask exactly \"Which label?\" with options Red and Blue. ",
+            "Use only ftll_ask_user. Ask exactly \"Which label?\" with options Red and Blue. Include a decision_card with context, why_human, a source link and consequences for both labels. ",
             "Wait for the answer, then reply with that word alone."
         )
         .into(),

@@ -79,6 +79,7 @@ pub struct Act {
     pub commander: Arc<Commander>,
     pub agent: Agent,
     pub request: RequestId,
+    pub decision_card: Option<Box<ftll_protocol::queue::Decision>>,
 }
 
 impl Act {
@@ -164,8 +165,22 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         return Err(ToolResult::error("Only the user can approve Git push hooks."));
     }
     // The Chief of Staff (C1): what only the commander itself may send.
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer {entry, ..}) if entry.starts_with("chief:"))
+    {
+        return Err(ToolResult::error(
+            "Only a person can answer a Construct approval.",
+        ));
+    }
     if let Some(refusal) = crate::chief::outside_refusal(command) {
         return Err(ToolResult::error(refusal.message));
+    }
+    if matches!(
+        command,
+        Command::Chief(ftll_protocol::chief::Command::Review { .. })
+    ) {
+        return Err(ToolResult::error(
+            "Only you can review Construct’s memory proposals.",
+        ));
     }
     // The app signs Drive commands as the user. An MCP command must never borrow
     // that signature for Commander's human-edited files.
@@ -177,7 +192,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
         )
     {
         return Err(ToolResult::error(
-            "Only you can edit Commander’s profile and standing orders.",
+            "Only you can edit Construct’s profile and standing orders.",
         ));
     }
     let need = crate::auth::required(&Request::Command(command.clone()));
@@ -208,6 +223,7 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     {
         let thread = caller.id().clone();
         let (request, command) = (act.request.clone(), command.clone());
+        let card = act.decision_card.clone();
         let asked = act
             .commander
             .with(move |inner| {
@@ -216,13 +232,29 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
                 }
                 if let Some(why) = crate::chief::guard::paused(inner.core.conn())? {
                     return Ok(Some(Err(format!(
-                        "Commander is paused ({why}); it asks for nothing until a person resumes it."
+                        "Construct is paused ({why}); it asks for nothing until a person resumes it."
                     ))));
                 }
                 let now = inner.core.now();
+                let Some(mut card) = card else {
+                    return Ok(Some(Err(format!(
+                        "Before asking for approval, supply a question and explain Approve and Decline. {}",
+                        ftll_mcp::tools::decision::USAGE
+                    ))));
+                };
+                if let Err(error) = ftll_mcp::tools::decision::check(
+                    &mut card,
+                    None,
+                    &[
+                        crate::chief::decide::APPROVE.into(),
+                        crate::chief::decide::DECLINE.into(),
+                    ],
+                ) {
+                    return Ok(Some(Err(error.text)));
+                }
                 let mut id = 0;
                 inner.core.write(Vec::new(), |tx| {
-                    id = crate::chief::decide::ask(tx, &request, &command, now)?;
+                    id = crate::chief::decide::ask(tx, &request, &command, &thread, &card, now)?;
                     crate::chief::guard::audit(
                         tx,
                         &request,
@@ -305,10 +337,10 @@ command and your reason. You'll hear their answer as an inbox event; don't ask a
                 let now = inner.core.now();
                 let verdict = match crate::chief::guard::paused(inner.core.conn()) {
                     Ok(Some(why)) => Err(format!(
-                        "Commander is paused ({why}); it starts and changes nothing until a person resumes it."
+                        "Construct is paused ({why}); it starts and changes nothing until a person resumes it."
                     )),
                     Ok(None) if target.is_none() => Err(format!(
-                        "`{action}` acts on the whole fleet; Commander asks the user for that instead."
+                        "`{action}` acts on the whole fleet; Construct asks the user for that instead."
                     )),
                     Ok(None) => Ok(()),
                     Err(error) => Err(format!("FTLL's commander failed: {error}")),

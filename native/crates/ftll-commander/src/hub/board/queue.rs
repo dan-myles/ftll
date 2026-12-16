@@ -37,6 +37,7 @@ fn entry(key: String, at: Millis, title: String) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        decision_card: None,
         push_hooks: None,
         secret_name: None,
         approval: None,

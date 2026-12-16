@@ -12,6 +12,7 @@
 //! the catch-up brief at the Inbox's top.
 
 use crate::i18n::Translate;
+mod decision;
 mod private;
 pub mod scenes;
 #[cfg(test)]
@@ -77,7 +78,7 @@ pub(crate) fn from_chief(s: &State, e: &Entry) -> bool {
 /// Who asks: the swarm, the thread, or FTLL itself.
 pub fn asker(s: &State, e: &Entry) -> String {
     if from_chief(s, e) {
-        return "Commander".into();
+        return s.tr("Construct").into();
     }
     if e.swarm {
         return crate::hub::outbox::swarm_name(s, e.project.as_ref());

@@ -16,7 +16,7 @@ pub const WAIT_SECS: u64 = 600;
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
     description: "Ask the user one question and wait for the answer, which comes back as this tool's \
-result. Use it when you can't go on without the user's decision. Give `options` when there are a few \
+result. Use it when you can't go on without the user's decision. Include `decision_card` with every new question. Give `options` when there are a few \
 likely answers; the user can always write their own. If the user hasn't answered within ten minutes, the \
 result says so with the question's id: call again with `wait_for` set to it to keep waiting.",
     schema,
@@ -48,6 +48,7 @@ fn schema() -> Value {
                 "type": "string",
                 "description": "The question, complete enough to answer without other context."
             },
+            "decision_card": super::decision::schema(),
             "options": {
                 "type": "array",
                 "items": { "type": "string" },

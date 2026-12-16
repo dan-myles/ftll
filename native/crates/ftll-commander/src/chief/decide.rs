@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use ftll_protocol::placement::Delivery;
-use ftll_protocol::queue::{Answer, Entry, Kind};
+use ftll_protocol::queue::{Answer, Decision, Entry, Kind};
 use ftll_protocol::{Command, ErrorCode, Millis, RequestId, RpcError};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -89,14 +89,21 @@ fn digest(command: &str) -> String {
 }
 
 /// Puts `command` in the user's queue for Commander's call `request`, once. Returns its id.
-pub fn ask(tx: &Connection, request: &RequestId, command: &Command, now: Millis) -> crate::Result<i64> {
+pub fn ask(
+    tx: &Connection,
+    request: &RequestId,
+    command: &Command,
+    thread: &ftll_protocol::ThreadId,
+    card: &Decision,
+    now: Millis,
+) -> crate::Result<i64> {
     let json = serde_json::to_string(command)?;
     let name = crate::tools::agent::name_of(command);
     let reason = super::guard::reason(request).unwrap_or_else(|| "(no reason given)".into());
     tx.execute(
-        "INSERT OR IGNORE INTO chief_decisions (request, name, command, digest, reason, state, at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6)",
-        params![request.as_str(), name, json, digest(&json), reason, now],
+        "INSERT OR IGNORE INTO chief_decisions (request, name, command, digest, reason, state, at, thread, card)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8)",
+        params![request.as_str(), name, json, digest(&json), reason, now, thread.as_str(), serde_json::to_string(card)?],
     )?;
     Ok(tx.query_row(
         "SELECT id FROM chief_decisions WHERE request = ?1",
@@ -108,7 +115,7 @@ pub fn ask(tx: &Connection, request: &RequestId, command: &Command, now: Millis)
 /// The decisions waiting on the user, as queue entries.
 pub fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
     let mut statement = conn.prepare(
-        "SELECT id, name, command, digest, reason, at FROM chief_decisions WHERE state = 'waiting' ORDER BY id LIMIT 50",
+        "SELECT id, name, command, digest, reason, at, thread, card FROM chief_decisions WHERE state = 'waiting' ORDER BY id LIMIT 50",
     )?;
     let rows = statement.query_map([], |r| {
         Ok((
@@ -118,11 +125,17 @@ pub fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
             r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
             r.get::<_, Millis>(5)?,
+            r.get::<_, Option<String>>(6)?,
+            r.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, name, command, digest, reason, at) = row?;
+        let (id, name, command, digest, reason, at, thread, card) = row?;
+        let decision_card = card
+            .as_deref()
+            .map(serde_json::from_str::<Box<Decision>>)
+            .transpose()?;
         let exact = serde_json::from_str::<serde_json::Value>(&command)
             .and_then(|v| serde_json::to_string_pretty(&v))
             .unwrap_or(command);
@@ -131,18 +144,19 @@ pub fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
             kind: Kind::Notice,
             urgent: false,
             at,
-            title: format!("Commander asks to run {name}"),
+            title: decision_card.as_ref().map_or_else(|| format!("Construct asks to run {name}"), |card| card.question.clone()),
             detail: format!(
-                "Why, in Commander's words: {reason}\n\nExactly what runs if you approve:\n{exact}\n\nsha256 {digest}"
+                "Why, in Construct's words: {reason}\n\nExactly what runs if you approve:\n{exact}\n\nsha256 {digest}"
             ),
             project: None,
-            thread: None,
+            thread: thread.map(ftll_protocol::ThreadId),
             machine: None,
             swarm: false,
             options: vec![APPROVE.into(), DECLINE.into()],
-            recommended: Some(0),
+            recommended: None,
             other: false,
             in_thread: false,
+            decision_card,
             push_hooks: None,
             secret_name: None,
             approval: None,
@@ -190,18 +204,22 @@ pub fn answer(
     if approve && digest(&command) != stored {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "the command changed since Commander asked; it won't run. Decline it.",
+            "the command changed since Construct asked; it won't run. Decline it.",
         ));
     }
     if approve && super::guard::paused(core.conn()).map_err(internal)?.is_some() {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            "Commander is paused. Resume it, then approve this again.",
+            "Construct is paused. Resume it, then approve this again.",
         ));
     }
     let state = if approve { "approved" } else { "declined" };
-    let title = format!("Commander asks to run {name}");
-    core.write(Vec::new(), |tx| {
+    let title = format!("Construct asks to run {name}");
+    let event = ftll_protocol::Event::Queue(ftll_protocol::queue::Event::Answered {
+        entry: key.to_owned(),
+        answer: answer.clone(),
+    });
+    core.write(vec![event], |tx| {
         tx.execute(
             "UPDATE chief_decisions SET state = ?2, answered = ?3 WHERE id = ?1 AND state = 'waiting'",
             params![id, state, now],
@@ -227,10 +245,18 @@ pub fn answer(
                 now,
             )?;
         }
-        Ok(())
+        crate::queue::claim_in(
+            tx,
+            key,
+            &title,
+            &serde_json::to_string(answer)?,
+            0,
+            "done",
+            None,
+            now,
+        )
     })
     .map_err(internal)?;
-    crate::queue::record(core, key, &title, answer, 0, "done", None, now).map_err(internal)?;
     Ok(Answered::Here {
         question: false,
         hub: true,

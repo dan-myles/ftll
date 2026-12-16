@@ -21,6 +21,10 @@ pub struct MemoryTool;
 
 /// The caller's project and its role there, when that project's swarm is on.
 fn role(core: &Core, ctx_project: &ProjectId, thread: &ftll_protocol::ThreadId) -> Result<Actor, Refused> {
+    if crate::chief::dream::owns(core.conn(), ctx_project)? {
+        crate::hub::dream::open_run(core, ctx_project, thread)?;
+        return Ok(Actor::Dream);
+    }
     let on = load(core.conn(), ctx_project)?.is_some_and(|row| row.enabled);
     if !on {
         return Err(Refused::new(

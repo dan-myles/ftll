@@ -709,7 +709,16 @@ async fn ask_user_waits_for_the_users_answer() {
     let run = match app
         .command(Command::MessageSend {
             thread: lead.id.clone(),
-            text: r#"tool ask_user {"question":"Ship it?","options":["yes","no"]}"#.into(),
+            text: format!(
+                "tool ask_user {}",
+                json!({
+                    "question":"Ship it?","options":["yes","no"],
+                    "decision_card":{"context":"The build passed.", "why_human":"You own the release.",
+                        "links":[{"kind":"source","label":"Release build"}],
+                        "options":[{"label":"yes","consequence":"Publish this build."},
+                                   {"label":"no","consequence":"Hold this build."}]}
+                })
+            ),
             attachments: Vec::new(),
             delivery: ftll_protocol::composer::Delivery::Queue,
         })

@@ -25,6 +25,7 @@ pub mod board;
 pub mod hub;
 // The Chief of Staff (C1): `ftll_chief`.
 pub mod chief;
+pub mod decision;
 // Issues agents file (I1): `ftll_issue`.
 pub mod issue;
 pub mod machines;

@@ -129,6 +129,8 @@ pub struct Question {
     /// Answers to pick from; the user may also write their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_card: Option<Box<crate::queue::Decision>>,
     pub asked_at: Millis,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,

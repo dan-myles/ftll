@@ -42,6 +42,20 @@ impl Handler for AskTool {
             };
             let (id, asked_now) = match ask {
                 Ask::New { question, options } => {
+                    let mut card = match arguments.get("decision_card") {
+                        Some(value) => match parse::<ftll_protocol::queue::Decision>(
+                            value,
+                            ftll_mcp::tools::decision::USAGE,
+                        ) {
+                            Ok(card) => card,
+                            Err(error) => return error.into(),
+                        },
+                        None => return ToolResult::error(ftll_mcp::tools::decision::USAGE).into(),
+                    };
+                    if let Err(error) = ftll_mcp::tools::decision::check(&mut card, Some(&question), &options)
+                    {
+                        return error.into();
+                    }
                     let question = Question {
                         id: QuestionId(format!("q:{}", ctx.request)),
                         thread: ctx.caller.id().clone(),
@@ -52,6 +66,7 @@ impl Handler for AskTool {
                         asked_at: ftll_store::now(),
                         answer: None,
                         answered_at: None,
+                        decision_card: Some(Box::new(card)),
                         push_hooks: None,
                         secret_name: None,
                     };
@@ -161,6 +176,7 @@ pub(super) async fn approve_push(
         asked_at: ftll_store::now(),
         answer: None,
         answered_at: None,
+        decision_card: None,
         push_hooks: Some(Box::new(hooks.clone())),
         secret_name: None,
     };
