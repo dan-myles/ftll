@@ -1833,7 +1833,10 @@ fn play_moment(scene: &str, what: &str, act: Act, reduced: bool) -> Run<State> {
     let mut run = Run::new(open(setter, reduced), 60.0);
     // These scenes share a formula rendered by a worker. The simulated clock can
     // run through a whole second of idle frames before that worker gets a turn.
-    if matches!(scene, "diagrams" | "quote-chip" | "read-aloud") {
+    if matches!(
+        scene,
+        "diagrams" | "quote-chip" | "read-aloud" | "side-chat" | "side-nested"
+    ) {
         let limit = Instant::now() + std::time::Duration::from_secs(60);
         while run.rt.find("math").is_none() {
             assert!(Instant::now() < limit, "{scene}/{what}: formula did not render");
