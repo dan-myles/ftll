@@ -141,15 +141,15 @@ pub fn shown(conn: &rusqlite::Connection, recent: usize) -> crate::Result<Vec<Bu
     let rows = many(
         conn,
         &format!(
-            "SELECT {COLUMNS} FROM builds WHERE state NOT IN {DONE}
+            "SELECT {COLUMNS}, queued_at, seq FROM builds WHERE state NOT IN {DONE}
              UNION ALL
-             SELECT * FROM (SELECT {COLUMNS} FROM builds WHERE state IN {DONE} ORDER BY seq DESC LIMIT ?1)"
+             SELECT * FROM (SELECT {COLUMNS}, queued_at, seq FROM builds WHERE state IN {DONE}
+                            ORDER BY seq DESC LIMIT ?1)
+             ORDER BY queued_at DESC, seq DESC"
         ),
         [recent as i64],
     )?;
-    let mut builds: Vec<Build> = rows.into_iter().map(|row| row.build).collect();
-    builds.sort_by(|a, b| b.queued_at.cmp(&a.queued_at).then_with(|| b.id.cmp(&a.id)));
-    Ok(builds)
+    Ok(rows.into_iter().map(|row| row.build).collect())
 }
 
 /// Builds running or being sent per host.
@@ -492,6 +492,8 @@ mod tests {
     fn builds_queue_place_by_labels_and_warmth_cancel_and_survive_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let mut core = Core::open(dir.path()).unwrap();
+        // Force every submission into one millisecond, including the completed builds.
+        core.set_clock(Some(1000));
         let mac = host("mac", 1, &[("os", "macos"), ("xcode", "16.4")]);
         let linux = host("linux", 2, &[("os", "linux")]);
         let hosts = [mac.clone(), linux.clone()];
@@ -612,6 +614,7 @@ mod tests {
         );
         let shown = shown(core.conn(), 50).unwrap();
         assert_eq!(shown.first().map(|b| &b.id), Some(&web.id), "newest first");
+        assert_eq!(shown.last().map(|b| &b.id), Some(&ios.id), "oldest last");
         assert_eq!(of_thread(core.conn(), &"t1".into(), 50).unwrap().len(), 4);
         assert_eq!(
             busy(core.conn()).unwrap(),
