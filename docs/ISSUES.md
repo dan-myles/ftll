@@ -121,7 +121,7 @@ issues span every project and machine.
 
 ### Automatic cleanup
 
-The Chief groups reports by repository. A checkout without a known remote uses its project id.
+Construct, the Chief of Staff, groups reports by repository. A checkout without a known remote uses its project id.
 A matching title or a matching cause joins the open issue. Each new reporting thread raises its
 priority one step. P0 and P1 qualify for cleanup, as do three independent reports. Lower priorities
 stay in the digest. Reports about spending or architectural changes go straight to a decision.
