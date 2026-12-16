@@ -749,7 +749,9 @@ async fn desktop_search_jumps_to_a_mirrored_message_and_runs_a_command() {
         tabs.iter()
             .any(|e| e["key"] == tab && e["label"] == "Mineral samples" && e["inert"] != true)
     );
-    assert!(!tabs.iter().any(|e| e["key"] == "palette-new-draft"));
+    for key in ["sidebar-search", "palette-query"] {
+        assert!(!tabs.iter().any(|e| e["key"] == key && e["inert"] != true));
+    }
     fleet.stop().unwrap();
 }
 

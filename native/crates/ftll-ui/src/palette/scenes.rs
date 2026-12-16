@@ -7,8 +7,12 @@ use crate::app::State;
 use crate::keys::find;
 
 fn open(s: &mut State, query: &str) {
-    crate::scenes::sidebar_statuses(s);
-    s.deselect();
+    if query.starts_with('>') {
+        crate::search::scenes::background(s);
+    } else {
+        crate::scenes::sidebar_statuses(s);
+        s.deselect();
+    }
     s.palette.recents = vec!["thread:t-idle".into(), "action:view.search".into()];
     s.palette.open = true;
     s.palette.query = TextEdit::new(query);

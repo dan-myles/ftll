@@ -33,11 +33,14 @@ fn glyph(s: &State, pick: &Pick) -> &'static rune::Icon {
         Pick::Swarm(_) => &icon::NETWORK,
         Pick::Action(i) => match crate::keys::registry()[i].id {
             "view.search" => &icon::SEARCH,
+            "settings.open" => &icon::SETTINGS,
+            crate::keys::actions::KEYBINDINGS => &icon::KEYBOARD,
+            "terminal.toggle" => &icon::TERMINAL,
             "thread.new" => &icon::SQUARE_PEN,
             "sidebar.toggle" => &icon::PANEL_LEFT,
             "diff.toggle" => &icon::PANEL_RIGHT,
             "thread.archive" => &icon::ARCHIVE,
-            _ => &icon::TERMINAL,
+            _ => &icon::COMMAND,
         },
         Pick::Message(i) => match s.search_ui.palette_hits.get(i).map(|hit| hit.field) {
             Some(SearchField::PullRequest) => &icon::GIT_PULL_REQUEST,
@@ -155,7 +158,11 @@ fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
         .gap(12.)
         .center_y()
         .radius(brand::RADIUS_CARD)
-        .child(rune::icon(glyph(s, &item.pick), icon::QUERY).color(th.ink))
+        .child(rune::icon(glyph(s, &item.pick), icon::QUERY).color(if selected {
+            th.ink
+        } else {
+            palette.muted_foreground
+        }))
         .child(words(s, th, item, local))
         .children(item.status.map(|status| parts::mark(th, status)))
         .children(hint.map(|keys| text::line(th, keys, search::KEY).color(palette.muted_foreground)));
