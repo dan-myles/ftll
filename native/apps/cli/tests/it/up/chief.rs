@@ -318,9 +318,10 @@ async fn limits(app: &mut Client, thread: &ThreadId, project: &ProjectId, model:
 }
 
 async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, project: &ProjectId, model: &str) {
+    let keys = ["sample-27", "sample-83"];
     let input = json!({
-        "action":"launch", "project":project, "items":["red","blue"], "title":"Colors",
-        "brief":"Reply only with {key}. Do not use tools.", "max_parallel":2, "model":model
+        "action":"launch", "project":project, "items":keys, "title":"Samples",
+        "brief":"Echo the code {key} in plain text. No tools or formatting.", "max_parallel":2, "model":model
     });
     let launched = ask(
         app,
@@ -344,14 +345,20 @@ async fn delegate(app: &mut Client, watch: &mut Client, thread: &ThreadId, proje
     };
     assert_eq!(&batch.project, project);
     assert!(launched.contains(batch.id.as_str()));
-    assert_eq!(
-        batch.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
-        ["red", "blue"]
-    );
-    for item in &batch.items {
+    assert_eq!(batch.items.len(), keys.len());
+    for (i, item) in batch.items.iter().enumerate() {
         assert_eq!(item.state, swarm::ItemState::Done);
-        assert_eq!(item.answer.as_deref().unwrap().trim(), item.key);
+        assert_eq!(item.key, keys[i]);
+        assert!(item.thread.is_some());
+        // The backend can add markup to the answer. Check which item the
+        // worker saw, independently of the presentation it chose.
+        let answer = item.answer.as_deref().unwrap();
+        assert!(
+            answer.contains(keys[i]) && !answer.contains(keys[1 - i]),
+            "{answer}"
+        );
     }
+    assert_ne!(batch.items[0].thread, batch.items[1].thread);
     let job = tokio::time::timeout(WAIT * 3, async {
         loop {
             let today = state(app, chief::Command::Snapshot).await.today;
