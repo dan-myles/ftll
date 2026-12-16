@@ -83,6 +83,15 @@ fn refuse(rt: &mut Runtime<State>, request: RequestId, message: &str) {
 #[test]
 fn a_dream_drifts_settles_in_place_and_its_list_starts_and_reverts_dreams() {
     // Running: the card drifts on the live pacer, the index marks Dreams as running.
+    let (mut settings, sent) = runtime(super::scenes::reverted);
+    press(&mut settings, "dream-nightly");
+    let (request, command) = last_dream(&sent);
+    assert!(matches!(command, wire::Command::Configure { config, .. } if !config.nightly && config.idle));
+    refuse(&mut settings, request, "Try again.");
+    press(&mut settings, "dream-idle");
+    assert!(
+        matches!(last_dream(&sent).1, wire::Command::Configure { config, .. } if config.nightly && !config.idle)
+    );
     let (mut rt, recorder) = runtime(super::scenes::dreaming);
     assert!(
         rt.find("dream-card-7").is_some(),

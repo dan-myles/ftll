@@ -194,13 +194,13 @@ pub fn settled(s: &mut State) {
 
 /// A dream cut short at its cap: what it wrote is kept.
 pub fn partial(s: &mut State) {
-    let mut cut = moment(2, false);
+    let mut cut = moment(2, true);
     cut.state = RunState::Partial;
     cut.trigger = Trigger::Idle;
     cut.started = SCENE_EPOCH - 20 * MINUTE;
     cut.cap_at = SCENE_EPOCH;
     cut.ended = Some(SCENE_EPOCH);
-    cut.message = Some("It ran past its 20-minute cap. What it wrote is kept.".into());
+    cut.message = Some("Two revisions were saved before the run stopped.".into());
     let mut runs = vec![cut];
     runs.extend(older());
     memory(s, runs);

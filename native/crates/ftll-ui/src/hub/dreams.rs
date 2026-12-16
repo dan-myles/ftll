@@ -419,38 +419,62 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// What starts this swarm's dreams, in words.
-fn when_words(th: &Theme, config: &Config) -> String {
-    let mut parts = Vec::new();
-    if config.nightly {
-        parts.push(localized!(
-            th,
-            "Nightly at {}",
-            "Cada noche a las {}",
-            config.nightly_at
-        ));
+/// A schedule switch affects future runs. Stop belongs to the live dream.
+fn schedule(s: &State, th: &Theme, project: &ProjectId, config: &Config) -> El {
+    let mut nightly = localized!(th, "Nightly at {}", "Cada noche a las {}", config.nightly_at);
+    if let Some(zone) = &config.timezone {
+        nightly.push_str(&format!(" · {zone}"));
     }
-    if config.idle {
-        parts.push(localized!(
-            th,
-            "after {} minutes quiet with {}",
-            "tras {} minutos de inactividad con {}",
-            config.idle_minutes,
-            plural(
-                config.min_events as usize,
-                th.tr("new entry"),
-                th.tr("new entries")
-            )
-        ));
+    let idle = localized!(
+        th,
+        "After {} minutes quiet with {}",
+        "Tras {} minutos sin actividad con {}",
+        config.idle_minutes,
+        plural(
+            config.min_events as usize,
+            th.tr("new entry"),
+            th.tr("new entries")
+        )
+    );
+    let busy = s
+        .hub
+        .dreams
+        .asked
+        .values()
+        .any(|a| matches!(a, Asked::Configure(p) if p == project));
+    let mut rows = col().key("dream-config").w_full().pb(space::X3);
+    for (key, title, enabled, nightly) in [
+        ("dream-nightly", nightly, config.nightly, true),
+        ("dream-idle", idle, config.idle, false),
+    ] {
+        let target = project.clone();
+        let switch = parts::switch(th, key, enabled)
+            .label(title.clone())
+            .checked(enabled)
+            .disabled(busy)
+            .on_press(move |s: &mut State| {
+                if s.hub.memory.project.as_ref() == Some(&target) {
+                    s.dream_toggle(nightly);
+                }
+            });
+        rows = rows.child(
+            row()
+                .w_full()
+                .min_h(47.)
+                .center_y()
+                .gap(12.)
+                .border_sides(glass::TOP, th.line)
+                .child(
+                    text::para(th, title, text::UI)
+                        .color(th.ink2)
+                        .grow(1.)
+                        .min_w(0.)
+                        .shrink(),
+                )
+                .child(switch),
+        );
     }
-    if parts.is_empty() {
-        return th.tr("Only when you ask").into();
-    }
-    let mut words = parts.join(th.tr(", and "));
-    if let Some(first) = words.get(..1) {
-        words = first.to_uppercase() + &words[1..];
-    }
-    words
+    rows
 }
 
 fn trigger_word(trigger: Trigger) -> &'static str {
@@ -548,15 +572,6 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
         )
         .on_press(move |s: &mut State| s.dream_now(project.clone()))
     });
-    let mut meta = when_words(th, &dreams.config);
-    if dreams.waiting > 0 {
-        meta.push_str(&localized!(
-            th,
-            " · {} waiting",
-            " · {} pendientes",
-            plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
-        ));
-    }
     let mut out = vec![super::memory::reader_head(
         th,
         th.tr("Dreams"),
@@ -583,41 +598,16 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
             .filter(|run| Some(run.id) != featured)
             .map(|run| run_row(s, th, run)),
     );
-    out.push(text::para(th, meta, text::UI).color(th.ink3).py(space::X3));
-    let config = &dreams.config;
-    out.push(
-        row()
-            .key("dream-config")
-            .w_full()
-            .gap(space::X2)
-            .pb(space::X3)
-            .child(
-                theme::button(
-                    th,
-                    "dream-nightly",
-                    if config.nightly {
-                        th.tr("Stop nightly dreams")
-                    } else {
-                        th.tr("Dream nightly")
-                    },
-                    Tone::Quiet,
-                )
-                .on_press(|s: &mut State| s.dream_toggle(true)),
-            )
-            .child(
-                theme::button(
-                    th,
-                    "dream-idle",
-                    if config.idle {
-                        th.tr("Stop dreams when quiet")
-                    } else {
-                        th.tr("Dream when quiet")
-                    },
-                    Tone::Quiet,
-                )
-                .on_press(|s: &mut State| s.dream_toggle(false)),
-            ),
-    );
+    if dreams.waiting > 0 {
+        let waiting = localized!(
+            th,
+            "{} waiting",
+            "{} pendientes",
+            plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
+        );
+        out.push(text::para(th, waiting, text::UI).color(th.ink3).py(space::X3));
+    }
+    out.push(schedule(s, th, &project, &dreams.config));
     if dreams.runs.is_empty() {
         out.push(super::memory::quiet(
             th,

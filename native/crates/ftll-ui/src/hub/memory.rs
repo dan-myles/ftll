@@ -94,6 +94,8 @@ pub struct Editing {
     pub saving: bool,
     /// The file changed since the edit started: the save waits on the user's choice.
     pub conflict: bool,
+    /// Compare the full files instead of just the block that differs.
+    pub full: bool,
 }
 
 /// What the Memory tab holds between frames.
@@ -280,6 +282,7 @@ impl State {
             base: file.revision,
             saving: false,
             conflict: false,
+            full: false,
         });
     }
 

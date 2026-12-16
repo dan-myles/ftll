@@ -295,6 +295,13 @@ fn the_user_edits_the_rules_and_a_conflict_never_overwrites_without_their_choice
     );
     assert!(rt.find("memory-mine").is_some());
     assert!(rt.find("memory-theirs").is_some());
+    let both = super::sheets::changed_lines("π\nmine\nend", "π\ntheirs\nend");
+    assert_eq!(both, ("mine\n", "theirs\n"));
+    let (mut preview, _) = runtime();
+    preview.update(|s: &mut State, _| super::scenes::edit(s));
+    preview.frame(1. / 60.);
+    press(&mut preview, "memory-compare-full");
+    assert!(preview.state.hub.memory.editing.as_ref().unwrap().full);
     press(&mut rt, "memory-keep-mine");
     let (kept, command) = sent(&recorder).last().cloned().unwrap();
     assert!(

@@ -198,6 +198,28 @@ fn habit(th: &Theme, edit: &HabitEditor) -> El {
         .child(actions(th, Some(save)))
 }
 
+/// Remove only identical complete lines at either end. Keep the draft intact for Save.
+pub(super) fn changed_lines<'a>(mine: &'a str, theirs: &'a str) -> (&'a str, &'a str) {
+    if mine == theirs {
+        return (mine, theirs);
+    }
+    let prefix: usize = mine
+        .split_inclusive('\n')
+        .zip(theirs.split_inclusive('\n'))
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len())
+        .sum();
+    let (mine, theirs) = (&mine[prefix..], &theirs[prefix..]);
+    let suffix: usize = mine
+        .split_inclusive('\n')
+        .rev()
+        .zip(theirs.split_inclusive('\n').rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len())
+        .sum();
+    (&mine[..mine.len() - suffix], &theirs[..theirs.len() - suffix])
+}
+
 fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
     let memory = &s.hub.memory;
     let newer = memory
@@ -224,26 +246,58 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
             .child(actions(th, None));
     };
     let n = latest.revision;
+    let full = (memory.draft.text.as_str(), latest.text.as_str());
+    let changes = changed_lines(full.0, full.1);
+    let (mine, theirs) = if editing.full { full } else { changes };
+    let toggle = (full != changes).then(|| {
+        let label = if editing.full {
+            localized!(th, "Changes only", "Solo cambios")
+        } else {
+            localized!(th, "Show full text", "Mostrar todo")
+        };
+        theme::button(th, "memory-compare-full", &label, Tone::Secondary).on_press(|s: &mut State| {
+            if let Some(edit) = &mut s.hub.memory.editing {
+                edit.full = !edit.full;
+            }
+        })
+    });
     body = body.child(
-        col()
+        row()
             .w_full()
-            .py(18.)
-            .gap(3.)
+            .center_y()
+            .gap(12.)
             .border_sides([1., 0., 1., 0.], palette(th).border)
             .child(
-                text::line(
-                    th,
-                    localized!(th, "Revision {n} is newer", "La revisión {n} es más reciente"),
-                    brand::geist(15., 510., 23.),
-                )
-                .color(th.ink),
+                col()
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .py(18.)
+                    .gap(3.)
+                    .child(
+                        text::line(
+                            th,
+                            localized!(th, "Revision {n} is newer", "La revisión {n} es más reciente"),
+                            brand::geist(15., 510., 23.),
+                        )
+                        .color(th.ink),
+                    )
+                    .child(
+                        text::para(th, th.tr("Review both versions before saving."), brand::BODY)
+                            .color(th.ink3),
+                    ),
             )
-            .child(text::para(th, th.tr("Review both versions before saving."), brand::BODY).color(th.ink3)),
+            .children(toggle),
     );
     for (key, label, value) in [
-        ("memory-mine", th.tr("Your changes"), &memory.draft.text),
-        ("memory-theirs", th.tr("Latest version"), &latest.text),
+        ("memory-mine", th.tr("Your changes"), mine),
+        ("memory-theirs", th.tr("Latest version"), theirs),
     ] {
+        let value = if value.is_empty() {
+            localized!(th, "No text here", "Sin texto")
+        } else {
+            value.to_owned()
+        };
         body = body.child(
             col()
                 .w_full()
@@ -261,7 +315,7 @@ fn conflict(s: &State, th: &Theme, editing: &Editing) -> El {
                         .fill(th.well)
                         .border(1., th.line)
                         .scroll(ScrollSpec { stick_bottom: false })
-                        .child(text::para(th, value.clone(), brand::geist(14., 400., 22.)).color(th.ink)),
+                        .child(text::para(th, value, brand::geist(14., 400., 22.)).color(th.ink)),
                 ),
         );
     }

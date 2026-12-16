@@ -146,5 +146,6 @@ pub fn edit(s: &mut State) {
         base: 2,
         saving: false,
         conflict: true,
+        full: false,
     });
 }

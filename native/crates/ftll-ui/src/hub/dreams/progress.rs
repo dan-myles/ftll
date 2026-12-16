@@ -100,23 +100,40 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
     // Each segment is one observed step. The worker discovers files as it goes.
     if !run.steps.is_empty() {
         let p = palette(th);
-        body = body.child(
-            row()
-                .w_full()
-                .h(12.)
-                .gap(3.)
-                .mb(16.)
-                .children(run.steps.iter().map(|step| {
-                    rune::el()
-                        .grow(1.)
-                        .h_full()
-                        .fill(if step.state == StepState::Done {
-                            p.live
-                        } else {
-                            p.input
-                        })
-                })),
+        let total = run.steps.len();
+        let done = run
+            .steps
+            .iter()
+            .filter(|step| step.state == StepState::Done)
+            .count();
+        let count = localized!(
+            th,
+            "{done} of {total} steps done",
+            "{done} de {total} pasos completados"
         );
+        body = body
+            .child(
+                text::line(th, count, brand::geist(13., 400., 20.))
+                    .color(th.ink3)
+                    .pb(8.),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .h(12.)
+                    .gap(3.)
+                    .mb(16.)
+                    .children(run.steps.iter().map(|step| {
+                        rune::el()
+                            .grow(1.)
+                            .h_full()
+                            .fill(if step.state == StepState::Done {
+                                p.live
+                            } else {
+                                p.input
+                            })
+                    })),
+            );
     }
     for step in &run.steps {
         let (mut name, mut meta) = super::step_words(th, run, step);
@@ -129,6 +146,13 @@ pub(super) fn view(s: &State, th: &Theme, run: &Run) -> El {
             memory::RULES => name = th.tr("Rules").to_owned(),
             memory::NOTES => name = th.tr("Project notes").to_owned(),
             _ => {}
+        }
+        if step.path != dream::INPUTS {
+            meta = match step.state {
+                StepState::Done => localized!(th, "Done · {meta}", "Hecho · {meta}"),
+                StepState::Reading if live => th.tr("In progress").to_owned(),
+                StepState::Reading => th.tr("Stopped").to_owned(),
+            };
         }
         let mut item = row()
             .key(format!("dream-{id}-step-{}", step.path))
