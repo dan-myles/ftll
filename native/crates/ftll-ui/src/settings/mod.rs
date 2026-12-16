@@ -261,6 +261,7 @@ impl State {
     }
 
     pub fn close_settings(&mut self) {
+        self.close_sign_in();
         self.settings.secrets.dismiss();
         self.sidebar.settings = false;
         self.close_account_sheet();
@@ -663,6 +664,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.cancel_wake(MINUTE);
         s.settings.clock = None;
     }
+    if std::mem::take(&mut s.settings.providers.open_browser) && s.sidebar.settings {
+        s.open_sign_in_page(tx);
+    }
     // Rail navigation and search can hide the page without calling close_settings.
     if s.settings.secrets.editing()
         && (!s.sidebar.settings
@@ -689,11 +693,15 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // ↵ does what the open sheet's key cap says: opens the sign-in page, or saves the server.
     if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
-        if let Some(flow) = &s.settings.providers.sign_in
-            && matches!(&flow.step, providers::Step::Waiting(sign_in) if !sign_in.paste && !sign_in.url.is_empty())
-            && providers::is_local(s, flow)
-        {
-            s.open_sign_in_page(tx);
+        if let Some(flow) = &s.settings.providers.sign_in {
+            match &flow.step {
+                providers::Step::Waiting(login) if login.paste => s.submit_sign_in_code(),
+                providers::Step::Waiting(_) => s.open_sign_in_page(tx),
+                providers::Step::Expired | providers::Step::Failed(_) if flow.start.is_some() => {
+                    s.retry_sign_in()
+                }
+                _ => s.close_sign_in(),
+            }
             return true;
         }
         if s.settings.tools.form.is_some() {

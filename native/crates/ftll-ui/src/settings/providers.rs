@@ -34,6 +34,8 @@ pub struct Providers {
     /// The provider whose models show.
     pub open: Option<String>,
     pub sign_in: Option<Flow>,
+    /// Consumed once by the Settings host on the reply to Open browser.
+    pub(super) open_browser: bool,
     /// The custom model being added: `provider/model`, and a name.
     pub custom: TextEdit,
     pub custom_name: TextEdit,
@@ -202,13 +204,14 @@ impl State {
             ),
         };
         self.close_account_sheet();
+        self.settings.providers.open_browser = false;
         self.settings.providers.sign_in = Some(Flow {
             provider: provider.to_owned(),
             name: name.to_owned(),
             machine: None,
             step,
             request,
-            code: TextEdit::default(),
+            code: TextEdit::default().secure(),
             open_failed: false,
             start: Some(command),
         });
@@ -232,6 +235,7 @@ impl State {
 
     /// Closes the sign-in. One still waiting is cancelled on the machine.
     pub fn close_sign_in(&mut self) {
+        self.settings.providers.open_browser = false;
         let Some(flow) = self.settings.providers.sign_in.take() else {
             return;
         };
@@ -260,9 +264,11 @@ impl State {
             return;
         }
         let url = sign_in.url.clone();
-        let opened = tx.open_url_then(&url, |s: &mut State, result, _| {
+        let attempt = sign_in.attempt.clone();
+        let opened = tx.open_url_then(&url, move |s: &mut State, result, _| {
             if result.is_err()
                 && let Some(flow) = &mut s.settings.providers.sign_in
+                && matches!(&flow.step, Step::Waiting(current) if current.attempt == attempt)
             {
                 flow.open_failed = true;
             }
@@ -282,6 +288,9 @@ impl State {
         let Step::Waiting(sign_in) = &flow.step else {
             return;
         };
+        if !sign_in.paste || flow.request.is_some() {
+            return;
+        }
         let code = flow.code.text.trim().to_owned();
         if code.is_empty() {
             return;
@@ -294,6 +303,7 @@ impl State {
         };
         let request = self.ask_provider(command, Asked::Flow);
         if let Some(flow) = &mut self.settings.providers.sign_in {
+            flow.code.clear();
             flow.request = request;
         }
     }
@@ -359,6 +369,9 @@ impl State {
                 let wait = match outcome {
                     Ok(Reply::Provider(provider::Reply::SignIn { sign_in })) => {
                         // The wait, the code and a cancel go to the machine running the flow.
+                        self.settings.providers.open_browser = self.sidebar.settings
+                            && !self.onboarding.open
+                            && matches!(flow.step, Step::Starting);
                         flow.machine = Some(sign_in.machine.clone());
                         flow.step = Step::Waiting(sign_in.clone());
                         // A flow that wants its code pasted back waits for the user, not here.

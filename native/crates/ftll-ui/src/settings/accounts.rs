@@ -59,10 +59,17 @@ impl Path {
 /// The sheet open over the Accounts page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sheet {
+    /// Pick the kind of account before asking a machine for any details.
+    Choose,
     /// Adding one, by the path chosen.
     Add,
     /// One account's name, machines and where it is active, and removing it.
-    Manage { id: AccountId, removing: bool },
+    Manage {
+        id: AccountId,
+        removing: bool,
+        original_label: String,
+        original_machines: BTreeSet<MachineId>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +77,12 @@ enum Asked {
     List,
     /// An add, an import or a sign-in start: the sheet's one request.
     Sheet,
+    /// Both edits were submitted together. Only send the scope after the rename succeeds.
+    RenameThenScope {
+        id: AccountId,
+        label: String,
+        scope: Scope,
+    },
     Local,
     /// A change to one account from its row or the manage sheet.
     Change,
@@ -354,7 +367,7 @@ impl State {
     fn set_account_error(&mut self, asked: &Asked, error: String) {
         let a = &mut self.settings.accounts;
         match asked {
-            Asked::Sheet | Asked::Local => a.sheet_error = Some(error),
+            Asked::Sheet | Asked::Local | Asked::RenameThenScope { .. } => a.sheet_error = Some(error),
             Asked::List | Asked::Change if a.sheet.is_some() => a.sheet_error = Some(error),
             Asked::List | Asked::Change => a.error = Some(error),
         }
@@ -418,6 +431,12 @@ impl State {
 
     // The add sheet
 
+    pub fn choose_account_path(&mut self) {
+        self.settings.accounts.reset_sheet();
+        self.settings.accounts.path = Path::SignIn;
+        self.settings.accounts.sheet = Some(Sheet::Choose);
+    }
+
     /// Opens the add sheet on `path`, with `provider` chosen when one is given.
     pub fn add_account(&mut self, path: Path, provider: Option<&str>) {
         self.settings.accounts.reset_sheet();
@@ -452,6 +471,9 @@ impl State {
 
     pub fn pick_account_provider(&mut self, id: Option<&str>) {
         let a = &mut self.settings.accounts;
+        if a.provider.as_deref() != id {
+            a.key.clear();
+        }
         a.provider = id.map(str::to_owned);
         a.method = None;
         a.answers.clear();
@@ -499,8 +521,10 @@ impl State {
         // Onboarding's account step holds the add sheet's body in the page, with no sheet.
         let inline = self.onboarding.open && self.onboarding.connect();
         match &self.settings.accounts.sheet {
-            Some(Sheet::Manage { removing: true, .. }) => self.remove_account(),
-            Some(Sheet::Manage { .. }) => self.close_account_sheet(),
+            Some(Sheet::Choose) => self.add_account(self.settings.accounts.path, None),
+            // Removing an account always requires the explicit confirmation button.
+            Some(Sheet::Manage { removing: true, .. }) => {}
+            Some(Sheet::Manage { .. }) => self.save_account_edits(),
             None if !inline => {}
             Some(Sheet::Add) | None => match self.settings.accounts.path {
                 Path::SignIn => self.start_account_sign_in(None),
@@ -711,6 +735,8 @@ impl State {
         a.sheet = Some(Sheet::Manage {
             id: id.clone(),
             removing: false,
+            original_label: account.label,
+            original_machines: a.machines.clone(),
         });
     }
 
@@ -729,44 +755,66 @@ impl State {
         );
     }
 
-    pub fn rename_account(&mut self) {
-        let Some(id) = self.managed() else { return };
-        let label = self.settings.accounts.rename.text.trim().to_owned();
-        if self
-            .settings
-            .accounts
-            .account(&id)
-            .is_some_and(|a| a.label == label)
-        {
+    /// Broader access always needs an explicit press on Every machine.
+    pub fn toggle_account_machine(&mut self, machine: Option<&MachineId>) {
+        let a = &mut self.settings.accounts;
+        if a.saving.is_some() {
             return;
         }
-        self.ask_account(credential::Command::Rename { id, label }, Asked::Change);
-    }
-
-    /// Every machine, or adds or takes away one, in the sheet; saved with [`Self::save_account_machines`].
-    pub fn toggle_account_machine(&mut self, machine: Option<&MachineId>) {
-        let set = &mut self.settings.accounts.machines;
         match machine {
-            None => set.clear(),
-            Some(m) => {
-                if !set.remove(m) {
-                    set.insert(m.clone());
-                }
+            None => a.machines.clear(),
+            Some(m) if !a.machines.contains(m) => {
+                a.machines.insert(m.clone());
             }
+            Some(m) if a.machines.len() > 1 => {
+                a.machines.remove(m);
+            }
+            Some(_) => {}
         }
     }
 
-    pub fn save_account_machines(&mut self) {
-        let Some(id) = self.managed() else { return };
-        let machines = &self.settings.accounts.machines;
-        let scope = if machines.is_empty() {
+    fn save_account_edits(&mut self) {
+        let a = &self.settings.accounts;
+        let Some(Sheet::Manage {
+            id,
+            original_label,
+            original_machines,
+            ..
+        }) = &a.sheet
+        else {
+            return;
+        };
+        let id = id.clone();
+        let label = a.rename.text.trim().to_owned();
+        // A refresh may have changed either field while the sheet was open.
+        // Send only fields edited here, compared with the draft's starting values.
+        let renamed = &label != original_label;
+        let changed = &a.machines != original_machines;
+        let scope = if a.machines.is_empty() {
             Scope::All
         } else {
             Scope::Machines {
-                machines: machines.iter().cloned().collect(),
+                machines: a.machines.iter().cloned().collect(),
             }
         };
-        self.ask_account(credential::Command::SetMachines { id, scope }, Asked::Change);
+        let (command, asked) = if renamed {
+            let next = if changed {
+                Asked::RenameThenScope {
+                    id: id.clone(),
+                    label: label.clone(),
+                    scope,
+                }
+            } else {
+                Asked::Sheet
+            };
+            (credential::Command::Rename { id, label }, next)
+        } else if changed {
+            (credential::Command::SetMachines { id, scope }, Asked::Sheet)
+        } else {
+            return self.close_account_sheet();
+        };
+        self.settings.accounts.sheet_error = None;
+        self.settings.accounts.saving = self.ask_account(command, asked);
     }
 
     /// Asks before removing: the manage sheet turns into the question.
@@ -777,6 +825,9 @@ impl State {
     }
 
     pub fn remove_account(&mut self) {
+        if self.settings.accounts.saving.is_some() {
+            return;
+        }
         let Some(id) = self.managed() else { return };
         self.settings.accounts.saving = self.ask_account(credential::Command::Remove { id }, Asked::Sheet);
     }
@@ -868,8 +919,25 @@ impl State {
                     Err(error) => a.sheet_error = Some(sentence(&error.message)),
                 }
             }
+            Asked::RenameThenScope { id, label, scope } => {
+                if a.saving.as_ref() == Some(request) {
+                    a.saving = None;
+                    match outcome {
+                        Ok(_) => {
+                            if let Some(Sheet::Manage { original_label, .. }) = &mut a.sheet {
+                                *original_label = label;
+                            }
+                            self.settings.accounts.saving = self
+                                .ask_account(credential::Command::SetMachines { id, scope }, Asked::Sheet);
+                        }
+                        Err(error) => a.sheet_error = Some(sentence(&error.message)),
+                    }
+                }
+                self.list_accounts();
+            }
             Asked::Sheet => {
                 if a.saving.as_ref() != Some(request) {
+                    self.list_accounts();
                     return;
                 }
                 a.saving = None;

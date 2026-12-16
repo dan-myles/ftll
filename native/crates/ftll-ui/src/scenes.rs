@@ -647,6 +647,15 @@ pub const SCENES: &[Scene] = &[
         "settings-sign-in-starting",
         crate::settings::scenes::sign_in_starting,
     ),
+    (
+        "settings-accounts-choose",
+        crate::settings::scenes::accounts_choose,
+    ),
+    ("settings-accounts-codex", crate::settings::scenes::accounts_codex),
+    (
+        "settings-sign-in-expired",
+        crate::settings::scenes::sign_in_expired,
+    ),
     ("settings-sign-in-code", crate::settings::scenes::sign_in_code),
     ("settings-sign-in-paste", crate::settings::scenes::sign_in_paste),
     ("settings-sign-in-done", crate::settings::scenes::sign_in_done),

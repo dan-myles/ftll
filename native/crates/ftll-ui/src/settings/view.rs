@@ -1709,7 +1709,7 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 
 /// The sign-in and the server form, over the window while one is open (and while its glass is
 /// still leaving).
-pub fn overlay(s: &State, th: &Theme) -> Option<El> {
+pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
     let open = s.settings.providers.sign_in.is_some()
         || s.settings.tools.form.is_some()
@@ -1720,7 +1720,7 @@ pub fn overlay(s: &State, th: &Theme) -> Option<El> {
     let th = glass::admitted(th, s.appearance.settings);
     let th = &th;
     let content = match (&s.settings.providers.sign_in, &s.settings.tools.form) {
-        (Some(flow), _) => Some(sign_in_body(s, th, flow, false)),
+        (Some(flow), _) => Some(super::accounts_view::sign_in(s, th, flow)),
         (None, Some(form)) => Some(tool_form(th, form)),
         _ => super::accounts_view::sheet(s, th),
     };
@@ -1728,14 +1728,18 @@ pub fn overlay(s: &State, th: &Theme) -> Option<El> {
         th,
         "settings-layer",
         SETTINGS_GLASS,
-        content,
+        content.map(|el| {
+            el.max_w((window.0 - 88.).max(200.))
+                .max_h((window.1 - 88.).max(120.))
+                .scroll(ScrollSpec { stick_bottom: false })
+        }),
         State::close_settings_sheet,
         State::admit_settings,
     ))
 }
 
-/// A sign-in under way: in its sheet, or `inline` in onboarding's step.
-pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: bool) -> El {
+/// Onboarding keeps the sign-in controls inside its account step.
+pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow) -> El {
     let machine = flow
         .machine
         .as_ref()
@@ -1746,15 +1750,15 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         );
     let body = col()
         .key("sign-in")
-        .role(if inline { "group" } else { "dialog" })
+        .role("group")
         .label(localized!(th, "Sign in to {}", "Iniciar sesión en {}", flow.name))
         .gap(space::X4);
-    let mut body = if inline { body.w_full() } else { body.w(size::DIALOG) }
+    let mut body = body.w_full()
         .child(
             text::line(
                 th,
                 localized!(th, "Sign in to {}", "Iniciar sesión en {}", flow.name),
-                if inline { text::READ_STRONG } else { text::TITLE },
+                text::READ_STRONG,
             )
             .color(th.ink),
         )
@@ -1823,6 +1827,7 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
                 body = body.child(
                     text_input(&flow.code, th.text(text::CODE))
                         .key("sign-in-paste")
+                        .secure()
                         .label(th.tr("Code from the page"))
                         .placeholder(th.tr("Paste the code the page shows"), th.ink3)
                         .color(th.ink)

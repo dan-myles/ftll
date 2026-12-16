@@ -1394,7 +1394,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return crate::machines::dialogs::on_key(s, key, tx);
     }
     if s.onboarding.connect()
-        && let Some(crate::settings::accounts::Sheet::Manage { id, removing }) = &s.settings.accounts.sheet
+        && let Some(crate::settings::accounts::Sheet::Manage { id, removing, .. }) =
+            &s.settings.accounts.sheet
         && s.settings.accounts.account(id).is_some()
         && matches!(key.key, Key::Escape | Key::Enter)
     {
@@ -1406,6 +1407,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             if key.key == Key::Escape {
                 s.ask_remove_account(false);
             }
+        } else if key.key == Key::Enter {
+            s.submit_account_sheet();
         } else {
             s.close_account_sheet();
         }

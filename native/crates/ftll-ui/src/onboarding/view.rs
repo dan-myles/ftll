@@ -1329,7 +1329,7 @@ fn connect(s: &State, th: &Theme) -> Page {
             th.tr("Accounts"),
             title,
             String::new(),
-            crate::settings::view::sign_in_body(s, th, flow, true),
+            crate::settings::view::sign_in_body(s, th, flow),
             None,
         );
     }
