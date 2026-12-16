@@ -456,7 +456,8 @@ fn decide(tx: &Transaction, op: &Op, repo: &str, now: Millis) -> Result<Outcome,
                 );
             }
             tx.execute("UPDATE issues SET risk = coalesce(risk, (SELECT risk FROM issues WHERE seq = ?1)),
-                risk_context = coalesce(risk_context, (SELECT risk_context FROM issues WHERE seq = ?1)) WHERE seq = ?2",
+                risk_context = coalesce(risk_context, (SELECT risk_context FROM issues WHERE seq = ?1)),
+                risk_thread = coalesce(risk_thread, (SELECT risk_thread FROM issues WHERE seq = ?1)) WHERE seq = ?2",
                 params![seq, into]).map_err(sql)?;
             for table in ["issue_reports", "issue_comments"] {
                 tx.execute(
