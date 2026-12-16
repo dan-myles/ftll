@@ -1,7 +1,6 @@
-//! Settings, Backups (unit P3): the commander's backups as it reports them (`backup.list`): the
-//! last one, "Back up now", the schedule (the `backups.*` settings, drawn by the schema), where
-//! they live on the commander's machine, and how to restore one or move the commander, which
-//! happen in a terminal with the commander stopped.
+//! Settings, Backups. The Construct owns the schedule, retention and saved copies.
+//! An admin can export one and save its verified contents on the viewing Mac.
+//! Only the native save panel supplies the local path.
 //!
 //! A backup is the commander's to take: the page shows "Backing up" only while the commander says
 //! one runs or our own `backup.now` is unanswered, and the list is what the commander answered
@@ -407,7 +406,8 @@ fn exported(th:&Theme,backups:&Backups,archive:&wire::Archive) -> El {
     };
     motion::unfold(col().key("backup-exported").w_full().gap(6.)
         .child(row().w_full().center_y().gap(12.)
-            .child(labels(th,if backups.saved {th.tr("Saved to this Mac")} else {th.tr("Exported on the Construct")},&archive.name))
+            .child(labels(th,if backups.saved {th.tr("Saved to this Mac")} else {th.tr("Exported on the Construct")},&archive.name)
+            .key(if backups.saved {"backup-saved"}else{"backup-on-construct"}))
             .child(button))
         .child(text::para(th,&archive.path,brand::CODE).wrap_anywhere().color(th.ink2))
         .child(text::para(th,th.tr("Keep this file private. Only this Construct can restore it."),text::UI).color(th.ink2)))
