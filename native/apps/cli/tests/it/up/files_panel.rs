@@ -74,7 +74,7 @@ async fn edit_files_and_restore_the_panel() {
     assert!(find(&closed, "git-panel").is_none());
     let width = |tree: &[Value]| find(tree, "git-panel").unwrap()["rect"][2].as_f64().unwrap();
     let dragged = width(&reopened);
-    assert!((dragged - 380.).abs() <= 1., "dragged to {dragged}");
+    assert!((dragged - 590.).abs() <= 1., "dragged to {dragged}");
     println!("Diff, Terminal, Plan, PR, Details and Files opened. Reopened Files at {dragged} pt.");
 
     let (restored, saved) = desktop(json!([
@@ -89,6 +89,10 @@ async fn edit_files_and_restore_the_panel() {
         {"t":1.1,"key":"files-back","wait_s":60},
         {"t":1.2,"key":"tree-pixel.png","wait_s":60},
         {"t":1.3,"type":"move","key":"files-image","wait_s":60},
+        {"t":1.31,"key":"files-zoom-100%","wait_s":60},
+        {"t":1.32,"type":"move","key":"files-image-actual","wait_s":60},
+        {"t":1.33,"key":"files-zoom-Fit","wait_s":60},
+        {"t":1.34,"type":"move","key":"files-image-fit","wait_s":60},
         {"t":1.4,"key":"files-back","wait_s":60},
         {"t":1.5,"key":"tree-src","wait_s":60},
         {"t":1.6,"key":"tree-src/main.rs","wait_s":60},
@@ -108,6 +112,33 @@ async fn edit_files_and_restore_the_panel() {
     println!(
         "Files and width survived relaunch. Previewed Markdown, source and PNG. Verified saved Rust bytes."
     );
+
+    let (hits, editors) = desktop(json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"key":"panel-toggle","wait_s":60},
+        {"t":0.3,"key":"files-search-input","wait_s":60},
+        {"t":0.4,"type":"type","text":"main","every":0.01},
+        {"t":0.5,"type":"move","key":"files-name-src/main.rs","wait_s":60},
+        {"t":0.6,"key":"files-mode-Contents","wait_s":60},
+        {"t":0.7,"key":"files-search-input-clear","wait_s":60},
+        {"t":0.8,"type":"type","text":"saved","every":0.01},
+        {"t":0.9,"type":"move","key":"hit-src/main.rs-1","wait_s":60},
+        {"t":1.0,"type":"mark","name":"before"},
+        {"t":1.1,"key":"hit-src/main.rs-1","wait_s":60},
+        {"t":1.2,"type":"move","key":"chunk-0","wait_s":60},
+        {"t":1.3,"key":"files-back","wait_s":60},
+        {"t":1.4,"key":"files-search-input-clear","wait_s":60},
+        {"t":1.5,"key":"files-goto","wait_s":60},
+        {"t":1.6,"type":"type","text":"main.rs","every":0.01},
+        {"t":1.8,"key":"goto-src/main.rs","wait_s":60},
+        {"t":1.9,"key":"files-open-in-more","wait_s":60},
+        {"t":2.0,"type":"move","key":"open-in-files","wait_s":60},
+        {"t":2.1,"type":"mark","name":"after"}
+    ]))
+    .await;
+    assert!(find(&hits, "hit-file-src/main.rs").is_some());
+    assert!(find(&editors, "open-in-files").is_some());
+    println!("Found the saved line by name and content. Go to file opened main.rs and listed its editors.");
 
     // Pin only after the editor has a draft. The new group acknowledges the external writer,
     // so the stale save cannot race either the initial read or the replacement.

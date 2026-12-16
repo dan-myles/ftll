@@ -70,6 +70,7 @@ pub fn tree(s: &mut State) {
     for open in ["crates", "crates/ftll-protocol", "crates/ftll-protocol/src"] {
         s.files.expanded.insert(open.into());
     }
+    s.files.last_path = Some("crates/ftll-protocol/Cargo.toml".into());
     s.files.rebuild_rows();
 }
 
@@ -98,7 +99,7 @@ impl Command {
 const MARKDOWN: &str = "# FTLL\n\nA native client for coding agents. Run agents from any provider, using any of your \
 subscriptions, on any of your machines, from one fast, polished app.\n\n## Develop\n\nThe toolchain is pinned in \
 `rust-toolchain.toml`; rustup installs it on first use.\n\n```sh\ncargo build --workspace\ncargo desktop\n```\n\n\
-- `ftll up` runs the construct on this machine and satellite.\n- `ftll doctor` checks OpenCode, the port and the data folder.\n";
+- `ftll up` runs this machine's Construct and satellite.\n- `ftll doctor` checks OpenCode, the port and the data folder.\n";
 
 fn open(s: &mut State, path: &str, body: Body, size: u64) {
     tree(s);
@@ -149,6 +150,12 @@ pub fn code(s: &mut State) {
     );
 }
 
+/// A small edit before Save.
+pub fn edit(s: &mut State) {
+    code(s);
+    s.files_edit(&mut rune::Tx::default());
+}
+
 /// The viewer on Markdown, rendered.
 pub fn markdown(s: &mut State) {
     open(
@@ -194,6 +201,7 @@ pub fn search(s: &mut State) {
             ranges: vec![(at, at + 11)],
         }
     };
+    s.files.search.contents = true;
     s.files.search.query = TextEdit::new("MAX_ENTRIES");
     s.files.search.searched = Some(GrepQuery {
         pattern: "MAX_ENTRIES".into(),
@@ -238,7 +246,6 @@ pub fn search(s: &mut State) {
 /// Go to file with a query typed and its matches.
 pub fn goto(s: &mut State) {
     tree(s);
-    s.git.open = false;
     s.files.goto.open = true;
     s.files.goto.query = TextEdit::new("files");
     // The name's `files`, as the matcher marks it.
