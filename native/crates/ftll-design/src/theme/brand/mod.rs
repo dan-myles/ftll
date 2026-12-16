@@ -113,22 +113,25 @@ pub fn symbol(_th: &Theme, size: f32) -> El {
 /// Paper uses a separate pixel drawing for compact avatars. The larger wisp
 /// has a denser version for diagrams and the original particles for full-size art.
 pub fn construct(_th: &Theme, size: f32) -> El {
-    let p = match size {
-        ..=16. => artwork!("construct-16"),
-        ..=22. => artwork!("construct-22"),
-        ..=24. => artwork!("construct-24"),
-        ..=32. => artwork!("construct-32"),
-        48. => artwork!("construct-48"),
-        64. => artwork!("construct-64"),
-        ..=220. => artwork!("construct-small"),
-        _ => artwork!("construct"),
-    };
-    let art = el().role("presentation").pixels(p).size(size, size);
-    if size <= 32. || size == 48. || size == 64. {
-        art.image_filter(ImageFilter::Nearest)
-    } else {
-        art
+    let art = el().role("presentation").size(size, size);
+    if size <= 64. {
+        // The boundaries are the midpoints between Paper's pixel drawings.
+        let p = match size {
+            ..19. => artwork!("construct-16"),
+            ..23. => artwork!("construct-22"),
+            ..28. => artwork!("construct-24"),
+            ..40. => artwork!("construct-32"),
+            ..56. => artwork!("construct-48"),
+            _ => artwork!("construct-64"),
+        };
+        return art.pixels(p).image_filter(ImageFilter::Nearest);
     }
+    let p = if size <= 220. {
+        artwork!("construct-small")
+    } else {
+        artwork!("construct")
+    };
+    art.pixels(p)
 }
 
 /// The second construct in the shared-work illustration.
