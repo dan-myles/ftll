@@ -1143,6 +1143,7 @@ fn footprint(role: ftll_client::role::Role) -> ftll_client::this_mac::Footprint 
     use ftll_client::this_mac::{Folder, FolderKind, Footprint};
     let commander = role == ftll_client::role::Role::Commander;
     Footprint {
+        device: "MacBook Pro · Apple M4 Pro · macOS 26.2".into(),
         role: Some(role),
         folders: vec![
             Folder {
