@@ -279,7 +279,12 @@ impl Backend for Deferred {
         self.running()?.generate_title(session).await
     }
 
-    async fn generate_text(&self, session: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
+    async fn generate_text(
+        &self,
+        session: &SessionId,
+        prompt: &str,
+        model: Option<&str>,
+    ) -> Result<ftll_backend::Generated> {
         self.running()?.generate_text(session, prompt, model).await
     }
 

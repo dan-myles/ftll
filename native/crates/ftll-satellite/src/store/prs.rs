@@ -91,6 +91,22 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub(crate) fn pr_wake_current(&self, id: &str, attempt: u32) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM git_pr_wakes WHERE id=?1 AND attempt=?2 AND done=0)",
+            params![id, attempt],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn pr_wake_pending(&self, thread: &ThreadId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM git_pr_wakes WHERE thread=?1 AND done=0)",
+            [thread.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Follow-ups not yet delivered, oldest first.
     pub fn pr_wakes(&self) -> Result<Vec<Wake>> {
         let mut statement = self.conn().prepare_cached(

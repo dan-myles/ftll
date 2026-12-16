@@ -57,12 +57,25 @@ pub(crate) fn wake(core: &Core, thread: &ThreadId) {
     );
     match updated {
         Ok(0) => (),
-        Ok(_) => core.hub_signal().bump(),
+        Ok(_) => {
+            // An incoming branch or PR event invalidates a proposal. After a push
+            // starts, let its read-back reconcile the new head instead.
+            if let Err(error) = core.conn().execute(
+                "UPDATE autopilot_work SET superseded=1 WHERE phase IN ('claimed','propose','accounted')
+                 AND EXISTS (SELECT 1 FROM autopilot a WHERE a.repo=autopilot_work.repo
+                   AND a.number=autopilot_work.number AND a.thread=?1)",
+                [thread.as_str()],
+            ) {
+                tracing::warn!(%error, "could not invalidate an old proposal");
+            }
+            core.hub_signal().bump()
+        }
         Err(error) => tracing::warn!(%error,"could not schedule an earlier Autopilot read"),
     }
 }
 
 pub(crate) fn reschedule(tx: &Connection, now: Millis) -> crate::Result<()> {
+    super::delivery::sync(tx)?;
     tx.execute(
         "UPDATE autopilot SET due=?1, revision=revision+1 WHERE active=1 AND due IS NOT NULL",
         [now],
@@ -77,8 +90,12 @@ enum Next {
 
 fn next(core: &Core) -> crate::Result<Next> {
     let conn = core.conn();
-    let due: Option<Millis> =
-        conn.query_row("SELECT min(due) FROM autopilot WHERE active=1", [], |r| r.get(0))?;
+    let due: Option<Millis> = conn.query_row(
+        "SELECT min(due) FROM autopilot a WHERE active=1 AND NOT EXISTS
+            (SELECT 1 FROM autopilot_work w WHERE w.repo=a.repo AND w.number=a.number)",
+        [],
+        |r| r.get(0),
+    )?;
     let Some(due) = due else {
         return Ok(Next::Sleep(10 * MINUTE));
     };
@@ -90,7 +107,8 @@ fn next(core: &Core) -> crate::Result<Next> {
         return Ok(Next::Sleep(wait.min(10 * MINUTE)));
     }
     let (json, revision): (String, i64) = conn.query_row(
-        "SELECT job,revision FROM autopilot WHERE active=1 AND due=?1 LIMIT 1",
+        "SELECT job,revision FROM autopilot a WHERE active=1 AND due=?1 AND NOT EXISTS
+            (SELECT 1 FROM autopilot_work w WHERE w.repo=a.repo AND w.number=a.number) LIMIT 1",
         [due],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -156,6 +174,7 @@ fn finish(core: &mut Core, b: &Binding, revision: i64, result: Option<Read>) -> 
     let mut job: Job = serde_json::from_str(&json)?;
     let now = core.now();
     let previous = (job.state, job.summary.clone(), job.observed);
+    let complete = matches!(result, Some(Read::Open(_)));
     if let Some(result) = result
         && Binding::resolve(core, &b.thread).as_ref() == Ok(b)
     {
@@ -163,8 +182,13 @@ fn finish(core: &mut Core, b: &Binding, revision: i64, result: Option<Read>) -> 
     } else {
         job.stop("The thread or pull request changed");
     }
-    let difference = previous != (job.state, job.summary.clone(), job.observed);
+    let complete = complete && job.active && job.errors == 0 && job.observed == Some(now);
+    let mut difference = false;
     core.write(vec![], |tx| {
+        if complete {
+            super::ledger::stage(tx, &mut job, now)?;
+        }
+        difference = previous != (job.state, job.summary.clone(), job.observed);
         job.save(tx)?;
         if difference {
             audit(
@@ -208,6 +232,13 @@ impl Job {
                 }
             }
             Read::Open(view) => {
+                if let Some(oid) = &self.awaiting
+                    && view.head != *oid
+                {
+                    self.record(Read::Incomplete, now);
+                    return;
+                }
+                self.awaiting = None;
                 self.errors = 0;
                 self.observed = Some(now);
                 self.interval = if self.view.as_ref() == Some(&view) {
@@ -225,6 +256,9 @@ impl Job {
 
     fn choose(&mut self, view: &Observation, now: Millis) {
         self.decisions.retain(|d| match d.cause.as_str() {
+            "daily" => !view.causes.is_empty(),
+            "uncertain" => true,
+            "handoff" | "checkout" => d.evidence == view.head,
             "checks" => view.checks == 0 && d.evidence == view.head,
             "budget" => self.turns >= 6 || self.spent.saturating_add(50_000) > self.limits.tokens,
             _ => view
@@ -232,6 +266,15 @@ impl Job {
                 .iter()
                 .any(|c| c.key == d.cause && c.evidence == d.evidence),
         });
+        if self
+            .decisions
+            .iter()
+            .any(|d| matches!(d.cause.as_str(), "handoff" | "uncertain" | "checkout"))
+        {
+            self.state = State::NeedsYou;
+            self.summary = "Check the last action in Construct".into();
+            return;
+        }
         let exhausted = self.turns >= 6 || self.spent.saturating_add(50_000) > self.limits.tokens;
         for c in &view.causes {
             if c.ask {
@@ -279,7 +322,7 @@ impl Job {
             "Waiting for the thread to take the next fix"
         } else if !self.decisions.is_empty() {
             "Review the open decisions in Construct"
-        } else if view.green && view.clean && !view.draft {
+        } else if view.green && view.clean && !view.draft && view.causes.is_empty() {
             self.state = State::Ready;
             "Ready for review"
         } else if view.green {

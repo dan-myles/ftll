@@ -31,6 +31,13 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Activity {
+    pub at: Millis,
+    pub summary: String,
+    pub commit: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub thread: ThreadId,
     pub number: u64,
@@ -39,6 +46,10 @@ pub struct Status {
     pub limits: Limits,
     pub spent: u64,
     pub turns: u8,
+    #[serde(default)]
+    pub personal: bool,
+    #[serde(default)]
+    pub history: Vec<Activity>,
     pub merge_when_ready: bool,
     pub globally_paused: bool,
     pub chief_paused: bool,
@@ -68,6 +79,8 @@ pub enum Command {
     Configure {
         thread: ThreadId,
         limits: Limits,
+        /// A person declares the branch private to this thread for leased rebases.
+        personal: bool,
         merge_when_ready: bool,
     },
     #[serde(rename = "autopilot.pause_all")]
@@ -92,4 +105,61 @@ impl Command {
 pub enum Reply {
     #[serde(rename = "autopilot.status")]
     Status(Box<Status>),
+}
+
+/// A commander-issued generation. The counter always increases, including after Off,
+/// relink or a restart. A stale activation cannot undo a newer stop on the machine.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Lease {
+    pub thread: ThreadId,
+    pub epoch: i64,
+    pub repo: crate::repos::RepoKey,
+    pub number: u64,
+    pub branch: String,
+    pub base: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum Step {
+    /// Keep Watch out while bound. A paused job stays bound but cannot spend.
+    Bind {
+        lease: Lease,
+        active: bool,
+        paused: bool,
+    },
+    /// Recheck the managed checkout just before a push. A rewrite also needs
+    /// a creation receipt for this thread and no other user of the branch.
+    Verify {
+        lease: Lease,
+        head: String,
+        rewrite: bool,
+    },
+    /// Move a clean checkout to the published candidate already in its object store.
+    Update {
+        lease: Lease,
+        head: String,
+        candidate: String,
+    },
+    /// Read a metered result without dispatching the request again.
+    Receipt { lease: Lease },
+    /// One tool-free generation. The machine records acceptance before calling the model.
+    Propose {
+        lease: Lease,
+        head: String,
+        brief: String,
+    },
+}
+
+/// Only a completed, metered proposal may advance to a candidate.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Response {
+    Bound,
+    Verified,
+    Updated,
+    Busy,
+    Refused { reason: String },
+    Uncertain,
+    Proposal { text: String, tokens: u64 },
 }

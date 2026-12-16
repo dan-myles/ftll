@@ -5,7 +5,7 @@ use crate::autopilot::{control, entries, job};
 use ftll_protocol::autopilot::{Command, Reply as Answer};
 use ftll_protocol::machine::{Load, Registration};
 use ftll_protocol::queue;
-use ftll_protocol::{Event, Reply, Seq};
+use ftll_protocol::{Event, Reply, RequestId, Seq};
 
 fn linked(core: &mut Core) -> ThreadId {
     let mut sat = ftll_store::Store::open_in_memory(&[]).unwrap();
@@ -179,35 +179,7 @@ fn a_review_decision_leaves_independent_work_and_bounded_retries() {
     let thread = linked(&mut core);
     let mut job = Job::new(Binding::resolve(&core, &thread).unwrap(), 0);
     job.start(0);
-    let mut view = Observation {
-        id: "P".into(),
-        head: "a".repeat(40),
-        base: "b".repeat(40),
-        draft: false,
-        conflicts: false,
-        ahead: 1,
-        behind: 0,
-        passed: 0,
-        checks: 1,
-        green: false,
-        clean: false,
-        author_owned: false,
-        files: vec!["src/app.rs".into()],
-        causes: vec![
-            observe::Cause {
-                key: "review/1".into(),
-                evidence: "c1".into(),
-                summary: "Change access?".into(),
-                ask: true,
-            },
-            observe::Cause {
-                key: "check/ci/tests".into(),
-                evidence: "42".into(),
-                summary: "Test failed".into(),
-                ask: false,
-            },
-        ],
-    };
+    let mut view = failing();
     job.record(Read::Open(view.clone()), 1);
     assert_eq!(job.pending.as_ref().unwrap().key, "check/ci/tests");
     assert_eq!(job.decisions.len(), 1);
@@ -387,4 +359,239 @@ async fn the_owner_tool_cannot_approve_its_own_start_and_only_complete_evidence_
     }
     drop(tx);
     fake.await.unwrap();
+}
+
+fn failing() -> Observation {
+    Observation {
+        id: "P".into(),
+        head: "a".repeat(40),
+        base: "b".repeat(40),
+        draft: false,
+        conflicts: false,
+        ahead: 1,
+        behind: 0,
+        passed: 0,
+        checks: 1,
+        green: false,
+        clean: false,
+        author_owned: false,
+        merge_allowed: false,
+        last_reply: Default::default(),
+        files: vec!["src/app.rs".into()],
+        causes: vec![
+            observe::Cause {
+                key: "review/1".into(),
+                evidence: "c1".into(),
+                summary: "Change access?".into(),
+                ask: true,
+            },
+            observe::Cause {
+                key: "check/ci/tests".into(),
+                evidence: "42".into(),
+                summary: "Test failed".into(),
+                ask: false,
+            },
+        ],
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_edit_leaves_no_trace_and_a_rebase_preserves_the_new_base() {
+    use crate::autopilot::candidate::Index;
+    use crate::repos::mirror::git;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    let thread = linked(&mut core);
+    let mut job = Job::new(Binding::resolve(&core, &thread).unwrap(), 0);
+    let repo = dir.path().join("test.git");
+    git(
+        dir.path(),
+        &["init", "--bare", "--initial-branch=main", "test.git"],
+    )
+    .await
+    .unwrap();
+    let index = Index::new(repo.clone()).await.unwrap();
+    let mut view = failing();
+    view.files = vec!["story.txt".into(), ".github/workflows/check.yml".into()];
+    job.scope = Some(view.files.clone());
+    let base = index.test_commit(None, "root.txt", "Base").await;
+    let make = async |name: &str, body: &str, parent: &str| {
+        let builder = Index::new(repo.clone()).await.unwrap();
+        builder.test_commit(Some(parent), name, body).await
+    };
+    view.head = make("story.txt", "Rain falls daily.\n", &base).await;
+    view.base = base.clone();
+    let check = &view.causes[1];
+    for bad in [
+        r#"{"action":"edit","path":".github/workflows/check.yml","before":"test","after":"true"}"#,
+        r#"{"action":"edit","path":"story.txt","before":"daily","after":"daily.  \n"}"#,
+        r##"{"action":"edit","path":"story.txt","before":"daily","after":"#[ignore]"}"##,
+    ] {
+        assert!(index.prepare(&job, &view, check, bad).await.is_err());
+    }
+    let change = index
+        .prepare(
+            &job,
+            &view,
+            check,
+            r#"{"action":"edit","path":"story.txt","before":"daily","after":"weekly"}"#,
+        )
+        .await
+        .unwrap();
+    assert!(!change.rewrite);
+    assert_eq!(
+        git(&repo, &["show", &format!("{}:story.txt", change.oid)])
+            .await
+            .unwrap(),
+        "Rain falls weekly.\n"
+    );
+    view.head = change.oid;
+    view.base = make("other.txt", "New upstream change.\n", &base).await;
+    view.author_owned = true;
+    let cause = observe::Cause {
+        key: "base".into(),
+        evidence: view.base.clone(),
+        summary: "Rebase".into(),
+        ask: false,
+    };
+    let rebased = index
+        .prepare(&job, &view, &cause, r#"{"action":"rebase"}"#)
+        .await
+        .unwrap();
+    assert!(rebased.rewrite);
+    git(&repo, &["merge-base", "--is-ancestor", &view.base, &rebased.oid])
+        .await
+        .unwrap();
+    for (name, expected) in [
+        ("story.txt", "Rain falls weekly.\n"),
+        ("other.txt", "New upstream change.\n"),
+    ] {
+        assert_eq!(
+            git(&repo, &["show", &format!("{}:{name}", rebased.oid)])
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    assert!(git(&repo, &["show-ref"]).await.is_err());
+}
+
+#[test]
+fn a_crash_after_acceptance_charges_one_turn_and_a_late_reply_cannot_resume_it() {
+    use crate::autopilot::ledger;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(500));
+    let thread = linked(&mut core);
+    control(
+        &mut core,
+        &"on".into(),
+        Command::On {
+            thread: thread.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    let (b, revision) = due(&core);
+    // A proposal needs the machine's acknowledgment of the current epoch.
+    core.conn()
+        .execute("UPDATE autopilot_delivery SET due=NULL", [])
+        .unwrap();
+    finish(&mut core, &b, revision, Some(Read::Open(failing()))).unwrap();
+    let claim = ledger::next(&core).unwrap().unwrap();
+    assert!(claim.work.current(&core).unwrap());
+    wake(&core, &thread);
+    assert!(
+        !claim.work.current(&core).unwrap(),
+        "a newer PR event invalidates the old proposal"
+    );
+    assert_eq!(
+        crate::chief::guard::tokens(core.conn(), 500).unwrap(),
+        (0, 50_000)
+    );
+    assert!(matches!(next(&core).unwrap(), Next::Sleep(_)));
+    let stale = claim.work.lease.epoch;
+    control(
+        &mut core,
+        &"pause".into(),
+        Command::Pause {
+            thread: thread.clone(),
+        },
+        false,
+    )
+    .unwrap();
+    assert!(!claim.work.current(&core).unwrap());
+    let latest: i64 = core
+        .conn()
+        .query_row("SELECT epoch FROM autopilot_delivery WHERE paused=1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(latest > stale);
+    drop(core);
+    let mut core = Core::open(dir.path()).unwrap();
+    core.set_clock(Some(501));
+    let recovered = ledger::next(&core).unwrap().unwrap();
+    assert_eq!(recovered.work.id(), claim.work.id());
+    assert!(ledger::settle(&mut core, &recovered.work, Some(1234)).unwrap());
+    assert!(!ledger::settle(&mut core, &claim.work, Some(1234)).unwrap());
+    let held = job(core.conn(), &thread).unwrap().unwrap();
+    assert!(held.paused);
+    assert_eq!(
+        (held.turns, held.spent, held.attempts["check/ci/tests"]),
+        (1, 1234, 1)
+    );
+}
+
+#[test]
+fn the_review_digest_survives_restart_even_before_the_construct_has_a_session() {
+    use crate::autopilot::{ledger, work};
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    let thread = linked(&mut core);
+    let mut view = failing();
+    view.causes.clear();
+    view.passed = view.checks;
+    view.clean = true;
+    view.green = true;
+    for i in 0..2 {
+        core.set_clock(Some(100 + i));
+        control(
+            &mut core,
+            &RequestId(format!("on-{i}")),
+            Command::On {
+                thread: thread.clone(),
+            },
+            false,
+        )
+        .unwrap();
+        core.conn()
+            .execute("UPDATE autopilot_delivery SET due=NULL", [])
+            .unwrap();
+        let (b, revision) = due(&core);
+        finish(&mut core, &b, revision, Some(Read::Open(view.clone()))).unwrap();
+        let claim = ledger::next(&core).unwrap().unwrap();
+        assert!(!claim.work.merge && claim.work.cause.is_none());
+        work::finish(&mut core, &claim.work, work::Outcome::Ready).unwrap();
+        drop(core);
+        core = Core::open(dir.path()).unwrap();
+        let job = job(core.conn(), &thread).unwrap().unwrap();
+        assert_eq!(job.state, State::Ready);
+        assert_eq!(job.handed.as_ref(), Some(&view.head));
+        for sql in [
+            "SELECT count(*) FROM queue_notices WHERE level='digest' AND id LIKE 'ap-ready-%'",
+            "SELECT count(*) FROM captain_inbox WHERE origin LIKE 'ap-ready-%'",
+        ] {
+            assert_eq!(core.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        }
+        control(
+            &mut core,
+            &RequestId(format!("off-{i}")),
+            Command::Off {
+                thread: thread.clone(),
+            },
+            false,
+        )
+        .unwrap();
+    }
 }

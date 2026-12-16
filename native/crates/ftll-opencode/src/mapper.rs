@@ -315,7 +315,7 @@ fn new_file_patch(path: &str, content: &str) -> FilePatch {
     }
 }
 
-fn usage_of(data: &Value) -> TokenUsage {
+pub(crate) fn usage_of(data: &Value) -> TokenUsage {
     TokenUsage {
         input: u64_at(data, &["tokens", "input"]),
         output: u64_at(data, &["tokens", "output"]),

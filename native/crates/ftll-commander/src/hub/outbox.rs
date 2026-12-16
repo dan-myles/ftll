@@ -237,24 +237,11 @@ pub fn notify(
         answer: None,
         answered_at: None,
     };
-    let json = serde_json::to_string(&notice).map_err(internal)?;
     let event = Event::Queue(queue::Event::Notice {
         notice: Box::new(notice.clone()),
     });
     core.write(vec![event], move |tx| {
-        tx.execute(
-            "INSERT INTO queue_notices (id, project, thread, level, dedupe, at, answered, json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
-            params![
-                notice.id.as_str(),
-                notice.project.as_str(),
-                notice.thread.as_str(),
-                notice.level.name(),
-                dedupe,
-                now,
-                json
-            ],
-        )?;
+        insert(tx, &notice, &dedupe)?;
         if chief {
             tx.execute(
                 "INSERT INTO chief_notices (entry, at) VALUES (?1, ?2)",
@@ -275,6 +262,25 @@ pub fn notify(
     .map_err(internal)?;
     tracing::info!(notice = %id, %project, "a swarm notified the user");
     Ok(Sent::New(id))
+}
+
+/// Store a notice in the transaction with the action that produced it.
+/// The caller includes its queue event in the same commit.
+pub(crate) fn insert(tx: &rusqlite::Connection, notice: &Notice, dedupe: &str) -> crate::Result<()> {
+    tx.execute(
+        "INSERT INTO queue_notices (id, project, thread, level, dedupe, at, answered, json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+        params![
+            notice.id.as_str(),
+            notice.project.as_str(),
+            notice.thread.as_str(),
+            notice.level.name(),
+            dedupe,
+            notice.at,
+            serde_json::to_string(notice)?
+        ],
+    )?;
+    Ok(())
 }
 
 /// Answers notice `id` (queue entry `key`): the PM gets an `outbox_answered` inbox event.

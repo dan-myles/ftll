@@ -77,7 +77,7 @@ impl<B: Backend> Orchestrator<B> {
             .await
             .map_err(|_| RpcError::new(ErrorCode::Backend, "Writing the guide timed out."))?
             .map_err(backend_error)?;
-        let stops = read(&answer, &paths).ok_or_else(|| {
+        let stops = read(&answer.text, &paths).ok_or_else(|| {
             RpcError::new(
                 ErrorCode::Backend,
                 "The model returned no usable review stops. Try again.",

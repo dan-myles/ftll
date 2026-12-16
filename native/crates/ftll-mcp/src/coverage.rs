@@ -246,6 +246,7 @@ Settings › Updates",
     // Repos, not folders (G1): the commander's own steps to its machines.
     ("repos.heads", REPOS_STEP),
     ("repos.receive", REPOS_STEP),
+    ("repos.autopilot", REPOS_STEP),
     ("repos.send", REPOS_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
     // Autopilot (AP1)
