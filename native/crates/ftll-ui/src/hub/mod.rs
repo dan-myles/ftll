@@ -642,6 +642,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         ));
     let root = row()
         .key("hub")
+        .fill(ftll_design::theme::brand::palette(th).background)
         .role("main")
         .label(th.tr("Swarm"))
         .grow(1.0)
