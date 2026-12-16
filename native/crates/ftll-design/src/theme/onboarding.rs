@@ -392,10 +392,11 @@ pub fn topology(th: &Theme, diagram: Diagram, (w, h): (f32, f32), mac: &str, com
         Fleet => radial(th, mac),
         Example(tour) => examples::picture(th, tour, mac, scale),
     };
-    // Pairing is one drawing. Only the trail, signal and caption change as
-    // the link opens. The computers and their paths stay in place.
+    // Consecutive pages sharing the same diagram change the annotations
+    // without fading the machines and their paths through the background.
     let key = match diagram {
-        Pair | Connecting | Joined => "topology-link".to_owned(),
+        Pair | Connecting | Joined | Example(Tour::Commander) => "topology-link".to_owned(),
+        Example(Tour::Swarm | Tour::Chief) => "topology-orchestration".to_owned(),
         _ => format!("topology-{diagram:?}"),
     };
     motion::screen(

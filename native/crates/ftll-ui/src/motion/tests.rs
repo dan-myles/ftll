@@ -710,7 +710,7 @@ fn the_beats_spring_without_snapping() {
                     "connect-",
                     "nearby-ask-",
                 ],
-                "motion-tour" => &["step-scroll-", "tour-", "topology-Example"],
+                "motion-tour" => &["step-scroll-", "tour-", "topology-"],
                 "motion-dream" => &["dream-word.", "dream-sentence.", "dream-meta-"],
                 "motion-ssh" => &["ssh-step-", "ssh-transfer"],
                 "motion-backup" => &["backup-control."],

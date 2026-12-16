@@ -166,25 +166,31 @@ fn direct(th: &Theme, mac: &str) -> El {
 
 fn orchestration(th: &Theme, decision: bool) -> El {
     let p = brand::palette(th);
-    let mut lines=Shape::new()
+    let lines=Shape::new()
         .stroke_svg("M192 191H373 M366 186L373 191L366 196",1.5,LineCap::Round,th.live)
         .stroke_svg("M435 311C435 358 244 356 244 404 M240 399L244 404L248 399 M236 548C236 597 156 594 156 644 M152 639L156 644L160 639 M252 548C252 597 332 594 332 644 M328 639L332 644L336 639",1.5,LineCap::Round,p.chart_3)
         .stroke_svg("M475 311C475 358 666 356 666 404 M662 399L666 404L670 399 M658 548C658 597 578 594 578 644 M574 639L578 644L582 639 M674 548C674 597 754 594 754 644 M750 639L754 644L758 639",1.5,LineCap::Round,th.live);
-    let mut art = el();
-    let flow = if decision {
-        lines=lines.stroke_svg("M145 644C145 554 103 567 103 501 Q103 445 159 445H204M197 440L204 445L197 450 M239 409C239 318 355 322 386 237M379 241L386 237L389 245 M376 169H193 M200 164L193 169L200 174",1.7,LineCap::Round,p.signal);
-        art = art
+    // The decision is a return path through the same workers. Keep their
+    // icons and names at full strength as the new annotation appears.
+    let overlay = el().absolute(0., 0.).size(910., 900.);
+    let overlay = if decision {
+        let back=Shape::new().stroke_svg("M145 644C145 554 103 567 103 501 Q103 445 159 445H204M197 440L204 445L197 450 M239 409C239 318 355 322 386 237M379 241L386 237L389 245 M376 169H193 M200 164L193 169L200 174",1.7,LineCap::Round,p.signal);
+        overlay
+            .key("tour-decision")
+            .child(paths(back))
+            .child(trail(layer!("chief-flow"), 1.))
             .child(note(th, 283., 130., "Inbox · 1 decision", p.signal))
             .child(note(th, 282., 202., "Sign in", th.live))
-            .child(note(th, 151., 322., "GitHub sign-in", p.signal));
-        layer!("chief-flow")
+            .child(note(th, 151., 322., "GitHub sign-in", p.signal))
     } else {
-        art = art.child(note(th, 282., 154., "Prepare a release", th.live));
-        layer!("swarms-flow")
+        overlay
+            .key("tour-task")
+            .child(trail(layer!("swarms-flow"), 1.))
+            .child(note(th, 282., 154., "Prepare a release", th.live))
     };
-    art = art
+    let mut art = el()
         .child(paths(lines))
-        .child(trail(flow, 1.))
+        .child(motion::screen(overlay))
         .child(Device::Mac.at(147., 191., 76.))
         .child(label(th, 147., 234., "You", ""))
         .child(brand::construct(th, 148.).absolute(381., 100.))

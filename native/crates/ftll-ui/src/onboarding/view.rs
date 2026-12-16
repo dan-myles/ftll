@@ -394,6 +394,7 @@ fn pair(s: &State, th: &Theme) -> El {
     };
     let form = col()
         .key("connect-step")
+        .motion(motion::SNAP)
         .w_full()
         .gap(size::ROW)
         .child(header(th, title, lead));
@@ -509,7 +510,7 @@ fn pair(s: &State, th: &Theme) -> El {
                 }
             });
             // The index changes when a preceding machine drops off the network.
-            motion::unfold(ask)
+            motion::unfold(ask.frame_motion(motion::SNAP))
         }));
     let found = motion::unfold_late(found);
     let form = if nearby {
