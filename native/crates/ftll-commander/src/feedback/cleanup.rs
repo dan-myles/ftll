@@ -29,6 +29,7 @@ pub(super) const STEP_2: &str = "
     ALTER TABLE issues ADD COLUMN cause TEXT;
     ALTER TABLE issues ADD COLUMN risk TEXT;
     ALTER TABLE issues ADD COLUMN risk_context TEXT;
+    ALTER TABLE issues ADD COLUMN risk_thread TEXT;
     ALTER TABLE issues ADD COLUMN route TEXT;
     ALTER TABLE issues ADD COLUMN decision TEXT;
     ALTER TABLE issues ADD COLUMN budget_reason TEXT;
@@ -162,6 +163,7 @@ pub(super) fn consider(tx: &Connection, seq: u64, op: &Op, now: Millis) -> crate
     tx.execute(
         "UPDATE issues SET risk = coalesce(risk, ?2),
         risk_context = CASE WHEN risk IS NULL AND ?2 IS NOT NULL THEN ?4 ELSE risk_context END,
+        risk_thread = CASE WHEN risk IS NULL AND ?2 IS NOT NULL THEN ?5 ELSE risk_thread END,
         route = CASE
             WHEN status = 'closed' OR merged_into IS NOT NULL THEN NULL
             WHEN coalesce(risk, ?2) IS NOT NULL AND (
@@ -184,6 +186,10 @@ pub(super) fn consider(tx: &Connection, seq: u64, op: &Op, now: Millis) -> crate
                     &format!("{}\n{}", filed.title, filed.details),
                     400
                 )),
+                _ => None,
+            },
+            match op {
+                Op::Report { report, .. } => Some(report.thread.as_str()),
                 _ => None,
             }
         ],

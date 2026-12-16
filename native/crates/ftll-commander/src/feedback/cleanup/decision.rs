@@ -120,7 +120,7 @@ pub(super) fn ask(
 
 pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
     let mut statement = conn.prepare(
-        "SELECT seq, generation, title, updated, owner, decision, worker, budget_reason, risk_context
+        "SELECT seq, generation, title, updated, owner, decision, worker, budget_reason, risk_context, risk_thread
         FROM issues i LEFT JOIN cleanup_settings s ON s.repo = i.repo
         WHERE route = 'waiting' AND coalesce(enabled,1) AND status != 'closed'
         ORDER BY priority, updated, seq LIMIT 50",
@@ -165,13 +165,25 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
         let manual = "Leave the issue open for you. Construct will start no more work on it.";
         entry.options = vec![MANUAL.into(), choice.into()];
         entry.recommended = Some(u32::from(choice != CLOSE));
+        let concern = row.get::<_, Option<String>>(9)?.map(ThreadId);
         let mut links: Vec<_> = sources
             .into_iter()
-            .map(|source| Evidence::Thread {
-                label: format!("Issue #{seq} · {count}"),
+            .enumerate()
+            .filter(|(_, source)| Some(&source.thread) != concern.as_ref())
+            .map(|(index, source)| Evidence::Thread {
+                label: format!("Issue #{seq} · report {}", index + 1),
                 thread: source.thread,
             })
             .collect();
+        if let Some(thread) = concern {
+            links.insert(
+                0,
+                Evidence::Thread {
+                    label: format!("Issue #{seq} · report that raised the concern"),
+                    thread,
+                },
+            );
+        }
         if let Some(thread) = worker {
             links.push(Evidence::Thread {
                 label: format!("Issue #{seq} · cleanup worker"),
@@ -180,7 +192,11 @@ pub(crate) fn entries(conn: &Connection) -> crate::Result<Vec<Entry>> {
         }
         let mut context = format!("Issue #{seq} · {count}\n{}", crate::swarm::cut(&title, 480));
         if let Some(details) = row.get::<_, Option<String>>(8)? {
-            context.push_str(&format!("\n{details}"));
+            let evidence = details
+                .strip_prefix(&title)
+                .and_then(|s| s.strip_prefix('\n'))
+                .unwrap_or(&details);
+            context.push_str(&format!("\n{evidence}"));
         }
         explain(
             &mut entry,
@@ -320,7 +336,7 @@ pub(crate) fn answer(core: &mut Core, key: &str, answer: &Answer, now: Millis) -
                 WHEN batch IS NULL THEN 'assigned'
                 WHEN worker IS NULL THEN 'queued'
                 ELSE 'active' END,
-            due = ?3, decision = NULL, risk = NULL, risk_context = NULL,
+            due = ?3, decision = NULL, risk = NULL, risk_context = NULL, risk_thread = NULL,
             status = CASE WHEN ?4 THEN 'closed' ELSE 'todo' END, updated = ?5 WHERE seq = ?1",
             params![
                 seq,
