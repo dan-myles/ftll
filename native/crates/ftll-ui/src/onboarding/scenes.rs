@@ -557,6 +557,54 @@ pub fn launch(s: &mut State) {
     s.first_launch();
 }
 
+/// A cold launch, both role choices, then a nearby machine joining. The
+/// connection confirms the join separately from the pairing receipt.
+pub fn first_run(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    use ftll_client::{Seen, Update, role::Role};
+    launch(s);
+    s.machines.connector = Some(std::sync::Arc::new(crate::machines::scenes::Quiet));
+    s.motion.play(Feed::new(vec![
+        (2.3, Step::Act(|s| s.pick_role(Role::Commander))),
+        (3.0, Step::Act(|s| s.pick_role(Role::Client))),
+        (3.7, Step::Act(State::onboarding_continue)),
+        (4.4, Step::Act(crate::machines::scenes::found)),
+        (
+            5.1,
+            Step::Act(|s| {
+                if let Some(first) = s.machines.connect.as_ref().and_then(|c| c.nearby.first()) {
+                    s.nearby_seen(Seen::Gone(first.id));
+                }
+            }),
+        ),
+        (5.8, Step::Act(|s| s.ask_nearby(0))),
+        (
+            6.5,
+            Step::Act(|s| s.asked_phrase(1, "copper lantern orbit velvet harbor quiet".into())),
+        ),
+        (7.3, Step::Act(|s| s.joined(1, Ok("forge".into())))),
+        (
+            7.9,
+            Step::update(Update::Connected {
+                machine: "forge".into(),
+                log: "log-forge".into(),
+            }),
+        ),
+    ]));
+}
+
+/// The same Next and Back actions as the buttons, through every enabled page.
+pub fn tour(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    paired(s);
+    let mut pages = vec![(0.3, Step::Act(State::onboarding_continue))];
+    pages.push((1.0, Step::Act(State::onboarding_back)));
+    for i in 0..super::TOUR.len() {
+        pages.push((1.7 + i as f64 * 0.7, Step::Act(State::onboarding_continue)));
+    }
+    s.motion.play(Feed::new(pages));
+}
+
 pub fn connect_link(s: &mut State) {
     connect(s);
     s.machines.connect.as_mut().unwrap().link = rune::TextEdit::new("ftll://pair/example");

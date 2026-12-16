@@ -187,6 +187,10 @@ impl Onboarding {
 }
 
 impl Onboarding {
+    pub(crate) fn joining(&self, machine: &ftll_protocol::MachineId) -> bool {
+        self.open && self.joining_from.as_ref().is_some_and(|from| *from != machine.0)
+    }
+
     /// BYOK (K1): whether "Connect an account" shows ([`Step::Accounts`], after the agent check).
     pub fn connect(&self) -> bool {
         self.step == Step::Accounts
@@ -914,14 +918,7 @@ impl State {
         match update {
             // Joined another commander from the Commander step: it is set up already, so the app
             // opens on it. Its own onboarding state is its own.
-            Update::Connected { machine, .. }
-                if self.onboarding.open
-                    && self
-                        .onboarding
-                        .joining_from
-                        .as_ref()
-                        .is_some_and(|from| *from != machine.0) =>
-            {
+            Update::Connected { machine, .. } if self.onboarding.joining(machine) => {
                 // A first pairing gets the same optional tour as local setup. Switching
                 // commanders from Settings still opens the new one directly.
                 let first = self.onboarding.step == Step::Welcome;
@@ -1139,7 +1136,11 @@ impl State {
         }
         if let Some(start) = self.onboarding.launch {
             let end = start + ftll_design::theme::brand::LAUNCH_SECONDS;
-            if self.motion.reduced() || now >= end || !self.onboarding.open || self.machines.connect.is_some()
+            if self.motion.reduced()
+                || now >= end
+                || !self.onboarding.open
+                || self.machines.connect.is_some()
+                || !tx.window_visible()
             {
                 self.onboarding.launch = None;
             } else {

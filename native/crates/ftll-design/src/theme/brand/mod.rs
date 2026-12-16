@@ -169,6 +169,18 @@ pub fn launch(th: &Theme, progress: f32, reduced: bool) -> El {
         progress.clamp(0., 1.)
     };
     let word = ((t - 0.75) * 4.).clamp(0., 1.);
+    let mark = el()
+        .role("img")
+        .label("FTLL")
+        .pixels_fit(wordmark_art(), rune::SurfaceFit::Fit)
+        .image_filter(ImageFilter::Nearest)
+        .key("brand-launch-wordmark")
+        .w_frac(438. / 1440.)
+        .h_frac(162. / 900.)
+        // The launch clock already eases the ink. A second spring here would
+        // keep the last frame dim when the title bar takes over.
+        .opacity(word * word * (3. - 2. * word))
+        .opacity_motion(rune::Anim::INSTANT);
     rune::col()
         .key("brand-launch")
         .w_full()
@@ -182,14 +194,10 @@ pub fn launch(th: &Theme, progress: f32, reduced: bool) -> El {
                 .h_full(),
         )
         .child(el().h_frac(96. / 900.))
-        .child(
-            el().role("img")
-                .label("FTLL")
-                .pixels_fit(wordmark_art(), rune::SurfaceFit::Fit)
-                .image_filter(ImageFilter::Nearest)
-                .key("brand-launch-wordmark")
-                .w_frac(438. / 1440.)
-                .h_frac(162. / 900.)
-                .opacity(word * word * (3. - 2. * word)),
-        )
+        // Skipping the wind before the name appears shouldn't fly an invisible mark.
+        .child(if word > 0. {
+            mark.matched("launch-to-setup")
+        } else {
+            mark
+        })
 }

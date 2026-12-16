@@ -159,10 +159,20 @@ fn first_launch_settles_and_returns_to_the_role_choice() {
         rt.set_system_reduced_motion(reduced);
         rt.frame(0.);
         assert_eq!(rt.find("onboarding-launch").is_some(), !reduced);
+        let mut handoff = Vec::new();
         for _ in 0..150 {
             rt.frame(1. / 60.);
+            if let Some(([_, _, width, _], opacity)) = rt.presented("onboarding-mark") {
+                assert!(opacity > 0.9, "lost the mark during handoff");
+                assert!(rt.find("role-client").is_some());
+                handoff.push(width);
+            }
         }
         assert!(rt.find("welcome").is_some());
+        let docked = *handoff.last().unwrap();
+        let traveled = handoff.iter().any(|&w| w > docked + 1.);
+        assert_eq!(traveled, !reduced, "mark widths {handoff:?}");
+        assert!(handoff.windows(2).all(|w| w[1] <= w[0] + 0.5), "{handoff:?}");
         assert!(rt.next_wake().is_none());
         enter(&mut rt);
         assert!(rt.find("step-Agent").is_some());
@@ -170,6 +180,14 @@ fn first_launch_settles_and_returns_to_the_role_choice() {
         assert!(rt.find("welcome").is_some());
         assert!(rt.find("onboarding-launch").is_none());
     }
+    let (mut hidden, _) = runtime(super::scenes::launch);
+    hidden.poll = Some(crate::app::poll);
+    hidden.set_live_visible(false);
+    hidden.frame(1. / 60.);
+    assert!(hidden.state.onboarding.launch.is_none());
+    hidden.set_live_visible(true);
+    hidden.frame(1. / 60.);
+    assert!(hidden.find("welcome").is_some());
 }
 
 /// Welcome to Done with keys only: each step's real command goes out, its answer settles its
@@ -1145,7 +1163,8 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     assert!(rt.find("connect-step").is_some() && rt.find("connect-dialog").is_none());
     rt.update(|s: &mut State, _| crate::machines::scenes::found(s));
     rt.frame(1.0 / 60.0);
-    rt.click("nearby-ask-0");
+    let id = rt.state.machines.connect.as_ref().unwrap().nearby[0].id;
+    rt.click(&format!("nearby-ask-{id}"));
     rt.frame(1.0 / 60.0);
     assert!(rt.find("connect-waiting").is_some(), "the live line");
     rt.update(|s: &mut State, _| s.joined(1, Err("The construct denied this device.".into())));
