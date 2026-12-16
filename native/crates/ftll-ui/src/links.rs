@@ -96,13 +96,7 @@ impl State {
                 self.links_pending = Some(thread);
                 self.links_poll();
             }
-            Ok(Link::Pair(link)) => {
-                self.open_connect();
-                if let Some(connect) = &mut self.machines.connect {
-                    connect.link = rune::TextEdit::new(&link);
-                    connect.link.focused = true;
-                }
-            }
+            Ok(Link::Pair(link)) => self.show_pairing_link(&link),
             Ok(Link::Prompt(link)) => self.follow_prompt(link),
             Err(why) => self.notice = Some(why),
         }

@@ -731,6 +731,9 @@ impl State {
             }
             Ok(commander) => {
                 self.close_connect();
+                if self.onboarding_linked(&commander) {
+                    return;
+                }
                 self.notice = Some(localized!(
                     self,
                     "Connected to the commander {commander}.",

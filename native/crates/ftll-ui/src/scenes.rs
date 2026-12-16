@@ -23,6 +23,27 @@ pub type Scene = (&'static str, fn(&mut State));
 
 pub const SCENES: &[Scene] = &[
     // Onboarding
+    ("ob-launch", crate::onboarding::scenes::launch),
+    ("ob-connect-link", crate::onboarding::scenes::connect_link),
+    ("ob-connect-busy", crate::onboarding::scenes::connect_busy),
+    ("ob-connecting", crate::onboarding::scenes::connecting),
+    ("ob-paired", crate::onboarding::scenes::paired),
+    ("ob-tour-commander", crate::onboarding::scenes::tour_commander),
+    ("ob-tour-setup", crate::onboarding::scenes::tour_setup),
+    ("ob-tour-direct", crate::onboarding::scenes::tour_direct),
+    ("ob-tour-swarm", crate::onboarding::scenes::tour_swarm),
+    ("ob-tour-chief", crate::onboarding::scenes::tour_chief),
+    ("ob-tour-routing", crate::onboarding::scenes::tour_routing),
+    ("ob-tour-builds", crate::onboarding::scenes::tour_builds),
+    ("ob-tour-issues", crate::onboarding::scenes::tour_issues),
+    ("ob-tour-devices", crate::onboarding::scenes::tour_devices),
+    ("ob-tour-scenes", crate::onboarding::scenes::tour_scenes),
+    ("ob-tour-review", crate::onboarding::scenes::tour_review),
+    ("ob-tour-dreams", crate::onboarding::scenes::tour_dreams),
+    ("ob-tour-sharing", crate::onboarding::scenes::tour_sharing),
+    ("ob-tour-brief", crate::onboarding::scenes::tour_brief),
+    ("ob-accounts-browser", crate::onboarding::scenes::accounts_browser),
+    ("ob-machines-joined", crate::onboarding::scenes::machines_joined),
     ("ob-welcome", crate::onboarding::scenes::welcome),
     // Roles (O2)
     (

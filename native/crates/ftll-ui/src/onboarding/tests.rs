@@ -137,58 +137,43 @@ fn connected(s: &mut State) {
     };
 }
 
-/// Track once on entry, then leave the plot still, even on return.
+/// The launch does not run again when the user backs up. Reduce Motion opens
+/// the role choice immediately. Neither path leaves an idle timer behind.
 #[test]
-fn welcome_tracks_once_unless_motion_is_reduced() {
+fn first_launch_settles_and_returns_to_the_role_choice() {
     for reduced in [false, true] {
         let mut s = State::default();
-        super::scenes::welcome_here(&mut s);
+        connected(&mut s);
+        s.first_launch();
         let mut rt = Runtime::new(
             s,
             view,
-            (1180.0, 760.0),
+            (1180., 760.),
             Env {
                 system_dark: true,
-                scale: 2.0,
+                scale: 2.,
             },
         );
         rt.poll = Some(crate::app::poll);
         rt.on_key = Some(crate::app::on_key);
         rt.set_system_reduced_motion(reduced);
-        let angle = |rt: &Runtime<State>| rt.presented_pose("phase-plot").unwrap().rotation();
-        rt.frame(0.0);
-        let start = angle(&rt);
-        for _ in 0..30 {
-            rt.frame(1.0 / 60.0);
+        rt.frame(0.);
+        assert_eq!(rt.find("onboarding-launch").is_some(), !reduced);
+        for _ in 0..150 {
+            rt.frame(1. / 60.);
         }
-        if reduced {
-            assert_eq!((start, angle(&rt)), (0.0, 0.0));
-        } else {
-            assert!(
-                start < angle(&rt) && angle(&rt) < 0.0,
-                "plot moved from {start} to {}",
-                angle(&rt)
-            );
-        }
-        for _ in 0..60 {
-            rt.frame(1.0 / 60.0);
-        }
-        assert_eq!(angle(&rt), 0.0);
+        assert!(rt.find("welcome").is_some());
         assert!(rt.next_wake().is_none());
         enter(&mut rt);
-        assert!(rt.find("ledger-lit").is_some());
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|e| e.path.contains("ledger-") && e.label.as_deref() == Some("running"))
-        );
+        assert!(rt.find("step-Agent").is_some());
         key(&mut rt, Key::Escape, Mods::default());
-        assert_eq!(angle(&rt), 0.0);
+        assert!(rt.find("welcome").is_some());
+        assert!(rt.find("onboarding-launch").is_none());
     }
 }
 
-/// Welcome to Done with keys only: each step's real command goes out, its answer settles the
-/// ledger line, esc goes back with choices kept, ⌘. skips where that is safe, and Done opens the
+/// Welcome to Done with keys only: each step's real command goes out, its answer settles its
+/// saved fact, esc goes back with choices kept, ⌘. skips where that is safe, and Done opens the
 /// first project's first thread.
 #[test]
 fn keys_alone_walk_every_step_and_each_sends_its_command() {
@@ -204,7 +189,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     // straight on to the agent check.
     assert_eq!(
         super::primary_action(&rt.state).as_deref(),
-        Some("Start the commander")
+        Some("Set up this Mac")
     );
     enter(&mut rt);
     assert_eq!(
@@ -223,11 +208,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         Step::Agent,
         "nothing to continue with yet"
     );
-    assert_eq!(
-        super::lit_line(&rt.state),
-        "Checking OpenCode",
-        "the ledger while the check runs"
-    );
+    assert!(rt.find("onboarding-progress").is_some());
     let doctor = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::Doctor { .. })));
     reply(
         &mut rt,
@@ -235,10 +216,10 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         Reply::Setup(setup::Reply::Report { report: report(true) }),
     );
     assert!(rt.find("check-opencode").is_some());
-    assert_eq!(
-        super::lit_line(&rt.state),
-        "OpenCode 2.4.6 is ready",
-        "the ledger follows the check's outcome"
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("OpenCode 2.4.6 is ready"))
     );
     enter(&mut rt);
     assert_eq!(
@@ -255,7 +236,7 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     );
     assert_eq!(
         super::primary_action(&rt.state).as_deref(),
-        Some("Continue without one")
+        Some("Use free models")
     );
     assert!(rt.find("onboarding-skip").is_none(), "one way out: Continue");
     // A key typed and not yet added isn't thrown away: Continue adds it, and moves on only once
@@ -401,6 +382,27 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
     enter(&mut rt);
     assert_eq!(rt.state.onboarding.step, Step::Done);
     assert!(rt.find("done-facts").is_some());
+    for page in [
+        "tour-Commander",
+        "tour-Setup",
+        "tour-Direct",
+        "tour-Swarm",
+        "tour-Chief",
+        "tour-Routing",
+        "tour-Builds",
+        "tour-Issues",
+        "tour-Devices",
+        "tour-Scenes",
+        "tour-Review",
+        "tour-Dreams",
+        "tour-Sharing",
+        "tour-Brief",
+    ] {
+        enter(&mut rt);
+        assert!(rt.find(page).is_some(), "{page}");
+        assert_eq!(rt.find("tour-coming-soon").is_some(), page == "tour-Sharing");
+        assert!(!rec.saved().unwrap().finished);
+    }
     enter(&mut rt);
     assert!(!rt.state.onboarding.open, "into the app");
     assert!(
@@ -445,7 +447,7 @@ fn a_restart_resumes_at_the_saved_step() {
     );
     assert!(rt.state.onboarding.open);
     assert_eq!(rt.state.onboarding.step, Step::Tools);
-    assert!(rt.find("ledger-1").is_some());
+    assert!(rt.find("step-Tools").is_some());
     assert_eq!(rt.state.onboarding.folder(), "~/ftll-dogfood");
     assert!(
         rec.asked()
@@ -494,8 +496,9 @@ fn a_restart_resumes_at_the_saved_step() {
         Reply::Setup(setup::Reply::Progress { progress }),
     );
     assert_eq!(rt.state.onboarding.step, Step::Done);
-    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Open app"));
-    enter(&mut rt);
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Take the tour"));
+    rt.click("open-ftll");
+    rt.frame(1. / 60.);
     assert!(
         matches!(rec.asked().last(), Some(Command::ThreadCreate { project, workspace, .. })
             if project.as_str() == "p-app"
@@ -636,9 +639,32 @@ fn a_cancelled_import_ignores_its_late_answer() {
     );
 }
 
-/// No step title wraps at the widths a window takes, at text scale 1 and 1.3.
 #[test]
-fn step_titles_fit_one_line() {
+fn accounts_only_offer_available_sign_ins_and_keep_the_free_path() {
+    let (mut rt, _) = runtime(super::scenes::accounts);
+    assert!(
+        rt.find("account-provider-anthropic").is_none(),
+        "no sign-in method"
+    );
+    assert!(rt.find("account-provider-xai").is_none(), "disabled provider");
+    rt.click("account-provider-openai");
+    rt.frame(1. / 60.);
+    assert!(rt.find("account-submit").is_some());
+    rt.click("account-provider-change");
+    rt.frame(1. / 60.);
+    rt.click("account-path-Paste a key");
+    rt.frame(1. / 60.);
+    assert!(rt.find("account-filter").is_some());
+    rt.click("account-path-Sign in");
+    rt.frame(1. / 60.);
+    enter(&mut rt);
+    assert_eq!(rt.state.onboarding.step, Step::Import);
+    assert_eq!(rt.state.onboarding.fact(Step::Accounts), Some("No account yet"));
+}
+
+/// A heading can use two lines, as in the tour. It always fits inside the form.
+#[test]
+fn step_titles_fit_the_form() {
     for (name, scene) in super::scenes::SCENES {
         for width in [1440.0, 1100.0, 900.0] {
             let mut state = State::default();
@@ -653,9 +679,13 @@ fn step_titles_fit_one_line() {
                 },
             );
             rt.frame(0.0);
-            if let Some(([_, _, _, h], _)) = rt.presented("step-title") {
-                let lines = (h / 38.0).round();
-                assert!(lines <= 1.0, "{name} at {width}: the title takes {lines} lines");
+            if let Some(([x, _, w, h], _)) = rt.presented("step-title") {
+                let ([left, _, form, _], _) = rt.presented("onboarding-main").unwrap();
+                assert!(
+                    x >= left - 0.5 && x + w <= left + form + 0.5,
+                    "{name} at {width}: title outside form"
+                );
+                assert!(h <= 96.5, "{name} at {width}: the title takes {h} pt");
             }
         }
     }
@@ -899,12 +929,6 @@ impl crate::machines::Connector for Starts {
     }
 }
 
-fn spec_says(rt: &Runtime<State>, text: &str) -> bool {
-    rt.elements()
-        .iter()
-        .any(|e| e.path.contains("welcome-spec") && e.text.as_deref() == Some(text))
-}
-
 /// A first launch connects to nothing. The welcome asks what this Mac is for, by keys alone: a
 /// client opens the connect dialog and starts nothing; the commander starts `ftll up` once, says
 /// why if it takes long, and when it answers moves on to the agent check.
@@ -923,9 +947,21 @@ fn the_role_comes_first_and_only_the_commander_starts_anything() {
         super::primary_action(&rt.state).as_deref(),
         Some("Connect to my commander")
     );
-    assert!(spec_says(&rt, "Nothing"), "a client listens on nothing");
+    assert!(rt.find("topology-Welcome").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("role-client")
+                && e.help.as_deref().is_some_and(|h| h.contains("no ports")))
+    );
     key(&mut rt, Key::Text("2".into()), Mods::default());
-    assert!(spec_says(&rt, "ftll up"));
+    assert!(rt.find("topology-Local").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("role-commander")
+                && e.help.as_deref().is_some_and(|h| h.contains("ftll up")))
+    );
     key(&mut rt, Key::Up, Mods::default());
     assert_eq!(rt.state.role_pick(), ftll_client::role::Role::Client);
 
@@ -1002,6 +1038,25 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
     });
     enter(&mut rt);
     assert!(rt.state.machines.connect.is_some());
+    let connector = Arc::new(Starts::default());
+    rt.update(move |s, _| s.machines.connector = Some(connector));
+    let link = "ftll://10.0.0.2:7420/#aaaqeayeaudaocajbifqydiob4.a4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dq";
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_text(link);
+    rt.use_clipboard(&clipboard);
+    rt.click("connect-paste");
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    assert!(rt.find("connect-go").is_some());
+    enter(&mut rt);
+    rt.update(move |s, _| s.follow_link(link));
+    key(&mut rt, Key::Escape, Mods::default());
+    rt.frame(1. / 60.);
+    assert!(rt.find("topology-Connecting").is_some());
+    rt.update(|s, _| s.joined(1, Ok("tower".into())));
+    rt.frame(1. / 60.);
+    assert!(rt.find("connecting").is_some());
+    assert!(rt.find("welcome").is_none());
     rt.update(|s: &mut State, _| {
         s.apply(Update::Connected {
             machine: MachineId("tower".into()),
@@ -1009,7 +1064,42 @@ fn a_fresh_client_opens_on_the_commander_it_joined() {
         })
     });
     rt.frame(1.0 / 60.0);
+    assert!(rt.find("step-Done").is_some());
+    assert!(rt.find("done-login").is_none());
+    enter(&mut rt);
+    assert!(rt.find("tour-Commander").is_some());
+    enter(&mut rt);
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("tour-Commander").is_some());
+    rt.click("onboarding-back");
+    rt.frame(1. / 60.);
+    assert!(rt.find("step-Done").is_some());
+    rt.click("open-ftll");
+    rt.frame(1. / 60.);
+    assert!(
+        rec.saved().is_none(),
+        "a client never saves the commander's setup"
+    );
     assert!(!rt.state.onboarding.open, "the app opens on tower");
+    // The same link arriving from the OS still needs confirmation. A fast
+    // connection can arrive before the app gets the pairing receipt.
+    let (mut direct, _) = runtime(super::scenes::launch);
+    direct.update(move |s, _| {
+        s.machines.connector = Some(Arc::new(Starts::default()));
+        s.follow_link(link);
+    });
+    direct.frame(1. / 60.);
+    assert!(direct.find("connect-go").is_some());
+    direct.click("connect-go");
+    direct.update(|s, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("tower".into()),
+            log: "log-tower".into(),
+        });
+        s.joined(1, Ok("tower".into()));
+    });
+    direct.frame(1. / 60.);
+    assert!(direct.find("step-Done").is_some());
     // Paired now: later links never bring the commander's own setup to this Mac.
     let paired = Arc::new(Starts {
         remote: Some("tower".into()),
@@ -1059,7 +1149,7 @@ fn a_refused_ask_can_be_asked_again_from_setups_own_page() {
     assert!(rt.find("welcome").is_some(), "back on the welcome");
 }
 
-/// Done on a commander offers "Start FTLL when you log in", on by default. ↵ installs the service
+/// Done on a commander offers "Start FTLL when you log in", on by default. Open installs the service
 /// once and waits for it; a failure says why and keeps setup open, and turning the option off
 /// opens the app without it. A success opens the app.
 #[test]
@@ -1074,7 +1164,8 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
             rt.find("done-login").is_some() && rt.state.login_chosen(),
             "on by default"
         );
-        enter(&mut rt);
+        rt.click("open-ftll");
+        rt.frame(1. / 60.);
         enter(&mut rt);
         assert_eq!(*starts.kept.lock().unwrap(), 1, "installed once");
         assert!(rt.state.onboarding.open && rt.find("onboarding-progress").is_some());
@@ -1090,7 +1181,8 @@ fn done_makes_the_commander_a_login_service_unless_turned_off() {
         rt.click("done-login");
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.login_chosen());
-        enter(&mut rt);
+        rt.click("open-ftll");
+        rt.frame(1. / 60.);
         assert_eq!(*starts.kept.lock().unwrap(), 1, "not again");
         assert!(!rt.state.onboarding.open, "opened without the service");
     }

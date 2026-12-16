@@ -7,7 +7,7 @@
 //! for the first project, `device.pair` for another machine. Where the user is lives on the
 //! commander (`setup.state`, `setup.save`), so a crash or a restart opens the step they left.
 //!
-//! - [`view`]: the frame (the photograph panel with the ledger, the step beside it) and each step.
+//! - [`view`]: the machine diagram and the form beside it.
 //! - [`scenes`]: every step and state, for snapshots.
 
 use crate::i18n::Translate;
@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 
 use ftll_client::Update;
 use ftll_client::role::Role as MacRole;
+use ftll_design::theme::onboarding::Tour;
 use ftll_protocol::config::{self, Assignment, Scope};
 use ftll_protocol::executor::{self, Mode};
 use ftll_protocol::link::Role;
@@ -29,7 +30,7 @@ use rune::{KeyEvent, Tx};
 
 use crate::app::State;
 
-pub use view::{lit_line, primary_action, view};
+pub use view::{primary_action, view};
 
 /// What the Tools step chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -59,24 +60,39 @@ impl Ask {
     }
 }
 
-/// The first paint establishes the angle. One poll hands the turn to Rune.
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Plot {
-    #[default]
-    Initial,
-    Mounted,
-    Tracking,
-}
+/// Only the app keeps the position. A paired Mac never saves progress on its commander.
+const TOUR: &[Tour] = &[
+    Tour::Commander,
+    Tour::Setup,
+    Tour::Direct,
+    Tour::Swarm,
+    Tour::Chief,
+    Tour::Routing,
+    Tour::Builds,
+    Tour::Issues,
+    Tour::Devices,
+    Tour::Scenes,
+    Tour::Review,
+    // Autopilot follows Review once pull requests support it.
+    Tour::Dreams,
+    Tour::Sharing,
+    Tour::Brief,
+];
 
 #[derive(Default)]
 pub struct Onboarding {
     /// Shown instead of the app.
     pub open: bool,
     pub step: Step,
-    /// Only the first welcome in this setup session moves the plot.
-    plot: Plot,
+    /// Only the first launch plays the sandstorm. Returning to Welcome skips it.
+    launch: Option<f64>,
+    tour: Option<Tour>,
+    /// A new client reached the commander and can open it or take the tour.
+    paired: bool,
     /// The Commander step's choice: connect to a commander already running elsewhere.
     pub join: bool,
+    /// The pairing succeeded. Wait for the new link before offering to open FTLL.
+    linking: Option<String>,
     /// The commander the app was on when the connect dialog opened: a connection to any other
     /// is the joined one.
     joining_from: Option<String>,
@@ -191,7 +207,7 @@ impl Onboarding {
     /// Whether anything on this step is running: the live dither steps and the button waits.
     pub fn running(&self) -> bool {
         match self.step {
-            Step::Welcome => self.starting.is_some(),
+            Step::Welcome => self.starting.is_some() || self.linking.is_some(),
             Step::Done => self.installing_service.is_some(),
             Step::Agent => self.doctor.busy() || self.fixing.busy(),
             Step::Import => self.scanning.busy() || self.applying.busy(),
@@ -284,6 +300,63 @@ impl State {
 
     // Roles (O2)
 
+    pub(crate) fn first_launch(&mut self) {
+        self.onboarding.open = true;
+        self.onboarding.step = Step::Welcome;
+        self.onboarding.launch = Some(self.onboarding.now);
+    }
+
+    /// An external link can prefill the form, but it cannot replace a request
+    /// in flight or interrupt a role change.
+    pub(crate) fn show_pairing_link(&mut self, link: &str) {
+        if self.machines.connect.as_ref().is_some_and(|c| c.busy.is_some()) {
+            return;
+        }
+        if self.onboarding.open {
+            if self.onboarding.running() || self.onboarding.paired || self.onboarding.tour.is_some() {
+                return;
+            }
+            if self.onboarding.step == Step::Welcome {
+                self.pick_role(MacRole::Client);
+                self.choose_role();
+            } else {
+                self.onboarding.joining_from = Some(machine(self));
+                self.open_connect();
+            }
+        } else {
+            self.open_connect();
+        }
+        if let Some(connect) = &mut self.machines.connect {
+            connect.link = rune::TextEdit::new(link);
+            connect.link.focused = true;
+        }
+    }
+
+    /// A link opened by the system can go straight to pairing, bypassing the
+    /// role buttons. Either the pairing receipt or the connection may come first.
+    pub(crate) fn onboarding_linked(&mut self, name: &str) -> bool {
+        let ob = &mut self.onboarding;
+        if ob.open && ob.step == Step::Welcome && !ob.paired {
+            ob.joining_from.get_or_insert_with(String::new);
+            ob.linking = Some(name.to_owned());
+            return true;
+        }
+        false
+    }
+
+    fn open_after_tour(&mut self) {
+        if !self.onboarding.open || self.onboarding.running() {
+            return;
+        }
+        self.onboarding.tour = None;
+        if self.onboarding.paired {
+            self.onboarding.paired = false;
+            self.onboarding.open = false;
+        } else {
+            self.onboarding_finish();
+        }
+    }
+
     /// The role the welcome has highlighted: the user's pick, else this Mac's commander when the
     /// app already talks to one, else a client (the case with nothing to start).
     pub fn role_pick(&self) -> MacRole {
@@ -300,6 +373,10 @@ impl State {
         ob.open = true;
         ob.step = Step::Welcome;
         ob.pick = Some(MacRole::Client);
+        ob.paired = false;
+        ob.linking = None;
+        ob.launch = None;
+        ob.tour = None;
         ob.starting = None;
         ob.join = true;
         ob.joining_from = Some(String::new());
@@ -323,6 +400,7 @@ impl State {
     /// Highlights `role` on the welcome.
     pub fn pick_role(&mut self, role: MacRole) {
         if !self.onboarding.running() {
+            self.onboarding.launch = None;
             self.onboarding.pick = Some(role);
         }
     }
@@ -393,6 +471,20 @@ impl State {
     /// The primary action: settles this step and opens the next.
     pub fn onboarding_continue(&mut self) {
         if self.onboarding.running() {
+            return;
+        }
+        if let Some(page) = self.onboarding.tour {
+            let mut pages = TOUR.iter().copied();
+            pages.find(|&p| p == page);
+            if let Some(next) = pages.next() {
+                self.onboarding.tour = Some(next);
+            } else {
+                self.open_after_tour();
+            }
+            return;
+        }
+        if self.onboarding.paired {
+            self.onboarding.tour = TOUR.first().copied();
             return;
         }
         let name = machine(self);
@@ -480,12 +572,20 @@ impl State {
                 }
                 self.onboarding_go(Step::Done);
             }
-            Step::Done => self.onboarding_finish(),
+            Step::Done => self.onboarding.tour = TOUR.first().copied(),
         }
     }
 
     /// Back: the previous step, its choices kept. Going back never undoes a settled fact.
     pub fn onboarding_back(&mut self) {
+        if let Some(tour) = self.onboarding.tour {
+            self.onboarding.tour = TOUR.iter().copied().take_while(|&p| p != tour).last();
+            return;
+        }
+        if self.onboarding.paired {
+            self.open_after_tour();
+            return;
+        }
         let step = self.onboarding.step;
         if self.onboarding.connect() {
             self.close_sign_in();
@@ -821,7 +921,13 @@ impl State {
                         .as_ref()
                         .is_some_and(|from| *from != machine.0) =>
             {
-                self.onboarding.open = false;
+                // A first pairing gets the same optional tour as local setup. Switching
+                // commanders from Settings still opens the new one directly.
+                let first = self.onboarding.step == Step::Welcome;
+                self.close_connect();
+                self.onboarding.open = first;
+                self.onboarding.paired = first;
+                self.onboarding.linking = None;
                 self.onboarding.joining_from = None;
             }
             // Where onboarding is, asked on every connection; a step open now stays open. Roles
@@ -849,6 +955,13 @@ impl State {
                     id,
                     since: self.onboarding.now,
                 };
+            }
+            // Pairing already persisted the client role. Let the app show the
+            // reconnect controls instead of trapping it behind setup.
+            Update::Disconnected { .. } if self.onboarding.linking.is_some() => {
+                self.onboarding.linking = None;
+                self.onboarding.joining_from = None;
+                self.onboarding.open = false;
             }
             Update::Disconnected { reason } if self.onboarding.starting.is_some() => {
                 self.onboarding.trouble = Some(sentence(reason));
@@ -1023,12 +1136,16 @@ impl State {
         if self.onboarding.open && self.onboarding.waiting_for_machine() {
             self.watch_machines();
         }
-        if self.onboarding.plot == Plot::Mounted {
-            self.onboarding.plot = Plot::Tracking;
-            if self.onboarding.open && self.onboarding.step == Step::Welcome {
-                tx.animated();
-                return true;
+        if let Some(start) = self.onboarding.launch {
+            let end = start + ftll_design::theme::brand::LAUNCH_SECONDS;
+            if self.motion.reduced() || now >= end || !self.onboarding.open || self.machines.connect.is_some()
+            {
+                self.onboarding.launch = None;
+            } else {
+                tx.wake_at((now + 1. / 60.).min(end));
             }
+            tx.animated();
+            return true;
         }
         false
     }
@@ -1039,6 +1156,23 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::Key;
     if !s.onboarding.open {
         return false;
+    }
+    if s.onboarding.launch.take().is_some()
+        && !s.motion.reduced()
+        && matches!(key.key, Key::Escape | Key::Enter)
+    {
+        return true;
+    }
+    if s.onboarding.linking.is_some() {
+        return matches!(key.key, Key::Enter | Key::Escape);
+    }
+    if s.onboarding.tour.is_some() || s.onboarding.paired {
+        match key.key {
+            Key::Enter if !key.mods.cmd && !key.mods.shift => s.onboarding_continue(),
+            Key::Escape => s.onboarding_back(),
+            _ => return false,
+        }
+        return true;
     }
     // Fleet UI: the connect dialog's keys first while it is open.
     if s.machines_dialog() {
@@ -1067,6 +1201,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // Roles (O2): the connect step, in setup's frame: esc backs out of an ask, then the step;
     // ↵ asks again after a refusal, else connects with the link.
     if let Some(connect) = &s.machines.connect {
+        if connect.busy.is_some() && connect.asking.is_none() {
+            // A submitted single-use link can't be recalled.
+            return matches!(key.key, Key::Escape | Key::Enter);
+        }
         let failed = connect.asking.as_ref().map(|a| a.failed.is_some());
         match &key.key {
             Key::Escape => match failed {

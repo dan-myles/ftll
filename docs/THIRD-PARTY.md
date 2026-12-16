@@ -46,3 +46,9 @@ The design crate's `assets/ATTRIBUTION.md` keeps the same credits next to the fi
 FTLL never installs these on its own. When you ask it to, it fetches them from their publishers
 under their own terms: [OpenCode](https://github.com/anomalyco/opencode),
 [Executor](https://github.com/anomalyco/executor) and [Simlock](https://www.npmjs.com/package/simlock).
+
+## Provider marks
+
+[LOBE ICONS](https://github.com/lobehub/lobe-icons) by LobeHub, copyright 2023.
+The [MIT licence and copyright notice](../native/crates/ftll-design/assets/providers/LICENSE)
+accompany the assets. The marks identify providers and remain trademarks of their owners.

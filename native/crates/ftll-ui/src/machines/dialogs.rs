@@ -479,26 +479,28 @@ fn asking(s: &State, th: &Theme, asking: &super::Asking) -> Vec<El> {
         (None, Some(_)) => "words",
         (None, None) => "reaching",
     };
-    vec![
-        theme::motion::words(
+    let heading = match (&asking.failed, &asking.words) {
+        (Some(_), _) => localized!(
             th,
-            title(
-                th,
-                match asking.failed {
-                    Some(_) => localized!(
-                        th,
-                        "{name} didn't let this Mac in",
-                        "{name} no dejó entrar a este Mac"
-                    ),
-                    None => localized!(
-                        th,
-                        "Asking {name} to let this Mac in",
-                        "Pidiendo a {name} que deje entrar a este Mac"
-                    ),
-                },
-            )
-            .key(format!("connect-ask-title.{}", asking.failed.is_some())),
+            "{name} didn't let this Mac in",
+            "{name} no dejó entrar a este Mac"
         ),
+        (None, Some(_)) if s.onboarding.open => {
+            localized!(th, "Approve this Mac on {name}.", "Aprueba este Mac en {name}.")
+        }
+        _ => localized!(
+            th,
+            "Asking {name} to let this Mac in",
+            "Pidiendo a {name} que deje entrar a este Mac"
+        ),
+    };
+    let heading = if s.onboarding.open {
+        ftll_design::theme::onboarding::heading(th, heading)
+    } else {
+        title(th, heading)
+    };
+    vec![
+        theme::motion::words(th, heading.key(format!("connect-ask-title.{form}"))),
         theme::motion::words(
             th,
             text::para(th, lead, text::READ)

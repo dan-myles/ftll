@@ -14,6 +14,27 @@ use super::{Ask, Tools};
 use crate::app::State;
 
 pub const SCENES: &[crate::scenes::Scene] = &[
+    ("ob-launch", launch),
+    ("ob-connect-link", connect_link),
+    ("ob-connect-busy", connect_busy),
+    ("ob-connecting", connecting),
+    ("ob-paired", paired),
+    ("ob-tour-commander", tour_commander),
+    ("ob-tour-setup", tour_setup),
+    ("ob-tour-direct", tour_direct),
+    ("ob-tour-swarm", tour_swarm),
+    ("ob-tour-chief", tour_chief),
+    ("ob-tour-routing", tour_routing),
+    ("ob-tour-builds", tour_builds),
+    ("ob-tour-issues", tour_issues),
+    ("ob-tour-devices", tour_devices),
+    ("ob-tour-scenes", tour_scenes),
+    ("ob-tour-review", tour_review),
+    ("ob-tour-dreams", tour_dreams),
+    ("ob-tour-sharing", tour_sharing),
+    ("ob-tour-brief", tour_brief),
+    ("ob-accounts-browser", accounts_browser),
+    ("ob-machines-joined", machines_joined),
     ("ob-welcome", welcome),
     // Roles (O2)
     ("ob-welcome-commander", welcome_commander),
@@ -529,4 +550,64 @@ pub fn done_login(s: &mut State) {
 pub fn done_installing(s: &mut State) {
     done_login(s);
     s.onboarding.installing_service = Some(-2.0);
+}
+
+pub fn launch(s: &mut State) {
+    welcome(s);
+    s.first_launch();
+}
+
+pub fn connect_link(s: &mut State) {
+    connect(s);
+    s.machines.connect.as_mut().unwrap().link = rune::TextEdit::new("ftll://pair/example");
+}
+
+pub fn connect_busy(s: &mut State) {
+    connect_link(s);
+    s.machines.connect.as_mut().unwrap().busy = Some(1);
+}
+
+pub fn connecting(s: &mut State) {
+    welcome(s);
+    s.onboarding.linking = Some(MACHINE.into());
+}
+
+pub fn paired(s: &mut State) {
+    base(s, Step::Welcome, &[]);
+    s.onboarding.paired = true;
+}
+
+macro_rules! tour_scene {
+    ($scene:ident, $page:ident) => {
+        pub fn $scene(s: &mut State) {
+            paired(s);
+            s.onboarding.tour = Some(super::Tour::$page);
+        }
+    };
+}
+
+tour_scene!(tour_commander, Commander);
+tour_scene!(tour_setup, Setup);
+tour_scene!(tour_direct, Direct);
+tour_scene!(tour_swarm, Swarm);
+tour_scene!(tour_chief, Chief);
+tour_scene!(tour_routing, Routing);
+tour_scene!(tour_builds, Builds);
+tour_scene!(tour_issues, Issues);
+tour_scene!(tour_devices, Devices);
+tour_scene!(tour_scenes, Scenes);
+tour_scene!(tour_review, Review);
+tour_scene!(tour_dreams, Dreams);
+tour_scene!(tour_sharing, Sharing);
+tour_scene!(tour_brief, Brief);
+
+pub fn accounts_browser(s: &mut State) {
+    crate::settings::scenes::accounts_signing_in(s);
+    base(s, Step::Accounts, &[COMMANDER, AGENT]);
+    s.settings.accounts.list = Some(Vec::new());
+}
+
+pub fn machines_joined(s: &mut State) {
+    machines_lan(s);
+    s.onboarding.settle(Step::Machines, "forge joined");
 }

@@ -1,7 +1,6 @@
 # FTLL onboarding
 
-Status: built by O1, 2026-12-10; section 10 is what shipped and where it differs from the design
-below. Sections 1 to 9 are the original design for unit O1, 2026-12-09. It follows `DESIGN.md` version 2 and the flow in
+Section 10 describes the current flow and the Paper design. Sections 1 to 9 are the original design for unit O1, 2026-12-09. It follows `DESIGN.md` version 2 and the flow in
 `DECISIONS.md`. A prototype in `/tmp/ftll-arch/proto-onboarding/` renders every step in dark and
 light (section 8). It shares `theme.rs` and `parts.rs` with `proto-v2`, so it is the same system, not
 a look-alike.
@@ -274,32 +273,30 @@ Added by this design:
 5. A test that kills the app at each step, relaunches, and lands on the same card with no repeated
    question.
 
-## 10. As built (O1, design v4)
+## 10. What ships
 
-The flow, the copy rules and the keys above stand. What shipped looks like v4 (`DESIGN.md` §16,
-§17) rather than v2's glass card, and runs real commands at every step.
+The first launch plays the 1.6 s sandstorm. A click or Return skips it. Reduce Motion opens
+the role choice immediately. Neither path starts a daemon.
 
-**Frame.** One flat window. On the left, a panel printed with the theme's photograph (the Pillars of
-Creation in dark, Sounion in light) through Monocode's colour Bayer dither, as the app's sidebar is.
-The welcome opens it at about half the window with the FTLL mark resolving at its foot (1.1 s on the
-display clock, then no frames); every other step narrows it to the sidebar's width and lays the
-ledger over it, under one wash, so its text clears 4.6:1 on any dot. The step sits on the plain
-ground to the right: its title (`DISPLAY`), a sentence or two, what it shows, and a foot bar that
-stays put while the step scrolls: the filled action with ↵, Back with esc, Skip with ⌘. where it is
-safe. Done widens the panel again with the mark settled, so setup ends where it began.
+The Onboarding page in Paper pairs a diagram on the left with a form on the right.
+The artwork uses the same Lorenz field, chrome commander, viewer and paths as the artboards.
+Rune lays out the labels and controls. On a narrow window the diagram gives way to the form.
+Short windows scroll. Arrow keys change roles, Return takes the primary action, Escape goes
+back and ⌘. skips an optional step. The final page lists what the commander confirmed.
 
 **Steps and what each runs** (`native/crates/ftll-ui/src/onboarding`, `ftll_protocol::setup`):
 
 | Step | Runs | Settles as |
 | --- | --- | --- |
-| Welcome | the role choice (O2): "Connect to my commander" opens C5's connect dialog and starts nothing; "This Mac is the commander" starts `ftll up` and waits for it | "stapler is the commander" |
+| Welcome | “Connect to my commander” opens the pairing page. “Set up this Mac” starts `ftll up` and waits for it | "stapler is the commander" |
 | Commander | reached by Back or Settings › Set up again: this Mac, or C5's connect dialog | "stapler is the commander" |
 | Agent | `setup.doctor` on the home satellite: the `opencode` binary and its version, its server answering, a default model, the data folder. A failed check's fix runs with `setup.fix` (`npm install --global @opencode/cli@2.4.6` then a restart, or a restart alone) | "OpenCode 2.4.6 is ready" |
+| Accounts | OpenCode lists available sign-ins. Users can also add keys and endpoints, import accounts or continue with free models. | Connected accounts or “No account yet” |
 | Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the commander's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
 | Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
-| First project | the folder chooser, `project.add`, and where new threads work (a worktree by default) | "ftll is the first project" |
+| First project | a repo URL or `owner/name`, `RepoAdd` and the choice of a worktree or the checkout | "ftll is the first project" |
 | Other machines | `device.pair` (satellite), shown as a QR code and the `ftll join` line; `machine.list` once a second while the link is up | "forge joined" or "Only stapler, for now" |
-| Done | `thread.create` in the first project, opened in the app | |
+| Done | Open FTLL immediately or take the feature tour. Opening FTLL creates the first thread if a repo was chosen. | |
 
 Where onboarding is (`setup.state`, `setup.save`) lives on the commander, in the `setup` subject:
 the app asks once per connection and opens the saved step, settled lines filled in. A commander
@@ -312,14 +309,14 @@ reads this Mac's role (`role.json` in the app's folder; a Mac set up before role
 when it paired with a commander, as the commander when `~/.ftll/commander` exists) and hands the
 window no connection when there is none. Until a role is chosen nothing runs, no folder is made
 (the window's own files wait too) and nothing is probed. The welcome's keys (`1`, `2`, `↑` `↓`, `↵`)
-choose: a client pairs through the connect dialog and the app opens on that commander; the
-commander starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
+select a role. A client pairs on the next page. A local commander starts `ftll up`, says what the link last heard if it takes over 8 s, then asks
 `setup.state` and opens the agent check (or the app, when that commander is already set up).
 
-The connect dialog lists commanders on this network (mDNS, COMMANDER.md §1.6): "Ask to join"
-shows six words to compare on the commander's Machines screen and waits up to 15 minutes for its
-approval; esc stops asking and looking. A pasted link works as before. Once paired, the app opens
-on that commander and never runs its setup.
+The pairing page lists nearby commanders over mDNS (COMMANDER.md §1.6). Select one, then
+compare the six words on its Machines screen before approving the request. The request lasts
+up to 15 minutes. Escape cancels it. To pair by link instead, use Machines › Pair › App
+or run `ftll pair --role client` on the commander. A bare `ftll pair` creates a satellite link.
+Once connected, a client can open FTLL or take the tour. Neither action reads or saves the remote setup.
 
 On a commander, Done offers "Start FTLL when you log in", on by default, and says the file it
 adds. Open then runs `ftll service install --role up --replace`: the service takes over from
@@ -359,16 +356,18 @@ on "Also run threads on this Mac" later. Both are still owed: O2's later PRs bui
   isn't running and why, and the agent check reports "OpenCode isn't installed". Its fix installs
   OpenCode and starts it in place, with the config, secrets and sessions it would have had at
   boot, without restarting `ftll up`.
-- The welcome's action is "Get started"; the machine's name is in the sentence above it
-  ("on this Mac (stapler)"), since few people know their Mac's hostname.
-- The ledger's lit line follows the step as it changes: "Checking OpenCode", then "OpenCode 2.4.6
-  is ready" or what failed.
-- Labels above titles were dropped in the deslop review: the ledger's lit line already names the
-  step.
+
+The optional tour covers the commander, shared setup, direct connections and how Commander
+routes ideas to each project’s swarm. A swarm acts as its project’s chief of staff. The tour also
+shows builds, agent issues, live devices, 3D scenes, review and dreams. It previews shared
+commanders and ends with the morning brief.
+Sharing is marked “Coming soon”. Its conversation is an example with no actions.
+The current page stays in memory. Back from the first page returns to Ready, where Open FTLL
+bypasses the tour. Opening FTLL at the end has the same effect. Users choose their own accounts.
 
 **Evidence.** Runtime tests (`onboarding::tests`): every step by keys alone, resume at the saved
 step, a failing agent check and its fix, a cancelled import whose late answer is dropped, the
-Executor chain in order, and no title wrapping at 1440, 1100 and 900 pt. The design audits cover
+Executor chain in order, the optional tour and title layout at 1440, 1100 and 900 pt. The design audits cover
 every `ob-*` scene. `scripts/e2e-onboarding.sh` runs the real app with `--realtime --script` against
 a real `ftll up` in a throwaway home and data folder, through every step to the first thread, and
 reads back what the commander kept.

@@ -321,7 +321,14 @@ fn key_field(th: &Theme, edit: &TextEdit, placeholder: &str) -> El {
 }
 
 /// A row to choose, with the check on the chosen one.
-fn choice(th: &Theme, key: String, chosen: bool, title: &str, detail: Option<String>) -> El {
+fn choice(
+    th: &Theme,
+    key: String,
+    chosen: bool,
+    title: &str,
+    detail: Option<String>,
+    mark: Option<El>,
+) -> El {
     let r = row()
         .key(key)
         .role("radio")
@@ -335,6 +342,7 @@ fn choice(th: &Theme, key: String, chosen: bool, title: &str, detail: Option<Str
         .gap(space::X3)
         .center_y()
         .radius(radius::CONTROL)
+        .children(mark)
         .child(text::line(th, title, text::UI_STRONG).color(th.ink))
         .child(
             text::clipped(th, detail.unwrap_or_default(), text::UI)
@@ -394,6 +402,13 @@ fn candidates(s: &State, path: Path) -> Vec<&Provider> {
 
 /// Choosing a provider: the chosen one with a way to change it, or a filter over the list.
 fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
+    let mark = |id: &str| {
+        if s.onboarding.open {
+            ftll_design::theme::provider::mark(th, id, size::GLYPH)
+        } else {
+            None
+        }
+    };
     let a = &s.settings.accounts;
     if let Some(id) = &a.provider {
         return labelled(
@@ -405,6 +420,7 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
                 .min_h(size::CONTROL)
                 .gap(space::X3)
                 .center_y()
+                .children(mark(id))
                 .child(
                     text::line(th, acc::provider_name(s, id), text::READ_STRONG)
                         .color(th.ink)
@@ -443,8 +459,15 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
                 Path::SignIn => acc::sign_in_methods(p).next().map(|m| m.label.clone()),
                 _ => None,
             };
-            choice(th, format!("account-provider-{}", p.id), false, &p.name, detail)
-                .on_press(move |s: &mut State| s.pick_account_provider(Some(&id)))
+            choice(
+                th,
+                format!("account-provider-{}", p.id),
+                false,
+                &p.name,
+                detail,
+                mark(&id),
+            )
+            .on_press(move |s: &mut State| s.pick_account_provider(Some(&id)))
         }))
         .children((total > LISTED).then(|| {
             text::line(
@@ -508,7 +531,7 @@ fn sign_in_form(s: &State, th: &Theme) -> El {
                 .children(methods.iter().map(|m| {
                     let id = m.id.clone().unwrap_or_default();
                     let on = chosen.is_some_and(|c| c.id == m.id);
-                    choice(th, format!("account-method-{id}"), on, &m.label, None)
+                    choice(th, format!("account-method-{id}"), on, &m.label, None, None)
                         .on_press(move |s: &mut State| s.pick_account_method(&id))
                 })),
         ));

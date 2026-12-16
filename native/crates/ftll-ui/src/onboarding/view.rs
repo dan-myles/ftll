@@ -1,138 +1,535 @@
-//! The welcome and last step show a phase plot at full height. The steps between
-//! them share a narrow column of completed and remaining work.
-//! A mark resolves once, the panel glides to its new width and the sweep
-//! runs only during a command. Reduce Motion keeps those cues still.
+//! Setup keeps the diagram in view as the right column changes. The form can
+//! scroll independently in a short window or at a larger system text size.
 
 use crate::i18n::Translate;
-use ftll_design::theme::{mark as ftll_mark, station};
+use ftll_design::theme::{brand, onboarding as paper, onboarding::Diagram};
 use ftll_protocol::executor::{self, PINNED};
 use ftll_protocol::setup::{Check, Fix, Found, Step, Verdict};
 use rune::{El, Tx, col, el, row};
 
-use super::{MacRole, Tools, count, executor_running, machine};
+use super::{MacRole, Tools, Tour, count, executor_running, machine};
 use crate::app::State;
-use crate::theme::dither::{self, id};
+use crate::theme::dither::id;
 use crate::theme::parts::{self, Button, Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
 
-/// The ledger panel's width on every step but the first and last.
-pub const PANEL: f32 = size::SIDEBAR;
-/// The welcome's and the last step's panel: about half the window.
-fn wide(w: f32) -> f32 {
-    (w * 0.46).clamp(420.0, 700.0)
-}
-/// The step's column: it never runs wider than this.
-const COLUMN: f32 = 600.0;
-/// The foot hint's centre line, from the window's foot.
-const FOOT_CENTRE: f32 = space::X10 + space::X2;
-/// The seconds counter's box.
 const SECONDS_W: f32 = 48.0;
-/// Where the slots this view draws live in the dither registry: past the app's own.
-const SLOT_MARK: u32 = id::HERO_MARK;
 const SLOT_PROGRESS: u32 = id::HOST;
 
-/// The ledger's lines, in order, with what each says while it is the step.
-const LINES: [(Step, &str, &str); 6] = [
-    (Step::Commander, "Commander", "Choosing the commander"),
-    (Step::Agent, "Agent", "Checking OpenCode"),
-    (Step::Import, "Your setup", "Choosing what to bring"),
-    (Step::Tools, "Tools", "Choosing how tools run"),
-    (Step::Project, "First project", "Adding a repo"),
-    (Step::Machines, "Other machines", "Adding one, if you want"),
-];
-
-pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let (w, h) = window;
+fn diagram(s: &State) -> Diagram {
     let ob = &s.onboarding;
-    let opened = matches!(ob.step, Step::Welcome | Step::Done);
-    let panel_w = if opened { wide(w) } else { PANEL };
-    let body = match ob.step {
-        // Roles (O2): connecting to a commander is step 02, in the welcome's frame.
-        Step::Welcome if s.machines.connect.is_some() => connect_step(s, th, w - panel_w),
-        Step::Welcome => welcome(s, th, w - panel_w),
-        step => stepped(s, th, step, w - panel_w),
+    if let Some(tour) = ob.tour {
+        return Diagram::Example(tour);
+    }
+    if ob.paired {
+        return Diagram::Joined;
+    }
+    if ob.linking.is_some() {
+        return Diagram::Connecting;
+    }
+    if let Some(connect) = &s.machines.connect {
+        return if connect.busy.is_some() {
+            Diagram::Connecting
+        } else {
+            Diagram::Pair
+        };
+    }
+    if ob.step == Step::Welcome && s.role_pick() == MacRole::Client {
+        return Diagram::Welcome;
+    }
+    if ob
+        .fact(Step::Machines)
+        .is_some_and(|fact| fact.ends_with(" joined"))
+    {
+        return Diagram::Fleet;
+    }
+    Diagram::Local
+}
+
+pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
+    let th = &paper::theme(th);
+    let ob = &s.onboarding;
+    if let Some(start) = ob
+        .launch
+        .filter(|_| !th.reduced_motion && s.machines.connect.is_none())
+    {
+        let progress = ((ob.now - start) / brand::LAUNCH_SECONDS).clamp(0., 1.) as f32;
+        return col()
+            .key("onboarding-launch")
+            .w_full()
+            .h_full()
+            .fill(th.base)
+            .child(brand::launch(th, progress, false))
+            .child(row().absolute(0., 0.).window_drag().w_full().h(size::BAR))
+            .children(ftll_design::window::stand_ins())
+            .on_press(|s: &mut State| s.onboarding.launch = None)
+            .on_mount(|_: &mut State, tx: &mut Tx| tx.request_poll());
+    }
+
+    let ready = ob.paired || ob.step == Step::Done;
+    let simple = ready || ob.step == Step::Welcome || s.machines.connect.is_some();
+    let width = if simple {
+        size::GREETING
+    } else if ob.step == Step::Accounts {
+        480.
+    } else {
+        560.
     };
-    row()
+    let margin = (w / 24.).clamp(space::X4, 60.);
+    let column = (width * th.text_scale.max(1.)).min(w - 2. * margin);
+    let panel_w = if w - column < 320. {
+        0.
+    } else {
+        w - column - margin * 1.5
+    };
+    let left = if panel_w == 0. {
+        (w - column) * 0.5
+    } else {
+        panel_w + margin * 0.5
+    };
+    let height = (h - 2. * size::BAR).max(0.);
+    let body = if let Some(tour) = ob.tour {
+        tour_page(s, th, tour)
+    } else if ready {
+        ready_page(s, th)
+    } else if s.machines.connect.is_some() {
+        pair(s, th)
+    } else if ob.step == Step::Welcome {
+        welcome(s, th)
+    } else {
+        stepped(s, th, ob.step)
+    };
+    let scene = diagram(s);
+    let mac = localized!(th, "This Mac", "Este Mac");
+    let commander = if let Some(asking) = s.machines.connect.as_ref().and_then(|c| c.asking.as_ref()) {
+        asking.nearby.name.clone()
+    } else if let Some(name) = &ob.linking {
+        name.clone()
+    } else if ob.paired && matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+        machine(s)
+    } else if s.machines.connect.is_some() || ob.paired {
+        th.tr("Commander").into()
+    } else {
+        mac.clone()
+    };
+    let panel = (panel_w > 0.).then(|| {
+        col()
+            .key("onboarding-panel")
+            .absolute(0., 0.)
+            .size(panel_w, h)
+            .child(paper::topology(th, scene, (panel_w, h), &mac, &commander))
+            .child(
+                row()
+                    .key("onboarding-panel-drag")
+                    .window_drag()
+                    .w_full()
+                    .h(size::BAR),
+            )
+    });
+    let scroll = col()
+        .key(format!("step-scroll-{:?}-{:?}", ob.step, ob.tour))
+        .w_full()
+        .h(height)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(
+            col()
+                .w_full()
+                .min_h(height)
+                .py(space::X4)
+                .justify_center()
+                .child(motion::page(th, body)),
+        );
+    col()
         .key("onboarding")
         .w_full()
         .h_full()
         .fill(th.base)
-        .child(panel(s, th, panel_w, (w, h)))
+        .child(paper::world(th))
+        .children(panel)
         .child(
             col()
                 .key("onboarding-main")
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .h_full()
-                .child(row().window_drag().w_full().h(size::BAR))
-                .child(body),
+                .absolute(left, size::BAR)
+                .size(column, height)
+                .child(scroll),
         )
-        .children(ftll_design::window::stand_ins())
-        // Fleet UI: "Connect to a commander" opens over the Commander step.
-        .child(crate::machines::dialogs::view(s, th))
-}
-
-/// The illustration is cached at its source size and clipped by the moving panel.
-fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
-    let ob = &s.onboarding;
-    let cover = matches!(ob.step, Step::Welcome | Step::Done);
-    let inner = if cover {
-        mark_over(th, h, ob.step == Step::Done)
-    } else {
-        ledger(s, th)
-    };
-    col()
-        .key("onboarding-panel")
-        .w(panel_w)
-        .h_full()
-        .clip_rounded(0.0)
-        .fill(th.panel)
-        .border_sides(glass::RIGHT, th.line)
-        .motion(motion::GLIDE)
-        .children(cover.then(|| {
-            let approach = ob.step == Step::Welcome && ob.plot != super::Plot::Tracking && !th.reduced_motion;
-            let plate = station::cover(th, wide(w), h, approach);
-            if approach {
-                plate.on_mount(|s: &mut State, tx: &mut Tx| {
-                    s.onboarding.plot = super::Plot::Mounted;
-                    tx.live_only();
-                    tx.request_poll();
-                })
-            } else {
-                plate
-            }
-        }))
-        // The cover and the step list have different children ahead of the
-        // drag strip. Keep its identity while the panel changes width.
         .child(
             row()
-                .key("onboarding-panel-drag")
+                .absolute(0., 0.)
                 .window_drag()
                 .w_full()
                 .h(size::BAR)
-                .motion(motion::GLIDE),
+                .center_y()
+                .px(space::X6)
+                .child(brand::wordmark(th, 61.).key("onboarding-mark").ml(76.))
+                .child(el().grow(1.))
+                .children((!simple).then(|| {
+                    Button::new(th.tr("Set up later"))
+                        .tone(Tone::Quiet)
+                        .build(th)
+                        .key("onboarding-leave")
+                        .on_press(State::onboarding_leave)
+                })),
         )
-        .child(inner)
+        .children(ftll_design::window::stand_ins())
+        .child(crate::machines::dialogs::view(s, th))
 }
 
-/// The mark resolves once. The last step shows it settled.
-fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
-    let px = ftll_mark::BAND;
-    let (mw, mh) = ftll_mark::size(px);
-    let reveal = if settled { 0.0 } else { motion::MARK_REVEAL };
-    // Keep the mark level with the foot hint across the window.
-    let top = h - FOOT_CENTRE - mh / 2.0 - size::BAR;
-    col().key("onboarding-signature").w_full().grow(1.0).child(
-        dither::slot(th, SLOT_MARK, dither::Spec::mark(th, px, reveal))
-            .key("onboarding-mark")
-            .role("img")
-            .label("FTLL")
-            // Room around the mark keeps its loose dither and its wake whole; the shader sets the
-            // mark at the slot's left.
-            .absolute(space::X10, top - space::X5)
-            .size(mw + 2.0 * space::X5, mh + 2.0 * space::X5),
+fn header(th: &Theme, title: String, lead: String) -> El {
+    col()
+        .w_full()
+        .gap(14.)
+        .child(paper::heading(th, title).key("step-title"))
+        .children((!lead.is_empty()).then(|| prose(th, &lead, brand::BODY, th.ink2).wrap()))
+}
+
+fn action(th: &Theme, label: String, enabled: bool, hint: bool) -> El {
+    let words = format!("onboarding-continue.{label}");
+    let button = paper::primary(th, label, enabled, hint).key("onboarding-continue");
+    let button = if enabled {
+        button.on_press(State::onboarding_continue)
+    } else {
+        button
+    };
+    motion::words(th, row().key(words).child(button))
+}
+
+fn error(s: &State, th: &Theme) -> Option<El> {
+    s.onboarding
+        .error
+        .as_ref()
+        .map(|e| parts::failure(th, e.clone()).key("onboarding-error"))
+}
+
+fn role_action(s: &State) -> String {
+    if s.onboarding.starting.is_some() {
+        return localized!(s, "Starting FTLL", "Iniciando FTLL");
+    }
+    match s.role_pick() {
+        MacRole::Client => localized!(s, "Connect to my commander", "Conectar a mi coordinador"),
+        MacRole::Commander => localized!(s, "Set up this Mac", "Configurar este Mac"),
+    }
+}
+
+fn welcome(s: &State, th: &Theme) -> El {
+    let ob = &s.onboarding;
+    if let Some(name) = &ob.linking {
+        return col()
+            .key("connecting")
+            .w_full()
+            .gap(size::ROW)
+            .child(paper::heading(
+                th,
+                localized!(th, "Connecting to {name}", "Conectando a {name}"),
+            ))
+            .child(parts::running(
+                th,
+                SLOT_PROGRESS,
+                s.appearance.pacer.tick(),
+                &localized!(th, "Opening your projects", "Abriendo tus proyectos"),
+            ));
+    }
+    if let Some(since) = ob.starting {
+        let trouble = (ob.now - since > 8.).then_some(ob.trouble.as_ref()).flatten();
+        return col()
+            .key("starting")
+            .w_full()
+            .gap(size::ROW)
+            .child(header(
+                th,
+                localized!(th, "Starting FTLL…", "Iniciando FTLL…"),
+                localized!(
+                    th,
+                    "This Mac will run your threads. Keep it awake while you work from another device.",
+                    "Este Mac ejecutará tus hilos. Mantenlo activo mientras trabajas desde otro dispositivo."
+                ),
+            ))
+            .child(running_track(
+                s,
+                th,
+                &localized!(th, "Starting the commander", "Iniciando el coordinador"),
+                since,
+            ))
+            .children(trouble.map(|t| paper::lead(th, t).key("welcome-trouble")));
+    }
+    let pick = s.role_pick();
+    let client = paper::choice(
+        th,
+        localized!(th, "Connect to my commander", "Conectar a mi coordinador"),
+        localized!(
+            th,
+            "Run threads on another machine. They keep running when you close this Mac.",
+            "Ejecuta hilos en otro equipo. Seguirán en marcha al cerrar este Mac."
+        ),
+        Some(localized!(th, "Recommended", "Recomendado")),
+        pick == MacRole::Client,
     )
+    .key("role-client")
+    .help(localized!(
+        th,
+        "Only the app runs here. It keeps the pairing in your keychain and opens no ports.",
+        "Aquí solo se ejecuta la app. Guarda el enlace en el llavero y no abre puertos."
+    ))
+    .on_press(|s: &mut State| s.pick_role(MacRole::Client));
+    let local = paper::choice(
+        th,
+        localized!(th, "This Mac is my commander", "Este Mac es mi coordinador"),
+        localized!(
+            th,
+            "Run threads here. Other devices can connect while this Mac is awake.",
+            "Ejecuta hilos aquí. Otros dispositivos pueden conectarse mientras este Mac esté activo."
+        ),
+        None,
+        pick == MacRole::Commander,
+    )
+    .key("role-commander")
+    .help(localized!(
+        th,
+        "Starts ftll up and keeps projects in {}. Only this Mac can connect at first.",
+        "Inicia ftll up y guarda los proyectos en {}. Al principio solo puede conectarse este Mac.",
+        ob.folder()
+    ))
+    .on_press(|s: &mut State| s.pick_role(MacRole::Commander));
+    let lead = localized!(
+        th,
+        "Your commander stores your projects and runs your threads. Choose a machine that stays on.",
+        "Tu coordinador guarda tus proyectos y ejecuta tus hilos. Elige un equipo que permanezca encendido."
+    );
+    col()
+        .key("welcome")
+        .w_full()
+        .gap(size::ROW)
+        .child(header(
+            th,
+            localized!(th, "What is this Mac for?", "¿Para qué es este Mac?"),
+            lead,
+        ))
+        .child(
+            col()
+                .key("welcome-roles")
+                .role("radiogroup")
+                .w_full()
+                .gap(10.)
+                .child(client)
+                .child(local),
+        )
+        .children(error(s, th))
+        .child(action(th, role_action(s), true, true))
+}
+
+/// On first launch the link and the local network are two ways into the same
+/// commander. Discovery reports a name, system and key, but no latency.
+fn pair(s: &State, th: &Theme) -> El {
+    let connect = s.machines.connect.as_ref().expect("connect step");
+    if connect.asking.is_some() || s.onboarding.step != Step::Welcome {
+        return col()
+            .key("connect-step")
+            .w_full()
+            .children(crate::machines::dialogs::connect_body(s, th).unwrap_or_default());
+    }
+    let nearby = !connect.nearby.is_empty() && connect.link.text.is_empty();
+    let busy = connect.busy.is_some();
+    let (title, lead) = if busy {
+        (
+            localized!(
+                th,
+                "Connecting to your commander…",
+                "Conectando con tu coordinador…"
+            ),
+            localized!(
+                th,
+                "The link works once. You can remove this Mac later in Machines.",
+                "El enlace funciona una sola vez. Puedes quitar este Mac más tarde en Equipos."
+            ),
+        )
+    } else if nearby {
+        (
+            localized!(th, "Choose a commander.", "Elige un coordinador."),
+            localized!(
+                th,
+                "Select a machine on this network. Someone at that machine will need to approve this Mac.",
+                "Elige un equipo de esta red. Alguien tendrá que aprobar este Mac en ese equipo."
+            ),
+        )
+    } else {
+        (
+            localized!(
+                th,
+                "Paste your pairing link.",
+                "Pega tu enlace de emparejamiento."
+            ),
+            localized!(
+                th,
+                "On your commander, copy the link from Machines › Pair › App or run `ftll pair --role client`.",
+                "En tu coordinador, copia el enlace de Equipos › Emparejar › App o ejecuta `ftll pair --role client`."
+            ),
+        )
+    };
+    let form = col()
+        .key("connect-step")
+        .w_full()
+        .gap(size::ROW)
+        .child(header(th, title, lead));
+    if busy {
+        return form.child(parts::running(
+            th,
+            SLOT_PROGRESS,
+            s.appearance.pacer.tick(),
+            &localized!(th, "Pairing this Mac", "Emparejando este Mac"),
+        ));
+    }
+    let field = rune::text_input(&connect.link, th.text(brand::CODE))
+        .key("connect-link")
+        .label(th.tr("Pairing link"))
+        .placeholder(
+            if nearby {
+                localized!(th, "Paste a pairing link instead", "O pega un enlace")
+            } else {
+                "ftll://…".to_owned()
+            },
+            th.ink3,
+        )
+        .color(th.ink)
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .w(0.)
+        .py(space::X2)
+        .on_edit(|s: &mut State| &mut s.machines.connect.as_mut().expect("connect is open").link)
+        .on_submit(|s: &mut State, _| s.connect());
+    let button = if connect.link.text.trim().is_empty() {
+        Button::new(localized!(th, "Paste", "Pegar"))
+            .tone(Tone::Primary)
+            .keys(Keys::Text("⌘V"))
+            .build(th)
+            .key("connect-paste")
+            .on_press_tx(|_: &mut State, tx: &mut Tx| {
+                tx.read_clipboard(|s: &mut State, content: &rune::ClipboardContent, tx: &mut Tx| {
+                    let link = content.text().trim();
+                    if let Some(c) = &mut s.machines.connect
+                        && c.busy.is_none()
+                        && c.asking.is_none()
+                        && c.link.text.trim().is_empty()
+                        && link.len() <= crate::links::MAX_LINK
+                    {
+                        c.link = rune::TextEdit::new(link);
+                        tx.focus("connect-link", false);
+                    }
+                });
+            })
+    } else {
+        Button::new(th.tr("Connect"))
+            .tone(Tone::Primary)
+            .keys(Keys::Return)
+            .build(th)
+            .key("connect-go")
+            .on_press(State::connect)
+    };
+    let input = row()
+        .w_full()
+        .pl(space::X4)
+        .pr(space::X2)
+        .py(space::X2)
+        .gap(space::X2)
+        .center_y()
+        .radius(brand::RADIUS_CARD)
+        .fill(th.well)
+        .border(1., th.line_strong)
+        .child(field)
+        .child(button);
+    let found = col()
+        .key("connect-nearby")
+        .w_full()
+        .child(
+            text::line(th, localized!(th, "On this network", "En esta red"), text::UI)
+                .color(th.ink2)
+                .pb(space::X2),
+        )
+        .children(connect.nearby.iter().enumerate().map(|(i, n)| {
+            let name = n.name.clone();
+            let id = n.id;
+            motion::hover(
+                row()
+                    .key(format!("nearby-ask-{i}"))
+                    .w_full()
+                    .min_h(size::STEP)
+                    .gap(space::X3)
+                    .center_y()
+                    .border_sides(glass::BOTTOM, th.line)
+                    .role("button")
+                    .label(localized!(th, "Ask {name} to join", "Solicitar acceso a {name}"))
+                    .child(
+                        text::clipped(th, name, text::READ)
+                            .color(th.ink)
+                            .grow(1.)
+                            .shrink()
+                            .min_w(0.),
+                    )
+                    .child(text::line(th, n.id.fmt_short().to_string(), text::CODE).color(th.ink2))
+                    .hit(),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| {
+                if let Some(index) = s
+                    .machines
+                    .connect
+                    .as_ref()
+                    .and_then(|c| c.nearby.iter().position(|n| n.id == id))
+                {
+                    s.ask_nearby(index);
+                }
+            })
+        }));
+    let form = if nearby {
+        form.child(found).child(input)
+    } else {
+        form.child(input)
+            .children((!connect.nearby.is_empty()).then_some(found))
+    };
+    form.children(
+        connect
+            .error
+            .as_ref()
+            .map(|e| parts::failure(th, e.clone()).key("connect-error")),
+    )
+    .child(
+        row().child(
+            theme::button_keys(
+                th,
+                "connect-cancel",
+                th.tr("Back"),
+                Tone::Quiet,
+                Keys::Text("esc"),
+            )
+            .on_press(State::close_connect),
+        ),
+    )
+}
+
+fn stepped(s: &State, th: &Theme, step: Step) -> El {
+    let (_, title, lead, content, primary) = match step {
+        Step::Accounts => connect(s, th),
+        Step::Commander => commander(s, th),
+        Step::Agent => agent(s, th),
+        Step::Import => import(s, th),
+        Step::Tools => tools(s, th),
+        Step::Project => project(s, th),
+        Step::Machines => machines(s, th),
+        Step::Done | Step::Welcome => unreachable!("separate setup pages"),
+    };
+    let key = if s.onboarding.connect() {
+        "step-Connect".to_owned()
+    } else {
+        format!("step-{step:?}")
+    };
+    col()
+        .key(key)
+        .w_full()
+        .gap(space::X6)
+        .child(header(th, title, lead))
+        .child(content)
+        .children(error(s, th))
+        .child(foot(s, th, primary))
 }
 
 // Setup facts are persisted and shared. Keep their wire representation stable.
@@ -182,587 +579,18 @@ fn counted(th: &Theme, n: usize, noun: &'static str) -> String {
     count(n, th.tr(noun))
 }
 
-/// The ledger: the wordmark, then one row per step: settled ones with their fact, the current one
-/// lit, the rest their name alone. At the foot, how to leave and come back.
-fn ledger(s: &State, th: &Theme) -> El {
-    let ob = &s.onboarding;
-    let lines = ledger_lines();
-    let at = lines.iter().position(|(step, _)| match step {
-        None => false,
-        Some(step) => *step == ob.step,
-    });
-    let rows = lines.into_iter().enumerate().map(|(i, (step, name))| {
-        let fact = match step {
-            Some(step) => ob.fact(step),
-            None => None,
-        };
-        let current = Some(i) == at;
-        // Setup reports what it found under the step name. Only an outcome
-        // earns a mark. The moving highlight already locates the current step.
-        let (outcome, second) = if current {
-            let problem = !ob.running() && (ob.error.is_some() || failed(s));
-            (problem.then_some(Status::Failed), Some(lit_line(s)))
-        } else {
-            (fact.map(|_| Status::Done), fact.map(|value| fact_text(th, value)))
-        };
-        let name_ink = if current || fact.is_some() {
-            th.ink
-        } else {
-            th.ink3
-        };
-        let r = row()
-            .key(format!("ledger-{}", i + 1))
-            .w_full()
-            .min_h(size::THREAD_TWO)
-            .px(space::X3)
-            .py(space::X1 + 2.0)
-            .gap(space::X3)
-            .center_y()
-            .radius(radius::CONTROL)
-            .child(
-                col()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0)
-                    .child(
-                        text::line(th, th.tr(name), if current { text::UI_STRONG } else { text::UI })
-                            .color(name_ink),
-                    )
-                    // Retire the progress label before showing the outcome.
-                    .children(second.map(|t| {
-                        let key = format!("ledger-{}-second.{t}", i + 1);
-                        let line =
-                            text::clipped(th, t, text::UI).color(if current { th.ink2 } else { th.ink3 });
-                        motion::words(th, line.key(key))
-                    })),
-            )
-            .children(outcome.map(|status| parts::mark(th, status)));
-        // Motion (A1): the lit row is one shape that moves down the ledger as the steps go.
-        if current {
-            r.child(
-                el().key("ledger-lit")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .radius(radius::CONTROL)
-                    .fill(th.select)
-                    .paint_order(-1)
-                    .matched("ledger-lit")
-                    .matched_in_place()
-                    .matched_motion(motion::GLIDE),
-            )
-        } else {
-            r
-        }
-    });
-    theme::sheet(
-        th,
-        col()
-            .key("onboarding-steps")
-            .w_full()
-            .grow(1.0)
-            .px(space::X3)
-            .child(
-                station::masthead(th, true)
-                    .clip_rounded(radius::CONTROL)
-                    .mb(space::X3),
-            )
-            .child(
-                col()
-                    .key("ledger")
-                    .w_full()
-                    .padding(space::X1)
-                    .gap(space::X1)
-                    .children(rows),
-            )
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .w_full()
-                    .px(space::X3)
-                    .pb(space::X5)
-                    .gap(space::X2)
-                    .center_y()
-                    .child(
-                        Button::new(th.tr("Set up later"))
-                            .tone(Tone::Quiet)
-                            .build(th)
-                            .key("onboarding-leave")
-                            .on_press(|s: &mut State| s.onboarding_leave()),
-                    )
-                    .child(el().grow(1.0))
-                    .child(
-                        text::line(th, format!("FTLL {}", env!("CARGO_PKG_VERSION")), text::FIGURE)
-                            .color(th.ink3),
-                    ),
-            ),
-    )
-}
-
-/// The ledger's account line, between the agent and the setup (BYOK, K1): the protocol's steps
-/// have no account step, so its line has none.
-const ACCOUNT_LINE: &str = "Accounts";
-
-/// The ledger's lines, the account line after the agent's: each line's step, if it has one.
-fn ledger_lines() -> Vec<(Option<Step>, &'static str)> {
-    let mut out = Vec::new();
-    for (step, name, _) in LINES {
-        out.push((Some(step), name));
-        if step == Step::Agent {
-            out.push((Some(Step::Accounts), ACCOUNT_LINE));
-        }
-    }
-    out
-}
-
-/// What the current ledger line says while its step runs.
-fn running_words(ob: &super::Onboarding) -> &'static str {
-    match ob.step {
-        Step::Agent if ob.fixing.busy() => "Fixing OpenCode",
-        Step::Agent => "Checking OpenCode",
-        Step::Import if ob.applying.busy() => "Copying into a loadout",
-        Step::Import => "Reading this Mac's setups",
-        Step::Tools => "Installing Executor",
-        Step::Project => "Cloning the repo",
-        Step::Machines => "Making a pairing link",
-        _ => "Working",
-    }
-}
-
-/// What the ledger's lit line says: the step's state now, as its page shows it. "Checking
-/// OpenCode" while the check runs, then "OpenCode 2.4.6 is ready" or what failed.
-pub fn lit_line(s: &State) -> String {
-    let ob = &s.onboarding;
-    if ob.running() {
-        return s.tr(running_words(ob)).into();
-    }
-    if let Some(error) = &ob.error {
-        return error.clone();
-    }
-    let mut th = Theme::new(true);
-    th.language = s.language();
-    if ob.connect() {
-        return connect_line(s);
-    }
-    match ob.step {
-        Step::Commander if ob.join => s.tr("Connecting to another commander").into(),
-        Step::Commander => s.tr("Choosing the commander").into(),
-        // The page's title says the check's outcome: ready, or what needs fixing.
-        Step::Agent => agent(s, &th).1,
-        Step::Import => match (&ob.scan, &ob.imported) {
-            (_, Some(imported)) => localized!(
-                s,
-                "Brought {}",
-                "Se importó {}",
-                counted(&th, imported.items.len(), "item")
-            ),
-            (Some(scan), None) if scan.found.is_empty() => s.tr("Nothing to bring over").into(),
-            (Some(scan), None) => {
-                localized!(
-                    s,
-                    "Found {}",
-                    "Se encontró {}",
-                    counted(&th, scan.found.len(), "thing")
-                )
-            }
-            (None, None) => s.tr("Choosing what to bring").into(),
-        },
-        Step::Tools if executor_running(ob.executor.as_ref()) => s.tr("Executor is running").into(),
-        Step::Tools => s.tr("Choosing how tools run").into(),
-        Step::Project => match super::chosen_project(s) {
-            Some(project) => localized!(s, "{} is chosen", "Selección: {}", project.name),
-            None => s.tr("Adding a repo").into(),
-        },
-        Step::Machines if ob.waiting_for_machine() => s.tr("Waiting for a machine to join").into(),
-        Step::Machines => ob
-            .fact(Step::Machines)
-            .unwrap_or(s.tr("Adding one, if you want"))
-            .into(),
-        _ => String::new(),
-    }
-}
-
-/// Whether the step shows a failure the user has to act on.
-fn failed(s: &State) -> bool {
-    let ob = &s.onboarding;
-    ob.step == Step::Agent && ob.report.as_ref().is_some_and(|r| !r.passed())
-}
-
-/// Roles (O2): what the highlighted role runs and keeps on this Mac, row by row, so the choice
-/// says what it changes before anything does.
-fn specification(s: &State, th: &Theme) -> El {
-    let entry = |label: String, value: El| {
-        row()
-            .w_full()
-            .center_y()
-            .gap(space::X3)
-            .min_h(size::CONTROL)
-            .border_sides(glass::BOTTOM, th.line)
-            .child(text::caption(th, label))
-            .child(el().grow(1.))
-            .child(value.shrink())
-    };
-    let plain = |v: String| text::clipped(th, v, text::UI).color(th.ink);
-    let code = |v: String| text::clipped(th, v, text::CODE).color(th.ink);
-    let rows: Vec<(String, El)> = match s.role_pick() {
-        MacRole::Client => vec![
-            (
-                localized!(th, "Runs", "Ejecuta"),
-                plain(localized!(th, "This app only", "Solo esta app")),
-            ),
-            (
-                th.tr("Keeps").into(),
-                plain(localized!(
-                    th,
-                    "A pairing in the keychain",
-                    "Un emparejamiento en el llavero"
-                )),
-            ),
-            (
-                th.tr("Listens on").into(),
-                plain(localized!(th, "Nothing", "Nada")),
-            ),
-            (
-                localized!(th, "Threads run on", "Los hilos se ejecutan en"),
-                plain(localized!(
-                    th,
-                    "Your commander's machines",
-                    "Los equipos de tu coordinador"
-                )),
-            ),
-        ],
-        MacRole::Commander => vec![
-            (localized!(th, "Runs", "Ejecuta"), code("ftll up".into())),
-            (th.tr("Keeps").into(), code(s.onboarding.folder().to_owned())),
-            (
-                th.tr("Listens on").into(),
-                plain(localized!(
-                    th,
-                    "This Mac only, until you add a machine",
-                    "Solo este Mac, hasta que añadas un equipo"
-                )),
-            ),
-            (
-                localized!(th, "Threads run on", "Los hilos se ejecutan en"),
-                plain(localized!(
-                    th,
-                    "This Mac, with OpenCode",
-                    "Este Mac, con OpenCode"
-                )),
-            ),
-        ],
-    };
-    col()
-        .key("welcome-spec")
-        .w_full()
-        .border_sides(glass::TOP, th.line_strong)
-        .children(rows.into_iter().map(|(label, value)| entry(label, value)))
-}
-
-/// Roles (O2): one role as an engineered key: its number cap, what it is, and the check on the
-/// one highlighted.
-fn role_key(th: &Theme, role: MacRole, chosen: bool, title: String, detail: String) -> El {
-    let (key, cap) = match role {
-        MacRole::Client => ("role-client", "1"),
-        MacRole::Commander => ("role-commander", "2"),
-    };
-    let r = row()
-        .key(key)
-        .role("radio")
-        .label(title.clone())
-        .w_full()
-        .px(space::X5)
-        .py(space::X4)
-        .gap(space::X4)
-        .center_y()
-        .radius(radius::CARD)
-        .border(1.0, if chosen { th.line_strong } else { th.line })
-        .motion(motion::SNAP)
-        .child(parts::key_cap(th, Keys::Text(cap)))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text::line(th, title, text::READ_STRONG).color(th.ink))
-                .child(prose(th, &detail, text::UI, th.ink2)),
-        );
-    let r = if chosen {
-        glass::lit(th, r).child(parts::glyph(parts::Glyph::Check, th.ink))
-    } else {
-        motion::hover(r.hit(), th.hover).child(el().size(size::GLYPH, size::GLYPH))
-    };
-    r.on_press(move |s: &mut State| s.pick_role(role))
-}
-
-/// The welcome's action for the highlighted role.
-fn role_action(s: &State) -> String {
-    if s.onboarding.starting.is_some() {
-        return localized!(s, "Starting FTLL", "Iniciando FTLL");
-    }
-    match s.role_pick() {
-        MacRole::Client => localized!(s, "Connect to my commander", "Conectar a mi coordinador"),
-        MacRole::Commander => localized!(s, "Start the commander", "Iniciar el coordinador"),
-    }
-}
-
-/// The first screen asks what this Mac is for, and nothing runs on it until that is answered.
-fn welcome(s: &State, th: &Theme, room: f32) -> El {
-    let pad = ((room - size::GREETING) * 0.5).max(space::X8);
-    let ob = &s.onboarding;
-    let pick = s.role_pick();
-    let keys = col()
-        .key("welcome-roles")
-        .role("radiogroup")
-        .w_full()
-        .gap(space::X3)
-        .child(role_key(
-            th,
-            MacRole::Client,
-            pick == MacRole::Client,
-            localized!(th, "Connect to my commander", "Conectar a mi coordinador"),
-            localized!(
-                th,
-                "Use the commander you run on another machine.",
-                "Usa el coordinador que tienes en otro equipo."
-            ),
-        ))
-        .child(role_key(
-            th,
-            MacRole::Commander,
-            pick == MacRole::Commander,
-            localized!(th, "This Mac is the commander", "Este Mac es el coordinador"),
-            localized!(
-                th,
-                "It keeps your projects and threads, and runs them.",
-                "Guarda tus proyectos e hilos, y los ejecuta."
-            ),
-        ));
-    let busy = ob.starting.is_some();
-    let label = role_action(s);
-    let words = format!("onboarding-continue.{label}");
-    let action = Button::new(label)
-        .tone(Tone::Primary)
-        .keys(Keys::Return)
-        .large()
-        .look(if busy { Look::Disabled } else { Look::Rest })
-        .build(th)
-        .key("onboarding-continue")
-        .on_press(|s: &mut State| s.onboarding_continue());
-    // Motion (A1): the role picked names the action ("Connect", "Start the commander"): it
-    // changes as words.
-    let action = motion::words(th, row().key(words).child(action));
-    // Roles (O2): a start that takes long says why, once the first tries are past.
-    let trouble = ob
-        .starting
-        .filter(|since| ob.now - since > START_PATIENCE)
-        .and(ob.trouble.clone());
-    let copy = col()
-        .key("welcome")
-        .w_full()
-        .max_w(size::GREETING)
-        .gap(space::X5)
-        .child(
-            text::para(
-                th,
-                localized!(th, "Your agents,\none console.", "Tus agentes,\nuna consola."),
-                text::HERO,
-            )
-            .color(th.ink),
-        )
-        .child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "What is this Mac for? Nothing starts on it until you choose.",
-                    "¿Para qué es este Mac? Nada se inicia en él hasta que elijas."
-                ),
-                text::READ,
-            )
-            .color(th.ink2),
-        )
-        .child(keys)
-        .child(specification(s, th))
-        .children(ob.starting.map(|since| {
-            running_track(
-                s,
-                th,
-                &localized!(th, "Starting FTLL on this Mac", "Iniciando FTLL en este Mac"),
-                since,
-            )
-        }))
-        .children(trouble.map(|t| text::para(th, t, text::UI).color(th.ink2).key("welcome-trouble")))
-        .children(ob.error.clone().map(|e| {
-            row()
-                .key("onboarding-error")
-                .w_full()
-                .gap(space::X3)
-                .child(el().pt(space::X1).child(parts::mark(th, Status::Failed)))
-                .child(text::para(th, e, text::READ).color(th.ink).grow(1.0).shrink())
-        }))
-        .child(row().pt(space::X2).gap(space::X3).center_y().child(action));
-    col()
-        .w_full()
-        .grow(1.0)
-        .px(pad)
-        .child(
-            row()
-                .key("welcome-index")
-                .w_full()
-                .h(size::BAR)
-                .center_y()
-                .border_sides(glass::BOTTOM, th.line_strong)
-                .gap(space::X3)
-                .child(text::caption(th, "01").color(th.ink))
-                .child(text::caption(th, localized!(th, "Setup", "Configuración")))
-                .child(el().grow(1.))
-                .child(text::caption(th, format!("FTLL  v{}", env!("CARGO_PKG_VERSION")))),
-        )
-        .child(el().grow(1.0).min_h(space::X6))
-        .child(motion::stage_in(copy, 0.0))
-        .child(el().grow(1.0))
-        .child(foot_hint(th).pt(space::X6))
-}
-
-/// Roles (O2): "Connect to my commander": the commanders on this network, the link, or an ask
-/// under way, beside the cover, as the welcome's next page.
-fn connect_step(s: &State, th: &Theme, room: f32) -> El {
-    let pad = ((room - size::GREETING) * 0.5).max(space::X8);
-    let body = crate::machines::dialogs::connect_body(s, th).unwrap_or_default();
-    col()
-        .w_full()
-        .grow(1.0)
-        .px(pad)
-        .child(
-            row()
-                .key("connect-index")
-                .w_full()
-                .h(size::BAR)
-                .center_y()
-                .border_sides(glass::BOTTOM, th.line_strong)
-                .gap(space::X3)
-                .child(text::caption(th, "02").color(th.ink))
-                .child(text::caption(th, localized!(th, "Connect", "Conectar")))
-                .child(el().grow(1.))
-                .child(text::caption(th, format!("FTLL  v{}", env!("CARGO_PKG_VERSION")))),
-        )
-        .child(el().grow(1.0).min_h(space::X6))
-        .child(motion::stage_in(
-            col()
-                .key("connect-step")
-                .w_full()
-                .max_w(size::GREETING)
-                .gap(space::X5)
-                .children(body),
-            0.0,
-        ))
-        .child(el().grow(1.0))
-        .child(foot_hint(th).pt(space::X6))
-}
-
-/// Seconds a start may take before the welcome says what the link last heard.
-const START_PATIENCE: f64 = 8.0;
-
-/// The welcome's foot: how to come back here later.
-fn foot_hint(th: &Theme) -> El {
-    row()
-        .pb(FOOT_CENTRE - size::KEY_CAP / 2.)
-        .gap(space::X2)
-        .center_y()
-        .child(parts::key_cap(th, Keys::Text("⌘,")))
-        .child(text::line(th, th.tr("You can repeat setup in Settings."), text::UI).color(th.ink3))
-}
-
-/// The step's side padding: generous, and less in a narrow window.
-fn side_pad(room: f32) -> f32 {
-    ((room - COLUMN) / 2.0).clamp(space::X8, space::X12 + space::X4)
-}
-
-/// A step: its words, what it shows, its foot.
-fn stepped(s: &State, th: &Theme, step: Step, room: f32) -> El {
-    // The ledger's lit line names the step, so the page starts at its title.
-    let (_label, title, lead, content, primary) = match step {
-        Step::Accounts => connect(s, th),
-        Step::Commander => commander(s, th),
-        Step::Agent => agent(s, th),
-        Step::Import => import(s, th),
-        Step::Tools => tools(s, th),
-        Step::Project => project(s, th),
-        Step::Machines => machines(s, th),
-        _ => done(s, th),
-    };
-    let ob = &s.onboarding;
-    let error = ob.error.as_ref().map(|e| {
-        row()
-            .key("onboarding-error")
-            .w_full()
-            .gap(space::X3)
-            .child(el().pt(space::X1).child(parts::mark(th, Status::Failed)))
-            .child(
-                text::para(th, e.clone(), text::READ)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            )
-    });
-    let page = col()
-        .key(if s.onboarding.connect() {
-            "step-Connect".to_owned()
-        } else {
-            format!("step-{step:?}")
-        })
-        .w_full()
-        .max_w(COLUMN)
-        .gap(space::X6)
-        .child(
-            col()
-                .w_full()
-                .gap(space::X3)
-                .child(
-                    text::para(th, title, text::DISPLAY)
-                        .color(th.ink)
-                        .key("step-title"),
-                )
-                .children((!lead.is_empty()).then(|| text::para(th, lead, text::READ).color(th.ink2))),
-        )
-        .child(content)
-        .children(error);
-    let pad = side_pad(room);
-    col()
-        .w_full()
-        .grow(1.0)
-        .h(0.0)
-        .child(
-            col()
-                .key("step-scroll")
-                .w_full()
-                .grow(1.0)
-                .h(0.0)
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(
-                    col()
-                        .w_full()
-                        .px(pad)
-                        .pt(space::X12 + space::X4)
-                        .pb(space::X10)
-                        .child(motion::stage_in(page, 0.0)),
-                ),
-        )
-        // The foot stays where it is on every step, whatever scrolls above it.
-        .child(
-            col()
-                .w_full()
-                .px(pad)
-                .py(space::X5)
-                .border_sides(glass::TOP, th.line)
-                .child(row().w_full().max_w(COLUMN).child(foot(s, th, primary))),
-        )
-}
-
 /// The words on the step's filled button, as the view draws them.
 pub fn primary_action(s: &State) -> Option<String> {
+    if let Some(tour) = s.onboarding.tour {
+        return Some(if Some(&tour) == super::TOUR.last() {
+            s.tr("Open FTLL").into()
+        } else {
+            localized!(s, "Next", "Siguiente")
+        });
+    }
+    if s.onboarding.paired || s.onboarding.step == Step::Done {
+        return Some(localized!(s, "Take the tour", "Hacer el recorrido"));
+    }
     let mut th = Theme::new(true);
     th.language = s.language();
     let page = match s.onboarding.step {
@@ -774,7 +602,7 @@ pub fn primary_action(s: &State) -> Option<String> {
         Step::Tools => tools(s, &th),
         Step::Project => project(s, &th),
         Step::Machines => machines(s, &th),
-        Step::Done => done(s, &th),
+        Step::Done => return None,
     };
     page.4.map(|(label, _)| label)
 }
@@ -785,30 +613,7 @@ fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
     let busy = ob.running();
     let mut r = row().key("onboarding-foot").w_full().gap(space::X3).center_y();
     if let Some((label, enabled)) = primary {
-        // While something runs the action waits, its words still saying what it will do.
-        let look = if busy {
-            Look::Disabled
-        } else if enabled {
-            Look::Rest
-        } else {
-            Look::Disabled
-        };
-        // Motion (A1): the action says what the step does next ("Continue", "Paste a link",
-        // "Open ftll"); when that changes, its words change: the old clear, the new land readable.
-        let words = format!("onboarding-continue.{label}");
-        r = r.child(motion::words(
-            th,
-            row().key(words).child(
-                Button::new(label)
-                    .tone(Tone::Primary)
-                    .keys(Keys::Return)
-                    .large()
-                    .look(look)
-                    .build(th)
-                    .key("onboarding-continue")
-                    .on_press(|s: &mut State| s.onboarding_continue()),
-            ),
-        ));
+        r = r.child(action(th, label, enabled && !busy, true));
     }
     r = r.child(
         Button::new(th.tr("Back"))
@@ -908,7 +713,11 @@ fn commander(s: &State, th: &Theme) -> Page {
                 "commander-join",
                 join,
                 th.tr("Connect to a commander you already run"),
-                th.tr("Paste the link its Machines screen or `ftll pair` gives, and compare the six words."),
+                &localized!(
+                    th,
+                    "Paste an app link from Machines or `ftll pair --role client`. For a nearby commander, compare the six words.",
+                    "Pega el enlace de la app desde Equipos o `ftll pair --role client`. Si el coordinador está cerca, compara las seis palabras."
+                ),
             )
             .on_press(|s: &mut State| s.onboarding.join = true),
         );
@@ -1583,16 +1392,86 @@ fn tools(s: &State, th: &Theme) -> Page {
     )
 }
 
-/// What the lit account line says: a sign-in under way, or what is connected so far.
-fn connect_line(s: &State) -> String {
-    let list = s.settings.accounts.list.as_deref().unwrap_or_default();
-    if let Some(flow) = &s.settings.providers.sign_in {
-        return localized!(s, "Signing in to {}", "Iniciando sesión en {}", flow.name);
-    }
-    match list.len() {
-        0 => s.tr("Connecting one, if you want").into(),
-        n => localized!(s, "{} connected", "{} conectado", count(n, s.tr("account"))),
-    }
+/// The commander supplies both provider names and supported sign-in methods.
+/// Picking a provider opens the same questions and account name as Settings.
+fn subscriptions(s: &State, th: &Theme) -> El {
+    use crate::settings::accounts::{Path, sign_in_methods};
+    let rows = s
+        .settings
+        .providers
+        .catalog
+        .iter()
+        .flat_map(|catalog| &catalog.providers)
+        .filter(|p| !p.disabled)
+        .filter_map(|p| {
+            let method = sign_in_methods(p).next()?;
+            let id = p.id.clone();
+            let provider = row()
+                .key(format!("account-provider-{id}"))
+                .role("button")
+                .label(format!("{}. {}", p.name, method.label))
+                .w_full()
+                .py(space::X4)
+                .center_y()
+                .gap(space::X3)
+                .border_sides(glass::BOTTOM, th.line)
+                .child(
+                    el().size(size::ROW, size::ROW)
+                        .children(ftll_design::theme::provider::mark(th, &id, size::ROW)),
+                )
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(space::X1)
+                        .child(text::line(th, p.name.clone(), text::READ_STRONG).color(th.ink))
+                        .child(text::para(th, method.label.clone(), text::UI).color(th.ink2)),
+                )
+                .child(parts::glyph(parts::Glyph::Chevron, th.ink2));
+            Some(
+                motion::hover(provider.hit(), th.hover)
+                    .on_press(move |s: &mut State| s.pick_account_provider(Some(&id))),
+            )
+        })
+        .collect::<Vec<_>>();
+    let empty = rows.is_empty().then(|| {
+        let copy = if s.settings.providers.loading.is_some() {
+            th.tr("Asking OpenCode for its providers").to_owned()
+        } else {
+            localized!(
+                th,
+                "OpenCode has no subscription sign-ins available here.",
+                "OpenCode no ofrece inicios de sesión con suscripción aquí."
+            )
+        };
+        paper::lead(th, copy).py(space::X4)
+    });
+    col()
+        .key("account-inline")
+        .w_full()
+        .gap(space::X4)
+        .child(
+            col()
+                .key("account-providers")
+                .w_full()
+                .border_sides(glass::TOP, th.line)
+                .children(rows)
+                .children(empty),
+        )
+        .child(row().w_full().center_y().gap(space::X2).children(
+            [Path::Key, Path::Endpoint, Path::Import].into_iter().map(|path| {
+                let label = if path == Path::Key {
+                    localized!(th, "Use an API key", "Usar una clave API")
+                } else {
+                    th.tr(path.label()).to_owned()
+                };
+                Button::new(label)
+                    .tone(Tone::Quiet)
+                    .build(th)
+                    .key(format!("account-path-{}", path.label()))
+                    .on_press(move |s: &mut State| s.account_path(path))
+            }),
+        ))
 }
 
 /// Connect an account: the accounts the commander keeps, then the Accounts add sheet's body, or
@@ -1601,26 +1480,55 @@ fn connect(s: &State, th: &Theme) -> Page {
     use crate::settings::accounts as acc;
     let list = s.settings.accounts.list.as_deref().unwrap_or_default();
     let kept = (!list.is_empty()).then(|| {
-        facts(
-            th,
-            "connect-accounts",
-            list.iter()
-                .map(|a| {
-                    let waits = matches!(a.state, ftll_protocol::credential::State::NeedsSignIn { .. });
-                    let line = row()
-                        .gap(space::X2)
-                        .center_y()
-                        .children(waits.then(|| parts::mark(th, Status::Waiting)))
-                        // Dogfood follow-ups (F3): label, kind, state and the model it gives.
-                        .child(value(th, acc::summary(s, a)));
-                    (acc::provider_name(s, &a.integration), line)
-                })
-                .collect(),
-        )
+        col()
+            .key("connect-accounts")
+            .w_full()
+            .children(list.iter().map(|a| {
+                let waits = matches!(a.state, ftll_protocol::credential::State::NeedsSignIn { .. });
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(space::X3)
+                    .py(space::X3)
+                    .border_sides(glass::BOTTOM, th.line)
+                    .children(ftll_design::theme::provider::mark(th, &a.integration, size::ROW))
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .gap(space::X1)
+                            .child(
+                                text::para(th, acc::provider_name(s, &a.integration), text::READ_STRONG)
+                                    .color(th.ink),
+                            )
+                            .child(value(th, acc::summary(s, a))),
+                    )
+                    .children(waits.then(|| parts::mark(th, Status::Waiting)))
+            }))
     });
-    let body = match &s.settings.providers.sign_in {
-        Some(flow) => crate::settings::view::sign_in_body(s, th, flow, true),
-        None => crate::settings::accounts_view::add_body(s, th, true),
+    let accounts = &s.settings.accounts;
+    let choosing = accounts.path == acc::Path::SignIn && accounts.provider.is_none();
+    if let Some(flow) = &s.settings.providers.sign_in {
+        let title = match &flow.step {
+            crate::settings::providers::Step::Waiting(sign_in)
+                if !sign_in.paste && !sign_in.url.is_empty() =>
+            {
+                localized!(th, "Finish in your browser.", "Termina en el navegador.")
+            }
+            _ => localized!(th, "Sign in to {}", "Iniciar sesión en {}", flow.name),
+        };
+        return (
+            th.tr("Accounts"),
+            title,
+            String::new(),
+            crate::settings::view::sign_in_body(s, th, flow, true),
+            None,
+        );
+    }
+    let body = if choosing {
+        subscriptions(s, th)
+    } else {
+        crate::settings::accounts_view::add_body(s, th, true)
     };
     // Dogfood follow-ups (F3): the first account made the default model its own.
     let first_model = crate::settings::first_model::line(s)
@@ -1631,17 +1539,30 @@ fn connect(s: &State, th: &Theme) -> Page {
         .children(kept)
         .children(first_model)
         .child(body);
-    let primary = if list.is_empty() {
-        th.tr("Continue without one")
+    let primary = if choosing && list.is_empty() {
+        localized!(th, "Use free models", "Usar modelos gratuitos")
+    } else if list.is_empty() && !acc::filled(s) {
+        th.tr("Continue without one").into()
     } else {
-        th.tr("Continue")
+        th.tr("Continue").into()
+    };
+    let title = if !choosing {
+        th.tr("Connect an account").into()
+    } else if list.is_empty() {
+        localized!(th, "Add a subscription.", "Añade una suscripción.")
+    } else {
+        localized!(th, "Your accounts.", "Tus cuentas.")
     };
     (
         th.tr("Accounts"),
-        th.tr("Connect an account").into(),
-        th.tr("Sign in with a subscription, paste an API key or connect your own endpoint. The commander keeps it, and every machine you add gets it. OpenCode's free models work without one.").into(),
+        title,
+        localized!(
+            th,
+            "Your commander stores your accounts and shares them with the machines you add. You choose which account to use.",
+            "Tu coordinador guarda tus cuentas y las comparte con los equipos que añadas. Tú eliges qué cuenta usar."
+        ),
         content,
-        Some((primary.into(), s.settings.providers.sign_in.is_none())),
+        Some((primary, accounts.saving.is_none())),
     )
 }
 
@@ -1945,45 +1866,244 @@ fn wall_now() -> f64 {
         .unwrap_or(0.0)
 }
 
-fn done(s: &State, th: &Theme) -> Page {
+fn ready_page(s: &State, th: &Theme) -> El {
     let ob = &s.onboarding;
-    let name = machine(s);
-    let lines = ledger_lines()
-        .into_iter()
-        .filter_map(|(step, label)| {
-            let fact = match step {
-                Some(step) => ob.fact(step),
-                None => None,
-            };
-            fact.map(|f| (th.tr(label).to_owned(), value(th, fact_text(th, f))))
-        })
-        .collect();
-    let chosen = super::chosen_project(s);
-    let primary = match &chosen {
-        Some(p) => localized!(th, "Open {}", "Abrir {}", p.name),
-        None => th.tr("Open FTLL").into(),
+    let title = if ob.paired {
+        localized!(th, "You’re in.", "Ya estás dentro.")
+    } else {
+        localized!(th, "FTLL is ready.", "FTLL está listo.")
     };
-    (
-        th.tr("Ready"),
-        localized!(th, "{name} is set up", "{name} está configurado"),
-        match &chosen {
-            Some(p) => localized!(
+    let lead = localized!(
+        th,
+        "FTLL is experimental. We recommend a quick tour to see where your agents run and how to follow their work.",
+        "FTLL es experimental. Te recomendamos hacer un recorrido breve para ver dónde se ejecutan tus agentes y cómo seguir su trabajo."
+    );
+    let open = if !ob.paired
+        && let Some(p) = super::chosen_project(s)
+    {
+        localized!(th, "Open {}", "Abrir {}", p.name)
+    } else {
+        th.tr("Open FTLL").into()
+    };
+    let summary = (!ob.paired).then(|| {
+        let choices = [
+            (Step::Commander, "Commander"),
+            (Step::Agent, "Agent"),
+            (Step::Accounts, "Accounts"),
+            (Step::Import, "Your setup"),
+            (Step::Tools, "Tools"),
+            (Step::Project, "First project"),
+            (Step::Machines, "Other machines"),
+        ];
+        let lines = choices
+            .into_iter()
+            .filter_map(|(step, label)| ob.fact(step).map(|f| (th.tr(label), value(th, fact_text(th, f)))))
+            .collect();
+        facts(th, "done-facts", lines)
+    });
+    let busy = ob.running();
+    col()
+        .key("step-Done")
+        .w_full()
+        .gap(size::ROW)
+        .child(if ob.paired {
+            col()
+                .w_full()
+                .gap(14.)
+                .child(paper::greeting(th, title).key("step-title"))
+                .child(paper::lead(th, lead))
+        } else {
+            header(th, title, lead)
+        })
+        .children(summary)
+        .children((!ob.paired).then(|| login_option(s, th)).flatten())
+        .children(error(s, th))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(space::X3)
+                .child(action(
+                    th,
+                    localized!(th, "Take the tour", "Hacer el recorrido"),
+                    !busy,
+                    false,
+                ))
+                .child(
+                    Button::new(open)
+                        .tone(Tone::Quiet)
+                        .look(if busy { Look::Disabled } else { Look::Rest })
+                        .build(th)
+                        .key("open-ftll")
+                        .on_press(State::open_after_tour),
+                ),
+        )
+}
+
+fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
+    let (title, copy) = match tour {
+        Tour::Commander => (
+            localized!(
                 th,
-                "A first thread in {} is waiting for its first message.",
-                "Ya puedes enviar el primer mensaje en el hilo de {}.",
-                p.name
+                "One commander keeps your fleet in sync.",
+                "Un coordinador para tu flota."
             ),
-            None => th
-                .tr("Add a project from the sidebar whenever you're ready.")
-                .into(),
-        },
-        col()
-            .w_full()
-            .gap(space::X6)
-            .child(facts(th, "done-facts", lines))
-            .children(login_option(s, th)),
-        Some((primary, true)),
-    )
+            localized!(
+                th,
+                "Your commander stores your projects, threads and agent setup. Pair another computer and it can use the same skills, MCP servers and subscriptions.",
+                "Tu coordinador guarda tus proyectos, hilos y ajustes de agentes. Si emparejas otro equipo, podrá usar las mismas habilidades, servidores MCP y suscripciones."
+            ),
+        ),
+        Tour::Setup => (
+            localized!(th, "Set up your agents once.", "Configura tus agentes una vez."),
+            localized!(
+                th,
+                "Add a skill, connect an MCP server or sign in to a subscription on your commander. FTLL keeps them in sync on the machines you allow.",
+                "Añade una habilidad, conecta un servidor MCP o inicia sesión en tu coordinador. FTLL sincroniza la configuración en los equipos que elijas."
+            ),
+        ),
+        Tour::Direct => (
+            localized!(
+                th,
+                "Your machines talk directly.",
+                "Tus equipos se conectan directamente."
+            ),
+            localized!(
+                th,
+                "FTLL uses iroh to prioritize direct connections, even when your machines are on different networks. If a direct link isn’t available, traffic goes through your commander’s relay.",
+                "FTLL usa iroh para dar prioridad a los enlaces directos, incluso entre redes distintas. Si no hay un enlace directo, el tráfico pasa por el relé de tu coordinador."
+            ),
+        ),
+        Tour::Swarm => (
+            localized!(th, "One swarm per project.", "Un enjambre por proyecto."),
+            localized!(
+                th,
+                "Each project or ongoing effort has one swarm as its chief of staff. Ask Commander to prepare a desktop and iOS release. Each swarm’s orchestrator coordinates its agents.",
+                "Cada proyecto o iniciativa tiene un enjambre que lo dirige. Pídele a Commander que prepare una versión para escritorio e iOS. El orquestador de cada enjambre coordina a sus agentes."
+            ),
+        ),
+        Tour::Chief => (
+            localized!(th, "One place for decisions.", "Decide en un solo lugar."),
+            localized!(
+                th,
+                "Commander gathers decisions from every swarm in one Inbox. If an agent needs you to sign in to GitHub to open a pull request, you can do it there. The other agents keep working.",
+                "Commander reúne las decisiones de todos los enjambres en una bandeja. Si un agente necesita que inicies sesión en GitHub para abrir una solicitud de cambios, puedes hacerlo allí. Los demás agentes siguen trabajando."
+            ),
+        ),
+        Tour::Routing => (
+            localized!(
+                th,
+                "One Commander\nfor every project.",
+                "Un Commander para cada proyecto."
+            ),
+            localized!(
+                th,
+                "Commander is your single point of contact across projects. Share an idea in chat or through FTLL MCP. Commander sends it to the right swarm.",
+                "Commander es tu punto de contacto para todos los proyectos. Comparte una idea por el chat o por FTLL MCP. Commander la envía al enjambre adecuado."
+            ),
+        ),
+        Tour::Builds => (
+            localized!(th, "Let another machine build it.", "Compila en otro equipo."),
+            localized!(
+                th,
+                "Send a build to a machine with the right tools. Watch the log in your thread and keep working on this Mac.",
+                "Envía la compilación a un equipo con las herramientas adecuadas. Consulta el registro en tu hilo y sigue trabajando en este Mac."
+            ),
+        ),
+        Tour::Issues => (
+            localized!(
+                th,
+                "Agents file their own tickets.",
+                "Los agentes crean incidencias."
+            ),
+            localized!(
+                th,
+                "If a test is slow or a package breaks isolation, an agent can file an issue without leaving its task. A swarm picks up the ticket, fixes the cause and checks the result.",
+                "Si una prueba tarda o un paquete afecta a otros, un agente puede abrir una incidencia sin dejar su tarea. Un enjambre se encarga de resolverla y comprueba el resultado."
+            ),
+        ),
+        Tour::Devices => (
+            localized!(th, "Watch your app run.", "Mira tu aplicación en marcha."),
+            localized!(
+                th,
+                "An agent can open an iOS simulator or Android emulator on a device host. Follow its live screen in the thread as the agent tests your changes.",
+                "Un agente puede abrir un simulador de iOS o un emulador de Android en un equipo. Sigue la pantalla en directo en el hilo mientras el agente prueba tus cambios."
+            ),
+        ),
+        Tour::Scenes => (
+            localized!(th, "Turn a prompt into a scene.", "Describe una escena."),
+            localized!(
+                th,
+                "Ask an agent to build a lighthouse. Orbit the model, compare earlier takes, then tell the agent what to change.",
+                "Pide a un agente que construya un faro. Gira alrededor del modelo, compara versiones anteriores y dile al agente qué cambiar."
+            ),
+        ),
+        Tour::Review => (
+            localized!(th, "Review the work in place.", "Revisa el trabajo aquí."),
+            localized!(
+                th,
+                "Open a pull request beside the conversation. Follow the changes file by file, leave a comment on a line and send it back to the agent.",
+                "Abre una solicitud de cambios junto a la conversación. Revisa cada archivo, comenta una línea y envía el comentario al agente."
+            ),
+        ),
+        Tour::Dreams => (
+            localized!(th, "Your swarm dreams at night.", "Tu enjambre sueña de noche."),
+            localized!(
+                th,
+                "A nightly run revisits recent threads and updates the swarm’s notes. Review the habits it proposes, keep the useful ones or undo the run.",
+                "Cada noche se revisan los hilos recientes y se actualizan las notas del enjambre. Revisa los hábitos propuestos, conserva los útiles o deshaz la ejecución."
+            ),
+        ),
+        Tour::Sharing => (
+            localized!(
+                th,
+                "Talk to someone else’s Commander.",
+                "Habla con otro Commander."
+            ),
+            localized!(
+                th,
+                "Once Maya connects her Commander to yours, you can ask it about her swarm’s work, get a build link or plan a release together.",
+                "Cuando Maya conecte su Commander con el tuyo, podrás preguntarle por el trabajo de su enjambre, pedirle una compilación o planificar una versión en conjunto."
+            ),
+        ),
+        Tour::Brief => (
+            localized!(th, "Pick up where you left off.", "Retoma el trabajo."),
+            localized!(
+                th,
+                "Your morning brief shows what changed overnight. Each decision comes with context, a recommendation and a clear reason why FTLL needs your input.",
+                "El informe matutino resume lo que cambió durante la noche. Cada decisión incluye contexto, una recomendación y el motivo por el que FTLL necesita tu opinión."
+            ),
+        ),
+    };
+    let next = primary_action(s).expect("every tour page has a next step");
+    col()
+        .key(format!("tour-{tour:?}"))
+        .w_full()
+        .gap(space::X6)
+        .children((tour == Tour::Sharing).then(|| {
+            text::line(th, localized!(th, "Coming soon", "Próximamente"), brand::CODE)
+                .key("tour-coming-soon")
+                .color(th.live)
+        }))
+        .child(paper::tour_title(th, title).key("step-title"))
+        .child(paper::lead(th, copy))
+        .child(
+            row()
+                .center_y()
+                .gap(space::X3)
+                .child(
+                    paper::primary(th, next, true, false)
+                        .key("onboarding-continue")
+                        .on_press(State::onboarding_continue),
+                )
+                .child(
+                    Button::new(th.tr("Back"))
+                        .tone(Tone::Quiet)
+                        .build(th)
+                        .key("onboarding-back")
+                        .on_press(State::onboarding_back),
+                ),
+        )
 }
 
 /// O2: "Start FTLL when you log in", on by default for a commander, saying exactly what it adds.

@@ -284,8 +284,7 @@ pub fn run_with(launch: ftll_client::Launch, platform: Platform) {
                 )));
                 // Roles (O2): nothing chosen yet, so the first thing shown is what this Mac is for.
                 if choosing {
-                    s.onboarding.open = true;
-                    s.onboarding.step = ftll_protocol::setup::Step::Welcome;
+                    s.first_launch();
                 }
                 // Settings and providers
                 s.load_device_settings(device);

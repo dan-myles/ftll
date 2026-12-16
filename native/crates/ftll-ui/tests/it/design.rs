@@ -33,6 +33,12 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
     rt.poll = Some(app::poll);
     rt.on_key = Some(app::on_key);
     rt.frame(0.0);
+    // The first launch runs for 1.6 seconds, longer than the usual settle window.
+    // Measure rest on the role choice once the launch has finished.
+    if scene == "ob-launch" {
+        rt.frame(ftll_design::theme::brand::LAUNCH_SECONDS);
+        assert!(rt.find("welcome").is_some());
+    }
     rt.settle_all();
     for _ in 0..90 {
         rt.frame(1.0 / 60.0);
