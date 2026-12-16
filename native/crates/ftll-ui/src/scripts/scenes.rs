@@ -60,18 +60,21 @@ fn repos() -> Vec<HostRepo> {
             description: "My first repository on GitHub".into(),
             url: "https://github.com/octocat/Hello-World".into(),
             private: false,
+            ..Default::default()
         },
         HostRepo {
             name: "octocat/Spoon-Knife".into(),
             description: "This repo is for demonstration purposes only".into(),
             url: "https://github.com/octocat/Spoon-Knife".into(),
             private: false,
+            ..Default::default()
         },
         HostRepo {
             name: "octocat/linguist".into(),
             description: "Language savant".into(),
             url: "https://github.com/octocat/linguist".into(),
             private: true,
+            ..Default::default()
         },
     ]
 }
