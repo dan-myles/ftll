@@ -127,16 +127,17 @@ fn toolbar(s: &State, th: &Theme) -> El {
         usize::from(b.tab == Tab::Posts),
         |s: &mut State, i| s.board_tab(if i == 1 { Tab::Posts } else { Tab::Tasks }),
     );
-    let sort = (b.tab == Tab::Tasks).then(|| {
-        let at = Sort::ALL.iter().position(|x| *x == b.sort).unwrap_or(0);
-        parts::segmented_on(
-            th,
-            "board-sort",
-            &[th.tr("Priority"), th.tr("Newest"), th.tr("Updated")],
-            at,
-            |s: &mut State, i| s.board_sort(Sort::ALL[i]),
-        )
-    });
+    let sort =
+        (b.tab == Tab::Tasks && s.board_page().is_some_and(|page| !page.counts.is_empty())).then(|| {
+            let at = Sort::ALL.iter().position(|x| *x == b.sort).unwrap_or(0);
+            parts::segmented_on(
+                th,
+                "board-sort",
+                &[th.tr("Priority"), th.tr("Newest"), th.tr("Updated")],
+                at,
+                |s: &mut State, i| s.board_sort(Sort::ALL[i]),
+            )
+        });
     row()
         .key("board-toolbar")
         .w_full()
@@ -237,8 +238,6 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
     col()
         .key("board-filters")
         .w_full()
-        .pb(space::X3)
-        .border_sides(glass::BOTTOM, th.line)
         .gap(space::X3)
         .child(
             row()
@@ -384,7 +383,10 @@ fn columns(th: &Theme, page: &BoardPage) -> El {
             )
             .child(text::para(th, task.title.clone(), brand::geist(16., 400., 25.)).color(p.foreground))
             .child(text::para(th, meta, brand::geist(13., 400., 20.)).color(p.muted_foreground));
-        lanes[lane].push(motion::enter(
+        // Changing lanes gives the task a new parent. Clear its old copy
+        // before the next card takes its place.
+        lanes[lane].push(motion::page(
+            th,
             motion::hover(card, th.hover).on_press(move |s: &mut State| s.board_open(Some(seq))),
         ));
     }
@@ -455,7 +457,6 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
         .min_h(88.)
         .center_y()
         .gap(13.)
-        .children(post.waiting.then(|| parts::mark(th, Status::Waiting)))
         .key(format!("board-post-{id}"))
         .border_sides(glass::TOP, palette(th).border)
         .child(
@@ -467,6 +468,7 @@ fn post_row(th: &Theme, post: &Post, now: i64) -> El {
                 .child(text::clipped(th, first, brand::geist(15., 500., 23.)).color(th.ink))
                 .child(text::clipped(th, meta.join(" · "), brand::geist(13., 400., 20.)).color(th.ink3)),
         )
+        .children(post.waiting.then(|| parts::mark(th, Status::Waiting)))
         .child(
             theme::button(th, &format!("board-post-open-{id}"), action, Tone::Secondary)
                 .on_press(move |s: &mut State| s.board_reply(id)),
@@ -670,10 +672,12 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                     .shrink(),
             )),
     ];
+    // Clear the review actions together before the description moves up.
+    let mut review_area = col().key("board-review-area").w_full().gap(space::X3);
     if let Some(review) = task.review.as_ref().filter(|r| r.waiting) {
         let ask = review.ask;
         let round = review.round + 1;
-        body.push(
+        review_area = review_area.child(
             row()
                 .w_full()
                 .gap(14.)
@@ -771,8 +775,10 @@ fn detail(s: &State, th: &Theme, d: &TaskDetail, now: i64) -> El {
                     ),
             );
         }
-        body.push(summary);
-        body.push(compose);
+        body.push(motion::above_controls(
+            th,
+            review_area.child(summary).child(compose),
+        ));
     }
     body.push(if d.body.trim().is_empty() {
         text::para(th, th.tr("No description."), text::READ)

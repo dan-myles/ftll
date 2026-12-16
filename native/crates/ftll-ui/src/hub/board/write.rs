@@ -445,10 +445,14 @@ pub(super) fn review(s: &State, th: &Theme, task: &Task) -> Option<El> {
                 )
                 .color(th.ink2),
             )
-            .child(
-                theme::button(th, "board-recheck", th.tr("Use latest review"), Tone::Secondary)
-                    .on_press(move |s: &mut State| s.hub.board.drafts.version = Some(version)),
-            );
+            .child(row().child(
+                theme::button(th, "board-recheck", th.tr("Use latest review"), Tone::Secondary).on_press(
+                    move |s: &mut State| {
+                        s.hub.board.drafts.version = Some(version);
+                        s.hub.board.drafts.error = None;
+                    },
+                ),
+            ));
     }
     Some(
         area.child(
