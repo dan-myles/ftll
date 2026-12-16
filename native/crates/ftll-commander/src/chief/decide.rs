@@ -215,7 +215,11 @@ pub fn answer(
     }
     let state = if approve { "approved" } else { "declined" };
     let title = format!("Commander asks to run {name}");
-    core.write(Vec::new(), |tx| {
+    let event = ftll_protocol::Event::Queue(ftll_protocol::queue::Event::Answered {
+        entry: key.to_owned(),
+        answer: answer.clone(),
+    });
+    core.write(vec![event], |tx| {
         tx.execute(
             "UPDATE chief_decisions SET state = ?2, answered = ?3 WHERE id = ?1 AND state = 'waiting'",
             params![id, state, now],
@@ -241,10 +245,18 @@ pub fn answer(
                 now,
             )?;
         }
-        Ok(())
+        crate::queue::claim_in(
+            tx,
+            key,
+            &title,
+            &serde_json::to_string(answer)?,
+            0,
+            "done",
+            None,
+            now,
+        )
     })
     .map_err(internal)?;
-    crate::queue::record(core, key, &title, answer, 0, "done", None, now).map_err(internal)?;
     Ok(Answered::Here {
         question: false,
         hub: true,

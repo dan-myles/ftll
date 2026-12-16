@@ -434,6 +434,15 @@ async fn commander_asks_the_user_before_outward_acts() {
     );
     assert_eq!(entry.options, ["Approve", "Decline"]);
 
+    let (refusal, error) = agent(
+        app,
+        &commander,
+        &chief,
+        "queue",
+        json!({"action":"answer","entry":entry.key,"answer":{"answer":"text","text":"Approve"}}),
+    )
+    .await;
+    assert!(error && refusal.contains("Only a person"), "{refusal}");
     // Older Inbox clients sent a thread question instead of an option.
     // Reject that shape and keep the decision open for the person.
     let malformed = Command::Queue(queue::Command::Answer {
