@@ -224,6 +224,8 @@ pub const SCENES: &[Scene] = &[
     }),
     ("hill", hill::hill),
     ("home", hill::home),
+    ("home-review", hill::home_review),
+    ("new-thread", hill::new_thread),
     ("hill-closed", hill::closed),
     ("hill-inbox", hill::inbox),
     ("hill-settings", hill::settings),

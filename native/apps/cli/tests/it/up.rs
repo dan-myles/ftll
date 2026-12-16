@@ -368,6 +368,8 @@ mod files_panel;
 mod forge;
 #[cfg(unix)]
 mod git;
+#[cfg(target_os = "macos")]
+mod home;
 #[cfg(unix)]
 mod hubs;
 #[cfg(unix)]

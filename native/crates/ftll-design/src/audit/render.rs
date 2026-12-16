@@ -608,6 +608,9 @@ pub const TOP_ROW_TRACE: &str = "sidebar-row-top";
 /// a swarm's agents and wakes), for [`rows_aligned`]: their own family, at their own edge.
 pub const PANE_ROW_TRACE: &str = "pane-row";
 
+/// Home aligns its two-line updates and shorter recent threads on one title column.
+pub const HOME_ROW_TRACE: &str = "home-row";
+
 /// The trace name of rows on the sidebar's rhythm in a swarm's Board (its tasks, posts and a
 /// task's facts), for [`rows_aligned`]: a family of its own, at the Board's edge.
 pub const BOARD_ROW_TRACE: &str = "board-row";
@@ -618,8 +621,7 @@ pub const BATCH_ROW_TRACE: &str = "batch-row";
 
 /// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`], [`PANE_ROW_TRACE`]) is
 /// one family: within
-/// it, any row whose height is neither of the sidebar's rhythms (`size::THREAD`, one line;
-/// `size::THREAD_TWO`, a title over its meta), whose first text (the title) starts at another
+/// it, any row outside that family's two heights, whose first text (the title) starts at another
 /// x, or (among the top rows, which have a trailing column) whose last text ends at another x,
 /// by more than half a point.
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
@@ -627,6 +629,7 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
         ROW_TRACE,
         TOP_ROW_TRACE,
         PANE_ROW_TRACE,
+        HOME_ROW_TRACE,
         BOARD_ROW_TRACE,
         BATCH_ROW_TRACE,
     ]
@@ -672,7 +675,12 @@ fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<
     for &(at, e) in &rows {
         let (left, right) = edges(at);
         let mut what = Vec::new();
-        let rhythm = [crate::theme::size::THREAD, crate::theme::size::THREAD_TWO];
+        use crate::theme::size;
+        let rhythm = if trace == HOME_ROW_TRACE {
+            [size::HOME_DETAIL, size::HOME_RECENT]
+        } else {
+            [size::THREAD, size::THREAD_TWO]
+        };
         if rhythm.iter().all(|h| (e.rect[3] - h).abs() > 0.5) {
             what.push(format!(
                 "{} pt tall, not {} or {}",

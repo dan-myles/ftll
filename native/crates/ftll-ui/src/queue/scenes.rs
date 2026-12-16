@@ -39,28 +39,53 @@ pub(crate) fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Ent
     }
 }
 
-/// The approval t-proto waits on, as its thread has it.
-fn approval_item() -> ftll_protocol::TurnItem {
-    ftll_protocol::TurnItem {
+/// Keep the Inbox row and the command it opens in the same thread.
+fn command_approval(
+    thread: &str,
+    machine: Option<ftll_protocol::MachineId>,
+    at: i64,
+    command: &str,
+    rule: Option<&str>,
+) -> Entry {
+    let item = ftll_protocol::TurnItem {
         id: "i-per7".into(),
-        thread: "t-proto".into(),
-        run: Some("r-proto".into()),
+        thread: thread.into(),
+        run: Some(ftll_protocol::RunId(format!("r-{thread}"))),
         ordinal: 4,
         status: ftll_protocol::ItemStatus::Running,
         body: ftll_protocol::TurnItemBody::ApprovalRequest {
             approval: "per_7".into(),
             action: "bash".into(),
-            resources: vec!["cargo test -p ftll-protocol --test it".into()],
+            resources: vec![command.into()],
             decision: None,
             kind: ftll_protocol::ApprovalKind::Command,
-            always: vec!["cargo test *".into()],
+            always: rule.into_iter().map(String::from).collect(),
             diff: None,
             reason: None,
             subagent: None,
         },
         parent: None,
-        started_at: Some(NOW - 41 * 60_000),
+        started_at: Some(at),
         ended_at: None,
+    };
+    let mut options = vec!["Allow once".into()];
+    if rule.is_some() {
+        options.push("Always allow".into());
+    }
+    options.push("Deny".into());
+    Entry {
+        thread: Some(item.thread.clone()),
+        machine,
+        at,
+        item: Some(Box::new(item)),
+        options,
+        approval: Some("per_7".into()),
+        ..entry(
+            &format!("approval:{thread}:per_7"),
+            Kind::Approval,
+            0,
+            &format!("Run {command}"),
+        )
     }
 }
 
@@ -116,19 +141,13 @@ fn entries() -> Vec<Entry> {
             recommended: Some(0),
             ..entry("alert:breaker:p-ftll:1", Kind::Alert, 3, "Stopped")
         },
-        Entry {
-            thread: Some("t-proto".into()),
-            machine: Some("studio".into()),
-            item: Some(Box::new(approval_item())),
-            options: vec!["Allow once".into(), "Always allow".into(), "Deny".into()],
-            approval: Some("per_7".into()),
-            ..entry(
-                "approval:t-proto:per_7",
-                Kind::Approval,
-                41,
-                "Run cargo test -p ftll-protocol --test it",
-            )
-        },
+        command_approval(
+            "t-proto",
+            Some("studio".into()),
+            NOW - 41 * 60_000,
+            "cargo test -p ftll-protocol --test it",
+            Some("cargo test *"),
+        ),
         swarm_question(),
         Entry {
             thread: Some("t-stream".into()),
@@ -235,6 +254,21 @@ fn queue(entries: Vec<Entry>) -> Queue {
         mode: Mode::Balanced,
         ..Queue::default()
     }
+}
+
+/// The two waits in Home's sidebar are also the two requests in its Inbox.
+pub(crate) fn home_requests(s: &mut State) {
+    let stage = s.store.shell.thread(&"t-stage".into()).expect("staging thread");
+    let approval = command_approval(
+        stage.id.as_str(),
+        stage.machine.clone(),
+        stage.updated_at,
+        "sqlx migrate run",
+        None,
+    );
+    let mut question = swarm_question();
+    question.at = s.sidebar.now() - 12 * 60_000;
+    with_queue(s, queue(vec![approval, question]));
 }
 
 /// The Inbox with everything mixed in it, the approval from studio open.

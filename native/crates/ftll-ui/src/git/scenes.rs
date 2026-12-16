@@ -77,7 +77,7 @@ index 0000000..9999999
 Binary files /dev/null and b/assets/outbox-flow.png differ
 ";
 
-fn status(branch: &str, worktree: bool) -> GitStatus {
+pub(crate) fn status(branch: &str, worktree: bool) -> GitStatus {
     GitStatus {
         workspace: if worktree {
             "/Users/you/.ftll/worktrees/ftll/outbox-answers".into()

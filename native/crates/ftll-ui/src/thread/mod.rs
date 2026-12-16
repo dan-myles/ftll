@@ -80,52 +80,56 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .as_ref()
         .and_then(|id| s.store.unavailable.get(id))
         .is_some_and(|error| error.code == ftll_protocol::ErrorCode::NotFound);
-    let chief = s.chief_selected();
-    let brief = chief.then(|| crate::chief::brief::catch_up(s, th)).flatten();
-    let request = (chief && brief.is_none())
-        .then(|| crate::chief::brief::request(s, th))
-        .flatten();
-    let split = side::split(s, window);
-    let from = if split {
-        s.transcript.timeline.inherited_rows
+    if !missing && let Some((current, project)) = new_thread(s) {
+        thread = thread.child(start(s, th, window.1, current, project));
     } else {
-        0
-    };
-    let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
-    let footer = (!missing).then(|| footer(s, th));
-    thread = if split {
-        thread.child(
-            row()
-                .key("side-panes")
-                .w_full()
-                .grow(1.)
-                .shrink()
-                .child(side::history(s, th, from))
-                .child(
-                    col()
-                        .key("side-conversation")
-                        .w(0.)
-                        .grow(534.)
-                        .min_w(0.)
-                        .shrink()
-                        .child(side::heading(s, th))
-                        .child(transcript)
-                        .children(footer),
-                ),
-        )
-    } else {
-        thread
-            .child(transcript)
-            .children(request.map(|card| {
-                col()
+        let chief = s.chief_selected();
+        let brief = chief.then(|| crate::chief::brief::catch_up(s, th)).flatten();
+        let request = (chief && brief.is_none())
+            .then(|| crate::chief::brief::request(s, th))
+            .flatten();
+        let split = side::split(s, window);
+        let from = if split {
+            s.transcript.timeline.inherited_rows
+        } else {
+            0
+        };
+        let transcript = brief.unwrap_or_else(|| transcript(s, th, from));
+        let footer = (!missing).then(|| footer(s, th, false));
+        thread = if split {
+            thread.child(
+                row()
+                    .key("side-panes")
                     .w_full()
-                    .px(48.)
-                    .pb(16.)
-                    .items_center()
-                    .child(card.max_w(size::MEASURE))
-            }))
-            .children(footer)
-    };
+                    .grow(1.)
+                    .shrink()
+                    .child(side::history(s, th, from))
+                    .child(
+                        col()
+                            .key("side-conversation")
+                            .w(0.)
+                            .grow(534.)
+                            .min_w(0.)
+                            .shrink()
+                            .child(side::heading(s, th))
+                            .child(transcript)
+                            .children(footer),
+                    ),
+            )
+        } else {
+            thread
+                .child(transcript)
+                .children(request.map(|card| {
+                    col()
+                        .w_full()
+                        .px(48.)
+                        .pb(16.)
+                        .items_center()
+                        .child(card.max_w(size::MEASURE))
+                }))
+                .children(footer)
+        };
+    }
     thread
         // Agents' visuals (V1)
         .children(crate::visual::expanded(s, th))
@@ -539,6 +543,76 @@ fn check_media_at_foot(s: &mut State, rows: std::ops::Range<usize>) -> bool {
     let changed = s.transcript.media_at_foot != media;
     s.transcript.media_at_foot = media;
     changed && !s.transcript.at_bottom
+}
+
+/// Only a new user thread has a start page. Keep a pending run, a fork or a swarm
+/// in its own transcript even if its first item has yet to arrive.
+fn new_thread(s: &State) -> Option<(&ftll_protocol::Thread, &str)> {
+    let view = s.thread()?;
+    let t = &view.thread;
+    if !view.items.is_empty()
+        || !view.runs.is_empty()
+        || t.status != ftll_protocol::ThreadStatus::Idle
+        || t.forked_from.is_some()
+        || s.chief_selected()
+        || s.sidebar.hidden.contains(&t.id)
+        || s.store.shell.by_agent(&t.id)
+    {
+        return None;
+    }
+    let project = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == t.project && !p.sidebar.scratch)?;
+    Some((t, &project.name))
+}
+
+fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, project: &str) -> El {
+    let branch = s.git_status().and_then(|g| g.branch.as_ref().or(g.head.as_ref()));
+    let location = branch.map_or_else(|| project.to_owned(), |b| format!("{project} / {b}"));
+    let ring = ftll_design::theme::FOCUS_RING;
+    col()
+        .key("transcript")
+        .grow(1.)
+        .shrink()
+        .w_full()
+        .items_center()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .focus_ring_for(FOCUS_ANCHOR, ring.0, -space::X2, th.ink.alpha(ring.2))
+        .focus_ring_radius(theme::radius::CARD)
+        .child(focus_anchor(th))
+        .px(space::X6)
+        .pb(space::X5)
+        .pt((height - 765.).clamp(space::X6, size::NEW_THREAD_TOP))
+        .child(
+            col()
+                .key("transcript-empty")
+                .w_full()
+                .max_w(size::NEW_THREAD_WIDTH)
+                .gap(size::NEW_THREAD_GAP)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(space::X1 + 2.)
+                        .child(
+                            text::para(
+                                th,
+                                localized!(th, "What do you want to work on?", "¿En qué quieres trabajar?"),
+                                text::NEW_THREAD_HEAD,
+                            )
+                            .color(th.ink),
+                        )
+                        .child(
+                            text::clipped(th, location, ftll_design::theme::brand::BODY.lh(23.))
+                                .key("thread-location")
+                                .color(th.ink3),
+                        ),
+                )
+                .child(footer(s, th, true))
+                .children((!s.has_unsent_draft()).then(|| crate::home::recent(s, th, current, project))),
+        )
 }
 
 fn transcript(s: &State, th: &Theme, from: usize) -> El {
@@ -1033,12 +1107,12 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
 }
 
 /// Jump to latest, the last confirmation, and the composer.
-fn footer(s: &State, th: &Theme) -> El {
+fn footer(s: &State, th: &Theme, start: bool) -> El {
     let mut footer = col()
         .key("thread-footer")
         .w_full()
-        .px(space::X6)
-        .pb(22.)
+        .px(if start { 0. } else { space::X6 })
+        .pb(if start { 0. } else { 22. })
         .gap(space::X2)
         .items_center();
     // Pin the row itself. A shrinking, centred wrapper would carry the
@@ -1101,11 +1175,16 @@ fn footer(s: &State, th: &Theme) -> El {
     let transfer = crate::machines::transfer::line(s, th);
     let offline = crate::machines::thread::strip(s, th);
     let over_text = frost && transfer.is_none() && offline.is_none();
+    let measure = if start {
+        size::NEW_THREAD_WIDTH
+    } else {
+        size::MEASURE
+    };
     footer
         .children(transfer)
         .children(offline)
         .children(crate::speech::transport(s, th))
-        .child(composer::view(s, th, over_text))
+        .child(composer::view(s, th, over_text, measure))
 }
 
 #[cfg(test)]
