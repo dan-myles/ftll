@@ -19,6 +19,7 @@ mod actions_tests;
 pub mod actions_view;
 // Autopilot (AP1)
 pub mod autopilot;
+mod branches;
 pub mod panel;
 mod preview;
 pub mod repositories;
@@ -141,6 +142,11 @@ pub struct DiffFind {
 #[derive(Debug, Default)]
 pub struct Picker {
     pub query: TextEdit,
+    pub draft: Option<branches::Draft>,
+    pub choosing_base: bool,
+    pub blocked: Option<String>,
+    pub checkout: Option<RequestId>,
+    pub edits: branches::Edits,
     pub refs: Vec<GitRef>,
     pub truncated: bool,
     pub cursor: usize,
@@ -175,7 +181,7 @@ enum Pending {
     Commits { thread: ThreadId, generation: u64 },
     Refs { thread: ThreadId, query: String },
     Worktrees { thread: ThreadId },
-    Checkout { thread: ThreadId },
+    Checkout { thread: ThreadId, target: String },
     Remove { thread: ThreadId, force: bool },
     Replace { old: ThreadId, draft: String },
 }
@@ -211,6 +217,8 @@ pub struct GitState {
     /// Where New thread puts a project's threads, as the user last chose.
     pub defaults: HashMap<ProjectId, WorkspaceChoice>,
     pub remove: Option<Remove>,
+    pub remove_folder: bool,
+    pub remove_edits: branches::Edits,
     pending: HashMap<RequestId, Pending>,
     waker: Option<rune::Waker>,
     fetched: Fetched,
@@ -257,6 +265,8 @@ impl Default for GitState {
             trees_request: None,
             defaults: HashMap::new(),
             remove: None,
+            remove_folder: false,
+            remove_edits: Default::default(),
             pending: HashMap::new(),
             waker: None,
             fetched: Arc::default(),
@@ -574,6 +584,10 @@ impl State {
         // Git actions: replies to its own requests.
         self.actions_update(update);
         self.overview_update(update);
+        self.git.remove_edits.update(update);
+        if let Some(p) = &mut self.git.picker {
+            p.edits.update(update);
+        }
         match update {
             Update::Replied { request, reply } => {
                 if let Some(pending) = self.git.pending.remove(request) {
@@ -700,10 +714,27 @@ impl State {
                     self.git.worktrees.clone_from(worktrees);
                 }
             }
-            Pending::Checkout { thread } => {
-                if reply.is_ok() && self.selected.as_ref() == Some(&thread) {
-                    self.git.picker = None;
+            Pending::Checkout { thread, target } => {
+                if self.selected.as_ref() != Some(&thread) {
+                    return;
+                }
+                let current = self
+                    .git
+                    .picker
+                    .as_mut()
+                    .filter(|p| p.checkout.as_ref() == Some(request));
+                if reply.is_ok() {
+                    if current.is_some() {
+                        self.git.picker = None;
+                    }
                     self.git_reload();
+                } else if let Some(picker) = current {
+                    picker.checkout = None;
+                    if matches!(reply, Err((ErrorCode::Conflict, ref msg)) if msg == ftll_protocol::git::DIRTY_SWITCH)
+                    {
+                        picker.blocked = Some(target);
+                        picker.edits = branches::Edits::ask(self.outbox.as_ref(), thread);
+                    }
                 }
             }
             Pending::Remove { thread, force } => self.git_removed(thread, force, reply),
@@ -713,10 +744,15 @@ impl State {
                 };
                 let new = thread.id.clone();
                 // Only a thread nothing was sent in yet is replaced.
-                let untouched = self.store.threads.get(&old).is_none_or(|v| v.runs.is_empty());
+                if self.selected.as_ref() != Some(&old)
+                    || self.composer.draft.text != draft
+                    || !self.workspace_movable()
+                {
+                    return;
+                }
                 self.select(new);
                 self.composer.set_draft(draft);
-                if untouched && let Some(outbox) = &self.outbox {
+                if let Some(outbox) = &self.outbox {
                     outbox.send(Command::ThreadDelete { thread: old });
                 }
             }
@@ -834,6 +870,7 @@ impl State {
         }
         // The picker asks again once the query moved past what its list answers.
         if let Some(picker) = &self.git.picker
+            && picker.listing()
             && picker.request.is_none()
             && picker.answered.as_deref() != Some(picker.query.text.trim())
         {
@@ -935,6 +972,12 @@ impl State {
     }
 
     pub fn close_branch_picker(&mut self) {
+        if let Some(picker) = &mut self.git.picker
+            && picker.choosing_base
+        {
+            picker.choosing_base = false;
+            return;
+        }
         self.git.picker = None;
     }
 
@@ -968,64 +1011,6 @@ impl State {
                 picker.failed = true;
             }
         }
-    }
-
-    pub fn switch_branch(&mut self, branch: String) {
-        let Some(thread) = self.git_thread() else { return };
-        self.git_send(
-            Command::GitSwitch {
-                thread: thread.clone(),
-                branch,
-            },
-            Pending::Checkout { thread },
-        );
-    }
-
-    pub fn create_branch(&mut self, name: String) {
-        let Some(thread) = self.git_thread() else { return };
-        let name = name.split_whitespace().collect::<Vec<_>>().join("-");
-        if name.is_empty() {
-            return;
-        }
-        self.git_send(
-            Command::GitBranchCreate {
-                stay: false,
-                thread: thread.clone(),
-                name,
-                from: None,
-            },
-            Pending::Checkout { thread },
-        );
-    }
-
-    /// The picker's highlighted row: a branch, or (past the branches) the create row.
-    pub fn picker_pick(&mut self) {
-        let Some(picker) = &self.git.picker else { return };
-        let query = picker.query.text.trim().to_owned();
-        if picker.failed || picker.answered.as_deref() != Some(query.as_str()) {
-            return;
-        }
-        match picker.refs.get(picker.cursor) {
-            Some(r) => {
-                let name = r.name.clone();
-                self.switch_branch(name);
-            }
-            None if !query.is_empty() => self.create_branch(query),
-            None => {}
-        }
-    }
-
-    pub fn picker_move(&mut self, by: isize) {
-        let Some(picker) = &mut self.git.picker else {
-            return;
-        };
-        let creatable = workspace::creatable(picker);
-        let rows = picker.refs.len() + usize::from(creatable);
-        if rows == 0 {
-            return;
-        }
-        let next = (picker.cursor as isize + by).rem_euclid(rows as isize);
-        picker.cursor = next as usize;
     }
 
     pub fn open_workspace_menu(&mut self) {
@@ -1069,9 +1054,10 @@ impl State {
             .map_or(&[], |w| &w.repositories)
     }
 
-    /// Whether the selected thread can still move: nothing has been sent in it.
+    /// Only a plain draft can move. Its file references or review comments
+    /// could refer to different content in the other checkout.
     pub fn workspace_movable(&self) -> bool {
-        if !self.repositories().is_empty() {
+        if !self.repositories().is_empty() || !self.plain_draft() {
             return false;
         }
         let Some(id) = &self.selected else { return false };
@@ -1118,15 +1104,22 @@ impl State {
             .filter(|t| t.sidebar.title_source == ftll_protocol::TitleSource::User)
             .map(|t| t.title.clone());
         let model = self.store.shell.thread(&old).and_then(|t| t.model.clone());
-        self.git_send(
-            Command::ThreadCreate {
+        let command = match crate::machines::thread::of_selected(self) {
+            Some(machine) => Command::Placement(ftll_protocol::placement::Command::ThreadCreate {
+                project,
+                title,
+                model,
+                workspace: choice,
+                on: ftll_protocol::placement::Place::Machine { machine },
+            }),
+            None => Command::ThreadCreate {
                 project,
                 title,
                 model,
                 workspace: choice,
             },
-            Pending::Replace { old, draft },
-        );
+        };
+        self.git_send(command, Pending::Replace { old, draft });
     }
 
     /// Where New thread puts a thread in `project`.
@@ -1161,6 +1154,8 @@ impl State {
         if shared {
             return false;
         }
+        self.git.remove_folder = false;
+        self.git.remove_edits = Default::default();
         self.git.remove = Some(Remove::Ask {
             thread: thread.clone(),
             path: workspace.path,
@@ -1221,6 +1216,7 @@ impl State {
                 self.git_delete_thread(thread);
             }
             Err((ErrorCode::Conflict, message)) if message == DIRTY_WORKTREE && !force => {
+                self.git.remove_edits = branches::Edits::ask(self.outbox.as_ref(), thread.clone());
                 self.git.remove = Some(Remove::Dirty { thread, path });
             }
             // Anything else keeps the thread; the banner says why.
@@ -1261,11 +1257,15 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.git.picker.is_some() {
         match key.key {
             Key::Escape => s.close_branch_picker(),
-            Key::Down => s.picker_move(1),
-            Key::Up => s.picker_move(-1),
+            Key::Down => s.picker_move(1, tx),
+            Key::Up => s.picker_move(-1, tx),
             Key::Enter => s.picker_pick(),
             _ => return false,
         }
+        return true;
+    }
+    if s.git.remove.is_some() && key.key == Key::Enter {
+        s.confirm_worktree();
         return true;
     }
     // Git actions: the sheet runs on ⌘Return; Escape closes the sheet, the dialog or the menu.

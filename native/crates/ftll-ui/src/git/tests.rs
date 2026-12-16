@@ -478,12 +478,62 @@ fn the_branch_picker_lists_switches_and_makes_branches() {
         },
     );
     key(&mut rt, Key::Enter, Mods::default());
+    assert!(rt.find("branch-name").is_some());
+    press(&mut rt, "branch-base");
+    let (id, _) = sent.last(|c| matches!(c, Command::GitRefs { .. })).unwrap();
+    reply(
+        &mut rt,
+        &id,
+        Reply::GitRefs {
+            refs: vec![r("feat/a", true), r("main", false)],
+            truncated: false,
+        },
+    );
+    press(&mut rt, "branch-1");
+    press(&mut rt, "branch-switch");
+    press(&mut rt, "branch-confirm");
     let (_, command) = sent
         .last(|c| matches!(c, Command::GitBranchCreate { .. }))
         .expect("a create");
-    assert!(matches!(command, Command::GitBranchCreate { name, .. } if name == "fix/new-thing"));
+    assert!(
+        matches!(command, Command::GitBranchCreate { name, from:Some(base),stay:true,.. } if name == "fix/new-thing" && base=="main")
+    );
     key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.git.picker.is_none());
+}
+
+#[test]
+fn a_refused_switch_opens_the_edited_files_and_the_worktree_bar_opens_files() {
+    let (mut rt, sent) = runtime(scenes::branch_picker);
+    let elements = rt.elements();
+    let bounds = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let [_, list, _, height] = bounds("branch-scroll");
+    let [_, create, _, row] = bounds("branch-create");
+    assert!(
+        create >= list + height - 1. && create + row <= 900.,
+        "Create stays outside the scrolling branch list"
+    );
+    press(&mut rt, "branch-1");
+    let (id, _) = sent.last(|c| matches!(c, Command::GitSwitch { .. })).unwrap();
+    fail(
+        &mut rt,
+        &id,
+        ErrorCode::Conflict,
+        ftll_protocol::git::DIRTY_SWITCH,
+    );
+    assert!(rt.find("branch-conflict").is_some());
+    press(&mut rt, "branch-review");
+    assert!(rt.state.git.picker.is_none());
+    assert_eq!(rt.state.git_choice(), Choice::Uncommitted);
+    let (mut rt, _) = runtime(scenes::worktree_bar);
+    press(&mut rt, "worktree-open");
+    assert!(rt.state.git.open && rt.state.git.tab == super::Tab::Files);
 }
 
 #[test]
@@ -541,6 +591,37 @@ fn a_new_thread_moves_to_a_new_worktree_keeping_its_draft() {
 }
 
 #[test]
+fn moving_a_draft_keeps_its_machine_and_a_late_reply_cannot_discard_context() {
+    let (mut rt, sent) = runtime(scenes::workspace_menu);
+    let old = rt.state.selected.clone().unwrap();
+    let mut current = rt.state.store.shell.thread(&old).cloned().unwrap();
+    current.machine = Some("studio".into());
+    *rt.state
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id == old)
+        .unwrap() = current.clone();
+    rt.state.composer.set_draft("Review the result");
+    press(&mut rt, "workspace-new");
+    use ftll_protocol::placement::{Command as Placement, Place};
+    let (id, command) = sent
+        .last(|c| matches!(c, Command::Placement(Placement::ThreadCreate { .. })))
+        .unwrap();
+    assert!(
+        matches!(command,Command::Placement(Placement::ThreadCreate {on:Place::Machine{machine},..}) if machine.as_str()=="studio")
+    );
+    rt.state.composer.mentions.push("config.toml".into());
+    current.id = "another".into();
+    reply(&mut rt, &id, Reply::Thread { thread: current });
+    assert_eq!(rt.state.selected.as_ref(), Some(&old));
+    assert_eq!(rt.state.composer.draft.text, "Review the result");
+    assert_eq!(rt.state.composer.mentions, ["config.toml"]);
+    assert!(sent.last(|c| matches!(c, Command::ThreadDelete { .. })).is_none());
+}
+
+#[test]
 fn a_thread_with_messages_keeps_its_workspace() {
     let (mut rt, sent) = runtime(streaming_with_status);
     press(&mut rt, "git-workspace");
@@ -585,6 +666,8 @@ fn deleting_a_thread_alone_in_its_worktree_asks_and_never_discards_work_unasked(
                 || matches!(c, Command::Repo(r) if r.is_read())),
         "nothing is deleted before the answer"
     );
+    assert!(rt.find("worktree-delete").is_none());
+    press(&mut rt, "worktree-toggle");
     press(&mut rt, "worktree-delete");
     let (id, command) = sent
         .last(|c| matches!(c, Command::GitWorktreeRemove { .. }))
@@ -598,7 +681,17 @@ fn deleting_a_thread_alone_in_its_worktree_asks_and_never_discards_work_unasked(
     );
     fail(&mut rt, &id, ErrorCode::Conflict, DIRTY_WORKTREE);
     assert!(matches!(rt.state.git.remove, Some(Remove::Dirty { .. })));
-    assert!(sent.take().is_empty(), "the thread stays until the second answer");
+    let reads = sent.take();
+    assert!(
+        matches!(reads.as_slice(),[(_,Command::GitDiff {thread,diff:DiffKind::Uncommitted})] if thread.as_str()=="t-sqlite"),
+        "the thread stays until the second answer"
+    );
+    reply(
+        &mut rt,
+        &reads[0].0,
+        diff_of(DiffKind::Uncommitted, scenes::PATCH),
+    );
+    assert!(rt.find("worktree-edit-0").is_some());
     press(&mut rt, "worktree-delete");
     let (id, command) = sent
         .last(|c| matches!(c, Command::GitWorktreeRemove { .. }))

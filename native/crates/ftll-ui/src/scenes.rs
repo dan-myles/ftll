@@ -375,6 +375,7 @@ pub const SCENES: &[Scene] = &[
     ("git-diff-large", crate::git::scenes::diff_large),
     ("git-branch-picker", crate::git::scenes::branch_picker),
     ("git-branch-failed", crate::git::scenes::branch_failed),
+    ("git-branch-conflict", crate::git::scenes::branch_conflict),
     ("git-branch-create", crate::git::scenes::branch_create),
     ("git-workspace-menu", crate::git::scenes::workspace_menu),
     ("git-worktree-bar", crate::git::scenes::worktree_bar),

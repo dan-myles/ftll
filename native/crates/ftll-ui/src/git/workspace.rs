@@ -5,6 +5,7 @@
 //! Also the question a thread's delete asks when only it works in its worktree.
 
 use crate::i18n::Translate;
+use ftll_design::theme::brand;
 use rune::{Align, El, Side, Tx, col, el, memo, row, text_input};
 
 use super::{Menu, Picker, Remove};
@@ -19,8 +20,8 @@ pub const MENU_GLASS: &str = "git-menu-glass";
 pub const PICKER_GLASS: &str = "branch-picker-glass";
 pub const DIALOG_GLASS: &str = "worktree-dialog-glass";
 
-const PICKER_WIDTH: f32 = 340.0;
-const PICKER_ROWS: f32 = 320.0;
+const PICKER_WIDTH: f32 = 650.0;
+const PICKER_ROWS: f32 = 400.0;
 
 /// What the bar shows of git, hashed into its memo.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -127,18 +128,16 @@ pub fn control(th: &Theme, info: &BarInfo) -> El {
             } else {
                 &icon::FOLDER
             },
-            &info.workspace,
+            if info.worktree && !info.grouped {
+                th.tr("Worktree")
+            } else {
+                &info.workspace
+            },
             info.worktree && !info.grouped,
         )
         .on_press(|s: &mut State| s.open_workspace_menu())
     });
-    let mut out = row()
-        .key("git-control")
-        .gap(0.0)
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        .children(workspace);
+    let mut out = row().key("git-control").gap(0.0).center_y().shrink().min_w(0.0);
     if let Some(branch) = &info.branch {
         out = out.child(
             bar_button(
@@ -150,6 +149,22 @@ pub fn control(th: &Theme, info: &BarInfo) -> El {
                 true,
             )
             .on_press(|s: &mut State| s.open_branch_picker()),
+        );
+    }
+    out = out.children(workspace);
+    if info.worktree && !info.compact && !info.grouped {
+        return out.child(
+            theme::button(
+                th,
+                "worktree-open",
+                &localized!(th, "Open folder", "Abrir carpeta"),
+                Tone::Secondary,
+            )
+            .on_press(|s: &mut State| {
+                if !s.git.open || s.git.tab != super::Tab::Files {
+                    s.toggle_panel(super::Tab::Files);
+                }
+            }),
         );
     }
     let mut figures = Vec::new();
@@ -210,7 +225,9 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     if let Some(panel) = super::panel::overlay(s, th, window) {
         out.push(panel);
     }
-    if let Some(open) = s.git.menu {
+    if s.git.menu == Some(Menu::Workspace) && s.workspace_movable() {
+        out.push(workspace_choices(s, th, window));
+    } else if let Some(open) = s.git.menu {
         let th = glass::admitted(th, s.git.admission.menu);
         let (entries, anchor) = match open {
             Menu::Workspace => (workspace_entries(s), "git-control"),
@@ -225,12 +242,29 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
             admit_menu,
         ));
     }
-    if let Some(picker) = &s.git.picker {
-        out.push(branch_picker(s, th, picker));
+    if s.git.picker.is_some() || s.appearance.blur.holder() == Some(PICKER_GLASS) {
+        let th = glass::admitted(th, s.git.admission.picker);
+        let panel = s.git.picker.as_ref().map(|picker| {
+            let content = if picker.listing() {
+                branch_picker(&th, picker, window)
+            } else {
+                branch_sheet(s, &th, picker, window)
+            };
+            content
+                .key(PICKER_GLASS)
+                .on_mount(|s: &mut State, _: &mut Tx| admit_picker(s))
+                .modal(true, |s: &mut State| s.close_branch_picker())
+        });
+        out.push(
+            glass::float_layer(&th, "branch-choice", panel, |place| {
+                place.absolute(0., 0.).w_full().h_full().center()
+            })
+            .raise(),
+        );
     }
     let leaving = s.appearance.blur.holder() == Some(DIALOG_GLASS);
     if s.git.remove.is_some() || leaving {
-        out.push(remove_dialog(s, th));
+        out.push(remove_dialog(s, th, window));
     }
     out
 }
@@ -241,63 +275,123 @@ fn workspace_entries(s: &State) -> Vec<Entry<State>> {
         entries.extend(s.repositories().iter().map(|m| Entry::Heading(m.folder.clone())));
         return entries;
     }
-    let status = s.git_status();
-    let here = status.map(|st| st.workspace.clone());
-    let local = status.is_some_and(|st| !st.worktree);
-    if !s.workspace_movable() {
-        entries.push(Entry::Heading(
-            s.tr("A thread's workspace is set once it has messages. Start a new thread to work elsewhere.")
-                .into(),
-        ));
-        return entries;
-    }
-    let mark = |on: bool, label: &str| {
-        if on {
-            format!("{label}  ✓")
-        } else {
-            label.to_owned()
-        }
+    let reason = if !s.plain_draft()
+        && s.thread()
+            .is_some_and(|t| t.runs.is_empty() && t.items.is_empty())
+    {
+        localized!(
+            s,
+            "Remove the attached context before moving this draft.",
+            "Quita el contexto adjunto antes de mover este borrador."
+        )
+    } else {
+        s.tr("A thread's workspace is set once it has messages. Start a new thread to work elsewhere.")
+            .into()
     };
-    entries.push(Entry::item(
-        "workspace-local",
-        mark(local, s.tr("Current checkout")),
-        |s: &mut State, _: &mut Tx| {
-            if !s.git_status().is_some_and(|st| !st.worktree) {
-                s.move_workspace(ftll_protocol::WorkspaceChoice::Local);
-            }
-        },
-    ));
-    entries.push(Entry::item(
-        "workspace-new",
-        s.tr("New worktree"),
-        |s: &mut State, _: &mut Tx| {
-            s.move_workspace(ftll_protocol::WorkspaceChoice::NewWorktree { base: None });
-        },
-    ));
-    let mut others = s.git.worktrees.iter().filter(|w| !w.main).peekable();
-    if others.peek().is_some() {
-        entries.push(Entry::Separator);
-        entries.push(Entry::Heading(s.tr("Previous worktrees").into()));
-    }
-    for (i, w) in others.enumerate() {
-        let folder = w.path.rsplit('/').next().unwrap_or(&w.path).to_owned();
-        let label = match &w.branch {
-            Some(branch) => format!("{folder} ({branch})"),
-            None => folder,
-        };
-        let path = w.path.clone();
-        let current = here.as_deref() == Some(path.as_str());
-        entries.push(Entry::item(
-            format!("workspace-reuse-{i}"),
-            mark(current, &label),
-            move |s: &mut State, _: &mut Tx| {
-                if !current {
-                    s.move_workspace(ftll_protocol::WorkspaceChoice::Worktree { path: path.clone() });
-                }
-            },
-        ));
-    }
+    entries.push(Entry::Heading(reason));
     entries
+}
+
+fn workspace_choices(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    use ftll_protocol::WorkspaceChoice;
+    let th = &glass::admitted(th, s.git.admission.menu);
+    let main = s.git.worktrees.iter().find(|w| w.main);
+    let status = s.git_status();
+    let local = status.is_some_and(|st| !st.worktree);
+    let base = main
+        .and_then(|w| w.branch.as_deref())
+        .or_else(|| status.filter(|_| local)?.branch.as_deref())
+        .unwrap_or("HEAD");
+    let path = main
+        .map(|w| w.path.as_str())
+        .or_else(|| status.filter(|_| local).map(|st| st.workspace.as_str()))
+        .unwrap_or("");
+    let mut list = col()
+        .w_full()
+        .child(heading(th, &localized!(th, "New thread", "Hilo nuevo")))
+        .child(
+            option(
+                th,
+                "workspace-new",
+                th.tr("New worktree"),
+                &localized!(th, "Start from {base}", "Partir de {base}"),
+                &icon::GIT_FORK,
+                false,
+            )
+            .on_press(|s: &mut State| s.move_workspace(WorkspaceChoice::NewWorktree { base: None })),
+        )
+        .child(
+            option(
+                th,
+                "workspace-local",
+                th.tr("Local checkout"),
+                path,
+                &icon::FOLDER,
+                local,
+            )
+            .on_press(move |s: &mut State| {
+                if local {
+                    close_menu(s)
+                } else {
+                    s.move_workspace(WorkspaceChoice::Local)
+                }
+            }),
+        );
+    for (i, w) in s.git.worktrees.iter().filter(|w| !w.main).enumerate() {
+        let path = w.path.clone();
+        let current = status.is_some_and(|st| st.workspace == path);
+        list = list.child(
+            option(
+                th,
+                &format!("workspace-reuse-{i}"),
+                &localized!(th, "Existing worktree", "Árbol de trabajo existente"),
+                w.branch.as_deref().unwrap_or(&path),
+                &icon::GIT_FORK,
+                current,
+            )
+            .on_press(move |s: &mut State| {
+                if current {
+                    close_menu(s)
+                } else {
+                    s.move_workspace(WorkspaceChoice::Worktree { path: path.clone() })
+                }
+            }),
+        );
+    }
+    list = list.child(
+        option(
+            th,
+            "git-repositories",
+            &localized!(th, "Repositories", "Repositorios"),
+            "",
+            &icon::FOLDER,
+            false,
+        )
+        .on_press(|s: &mut State| s.open_repositories()),
+    );
+    glass::menu(
+        th,
+        col()
+            .key(MENU_GLASS)
+            .role("menu")
+            .w(440_f32.min(window.0 - 32.))
+            .padding(12.),
+    )
+    .child(
+        col()
+            .key("workspace-choices")
+            .w_full()
+            .max_h((window.1 - 140.).min(470.))
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(list),
+    )
+    .motion(motion::FLOAT_IN)
+    .transition(motion::float_in(th))
+    .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
+    .on_mount(|s: &mut State, _: &mut Tx| admit_menu(s))
+    .anchored_fit("git-control", Side::Bottom, Align::Start, space::X1)
+    .raise()
+    .modal(true, close_menu)
 }
 
 fn repositories(s: &State) -> Entry<State> {
@@ -385,11 +479,59 @@ fn turn_entries(s: &State) -> Vec<Entry<State>> {
     entries
 }
 
-/// Arrows, Return and Escape in the picker's field drive its list.
-fn picker_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+fn heading(th: &Theme, label: &str) -> El {
+    text::line(th, label, text::TIME)
+        .color(th.ink2)
+        .px(10.)
+        .pt(12.)
+        .pb(6.)
+}
+
+fn option(
+    th: &Theme,
+    key: &str,
+    label: &str,
+    detail: &str,
+    glyph: &'static rune::Icon,
+    selected: bool,
+) -> El {
+    let p = brand::palette(th);
+    let item = row()
+        .key(key.to_owned())
+        .role("option")
+        .label(label)
+        .a11y_selected(selected)
+        .focusable(true)
+        .hit()
+        .w_full()
+        .px(12.)
+        .py(10.)
+        .gap(12.)
+        .center_y()
+        .radius(brand::RADIUS_CARD);
+    let item = if selected {
+        item.fill(p.input)
+    } else {
+        motion::hover(item, p.input)
+    };
+    item.child(icon::small(glyph, p.muted_foreground)).child(
+        col()
+            .gap(1.)
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .child(text::clipped(th, label, text::TURN_TITLE).color(p.foreground))
+            .children(
+                (!detail.is_empty())
+                    .then(|| text::clipped(th, detail, text::TURN_DETAIL).color(p.muted_foreground)),
+            ),
+    )
+}
+
+fn picker_key(s: &mut State, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     match key.key {
-        rune::Key::Down => s.picker_move(1),
-        rune::Key::Up => s.picker_move(-1),
+        rune::Key::Down => s.picker_move(1, tx),
+        rune::Key::Up => s.picker_move(-1, tx),
         rune::Key::Enter => s.picker_pick(),
         rune::Key::Escape => s.close_branch_picker(),
         _ => return false,
@@ -397,30 +539,29 @@ fn picker_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
-/// Whether the picker offers to make a branch named by its query.
-pub fn creatable(picker: &Picker) -> bool {
-    let query = picker.query.text.trim();
-    !query.is_empty() && !picker.refs.iter().any(|r| r.name == query)
-}
-
-fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
-    let th = glass::admitted(th, s.git.admission.picker);
-    let th = &th;
-    let field = text_input(&picker.query, th.text(text::UI))
+fn branch_picker(th: &Theme, picker: &Picker, window: (f32, f32)) -> El {
+    let p = brand::palette(th);
+    let prompt = if picker.choosing_base {
+        localized!(th, "Start from", "Partir de")
+    } else {
+        localized!(th, "Find a branch", "Buscar una rama")
+    };
+    let field = text_input(&picker.query, th.text(text::REPLY))
         .key("branch-query")
-        .label(th.tr("Find or make a branch"))
-        .placeholder(th.tr("Find or make a branch"), th.ink3)
+        .label(prompt.clone())
+        .placeholder(prompt, th.ink3)
         .color(th.ink)
-        .grow(1.0)
+        .grow(1.)
         .shrink()
-        .min_w(0.0)
-        .h(size::CONTROL)
-        .px(space::X2)
+        .min_w(0.)
+        .h(44.)
+        .py(10.5)
         .on_edit(|s: &mut State| match &mut s.git.picker {
-            Some(picker) => &mut picker.query,
+            Some(p) => &mut p.query,
             None => &mut s.git.scratch,
         })
         .single_line()
+        .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("branch-query", false))
         .on_input_key(picker_key);
     let version = {
         use std::hash::{Hash, Hasher};
@@ -432,61 +573,141 @@ fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
             picker.truncated,
             &picker.answered,
             &picker.query.text,
+            picker.choosing_base,
             theme::key(th),
         )
             .hash(&mut h);
         h.finish()
     };
-    let list = memo("branch-list", version, || rows(th, picker));
     glass::menu(
         th,
         col()
-            .key(PICKER_GLASS)
             .role("dialog")
             .label(th.tr("Branches"))
-            .w(PICKER_WIDTH)
-            .padding(space::X1 + 1.0)
-            .gap(space::X1),
+            .w(PICKER_WIDTH.min(window.0 - 40.))
+            .padding(16.),
     )
-    .motion(motion::FLOAT_IN)
-    .transition(motion::float_in(th))
-    .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
-    .on_mount(|s: &mut State, _: &mut Tx| admit_picker(s))
-    .anchored_fit("git-branch", Side::Bottom, Align::Start, space::X1)
-    .raise()
-    .modal(true, |s: &mut State| s.close_branch_picker())
     .child(
-        glass::well(th, row().key("branch-field").w_full().center_y(), radius::CONTROL)
+        row()
+            .key("branch-field")
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .h(46.)
+            .px(14.)
+            .fill(p.well)
+            .border(1., p.input)
+            .radius(brand::RADIUS_FIELD)
+            .child(icon::small(&icon::SEARCH, th.ink2))
             .child(field)
             .children(crate::search::clear_button(
                 th,
                 "branch-query",
                 &picker.query,
                 |s| {
-                    if let Some(picker) = &mut s.git.picker {
-                        picker.query = Default::default();
-                        picker.cursor = 0;
+                    if let Some(p) = &mut s.git.picker {
+                        p.query = Default::default();
+                        p.cursor = 0;
                     }
                 },
-            )),
+            ))
+            .child(text::line(th, "Esc", text::TURN_META).color(th.ink2)),
     )
-    .child(list)
+    .child(
+        col()
+            .key("branch-scroll")
+            .w_full()
+            .max_h(PICKER_ROWS.min((window.1 - 210.).max(70.)))
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(memo("branch-list", version, || rows(th, picker))),
+    )
+    .children(create_row(th, picker))
+    .child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .mt(9.)
+            .pt(12.)
+            .px(10.)
+            .border_sides(glass::TOP, p.border)
+            .child(
+                text::line(th, localized!(th, "↑ ↓ Navigate", "↑ ↓ Navegar"), text::TURN_META).color(th.ink2),
+            )
+            .child(text::line(th, localized!(th, "↵ Open", "↵ Abrir"), text::TURN_META).color(th.ink2)),
+    )
+}
+
+fn branch_detail(th: &Theme, r: &ftll_protocol::git::GitRef) -> String {
+    if r.current {
+        return localized!(th, "Current worktree", "Árbol de trabajo actual");
+    }
+    if let Some(path) = &r.worktree {
+        return localized!(th, "Checked out in {path}", "En uso en {path}");
+    }
+    let Some(t) = r.tracking else {
+        return r
+            .upstream
+            .clone()
+            .or_else(|| r.remote.clone())
+            .unwrap_or_default();
+    };
+    let (a, b) = (t.ahead, t.behind);
+    match (a, b) {
+        (0, 0) => localized!(th, "Up to date", "Al día"),
+        (1, 0) => localized!(th, "1 commit ahead", "1 commit por delante"),
+        (_, 0) => localized!(th, "{a} commits ahead", "{a} commits por delante"),
+        (0, 1) => localized!(th, "1 commit behind", "1 commit por detrás"),
+        (0, _) => localized!(th, "{b} commits behind", "{b} commits por detrás"),
+        _ => localized!(th, "{a} ahead, {b} behind", "{a} por delante, {b} por detrás"),
+    }
+}
+
+fn create_row(th: &Theme, picker: &Picker) -> Option<El> {
+    if picker.creatable() && !picker.failed && picker.answered.as_deref() == Some(picker.query.text.trim()) {
+        let name = picker.query.text.trim();
+        let label = if name.is_empty() {
+            localized!(th, "Create branch…", "Crear rama…")
+        } else {
+            localized!(th, "Create branch {name}", "Crear rama {name}")
+        };
+        Some(
+            option(
+                th,
+                "branch-create",
+                &label,
+                "",
+                &icon::PLUS,
+                picker.cursor == picker.refs.len(),
+            )
+            .on_press(|s: &mut State| s.begin_branch()),
+        )
+    } else {
+        None
+    }
 }
 
 fn rows(th: &Theme, picker: &Picker) -> El {
-    let mut list = col().key("branch-list").w_full();
-    let stale = picker.answered.as_deref() != Some(picker.query.text.trim());
-    if !stale && picker.failed {
+    let mut list = col().key("branch-rows").w_full();
+    if picker.answered.as_deref() != Some(picker.query.text.trim()) {
+        return list.child(
+            text::line(th, th.tr("Loading branches"), text::ACTIVITY)
+                .key("branch-empty")
+                .color(th.ink2)
+                .padding(12.),
+        );
+    }
+    if picker.failed {
         return list.child(
             row()
                 .w_full()
                 .center_y()
-                .gap(space::X2)
-                .px(space::X2)
+                .padding(12.)
+                .gap(8.)
                 .child(
-                    text::clipped(th, th.tr("Couldn’t load branches."), text::UI)
+                    text::clipped(th, th.tr("Couldn’t load branches."), text::ACTIVITY)
                         .color(th.ink2)
-                        .grow(1.0)
+                        .grow(1.)
                         .shrink(),
                 )
                 .child(
@@ -499,182 +720,369 @@ fn rows(th: &Theme, picker: &Picker) -> El {
                 ),
         );
     }
-    if stale || (picker.refs.is_empty() && !creatable(picker)) {
-        let fact = if stale {
-            th.tr("Loading branches")
-        } else {
-            th.tr("No branches found")
-        };
-        return list.child(
-            text::line(th, fact, text::UI)
-                .key("branch-empty")
-                .color(th.ink3)
-                .px(space::X2 + 2.0)
-                .py(space::X2),
-        );
-    }
-    let mut rows = col().key("branch-rows").w_full();
+    let mut remote = None;
     for (i, r) in picker.refs.iter().enumerate() {
-        let mut badges = Vec::new();
-        if r.current {
-            badges.push(th.tr("current"));
+        let group = r.remote.is_some();
+        if remote != Some(group) {
+            list = list.child(heading(th, if group { th.tr("Remote") } else { th.tr("Local") }));
+            remote = Some(group);
         }
-        if r.worktree.is_some() {
-            badges.push(th.tr("worktree"));
-        }
-        if r.remote.is_some() {
-            badges.push(th.tr("remote"));
-        }
-        let name = r.name.clone();
-        let item = row()
-            .key(format!("branch-{i}"))
-            .role("option")
-            .label(r.name.clone())
-            .a11y_selected(i == picker.cursor)
-            .focusable(true)
-            .hit()
-            .w_full()
-            .h(size::ROW)
-            .px(space::X2 + 2.0)
-            .gap(space::X2)
-            .center_y()
-            .radius(radius::CONTROL);
-        let item = if i == picker.cursor {
-            item.fill(th.hover)
-        } else {
-            motion::hover(item, th.hover)
-        };
-        rows = rows.child(
-            item.child(
-                text::clipped(th, r.name.clone(), text::CODE)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            )
-            .child(text::line(th, badges.join(" · "), text::FIGURE).color(th.ink3))
-            .on_press(move |s: &mut State| s.switch_branch(name.clone())),
-        );
-    }
-    if creatable(picker) {
-        let i = picker.refs.len();
-        let name = picker.query.text.trim().to_owned();
-        let item = row()
-            .key("branch-create")
-            .role("option")
-            .label(localized!(th, "Create branch {name}", "Crear rama {name}"))
-            .a11y_selected(i == picker.cursor)
-            .focusable(true)
-            .hit()
-            .w_full()
-            .h(size::ROW)
-            .px(space::X2 + 2.0)
-            .gap(space::X2)
-            .center_y()
-            .radius(radius::CONTROL);
-        let item = if i == picker.cursor {
-            item.fill(th.hover)
-        } else {
-            motion::hover(item, th.hover)
-        };
-        rows = rows.child(
-            item.child(text::line(th, th.tr("Create branch"), text::UI).color(th.ink2))
-                .child(
-                    text::clipped(th, name.clone(), text::CODE)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
-                )
-                .on_press(move |s: &mut State| s.create_branch(name.clone())),
-        );
-    }
-    list = list.child(
-        col()
-            .key("branch-scroll")
-            .w_full()
-            .max_h(PICKER_ROWS)
-            .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(rows),
-    );
-    if picker.truncated {
         list = list.child(
-            text::line(th, th.tr("Type to narrow the list"), text::FIGURE)
-                .key("branch-more")
-                .color(th.ink3)
-                .px(space::X2 + 2.0)
-                .py(space::X1),
+            option(
+                th,
+                &format!("branch-{i}"),
+                &r.name,
+                &branch_detail(th, r),
+                &icon::GIT_BRANCH,
+                i == picker.cursor,
+            )
+            .children(r.current.then(|| icon::small(&icon::CHECK, th.ink)))
+            .on_press(move |s: &mut State| s.select_ref(i)),
         );
+    }
+    if !picker.creatable() && picker.refs.is_empty() {
+        list = list.child(heading(th, th.tr("No branches found")));
+    }
+    if picker.truncated {
+        list = list.child(heading(th, th.tr("Type to narrow the list")).key("branch-more"));
     }
     list
 }
 
-fn remove_dialog(s: &State, th: &Theme) -> El {
-    let th = glass::admitted(th, s.git.admission.dialog);
-    let th = &th;
-    let panel = s.git.remove.as_ref().map(|remove| {
-        let (title, body, actions) = match remove {
-            Remove::Ask { path, .. } => (
-                th.tr("Delete the worktree too?").to_owned(),
-                localized!(
-                    th,
-                    "This thread is the only one in the worktree at {path}. Its branch stays either way.",
-                    "Solo este hilo usa el árbol de trabajo de {path}. La rama se conservará en ambos casos."
-                ),
-                Some((th.tr("Delete worktree"), false)),
+fn check(th: &Theme, key: &str, label: &str, checked: bool) -> El {
+    let p = brand::palette(th);
+    let mut square = row()
+        .w(16.)
+        .h(16.)
+        .center()
+        .radius(radius::CHECKBOX)
+        .border(1., p.input);
+    if checked {
+        square = square
+            .fill(p.foreground)
+            .child(icon::small(&icon::CHECK, p.background));
+    }
+    row()
+        .key(key.to_owned())
+        .role("checkbox")
+        .checked(checked)
+        .label(label)
+        .focusable(true)
+        .hit()
+        .center_y()
+        .gap(10.)
+        .child(square)
+        .child(text::line(th, label, text::ACTIVITY).color(p.foreground))
+}
+
+fn footer(th: &Theme) -> El {
+    row()
+        .w_full()
+        .border_sides(glass::TOP, th.line)
+        .gap(9.)
+        .pt(18.)
+        .center_y()
+        .child(el().grow(1.))
+}
+
+fn sheet(th: &Theme, window: (f32, f32), key: &str, title: &str) -> El {
+    col()
+        .key(key.to_owned())
+        .role("dialog")
+        .label(title)
+        .w(568_f32.min(window.0 - 40.))
+        .padding(28.)
+        .gap(21.)
+        .child(text::para(th, title, text::IMAGE_TITLE).color(th.ink))
+}
+
+fn branch_sheet(s: &State, th: &Theme, picker: &Picker, window: (f32, f32)) -> El {
+    let p = brand::palette(th);
+    let cancel = theme::button(th, "branch-cancel", th.tr("Cancel"), Tone::Quiet)
+        .on_press(|s: &mut State| s.close_branch_picker());
+    let branch = s
+        .git_status()
+        .and_then(|st| st.branch.as_deref())
+        .unwrap_or("HEAD");
+    let (mut body, action, label) = if let Some(target) = &picker.blocked {
+        let title = localized!(th, "Couldn’t switch branches", "No se pudo cambiar de rama");
+        let reason = match picker.edits.files.first() {
+            Some((path, ..)) if picker.edits.count == 1 => localized!(
+                th,
+                "You have local edits to {path}. Commit or stash them before switching to {target}.",
+                "Hay cambios locales en {path}. Confírmalos o guárdalos antes de cambiar a {target}."
             ),
-            Remove::Dirty { path, .. } => (
-                th.tr("The worktree has uncommitted changes").to_owned(),
-                localized!(
-                    th,
-                    "Deleting {path} discards them. This can't be undone.",
-                    "Al eliminar {path} se perderán. Esta acción no se puede deshacer."
-                ),
-                Some((th.tr("Discard and delete"), true)),
+            _ => localized!(
+                th,
+                "Commit or stash your local edits before switching to {target}.",
+                "Confirma o guarda los cambios locales antes de cambiar a {target}."
             ),
-            Remove::Removing { path, .. } => (th.tr("Deleting the worktree").to_owned(), path.clone(), None),
         };
-        let mut buttons = parts::sheet_actions(th);
-        if let Some((yes, _)) = actions {
-            buttons = buttons
-                .child(
-                    theme::button_keys(
-                        th,
-                        "worktree-cancel",
-                        th.tr("Cancel"),
-                        Tone::Quiet,
-                        Keys::Text("esc"),
-                    )
-                    .on_press(|s: &mut State| s.cancel_remove()),
+        let body = sheet(th, window, "branch-conflict", &title)
+            .child(text::para(th, reason, text::REPLY).color(p.foreground))
+            .child(
+                row()
+                    .center_y()
+                    .gap(8.)
+                    .child(icon::small(&icon::GIT_BRANCH, th.ink2))
+                    .child(text::clipped(th, branch, brand::CODE).color(th.ink).shrink()),
+            );
+        (
+            body,
+            "branch-review",
+            localized!(th, "Review changes", "Revisar cambios"),
+        )
+    } else {
+        let draft = picker.draft.as_ref().expect("creating a branch");
+        let title = localized!(th, "Create branch", "Crear rama");
+        let name = localized!(th, "Branch name", "Nombre de la rama");
+        let start = localized!(th, "Start from", "Partir de");
+        let well = || {
+            row()
+                .w_full()
+                .h(44.)
+                .px(14.)
+                .center_y()
+                .gap(12.)
+                .fill(p.well)
+                .border(1., p.input)
+                .radius(brand::RADIUS_FIELD)
+        };
+        let field = text_input(&draft.name, th.text(text::ACTIVITY.mono()))
+            .key("branch-name")
+            .label(name.clone())
+            .color(th.ink)
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .h(42.)
+            .py(10.5)
+            .single_line()
+            .on_edit(
+                |s: &mut State| match s.git.picker.as_mut().and_then(|p| p.draft.as_mut()) {
+                    Some(d) => &mut d.name,
+                    None => &mut s.git.scratch,
+                },
+            )
+            .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("branch-name", false))
+            .on_input_key(picker_key);
+        let body = sheet(th, window, "branch-form", &title)
+            .child(
+                col()
+                    .gap(8.)
+                    .child(text::line(th, name, text::LIST_STRONG).color(th.ink))
+                    .child(well().child(field)),
+            )
+            .child(
+                col()
+                    .gap(8.)
+                    .child(text::line(th, start.clone(), text::LIST_STRONG).color(th.ink))
+                    .child(
+                        well()
+                            .key("branch-base")
+                            .role("button")
+                            .label(start)
+                            .hit()
+                            .focusable(true)
+                            .child(
+                                text::clipped(th, draft.from.as_deref().unwrap_or(branch), text::ACTIVITY)
+                                    .color(th.ink)
+                                    .grow(1.)
+                                    .shrink(),
+                            )
+                            .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
+                            .on_press(|s: &mut State| s.choose_base()),
+                    ),
+            )
+            .child(
+                check(
+                    th,
+                    "branch-switch",
+                    &localized!(th, "Switch to the new branch", "Cambiar a la rama nueva"),
+                    draft.switch,
                 )
-                .child(
-                    theme::button(th, "worktree-keep", th.tr("Keep worktree"), Tone::Secondary)
-                        .on_press(|s: &mut State| s.keep_worktree()),
-                )
-                .child(
-                    theme::button(th, "worktree-delete", yes, Tone::Secondary)
-                        .on_press(|s: &mut State| s.delete_worktree()),
-                );
-        }
+                .on_press(|s: &mut State| {
+                    if let Some(d) = s.git.picker.as_mut().and_then(|p| p.draft.as_mut()) {
+                        d.switch = !d.switch;
+                    }
+                }),
+            );
+        (body, "branch-confirm", title)
+    };
+    let disabled = picker.checkout.is_some()
+        || (picker.blocked.is_none()
+            && picker
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.name.text.trim().is_empty()));
+    body = body.child(
+        footer(th).child(cancel).child(
+            theme::button_keys(th, action, &label, Tone::Primary, Keys::Return)
+                .disabled(disabled)
+                .on_press(|s: &mut State| s.picker_pick()),
+        ),
+    );
+    glass::sheet(th, el()).child(body)
+}
+
+fn remove_dialog(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let th = &glass::admitted(th, s.git.admission.dialog);
+    let panel = s.git.remove.as_ref().map(|remove| {
+        let body = match remove {
+            Remove::Ask { path, .. } => remove_question(s, th, window, path),
+            Remove::Removing { path, .. } => worktree_sheet(th, window, th.tr("Deleting the worktree"))
+                .child(text::clipped(th, path, brand::CODE).color(th.ink2)),
+            Remove::Dirty { .. } => dirty_worktree(s, th, window),
+        };
         glass::sheet(
             th,
             el().key(DIALOG_GLASS)
                 .on_mount(|s: &mut State, _: &mut Tx| admit_dialog(s)),
         )
-        .child(
-            col()
-                .key("worktree-dialog")
-                .role("dialog")
-                .label(title.clone())
-                .w(size::DIALOG)
-                .padding(space::X6)
-                .gap(space::X3)
-                .modal(true, |s: &mut State| s.cancel_remove())
-                .child(text::para(th, title, text::TITLE).color(th.ink))
-                .child(text::para(th, body, text::READ).color(th.ink2))
-                .child(buttons),
-        )
+        .child(body)
     });
     glass::float_layer(th, "worktree-question", panel, |place| {
-        place.absolute(0.0, 0.0).w_full().h_full().center()
+        place.absolute(0., 0.).w_full().h_full().center()
     })
     .raise()
+}
+
+fn worktree_sheet(th: &Theme, window: (f32, f32), title: &str) -> El {
+    sheet(th, window, "worktree-dialog", title).modal(true, |s: &mut State| s.cancel_remove())
+}
+
+fn cancel_remove(th: &Theme) -> El {
+    theme::button(th, "worktree-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::cancel_remove)
+}
+
+fn remove_question(s: &State, th: &Theme, window: (f32, f32), path: &str) -> El {
+    let p = brand::palette(th);
+    let title = localized!(th, "Remove this worktree?", "¿Eliminar este árbol de trabajo?");
+    let body = localized!(
+        th,
+        "This is the only thread using the worktree. Choose whether to keep the folder when you delete the thread.",
+        "Solo este hilo usa el árbol de trabajo. Elige si quieres conservar la carpeta al eliminar el hilo."
+    );
+    let toggle = localized!(
+        th,
+        "Remove the worktree too",
+        "Eliminar también el árbol de trabajo"
+    );
+    let key = if s.git.remove_folder {
+        "worktree-delete"
+    } else {
+        "worktree-keep"
+    };
+    let confirm = theme::button_keys(th, key, th.tr("Delete thread"), Tone::Primary, Keys::Return)
+        .on_press(State::confirm_worktree);
+    worktree_sheet(th, window, &title)
+        .child(text::para(th, body, text::REPLY).color(p.foreground))
+        .child(
+            col()
+                .w_full()
+                .fill(p.well)
+                .border(1., p.border)
+                .radius(brand::RADIUS_FIELD)
+                .py(14.)
+                .px(16.)
+                .child(text::clipped(th, path, brand::CODE).color(p.foreground)),
+        )
+        .child(
+            check(th, "worktree-toggle", &toggle, s.git.remove_folder)
+                .on_press(|s: &mut State| s.git.remove_folder = !s.git.remove_folder),
+        )
+        .child(footer(th).child(cancel_remove(th)).child(confirm))
+}
+
+fn dirty_worktree(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let p = brand::palette(th);
+    let title = localized!(th, "Keep local changes?", "¿Conservar los cambios locales?");
+    let edits = &s.git.remove_edits;
+    let count = match edits.count {
+        0 => localized!(
+            th,
+            "This worktree has uncommitted changes",
+            "Hay cambios sin confirmar"
+        ),
+        1 => localized!(
+            th,
+            "1 file has uncommitted changes",
+            "1 archivo tiene cambios sin confirmar"
+        ),
+        n => localized!(
+            th,
+            "{n} files have uncommitted changes",
+            "{n} archivos tienen cambios sin confirmar"
+        ),
+    };
+    let warning = localized!(
+        th,
+        "Removing the worktree will discard these edits.",
+        "Si eliminas el árbol de trabajo, se perderán estos cambios."
+    );
+    let mut files = col().w_full();
+    for (i, (path, adds, dels)) in edits.files.iter().enumerate() {
+        files = files.child(
+            row()
+                .key(format!("worktree-edit-{i}"))
+                .w_full()
+                .h(70.)
+                .border_sides(glass::TOP, p.border)
+                .gap(10.)
+                .center_y()
+                .child(
+                    text::clipped(th, path, text::TURN_TITLE)
+                        .color(p.foreground)
+                        .grow(1.)
+                        .shrink(),
+                )
+                .child(text::line(th, format!("+{adds}"), brand::CODE).color(p.live))
+                .child(text::line(th, format!("−{dels}"), brand::CODE).color(p.destructive)),
+        );
+    }
+    if edits.count > edits.files.len() {
+        let n = edits.count - edits.files.len();
+        files = files.child(heading(th, &localized!(th, "{n} more files", "{n} archivos más")));
+    }
+    let changed = (!edits.files.is_empty()).then(|| {
+        col()
+            .key("worktree-edits")
+            .w_full()
+            .max_h((window.1 - 340.).clamp(70., 280.))
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(files)
+    });
+    let discard = theme::button(
+        th,
+        "worktree-delete",
+        th.tr("Discard and delete"),
+        Tone::Destructive,
+    )
+    .on_press(State::delete_worktree);
+    let keep = theme::button_keys(
+        th,
+        "worktree-keep",
+        th.tr("Keep worktree"),
+        Tone::Primary,
+        Keys::Return,
+    )
+    .on_press(State::keep_worktree);
+    worktree_sheet(th, window, &title)
+        .child(
+            row()
+                .w_full()
+                .border_sides(glass::TOP, p.border)
+                .gap(14.)
+                .pt(18.)
+                .child(parts::lamp(th, parts::Lamp::Signal, 7.))
+                .child(
+                    col()
+                        .gap(3.)
+                        .shrink()
+                        .child(text::para(th, count, text::TURN_TITLE).color(p.foreground))
+                        .child(text::para(th, warning, text::ACTIVITY).color(p.muted_foreground)),
+                ),
+        )
+        .children(changed)
+        .child(footer(th).child(discard).child(cancel_remove(th)).child(keep))
 }
