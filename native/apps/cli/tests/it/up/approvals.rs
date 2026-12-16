@@ -190,7 +190,7 @@ async fn review_project_and_private_input() {
     let root = temp.path().canonicalize().unwrap();
     let (_commander, _sat, mut app, addr) = fleet(&root).await;
     let folder = root.join("garden");
-    std::fs::create_dir(&folder).unwrap();
+    super::git::git(&root, &["init", "-q", "-b", "main", "garden"]);
     std::fs::write(folder.join("opencode.json"), "{}").unwrap();
     let garden = project(&mut app, &folder).await;
     let mut desktop = open_desktop(&root, addr).await;
