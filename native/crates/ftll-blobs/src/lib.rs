@@ -1,4 +1,5 @@
-//! Blobs: content-addressed files, `<dir>/<sha256>`, moved on lanes.
+//! Blobs: content-addressed files, `<dir>/<sha256>`, moved on lanes. The commander and every
+//! satellite keep their blobs in one of these stores.
 //!
 //! `blob.get` opens a lane, answers with its ticket, and sends the file once the client accepts.
 //! `blob.put` accepts the client's lane, writes the bytes to a temporary file while hashing them,
@@ -6,12 +7,12 @@
 //! ([`BlobId`]), so no client path ever reaches the filesystem. Files are read and written through
 //! `tokio::fs`, which keeps blocking calls off the runtime's workers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ftll_link::{IncomingRequest, Lane, LaneReceiver, Link, LinkError};
 use ftll_protocol::lane::{BlobId, LaneKind, LaneTicket, MAX_BLOB};
-use ftll_protocol::{ErrorCode, Reply, RpcError};
+use ftll_protocol::{ClientRequest, ErrorCode, Reply, Request, RequestId, RpcError};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -19,6 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const READ_CHUNK: usize = 256 * 1024;
 /// How long a finished side waits for the other side to end its direction of the lane.
 const LINGER: Duration = Duration::from_secs(10);
+/// How long another machine gets to start answering a blob request, plus a second per megabyte.
+const LINK_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 pub struct Blobs {
@@ -52,6 +55,62 @@ impl Blobs {
         sweep(&self.dir.join("tmp"))
     }
 
+    /// Whether the blob is here. Blocking.
+    pub fn has(&self, blob: &BlobId) -> bool {
+        self.path(blob).is_file()
+    }
+
+    /// Stores `bytes`, returning their id. Blocking; for tests and small local writes.
+    pub fn store(&self, bytes: &[u8]) -> std::io::Result<BlobId> {
+        let blob = BlobId::parse(&hex(&Sha256::digest(bytes))).expect("a sha-256 digest");
+        if !self.has(&blob) {
+            std::fs::create_dir_all(self.dir.join("tmp"))?;
+            let temp = self.staging(blob.as_str());
+            std::fs::write(&temp, bytes)?;
+            std::fs::rename(&temp, self.path(&blob))?;
+        }
+        Ok(blob)
+    }
+
+    /// A file to fill and then [`Blobs::store_file`]: under the store's `tmp`, so a crash leaves
+    /// nothing a sweep doesn't remove.
+    pub fn staged_file(&self, what: &str) -> std::io::Result<PathBuf> {
+        std::fs::create_dir_all(self.dir.join("tmp"))?;
+        Ok(self.staging(what))
+    }
+
+    /// Moves `file` (from [`Blobs::staged_file`]) into the store, hashing it as it reads, and
+    /// returns its id and size. Blocking.
+    pub fn store_file(&self, file: &Path) -> std::io::Result<(BlobId, u64)> {
+        use std::io::Read;
+        let mut reader = std::fs::File::open(file)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; READ_CHUNK];
+        let mut size = 0u64;
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            size += read as u64;
+            hasher.update(&buffer[..read]);
+        }
+        let blob = BlobId::parse(&hex(&hasher.finalize())).expect("a sha-256 digest");
+        if self.has(&blob) {
+            std::fs::remove_file(file)?;
+        } else {
+            std::fs::rename(file, self.path(&blob))?;
+        }
+        Ok((blob, size))
+    }
+
+    /// A unique name under the store's `tmp`, starting with `what`.
+    fn staging(&self, what: &str) -> PathBuf {
+        self.dir
+            .join("tmp")
+            .join(format!("{what}.{}", uuid::Uuid::new_v4().simple()))
+    }
+
     // Loadouts
     /// Takes the blob on the lane of `ticket`, which the other side of `link` opened, and stores
     /// it once its size and SHA-256 match: how a satellite fetches a skill file its commander
@@ -71,6 +130,71 @@ impl Blobs {
         }
         let lane = link.accept_lane(ticket).await.map_err(from_link)?;
         self.receive(lane, blob, size).await
+    }
+
+    /// Takes `blob` from `lane`, which another side opened, and stores it once its size and hash
+    /// match.
+    pub async fn take(&self, lane: Lane, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+        self.receive(lane, blob, size).await
+    }
+
+    /// Fetches `blob` from the machine on `link` into this store, checking its size and hash.
+    pub async fn fetch_from(&self, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+        let request = ClientRequest::new(
+            RequestId(format!("blob-{}", uuid::Uuid::new_v4().simple())),
+            Request::BlobGet { blob: blob.clone() },
+        );
+        let wait = LINK_WAIT + Duration::from_secs(size / 1_000_000);
+        let reply: Reply = tokio::time::timeout(wait, link.request(&request))
+            .await
+            .map_err(|_| RpcError::new(ErrorCode::Unreachable, "the machine didn't answer in time"))?
+            .map_err(from_link)?;
+        let Reply::Blob { ticket, size: sent } = reply else {
+            return Err(internal(
+                "the machine answered a blob request with something else",
+            ));
+        };
+        if sent != size {
+            return Err(internal(format!("blob {blob} is {sent} bytes, not {size}")));
+        }
+        let lane = link.accept_lane(&ticket).await.map_err(from_link)?;
+        tokio::time::timeout(wait, self.take(lane, blob, size))
+            .await
+            .map_err(|_| RpcError::new(ErrorCode::Unreachable, "the blob took too long"))?
+    }
+
+    /// Sends `blob` from this store to the machine on `link`.
+    pub async fn push_to(&self, link: &Link, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+        let file = tokio::fs::File::open(self.path(blob)).await.map_err(internal)?;
+        let (ticket, pending) = link.open_lane(LaneKind::Blob, Some(size)).map_err(from_link)?;
+        let request = ClientRequest::new(
+            RequestId(format!("blob-{}", uuid::Uuid::new_v4().simple())),
+            Request::BlobPut {
+                blob: blob.clone(),
+                size,
+                ticket,
+            },
+        );
+        let wait = LINK_WAIT + Duration::from_secs(size / 1_000_000);
+        let reply = link.request::<_, Reply>(&request);
+        let send = async {
+            let lane = pending.accepted().await?;
+            send_file(lane, file, size).await
+        };
+        // The reply decides: the machine may answer without reading (it has the blob already).
+        let outcome = tokio::time::timeout(wait, async {
+            tokio::select! {
+                replied = reply => replied.map(|_| ()).map_err(from_link),
+                _ = async {
+                    if let Err(error) = send.await {
+                        tracing::debug!(%error, "a blob's send ended early");
+                    }
+                    std::future::pending::<()>().await
+                } => unreachable!(),
+            }
+        })
+        .await;
+        outcome.map_err(|_| RpcError::new(ErrorCode::Unreachable, "the blob took too long"))?
     }
 
     /// Answers `request` with a lane ticket, then sends the blob on it. Returns at once.
@@ -151,9 +275,7 @@ impl Blobs {
         tx.finish().map_err(from_link)?;
         let staging = self.dir.join("tmp");
         tokio::fs::create_dir_all(&staging).await.map_err(internal)?;
-        let temp = Staged(Some(
-            staging.join(format!("{blob}.{}", uuid::Uuid::new_v4().simple())),
-        ));
+        let temp = Staged(Some(self.staging(blob.as_str())));
         let path = temp.0.clone().expect("staged");
         write_verified(&mut rx, &path, blob, size).await?;
         tokio::fs::rename(&path, self.path(blob))
@@ -245,7 +367,9 @@ async fn write_verified(
     Ok(())
 }
 
-async fn send_file(lane: Lane, mut file: tokio::fs::File, size: u64) -> Result<(), LinkError> {
+/// Sends `size` bytes of `file` on `lane`, then waits briefly for the other side to end its
+/// direction.
+pub async fn send_file(lane: Lane, mut file: tokio::fs::File, size: u64) -> Result<(), LinkError> {
     let (mut tx, mut rx) = lane.split();
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut left = size;
