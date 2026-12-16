@@ -307,6 +307,7 @@ impl Commander {
         tokio::spawn(crate::hub::board::run(Arc::downgrade(&commander)));
         // Export, import, backup (P3): the nightly backup.
         tokio::spawn(crate::backup::run(Arc::downgrade(&commander)));
+        tokio::spawn(crate::repos::refresh_recent(Arc::downgrade(&commander)));
         // S5: renders no one has asked for in a week.
         tokio::spawn(crate::visual::collect_every(
             Arc::downgrade(&commander),

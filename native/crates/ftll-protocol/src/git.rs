@@ -432,6 +432,7 @@ pub enum Forge {
     // GitLab
     GlabMissing,
     GlabSignedOut,
+    CommanderSignedOut,
 }
 
 impl Forge {
@@ -447,6 +448,9 @@ impl Forge {
                 Some("Pull requests need the GitHub CLI. Install gh on this machine, then run gh auth login.")
             }
             Self::SignedOut => Some("Pull requests need GitHub sign-in. Run gh auth login on this machine."),
+            Self::CommanderSignedOut => {
+                Some("Sign in to GitHub on the commander or set github.token in Settings.")
+            }
             Self::GlabMissing => Some("Install glab on this machine, then run glab auth login for GitLab."),
             Self::GlabSignedOut => Some("Sign in to GitLab with glab auth login on this machine."),
             Self::Ready { .. } | Self::Unknown => None,

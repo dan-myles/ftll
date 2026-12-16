@@ -54,7 +54,11 @@ pub async fn serve(
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
         Ok(
-            Uplink::ToolCall(_)
+            Uplink::RepoPullRead { .. }
+            | Uplink::RepoFetch { .. }
+            | Uplink::RepoForge
+            | Uplink::Publish(_)
+            | Uplink::ToolCall(_)
             | Uplink::BuildSecrets { .. }
             | Uplink::Reach
             | Uplink::ConfigBlob { .. }
@@ -396,6 +400,68 @@ fn uplink(
     request: ftll_link::IncomingRequest,
 ) {
     match request.decode::<Uplink>() {
+        Ok(
+            Uplink::RepoPullRead { .. } | Uplink::RepoFetch { .. } | Uplink::RepoForge | Uplink::Publish(_),
+        ) if commander
+            .linked(machine)
+            .is_none_or(|current| current.generation != generation) =>
+        {
+            let _ = request.fail(RpcError::new(ErrorCode::Forbidden, "This link was replaced."));
+        }
+        Ok(Uplink::RepoPullRead {
+            project,
+            selector,
+            fresh,
+        }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let result = async {
+                    let (key, _) = crate::repos::checkout(&commander, &machine, project).await?;
+                    crate::repos::pulls::read(&commander.repos().github, &key, &selector, fresh).await
+                }
+                .await;
+                let _ = match result {
+                    Ok(read) => request.reply(&read),
+                    Err(error) => request.fail(error),
+                };
+            });
+        }
+        Ok(Uplink::RepoFetch {
+            project,
+            reference,
+            refresh,
+        }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let _ = match crate::repos::carry::fetch(&commander, &machine, project, reference, refresh)
+                    .await
+                {
+                    Ok(oid) => request.reply(&oid),
+                    Err(error) => request.fail(error),
+                };
+            });
+        }
+        Ok(Uplink::RepoForge) => {
+            let commander = commander.clone();
+            tokio::spawn(async move {
+                use ftll_protocol::git::Forge;
+                let forge = if commander.repos().github.token().await.is_some() {
+                    Forge::Ready { login: None }
+                } else {
+                    Forge::CommanderSignedOut
+                };
+                let _ = request.reply(&Reply::Forge { forge });
+            });
+        }
+        Ok(Uplink::Publish(step)) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let _ = match crate::repos::publish::run(&commander, &machine, step).await {
+                    Ok(reply) => request.reply(&reply),
+                    Err(error) => request.fail(error),
+                };
+            });
+        }
         Ok(Uplink::BuildSecrets { build }) => {
             let (commander, machine) = (commander.clone(), machine.clone());
             tokio::spawn(async move {

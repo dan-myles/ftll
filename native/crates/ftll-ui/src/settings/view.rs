@@ -344,22 +344,21 @@ fn github_budget(s: &State, th: &Theme, budget: &ftll_protocol::repos::GitHubBud
     };
     let mut details = Vec::new();
     if let Some(at) = wait {
-        details.push(localized!(
-            th,
-            "Waiting for GitHub until {}",
-            "Esperando a GitHub hasta las {}",
-            clock(at)
-        ));
-    }
-    if let Some(at) = reset
-        && Some(at) != wait
-    {
-        details.push(localized!(
-            th,
-            "Resets at {}",
-            "Se restablece a las {}",
-            clock(at)
-        ));
+        details.push(if budget.remaining == Some(0) && reset == wait {
+            localized!(
+                th,
+                "No requests left until {}",
+                "No quedan solicitudes hasta las {}",
+                clock(at)
+            )
+        } else {
+            localized!(
+                th,
+                "GitHub asked FTLL to slow down. Waiting until {}",
+                "GitHub pidió a FTLL que reduzca el ritmo. En pausa hasta las {}",
+                clock(at)
+            )
+        });
     }
     if !budget.authenticated && budget.remaining.is_some() {
         details.push(localized!(th, "Unauthenticated", "Sin autenticar"));
@@ -375,15 +374,27 @@ fn github_budget(s: &State, th: &Theme, budget: &ftll_protocol::repos::GitHubBud
             )
         });
     }
-    action_row(
+    action_row_with(
         th,
         &localized!(th, "GitHub API requests", "Solicitudes a la API de GitHub"),
-        &details.join(" · "),
-        row().children(remaining.map(|words| {
-            text::line(th, words, text::UI_STRONG)
-                .key("github-remaining")
-                .color(th.ink)
-        })),
+        &localized!(
+            th,
+            "All machines share the commander's limit.",
+            "Todas las máquinas comparten el límite del comandante."
+        ),
+        Some(text::para(th, details.join(" · "), text::UI).color(th.ink3)),
+        col()
+            .items_end()
+            .gap(space::X1)
+            .children(remaining.map(|words| {
+                text::line(th, words, text::UI_STRONG)
+                    .key("github-remaining")
+                    .color(th.ink)
+            }))
+            .children(reset.filter(|at| Some(*at) != wait).map(|at| {
+                let words = localized!(th, "Resets at {}", "Se restablece a las {}", clock(at));
+                text::line(th, words, text::UI).color(th.ink3)
+            })),
     )
     .key("github-budget")
 }

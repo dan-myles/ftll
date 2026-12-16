@@ -81,6 +81,11 @@ impl RepoKey {
         (key.len() <= MAX_KEY).then_some(RepoKey(key))
     }
 
+    /// Only clone addresses that can be shared with every checkout. A key alone isn't a URL.
+    pub fn remote(url: &str) -> Option<RepoKey> {
+        crate::repo::clone_url_ok(url).then(|| Self::parse(url))?
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -200,6 +205,65 @@ pub struct GitHubBudget {
     pub authenticated: bool,
 }
 
+/// Both ends check branch names before they become refspecs.
+pub fn branch_ok(branch: &str) -> bool {
+    !branch.is_empty()
+        && branch.len() <= 200
+        && !branch.starts_with('-')
+        && !branch.contains("..")
+        && !branch.starts_with('/')
+        && !branch.ends_with('/')
+        && !branch.ends_with(".lock")
+        && branch
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        && !branch.ends_with('.')
+        && branch
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// The branch under the satellite's repository lock. The commander resolves the machine,
+/// repository, remote and any pull request text from its own pending action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Publish {
+    pub request: crate::RequestId,
+    pub thread: crate::ThreadId,
+    pub branch: String,
+    /// Local branch in the satellite's worktree. A PR worktree may track a different name.
+    pub source: String,
+    pub commit: String,
+    /// A base branch asks to open a PR. Without one, push the branch.
+    pub base: Option<String>,
+}
+
+/// Which upstream ref to carry. A PR number also works for heads in forks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchRef {
+    Default,
+    Branch(String),
+    Pull(u64),
+}
+
+/// A pull request in the checkout's repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullSelector {
+    Number(u64),
+    Url(String),
+    Branch(String),
+}
+
+/// A bounded record in the same format as `gh pr view --json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRead {
+    Found { login: Option<String>, view: String },
+    Missing,
+    Limited,
+}
+
 /// The most repositories the picker lists.
 pub const MAX_GITHUB_REPOS: usize = 100;
 
@@ -248,5 +312,14 @@ mod tests {
         let parsed = RepoKey::parse("git@github.com:org/repo.git").unwrap();
         assert_eq!(parsed.parts(), ("github.com", "org", "repo"));
         assert_eq!(parsed.short(), "org/repo");
+        assert_eq!(RepoKey::remote("ssh://git@github.com/org/repo.git"), Some(parsed));
+        for url in [
+            "https://user:token@github.com/org/repo",
+            "https://token@github.com/org/repo",
+            "ssh://user:password@github.com/org/repo",
+            "github.com/org/repo",
+        ] {
+            assert!(RepoKey::remote(url).is_none());
+        }
     }
 }

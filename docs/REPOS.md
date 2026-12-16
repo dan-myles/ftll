@@ -129,34 +129,43 @@ error that says so.
 
 The checkout lives in the satellite's data folder (`repos/<host>/<owner>/<repo>`). Its `origin` is
 the upstream URL, so `git remote -v` and tools read true, but fetches and pushes for FTLL go
-through the commander; an agent's own `git push` in a shell fails for want of a credential, and the
-agent is told to use FTLL's git tools.
+through the commander. A shell command uses the shell's own Git configuration. Use `ftll_git` for
+the commander's authentication. FTLL rejects addresses with embedded HTTP credentials or SSH
+passwords. Existing checkouts outside the managed directory keep their own Git and forge settings.
 
 ### 2.4 Pushes and pull requests go through the commander
 
 - A satellite pushes a thread's branch by bundling the commits the commander's mirror lacks and
   sending them up the link. The commander fetches the bundle into
   `refs/ftll/machines/<machine>/heads/<branch>`, a namespace per machine so two machines never
-  overwrite each other, then pushes it upstream with its own credentials, with
-  `--force-with-lease` against the branch's last pushed commit.
-- Pull requests are opened and updated by the commander's GitHub client (2.5).
+  overwrite each other. Only the machine running the pending git action can complete it. The
+  commander checks that the bundle contains the reviewed commit and that it descends from the
+  upstream tip. A lease prevents a concurrent push from being overwritten.
+- The satellite runs approved pre-push hooks against a temporary local receiver. It advertises the
+  last known upstream tip. The hook sees a local destination. The satellite updates its tracking
+  ref only after the commander confirms the push.
+- The commander checks GitHub's branch tip and looks up an open pull request before creating
+  one. A retry after a lost reply finds the existing pull request. Further pushes update it.
 - Credentials, tokens and SSH keys stay on the commander. A satellite holds none.
 
 ### 2.5 One GitHub client, on the commander
 
-Every REST and GraphQL call (the repo picker, PR status and checks, opening a PR) goes through one
-commander-side client:
+The repo picker, opening a GitHub PR and a managed thread's PR sync share one commander client.
+The separate project review and issue browsers still use their machine's forge CLI.
 - **Conditional requests.** It keeps each GET's `etag` (and `last-modified`) in a cache shared by
   every machine and app, keyed by URL and token, and sends `if-none-match`; a 304 costs nothing
   and returns the cached body.
-- **Serial.** One request at a time per token, queued; writes at least a second apart.
-- **Batches.** The status of many PRs is one GraphQL query, not one REST call each.
+- **Serial.** The commander sends one request at a time.
+- **Batches.** A single GraphQL query gets a PR, the viewer, up to 100 checks on the current
+  commit, the last 50 reviews and the last 50 comments. Background reads share the result for
+  a minute. A manual refresh replaces it. Mutations and preflight checks always go to GitHub.
 - **Backoff** as GitHub says (1): `retry-after`, else `x-ratelimit-reset` when remaining is 0, else
   a minute, doubling, then it stops and says so. Never a tight loop.
-- **No tight polling.** PR status refreshes on a schedule no faster than a minute, honours
-  `x-poll-interval`, and pauses while nothing shows it.
-- **Budget on show.** Settings, Source control shows the remaining budget, its reset time, and
-  "Waiting for GitHub until 14:05" while limited.
+- **No tight polling.** An active or watched thread checks its open PR once a minute. Idle
+  threads check every ten minutes. Sync stops when the PR closes.
+- **Budget on show.** Settings, Source control shows how many requests the commander has left
+  across all machines and when the budget resets. A separate wait can apply while requests remain
+  if GitHub asks FTLL to slow down.
 - **Token.** FTLL's own secret `github.token` (Settings, Secrets) if set, else `gh auth token` on
   the commander, else unauthenticated (60 an hour, and Settings says so).
 
@@ -226,13 +235,22 @@ One protocol change for the model and the satellite steps, at main's number plus
    **3b, Add a repo.** Open the sheet with the sidebar's +, Home, Swarms or ⌘K. Paste a URL,
    type `owner/name` or pick a GitHub repository. The commander lists the 100 most recently pushed
    repositories through its shared client (`placement.github_repos`, protocol 111). Typing filters
-   the list locally. An address still works while GitHub limits API requests. Setup takes an address
-   for the first project. Both paths send `placement.repo_add`. The app no longer offers the folder
-   chooser, New scratch thread or Turn into project.
+   the list locally. When GitHub limits API requests, the sheet shows the retry time and still
+   accepts an address. Setup takes an address for the first project. Both paths send
+   `placement.repo_add`. The app no longer offers the folder chooser, New scratch thread or Turn
+   into project.
    **3b, placement and status.** The new-thread picker and the empty thread’s machine menu say
    which machines need a clone. Machines lists each checkout and shows the first copy being
    prepared on a chosen machine until the shell reports it or the request ends. A migrated folder
    offers Make it a repo, with an optional origin. Settings, Source control and
    `ftll_project github_budget` read the commander’s last rate limit and retry time through
    `placement.github_budget` (protocol 116). Opening Settings sends nothing to GitHub.
-4. The e2e.
+4. Managed git actions and the end-to-end test. The satellite asks over its existing link
+   (`repos.publish`, `repos.fetch`, `repos.forge`, `repos.pull_read`). The commander resolves the
+   project and upstream. Manual and automatic pulls, PR worktrees and transfer recovery get
+   objects from its mirror. Warm launches refresh existing mirrors in the background. The
+   commander also refreshes mirrors with thread activity in the last day every 30 minutes.
+   `repos::a_repo_is_added_by_its_address_and_cloned_wherever_its_threads_go` races two adds,
+   counts one upstream fetch for two threads, approves a hook, retries a push, rejects another
+   machine's divergent push and pulls an upstream change with direct satellite transport disabled.
+   `up::git::publish_from_a_new_checkout` runs the two-machine case with OpenCode and `ftll_git`.

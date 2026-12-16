@@ -105,6 +105,16 @@ pub fn clone_dialog(s: &mut State) {
     });
 }
 
+pub fn clone_limited(s: &mut State) {
+    crate::scenes::streaming(s);
+    fleet(s);
+    s.scripts.clone = Some(CloneDialog {
+        url: TextEdit::new("octocat/Hello-World"),
+        retry_at: Some(s.sidebar.now() + 120_000),
+        ..CloneDialog::default()
+    });
+}
+
 pub fn clone_progress(s: &mut State) {
     crate::scenes::streaming(s);
     let job = CloneJob {

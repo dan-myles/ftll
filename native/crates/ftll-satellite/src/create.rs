@@ -204,7 +204,7 @@ impl<B: Backend> Orchestrator<B> {
                     "Push hooks changed. Review them before publishing again.",
                 ));
             }
-            plan.push(
+            plan.run(
                 &root,
                 vec!["push", "--quiet", "--set-upstream", "origin", "HEAD"],
                 approved_hooks.as_ref(),
@@ -238,6 +238,7 @@ impl<B: Backend> Orchestrator<B> {
                         .to_owned(),
                 ),
             ),
+            State::CommanderSignedOut => (None, State::CommanderSignedOut.why().map(str::to_owned)),
             State::SignedOut | State::Unknown | State::GlabMissing | State::GlabSignedOut => (
                 None,
                 Some("Publishing needs GitHub sign-in. Run gh auth login on this machine.".to_owned()),

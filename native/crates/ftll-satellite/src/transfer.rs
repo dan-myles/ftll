@@ -1055,10 +1055,20 @@ impl<B: Backend> Orchestrator<B> {
             .await;
         if verified.is_err() {
             // The bundle leaves out what `origin` has: fetch it, then try again.
-            let _ = git(&root, ["fetch", "--quiet", "--no-tags", "origin"])
-                .deadline(crate::git::actions::SLOW)
-                .output()
-                .await;
+            if let Some(link) = self.git.managed_link(&common).await? {
+                crate::git::pull::fetch_tip(
+                    &link,
+                    &project.id,
+                    ftll_protocol::repos::FetchRef::Default,
+                    true,
+                )
+                .await?;
+            } else {
+                let _ = git(&root, ["fetch", "--quiet", "--no-tags", "origin"])
+                    .deadline(crate::git::actions::SLOW)
+                    .output()
+                    .await;
+            }
             git(&root, ["bundle", "verify", "--quiet", bundle.as_str()])
                 .output()
                 .await

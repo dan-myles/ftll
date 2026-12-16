@@ -817,7 +817,7 @@ impl<B: Backend> Orchestrator<B> {
             | Command::GitPrUnlink { .. }
             | Command::GitPrWatch { .. }
             | Command::GitPrRefresh { .. }
-            | Command::GitPrResolve { .. }) => self.git_command(command).await,
+            | Command::GitPrResolve { .. }) => self.git_command(request, command).await,
             // Commander
             Command::ProjectAttach { project, path } => {
                 projects::check_id(&project)?;

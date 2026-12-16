@@ -25,6 +25,7 @@ pub(crate) mod group;
 pub mod ops;
 pub mod parse;
 pub mod pr;
+mod publish;
 // Pull requests (N3)
 pub mod review;
 // Issues (N3)
@@ -62,6 +63,8 @@ const DIFF_BLOBS: usize = 16;
 /// status watchers.
 pub struct Git {
     config: Mutex<Config>,
+    /// Root of FTLL's copies and the link that supplies them.
+    managed: Mutex<Option<(PathBuf, crate::mcp::UplinkSlot)>>,
     /// One per repository (by its common git folder): changes to it run one at a time and
     /// re-check state under the lock.
     locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
@@ -121,6 +124,7 @@ impl Default for Git {
     fn default() -> Self {
         Self {
             config: Mutex::new(Config::default()),
+            managed: Mutex::default(),
             locks: Mutex::default(),
             blobs: Mutex::default(),
             watch: watch::Hub::default(),
@@ -140,6 +144,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Git {
+    pub(crate) fn manage(&self, dir: PathBuf, link: crate::mcp::UplinkSlot) {
+        *lock(&self.managed) = Some((dir, link));
+    }
+
+    pub(crate) fn relink(&self, slot: crate::mcp::UplinkSlot) {
+        if let Some((_, link)) = lock(&self.managed).as_mut() {
+            *link = slot;
+        }
+    }
+
     #[cfg(feature = "test-seams")]
     pub fn watched_folders(&self) -> usize {
         self.watch.watched()
@@ -235,7 +249,7 @@ pub(crate) fn bad(message: impl Into<String>) -> RpcError {
 
 impl<B: Backend> Orchestrator<B> {
     /// Runs a `git.*` command.
-    pub(crate) async fn git_command(&self, command: Command) -> Outcome {
+    pub(crate) async fn git_command(&self, request: ftll_protocol::RequestId, command: Command) -> Outcome {
         match command {
             Command::GitRefresh { thread } => {
                 self.git_set(&thread).await?.refresh(&self.git);
@@ -295,9 +309,19 @@ impl<B: Backend> Orchestrator<B> {
                 commit,
                 pr,
                 approved_hooks,
-            } => self.git_action(thread, action, commit, pr, approved_hooks).await,
-            command @ (Command::GitForge { .. }
-            | Command::GitPrLink { .. }
+            } => {
+                self.git_action(request, thread, action, commit, pr, approved_hooks)
+                    .await
+            }
+            Command::GitForge { thread } => {
+                let target = self.git_target(&thread).await?;
+                let forge = match self.managed_push(&target, request, false).await? {
+                    Some(managed) => managed.forge().await?,
+                    None => self.git.forge_for(&target.dir).await.status().await,
+                };
+                Ok(Reply::Forge { forge })
+            }
+            command @ (Command::GitPrLink { .. }
             | Command::GitPrUnlink { .. }
             | Command::GitPrWatch { .. }
             | Command::GitPrRefresh { .. }

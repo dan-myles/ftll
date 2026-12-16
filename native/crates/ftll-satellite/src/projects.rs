@@ -27,7 +27,7 @@ pub fn inspect(path: &str) -> Inspected {
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        .filter(|remote| !remote.is_empty());
+        .filter(|remote| ftll_protocol::repos::RepoKey::remote(remote).is_some());
     Inspected { git: true, remote }
 }
 

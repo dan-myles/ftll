@@ -555,3 +555,154 @@ async fn restart_applies_saved_cleanup_and_keeps_the_project_override() {
     );
     up.stop();
 }
+
+/// Two real OpenCode satellites, one local upstream. The second machine starts empty.
+/// The model writes the commit message, then the agent tool publishes through the commander.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs Git and OpenCode with opencode/big-pickle"]
+async fn publish_from_a_new_checkout() {
+    use crate::e2e_delegate::satellite;
+    use ftll_protocol::{Request, machine::MachineStatus, placement, tool};
+    use ftll_testkit::Client;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let repo = root.join("seed");
+    let remote = root.join("org/app.git");
+    git(&root, &["init", "-q", "-b", "main", "seed"]);
+    git(&root, &["init", "-q", "--bare", "-b", "main", "org/app.git"]);
+    git(&repo, &["config", "user.name", "Agent"]);
+    git(&repo, &["config", "user.email", "agent@example.com"]);
+    fs::write(repo.join("README.md"), "# Garden\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Start garden"]);
+    git(&repo, &["push", "-q", remote.to_str().unwrap(), "main"]);
+
+    let data = root.join("data");
+    // Count Git's actual upload-pack invocations for the upstream, excluding all bundle reads.
+    let trace = root.join("git.jsonl");
+    let up = super::Up::start_with(&data, |cmd| {
+        cmd.env("FTLL_KEYCHAIN", "file")
+            .env("GIT_TRACE2_EVENT", &trace)
+            .env("GIT_ALLOW_PROTOCOL", "file");
+    })
+    .unwrap();
+    let auth = super::local_auth(&data.join("commander"));
+    let mut app = Client::connect_as(up.addr, Some(auth)).await;
+    super::home_online(&mut app).await;
+    // Set the text model before studio connects, so its first settings already name the
+    // same free model as the thread.
+    app.command(Command::Settings(ftll_protocol::settings::Command::Set {
+        key: "models.text".into(),
+        level: ftll_protocol::settings::Level::Machine {
+            machine: "studio".into(),
+        },
+        value: Some("opencode/big-pickle".into()),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+    let studio = satellite(&data, "studio", up.addr);
+    app.request(Request::SubscribeFleet).await.unwrap();
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let StreamItem::Fleet(fleet) = app.next_item().await
+                && fleet
+                    .machine(&"studio".into())
+                    .is_some_and(|m| m.machine.status == MachineStatus::Online)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("studio online");
+    let Reply::Project { project } = app
+        .command(Command::Placement(placement::Command::RepoAdd {
+            url: format!("file://{}", remote.display()),
+            machine: None,
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("added project")
+    };
+    assert_eq!(project.checkouts.len(), 1);
+    let create = |machine: &str| {
+        Command::Placement(placement::Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: Some("opencode/big-pickle".into()),
+            workspace: Default::default(),
+            on: placement::Place::Machine {
+                machine: machine.into(),
+            },
+        })
+    };
+    let Reply::Thread { thread } = app.command(create("studio")).await.unwrap() else {
+        panic!("studio thread")
+    };
+    assert!(matches!(
+        app.command(create("home")).await,
+        Ok(Reply::Thread { .. })
+    ));
+    let Reply::Projects { projects } = app.command(Command::ProjectList).await.unwrap() else {
+        panic!("projects")
+    };
+    let copies = &projects.iter().find(|p| p.id == project.id).unwrap().checkouts;
+    assert_eq!(copies.len(), 2);
+    let fetches = fs::read_to_string(&trace)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|e| {
+            e["event"] == "start"
+                && e["argv"][0] == "git-upload-pack"
+                && e["argv"][1].as_str() == remote.to_str()
+        })
+        .count();
+    assert_eq!(fetches, 1, "both checkouts came from one upstream fetch");
+    let checkout = Path::new(
+        &copies
+            .iter()
+            .find(|c| c.machine.as_str() == "studio")
+            .unwrap()
+            .path,
+    );
+    git(checkout, &["config", "remote.origin.receivepack", "false"]);
+    git(checkout, &["config", "user.name", "Agent"]);
+    git(checkout, &["config", "user.email", "agent@example.com"]);
+    git(checkout, &["config", "commit.gpgsign", "false"]);
+    git(checkout, &["checkout", "-qb", "garden/readme"]);
+    fs::write(
+        checkout.join("README.md"),
+        "# Garden\n\nWater the tomatoes daily.\n",
+    )
+    .unwrap();
+    let Reply::GitMessage { message } = app
+        .command(Command::GitMessage {
+            thread: thread.id.clone(),
+            action: GitAction::CommitPush,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("OpenCode commit draft")
+    };
+    let commit = message.commit.unwrap();
+    assert!(!commit.subject.is_empty(), "{:?}", message.unwritten);
+    let Reply::ToolResult { result } = app.command(Command::Tool(tool::Command::Call {
+        tool: ftll_mcp::tools::fleet::GIT.into(),
+        arguments: serde_json::json!({"action":"act","thread":thread.id,"git_action":"commit_push","commit":commit}),
+    })).await.unwrap() else { panic!("git tool") };
+    assert!(!result.error, "{}", result.text);
+    let head = git(&remote, &["rev-parse", "refs/heads/garden/readme"]);
+    assert_eq!(head, git(checkout, &["rev-parse", "HEAD"]));
+    assert_eq!(head, git(checkout, &["rev-parse", "@{upstream}"]));
+    println!(
+        "Two machines, {fetches} upstream fetch. OpenCode drafted {:?}. ftll_git pushed {head} through the commander.",
+        commit.subject
+    );
+    drop(studio);
+    up.stop();
+}

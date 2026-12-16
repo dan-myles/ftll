@@ -89,7 +89,10 @@ impl Repos {
     /// The commits at this copy's branch, remote-branch and tag tips; none without a copy.
     async fn heads(&self, key: &RepoKey) -> Result<Vec<String>, RpcError> {
         let path = self.path(key);
-        if !path.join(".git").exists() {
+        if !tokio::fs::try_exists(path.join(".git"))
+            .await
+            .map_err(|e| failed(e.to_string()))?
+        {
             return Ok(Vec::new());
         }
         let out = git(
@@ -118,32 +121,76 @@ impl Repos {
         bundle: Option<BlobRef>,
         default_branch: Option<String>,
     ) -> Result<PathBuf, RpcError> {
-        let path = self.path(key);
-        let new = !path.join(".git").exists();
+        let target = self.path(key);
+        if tokio::fs::try_exists(target.join(".git"))
+            .await
+            .map_err(|e| failed(e.to_string()))?
+        {
+            self.apply_bundle(&target, key, url, bundle, default_branch, false)
+                .await?;
+            return Ok(target);
+        }
+        // A failed or interrupted first fetch must not leave an empty checkout that a retry
+        // mistakes for a finished one. Stage beside the destination for an atomic rename.
+        let parent = target.parent().expect("a repository has an owner").to_owned();
+        let stage = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&parent)?;
+            tempfile::tempdir_in(parent)
+        })
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .map_err(|e| failed(e.to_string()))?;
+        let result = self
+            .apply_bundle(stage.path(), key, url, bundle, default_branch, true)
+            .await;
+        if let Err(error) = result {
+            let _ = tokio::task::spawn_blocking(move || drop(stage)).await;
+            return Err(error);
+        }
+        tokio::fs::rename(stage.path(), &target)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+        let _ = stage.keep();
+        Ok(target)
+    }
+
+    async fn apply_bundle(
+        &self,
+        path: &Path,
+        key: &RepoKey,
+        url: &str,
+        bundle: Option<BlobRef>,
+        default_branch: Option<String>,
+        new: bool,
+    ) -> Result<(), RpcError> {
         if new {
-            tokio::fs::create_dir_all(&path)
-                .await
-                .map_err(|e| failed(e.to_string()))?;
-            git(&path, &["init", "--quiet"]).await.map_err(failed)?;
+            git(path, &["init", "--quiet"]).await.map_err(failed)?;
             // `origin` names the upstream, so tools read true; FTLL fetches and pushes for it.
-            git(&path, &["remote", "add", "origin", url])
+            git(path, &["remote", "add", "origin", url])
                 .await
                 .map_err(failed)?;
         } else {
-            git(&path, &["remote", "set-url", "origin", url])
+            let existing = git(path, &["config", "--get", "remote.origin.url"])
                 .await
                 .map_err(failed)?;
+            if existing.trim() != url && RepoKey::remote(existing.trim()).as_ref() != Some(key) {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    "This checkout's origin changed",
+                ));
+            }
         }
         if let Some(BlobRef { blob, .. }) = &bundle {
-            let file = self.blob(blob)?;
+            let file = self.blob(blob).await?;
             git(
-                &path,
+                path,
                 &[
                     "fetch",
                     "--quiet",
                     &file.to_string_lossy(),
                     "+refs/heads/*:refs/remotes/origin/*",
                     "+refs/tags/*:refs/tags/*",
+                    "+refs/ftll/pr/*:refs/ftll/pr/*",
                 ],
             )
             .await
@@ -156,21 +203,21 @@ impl Repos {
         }
         if let Some(branch) = default_branch.filter(|b| check_branch(b).is_ok()) {
             let remote = format!("refs/remotes/origin/{branch}");
-            if git(&path, &["rev-parse", "--verify", "--quiet", &remote])
+            if git(path, &["rev-parse", "--verify", "--quiet", &remote])
                 .await
                 .is_ok()
             {
-                git(&path, &["symbolic-ref", "refs/remotes/origin/HEAD", &remote])
+                git(path, &["symbolic-ref", "refs/remotes/origin/HEAD", &remote])
                     .await
                     .map_err(failed)?;
                 if new {
-                    git(&path, &["checkout", "--quiet", "-B", &branch, "--track", &remote])
+                    git(path, &["checkout", "--quiet", "-B", &branch, "--track", &remote])
                         .await
                         .map_err(failed)?;
                 }
             }
         }
-        Ok(path)
+        Ok(())
     }
 
     async fn send(
@@ -181,7 +228,10 @@ impl Repos {
     ) -> Result<(String, Option<BlobRef>), RpcError> {
         check_branch(branch).map_err(bad)?;
         let path = self.path(key);
-        if !path.join(".git").exists() {
+        if !tokio::fs::try_exists(path.join(".git"))
+            .await
+            .map_err(|e| failed(e.to_string()))?
+        {
             return Err(RpcError::new(
                 ErrorCode::NotFound,
                 format!("This machine has no copy of {key}"),
@@ -206,7 +256,7 @@ impl Repos {
                 revs.push_str(&format!("^{line}\n"));
             }
         }
-        let staged = self.staged()?;
+        let staged = self.staged().await?;
         let target = staged.to_string_lossy().into_owned();
         match git_input(&path, &["bundle", "create", "--quiet", &target, "--stdin"], &revs).await {
             Ok(_) => {
@@ -219,19 +269,19 @@ impl Repos {
             }
             // The mirror has every commit of the branch already.
             Err(why) if why.contains("empty bundle") => {
-                let _ = std::fs::remove_file(&staged);
+                let _ = tokio::fs::remove_file(&staged).await;
                 Ok((commit, None))
             }
             Err(why) => {
-                let _ = std::fs::remove_file(&staged);
+                let _ = tokio::fs::remove_file(&staged).await;
                 Err(failed(format!("Couldn't bundle {branch}: {why}")))
             }
         }
     }
 
-    fn blob(&self, blob: &BlobId) -> Result<PathBuf, RpcError> {
+    async fn blob(&self, blob: &BlobId) -> Result<PathBuf, RpcError> {
         let file = self.blobs.join(blob.as_str());
-        if file.is_file() {
+        if tokio::fs::metadata(&file).await.is_ok_and(|m| m.is_file()) {
             Ok(file)
         } else {
             Err(RpcError::new(
@@ -241,26 +291,18 @@ impl Repos {
         }
     }
 
-    fn staged(&self) -> Result<PathBuf, RpcError> {
+    async fn staged(&self) -> Result<PathBuf, RpcError> {
         let dir = self.blobs.join("tmp");
-        std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
         Ok(dir.join(format!("repos-{}", uuid::Uuid::new_v4().simple())))
     }
 }
 
 /// A branch name git takes, with no way out of `refs/heads/`.
 fn check_branch(branch: &str) -> Result<(), String> {
-    let ok = !branch.is_empty()
-        && branch.len() <= 200
-        && !branch.starts_with('-')
-        && !branch.contains("..")
-        && !branch.starts_with('/')
-        && !branch.ends_with('/')
-        && !branch.ends_with(".lock")
-        && branch
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'));
-    if ok {
+    if ftll_protocol::repos::branch_ok(branch) {
         Ok(())
     } else {
         Err(format!("{branch} isn't a branch name FTLL pushes"))

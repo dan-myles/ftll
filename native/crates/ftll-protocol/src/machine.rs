@@ -238,6 +238,27 @@ pub enum Uplink {
     /// subscribes to the satellite's log.
     #[serde(rename = "machine.register")]
     Register(Registration),
+    // Repos (G1)
+    /// The upstream step of a git action the commander is currently forwarding to this machine.
+    #[serde(rename = "repos.publish")]
+    Publish(crate::repos::Publish),
+    /// Whether the commander can open GitHub pull requests. No token crosses the link.
+    #[serde(rename = "repos.forge")]
+    RepoForge,
+    /// Refresh an existing checkout over the blob lane. The answer is the upstream branch tip.
+    #[serde(rename = "repos.fetch")]
+    RepoFetch {
+        project: crate::ProjectId,
+        reference: crate::repos::FetchRef,
+        refresh: bool,
+    },
+    /// Read a thread's pull request, including checks and comments. Replies `repos::PullRead`.
+    #[serde(rename = "repos.pull_read")]
+    RepoPullRead {
+        project: crate::ProjectId,
+        selector: crate::repos::PullSelector,
+        fresh: bool,
+    },
     // Agent tools
     /// An agent on this machine called one of FTLL's tools. Answered [`crate::Reply::ToolResult`].
     #[serde(rename = "hub.tool_call")]

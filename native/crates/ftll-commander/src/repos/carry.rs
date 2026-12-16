@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ftll_protocol::build::BlobRef;
 use ftll_protocol::lane::MAX_BLOB;
 use ftll_protocol::placement::Delivery;
-use ftll_protocol::repos::{Command, MAX_HEADS, Reply, RepoKey};
+use ftll_protocol::repos::{Command, FetchRef, MAX_HEADS, Reply, RepoKey};
 use ftll_protocol::{
     Command as MachineCommand, ErrorCode, MachineId, Reply as MachineReply, RequestId, RpcError,
 };
@@ -54,15 +54,81 @@ pub async fn ensure(
     let mirrors = &commander.repos().mirrors;
     // A host that can't be reached leaves the mirror as it was: serve what it has, if anything.
     if let Err(why) = mirrors.fetch(key, url).await
-        && !mirrors.path(key).join("HEAD").is_file()
+        && !tokio::fs::try_exists(mirrors.path(key).join("HEAD"))
+            .await
+            .unwrap_or(false)
     {
         return Err(unreachable_host(format!("Couldn't fetch {key}: {why}")));
     }
+    let _held = mirrors.state(key).lock_owned().await;
+    copy(commander, machine, key, url, None).await
+}
+
+/// Fetch for an existing checkout. A pull must report an unreachable upstream, even if the
+/// mirror can still supply an older copy. Send the tip too, since a ref can move to an object
+/// the satellite already has and therefore won't receive in a bundle.
+pub(crate) async fn fetch(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    project: ftll_protocol::ProjectId,
+    reference: FetchRef,
+    refresh: bool,
+) -> Result<String, RpcError> {
+    let (key, url) = super::checkout(commander, machine, project).await?;
+    let (name, pull) = match reference {
+        FetchRef::Default => ("HEAD".to_owned(), None),
+        FetchRef::Branch(branch) if ftll_protocol::repos::branch_ok(&branch) => {
+            (format!("refs/heads/{branch}"), None)
+        }
+        FetchRef::Pull(number) if number > 0 && key.parts().0 == "github.com" => {
+            (format!("refs/ftll/pr/{number}"), Some(number))
+        }
+        _ => return Err(RpcError::new(ErrorCode::BadRequest, "Invalid upstream ref")),
+    };
+    let mirrors = &commander.repos().mirrors;
+    if refresh {
+        mirrors.refresh(&key, &url).await
+    } else {
+        mirrors.fetch(&key, &url).await
+    }
+    .map_err(unreachable_host)?;
+    let _held = mirrors.state(&key).lock_owned().await;
+    let path = mirrors.path(&key);
+    if let Some(number) = pull {
+        git(
+            &path,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "origin",
+                &format!("+refs/pull/{number}/head:{name}"),
+            ],
+        )
+        .await
+        .map_err(unreachable_host)?;
+    }
+    let tip = git(&path, &["rev-parse", "--verify", &name])
+        .await
+        .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("No {name} on {key}")))?;
+    copy(commander, machine, &key, &url, pull).await?;
+    Ok(tip.trim().to_owned())
+}
+
+async fn copy(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+    pull: Option<u64>,
+) -> Result<String, RpcError> {
+    let mirrors = &commander.repos().mirrors;
     let Reply::Heads { mut heads } = ask(commander, machine, Command::Heads { repo: key.clone() }).await?
     else {
         return Err(failed("the machine answered its heads with something else"));
     };
     heads.truncate(MAX_HEADS);
+    heads.retain(|oid| matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()));
     let blobs = commander.builds().blobs.clone();
     let file = {
         let blobs = blobs.clone();
@@ -71,7 +137,7 @@ pub async fn ensure(
             .map_err(failed_from)?
             .map_err(failed_from)?
     };
-    let made = mirrors.bundle_for(key, &heads, &file).await;
+    let made = mirrors.bundle_for(key, &heads, &file, pull).await;
     let bundle = match made {
         Ok(true) => {
             let (blob, size) = {
@@ -126,11 +192,28 @@ pub async fn push(
     url: &str,
     branch: &str,
 ) -> Result<String, RpcError> {
+    push_head(commander, machine, key, url, branch, None).await
+}
+
+/// Serialize the mirror update with fetches and other pushes. Pin both sides of the push:
+/// the satellite's reviewed commit and the host's last known tip.
+pub(super) async fn push_head(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    key: &RepoKey,
+    url: &str,
+    branch: &str,
+    reviewed: Option<&ftll_protocol::repos::Publish>,
+) -> Result<String, RpcError> {
+    if !ftll_protocol::repos::branch_ok(branch) {
+        return Err(RpcError::new(ErrorCode::BadRequest, "Invalid branch name"));
+    }
     let mirrors = &commander.repos().mirrors;
     mirrors
         .fetch(key, url)
         .await
         .map_err(|why| unreachable_host(format!("Couldn't fetch {key} before pushing: {why}")))?;
+    let _held = mirrors.state(key).lock_owned().await;
     let mut not: Vec<String> = mirrors
         .refs(key)
         .await
@@ -141,14 +224,24 @@ pub async fn push(
     not.sort();
     not.dedup();
     not.truncate(MAX_HEADS);
+    let source = reviewed.map_or(branch, |step| step.source.as_str());
     let send = Command::Send {
         repo: key.clone(),
-        branch: branch.to_owned(),
+        branch: source.to_owned(),
         not,
     };
     let Reply::Bundle { commit, bundle } = ask(commander, machine, send).await? else {
         return Err(failed("the machine answered its bundle with something else"));
     };
+    if reviewed.is_some_and(|step| step.commit != commit)
+        || !matches!(commit.len(), 40 | 64)
+        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The branch changed before the push. Review it again.",
+        ));
+    }
     let path = mirrors.path(key);
     let ours = format!("refs/ftll/machines/{machine}/heads/{branch}");
     match bundle {
@@ -162,7 +255,7 @@ pub async fn push(
             let file = blobs.path(&blob).to_string_lossy().into_owned();
             git(
                 &path,
-                &["fetch", "--quiet", &file, &format!("+refs/heads/{branch}:{ours}")],
+                &["fetch", "--quiet", &file, &format!("+refs/heads/{source}:{ours}")],
             )
             .await
             .map_err(failed)?;
@@ -181,10 +274,38 @@ pub async fn push(
         .await
         .map(|out| out.trim().to_owned())
         .unwrap_or_default();
+    let received = git(&path, &["rev-parse", "--verify", &ours])
+        .await
+        .map_err(failed)?;
+    if received.trim() != commit {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The branch changed while preparing the bundle.",
+        ));
+    }
+    // A fresh fetch may already include someone else's work. A lease alone would let a
+    // divergent local branch replace it.
+    if !expected.is_empty()
+        && git(&path, &["merge-base", "--is-ancestor", &expected, &commit])
+            .await
+            .is_err()
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The remote branch moved. Pull or rebase before pushing.",
+        ));
+    }
     let lease = format!("--force-with-lease={upstream}:{expected}");
     git(
         &path,
-        &["push", "--quiet", "origin", &lease, &format!("{ours}:{upstream}")],
+        &[
+            "push",
+            "--quiet",
+            &lease,
+            "--",
+            url,
+            &format!("{commit}:{upstream}"),
+        ],
     )
     .await
     .map_err(|why| {
