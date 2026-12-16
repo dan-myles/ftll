@@ -295,7 +295,7 @@ back and ⌘. skips an optional step. The final page lists what the construct co
 | Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the construct's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
 | Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
 | First project | a repo URL or `owner/name`, `RepoAdd` and the choice of a worktree or the checkout | "ftll is the first project" |
-| Other machines | `device.pair` (satellite), shown as a QR code and the `ftll join` line; `machine.list` once a second while the link is up | "forge joined" or "Only stapler, for now" |
+| Other machines | Enable LAN access, then request a one-use link with `device.pair` (satellite). Copy command or ⌘C copies the full `ftll join` line. The screen masks the link unless you show the QR code. FTLL asks `machine.list` once a second until a worker joins or the link expires. | "forge joined" or "Only stapler, for now" |
 | Done | Open FTLL immediately or take the feature tour. Opening FTLL creates the first thread if a repo was chosen. | |
 
 Where onboarding is (`setup.state`, `setup.save`) lives on the construct, in the `setup` subject:
@@ -323,11 +323,12 @@ The request lasts up to 15 minutes. Escape cancels it. To pair by link instead, 
 or run `ftll pair --role client` on the construct. A bare `ftll pair` creates a satellite link.
 Once connected, a client can open FTLL or take the tour. Neither action reads or saves the remote setup.
 
-On a construct, Done offers "Start FTLL when you log in", on by default, and says the file it
-adds. Open then runs `ftll service install --role up --replace`: the service takes over from
-the `ftll up` the app started (the install stops it), `role.json` notes the service, and from then
-on the app connects to the service's FTLL and never starts one itself. Turning it off opens the
-app without it. A failed install says why and keeps setup open.
+A Mac running a local construct asks "Start FTLL at login?" before the Ready page.
+The switch starts on. Continue with the switch on runs `ftll service install --role up --replace`.
+The service takes over from the local `ftll up` process, and `role.json` records the choice.
+Later or Continue with the switch off leaves the service alone. Hide minimizes the window while
+installation runs. If installation fails, setup stays open so you can retry or choose Later.
+A paired client skips this question.
 
 Settings › This Mac shows the role, whether this Mac runs agents, and everything FTLL keeps on it:
 its folders and their sizes, its keychain items (every item under the `dev.ftll` service), its
@@ -349,10 +350,10 @@ on "Also run threads on this Mac" later. Both are still owed: O2's later PRs bui
 
 **Differences from sections 1 to 9, and why.**
 
-- No First-thread card. Accounts are their own skippable step after the agent check (unit K1,
-  "Connect an account", the Accounts page's add sheet); the agent check says which model new
-  threads use; Done opens a real first thread instead of sending
-  "pong" from inside setup.
+- After the agent check, choose a subscription, an API key or free models. The account
+  editor also offers custom endpoints and import. The first endpoint names the default
+  model once the construct confirms the choice. Opening FTLL creates the first thread in
+  the chosen repository. Setup never sends a message on your behalf.
 - "Connect to a construct you already run" is the Construct step's second option. Continue opens
   the Fleet UI's connect dialog (C5: paste the link, compare the six words); once the app links to
   that construct, onboarding gives way to the app on it, whose own setup is its own.

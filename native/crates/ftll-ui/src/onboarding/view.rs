@@ -14,6 +14,10 @@ use crate::theme::parts::{self, Button, Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
 
 mod accounts;
+mod agent;
+mod imports;
+mod machine_step;
+mod project_step;
 
 const SECONDS_W: f32 = 48.0;
 const SLOT_PROGRESS: u32 = id::HOST;
@@ -72,7 +76,7 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
 
     let ready = ob.paired || ob.step == Step::Done;
     let simple = ready || ob.step == Step::Welcome || s.machines.connect.is_some();
-    let width = if simple {
+    let width = if simple || matches!(ob.step, Step::Agent | Step::Machines) {
         size::GREETING
     } else if ob.step == Step::Accounts {
         480.
@@ -94,6 +98,8 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
     let height = (h - 2. * size::BAR).max(0.);
     let body = if let Some(tour) = ob.tour {
         tour_page(s, th, tour)
+    } else if s.login_page_open() {
+        login_page(s, th)
     } else if ready {
         ready_page(s, th)
     } else if s.machines.connect.is_some() {
@@ -148,12 +154,24 @@ pub fn view(s: &State, th: &Theme, (w, h): (f32, f32)) -> El {
         }
     } else if ob.linking.is_some() {
         "connecting"
+    } else if s.login_page_open() {
+        if ob.installing_service.is_some() {
+            "registering"
+        } else {
+            "login"
+        }
     } else if ready {
         "ready"
-    } else if ob.starting.is_some() || (ob.step == Step::Agent && ob.running()) {
+    } else if ob.starting.is_some() || ob.started || ob.running() {
         "running"
     } else {
-        "form"
+        match ob.step {
+            Step::Project if !ob.another_repo && super::chosen_project(s).is_some() => "chosen",
+            Step::Import if ob.imported.is_some() => "imported",
+            Step::Machines if ob.joined_machine().is_some() => "joined",
+            Step::Machines if ob.pairing.is_some() => "invitation",
+            _ => "form",
+        }
     };
     let scroll = col()
         .key(format!("step-scroll-{:?}-{:?}-{form}", ob.step, ob.tour))
@@ -227,7 +245,7 @@ fn error(s: &State, th: &Theme) -> Option<El> {
 }
 
 fn role_action(s: &State) -> String {
-    if s.onboarding.starting.is_some() {
+    if s.onboarding.starting.is_some() || s.onboarding.started {
         return localized!(s, "Starting FTLL", "Iniciando FTLL");
     }
     match s.role_pick() {
@@ -241,28 +259,8 @@ fn welcome(s: &State, th: &Theme) -> El {
     if let Some(name) = &ob.linking {
         return connecting(s, th, name);
     }
-    if let Some(since) = ob.starting {
-        let trouble = (ob.now - since > 8.).then_some(ob.trouble.as_ref()).flatten();
-        return col()
-            .key("starting")
-            .w_full()
-            .gap(size::ROW)
-            .child(header(
-                th,
-                localized!(th, "Starting FTLL…", "Iniciando FTLL…"),
-                localized!(
-                    th,
-                    "This Mac runs your construct. Keep it awake while you work from another device.",
-                    "Este Mac ejecuta tu constructo. Mantenlo activo mientras trabajas desde otro dispositivo."
-                ),
-            ))
-            .child(running_track(
-                s,
-                th,
-                &localized!(th, "Starting the construct", "Iniciando el constructo"),
-                since,
-            ))
-            .children(trouble.map(|t| paper::lead(th, t).key("welcome-trouble")));
+    if let Some(since) = ob.starting.or_else(|| ob.started.then_some(ob.state.since)) {
+        return agent::starting(s, th, since);
     }
     let pick = s.role_pick();
     let client = paper::choice(
@@ -760,11 +758,11 @@ fn stepped(s: &State, th: &Theme, step: Step) -> El {
     let (_, title, lead, content, primary) = match step {
         Step::Accounts => connect(s, th),
         Step::Commander => commander(s, th),
-        Step::Agent => agent(s, th),
-        Step::Import => import(s, th),
+        Step::Agent => agent::page(s, th),
+        Step::Import => imports::page(s, th),
         Step::Tools => tools(s, th),
-        Step::Project => project(s, th),
-        Step::Machines => machines(s, th),
+        Step::Project => project_step::page(s, th),
+        Step::Machines => machine_step::page(s, th),
         Step::Done | Step::Welcome => unreachable!("separate setup pages"),
     };
     let key = if s.onboarding.connect() {
@@ -840,6 +838,13 @@ pub fn primary_action(s: &State) -> Option<String> {
             localized!(s, "Next", "Siguiente")
         });
     }
+    if s.login_page_open() {
+        return Some(if s.onboarding.installing_service.is_some() {
+            localized!(s, "Hide", "Ocultar")
+        } else {
+            s.tr("Continue").to_owned()
+        });
+    }
     if s.onboarding.paired || s.onboarding.step == Step::Done {
         return Some(localized!(s, "Take the tour", "Hacer el recorrido"));
     }
@@ -849,11 +854,11 @@ pub fn primary_action(s: &State) -> Option<String> {
         Step::Accounts => connect(s, &th),
         Step::Welcome => return Some(role_action(s)),
         Step::Commander => commander(s, &th),
-        Step::Agent => agent(s, &th),
-        Step::Import => import(s, &th),
+        Step::Agent => agent::page(s, &th),
+        Step::Import => imports::page(s, &th),
         Step::Tools => tools(s, &th),
-        Step::Project => project(s, &th),
-        Step::Machines => machines(s, &th),
+        Step::Project => project_step::page(s, &th),
+        Step::Machines => machine_step::page(s, &th),
         Step::Done => return None,
     };
     page.4.map(|(label, _)| label)
@@ -863,11 +868,17 @@ pub fn primary_action(s: &State) -> Option<String> {
 fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
     let ob = &s.onboarding;
     let busy = ob.running();
-    if ob.connect()
-        && accounts::choosing(s)
-        && let Some((label, enabled)) = &primary
-    {
-        return accounts::foot(s, th, label.clone(), *enabled && !busy);
+    if let Some((label, enabled)) = &primary {
+        match ob.step {
+            Step::Import | Step::Tools => return imports::foot(s, th, label.clone(), *enabled),
+            Step::Project => return project_step::foot(s, th, label.clone(), *enabled),
+            Step::Machines => return machine_step::foot(s, th, label.clone()),
+            Step::Agent => return agent::foot(s, th, label.clone()),
+            Step::Accounts if accounts::choosing(s) => {
+                return accounts::foot(s, th, label.clone(), *enabled && !busy);
+            }
+            _ => {}
+        }
     }
     let mut r = row().key("onboarding-foot").w_full().gap(space::X3).center_y();
     if let Some((label, enabled)) = primary {
@@ -1095,378 +1106,6 @@ fn staged_track(s: &State, th: &Theme, what: &str, since: f64, value: f32) -> El
         )
 }
 
-/// What a fix is called on its button: the check's next step, which names the version.
-fn fix_name(th: &Theme, fix: Fix, check: Option<&Check>) -> String {
-    match (fix, check.and_then(|c| c.next.as_deref())) {
-        (Fix::InstallOpenCode, Some(next)) => next.trim_end_matches('.').to_owned(),
-        (Fix::InstallOpenCode, None) => th.tr("Install OpenCode").into(),
-        (Fix::RestartOpenCode, _) => th.tr("Start OpenCode again").into(),
-    }
-}
-
-fn agent(s: &State, th: &Theme) -> Page {
-    let ob = &s.onboarding;
-    let name = machine(s);
-    let lead = localized!(
-        th,
-        "FTLL runs OpenCode, a coding agent, on {name}. This checks it is there, the right version, and answering.",
-        "FTLL ejecuta el agente de programación OpenCode en {name}. Se comprobará que esté instalado, que tenga la versión adecuada y que responda."
-    );
-    let (title, content, primary) = if ob.fixing.busy() {
-        let failure = ob.report.as_ref().and_then(|r| r.first_failure());
-        let what = ob.fix.map(|f| fix_name(th, f, failure)).unwrap_or_default();
-        (
-            localized!(th, "{what} on {name}", "{what} en {name}"),
-            running_track(s, th, &what, ob.fixing.since),
-            Some((th.tr("Continue when it finishes").to_owned(), false)),
-        )
-    } else if ob.doctor.busy() || ob.report.is_none() {
-        (
-            localized!(
-                th,
-                "Checking OpenCode on {name}",
-                "Verificando OpenCode en {name}"
-            ),
-            running_track(s, th, th.tr("Running the agent check"), ob.doctor.since),
-            Some((th.tr("Continue").to_owned(), false)),
-        )
-    } else {
-        let report = ob.report.as_ref().expect("checked above");
-        // Keyed by outcome, so a script can wait for the check to pass.
-        let rows = col()
-            .key(if report.passed() { "checks-ok" } else { "checks" })
-            .w_full()
-            .border_sides(glass::TOP, th.line)
-            .children(report.checks.iter().map(|c| check_row(th, c)));
-        match report.first_failure() {
-            None => (
-                localized!(
-                    th,
-                    "{} is ready",
-                    "{} está listo",
-                    report.harness.clone().unwrap_or_else(|| "OpenCode".into())
-                ),
-                rows,
-                Some((th.tr("Continue").to_owned(), true)),
-            ),
-            Some(failure) => {
-                let action = match failure.fix {
-                    Some(fix) => fix_name(th, fix, Some(failure)),
-                    None => th.tr("Check again").to_owned(),
-                };
-                let title = match failure.id.as_str() {
-                    "opencode" => th.tr("OpenCode needs installing").to_owned(),
-                    "server" => th.tr("OpenCode isn't answering").to_owned(),
-                    "data" => localized!(
-                        th,
-                        "FTLL can't write on {name}",
-                        "FTLL no puede escribir en {name}"
-                    ),
-                    _ => th.tr("The agent check failed").to_owned(),
-                };
-                (title, rows, Some((action, true)))
-            }
-        }
-    };
-    (
-        th.tr("The agent"),
-        title,
-        lead,
-        motion::words(th, content),
-        primary,
-    )
-}
-
-/// One found item: kept or not, what it is, where from, and any secret it names.
-fn found_row(s: &State, th: &Theme, found: &Found) -> El {
-    let ob = &s.onboarding;
-    let kept = ob.kept.contains(&found.item);
-    let locked = ob.applying.busy() || ob.imported.is_some();
-    let item = found.item.clone();
-    let check = el()
-        .size(16.0, 16.0)
-        .radius(radius::CHIP)
-        .center()
-        .border(1.0, if kept { th.ink } else { th.line_strong })
-        .fill(if kept { th.ink } else { rune::Color::TRANSPARENT })
-        .children(kept.then(|| parts::glyph(parts::Glyph::Check, th.base)));
-    let secrets = (!found.secrets.is_empty()).then(|| {
-        let names: Vec<&str> = found.secrets.iter().map(|x| x.name.as_str()).collect();
-        let missing = found.secrets.iter().any(|x| !x.has_value);
-        row().gap(space::X2).center_y().child(
-            text::para(
-                th,
-                localized!(
-                    th,
-                    "Looks like a secret: {}. {}",
-                    "Parece un secreto: {}. {}",
-                    names.join(", "),
-                    if missing {
-                        th.tr("Some have no value here; set them later in Settings.")
-                    } else {
-                        th.tr("Stored encrypted on the construct, never shown.")
-                    }
-                ),
-                text::UI,
-            )
-            .color(th.ink3)
-            .grow(1.0)
-            .shrink(),
-        )
-    });
-    let r = row()
-        .key(format!("found-{}", found.item))
-        .role("checkbox")
-        .label(found.item.clone())
-        .w_full()
-        .py(space::X2 + 2.0)
-        .px(space::X2)
-        .gap(space::X3)
-        .radius(radius::CONTROL)
-        .child(el().pt(2.0).child(check))
-        .child(
-            col()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    row()
-                        .gap(space::X3)
-                        .center_y()
-                        .child(text::line(th, found.item.clone(), text::CODE).color(th.ink))
-                        .child(el().grow(1.0))
-                        .child(
-                            text::clipped(th, found.from.clone(), text::FIGURE)
-                                .color(th.ink3)
-                                .shrink(),
-                        ),
-                )
-                .child(text::para(th, found.detail.clone(), text::UI).color(th.ink2))
-                .children(secrets),
-        );
-    if locked {
-        r
-    } else {
-        motion::hover(r.hit(), th.hover).on_press(move |s: &mut State| s.toggle_kept(&item))
-    }
-}
-
-fn import(s: &State, th: &Theme) -> Page {
-    let ob = &s.onboarding;
-    let name = machine(s);
-    let label = th.tr("Your setup");
-    let lead = localized!(
-        th,
-        "FTLL can copy the skills, MCP servers and rules from Claude Code, OpenCode, Codex and Cursor on {name} into a loadout every machine gets. Nothing is copied until you say so.",
-        "FTLL puede copiar las habilidades, los servidores MCP y las reglas de Claude Code, OpenCode, Codex y Cursor de {name} a un perfil común para todos tus equipos. Tú decides qué copiar."
-    );
-    let Some(scan) = &ob.scan else {
-        let content = if ob.scanning.busy() {
-            running_track(
-                s,
-                th,
-                th.tr("Reading Claude Code, OpenCode, Codex and Cursor"),
-                ob.scanning.since,
-            )
-        } else {
-            col()
-        };
-        return (
-            label,
-            th.tr("Bring your setup").into(),
-            lead,
-            content,
-            Some((th.tr("Continue").into(), false)),
-        );
-    };
-    if scan.found.is_empty() {
-        let content = text::para(
-            th,
-            localized!(
-                th,
-                "There is no Claude Code, OpenCode, Codex or Cursor setup on {name} to copy.",
-                "No hay ajustes de Claude Code, OpenCode, Codex ni Cursor para copiar en {name}."
-            ),
-            text::READ,
-        )
-        .color(th.ink);
-        return (
-            label,
-            th.tr("Nothing to bring over").into(),
-            String::new(),
-            content,
-            Some((th.tr("Continue").into(), true)),
-        );
-    }
-    if let Some(imported) = &ob.imported {
-        let mut lines = vec![localized!(
-            th,
-            "Copied {} into the loadout {}, which every machine now gets.",
-            "Se copió {} al perfil {} que recibirán todos los equipos.",
-            counted(th, imported.items.len(), "item"),
-            imported.loadout
-        )];
-        if !imported.stored.is_empty() {
-            lines.push(localized!(
-                th,
-                "{} stored encrypted on the construct.",
-                "{} guardados con cifrado en el constructo.",
-                counted(th, imported.stored.len(), "secret")
-            ));
-        }
-        if !imported.unset.is_empty() {
-            lines.push(localized!(
-                th,
-                "{} {} no value here yet: set them in Settings.",
-                "{} {} valor todavía. Asígnalo en Ajustes.",
-                imported.unset.join(", "),
-                if imported.unset.len() == 1 { "has" } else { "have" }
-            ));
-        }
-        let content = col()
-            .key("imported")
-            .w_full()
-            .gap(space::X2)
-            .children(lines.into_iter().map(|l| {
-                row()
-                    .gap(space::X3)
-                    .child(el().pt(space::X1).child(parts::mark(th, Status::Done)))
-                    .child(text::para(th, l, text::READ).color(th.ink).grow(1.0).shrink())
-            }));
-        return (
-            label,
-            th.tr("Your setup is here").into(),
-            String::new(),
-            content,
-            Some((th.tr("Continue").into(), true)),
-        );
-    }
-    let sources: Vec<&str> = {
-        let mut seen = Vec::new();
-        for f in &scan.found {
-            if !seen.contains(&f.source.name()) {
-                seen.push(f.source.name());
-            }
-        }
-        seen
-    };
-    let locked = ob.applying.busy() || ob.imported.is_some();
-    // Dogfood follow-ups (F3): all or none at once, and each tool's group on its own.
-    let everything = (!locked).then(|| {
-        row()
-            .key("found-all")
-            .w_full()
-            .px(space::X2)
-            .gap(space::X2)
-            .center_y()
-            .child(
-                text::line(
-                    th,
-                    localized!(
-                        th,
-                        "{} of {} chosen",
-                        "{} de {} seleccionados",
-                        ob.kept.len(),
-                        scan.found.len()
-                    ),
-                    text::UI,
-                )
-                .color(th.ink3),
-            )
-            .child(el().grow(1.0))
-            .child(
-                theme::button(th, "found-select-all", th.tr("Select all"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.keep_all(true)),
-            )
-            .child(
-                theme::button(th, "found-select-none", th.tr("Select none"), Tone::Quiet)
-                    .on_press(|s: &mut State| s.keep_all(false)),
-            )
-    });
-    let mut list = col().key("found").w_full().gap(space::X1).children(everything);
-    for source in &sources {
-        let group: Vec<&Found> = scan.found.iter().filter(|f| f.source.name() == *source).collect();
-        let kept = group.iter().filter(|f| ob.kept.contains(&f.item)).count();
-        let toggle = (!locked).then(|| {
-            let (words, on) = if kept == group.len() {
-                (th.tr("Select none"), false)
-            } else {
-                (th.tr("Select all"), true)
-            };
-            let name = source.to_string();
-            theme::button(th, &format!("found-group-{}", slug(source)), words, Tone::Quiet)
-                .label(localized!(th, "{words} from {source}", "{words} de {source}"))
-                .on_press(move |s: &mut State| s.keep_group(&name, on))
-        });
-        list = list.child(
-            row()
-                .px(space::X2)
-                .pt(space::X3)
-                .pb(space::X1)
-                .gap(space::X2)
-                .center_y()
-                .child(text::line(th, *source, text::UI_STRONG).color(th.ink))
-                .child(
-                    text::line(
-                        th,
-                        localized!(th, "{kept} of {}", "{kept} de {}", group.len()),
-                        text::FIGURE,
-                    )
-                    .color(th.ink3),
-                )
-                .child(el().grow(1.0))
-                .children(toggle),
-        );
-        for f in group {
-            list = list.child(found_row(s, th, f));
-        }
-    }
-    let content = if ob.applying.busy() {
-        col()
-            .w_full()
-            .gap(space::X5)
-            .child(running_track(
-                s,
-                th,
-                &localized!(
-                    th,
-                    "Copying {}",
-                    "Copiando {}",
-                    counted(th, ob.kept.len(), "item")
-                ),
-                ob.applying.since,
-            ))
-            .child(
-                Button::new(th.tr("Stop waiting"))
-                    .tone(Tone::Secondary)
-                    .build(th)
-                    .key("import-cancel")
-                    .on_press(|s: &mut State| s.cancel_import()),
-            )
-            .child(list)
-    } else {
-        list
-    };
-    let title = localized!(
-        th,
-        "Found {} on {name}",
-        "Se encontró {} en {name}",
-        counted(th, scan.found.len(), "thing")
-    );
-    let action = if ob.kept.is_empty() {
-        th.tr("Continue without copying").to_owned()
-    } else {
-        localized!(th, "Copy {}", "Copiar {}", counted(th, ob.kept.len(), "item"))
-    };
-    (label, title, lead, content, Some((action, true)))
-}
-
-/// A tool's name as a key: "Claude Code" is `claude-code`.
-fn slug(name: &str) -> String {
-    name.to_lowercase().replace(' ', "-")
-}
-
 /// An option row: a title, a line under it, and the check on the chosen one.
 fn option(th: &Theme, key: &str, chosen: bool, title: &str, detail: &str) -> El {
     let r = row()
@@ -1511,8 +1150,12 @@ fn tools(s: &State, th: &Theme) -> Page {
                 th,
                 "tools-executor",
                 use_executor,
-                th.tr("Use Executor (recommended)"),
-                &localized!(th, "One MCP server everywhere. Keys stay on {name}; agents load tools on demand.", "Un servidor MCP para todos los equipos. Las claves se quedan en {name}. Los agentes cargan las herramientas cuando las necesitan."),
+                &localized!(th, "Let FTLL manage it", "Dejar que FTLL lo gestione"),
+                &localized!(
+                    th,
+                    "Install and start Executor here.",
+                    "Instalar e iniciar Executor aquí."
+                ),
             )
             .on_press(|s: &mut State| s.choose_tools(Tools::Executor)),
         )
@@ -1521,8 +1164,12 @@ fn tools(s: &State, th: &Theme) -> Page {
                 th,
                 "tools-per-machine",
                 !use_executor,
-                th.tr("Keep MCP servers per machine"),
-                th.tr("Each machine runs its own servers from your loadouts."),
+                &localized!(th, "Leave it off", "Dejarlo desactivado"),
+                &localized!(
+                    th,
+                    "Keep MCP servers per machine. You can enable Executor later.",
+                    "Mantén los servidores MCP en cada equipo. Puedes activar Executor más tarde."
+                ),
             )
             .on_press(|s: &mut State| s.choose_tools(Tools::PerMachine)),
         );
@@ -1531,62 +1178,38 @@ fn tools(s: &State, th: &Theme) -> Page {
     if use_executor {
         if ob.installing.busy() {
             let status = ob.executor.as_ref();
-            let step = |done: bool, now: bool, what: String| {
-                row()
-                    .w_full()
-                    .h(size::TOOL_LINE)
-                    .gap(space::X3)
-                    .center_y()
-                    .child(parts::mark(
-                        th,
-                        if done {
-                            Status::Done
-                        } else if now {
-                            Status::Running
-                        } else {
-                            Status::Idle
-                        },
-                    ))
-                    .child(text::line(th, what, text::UI).color(if done || now { th.ink } else { th.ink3 }))
-            };
             let managed = status.is_some_and(|x| x.mode == executor::Mode::Managed);
             let installed = status.is_some_and(|x| x.state != executor::State::NotInstalled) && managed;
-            let stage = [managed, installed, running].iter().filter(|d| **d).count();
-            // How many of the four steps are done: no more precise than that is known.
-            let value = stage as f32 / 4.0;
-            content = content
-                .child(staged_track(
-                    s,
+            let (stage, description) = if running {
+                (
+                    3,
+                    localized!(
+                        th,
+                        "Sharing the tools with your fleet",
+                        "Compartiendo las herramientas con tu flota"
+                    ),
+                )
+            } else if installed {
+                (2, localized!(th, "Starting Executor", "Iniciando Executor"))
+            } else if managed {
+                (
+                    1,
+                    localized!(th, "Installing dependencies", "Instalando dependencias"),
+                )
+            } else {
+                (0, localized!(th, "Configuring Executor", "Configurando Executor"))
+            };
+            return (
+                th.tr("Tools"),
+                localized!(th, "Installing Executor…", "Instalando Executor…"),
+                localized!(
                     th,
-                    &localized!(th, "Installing Executor {PINNED}", "Instalando Executor {PINNED}"),
-                    ob.installing.since,
-                    value,
-                ))
-                .child(
-                    col()
-                        .key("tools-steps")
-                        .w_full()
-                        .child(step(
-                            managed,
-                            !managed,
-                            localized!(th, "Run Executor on {name}", "Ejecutar Executor en {name}"),
-                        ))
-                        .child(step(
-                            installed,
-                            managed && !installed,
-                            localized!(th, "Install {PINNED} with npm", "Instalar {PINNED} con npm"),
-                        ))
-                        .child(step(
-                            running,
-                            installed && !running,
-                            th.tr("Start it and check it answers").into(),
-                        ))
-                        .child(step(
-                            false,
-                            running,
-                            th.tr("Give every machine the executor server").into(),
-                        )),
-                );
+                    "Your construct will start the service when the installation finishes.",
+                    "Tu constructo iniciará el servicio al terminar la instalación."
+                ),
+                staged_track(s, th, &description, ob.installing.since, stage as f32 / 4.),
+                Some((localized!(th, "Hide", "Ocultar"), true)),
+            );
         } else if running {
             content = content.child(
                 row()
@@ -1632,6 +1255,14 @@ fn tools(s: &State, th: &Theme) -> Page {
             ));
         }
     }
+    if ob.executor_ask.busy() {
+        content = content.child(running_track(
+            s,
+            th,
+            &localized!(th, "Checking Executor", "Comprobando Executor"),
+            ob.executor_ask.since,
+        ));
+    }
     let action = match (use_executor, running) {
         (false, _) => th.tr("Continue"),
         (true, true) => th.tr("Continue"),
@@ -1639,11 +1270,11 @@ fn tools(s: &State, th: &Theme) -> Page {
     };
     (
         th.tr("Tools"),
-        th.tr("One server for every tool").into(),
+        localized!(th, "Set up Executor.", "Configura Executor."),
         localized!(
             th,
-            "Executor keeps your MCP servers and their keys on {name}, and every machine gets one executor server that finds tools when an agent needs them.",
-            "Executor guarda los servidores MCP y sus claves en {name}. Cada equipo recibe un servidor de Executor que busca herramientas cuando un agente las necesita."
+            "Executor makes connected tools available to agents. Keys stay on {name}.",
+            "Executor permite que los agentes usen las herramientas conectadas. Las claves se quedan en {name}."
         ),
         content,
         Some((action.into(), true)),
@@ -1684,7 +1315,11 @@ fn connect(s: &State, th: &Theme) -> Page {
         .map(|line| crate::settings::accounts_view::first_model_line(th, line));
     let content = col().w_full().gap(space::X6).children(first_model).child(body);
     let primary = if choosing && list.is_empty() {
-        localized!(th, "Use free models", "Usar modelos gratuitos")
+        if accounts::free_models(s) {
+            localized!(th, "Use free models", "Usar modelos gratuitos")
+        } else {
+            localized!(th, "Continue without an account", "Continuar sin cuenta")
+        }
     } else if list.is_empty() && !acc::filled(s) {
         th.tr("Continue without one").into()
     } else {
@@ -1748,290 +1383,12 @@ fn pick_workspace(s: &mut State, i: usize) {
     s.git.defaults.insert(project, choice);
 }
 
-fn project(s: &State, th: &Theme) -> Page {
-    let ob = &s.onboarding;
-    let name = s
-        .store
-        .fleet
-        .as_ref()
-        .and_then(|f| f.machine(f.home.as_ref()?))
-        .map_or_else(|| machine(s), |m| m.machine.name.clone());
-    let chosen = super::chosen_project(s);
-    // Repos, not folders (G1): an address, added through the commander.
-    let field = crate::scripts::view::repo_field(th, &ob.repo)
-        .key("project-repo")
-        .on_edit(|s: &mut State| &mut s.onboarding.repo)
-        .on_submit(|s: &mut State, _| s.onboarding_repo());
-    let choose = Button::new(if chosen.is_some() {
-        th.tr("Add another")
-    } else {
-        th.tr("Add repo")
-    })
-    .tone(Tone::Secondary)
-    .look(if ob.adding.busy() {
-        Look::Busy
-    } else if ob.repo.text.trim().is_empty() {
-        Look::Disabled
-    } else {
-        Look::Rest
-    })
-    .build(th)
-    .key("project-choose")
-    .on_press(|s: &mut State| s.onboarding_repo());
-    let add = row()
-        .w_full()
-        .gap(space::X2)
-        .center_y()
-        .child(el().grow(1.0).child(field))
-        .child(choose);
-    let content = match &chosen {
-        Some(p) => {
-            let worktree = matches!(
-                s.new_thread_workspace(&p.id),
-                ftll_protocol::WorkspaceChoice::NewWorktree { .. }
-            );
-            col()
-                .w_full()
-                .gap(space::X5)
-                .child(facts(
-                    th,
-                    "project-facts",
-                    vec![
-                        (
-                            th.tr("Repository"),
-                            value(th, p.repo.as_ref().map_or(p.name.clone(), |k| k.short().to_owned())),
-                        ),
-                        (th.tr("Checkout"), mono(th, p.path.clone())),
-                        (
-                            th.tr("New threads"),
-                            row().child(parts::segmented_on(
-                                th,
-                                "project-workspace",
-                                &[th.tr("In a worktree"), th.tr("In the checkout")],
-                                if worktree { 0 } else { 1 },
-                                pick_workspace,
-                            )),
-                        ),
-                    ],
-                ))
-                .child(
-                    text::para(
-                        th,
-                        if worktree {
-                            th.tr("Each thread works in its own worktree beside the checkout, so the checkout is never touched.")
-                        } else {
-                            th.tr("Threads work in the checkout itself, on whatever is checked out.")
-                        },
-                        text::UI,
-                    )
-                    .color(th.ink3),
-                )
-                .child(add)
-        }
-        None => col().w_full().gap(space::X4).child(add),
-    };
-    let primary = match &chosen {
-        Some(p) => localized!(th, "Use {}", "Usar {}", p.name),
-        None => th.tr("Continue without one").into(),
-    };
-    (
-        th.tr("First project"),
-        th.tr("Where is the code?").into(),
-        localized!(
-            th,
-            "A project is a git repository. {name} clones it from the construct's copy, and its first thread opens when setup ends.",
-            "Un proyecto es un repositorio git. {name} lo clona desde la copia del constructo, y su primer hilo se abrirá al terminar la configuración."
-        ),
-        content,
-        Some((primary, true)),
-    )
-}
-
-fn machines(s: &State, th: &Theme) -> Page {
-    let ob = &s.onboarding;
-    let name = machine(s);
-    let joined = ob
-        .fact(Step::Machines)
-        .filter(|f| f.ends_with(" joined"))
-        .map(|f| fact_text(th, f));
-    let joined = joined.as_deref();
-    // Dogfood follow-ups (F3): a link works only where other machines can reach the commander,
-    // so who can reach it comes first, and the link only once they can.
-    let outside = s.machines.reach.outside();
-    let content = match (&ob.pairing, joined) {
-        (_, Some(joined)) => row()
-            .key("machine-joined")
-            .gap(space::X3)
-            .center_y()
-            .child(parts::mark(th, Status::Done))
-            .child(text::line(th, joined.to_owned(), text::READ).color(th.ink)),
-        (_, None) if !outside => col()
-            .key("machine-reach")
-            .w_full()
-            .gap(space::X4)
-            .child(crate::machines::reach::control(s, th))
-            .children(
-                // Where the command line chose, the control already says how to change it.
-                s.machines
-                    .reach
-                    .network
-                    .as_ref()
-                    .is_some_and(|n| n.reach_fixed.is_none())
-                    .then(|| {
-                        text::para(
-                            th,
-                            localized!(
-                                th,
-                                "To add a machine, let other machines reach {name} above.",
-                                "Para añadir un equipo, permite arriba que otros equipos accedan a {name}."
-                            ),
-                            text::READ,
-                        )
-                        .key("machine-reach-needed")
-                        .color(th.ink)
-                    }),
-            )
-            // SSH bootstrap (P2): over SSH, the commander dials out, so who can reach it doesn't matter.
-            .child(row().child(ssh_button(th))),
-        (Some(pairing), None) => {
-            let left = ((pairing.expires as f64 / 1000.0) - wall_now()).max(0.0) as u64;
-            let link = pairing.link.clone();
-            let under = col()
-                .gap(space::X4)
-                .child(
-                    row().child(
-                        Button::new(th.tr("Copy the line"))
-                            .tone(Tone::Secondary)
-                            .build(th)
-                            .key("pairing-copy")
-                            .on_press_tx(move |_: &mut State, tx: &mut Tx| {
-                                tx.copy(format!("ftll join '{link}'"))
-                            }),
-                    ),
-                )
-                // The wait is live: the strip steps at 12 fps until a machine joins.
-                .child(parts::running(
-                    th,
-                    SLOT_PROGRESS,
-                    s.appearance.pacer.tick(),
-                    &localized!(
-                        th,
-                        "Waiting for a machine to join, {}:{:02} left",
-                        "Esperando a que se conecte un equipo. Quedan {}:{:02}",
-                        figures(left / 60, 2),
-                        left % 60
-                    ),
-                ))
-                .children(
-                    pairing
-                        .warning
-                        .as_ref()
-                        .map(|w| text::para(th, w.clone(), text::UI).color(th.ink3)),
-                );
-            col()
-                .w_full()
-                .gap(space::X6)
-                .child(crate::machines::reach::control(s, th))
-                .child(
-                    row()
-                        .key("pairing")
-                        .w_full()
-                        .gap(space::X6)
-                        .children(parts::qr(th, &pairing.link, parts::QR_MODULE))
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .shrink()
-                                .min_w(0.0)
-                                .gap(space::X4)
-                                .child(join_command(th, &pairing.link))
-                                .child(under),
-                        ),
-                )
-        }
-        (None, None) => col()
-            .w_full()
-            .gap(space::X6)
-            .child(crate::machines::reach::control(s, th))
-            .child(
-                row()
-                    .gap(space::X2)
-                    .child(
-                        Button::new(th.tr("Add a machine"))
-                            .tone(Tone::Secondary)
-                            .look(if ob.pairing_ask.busy() {
-                                Look::Busy
-                            } else {
-                                Look::Rest
-                            })
-                            .build(th)
-                            .key("machine-add")
-                            .on_press(|s: &mut State| s.add_machine()),
-                    )
-                    // SSH bootstrap (P2)
-                    .child(ssh_button(th)),
-            ),
-    };
-    (
-        th.tr("Other machines"),
-        th.tr("Add another machine").into(),
-        localized!(
-            th,
-            "Run one line on it and it joins {name}. The link works once, for 15 minutes. You can add machines any time from Machines.",
-            "Ejecuta esta línea en el otro equipo para unirlo a {name}. El enlace sirve una vez durante 15 minutos. Puedes añadir más equipos cuando quieras desde Equipos."
-        ),
-        content,
-        Some((th.tr("Finish").into(), true)),
-    )
-}
-
-// SSH bootstrap (P2)
-/// "Add over SSH": the Machines screen's sheet, over onboarding.
 fn ssh_button(th: &Theme) -> El {
     Button::new(th.tr("Add over SSH"))
         .tone(Tone::Quiet)
         .build(th)
         .key("machine-add-ssh")
         .on_press(State::open_ssh)
-}
-
-/// The line another machine runs to join, in a well, wrapping inside it.
-fn join_command(th: &Theme, link: &str) -> El {
-    glass::well(
-        th,
-        col()
-            .key("pairing-command")
-            .w_full()
-            .px(space::X4)
-            .py(space::X3)
-            .child(text::para(th, breakable(&format!("ftll join '{link}'")), text::CODE).color(th.ink)),
-        radius::CONTROL,
-    )
-}
-
-/// `s` with zero-width breaks after a link's separators and inside long runs, so a long link
-/// wraps in its well instead of running out of it. Display only: Copy copies the real text.
-fn breakable(s: &str) -> String {
-    const RUN: usize = 20;
-    let mut out = String::with_capacity(s.len() + s.len() / 8);
-    let mut run = 0;
-    for c in s.chars() {
-        out.push(c);
-        run = if c == ' ' { 0 } else { run + 1 };
-        if matches!(c, '/' | '?' | '&' | '#' | '=' | '.') || run >= RUN {
-            out.push('\u{200B}');
-            run = 0;
-        }
-    }
-    out
-}
-
-/// Seconds since the Unix epoch, for a pairing link's time left. Display only.
-fn wall_now() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 fn ready_page(s: &State, th: &Theme) -> El {
@@ -2061,7 +1418,9 @@ fn ready_page(s: &State, th: &Theme) -> El {
         let (lead, rows) = accounts::ready(s, th);
         (lead, Some(rows))
     };
-    let open = if !ob.paired
+    let open = if !ob.paired && ob.map_after_setup {
+        localized!(th, "Open fleet map", "Abrir mapa de la flota")
+    } else if !ob.paired
         && let Some(p) = super::chosen_project(s)
     {
         localized!(th, "Open {}", "Abrir {}", p.name)
@@ -2083,7 +1442,6 @@ fn ready_page(s: &State, th: &Theme) -> El {
             header(th, title, lead)
         })
         .children(summary)
-        .children((!ob.paired).then(|| login_option(s, th)).flatten())
         .children(error(s, th))
         .child(
             row()
@@ -2278,11 +1636,45 @@ fn tour_page(s: &State, th: &Theme, tour: Tour) -> El {
 }
 
 /// O2: "Start FTLL when you log in", on by default for a commander, saying exactly what it adds.
-fn login_option(s: &State, th: &Theme) -> Option<El> {
-    if !s.offers_login() {
-        return None;
+fn hide_setup(th: &Theme) -> El {
+    paper::primary(th, localized!(th, "Hide", "Ocultar"), true, true)
+        .key("setup-hide")
+        .label(localized!(
+            th,
+            "Minimize FTLL while setup continues",
+            "Minimizar FTLL mientras continúa la configuración"
+        ))
+        .on_press_tx(|_: &mut State, tx: &mut Tx| tx.minimize())
+}
+
+fn login_page(s: &State, th: &Theme) -> El {
+    let form = col().key("step-Done").w_full().gap(28.);
+    if let Some(since) = s.onboarding.installing_service {
+        return form
+            .child(header(
+                th,
+                localized!(
+                    th,
+                    "Setting up automatic start…",
+                    "Configurando el inicio automático…"
+                ),
+                localized!(
+                    th,
+                    "FTLL is registering the login service on this Mac.",
+                    "FTLL está registrando el servicio de inicio de sesión en este Mac."
+                ),
+            ))
+            .child(running_track(
+                s,
+                th,
+                &localized!(th, "Registering service…", "Registrando el servicio…"),
+                since,
+            ))
+            .child(row().child(hide_setup(th)));
     }
     let on = s.login_chosen();
+    let name = machine(s);
+    let title = localized!(th, "Start at login", "Iniciar al iniciar sesión");
     let adds = if cfg!(target_os = "macos") {
         localized!(
             th,
@@ -2301,39 +1693,76 @@ fn login_option(s: &State, th: &Theme) -> Option<El> {
     } else {
         localized!(
             th,
-            "Off: FTLL starts when you open this app, and stops when you log out.",
-            "Desactivado: FTLL se inicia al abrir esta app y se detiene al cerrar sesión."
+            "FTLL starts when you open this app and stops when you log out.",
+            "FTLL se inicia al abrir esta app y se detiene al cerrar sesión."
         )
     };
-    let row = option(
+    form.child(header(
         th,
-        "done-login",
-        on,
-        &localized!(th, "Start FTLL when you log in", "Iniciar FTLL al iniciar sesión"),
-        &detail,
-    )
-    .role("checkbox")
-    .on_press(|s: &mut State| {
-        if s.onboarding.installing_service.is_none() {
-            s.onboarding.login = Some(!s.login_chosen());
-        }
-    });
-    Some(
+        localized!(th, "Start FTLL at login?", "¿Iniciar FTLL al iniciar sesión?"),
+        localized!(
+            th,
+            "Start your construct when you sign in to this Mac.",
+            "Inicia tu constructo cuando accedas a este Mac."
+        ),
+    ))
+    .child(
         col()
             .w_full()
-            .gap(space::X4)
-            .child(row)
-            .children(s.onboarding.installing_service.map(|since| {
-                running_track(
-                    s,
-                    th,
-                    &localized!(
-                        th,
-                        "Installing the login service",
-                        "Instalando el servicio de inicio"
+            .gap(14.)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .py(16.)
+                    .gap(12.)
+                    .border_sides([1., 0., 1., 0.], th.line)
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .gap(4.)
+                            .child(text::para(th, title.clone(), brand::BODY).color(th.ink))
+                            .child(
+                                text::para(
+                                    th,
+                                    localized!(
+                                        th,
+                                        "Keep {name} available after a restart.",
+                                        "Mantén {name} disponible tras reiniciar."
+                                    ),
+                                    brand::geist(13., 400., 18.),
+                                )
+                                .color(th.ink2),
+                            ),
+                    )
+                    .child(
+                        parts::switch(th, "done-login", on)
+                            .label(title)
+                            .on_press(|s: &mut State| {
+                                s.onboarding.login = Some(!s.login_chosen());
+                            }),
                     ),
-                    since,
+            )
+            .child(prose(th, &detail, brand::geist(13., 400., 18.), th.ink2).wrap()),
+    )
+    .children(error(s, th))
+    .child(
+        row()
+            .gap(12.)
+            .center_y()
+            .child(action(th, th.tr("Continue").into(), true, true))
+            .child(
+                theme::button(
+                    th,
+                    "login-later",
+                    &localized!(th, "Later", "Más tarde"),
+                    Tone::Quiet,
                 )
-            })),
+                .on_press(|s: &mut State| {
+                    s.onboarding.login = Some(false);
+                    s.onboarding_continue();
+                }),
+            ),
     )
 }

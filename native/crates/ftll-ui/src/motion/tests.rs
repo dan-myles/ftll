@@ -1531,7 +1531,7 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
         ("ob-machines", "next-step", |s, _| {
             // Forward from Machines and back to it.
             if s.onboarding.step == ftll_protocol::setup::Step::Machines {
-                s.onboarding_continue();
+                s.finish_machines(false);
             } else {
                 s.onboarding_back();
             }
