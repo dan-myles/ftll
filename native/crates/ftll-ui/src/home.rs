@@ -656,7 +656,7 @@ fn overview(s: &State, th: &Theme) -> El {
         if threads.count == 0 {
             continue;
         }
-        let heading = row()
+        let heading = motion::moves(row())
             .key(key)
             .w_full()
             .center_y()
@@ -679,7 +679,10 @@ fn overview(s: &State, th: &Theme) -> El {
                     .iter()
                     .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
             )
-            .children((threads.count > LISTED).then(|| more(th, threads.count).key(format!("{key}-more"))));
+            .children(
+                (threads.count > LISTED)
+                    .then(|| motion::moves(more(th, threads.count)).key(format!("{key}-more"))),
+            );
     }
     list
 }
@@ -937,20 +940,21 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
             .transition_motion(motion::ENTER, rune::Anim::INSTANT)
             .motion_intent(rune::MotionIntent::CUT)
     };
-    motion::hover(
-        entry
-            .fill(th.base)
-            .matched(format!("home-thread-{}", thread.id))
-            // A cross-section move spans the page, well beyond a hover wash.
-            .matched_motion(motion::GLIDE)
-            .press_fill(th.select)
-            .role("button")
-            .focusable(true)
-            .label(thread.title.clone())
-            .hit(),
-        th.hover,
-    )
-    .on_press(move |s: &mut State| s.open_thread(id.clone()))
+    // When the Inbox grows, move the headings and rows on the same spring.
+    // A faster hover spring on the row would carry it through the next heading.
+    motion::moves(entry)
+        .hover_motion(motion::HAND, motion::HAND)
+        .hover_fill(th.hover)
+        .fill(th.base)
+        .matched(format!("home-thread-{}", thread.id))
+        // A cross-section move spans the page, well beyond a hover wash.
+        .matched_motion(motion::GLIDE)
+        .press_fill(th.select)
+        .role("button")
+        .focusable(true)
+        .label(thread.title.clone())
+        .hit()
+        .on_press(move |s: &mut State| s.open_thread(id.clone()))
 }
 
 /// Keep the search out of the draft's edit loop. A Git status can arrive after the shell.
