@@ -204,11 +204,11 @@ fn thread_source(s: &State) -> ThreadSource {
     }
 }
 
-/// Reuse warm titles for mentions only when the palette covers the whole project.
+/// Reuse warm titles when the palette covers the requested project or the whole shell.
 /// Non-ASCII queries need contextual lowercasing, unlike the palette's per-character fold.
 pub(crate) fn matching_titles<'a>(
     s: &'a State,
-    project: &'a ProjectId,
+    project: Option<&'a ProjectId>,
     query: &'a str,
 ) -> Option<impl Iterator<Item = &'a ftll_protocol::Thread> + 'a> {
     let p = &s.palette;
@@ -220,7 +220,7 @@ pub(crate) fn matching_titles<'a>(
         || shell
             .projects
             .iter()
-            .any(|item| &item.id == project && item.sidebar.archived)
+            .any(|item| item.sidebar.archived && project.is_none_or(|id| &item.id == id))
     {
         return None;
     }
@@ -228,7 +228,7 @@ pub(crate) fn matching_titles<'a>(
         p.index
             .matching_names(p.threads.len(), query)
             .map(|i| &shell.threads[p.threads[i].at])
-            .filter(move |t| &t.project == project),
+            .filter(move |t| project.is_none_or(|id| &t.project == id)),
     )
 }
 

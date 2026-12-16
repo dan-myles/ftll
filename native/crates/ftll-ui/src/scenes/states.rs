@@ -25,6 +25,7 @@ pub fn searching(s: &mut State) {
 
 pub fn no_matches(s: &mut State) {
     searching(s);
+    s.sidebar.search.recent = vec!["worktree".into(), "event".into()];
     s.apply(Update::Replied {
         request: "search-1".into(),
         reply: ftll_protocol::Reply::SearchResults {

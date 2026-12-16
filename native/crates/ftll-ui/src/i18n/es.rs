@@ -1344,6 +1344,10 @@ pub(crate) fn lookup(en: &str) -> Option<&'static str> {
         "No pull requests linked to this swarm in the first 100 matches. Try a narrower search." => {
             "Las primeras 100 coincidencias no incluyen solicitudes de cambio de este enjambre. Acota la búsqueda."
         }
+        "Across all machines" => "En todos los equipos",
+        "Waiting for results" => "Esperando resultados",
+        "Check your connection and try again." => "Comprueba la conexión y vuelve a intentarlo.",
+        "Try a shorter search." => "Prueba con una búsqueda más corta.",
         "No results" => "Sin resultados",
         "No rules yet. The rules are yours: agents read them and never change them. A habit you promote lands here." => {
             "Aún no hay reglas. Solo tú puedes cambiarlas. Los agentes las leen. Aquí aparecerán los hábitos que conviertas en reglas."

@@ -9,15 +9,16 @@
 pub mod scenes;
 #[cfg(test)]
 mod tests;
+pub(crate) mod view;
 
 use std::ops::Range;
 
 use ftll_client::Update;
 use ftll_protocol::{Command, Reply, RequestId, SearchField, SearchHit, ThreadId, TurnItemId};
-use rune::{El, Span, Tx, col, row};
+use rune::{El, Tx, row};
 
 use crate::app::State;
-use crate::theme::{Theme, icon, motion, parts, radius, size, space, text};
+use crate::theme::{Theme, icon, size, space, text};
 
 /// Keep the field mounted and ready for the next query. Escape still belongs to
 /// the enclosing palette or find bar when it already closes that surface.
@@ -100,27 +101,44 @@ pub fn ranges(text: &str, marks: &[[u32; 2]]) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// `text` with its matched words marked.
-pub fn marked(th: &Theme, text_: &str, marks: &[[u32; 2]], strong: bool) -> El {
-    let spans: Vec<Span> = ranges(text_, marks)
-        .into_iter()
-        .map(|r| {
-            Span::new(r.start, r.end)
-                .color(th.ink)
-                .weight(text::UI_STRONG.weight)
-        })
-        .collect();
-    // A title stays in full ink, its matched words heavier; a passage is quieter, its matched
-    // words in full ink.
-    let ink = if strong { th.ink } else { th.ink2 };
-    text::clipped(th, text_.to_owned(), text::UI)
-        .color(ink)
-        .spans(spans)
+/// The store indexes a linked pull as "#number title". Never interpret a message or a
+/// branch that happens to start with a number as a pull request.
+fn pull(hit: &SearchHit) -> Option<(u64, &str)> {
+    if hit.field != SearchField::PullRequest {
+        return None;
+    }
+    let snippet = hit.snippet.as_deref()?.strip_prefix('#')?;
+    let (number, title) = snippet.split_once(' ').unwrap_or((snippet, ""));
+    Some((number.parse().ok()?, title))
+}
+
+/// Only the branch and pull replace the thread name. A message opens in its parent thread.
+fn headline(hit: &SearchHit) -> (&str, Vec<Range<usize>>) {
+    if matches!(hit.field, SearchField::Branch | SearchField::PullRequest)
+        && let Some(snippet) = hit.snippet.as_deref()
+    {
+        let title = pull(hit)
+            .map(|(_, title)| title)
+            .filter(|t| !t.is_empty())
+            .unwrap_or(snippet);
+        let offset = snippet.len() - title.len();
+        let marks = ranges(snippet, &hit.marks)
+            .into_iter()
+            .filter(|r| r.start >= offset)
+            .map(|r| r.start - offset..r.end - offset)
+            .collect();
+        return (title, marks);
+    }
+    (&hit.title, ranges(&hit.title, &hit.title_marks))
 }
 
 /// Where a hit lives: its project, and its machine when there is more than one.
 pub fn place(s: &State, hit: &SearchHit) -> String {
     let project = crate::sidebar::project_label(s, &hit.project).unwrap_or_default();
+    with_machine(s, hit, project)
+}
+
+fn with_machine(s: &State, hit: &SearchHit, project: String) -> String {
     let machine = s.store.fleet.as_ref().and_then(|fleet| {
         (fleet.machines.len() > 1).then(|| {
             fleet
@@ -137,65 +155,22 @@ pub fn place(s: &State, hit: &SearchHit) -> String {
     }
 }
 
-/// One hit in the sidebar's results: its title with the matched words, where it lives, and the
-/// passage that matched (a message, or the branch or pull request) under it.
-pub fn hit_row(s: &State, th: &Theme, hit: &SearchHit, current: bool) -> El {
-    let item = col()
-        .key(format!("hit-{}", hit.thread))
-        .role("option")
-        .label(hit.title.clone())
-        .a11y_selected(current)
-        .focusable(true)
-        .hit()
-        .w_full()
-        .min_h(size::THREAD_TWO)
-        .px(size::LIST_INSET)
-        .py(6.)
-        .gap(2.)
-        .radius(radius::CONTROL);
-    let item = if current {
-        parts::selected_row(th, item)
-    } else {
-        motion::hover(item, th.hover)
-    };
-    let snippet = hit.snippet.as_ref().map(|snippet| {
-        let glyph = match hit.field {
-            SearchField::Branch => Some(&icon::GIT_BRANCH),
-            SearchField::PullRequest => Some(&icon::GIT_PULL_REQUEST),
-            SearchField::Title | SearchField::Message => None,
-        };
-        row()
-            .w_full()
-            .gap(space::X1)
-            .center_y()
-            .children(glyph.map(|g| icon::icon(g, th.ink3)))
-            .child(
-                marked(th, snippet, &hit.marks, false)
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0),
-            )
-    });
-    let hit_ = hit.clone();
-    item.on_press(move |s: &mut State| s.open_hit(&hit_))
-        .child(
-            marked(th, &hit.title, &hit.title_marks, true)
-                .font(th.text(if current {
-                    text::LIST_STRONG
-                } else {
-                    text::LIST_TITLE
-                }))
-                .w_full(),
-        )
-        .child(text::clipped(th, place(s, hit), text::LIST_META).color(th.ink3))
-        .children(snippet)
-}
-
 impl State {
-    /// Opens `hit`'s thread; when a message matched, the transcript goes to it with the word
-    /// found there marked.
+    /// Open the linked pull request, the thread, or the matching message in context.
     pub fn open_hit(&mut self, hit: &SearchHit) {
-        self.clear_search();
+        if let Some((number, _)) = pull(hit) {
+            self.search_ui.reveal = None;
+            self.pulls.kind = crate::pulls::Kind::Pulls;
+            self.open_pulls(hit.project.clone());
+            self.pulls_select(number);
+            self.pulls_tab(crate::pulls::Tab::Conversation);
+            return;
+        }
+        if hit.item.is_none() {
+            self.clear_search();
+        }
+        // A message can belong to the thread already selected behind a pull request.
+        self.close_pulls();
         self.search_ui.reveal = hit.item.clone().map(|item| {
             let word = hit
                 .snippet
@@ -307,6 +282,7 @@ fn reveal(s: &mut State, tx: &mut Tx) -> bool {
     let content = s.transcript.timeline.content;
     s.open_find();
     if let Some(find) = &mut s.transcript.find {
+        find.from_search = true;
         find.query = rune::TextEdit::new(&want.word);
         find.set_hits(hits, (want.word.clone(), content));
         find.current = current;

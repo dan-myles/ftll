@@ -16,6 +16,8 @@ use crate::theme::{self, Theme, glass, size, space, text};
 #[derive(Debug, Default)]
 pub struct Find {
     pub query: TextEdit,
+    /// A jump from fleet search keeps its query in the sidebar. ⌘F opens the full editor.
+    pub from_search: bool,
     /// Matching items, in transcript order, by id so new items never shift them.
     pub hits: Vec<TurnItemId>,
     hit_set: HashSet<TurnItemId>,
@@ -155,9 +157,7 @@ pub fn search(view: &ThreadView, query: &str) -> Vec<TurnItemId> {
 
 impl State {
     pub fn open_find(&mut self) {
-        if self.transcript.find.is_none() {
-            self.transcript.find = Some(Find::default());
-        }
+        self.transcript.find.get_or_insert_default().from_search = false;
         self.transcript.epoch += 1;
     }
 
@@ -365,6 +365,40 @@ fn details_with(item: &TurnItem, text: &str, query: &str) -> Vec<String> {
 
 /// The find bar above the transcript: a hairline card with the query, the count, and the keys.
 pub fn bar(find: &Find, th: &Theme) -> El {
+    if find.from_search {
+        let count = find.hits.len();
+        let label = if count == 0 {
+            th.tr("No results").to_owned()
+        } else {
+            localized!(
+                th,
+                "Match {} of {count}",
+                "Resultado {} de {count}",
+                find.current + 1
+            )
+        };
+        let step = |key: &str, name: &str, glyph: &str, back| {
+            super::items::quiet(th, key.to_owned(), name, glyph)
+                .on_press_tx(move |s: &mut State, tx| s.find_step(back, tx))
+        };
+        return row()
+            .key("find-bar")
+            .w_full()
+            .max_w(size::MEASURE)
+            .center_y()
+            .child(
+                text::line(th, label, crate::search::view::TITLE)
+                    .key("find-count")
+                    .color(th.ink3),
+            )
+            .child(step("find-prev", th.tr("Previous"), "↑", true))
+            .child(step("find-next", th.tr("Next"), "↓", false))
+            .child(
+                theme::parts::icon_button_at(th, &theme::icon::X, th.tr("Close"), size::CHIP)
+                    .key("find-close")
+                    .on_press(State::close_find),
+            );
+    }
     let stale = find
         .searched
         .as_ref()

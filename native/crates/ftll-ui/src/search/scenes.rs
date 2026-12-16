@@ -100,3 +100,44 @@ pub fn palette(s: &mut State) {
     s.search_ui.palette_revision += 1;
     s.palette_refresh();
 }
+
+/// The pull returned by the index open beside the results that led to it.
+pub fn pull(s: &mut State) {
+    sidebar(s);
+    s.open_search_result();
+    let mut page = crate::pulls::scenes::page();
+    page.row.number = 42;
+    page.row.title = "Compact the event log nightly".into();
+    page.row.head = "ftll/compact-log".into();
+    page.url = "https://github.com/o/ftll/pull/42".into();
+    page.body =
+        "Compact the event log after the nightly backup. Keep the latest checkpoint and all events after it."
+            .into();
+    page.remarks.clear();
+    s.pulls.rows = vec![page.row.clone()];
+    s.pulls.page = Some(page);
+    s.pulls.listed = true;
+    s.notice = None;
+}
+
+/// The message reached from fleet search, with the other hits still visible.
+pub fn message(s: &mut State) {
+    use crate::thread::scenes::{Script, reply, user};
+    use ftll_protocol::{ItemStatus, RunStatus};
+
+    sidebar(s);
+    let hit = &mut s.sidebar.search.hits[3];
+    hit.thread = "t-stream".into();
+    let mut script = Script::default();
+    script.run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("How does the mirror keep up with incoming changes?"))
+        .item("a1", ItemStatus::Completed, reply("Every event the mirror ingests updates the index in the same transaction. The next read sees both changes together."))
+        .item("a2", ItemStatus::Completed, reply("```rust
+apply_event(tx, delta)?;
+update_index(tx, thread)?;
+```"))
+        .item("a3", ItemStatus::Completed, reply("That also makes replay safe. A failed write rolls back both operations."))
+        .apply(s, "Stream replies into the transcript");
+    s.sidebar.search.cursor = 3;
+    s.open_search_result();
+}

@@ -178,6 +178,8 @@ fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     frame(&mut rt);
     assert_eq!(rt.state.selected, Some("t-run".into()));
     assert!(rt.state.search_ui.reveal.is_some(), "waits for the transcript");
+    assert_eq!(rt.state.sidebar.search.cursor, 3);
+    assert!(rt.find("hit-t-approve").is_some(), "other matches stay in reach");
     rt.update(|s: &mut State, _| transcript(s));
     frame(&mut rt);
     frame(&mut rt);
@@ -185,6 +187,28 @@ fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
     let find = rt.state.transcript.find.as_ref().expect("the find bar opened");
     assert_eq!(find.query.text, "event");
     assert_eq!(find.current_item().map(|i| i.as_str()), Some("a1"));
+}
+
+#[test]
+fn a_pull_hit_opens_the_linked_page_and_the_search_can_be_repeated() {
+    let (mut rt, outbox) = runtime(crate::search::scenes::sidebar);
+    rt.click("hit-t-approve");
+    frame(&mut rt);
+    assert!(outbox.take().iter().any(|command| matches!(
+        command, Command::Pulls(ftll_protocol::pulls::Command::View { project, number: 42 })
+            if project.as_str() == "p-ftll"
+    )));
+    assert_eq!(rt.state.pulls.number, Some(42));
+    rt.click("sidebar-search-clear");
+    frame(&mut rt);
+    assert!(rt.find("search-recent-0").is_some());
+    rt.click("search-recent-0");
+    frame(&mut rt);
+    assert!(matches!(&outbox.take()[..], [Command::ThreadSearch { query, .. }] if query == "event"));
+    assert!(
+        rt.find("hit-t-unread").is_some(),
+        "local titles are available immediately"
+    );
 }
 
 #[test]

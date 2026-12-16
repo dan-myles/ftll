@@ -550,13 +550,25 @@ fn version(s: &State, th: &Theme) -> u64 {
     let search = &sidebar.search;
     (
         &search.answered,
+        &search.recent,
         search.cursor,
         search.pending.is_some(),
         search.failed,
     )
         .hash(&mut h);
     for hit in &search.hits {
-        (&hit.thread, &hit.title, &hit.snippet).hash(&mut h);
+        (
+            &hit.thread,
+            &hit.project,
+            &hit.title,
+            &hit.snippet,
+            &hit.machine,
+            &hit.item,
+            hit.field as u8,
+            &hit.title_marks,
+            &hit.marks,
+        )
+            .hash(&mut h);
     }
     sidebar.drag.as_ref().map(Dragging::position).hash(&mut h);
     h.finish()
@@ -713,23 +725,7 @@ fn build(s: &State, th: &Theme) -> El {
     #[cfg(test)]
     BUILDS.with(|builds| builds.set(builds.get() + 1));
     let (head, body) = match s.sidebar.view {
-        View::Search => (
-            Some(search::field(s, th)),
-            if s.sidebar.search.active() {
-                search::view(s, th)
-            } else {
-                text::para(
-                    th,
-                    th.tr("Search thread titles and what was said in them."),
-                    text::UI,
-                )
-                .key("search-hint")
-                .color(th.ink3)
-                .px(space::X2)
-                .pt(space::X1)
-            },
-        ),
-        // Outbox and the decision queue: notifications held, said above the Inbox.
+        View::Search => (Some(search::field(s, th)), search::view(s, th)),
         View::Inbox => (crate::queue::view::inbox_head(s, th), list::view(s, th, "inbox")),
         View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
         View::Threads => (None, list::view(s, th, "projects")),
