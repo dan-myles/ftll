@@ -187,7 +187,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                 let chief_dream: bool = conn.query_row(
                     "SELECT EXISTS(SELECT 1 FROM dream_runs d JOIN chief c ON d.project = c.project WHERE d.thread = ?1)",
                     [thread.as_str()], |r| r.get(0))?;
-                if (chief_dream || tree.as_ref().is_some_and(|c| c.as_str() == crate::chief::ID))
+                if (chief_dream || tree.as_ref().is_some_and(|c| c.as_str() == crate::chief::ID)
+                    || crate::feedback::cleanup::worker(conn, thread)?)
                     && let Some(usage) = crate::hub::usage::of_run(store, thread, run.as_str())?
                 {
                     let tokens = usage.input + usage.output + usage.reasoning;
@@ -260,6 +261,10 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     });
                 }
                 Some(thread)
+            }
+            Event::ThreadPrLinked { thread, .. } | Event::ThreadPrUpdated { thread, .. } => {
+                touched |= crate::feedback::cleanup::worker(conn, thread)?;
+                None
             }
             Event::RunStarted { run } => Some(&run.thread),
             Event::ThreadStatusChanged { thread, .. }

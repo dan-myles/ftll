@@ -126,6 +126,8 @@ pub struct Today {
     pub waiting_on_you: u32,
     /// The newest open issues agents filed: `(#seq, priority, title)`, at most 5.
     pub issues: Vec<(u64, u8, String)>,
+    #[serde(default)]
+    pub cleanup: crate::feedback::CleanupCounts,
     /// Machines online, and offline.
     pub online: u32,
     pub offline: u32,

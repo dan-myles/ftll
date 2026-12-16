@@ -249,7 +249,7 @@ pub fn held(policy: &Policy, dnd: Option<Millis>, now: Millis) -> (Option<Held>,
 
 // The fold
 
-fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
+pub(crate) fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
     Entry {
         key,
         kind,
@@ -530,6 +530,7 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     found.extend(crate::hub::dream::queue::entries(core)?);
     // The Chief of Staff (C1): the decisions Commander asked for.
     found.extend(crate::chief::decide::entries(conn)?);
+    found.extend(crate::feedback::cleanup::entries(conn)?);
     Ok((found, next))
 }
 
@@ -701,6 +702,7 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
     match kind {
         "notice" => crate::hub::outbox::answer(core, key, &NoticeId(rest.to_owned()), answer, now),
         // The Chief of Staff (C1)
+        "cleanup" => crate::feedback::cleanup::answer(core, key, &answer, now),
         "chief" => crate::chief::decide::answer(core, key, rest, &answer, now),
         "ask" => {
             let dismissed = "The user dismissed the question without an answer.".to_owned();

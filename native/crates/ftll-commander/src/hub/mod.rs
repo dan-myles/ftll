@@ -614,6 +614,37 @@ pub fn apply(
     command: hub::Command,
     now: Millis,
 ) -> Result<(), RpcError> {
+    apply_inner(core, request, command, now, false)
+}
+
+/// The first cleanup batch establishes the project swarm. Until a person wakes or configures
+/// it, the batch handles its own work without starting an extra orchestrator turn.
+pub(crate) fn enable_cleanup(
+    core: &mut Core,
+    project: &ProjectId,
+    goal: &str,
+    now: Millis,
+) -> Result<(), RpcError> {
+    apply_inner(
+        core,
+        &RequestId(format!("cleanup/{project}")),
+        hub::Command::Enable {
+            project: project.clone(),
+            goal: Some(goal.to_owned()),
+            machine: None,
+        },
+        now,
+        true,
+    )
+}
+
+fn apply_inner(
+    core: &mut Core,
+    request: &RequestId,
+    command: hub::Command,
+    now: Millis,
+    cleanup: bool,
+) -> Result<(), RpcError> {
     // Hub finish (H11): one order over several hubs.
     let project = match command.project() {
         Some(project) => project.clone(),
@@ -631,6 +662,12 @@ pub fn apply(
         ));
     }
     let held = load(core.conn(), &project).map_err(internal)?;
+    let activate = !cleanup
+        && matches!(
+            command,
+            hub::Command::Enable { .. } | hub::Command::Wake { .. } | hub::Command::Configure { .. }
+        )
+        && crate::feedback::cleanup::quiet(core.conn(), &project).map_err(internal)?;
     let refused = |message: &str| RpcError::new(ErrorCode::BadRequest, message.to_owned());
     let mut events = Vec::new();
     let write: Write = match command {
@@ -654,7 +691,7 @@ pub fn apply(
                     settings: settings.clone(),
                 });
             }
-            if events.is_empty() {
+            if events.is_empty() && !activate {
                 return Ok(());
             }
             let json = serde_json::to_string(&settings).map_err(internal)?;
@@ -698,6 +735,10 @@ pub fn apply(
             });
             let project = project.clone();
             Box::new(move |tx| {
+                tx.execute(
+                    "DELETE FROM cleanup_activation WHERE repo IN (SELECT repo FROM issues WHERE owner = ?1)",
+                    [project.as_str()],
+                )?;
                 tx.execute(
                     "UPDATE hubs SET enabled = 0, updated = ?2 WHERE project = ?1",
                     params![project.as_str(), now],
@@ -788,7 +829,19 @@ pub fn apply(
         }
     };
     let events = events.into_iter().map(ftll_protocol::Event::Hub).collect();
-    core.write(events, write).map_err(internal)?;
+    core.write(events, |tx| {
+        write(tx)?;
+        if cleanup {
+            tx.execute(
+                "INSERT OR IGNORE INTO cleanup_hubs VALUES (?1)",
+                [project.as_str()],
+            )?;
+        } else if activate {
+            tx.execute("DELETE FROM cleanup_hubs WHERE project = ?1", [project.as_str()])?;
+        }
+        Ok(())
+    })
+    .map_err(internal)?;
     core.hub_signal().bump();
     Ok(())
 }
