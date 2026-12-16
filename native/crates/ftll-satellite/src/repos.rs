@@ -190,6 +190,7 @@ impl Repos {
                     "+refs/heads/*:refs/remotes/origin/*",
                     "+refs/tags/*:refs/tags/*",
                     "+refs/ftll/pr/*:refs/ftll/pr/*",
+                    "+refs/ftll/candidates/*:refs/ftll/candidates/*",
                 ],
             )
             .await

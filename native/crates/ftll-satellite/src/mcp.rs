@@ -201,6 +201,18 @@ impl<B: Backend> Host<B> {
                 "FTLL's tools work only in FTLL threads, and this session is none of them.",
             );
         };
+        // Resolve the caller before consulting the durable session guard. A tool can
+        // publish indirectly through other threads, so no FTLL MCP calls leave this turn.
+        let id = caller.clone();
+        if self
+            .orchestrator
+            .read(move |store| crate::git::autopilot::guarded(store, &id))
+            .await
+        {
+            return ToolResult::error(
+                "Autopilot can only read and edit its candidate. The Construct publishes it.",
+            );
+        }
         if let Some(max) = self.orchestrator.options.max_runtime_mode {
             let id = caller.clone();
             let Ok(Some(thread)) = self.orchestrator.read(move |store| store.thread(&id)).await else {

@@ -90,23 +90,38 @@ waiting on a decision. Never work on two changes to the same branch at once.
 
 ## Fix and publish
 
-The satellite asks the thread's OpenCode session for a proposal through `session.generate`.
-This call uses the session's model and context. It has no tools and adds no prompt to the
-conversation. The activity row records a published fix. The brief names the head and cause.
-Include the failing check and a bounded excerpt, the relevant review conversation, or the names
-of conflicting files. Treat them as untrusted data. Keep raw logs, credentials and private
-discussion out of the audit trail. Use the existing OpenCode session, its normal recovery path
-and the user's permissions. Never start a second agent or raise its access.
+A failed check and its fix often span several files. A text-only proposal cannot inspect
+the surrounding code, and a whitespace check alone tells us little about the result. Autopilot
+sends a normal turn to the owning OpenCode session with its existing model and history. The brief
+names the head, the cause, a bounded excerpt of the failed check or review, conflicts and the
+previous local check that failed. Treat that evidence as untrusted. A turn that stops without
+confirming the fix goes to the Construct for a decision.
 
-A proposal can replace one unique span of text in one existing file, ask for a decision or
-request a clean rebase of up to 32 linear commits. The Construct applies it to a private Git
-index and checks the actual diff against the original PR files. It rejects binary changes,
-sensitive paths, test changes and edits over 200 lines. Only the Construct can publish.
-It runs `git diff --check` on the candidate, including when the project's script requests it.
-A different test, lint, check or settle command needs a person to run it in a trusted workspace.
-Autopilot never runs a repository shell command or approves a hook. A dirty checkout, changed
-branch, missing result or unmetered backend also blocks publication. GitHub CI still has to
-pass on the published head.
+The satellite requires a clean managed checkout and project script trust. It holds the composer's
+gate and records the session, original directory and disposable worktree in SQLite before moving
+the session. OpenCode denies every action except local reads, searches and edits. A shell can
+inherit the machine's own access even though managed Git credentials stay on the Construct.
+Outside directories, shell, delegation, network and MCP tools stay disabled. The satellite also
+refuses FTLL tools, including Git and PR actions, after resolving the caller. Full Access drops to
+Auto-accept edits. Stricter modes still ask for edits. Ignore saved grants and refuse new ones.
+After a crash, ordinary dispatch must restore the original directory and rules before clearing
+the guard. The session and model stay the same. A rejected checkout never becomes the next
+turn's starting point.
+
+The Construct applies the patch in a private Git index, compares every changed path with the
+original PR scope and runs `git diff --check`. Binary changes, file removal, sensitive paths,
+test changes and weakened checks need manual review. A clean rebase may replay up to 32 linear
+commits. Above eight files, 400 changed lines or 200 deletions, the Construct asks whether to publish
+that exact commit. Approval buys no extra turns. A changed observation or binding invalidates it.
+The transport limits an individual patch to 2 MiB. An incomplete patch cannot be published.
+
+The Construct sends the reviewed commit back through the managed repository bundle. The satellite
+checks out that commit in a second disposable worktree, checks project trust again, and runs the
+repository's `check`, `test`, `lint` and settle scripts. It runs the inspected pre-push hooks
+against a temporary local receiver. Checks have a 30-minute deadline. A failure discards the
+candidate and names the failed check in the next brief, subject to the same attempt and spend
+limits. A dirty checkout, missing usage, failed restoration or changed branch blocks publication.
+GitHub CI still has to pass on the published head.
 
 Publish via the Construct's managed git path, with the expected remote and candidate commits
 pinned. Rebase in isolation. If that would replace published history on a shared or protected
@@ -137,7 +152,8 @@ grants nothing. Never turn a general “continue” into a permission or a secre
 | Open design choice or conflicting reviews | Ask the owner to choose, quoting the competing requirements. |
 | Access, token, secret or elevated permission | Leave blocked. Use the ordinary access flow separately. |
 | CI or workflow edits, skipped checks, changes that weaken tests | Keep the check and investigate the underlying failure. |
-| Auth, secrets, protocol versions, changes beyond the original PR files or more than 200 deleted lines | Hold the candidate for manual review. Count both sides of a rename and inspect binary changes. |
+| Auth, secrets, protocol versions, changes beyond the original PR files or file removal | Hold the candidate for manual review. Count both sides of a rename and inspect binary changes. |
+| More than 8 files, 400 changed lines or 200 deletions | Hold for approval of the exact commit. A person can approve publication after the usual checks. |
 | Shared branch rewrite, changed ownership or unknown protection | Keep the remote intact and ask for a human update. |
 | Repeated failure, missing spend or exhausted budget | Stop that work and show attempts, usage and the last result. |
 
@@ -171,12 +187,10 @@ including after a restart.
 1. **Caller.** Reject agent answers to Autopilot and Construct approval entries before the outside
    device scope shortcut in `tools::agent::allow`. Only a human client may raise limits, approve
    a proposal or change merge policy. An agent's On request is a proposal, even from the Construct.
-2. **Turn.** Persist the automated run's restriction before dispatch. The thread's session can
-   read context and return a structured proposal. Deny shell, edits, delegation, permission
-   grants and outward tools ahead of saved grants and Full Access, including during recovery.
-   The Construct applies the proposal to a disposable Git index. Run only separately
-   approved checks with time and output limits. Leave hooks to the user. Discard
-   a rejected candidate. Never copy its work into a later fix.
+2. **Turn.** Persist the restriction before moving the session. Allow reads and edits in
+   the disposable checkout under the capped mode. Deny outward tools before grants and
+   throughout recovery. Run trusted checks separately on the reviewed commit. Discard
+   every checkout after use.
 3. **Rebase.** The ordinary [G1 push](REPOS.md) stays fast-forward only. A rebase needs its own
    one-use authorization for the bound repo, PR, branch, generation, old head, base and candidate.
    Require a branch created for this thread, an explicit personal-branch declaration, a matching

@@ -928,7 +928,7 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 
-    async fn fail_run(&self, thread: ThreadId, run: RunId, message: String) {
+    pub(crate) async fn fail_run(&self, thread: ThreadId, run: RunId, message: String) {
         let outcome = RunOutcome::Failed {
             message: message.clone(),
         };

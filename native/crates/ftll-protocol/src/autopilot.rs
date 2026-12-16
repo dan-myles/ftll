@@ -143,7 +143,13 @@ pub enum Step {
     },
     /// Read a metered result without dispatching the request again.
     Receipt { lease: Lease },
-    /// One tool-free generation. The machine records acceptance before calling the model.
+    /// Check the exact candidate supplied through the managed repository bundle.
+    Check {
+        lease: Lease,
+        head: String,
+        candidate: String,
+    },
+    /// One turn in a disposable worktree. Record acceptance before moving the session.
     Propose {
         lease: Lease,
         head: String,
@@ -159,7 +165,17 @@ pub enum Response {
     Verified,
     Updated,
     Busy,
-    Refused { reason: String },
+    Refused {
+        reason: String,
+    },
     Uncertain,
-    Proposal { text: String, tokens: u64 },
+    Proposal {
+        patch: Option<String>,
+        tokens: u64,
+        run: crate::RunId,
+    },
+    Checked,
+    Failed {
+        check: String,
+    },
 }

@@ -3,7 +3,8 @@
 //! FTLL decides every permission itself (the satellite's `approvals`): every session it starts carries
 //! one fixed rule that asks FTLL before any action, and subagent sessions copy it when they start.
 //! OpenCode's own rules can't be kept equal to what FTLL shows (a child copies its parent's rules
-//! before it is listed, and saved grants turn `ask` into `allow`), so they never change. FTLL never
+//! before it is listed, and saved grants turn `ask` into `allow`). Autopilot temporarily restricts
+//! the tools further in a disposable worktree. FTLL never
 //! replies `always`, which would save a grant for every checkout of the repository; with OpenCode's
 //! data in a directory of FTLL's own ([`crate::ServerConfig::home`]) no such grant exists.
 
@@ -66,6 +67,25 @@ pub fn fixed_rules() -> Value {
             .iter()
             .map(|tool| json!({ "action": tool, "resource": "*", "effect": "deny" })),
     );
+    Value::Array(rules)
+}
+
+/// Deny unknown tools, including MCP, shell, subagents, network and outside directories.
+/// The satellite still decides every read and edit under the thread's capped mode.
+pub fn candidate_rules() -> Value {
+    let mut rules = vec![json!({"action":"*", "resource":"*", "effect":"deny"})];
+    for action in ["read", "glob", "grep", "edit", "write", "apply_patch"] {
+        rules.push(json!({"action":action, "resource":"*", "effect":"ask"}));
+    }
+    for resource in [
+        "*.git",
+        "*.git/*",
+        "*.opencode/*",
+        "*opencode.json",
+        "*opencode.jsonc",
+    ] {
+        rules.push(json!({"action":"edit", "resource":resource, "effect":"deny"}));
+    }
     Value::Array(rules)
 }
 
@@ -162,7 +182,7 @@ impl Client {
         }
     }
 
-    /// Replaces `session`'s own rules with `rules`. For tests that check what FTLL's rules change.
+    /// Replaces the session's rules for a temporary worktree or a policy check.
     pub async fn replace_rules(&self, session: &SessionId, rules: Value) -> Result<()> {
         let path = format!("/api/session/{session}");
         let patch = self

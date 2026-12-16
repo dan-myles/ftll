@@ -1,4 +1,4 @@
-//! Only two actions can follow an answer: opt in to the named link, or read it again.
+//! An answer can opt in, request a new observation or authorize one reviewed commit.
 //! Neither the question nor its answer contains an executable command.
 
 use ftll_protocol::Event;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 const START: &str = "Turn on Autopilot";
 const CHECK: &str = "Check again";
+const PUBLISH: &str = "Publish this candidate";
 const HOLD: &str = "Keep on hold";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,11 +53,14 @@ impl Job {
 
     fn entry(&self, d: &Decision) -> Entry {
         let b = &self.binding;
+        let large = self.reviews.contains_key(&d.cause);
         let mut entry = crate::queue::bare(
             d.key.clone(),
             Kind::Notice,
             d.at,
-            if d.cause == "start" {
+            if large {
+                format!("Publish the larger fix for PR #{}?", b.number)
+            } else if d.cause == "start" {
                 format!("Turn on Autopilot for PR #{}?", b.number)
             } else {
                 format!("Recheck PR #{} or keep this change on hold?", b.number)
@@ -65,7 +69,13 @@ impl Job {
         entry.thread = Some(b.thread.clone());
         entry.machine = Some(b.machine.clone());
         entry.project = Some(b.project.clone());
-        let (yes, effect, no) = if d.cause == "start" {
+        let (yes, effect, no) = if large {
+            (
+                PUBLISH,
+                "Recheck this exact commit and publish it only if the branch and checks still agree.",
+                "Hold this fix. Other safe work can continue.",
+            )
+        } else if d.cause == "start" {
             (
                 START,
                 "Let this thread work on the pull request under these limits.",
@@ -232,6 +242,13 @@ pub(crate) fn answer(
                 }
                 job.start(now);
             } else {
+                let lease = super::delivery::confirmed(conn, &job).map_err(internal)?;
+                if let Some(review) = job.reviews.get_mut(&d.cause) {
+                    if !job.active || lease.is_none_or(|lease| lease.epoch != review.epoch) {
+                        return Err(conflict("This candidate has expired. Wait for a fresh check."));
+                    }
+                    review.approved = true;
+                }
                 if d.cause == "read" {
                     // The owner inspected the remote after a different head was published.
                     job.awaiting = None;

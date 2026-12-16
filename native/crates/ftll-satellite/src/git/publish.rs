@@ -167,52 +167,7 @@ impl Managed {
             .output()
             .await
             .ok();
-        if plan.has_hooks() {
-            // Git runs pre-push even for a dry run. A local, temporary receiver advertises
-            // the last known tip without giving a satellite access to the upstream.
-            let stage = tokio::task::spawn_blocking(tempfile::tempdir)
-                .await
-                .map_err(|e| conflict(e.to_string()))?
-                .map_err(|e| conflict(e.to_string()))?;
-            let path = stage
-                .path()
-                .to_str()
-                .ok_or_else(|| conflict("Invalid temporary repository path"))?;
-            git(&target.dir, ["init", "--bare", "--quiet", path])
-                .output()
-                .await
-                .map_err(git_error)?;
-            if let Some(old) = &previous {
-                git(
-                    stage.path(),
-                    [
-                        "-c",
-                        "core.hooksPath=/dev/null",
-                        "update-ref",
-                        &format!("refs/heads/{branch}"),
-                        old.trim(),
-                    ],
-                )
-                .env(
-                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                    target.common.join("objects").to_string_lossy(),
-                )
-                .output()
-                .await
-                .map_err(git_error)?;
-            }
-            let spec = format!("HEAD:refs/heads/{branch}");
-            plan.clone()
-                .run(
-                    &target.dir,
-                    vec!["push", "--dry-run", "--porcelain", "--", path, &spec],
-                    approved,
-                )
-                .await?;
-            tokio::task::spawn_blocking(move || drop(stage))
-                .await
-                .map_err(|e| conflict(e.to_string()))?;
-        }
+        dry_run(target, branch, previous.as_deref(), &plan, approved, false).await?;
         done.pushed = self.publish(target, source, branch, &head, None).await?.pushed;
         let tracking_error = |e: RpcError| {
             conflict(format!(
@@ -269,4 +224,64 @@ async fn head(target: &Target) -> Result<String, RpcError> {
         .await
         .map(|s| s.trim().to_owned())
         .map_err(git_error)
+}
+
+/// Run the inspected hooks against a local receiver, never against the host.
+/// The receiver has the previous tip, including when checking a leased rebase.
+pub(super) async fn dry_run(
+    target: &Target,
+    branch: &str,
+    previous: Option<&str>,
+    plan: &Plan,
+    approved: Option<&HookApproval>,
+    candidate: bool,
+) -> Result<(), RpcError> {
+    if plan.has_hooks() {
+        // Git runs pre-push even for a dry run. A local, temporary receiver advertises
+        // the last known tip without giving a satellite access to the upstream.
+        let stage = tokio::task::spawn_blocking(tempfile::tempdir)
+            .await
+            .map_err(|e| conflict(e.to_string()))?
+            .map_err(|e| conflict(e.to_string()))?;
+        let path = stage
+            .path()
+            .to_str()
+            .ok_or_else(|| conflict("Invalid temporary repository path"))?;
+        git(&target.dir, ["init", "--bare", "--quiet", path])
+            .output()
+            .await
+            .map_err(git_error)?;
+        if let Some(old) = previous {
+            git(
+                stage.path(),
+                [
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "update-ref",
+                    &format!("refs/heads/{branch}"),
+                    old.trim(),
+                ],
+            )
+            .env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                target.common.join("objects").to_string_lossy(),
+            )
+            .output()
+            .await
+            .map_err(git_error)?;
+        }
+        let prefix = if candidate { "+" } else { "" };
+        let spec = format!("{prefix}HEAD:refs/heads/{branch}");
+        plan.clone()
+            .run(
+                &target.dir,
+                vec!["push", "--dry-run", "--porcelain", "--", path, &spec],
+                approved,
+            )
+            .await?;
+        tokio::task::spawn_blocking(move || drop(stage))
+            .await
+            .map_err(|e| conflict(e.to_string()))?;
+    }
+    Ok(())
 }

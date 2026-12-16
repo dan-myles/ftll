@@ -134,6 +134,10 @@ struct Job {
     #[serde(default)]
     history: Vec<ftll_protocol::autopilot::Activity>,
     pending: Option<Cause>,
+    #[serde(default)]
+    reviews: BTreeMap<String, candidate::Review>,
+    #[serde(default)]
+    failed: BTreeMap<String, String>,
 }
 
 impl Job {
@@ -163,6 +167,8 @@ impl Job {
             personal: false,
             history: Vec::new(),
             pending: None,
+            reviews: BTreeMap::new(),
+            failed: BTreeMap::new(),
         }
     }
 
@@ -244,6 +250,8 @@ impl Job {
         self.state = State::Off;
         self.generation = crate::build::random_suffix();
         self.pending = None;
+        self.reviews.clear();
+        self.failed.clear();
         self.decisions.clear();
         self.summary = why.into();
     }

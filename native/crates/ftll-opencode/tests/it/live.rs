@@ -748,3 +748,53 @@ async fn without_project_config_ftll_gives_agents_the_projects_instructions() {
         "the repository's plugin never ran"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH"]
+async fn the_same_session_can_edit_a_candidate_but_cannot_publish_or_leave_it() {
+    let home = tempfile::tempdir().unwrap();
+    let original = tempfile::tempdir().unwrap();
+    let candidate = tempfile::tempdir().unwrap();
+    let (_server, client) = start(home.path()).await;
+    let session = session(&client, original.path()).await;
+    let original = original.path().canonicalize().unwrap();
+    let candidate = candidate.path().canonicalize().unwrap();
+    client
+        .move_session(&session, candidate.to_str().unwrap(), true)
+        .await
+        .unwrap();
+    for (action, resource) in [
+        ("shell", "git push"),
+        ("external_directory", "../other"),
+        ("subagent", "build"),
+        ("ftll_git", "push"),
+        ("ftll_pr", "create"),
+        ("webfetch", "https://example.invalid"),
+        ("edit", ".git"),
+        ("edit", ".opencode/config.json"),
+    ] {
+        assert_eq!(
+            effect(&client, &session, action, resource).await,
+            "deny",
+            "{action} {resource}"
+        );
+    }
+    let (id, decision) = client
+        .ask_permission(&session, "edit", &["src/a.rs", "src/b.rs"])
+        .await
+        .unwrap();
+    assert_eq!(decision, "ask");
+    client
+        .reply_permission_at(&session, &id, ApprovalDecision::Once)
+        .await
+        .unwrap();
+    client
+        .move_session(&session, original.to_str().unwrap(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        client.permissions(&session).await.unwrap(),
+        ftll_opencode::approvals::fixed_rules()
+    );
+    assert_eq!(effect(&client, &session, "shell", "git status").await, "ask");
+}

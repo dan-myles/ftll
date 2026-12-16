@@ -106,6 +106,18 @@ pub(super) fn stage(tx: &Connection, j: &mut Job, now: Millis) -> crate::Result<
     let Some(lease) = delivery::confirmed(tx, j)? else {
         return Ok(());
     };
+    let stale = j
+        .reviews
+        .iter()
+        .filter(|(_, r)| r.epoch != lease.epoch)
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    if !stale.is_empty() {
+        j.reviews.retain(|key, _| !stale.contains(key));
+        j.decisions.retain(|d| !stale.contains(&d.cause));
+        j.due = now;
+        return Ok(());
+    }
     let b = &j.binding;
     if pending(tx, b)? {
         return Ok(());
@@ -121,7 +133,10 @@ pub(super) fn stage(tx: &Connection, j: &mut Job, now: Millis) -> crate::Result<
         return Ok(());
     }
     let request = RequestId(format!("ap-{}", crate::build::random_suffix()));
-    if j.pending.is_some() {
+    if j.pending
+        .as_ref()
+        .is_some_and(|c| !j.reviews.contains_key(&c.key))
+    {
         let (spent, held) = guard::tokens(tx, now)?;
         if spent.saturating_add(held).saturating_add(RESERVE) > guard::TOKENS {
             let reason = "The Construct's daily token limit leaves no room for this fix. Check the budget or wait for tomorrow.";
@@ -212,7 +227,9 @@ pub(super) fn next(core: &Core) -> crate::Result<Option<Claim>> {
 
 pub(super) async fn account(c: &Commander, w: &Work, response: &Response) -> crate::Result<bool> {
     let actual = match response {
-        Response::Proposal { tokens, .. } => Some(*tokens),
+        Response::Proposal { tokens, run, .. } if run.as_str() == format!("run_autopilot_{}", w.id()) => {
+            Some(*tokens)
+        }
         Response::Uncertain => None,
         _ => return Ok(false),
     };
@@ -237,7 +254,12 @@ pub(super) fn settle(core: &mut Core, work: &Work, actual: Option<u64>) -> crate
         let amount = actual.unwrap_or(RESERVE).min(i64::MAX as u64);
         tx.execute(
             "INSERT OR IGNORE INTO chief_usage(run,thread,tokens,at) VALUES(?1,?2,?3,?4)",
-            params![work.id(), work.binding.thread.as_str(), amount, now],
+            params![
+                format!("run_autopilot_{}", work.id()),
+                work.binding.thread.as_str(),
+                amount,
+                now
+            ],
         )?;
         j.turns = j.turns.saturating_add(1);
         j.spent = j.spent.saturating_add(amount);

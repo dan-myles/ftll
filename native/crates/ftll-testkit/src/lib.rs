@@ -627,7 +627,7 @@ impl Backend for Scripted {
             generate_title: able,
             fork: able,
             generate_text: able,
-            metered_proposals: able,
+            candidate_turns: false,
             session_context: true,
             // Settings and providers
             providers: true,
@@ -1147,7 +1147,10 @@ impl Backend for Scripted {
         })
     }
 
-    async fn configure(&self, _: &SessionId, config: SessionConfig) -> Result<()> {
+    async fn configure(&self, _: &SessionId, config: ftll_backend::SessionUpdate) -> Result<()> {
+        let ftll_backend::SessionUpdate::Model(config) = config else {
+            return Err(ftll_backend::BackendError::Other("No worktree support".into()));
+        };
         self.configured.lock().unwrap().push(config);
         Ok(())
     }

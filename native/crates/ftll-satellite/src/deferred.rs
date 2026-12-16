@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ftll_backend::{
-    Backend, BackendError, Capabilities, ForkPoint, Forked, MessageRef, Models, Prompt, Result,
-    SessionConfig, SessionId, StartSession,
+    Backend, BackendError, Capabilities, ForkPoint, Forked, MessageRef, Models, Prompt, Result, SessionId,
+    StartSession,
 };
 use ftll_opencode::{OpenCode, ServerConfig};
 use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId};
@@ -234,7 +234,7 @@ impl Backend for Deferred {
         self.running()?.models(directory).await
     }
 
-    async fn configure(&self, session: &SessionId, config: SessionConfig) -> Result<()> {
+    async fn configure(&self, session: &SessionId, config: ftll_backend::SessionUpdate) -> Result<()> {
         self.running()?.configure(session, config).await
     }
 

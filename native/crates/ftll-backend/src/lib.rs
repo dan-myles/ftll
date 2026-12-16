@@ -175,8 +175,8 @@ pub struct Capabilities {
     /// [`Backend::generate_text`] works.
     pub generate_text: bool,
     // Autopilot (AP1)
-    /// Session generation can only return text, has no tools and reports token usage.
-    pub metered_proposals: bool,
+    /// The same session can move to a candidate with only local read and edit tools.
+    pub candidate_turns: bool,
     // Hub core
     /// [`Backend::set_context`] works.
     pub session_context: bool,
@@ -382,6 +382,14 @@ pub struct SessionConfig {
     pub variant: Option<String>,
 }
 
+/// A model change or a temporary move of the same session. A backend must verify
+/// the directory and tool policy before accepting a worktree change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionUpdate {
+    Model(SessionConfig),
+    Worktree { directory: String, automated: bool },
+}
+
 /// A message for the agent, with its attachments resolved on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
@@ -526,7 +534,7 @@ pub trait Backend: Send + Sync + 'static {
     fn configure(
         &self,
         session: &SessionId,
-        config: SessionConfig,
+        config: SessionUpdate,
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// The backend's own slash commands in `directory`. See [`Capabilities::slash_commands`].
@@ -683,7 +691,7 @@ macro_rules! unsupported {
         }
     };
     (@one configure) => {
-        async fn configure(&self, _session: &$crate::SessionId, _config: $crate::SessionConfig) -> $crate::Result<()> {
+        async fn configure(&self, _session: &$crate::SessionId, _config: $crate::SessionUpdate) -> $crate::Result<()> {
             Err($crate::unsupported(self.id(), "changing a session's model"))
         }
     };

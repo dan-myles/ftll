@@ -415,9 +415,9 @@ impl<B: Backend> Orchestrator<B> {
         loop {
             let thread = match live.recv().await {
                 Ok(EventRecord {
-                    event: Event::RunFinished { thread, .. },
+                    event: Event::RunFinished { thread, run, .. },
                     ..
-                }) => thread,
+                }) if !crate::git::autopilot::automated(&run) => thread,
                 Ok(_) => continue,
                 // Settling is upkeep: a turn missed while lagging settles with the next.
                 Err(broadcast::error::RecvError::Lagged(missed)) => {

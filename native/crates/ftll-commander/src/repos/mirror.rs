@@ -255,7 +255,7 @@ impl Mirrors {
         key: &RepoKey,
         have: &[String],
         file: &Path,
-        pull: Option<u64>,
+        extra: Option<&str>,
     ) -> Result<bool, String> {
         let path = self.path(key);
         // Only commits the mirror knows can be left out; ask about them all at once.
@@ -273,8 +273,9 @@ impl Mirrors {
                 .collect()
         };
         let mut revs = String::from("--branches\n--tags\n");
-        if let Some(number) = pull {
-            revs.push_str(&format!("refs/ftll/pr/{number}\n"));
+        if let Some(reference) = extra {
+            revs.push_str(reference);
+            revs.push('\n');
         }
         for commit in &known {
             revs.push_str(&format!("^{commit}\n"));

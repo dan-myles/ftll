@@ -18,7 +18,7 @@
 //! - [`restore`]: a thread's files put back as they were before a turn.
 
 pub mod actions;
-mod autopilot;
+pub(crate) mod autopilot;
 pub mod checkpoint;
 pub mod forge;
 mod gitlab;
