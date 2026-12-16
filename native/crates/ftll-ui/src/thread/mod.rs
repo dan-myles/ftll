@@ -211,7 +211,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let label = if resuming.is_some() { None } else { label };
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
-        thread: s.selected.clone(),
+        thread: id.clone(),
         side_parent: shell_thread
             .and_then(|t| t.forked_from.as_deref())
             .filter(|o| o.side_chat && !side::split(s, window))
@@ -322,7 +322,7 @@ impl State {
 struct Bar {
     title: String,
     /// The open thread, so a title of another thread cuts and a new title of this one fades.
-    thread: Option<ftll_protocol::ThreadId>,
+    thread: ftll_protocol::ThreadId,
     side_parent: Option<(ftll_protocol::ThreadId, String)>,
     project: Option<String>,
     label: Option<(theme::Status, &'static str)>,
@@ -376,7 +376,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         .children(has_title.then(|| {
             // Motion (A1): opening another thread names it at once. A rename clears the old
             // words before the new title rises on the same baseline.
-            let thread = b.thread.as_ref().map(|t| t.as_str()).unwrap_or_default();
+            let thread = &b.thread;
             theme::motion::replace(
                 row()
                     .key(format!("title-of-{thread}"))
@@ -435,11 +435,17 @@ fn bar(th: &Theme, b: Bar) -> El {
             })
         }))
         // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
-        .children(
-            b.git
-                .as_ref()
-                .map(|g| crate::git::workspace::control(th, g).ml(space::X2)),
-        )
+        .children(b.git.as_ref().map(|g| {
+            // The branch belongs to this thread. Its position in the previous
+            // thread's header has no bearing on where it should appear.
+            theme::motion::replace(
+                row()
+                    .key(format!("workspace-of-{}", b.thread))
+                    .shrink()
+                    .min_w(0.)
+                    .child(crate::git::workspace::control(th, g).ml(space::X2)),
+            )
+        }))
         .child(el().grow(1.0))
         .children(b.label.map(|(status, label)| {
             theme::motion::words(th, row().key("thread-state"))
@@ -459,7 +465,12 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(icon::small(&icon::CLOCK, th.ink2))
-                .child(text::line(th, words, text::UI).color(th.ink2))
+                .child(theme::motion::words(
+                    th,
+                    text::line(th, &words, text::UI)
+                        .key(format!("limit-label-{words}"))
+                        .color(th.ink2),
+                ))
         }))
         // Approvals: what waits on the user, unless the state already says it waits.
         .children(
@@ -611,8 +622,7 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
         .pb(space::X5)
         .pt((height - 765.).clamp(space::X6, size::NEW_THREAD_TOP))
         .child(
-            col()
-                .key("transcript-empty")
+            theme::motion::cut(col().key("transcript-empty"))
                 .w_full()
                 .max_w(size::NEW_THREAD_WIDTH)
                 .gap(size::NEW_THREAD_GAP)
@@ -640,7 +650,7 @@ fn start(s: &State, th: &Theme, height: f32, current: &ftll_protocol::Thread, pr
                 // testing on the first keystroke. Reveal them below it on clear.
                 .children(
                     (!s.has_unsent_draft())
-                        .then(|| theme::motion::appear(crate::home::recent(s, th, current, project))),
+                        .then(|| theme::motion::screen(crate::home::recent(s, th, current, project))),
                 ),
         )
 }

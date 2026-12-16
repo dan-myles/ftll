@@ -155,8 +155,18 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
                     .wrap_anywhere()
                     .selectable(true)
             }))
-            .children(elapsed.map(|line| text::line(th, line, brand::CODE).color(th.ink2)))
-            .child(text::para(th, info.clone(), brand::BODY).color(th.ink2))
+            .children(elapsed.map(|line| {
+                motion::screen(
+                    text::line(th, line, brand::CODE)
+                        .key("connection-elapsed")
+                        .color(th.ink2),
+                )
+            }))
+            .child(
+                text::para(th, info.clone(), brand::BODY)
+                    .key("connection-info")
+                    .color(th.ink2),
+            )
     });
     Some(
         motion::unfold(col())
@@ -169,7 +179,7 @@ pub(crate) fn banner(s: &State, th: &Theme) -> Option<El> {
             .gap(10.)
             .fill(brand::palette(th).sidebar)
             .border_sides(glass::BOTTOM, th.line)
-            .child(body)
+            .child(motion::cut(body))
             .children(more),
     )
 }

@@ -603,7 +603,6 @@ fn overview(s: &State, th: &Theme) -> El {
         .w_full()
         .max_w(size::HOME_WIDTH)
         .pt(space::X4 + 2.)
-        .gap(space::X8)
         .child(head);
     // The queue and the badge describe the same requests. Until it arrives, the
     // sidebar has the local threads and swarms that can already be opened.
@@ -643,7 +642,7 @@ fn overview(s: &State, th: &Theme) -> El {
                 review = review.child(more(th, waiting_count));
             }
         }
-        list = list.child(motion::screen(review));
+        list = list.child(motion::above_controls(th, review.mt(space::X8)));
     }
     for (key, name, threads) in [
         ("home-running", th.tr("Running").to_owned(), running),
@@ -670,19 +669,17 @@ fn overview(s: &State, th: &Theme) -> El {
                 text::NEW_THREAD_TIME,
                 th.ink3,
             ));
-        list = list.child(motion::screen(
-            col()
-                .key(format!("{key}-section"))
-                .w_full()
-                .child(heading)
-                .children(
-                    threads
-                        .shown
-                        .iter()
-                        .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
-                )
-                .children((threads.count > LISTED).then(|| more(th, threads.count))),
-        ));
+        // Keep each row in the page's coordinates. A section moving up
+        // while a new thread pushes its rows down must not move them twice.
+        list = list
+            .child(motion::above_controls(th, heading.mt(space::X8)))
+            .children(
+                threads
+                    .shown
+                    .iter()
+                    .map(|(_, _, thread)| row_for(s, th, thread, now, key)),
+            )
+            .children((threads.count > LISTED).then(|| more(th, threads.count).key(format!("{key}-more"))));
     }
     list
 }
@@ -942,6 +939,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
     };
     motion::hover(
         entry
+            .fill(th.base)
             .matched(format!("home-thread-{}", thread.id))
             // A cross-section move spans the page, well beyond a hover wash.
             .matched_motion(motion::GLIDE)

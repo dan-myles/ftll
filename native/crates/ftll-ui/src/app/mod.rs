@@ -30,38 +30,46 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         column
     };
-    let column = column
-        .children(banner(s, &th))
-        // Fleet UI: the Machines screen takes the main column while it shows.
-        // Motion (A1): a screen taking the column fades in; the one it replaces goes at once.
-        .child(theme::motion::screen(if s.sidebar.settings {
-            // Settings and providers: so does Settings.
-            crate::settings::view(s, &th)
-        } else if s.machines.open {
-            crate::machines::view::view(s, &th, window)
-        } else if s.feedback.open {
-            // Issues agents file (I1): their screen, from the rail.
-            crate::feedback::view::view(s, &th, window.0 - s.side_width())
-        } else if s.swarms.open {
-            // Swarms on the rail (B1): every swarm, and how to start one.
-            crate::swarms::view::view(s, &th, window.0 - s.side_width())
-        } else if s.pulls.open.is_some() {
-            // Pull requests (N3): a project's pull requests.
-            crate::pulls::view::view(s, &th)
-        } else if s.hub.automations.open {
-            // Automations: their screen, from a swarm's page or ⌘K.
-            crate::hub::automation::view::view(s, &th)
-        } else if s.hub.open.is_some() {
-            // Hub core: a swarm's page, its overview beside its orchestrator's chat.
-            crate::hub::view(s, &th, window)
-        } else if s.queue.open.is_some() {
-            // Outbox and the decision queue: the open decision, or the catch-up brief.
-            crate::queue::view::page(s, &th)
-        } else if s.chief_selected() {
-            crate::chief::view::conversation(s, &th, window)
+    let other = if s.sidebar.settings {
+        Some(crate::settings::view(s, &th))
+    } else if s.machines.open {
+        Some(crate::machines::view::view(s, &th, window))
+    } else if s.feedback.open {
+        // Issues agents file (I1): their screen, from the rail.
+        Some(crate::feedback::view::view(s, &th, window.0 - s.side_width()))
+    } else if s.swarms.open {
+        // Swarms on the rail (B1): every swarm, and how to start one.
+        Some(crate::swarms::view::view(s, &th, window.0 - s.side_width()))
+    } else if s.pulls.open.is_some() {
+        // Pull requests (N3): a project's pull requests.
+        Some(crate::pulls::view::view(s, &th))
+    } else if s.hub.automations.open {
+        // Automations: their screen, from a swarm's page or ⌘K.
+        Some(crate::hub::automation::view::view(s, &th))
+    } else if s.hub.open.is_some() {
+        // Hub core: a swarm's page, its overview beside its orchestrator's chat.
+        Some(crate::hub::view(s, &th, window))
+    } else if s.queue.open.is_some() {
+        // Outbox and the decision queue: the open decision, or the catch-up brief.
+        Some(crate::queue::view::page(s, &th))
+    } else if s.chief_selected() {
+        Some(crate::chief::view::conversation(s, &th, window))
+    } else {
+        None
+    };
+    // A transcript replaces Home at full contrast. Fading through the
+    // empty ground makes matching lines of text blink.
+    let page = if let Some(other) = other {
+        motion::screen(other)
+    } else {
+        let content = thread::view(s, &th, window);
+        if s.selected.is_some() {
+            motion::page(&th, content)
         } else {
-            thread::view(s, &th, window)
-        }));
+            motion::screen(content)
+        }
+    };
+    let column = column.children(banner(s, &th)).child(page);
     // git and design: the right panel beside the main column.
     let main = row()
         .key("main-row")

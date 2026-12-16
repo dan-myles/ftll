@@ -285,6 +285,9 @@ fn finished() -> Step {
 /// moves to Recent, and a new request makes room at the top.
 pub fn home(s: &mut State) {
     super::hill::home_review(s);
+    // Hill adds example swarms outside the store. Start with the set
+    // the first shell event will derive from the fixture.
+    s.orchestrators.clear();
     let mut one = s.store.queue.clone().unwrap();
     one.entries.truncate(1);
     one.total = 1;

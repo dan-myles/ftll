@@ -143,7 +143,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             ))
         };
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-        let mut controls = row().gap(2.).child(
+        let mut controls = row().key(format!("queue-controls-{id}")).gap(2.).child(
             button(
                 "queued-send",
                 th.tr("Send now"),
@@ -158,6 +158,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .on_press(move |s: &mut State| s.edit_queued(edit.clone())),
             );
         }
+        // Leave each movement control its own slot so the remaining
+        // buttons don't slide twice when either neighbour disappears.
+        let slot = || rune::el().size(size::PILL, size::PILL);
         if at > 0 {
             let to = (at - 1) as u32;
             controls = controls.child(
@@ -168,6 +171,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 )
                 .on_press(move |s: &mut State| s.move_queued(up.clone(), to)),
             );
+        } else {
+            controls = controls.child(slot());
         }
         if at < last {
             let to = (at + 1) as u32;
@@ -179,6 +184,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 )
                 .on_press(move |s: &mut State| s.move_queued(down.clone(), to)),
             );
+        } else {
+            controls = controls.child(slot());
         }
         controls = controls.child(
             button("queued-remove", th.tr("Remove"), icon::icon(&icon::X, th.ink3))
@@ -221,6 +228,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             ));
         let line = row()
             .key(format!("queued-{id}"))
+            // A reordering row carries its ground across its neighbour.
+            .fill(th.base)
             .w_full()
             .min_h(56.)
             .border_sides(glass::TOP, th.line)
@@ -288,7 +297,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .gap(10.)
                     .flex_wrap()
                     .child(rune::el().grow(1.))
-                    .child(motion::screen(clear))
+                    .child(motion::page(th, clear))
                     .child(
                         theme::button(th, "queue-next", &action, Tone::Primary)
                             .on_press(move |s: &mut State| s.send_queued_now(next.clone())),

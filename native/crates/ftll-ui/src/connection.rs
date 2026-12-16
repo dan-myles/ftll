@@ -499,7 +499,7 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
         s.offline.card = false;
         s.open_machines();
     });
-    let actions = row().w_full().gap(8.).flex_wrap();
+    let actions = row().key("connection-card-actions").w_full().gap(8.).flex_wrap();
     let actions = if client {
         actions.child(open).child(
             theme::button(
@@ -596,7 +596,7 @@ pub fn card(s: &State, th: &Theme, (w, h): (f32, f32)) -> Option<El> {
         }))
         .child(actions)
         .children((!s.machines.fixed_commander).then(|| {
-            row().child(
+            row().key("connection-card-switch").child(
                 theme::button(
                     th,
                     "connection-change",
