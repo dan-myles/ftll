@@ -163,6 +163,11 @@ report the same problem again. The original report stays on the commander.
 - `tools::issues::an_issue_reaches_the_swarm_and_becomes_a_board_task`: with the hub on, a filed
   issue lands in its inbox and fires `issue_filed`. The PM, given triage, triages and merges,
   while a worker is refused. Make a task runs once, and the task finishing shows on the issue.
+- `swarm_simulation::cleanup_survives_lost_replies_and_a_crash_after_the_merge` covers one
+  activation for multiple reports, Pause, the daily cap, a lost worker reply, a late PR link,
+  a mismatched branch, a restart after merge and a cancellation before dispatch.
+- `tools::chief::cleanup_decisions_respect_repository_settings_and_only_people_can_answer`
+  checks repository boundaries, retries, agent refusal and stale decisions over live links.
 - `cargo test -p ftll-commander --lib feedback::` covers the scrubber's shapes, and what it keeps.
 - **Real** (`scripts/e2e/issues.sh`, `e2e_issues::`): `ftll construct` and a satellite with its
   own `opencode serve`, on the user's gateway through BYOK.
