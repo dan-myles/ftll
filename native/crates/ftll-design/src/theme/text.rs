@@ -36,7 +36,8 @@ pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM
 pub const READING: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 16] = [
+pub const SIZES: [f32; 17] = [
+    super::brand::SHEET_TITLE.size,
     // Paper heading, onboarding, body and Pixel specimens.
     14.,
     18.,
