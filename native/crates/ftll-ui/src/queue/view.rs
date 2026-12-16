@@ -95,9 +95,9 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
                     .color(p.muted_foreground),
             );
         let row = if open {
-            base.fill(p.sidebar_accent)
+            parts::selected_row(th, base)
         } else {
-            motion::hover(base, p.sidebar_accent)
+            motion::hover(base, th.hover)
         };
         let entry = e.key.clone();
         row.on_press(move |s: &mut State| s.open_entry(entry.clone()))
