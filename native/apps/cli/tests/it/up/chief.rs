@@ -166,12 +166,19 @@ async fn ask(app: &mut Client, thread: &ThreadId, text: &str, tool: &str, action
 
 // Construct's charter asks it to read delegated results and keep NOTES.md current.
 // Check the actual actions in the transcript, including on automatic wakes.
-const CONTEXT: &[&str] = &["ftll_queue", "ftll_chief", "ftll_captain_drive", "ftll_thread"];
+const CONTEXT: &[&str] = &[
+    "ftll_queue",
+    "ftll_chief",
+    "ftll_captain_drive",
+    "ftll_thread",
+    "ftll_swarm",
+];
 
 fn check_context(name: &str, input: &serde_json::Value) {
     let action = input["action"].as_str();
     let expected = match (name, action) {
-        ("ftll_queue", Some("list"))
+        ("ftll_queue", Some("list" | "questions"))
+        | ("ftll_swarm", Some("list" | "status" | "report" | "peers"))
         | ("ftll_chief", Some("today" | "activity" | "follow_ups"))
         | ("ftll_captain_drive", Some("list" | "read" | "history"))
         | ("ftll_thread", Some("list" | "search" | "read")) => true,
@@ -696,7 +703,8 @@ async fn approve(root: &Path, up: &Up, app: &mut Client, thread: &ThreadId, targ
         "This is a disposable empty test thread. Call ftll_thread exactly once with \
         action delete, thread {target}, reason 'Remove the empty fixture'. Pass this exact \
         decision_card object: {card}. Stop when approval is requested. \
-        Use no other tools this turn. Leave the decision for me. \
+        Leave the decision for me. If I return before deciding, write the catch-up from the \
+        supplied brief alone, without tools or further work. \
         On approval, acknowledge with OK and use no tools."
     );
     let result = ask(app, thread, &prompt, "ftll_thread", "delete").await;
