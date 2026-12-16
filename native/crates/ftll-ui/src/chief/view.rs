@@ -530,6 +530,18 @@ fn today(s: &State, th: &Theme) -> El {
             .color(palette(th).muted_foreground),
         );
     body.child(needs)
+        .child(
+            section().child(
+                link(
+                    th,
+                    "chief-ideas".into(),
+                    th.tr("Ideas routed"),
+                    &t.ideas_today.to_string(),
+                    None,
+                )
+                .on_press(|s: &mut State| s.switch_chief_tab(Tab::Activity)),
+            ),
+        )
         .child(jobs)
         .child(issues)
         .child(fleet)
@@ -669,11 +681,15 @@ fn activity(s: &State, th: &Theme) -> El {
             .child(text::para(th, th.tr("No activity yet."), text::UI).color(palette(th).muted_foreground));
     }
     for entry in &s.chief.activity {
-        let mut detail =
-            col().w(0.).grow(1.).shrink().gap(space::X1).child(
-                text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground),
-            );
-        if let Some(target) = &entry.target {
+        let mut detail = col()
+            .w(0.)
+            .grow(1.)
+            .shrink()
+            .gap(space::X1)
+            .child(text::para(th, activity_title(th, entry), text::UI_STRONG).color(palette(th).foreground));
+        if let Some(target) = &entry.target
+            && entry.action != "idea.route"
+        {
             detail = detail.child(text::para(th, target, text::UI).color(palette(th).muted_foreground));
         }
         if entry.reason != "(no reason given)" {
@@ -700,7 +716,21 @@ fn activity(s: &State, th: &Theme) -> El {
                 )
                 .child(
                     detail
-                        .child(text::para(th, &entry.outcome, text::UI).color(palette(th).muted_foreground)),
+                        .child(text::para(th, &entry.outcome, text::UI).color(palette(th).muted_foreground))
+                        .children(entry.idea.map(|idea| {
+                            row().child(
+                                theme::button(
+                                    th,
+                                    &format!("chief-undo-{idea}"),
+                                    th.tr("Undo"),
+                                    Tone::Secondary,
+                                )
+                                .disabled(s.chief.control.is_some())
+                                .on_press(move |s: &mut State| {
+                                    s.control_chief(wire::Command::UndoIdea { idea })
+                                }),
+                            )
+                        })),
                 ),
         );
     }
@@ -712,6 +742,9 @@ fn activity_title(th: &Theme, entry: &wire::Activity) -> String {
         return entry.summary.clone();
     }
     match entry.action.as_str() {
+        "idea.ask" => th.tr("Asked where to send an idea"),
+        "idea.answer" => th.tr("Recorded your choice"),
+        "idea.withdraw" => th.tr("Withdrew an idea"),
         "notify_user" => th.tr("Sent a notice"),
         "thread.launch" => th.tr("Started a thread"),
         "chief.errand" => th.tr("Started an errand"),

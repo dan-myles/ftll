@@ -202,12 +202,20 @@ pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
     if let Some(refusal) = crate::chief::outside_refusal(command) {
         return Err(ToolResult::error(refusal.message));
     }
+    if matches!(command, Command::Queue(ftll_protocol::queue::Command::Answer {entry, ..}) if entry.starts_with("idea:"))
+    {
+        return Err(ToolResult::error(
+            "Only a person can pick the swarm for an ambiguous idea.",
+        ));
+    }
     if matches!(
         command,
-        Command::Chief(ftll_protocol::chief::Command::Review { .. })
+        Command::Chief(
+            ftll_protocol::chief::Command::Review { .. } | ftll_protocol::chief::Command::UndoIdea { .. }
+        )
     ) {
         return Err(ToolResult::error(
-            "Only you can review Construct’s memory proposals.",
+            "Only you can review Construct’s memory proposals or withdraw an idea.",
         ));
     }
     // The app signs Drive commands as the user. An MCP command must never borrow

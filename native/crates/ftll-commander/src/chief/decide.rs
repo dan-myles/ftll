@@ -56,6 +56,14 @@ pub const OUTWARD: &[&str] = &[
     "issue.act",
     "git.publish",
     "git.action",
+    // A suggestion can start planning. Creating its swarm or repository
+    // still needs the person's approval of the exact command.
+    "captain.create",
+    "captain.promote",
+    "hub.enable",
+    "project.create",
+    "placement.repo_add",
+    "git.init",
     // Deletes.
     "thread.delete",
     "thread.clear",

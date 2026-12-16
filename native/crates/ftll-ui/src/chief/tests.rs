@@ -190,3 +190,19 @@ fn reviewing_a_suggestion_uses_the_displayed_revision_and_return_opens_the_facts
     assert!(rt.state.queue.open.is_none());
     assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-proto");
 }
+
+#[test]
+fn today_opens_idea_activity_and_undo_targets_the_selected_route() {
+    let (mut rt, sent) = runtime(scenes::today);
+    press(&mut rt, "chief-ideas");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::Activity))
+    ));
+    let (mut rt, sent) = runtime(scenes::activity);
+    press(&mut rt, "chief-undo-17");
+    assert!(matches!(
+        sent.0.lock().unwrap().last(),
+        Some(Command::Chief(wire::Command::UndoIdea { idea: 17 }))
+    ));
+}

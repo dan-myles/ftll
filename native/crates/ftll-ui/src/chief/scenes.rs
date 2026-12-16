@@ -47,6 +47,7 @@ pub fn today(s: &mut State) {
         proposals: Vec::new(),
         at: SCENE_EPOCH,
         today: Today {
+            ideas_today: 2,
             running: vec![("ftll".into(), 3)],
             waiting_on_you: 1,
             open_issues: 6,
@@ -119,6 +120,12 @@ pub fn activity(s: &mut State) {
     s.chief.tab = Tab::Activity;
     s.chief.activity = [
         (
+            "idea.route",
+            "website",
+            "The website swarm owns the color settings.",
+            "Sent to the lead",
+        ),
+        (
             "notify_user",
             "Merge the protocol split first?",
             "Your construct recommends merging the split first. Both changes touch rpc.rs.",
@@ -147,7 +154,12 @@ pub fn activity(s: &mut State) {
     .enumerate()
     .map(|(i, (action, target, reason, outcome))| Activity {
         action: action.into(),
-        summary: action.into(),
+        idea: (i == 0).then_some(17),
+        summary: if i == 0 {
+            "Sent “Add a dark mode toggle” to website".into()
+        } else {
+            action.into()
+        },
         target: Some(target.into()),
         reason: reason.into(),
         outcome: outcome.into(),

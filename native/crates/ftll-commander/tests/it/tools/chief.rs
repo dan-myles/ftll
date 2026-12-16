@@ -1070,3 +1070,151 @@ async fn cleanup_decisions_respect_repository_settings_and_only_people_can_answe
     assert!(app.command(answer).await.is_err());
     assert!(get(app, 1).await.task.is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ideas_reach_the_owning_lead_or_ask_once_before_delivery() {
+    use ftll_protocol::queue::{self, Answer};
+    let mut world = world().await;
+    let chief = open(&mut world).await;
+    let World {
+        root,
+        app,
+        commander,
+        other,
+        project,
+        ..
+    } = &mut world;
+    let website = add(app, &folder(root.path(), "website"), "sat-1", None).await;
+    let ledger = add(app, &folder(root.path(), "ledger"), "sat-1", None).await;
+    for (p, goal) in [
+        (&*project, "Editor and drafts"),
+        (&website, "Pricing pages and customer notifications"),
+        (&ledger, "Invoices, refunds and customer notifications"),
+    ] {
+        assert_eq!(
+            app.command(Command::Hub(ftll_protocol::hub::Command::Enable {
+                project: p.id.clone(),
+                machine: Some("sat-1".into()),
+                goal: Some(goal.into()),
+            }))
+            .await,
+            Ok(Reply::Accepted)
+        );
+    }
+    let send = async |app: &mut Client, thread: &Thread, text: &str| {
+        let (result, error) = agent(
+            app,
+            commander,
+            thread,
+            "commander",
+            json!({"action":"idea","text":text}),
+        )
+        .await;
+        assert!(!error, "{result}");
+        let receipt = json_of(&result);
+        assert!(receipt.get("project").is_none());
+        receipt["idea"].as_u64().unwrap()
+    };
+    let site = send(app, other, "Add a dark mode toggle to the website").await;
+    let accounts = send(app, &chief, "Group refunds by currency").await;
+    let ask = send(app, &chief, "Translate customer notifications").await;
+    assert_eq!(send(app, &chief, "Translate customer notifications").await, ask);
+    let db = rusqlite::Connection::open(world_db(root)).unwrap();
+    let delivery = |id| {
+        db.query_row(
+            "SELECT project FROM hub_inbox WHERE origin = ?1",
+            [format!("idea:{id}")],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    };
+    assert_eq!(delivery(site).as_deref(), Some(website.id.as_str()));
+    assert_eq!(delivery(accounts).as_deref(), Some(ledger.id.as_str()));
+    assert_eq!(delivery(ask), None);
+    let snapshot = chief_reply(app.command(Command::Chief(wire::Command::Snapshot)).await);
+    assert_eq!(snapshot.today.ideas_today, 2);
+    let queue = commander
+        .read(|core| {
+            ftll_commander::queue::snapshot(core, ftll_store::now())
+                .unwrap()
+                .0
+        })
+        .await;
+    let entries: Vec<_> = queue
+        .entries
+        .iter()
+        .filter(|e| e.key.starts_with("idea:"))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    let entry = entries[0];
+    assert_eq!(entry.key, format!("idea:{ask}"));
+    assert_eq!(
+        entry.options,
+        ["1. ledger", "2. website", "Plan a new swarm", "Leave unassigned"]
+    );
+    let mut card = entry.decision_card.clone().unwrap();
+    card.check(Some(&entry.title), &entry.options).unwrap();
+    let pick = Command::Queue(queue::Command::Answer {
+        entry: entry.key.clone(),
+        answer: Answer::Text {
+            text: entry.options[1].clone(),
+        },
+    });
+    app.command(pick.clone()).await.unwrap();
+    app.command(pick).await.unwrap();
+    assert_eq!(delivery(ask).as_deref(), Some(website.id.as_str()));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM board_tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let Ok(Reply::Chief(wire::Reply::Activity { entries })) =
+        app.command(Command::Chief(wire::Command::Activity)).await
+    else {
+        panic!("expected Activity")
+    };
+    assert!(
+        entries
+            .iter()
+            .any(|a| a.idea == Some(ask) && a.summary.contains("website"))
+    );
+    for _ in 0..2 {
+        let updated = chief_reply(
+            app.command(Command::Chief(wire::Command::UndoIdea { idea: ask }))
+                .await,
+        );
+        assert_eq!(updated.today.ideas_today, 2);
+    }
+    let unmatched = send(app, &chief, "Catalog meteorite samples").await;
+    app.command(Command::Queue(queue::Command::Answer {
+        entry: format!("idea:{unmatched}"),
+        answer: Answer::Text {
+            text: "Plan a new swarm".into(),
+        },
+    }))
+    .await
+    .unwrap();
+    assert_eq!(delivery(unmatched), None);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM captain_inbox WHERE origin = ?1",
+            [format!("idea:plan:{unmatched}")],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    chief_reply(
+        app.command(Command::Chief(wire::Command::Pause { stop_work: false }))
+            .await,
+    );
+    let (result, error) = agent(
+        app,
+        commander,
+        other,
+        "commander",
+        json!({"action":"idea","text":"Save drafts automatically"}),
+    )
+    .await;
+    assert!(error && result.contains("paused"), "{result}");
+}

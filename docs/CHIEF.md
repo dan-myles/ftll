@@ -184,6 +184,33 @@ lookup, drafting, summarising or comparing.
 
 ## 6. Inbox, attention and briefs
 
+### Routing an idea
+
+Tell Construct an idea without naming a project. The conversation calls
+`ftll_commander` with `action: idea` and the original `text`. Any thread or paired agent
+with operate access can submit the same request. The link identifies the caller and its
+project. An optional `repo` hint helps rank destinations. The receipt contains just the
+idea ID. Construct must have been opened by a person and must be running.
+
+Construct compares the idea with each active swarm’s name and goal. For a repository it
+also checks the 12 most recent thread titles, the 12 most recently updated Board tasks and
+the hub memory preview. A named swarm can own work that spans repositories. It contributes
+its own name, goal and notes. Swarms that refuse messages are excluded. A name match
+counts eight points per term, a goal match four, and a match in the other sources three.
+Each source counts a term once. The caller’s project adds one point and the hint adds two.
+A lead needs at least four points and a lead of three over the runner-up.
+
+A clear match sends one message to the swarm’s orchestrator. The lead decides how to plan
+and delegate, including whether to put a task on its Board. An uncertain match asks one
+question with up to three candidates. With no match, the Inbox offers to plan a new swarm.
+Choosing that option requests a draft scope. Creating a swarm or repository still requires
+approval of the exact command.
+
+Activity records the handoff. Undo removes an unread message or asks a lead that has
+already taken it to stop. Work already done may remain. Today counts assignments still in
+effect since local midnight. A repeated submission by the same caller within ten minutes
+returns its receipt. Each caller can submit up to 20 new ideas a minute.
+
 ### 6.1 What reaches the chief
 
 A fold over the construct's state, as the hub's feeder is: each source becomes an inbox event once.
@@ -369,7 +396,8 @@ a time cap, `partial` on overrun, every run revertible as a unit):
 
 ## 10. Tools
 
-One new tool, `ftll_chief`, for the chief's thread only:
+All agents can submit ideas through `ftll_commander` (§6). Only the chief’s thread can call
+`ftll_chief`.
 
 | Action | Does |
 | --- | --- |
@@ -490,6 +518,9 @@ What is reuse (the captain machinery, §4) and what is new:
   When the Inbox makes a brief after an absence or do-not-disturb, Construct shows the
   same facts at the top of the conversation. Unless paused, it also gets one immediate
   wake to summarize them. Dismissing the facts in either place clears them in both.
+- **4b. Route ideas.** The three-project integration test checks two direct deliveries,
+  one ambiguous assignment, a proposed swarm, Pause, retries and withdrawal. Rune tests
+  the path from Today to Activity and Undo.
 - **5. The real gateway e2e** (§15), with a first run after 1b.
 
 ## 15. The real e2e
@@ -497,7 +528,7 @@ What is reuse (the captain machinery, §4) and what is new:
 A throwaway construct and satellite (`ftll up` in a throwaway home and port), the user's gateway
 model through BYOK:
 1. Ask your construct "what's running?": it answers from `today`.
-2. Ask it for a one-off errand and send an idea to the owning swarm. Check both deliveries.
+2. Ask it for a one-off errand. Give it two clear ideas and an ambiguous one across three projects. Check the leads and the single routing question.
 3. Ask for something past a cap (a batch of 50 items, or 10 threads at once): the construct refuses
    it and the chief says why.
 4. Ask it to merge a PR. Check the consequences, links, recommendation, human reason and
