@@ -134,6 +134,13 @@ fn option(s: &State, th: &Theme, at: usize, i: u32) -> El {
         Pick::Thread(_) if !p.query.text.is_empty() => {
             local.map(|thread| crate::sidebar::threads::ago(th.language, s.sidebar.now(), thread.updated_at))
         }
+        Pick::Message(n) => s
+            .search_ui
+            .palette_times
+            .get(n)
+            .copied()
+            .flatten()
+            .map(|at| crate::sidebar::threads::ago(th.language, s.sidebar.now(), at)),
         _ => None,
     };
     let key = match &item.pick {

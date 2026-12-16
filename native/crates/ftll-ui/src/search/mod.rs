@@ -2,9 +2,8 @@
 //! drawn with their matched words, in the sidebar's Search and in ⌘K; a hit opens its thread at
 //! the message that matched.
 //!
-//! Nothing here walks threads: the commander's search is bounded, and a newer query on a channel
-//! stops the older one there. Each surface keeps its own channel, and a reply counts only while
-//! it answers that surface's latest request.
+//! Each surface has a channel. A new query cancels its predecessor there, and
+//! only the reply to the latest request can replace the results.
 
 pub mod scenes;
 #[cfg(test)]
@@ -76,6 +75,8 @@ pub struct SearchUi {
     pub palette_pending: Option<RequestId>,
     pub palette_result: Lookup,
     pub palette_hits: Vec<SearchHit>,
+    /// Last activity of each result's thread when the answer arrived.
+    pub(crate) palette_times: Vec<Option<i64>>,
     palette_channel: Option<String>,
     /// Bumped when the palette's hits change, so its rows are built again.
     pub palette_revision: u64,
@@ -210,6 +211,21 @@ impl State {
             if *query == self.search_ui.palette_sent {
                 self.search_ui.palette_result = Lookup::Answered;
                 self.search_ui.palette_hits.clone_from(hits);
+                // A result need not appear in the local title index. Resolve the
+                // whole batch once, before scrolling or moving the selection.
+                let times = &mut self.search_ui.palette_times;
+                times.clear();
+                times.resize(hits.len(), None);
+                let mut wanted: std::collections::HashMap<_, _> =
+                    hits.iter().enumerate().map(|(i, hit)| (&hit.thread, i)).collect();
+                for thread in &self.store.shell.threads {
+                    if wanted.is_empty() {
+                        break;
+                    }
+                    if let Some(i) = wanted.remove(&thread.id) {
+                        times[i] = Some(thread.updated_at);
+                    }
+                }
                 self.search_ui.palette_revision += 1;
             }
         }
@@ -235,6 +251,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.search_ui.palette_sent.clone_from(&query);
         s.search_ui.palette_result = Lookup::Unanswered;
         s.search_ui.palette_hits.clear();
+        s.search_ui.palette_times.clear();
         s.search_ui.palette_revision += 1;
         s.search_ui.palette_pending = None;
         if !query.is_empty() {

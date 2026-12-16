@@ -145,8 +145,25 @@ pub fn palette(s: &mut State) {
     s.search_ui.palette_sent = "event".into();
     let mut hits = hits();
     hits[0].thread = "t-sqlite".into();
-    s.search_ui.palette_hits = hits;
-    s.search_ui.palette_revision += 1;
+    for (hit, minutes) in hits[1..].iter().zip([8, 120, 180]) {
+        let mut thread = crate::scenes::thread(
+            hit.thread.as_str(),
+            hit.project.as_str(),
+            &hit.title,
+            ftll_protocol::ThreadStatus::Idle,
+        );
+        thread.updated_at = s.sidebar.now() - minutes * 60_000;
+        thread.machine.clone_from(&hit.machine);
+        s.store.shell.threads.push(thread);
+    }
+    s.search_ui.palette_pending = Some("palette-1".into());
+    s.apply(Update::Replied {
+        request: "palette-1".into(),
+        reply: Reply::SearchResults {
+            query: "event".into(),
+            hits,
+        },
+    });
     s.palette_refresh();
 }
 

@@ -278,6 +278,7 @@ fn the_palette_asks_once_per_query_keeps_the_latest_answer_and_opens_a_message()
     });
     frame(&mut rt);
     assert!(rt.find("palette-message-0").is_none());
+    assert!(rt.state.search_ui.palette_times.is_empty());
     rt.update(move |s: &mut State, _| {
         s.apply(Update::Replied {
             request: "r2".into(),
@@ -288,6 +289,14 @@ fn the_palette_asks_once_per_query_keeps_the_latest_answer_and_opens_a_message()
         })
     });
     frame(&mut rt);
+    assert!(
+        rt.find("palette-message-0").is_none(),
+        "the local title appears once"
+    );
+    assert_eq!(
+        rt.state.search_ui.palette_times[3],
+        rt.state.store.shell.thread(&"t-run".into()).map(|t| t.updated_at)
+    );
     assert!(rt.find("palette-message-3").is_some(), "the Messages rows");
     rt.click("palette-message-3");
     frame(&mut rt);
