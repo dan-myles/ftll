@@ -436,8 +436,7 @@ pub(crate) async fn home(commander: &Arc<Commander>) -> Result<MachineId, RpcErr
     commander.read(|core| core.home_machine()).await
 }
 
-/// A batch with tasks in separate repositories must never pull in a second project
-/// through the target’s saved workspace layout.
+/// A batch task never pulls in another project through a saved workspace layout.
 pub(crate) async fn batch_thread(
     commander: &Arc<Commander>,
     id: RequestId,
@@ -478,10 +477,15 @@ async fn thread_create(
     // Repos, not folders (G1): a repository goes to the machine placement wants, cloned there
     // first when it has no copy.
     crate::repos::copy_for_thread(commander, &project, &on).await?;
-    let machine = commander.read(move |core| core.place(&project, &on)).await?;
+    let machine = commander
+        .read(move |core| core.place_with_layout(&project, &on, !single_repository))
+        .await?;
     // Settings and providers: the project's default model, and its providers turned off.
     let mut command = crate::settings::thread_create(commander, command, &machine).await?;
-    if single_repository && let Command::ThreadCreate { workspace, .. } = &mut command {
+    if single_repository
+        && let Command::ThreadCreate { workspace, .. } = &mut command
+        && matches!(workspace, ftll_protocol::WorkspaceChoice::Repositories { .. })
+    {
         *workspace = ftll_protocol::WorkspaceChoice::NewWorktree { base: None };
     }
     let reply = forward(commander, &machine, id, command, delivery).await?;

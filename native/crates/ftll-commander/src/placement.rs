@@ -180,9 +180,24 @@ impl Core {
 
     /// Where a new thread of `project` runs.
     pub fn place(&self, project: &ProjectId, on: &Place) -> Result<MachineId, RpcError> {
+        self.place_with_layout(project, on, true)
+    }
+
+    /// A batch item has exactly one repository. It can run on a host that lacks the
+    /// other members of the layout used for interactive threads.
+    pub(crate) fn place_with_layout(
+        &self,
+        project: &ProjectId,
+        on: &Place,
+        use_layout: bool,
+    ) -> Result<MachineId, RpcError> {
         let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
         let settings = crate::settings::store::load(self.conn()).map_err(internal)?;
-        let layout = crate::settings::layout(&settings, project)?;
+        let layout = if use_layout {
+            crate::settings::layout(&settings, project)?
+        } else {
+            Vec::new()
+        };
         let held = if layout.is_empty() {
             self.checkouts(project).map_err(internal)?
         } else {

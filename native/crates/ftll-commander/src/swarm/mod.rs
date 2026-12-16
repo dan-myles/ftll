@@ -741,13 +741,7 @@ async fn execute(commander: &Arc<Commander>, job: Job) -> bool {
         }
     }
     let (request, command, delivery) = job.command();
-    let outcome = if matches!(
-        job,
-        Job::Create {
-            single_repository: true,
-            ..
-        }
-    ) {
+    let outcome = if matches!(job, Job::Create { .. }) {
         crate::server::router::batch_thread(commander, request, command, delivery).await
     } else {
         crate::server::router::command(commander, request, command, delivery).await

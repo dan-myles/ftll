@@ -584,7 +584,6 @@ fn a_two_repo_batch_keeps_its_targets_through_a_restart_and_review() {
                 project,
                 machine,
                 worktree: true,
-                single_repository: true,
                 ..
             } = &job
             else {

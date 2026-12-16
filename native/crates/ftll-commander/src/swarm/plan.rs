@@ -35,7 +35,6 @@ pub enum Job {
         model: Option<String>,
         machine: MachineId,
         worktree: bool,
-        single_repository: bool,
     },
     /// Send an item's thread its brief.
     Brief {
@@ -144,6 +143,7 @@ struct Fleet {
     online: HashMap<MachineId, bool>,
     gone_since: HashMap<MachineId, Millis>,
     ours: HashMap<MachineId, u32>,
+    settings: ftll_protocol::settings::Values,
 }
 
 impl Fleet {
@@ -171,6 +171,7 @@ impl Fleet {
             online,
             gone_since,
             ours,
+            settings: crate::settings::store::load(core.conn())?,
         })
     }
 
@@ -210,12 +211,18 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
     }
     // Room under max_parallel goes to the queued items, in order.
     let mut rows = items(core.conn(), &batch.id)?;
+    let mut candidates = HashMap::new();
+    let allowed = super::held_to(core, batch)?;
     let mut working = rows.iter().filter(|i| i.state.at_work()).count() as u32;
     for item in rows.iter_mut().filter(|i| i.state == ItemState::Queued) {
         if working >= batch.max_parallel {
             break;
         }
-        let Some(machine) = pick(core, batch, &item.project, fleet)? else {
+        let held = match candidates.entry(&item.project) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(core.checkouts(&item.project)?),
+        };
+        let Some(machine) = pick(held, allowed.as_deref(), fleet) else {
             // No machine to put it on now: looked at again shortly, and when one comes.
             plan.at(now + RETRY_MS);
             // A different repository may already have a free checkout.
@@ -235,8 +242,6 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
             plan.changed = true;
         }
     }
-    // A cross-repository batch must not expand any one task into a grouped workspace.
-    let single_repository = rows.iter().any(|item| item.project != batch.project);
     // The steps of every item starting.
     for item in rows.iter().filter(|i| i.state == ItemState::Starting) {
         match (&item.thread, &item.machine) {
@@ -249,7 +254,6 @@ fn step(core: &mut Core, batch: &Row, fleet: &mut Fleet, now: Millis, plan: &mut
                 model: item.model.clone(),
                 machine: machine.clone(),
                 worktree: batch.worktree,
-                single_repository,
             }),
             (Some(thread), _) if !item.briefed => plan.jobs.push(Job::Brief {
                 batch: batch.id.clone(),
@@ -280,27 +284,19 @@ fn title(batch: &Row, item: &ItemRow) -> String {
 }
 
 /// The least busy online machine this batch may use that holds a checkout of its project.
-fn pick(core: &Core, batch: &Row, project: &ProjectId, fleet: &Fleet) -> crate::Result<Option<MachineId>> {
-    let held = core.checkouts(project)?;
-    let allowed = super::held_to(core, batch)?;
-    Ok(held
-        .into_iter()
+fn pick(held: &[crate::placement::Held], allowed: Option<&[MachineId]>, fleet: &Fleet) -> Option<MachineId> {
+    held.iter()
         .filter(|h| h.online && fleet.is_online(&h.machine))
-        .filter(|h| allowed.as_ref().is_none_or(|a| a.contains(&h.machine)))
+        .filter(|h| allowed.is_none_or(|a| a.contains(&h.machine)))
         .filter(|h| {
-            core.place(
-                project,
-                &Place::Machine {
-                    machine: h.machine.clone(),
-                },
-            )
-            .is_ok()
+            let roles = ftll_protocol::fleet::roles(&fleet.settings, &h.machine);
+            roles.threads && !roles.cordon
         })
         .min_by_key(|h| {
             let ours = fleet.ours.get(&h.machine).copied().unwrap_or_default();
-            (h.running.max(ours), ours, h.machine.clone())
+            (h.running.max(ours), ours, &h.machine)
         })
-        .map(|h| h.machine))
+        .map(|h| h.machine.clone())
 }
 
 /// `thread`'s running turn, if it has one.
