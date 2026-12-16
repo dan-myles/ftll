@@ -41,6 +41,8 @@ pub fn today(s: &mut State) {
     }));
     entry.detail.clear();
     entry.other = false;
+    entry.recommended = None;
+    entry.machine = Some("stapler".into());
     entry.thread = Some("t-proto".into());
     entry.swarm = false;
     entry.at = SCENE_EPOCH - 120_000;
@@ -51,25 +53,35 @@ pub fn today(s: &mut State) {
     scratch.sidebar.scratch = true;
     s.store.shell.projects.push(scratch);
     s.store.shell.threads.push(thread.clone());
-    if let Some(source) = s
-        .store
-        .shell
-        .threads
-        .iter_mut()
-        .find(|t| t.id.as_str() == "t-proto")
-    {
-        source.title = "Pair a new machine".into();
-    }
-    for (worker, title, machine) in [
-        (0, "Port the diff view", "stapler"),
-        (1, "Measure text on Metal", "forge"),
-        (2, "Build the base image", "forge"),
+    for (id, title, status, machine) in [
+        ("t-stream", "Port the diff view", ThreadStatus::Running, "stapler"),
+        (
+            "t-sqlite",
+            "Measure text on Metal",
+            ThreadStatus::Running,
+            "forge",
+        ),
+        (
+            "t-proto",
+            "Pair a new machine",
+            ThreadStatus::NeedsInput,
+            "stapler",
+        ),
     ] {
-        let job = &mut s.store.shell.threads[worker];
-        job.status = ThreadStatus::Running;
+        let job = s
+            .store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == id)
+            .unwrap();
+        job.status = status;
         job.title = title.into();
         job.machine = Some(machine.into());
     }
+    let mut build = scene_thread("t-base", "p-ftll", "Build the base image", ThreadStatus::Running);
+    build.machine = Some("forge".into());
+    s.store.shell.threads.push(build);
     s.store.hubs.chief = Some(Presence {
         state: Phase::Idle,
         thread: Some(thread.id.clone()),
@@ -222,6 +234,7 @@ pub fn catch_up(s: &mut State) {
     brief.from = SCENE_EPOCH - 7_200_000;
     brief.to = SCENE_EPOCH;
     brief.dnd = false;
+    brief.blocked[0].text = "Pair a new machine needs your decision".into();
     brief.completed[0].text = "Cache the file tree · 18 tests passed".into();
     brief.failed[0].text = "The simulator image is missing on stapler.".into();
     brief.unread[0]
@@ -237,6 +250,7 @@ pub fn morning(s: &mut State) {
     let queue = s.store.queue.as_mut().unwrap();
     let entry = &mut queue.entries[0];
     entry.swarm = true;
+    entry.recommended = Some(0);
     entry.title = "Should offline drafts sync when users reconnect?".into();
     entry.detail.clear();
     entry.project = Some("chief-project".into());
@@ -274,6 +288,7 @@ pub fn morning(s: &mut State) {
     }));
     let brief = queue.brief.as_mut().unwrap();
     brief.dnd = false;
+    brief.blocked[0].text = "Offline drafts need your decision".into();
     brief.from = SCENE_EPOCH - 14 * 3_600_000;
     brief.to = SCENE_EPOCH;
     brief.unread[0].text.clone_from(&entry.title);

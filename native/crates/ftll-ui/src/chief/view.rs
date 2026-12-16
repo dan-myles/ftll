@@ -345,6 +345,7 @@ fn link(th: &Theme, key: String, label: &str, tail: &str, mark: Option<Status>) 
             .key(key)
             .role("button")
             .label(label.to_owned())
+            .help(label.to_owned())
             .focusable(true)
             .hit()
             .w_full()
@@ -464,8 +465,20 @@ fn today(s: &State, th: &Theme) -> El {
             .on_press(move |s: &mut State| s.select(id.clone())),
         );
     }
-    let mut issues = section(th).child(title(th, th.tr("Open issues"), t.open_issues.to_string()));
     let counts = &t.cleanup;
+    let mut issues = section(th).child(title(
+        th,
+        th.tr("Issues"),
+        localized!(
+            th,
+            "{} open · {} fixed",
+            "{} abiertos · {} resueltos",
+            t.open_issues,
+            counts.fixed
+        ),
+    ));
+    // Some open issues have no cleanup route. Fixed issues are closed.
+    let routed = counts.activation + counts.queued + counts.fixing + counts.needs_you;
     let mut routes = Vec::new();
     for (n, label) in [
         (
@@ -478,7 +491,10 @@ fn today(s: &State, th: &Theme) -> El {
             counts.needs_you,
             localized!(th, "awaiting a decision", "pendientes de una decisión"),
         ),
-        (counts.fixed, localized!(th, "fixed", "resueltos")),
+        (
+            t.open_issues.saturating_sub(routed),
+            localized!(th, "other open", "sin asignar"),
+        ),
     ] {
         if n > 0 {
             routes.push(format!("{n} {label}"));

@@ -338,15 +338,73 @@ fn the_overview_can_collapse_filter_activity_and_append_to_the_profile_it_read()
 #[test]
 fn the_inline_question_opens_the_exact_choice_for_review_before_sending() {
     let (mut rt, sent) = runtime(scenes::today);
+    let rows = rt.elements();
+    assert!(rows.iter().any(|e| e.text.as_deref() == Some("6 open · 8 fixed")));
+    assert!(
+        rows.iter()
+            .any(|e| e.text.as_deref() == Some("Pair a new machine"))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Recommended")))
+    );
+    for _ in 0..45 {
+        rt.frame(1. / 60.);
+    }
+    let (x, y) = rt.find("chief-decision-notice:n:merge").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..75 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(
+        rt.help_tooltip().unwrap().0,
+        "Allow pairing links to last 30 minutes instead of 15?"
+    );
+    press(&mut rt, "chief-review");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+    rt.update(|s: &mut State, _| s.close_entry());
+    rt.frame(1. / 60.);
     press(&mut rt, "chief-choice-1");
     rt.update(|s: &mut State, _| s.close_entry());
     rt.frame(1. / 60.);
     press(&mut rt, "chief-choice-1");
-    assert!(sent.0.lock().unwrap().is_empty());
+    // Opening the Inbox can send a Seen heartbeat. Only Submit may answer.
+    let answers = || {
+        sent.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Queue(ftll_protocol::queue::Command::Answer { entry, answer }) => {
+                    Some((entry.clone(), answer.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(answers().is_empty());
+    assert!(rt.state.can_submit(&"notice:n:merge".into()));
     press(&mut rt, "submit-notice:n:merge");
-    assert!(matches!(sent.0.lock().unwrap().last(),
-        Some(Command::Queue(ftll_protocol::queue::Command::Answer {entry,answer:ftll_protocol::queue::Answer::Text{text}}))
-        if entry=="notice:n:merge" && text=="Allow 30 minutes"));
+    assert_eq!(
+        answers(),
+        [(
+            "notice:n:merge".into(),
+            ftll_protocol::queue::Answer::Text {
+                text: "Allow 30 minutes".into()
+            }
+        )]
+    );
+    let (rt, _) = runtime(|s| {
+        scenes::today(s);
+        s.store.queue.as_mut().unwrap().entries[0].recommended = Some(1);
+    });
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Allow 30 minutes · Recommended"))
+    );
+
     let (mut rt, _) = runtime(scenes::catch_up);
     press(&mut rt, "chief-brief-request");
     assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));

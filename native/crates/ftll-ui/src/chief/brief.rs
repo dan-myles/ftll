@@ -18,13 +18,17 @@ pub(crate) fn catch_up(s: &State, th: &Theme) -> Option<El> {
     }
     let p = palette(th);
     let end = brief.to;
-    let span = localized!(
-        th,
-        "{} to {}",
-        "{} a {}",
-        date(brief.from, "%-I:%M %p"),
-        date(end, "%-I:%M %p")
-    );
+    let elapsed = end.saturating_sub(brief.from) / 60_000;
+    let start = date(brief.from, "%-I:%M %p");
+    let finish = date(end, "%-I:%M %p");
+    let span = match elapsed {
+        60 => localized!(th, "Away for 1 hour", "Ausente durante 1 hora"),
+        120.. if elapsed % 60 == 0 => {
+            localized!(th, "Away for {} hours", "Ausente durante {} horas", elapsed / 60)
+        }
+        _ => localized!(th, "Away for {elapsed} min", "Ausente durante {elapsed} min"),
+    };
+    let span = localized!(th, "{span} · {start} to {finish}", "{span} · {start} a {finish}");
     let mut body = col()
         .w_full()
         .max_w(726.)
@@ -175,38 +179,34 @@ pub(crate) fn request(s: &State, th: &Theme) -> Option<El> {
         for (i, label) in entry.options.iter().enumerate() {
             let key = key.clone();
             let value = label.clone();
+            let caption = if entry.recommended == Some(i as u32) {
+                format!("{label} · {}", th.tr("Recommended"))
+            } else {
+                label.clone()
+            };
             actions = actions.child(
-                theme::button(
-                    th,
-                    &format!("chief-choice-{i}"),
-                    label,
-                    if entry.recommended == Some(i as u32) {
-                        Tone::Primary
-                    } else {
-                        Tone::Secondary
+                theme::button(th, &format!("chief-choice-{i}"), &caption, Tone::Secondary).on_press(
+                    move |s: &mut State| {
+                        if crate::queue::entry(s, &key).is_none_or(|e| e.options.get(i) != Some(&value)) {
+                            return;
+                        }
+                        s.open_entry(key.clone());
+                        if let Some(TurnItemBody::UserInputRequest {
+                            request, questions, ..
+                        }) = s.queue.item.as_ref().map(|t| t.body.clone())
+                            && let [question] = questions.as_slice()
+                        {
+                            s.draft_choice(&request, question, &value);
+                        }
                     },
-                )
-                .on_press(move |s: &mut State| {
-                    if crate::queue::entry(s, &key).is_none_or(|e| e.options.get(i) != Some(&value)) {
-                        return;
-                    }
-                    s.open_entry(key.clone());
-                    if let Some(TurnItemBody::UserInputRequest {
-                        request, questions, ..
-                    }) = s.queue.item.as_ref().map(|t| t.body.clone())
-                        && let [question] = questions.as_slice()
-                    {
-                        s.draft_choice(&request, question, &value);
-                    }
-                }),
+                ),
             );
         }
-    } else {
-        actions = actions.child(
-            theme::button(th, "chief-review", th.tr("Review decision"), Tone::Secondary)
-                .on_press(move |s: &mut State| s.open_entry(key.clone())),
-        );
     }
+    actions = actions.child(
+        theme::button(th, "chief-review", th.tr("Review decision"), Tone::Secondary)
+            .on_press(move |s: &mut State| s.open_entry(key.clone())),
+    );
     if let Some(thread) = entry.thread.clone().filter(|id| Some(id) != s.chief_thread()) {
         actions = actions.child(
             theme::button(th, "chief-request-source", th.tr("Open thread"), Tone::Quiet)
