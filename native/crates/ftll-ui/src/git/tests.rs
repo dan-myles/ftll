@@ -169,6 +169,7 @@ fn switching_kinds_asks_again_and_drops_the_answer_to_the_old_kind() {
     let (mut rt, sent) = runtime(streaming_with_status);
     key(&mut rt, Key::Command('d'), cmd());
     let (turn, _) = sent.last(|c| matches!(c, Command::GitDiff { .. })).unwrap();
+    press(&mut rt, "diff-turn");
     press(&mut rt, "diff-kind-Uncommitted");
     // The turn's diff answers late: it is for a choice no longer shown.
     reply(
@@ -189,6 +190,7 @@ fn switching_kinds_asks_again_and_drops_the_answer_to_the_old_kind() {
     reply(&mut rt, &id, diff_of(DiffKind::Uncommitted, scenes::PATCH));
     assert_eq!(rt.state.git.shown.as_ref().unwrap().kind, DiffKind::Uncommitted);
 
+    press(&mut rt, "diff-turn");
     press(&mut rt, "diff-kind-Branch");
     frame(&mut rt);
     assert!(
@@ -203,6 +205,7 @@ fn switching_kinds_asks_again_and_drops_the_answer_to_the_old_kind() {
     );
 
     // Commits list, then one commit's diff, then back.
+    press(&mut rt, "diff-turn");
     press(&mut rt, "diff-kind-Commits");
     frame(&mut rt);
     let (id, _) = sent
@@ -261,13 +264,39 @@ fn split_and_unified_toggle() {
     assert_eq!(rt.state.git.diff.mode(), DiffMode::Unified);
     press(&mut rt, "diff-mode-Split");
     assert_eq!(rt.state.git.diff.mode(), DiffMode::Split);
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    let elements = rt.elements();
+    let [x, _, width, _] = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("diff-content"))
+        .unwrap()
+        .rect;
+    let mid = x + width / 2.;
+    for (tail, left, right) in [("a: Answer) {", x, mid), ("-> Effects {", mid, x + width)] {
+        let [start, _, w, h] = elements
+            .iter()
+            .find(|e| {
+                !e.exiting
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|line| line.contains("pub fn answer") && line.ends_with(tail))
+            })
+            .unwrap()
+            .rect;
+        assert!(
+            start >= left && start + w <= right + 1. && h > 35.,
+            "{tail} must wrap inside its half at 1440 pt, got {start} {w} {h} in {left}..{right}"
+        );
+    }
     press(&mut rt, "diff-mode-Unified");
     assert_eq!(rt.state.git.diff.mode(), DiffMode::Unified);
 }
 
 #[test]
 fn empty_diffs_keep_navigation_without_counts_or_line_controls() {
-    let (rt, _) = runtime(scenes::diff_empty);
+    let (mut rt, sent) = runtime(scenes::diff_empty);
     assert!(rt.find("diff-note").is_some() && rt.find("diff-refresh").is_some());
     for key in [
         "diff-stat",
@@ -277,6 +306,17 @@ fn empty_diffs_keep_navigation_without_counts_or_line_controls() {
     ] {
         assert!(rt.find(key).is_none(), "{key}");
     }
+    press(&mut rt, "diff-view-branch");
+    assert!(
+        sent.last(|c| matches!(
+            c,
+            Command::GitDiff {
+                diff: DiffKind::Branch,
+                ..
+            }
+        ))
+        .is_some()
+    );
 }
 
 #[test]
@@ -615,6 +655,7 @@ fn keeping_the_worktree_deletes_only_the_thread_and_cancel_deletes_nothing() {
 fn a_changed_status_reloads_a_live_diff() {
     let (mut rt, sent) = runtime(streaming_with_status);
     key(&mut rt, Key::Command('d'), cmd());
+    press(&mut rt, "diff-turn");
     press(&mut rt, "diff-kind-Uncommitted");
     frame(&mut rt);
     let (id, _) = sent.last(|c| matches!(c, Command::GitDiff { .. })).unwrap();
@@ -665,6 +706,17 @@ fn scrolling_a_20k_line_diff_stays_within_the_frame_budget() {
             }),
         })
     });
+    let preview: usize = rt
+        .state
+        .git
+        .diff
+        .files()
+        .iter()
+        .flat_map(|f| &f.hunks)
+        .map(|h| h.lines.len())
+        .sum();
+    assert_eq!(preview, super::preview::LIMIT);
+    press(&mut rt, "diff-more");
     assert_eq!(rt.state.git.diff.files().len(), 40);
     let lines: usize = rt
         .state
@@ -786,7 +838,103 @@ fn grouped_workspace_lists_folders_and_only_offers_combined_diffs() {
     key(&mut rt, Key::Escape, Mods::default());
     key(&mut rt, Key::Command('d'), cmd());
     assert!(rt.find("diff-kind").is_some());
+    press(&mut rt, "diff-turn");
     assert!(rt.find("diff-kind-Uncommitted").is_some());
     assert!(rt.find("diff-kind-Branch").is_none());
     assert!(rt.find("diff-kind-Commits").is_none());
+}
+
+#[test]
+fn repositories_keep_the_group_private_and_ignore_a_closed_pages_reply() {
+    let (mut rt, sent) = runtime(scenes::grouped);
+    press(&mut rt, "git-workspace");
+    press(&mut rt, "git-repositories");
+    let (old, _) = sent
+        .last(|c| {
+            matches!(
+                c,
+                Command::GitDiff {
+                    diff: DiffKind::Uncommitted,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(rt.find("worktree-current-1").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.git.overview.is_none());
+    press(&mut rt, "git-workspace");
+    press(&mut rt, "git-repositories");
+    let (new, _) = sent.last(|c| matches!(c, Command::GitDiff { .. })).unwrap();
+    let patch = "diff --git a/apps/website/a.rs b/apps/website/a.rs\n--- a/apps/website/a.rs\n+++ b/apps/website/a.rs\n@@ -1 +1 @@\n-first\n+last\n";
+    reply(&mut rt, &new, diff_of(DiffKind::Uncommitted, patch));
+    reply(&mut rt, &old, diff_of(DiffKind::Uncommitted, ""));
+    assert_eq!(
+        rt.state.git.overview.as_ref().unwrap().counts,
+        [(0, 0, 0), (1, 1, 1)]
+    );
+    press(&mut rt, "repositories-add");
+    assert_eq!(rt.state.settings.page, ftll_protocol::settings::Page::Worktrees);
+    assert!(matches!(
+        rt.state.settings.context,
+        ftll_protocol::settings::Level::Project { .. }
+    ));
+}
+
+#[test]
+fn opening_another_worktree_keeps_the_original_thread_and_defaults() {
+    let (mut rt, sent) = runtime(scenes::repositories);
+    press(&mut rt, "worktree-open-0");
+    assert_eq!(rt.state.selected.as_ref().unwrap().as_str(), "t-sqlite");
+    assert!(!sent.take().iter().any(|(_, c)| matches!(
+        c,
+        Command::Placement(ftll_protocol::placement::Command::ThreadCreate { .. })
+    )));
+    let (mut rt, sent) = runtime(|s| {
+        scenes::worktree_bar(s);
+        s.store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == "t-stream")
+            .unwrap()
+            .machine = Some("stapler".into());
+        s.open_repositories();
+        s.git
+            .overview
+            .as_mut()
+            .unwrap()
+            .worktrees
+            .push(ftll_protocol::git::WorktreeInfo {
+                path: "/Users/you/.ftll/worktrees/ftll/relay".into(),
+                branch: Some("ftll/relay".into()),
+                head: None,
+                main: false,
+                ours: true,
+            });
+    });
+    press(&mut rt, "worktree-open-0");
+    let requests = sent.take();
+    assert!(requests.iter().any(
+        |(_, c)| matches!(c,Command::Placement(ftll_protocol::placement::Command::ThreadCreate {
+        workspace:WorkspaceChoice::Worktree {path},on:ftll_protocol::placement::Place::Machine {machine},..
+    }) if path.ends_with("/relay") && machine.as_str()=="stapler")
+    ));
+    assert!(
+        !requests
+            .iter()
+            .any(|(_, c)| matches!(c, Command::ThreadDelete { .. }))
+    );
+    assert!(rt.state.git.defaults.is_empty());
+}
+
+#[test]
+fn uncommitted_actions_open_a_line_comment_or_an_editable_commit() {
+    let (mut rt, _) = runtime(scenes::diff_uncommitted);
+    press(&mut rt, "diff-review");
+    assert!(rt.state.scripts.review.draft.is_some());
+    rt.update(|s, _| s.review_cancel());
+    frame(&mut rt);
+    press(&mut rt, "diff-commit");
+    assert!(rt.state.git.actions.sheet.is_some());
 }

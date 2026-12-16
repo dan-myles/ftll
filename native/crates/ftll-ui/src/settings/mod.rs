@@ -100,6 +100,7 @@ pub struct Settings {
     pub this_mac: this_mac::ThisMac,
     slack: Option<slack::Picker>,
     repositories: Option<repositories::Draft>,
+    adding_repository: bool,
     github_request: Option<RequestId>,
     github_budget: Option<ftll_protocol::repos::GitHubBudget>,
 }
@@ -260,6 +261,24 @@ impl State {
         self.settings_page(page);
     }
 
+    pub(crate) fn add_repository_for_new_threads(&mut self, project: ftll_protocol::ProjectId) {
+        self.open_settings_page(Page::Worktrees);
+        self.settings_context(Level::Project { project });
+        self.settings.adding_repository = true;
+        self.edit_repository_layout();
+    }
+
+    fn edit_repository_layout(&mut self) {
+        if self.settings.adding_repository
+            && self.settings.commander.is_some()
+            && self.sidebar.settings
+            && self.settings.page == Page::Worktrees
+        {
+            self.settings.adding_repository = false;
+            repositories::add(self);
+        }
+    }
+
     pub fn close_settings(&mut self) {
         self.close_sign_in();
         self.settings.secrets.dismiss();
@@ -267,6 +286,7 @@ impl State {
         self.close_account_sheet();
         self.settings.slack = None;
         self.settings.repositories = None;
+        self.settings.adding_repository = false;
         self.settings.fields.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
@@ -325,6 +345,7 @@ impl State {
         self.settings.slack = None;
         self.settings.repositories = None;
         self.settings.accounts.subscriptions = false;
+        self.settings.adding_repository = false;
         self.settings.page = page;
         self.settings.github_request = None;
         self.settings.github_budget = None;
@@ -362,6 +383,7 @@ impl State {
     /// Commander pages show and change values for `context` from now on.
     pub fn settings_context(&mut self, context: Level) {
         self.settings.repositories = None;
+        self.settings.adding_repository = false;
         self.settings.context = context;
         if self.settings.page == Page::Providers {
             self.list_providers();
@@ -600,9 +622,11 @@ impl State {
                     && level == &self.settings.context
                 {
                     self.settings.repositories = None;
+                    self.settings.adding_repository = false;
                 }
                 if newer {
                     self.settings.commander = Some(values.clone());
+                    self.edit_repository_layout();
                     // Fields show what the commander has now.
                     if let Asked::Set { key, .. } = &asked {
                         self.settings.fields.remove(key);

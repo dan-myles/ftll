@@ -207,6 +207,9 @@ fn close_menu(s: &mut State) {
 /// The bar's floats: the workspace or turn menu, the branch picker, the worktree question.
 pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     let mut out = Vec::new();
+    if let Some(panel) = super::panel::overlay(s, th, window) {
+        out.push(panel);
+    }
     if let Some(open) = s.git.menu {
         let th = glass::admitted(th, s.git.admission.menu);
         let (entries, anchor) = match open {
@@ -226,9 +229,6 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
         out.push(branch_picker(s, th, picker));
     }
     let leaving = s.appearance.blur.holder() == Some(DIALOG_GLASS);
-    if let Some(panel) = super::panel::overlay(s, th, window) {
-        out.push(panel);
-    }
     if s.git.remove.is_some() || leaving {
         out.push(remove_dialog(s, th));
     }
@@ -236,7 +236,7 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
 }
 
 fn workspace_entries(s: &State) -> Vec<Entry<State>> {
-    let mut entries = vec![Entry::Heading(s.tr("Workspace").into())];
+    let mut entries = vec![Entry::Heading(s.tr("Workspace").into()), repositories(s)];
     if !s.repositories().is_empty() {
         entries.extend(s.repositories().iter().map(|m| Entry::Heading(m.folder.clone())));
         return entries;
@@ -304,25 +304,87 @@ fn workspace_entries(s: &State) -> Vec<Entry<State>> {
     entries
 }
 
+fn repositories(s: &State) -> Entry<State> {
+    Entry::item(
+        "git-repositories",
+        localized!(s, "Repositories", "Repositorios"),
+        |s: &mut State, _| s.open_repositories(),
+    )
+}
+
 fn turn_entries(s: &State) -> Vec<Entry<State>> {
-    let turns = s.git_turns();
-    let shown = s.git_choice();
-    let mut entries = vec![Entry::Heading(s.tr("Turns").into())];
-    for (n, (run, status)) in turns.into_iter().enumerate().rev() {
-        let mut label = localized!(s, "Turn {}", "Turno {}", n + 1);
-        if status == ftll_protocol::RunStatus::Running {
-            label.push_str(", running");
+    use super::Choice;
+    let active = s.git_choice();
+    let mut entries = Vec::new();
+    for (name, choice) in [
+        ("Uncommitted", Choice::Uncommitted),
+        ("Branch", Choice::Branch),
+        ("Commits", Choice::Commits),
+    ] {
+        if choice != Choice::Uncommitted && !s.repositories().is_empty() {
+            continue;
         }
-        if shown == super::Choice::Turn(run.clone()) {
-            label.push_str("  ✓");
+        let selected =
+            choice == active || (choice == Choice::Commits && matches!(active, Choice::Commit { .. }));
+        entries.push(
+            Entry::item(
+                format!("diff-kind-{name}"),
+                s.tr(name),
+                move |s: &mut State, _| {
+                    s.choose_diff(choice.clone());
+                },
+            )
+            .hint(if selected { "✓" } else { "" }),
+        );
+    }
+    entries.push(repositories(s));
+    let Some(view) = s.thread().filter(|v| !v.runs.is_empty()) else {
+        return entries;
+    };
+    const PAGE: usize = 7;
+    let offset = s.git.turn_offset;
+    entries.push(Entry::Separator);
+    if offset > 0 {
+        entries.push(
+            Entry::item(
+                "turn-newer",
+                localized!(s, "Newer turns", "Turnos posteriores"),
+                |s: &mut State, _| {
+                    s.git.turn_offset = s.git.turn_offset.saturating_sub(PAGE);
+                },
+            )
+            .keep_open(),
+        );
+    }
+    for (n, run) in view.runs.iter().enumerate().rev().skip(offset).take(PAGE) {
+        let choice = Choice::Turn(run.id.clone());
+        let mut label = if n + 1 == view.runs.len() {
+            localized!(s, "Last turn", "Último turno")
+        } else {
+            localized!(s, "Turn {}", "Turno {}", n + 1)
+        };
+        if run.status == ftll_protocol::RunStatus::Running {
+            label.push_str(&localized!(s, ", running", ", en curso"));
         }
-        entries.push(Entry::item(
-            format!("turn-{}", n + 1),
-            label,
-            move |s: &mut State, _: &mut Tx| {
-                s.choose_diff(super::Choice::Turn(run.clone()));
-            },
-        ));
+        let selected = choice == active;
+        entries.push(
+            Entry::item(format!("turn-{}", n + 1), label, move |s: &mut State, _| {
+                s.choose_diff(choice.clone());
+            })
+            .hint(if selected { "✓" } else { "" }),
+        );
+    }
+    if view.runs.len() > offset + PAGE {
+        entries.push(
+            Entry::item(
+                "turn-older",
+                localized!(s, "Older turns", "Turnos anteriores"),
+                |s: &mut State, _| {
+                    s.git.turn_offset += PAGE;
+                },
+            )
+            .keep_open(),
+        );
     }
     entries
 }

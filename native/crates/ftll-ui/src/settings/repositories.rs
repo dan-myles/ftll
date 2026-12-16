@@ -83,6 +83,13 @@ pub(super) fn edit(s: &mut State) {
     s.settings.repositories = Some(draft);
 }
 
+pub(super) fn add(s: &mut State) {
+    edit(s);
+    if let Some(draft) = &mut s.settings.repositories {
+        draft.choosing = draft.fields.len() < MAX_REPOSITORIES;
+    }
+}
+
 fn save(s: &mut State) {
     let Some(d) = &s.settings.repositories else { return };
     if !matches!(&s.settings.context, Level::Project { project } if *project == d.owner)
