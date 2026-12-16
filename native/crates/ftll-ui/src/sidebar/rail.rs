@@ -76,6 +76,7 @@ fn button(th: &Theme, key: Destination, on: bool, waiting: usize) -> El {
         Inbox | Threads | Search => base,
         _ => base.expanded(on),
     };
+    let base = motion::press(base);
     base.children((key == Inbox && waiting > 0).then(|| {
         el().pin(None, Some(-3.), Some(-3.), None)
             .key("rail-inbox-badge")

@@ -67,24 +67,57 @@ fn image(p: &Pixels) -> El {
         .image_filter(ImageFilter::Nearest)
 }
 
+/// Paper's chrome horizon moves down four pixels and back once on connection.
+pub const HORIZON: &[usize] = &[1, 2, 3, 4, 3, 2, 1];
+const DEPTH: usize = 4;
+const SHADOW: [u8; 4] = [54, 58, 66, 255];
+
+// scripts/brand.py doubles a 4 × 4 Bayer tile. Sample each phase from the
+// preceding rows of ink, wherever the mask has it. The edges and shadow stay put.
+fn shift_horizon(pixels: &mut [[u8; 4]], width: usize, offset: usize) {
+    const PERIOD: usize = 8;
+    let ink = |p: &[u8; 4]| p[3] != 0 && *p != SHADOW;
+    for y in (offset * 2..pixels.len() / width).rev() {
+        let (above, row) = pixels.split_at_mut(y * width);
+        let start = above.len() - offset * 2 * width;
+        let source = &above[start..start + width];
+        let tile: [_; PERIOD] =
+            std::array::from_fn(|x| source.iter().skip(x).step_by(PERIOD).copied().find(ink));
+        for (x, pixel) in row[..width].iter_mut().enumerate() {
+            if ink(pixel)
+                && let Some(color) = tile[x % PERIOD]
+            {
+                *pixel = color;
+            }
+        }
+    }
+}
+
 // At sidebar size the white cap disappears on paper and the offset shadow joins the
 // strokes. Keep the Bayer pattern but give its highlights and sunset the light palette.
-fn compact_mark(th: &Theme) -> &'static Pixels {
+fn compact_mark(th: &Theme, horizon: usize) -> &'static Pixels {
     let original = artwork!("wordmark-small");
-    if th.dark {
+    let offset = if th.reduced_motion { 0 } else { horizon.min(DEPTH) };
+    if th.dark && offset == 0 {
         return original;
     }
-    static INK: OnceLock<Pixels> = OnceLock::new();
-    INK.get_or_init(|| {
+    static INK: [[OnceLock<Pixels>; DEPTH + 1]; 2] = [const { [const { OnceLock::new() }; DEPTH + 1] }; 2];
+    INK[usize::from(th.dark)][offset].get_or_init(|| {
         let p = palette(th);
         let (w, h, mut rgba) = original.to_rgba().expect("embedded wordmark");
+        if offset > 0 {
+            shift_horizon(rgba.as_chunks_mut::<4>().0, w as usize, offset);
+            if th.dark {
+                return Pixels::from_rgba(w, h, rgba);
+            }
+        }
         for pixel in rgba.as_chunks_mut::<4>().0 {
             let ink = match *pixel {
                 [255, 255, 255, 255] => p.foreground,
                 [143, 184, 255, 255] => p.chart_3,
                 [255, 95, 162, 255] => p.pink,
                 [255, 178, 36, 255] => p.signal,
-                [54, 58, 66, 255] => rune::Color::TRANSPARENT,
+                SHADOW => rune::Color::TRANSPARENT,
                 _ => continue,
             };
             *pixel = ink.premul_srgb(1.).map(|c| (c * 255.).round() as u8);
@@ -95,12 +128,20 @@ fn compact_mark(th: &Theme) -> &'static Pixels {
 
 pub fn wordmark(th: &Theme, width: f32) -> El {
     let p = if width <= 112. {
-        compact_mark(th)
+        compact_mark(th, 0)
     } else {
         wordmark_art()
     };
+    fitted(p, width)
+}
+
+fn fitted(p: &Pixels, width: f32) -> El {
     let (w, h) = p.size();
     image(p).size(width, width * h as f32 / w as f32)
+}
+
+pub(crate) fn chrome_mark(th: &Theme, horizon: usize) -> El {
+    fitted(compact_mark(th, horizon), 60.)
 }
 
 pub fn symbol(_th: &Theme, size: f32) -> El {

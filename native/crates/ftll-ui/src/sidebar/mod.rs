@@ -589,7 +589,7 @@ pub const INNER: f32 = size::RAIL + size::SIDEBAR;
 
 /// The button that opens and closes the sidebar (⌘B).
 pub fn toggle(th: &Theme, closed: bool) -> El {
-    parts::icon_button(
+    motion::press(parts::icon_button(
         th,
         &icon::PANEL_LEFT,
         if closed {
@@ -597,7 +597,7 @@ pub fn toggle(th: &Theme, closed: bool) -> El {
         } else {
             th.tr("Hide sidebar")
         },
-    )
+    ))
     .key("sidebar-toggle")
     .on_press(|s: &mut State| s.toggle_sidebar())
 }
@@ -623,7 +623,8 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
         None => glass_th,
     };
     let th = &glass_th;
-    Some(rune::memo("sidebar-panel", version(s, th), || {
+    let version = version(s, th);
+    Some(rune::memo("sidebar-panel", (version, s.motion.horizon), || {
         let title = if picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout) {
             ftll_design::theme::station::masthead(th, true)
         } else {
@@ -637,7 +638,7 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
                 .pr(space::X4)
                 .gap(space::X3)
                 .border_sides(theme::glass::BOTTOM, th.line)
-                .child(parts::brand(th))
+                .child(parts::connected_brand(th, s.motion.horizon))
                 .child(el().grow(1.0))
         };
         col()
@@ -652,12 +653,14 @@ pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
                 // Inserting the connection card above must not remount the list or reset its scroll.
-                theme::sheet(th, build(s, th))
-                    .key("sidebar-sheet")
-                    .w_full()
-                    .grow(1.0)
-                    .shrink()
-                    .min_h(0.0),
+                // A step of the wordmark never rebuilds the rows beneath it.
+                rune::memo("sidebar-sheet", version, || {
+                    theme::sheet(th, build(s, th))
+                        .w_full()
+                        .grow(1.0)
+                        .shrink()
+                        .min_h(0.0)
+                }),
             )
     }))
 }

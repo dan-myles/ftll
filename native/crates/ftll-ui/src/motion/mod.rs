@@ -37,7 +37,14 @@ pub fn beat(store: &Store, update: &Update) -> bool {
             old.view == page.view
                 || (old.view.project == page.view.project && old.view.open != page.view.open)
         }),
-        StreamItem::Hub(_) => !store.hubs.hubs.is_empty(),
+        StreamItem::Hub(next) => {
+            !store.hubs.hubs.is_empty()
+                || store
+                    .hubs
+                    .chief
+                    .as_ref()
+                    .is_some_and(|old| next.chief.as_ref().is_some_and(|new| old.state != new.state))
+        }
         StreamItem::Fleet(_) => store.fleet.is_some(),
         // The fleet map (V2): a sample lands at once; its particles carry the motion.
         StreamItem::Flows(_) => false,
@@ -176,6 +183,13 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
         }
     )
     .then(|| mentions(s));
+    if let Update::Connected { machine, .. } = &update
+        && show_horizon(s, tx)
+        && !matches!(&s.store.connection, ftll_client::Connection::Connected { machine: old } if old == machine)
+    {
+        s.motion.connected = Some(tx.clock());
+        tx.request_poll();
+    }
     let before = crossing_candidate(s, &update);
     s.apply(update);
     if let Some((id, old)) = before
@@ -413,6 +427,8 @@ const CROSSING: f64 = crate::theme::motion::SNAP.duration as f64;
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
+    connected: Option<f64>,
+    pub(crate) horizon: usize,
     crossing: std::collections::HashMap<ftll_protocol::ThreadId, Option<f64>>,
     // Rune supplies the system preference to the view, after the frame's poll.
     reduced: std::cell::Cell<bool>,
@@ -500,10 +516,39 @@ impl Motion {
     }
 }
 
+fn show_horizon(s: &State, tx: &Tx) -> bool {
+    !s.motion.reduced()
+        && tx.window_visible()
+        && !s.onboarding.open
+        && !s.sidebar.closed
+        && s.appearance.look.frame == ftll_design::window::Frame::L
+        && s.appearance.look.backdrop != Some(ftll_design::theme::backdrop::Backdrop::Lookout)
+        && s.appearance.texture != crate::theme::Texture::Off
+}
+
+fn poll_horizon(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    use ftll_design::theme::{brand::HORIZON, motion::LIVE_FPS};
+    let Some(start) = s.motion.connected else {
+        return false;
+    };
+    let tick = ((now - start) * LIVE_FPS + 1e-9) as usize;
+    let next = if show_horizon(s, tx)
+        && matches!(s.store.connection, ftll_client::Connection::Connected { .. })
+        && let Some(&offset) = HORIZON.get(tick)
+    {
+        tx.wake_at(start + (tick + 1) as f64 / LIVE_FPS);
+        offset
+    } else {
+        s.motion.connected = None;
+        0
+    };
+    std::mem::replace(&mut s.motion.horizon, next) != next
+}
+
 /// The app's poll, for motion: due steps of a scene's feed. Asks for a wake at the next step, and
 /// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
+    let mut changed = poll_horizon(s, now, tx);
     // The one wake scheduled on reconnect must also invalidate an otherwise idle window.
     if s.offline
         .back_at

@@ -231,7 +231,12 @@ pub fn hairline(th: &Theme) -> El {
 
 /// The compact chrome mark shares its transition with the onboarding hero.
 pub fn brand(th: &Theme) -> El {
-    crate::theme::brand::wordmark(th, 60.)
+    connected_brand(th, 0)
+}
+
+/// The sidebar can shift the chrome without moving the wordmark's outline.
+pub fn connected_brand(th: &Theme, horizon: usize) -> El {
+    crate::theme::brand::chrome_mark(th, horizon)
         .key("brand")
         .matched("ftll-mark")
         .motion(motion::GLIDE)

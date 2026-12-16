@@ -87,6 +87,38 @@ pub fn sidebar(s: &mut State) {
     s.motion.play(Feed::new(steps));
 }
 
+/// The pinned Construct changes state on a machine with no swarms. Fold
+/// the sidebar, close two background tabs in quick succession and reopen it.
+pub fn frame(s: &mut State) {
+    use ftll_protocol::chief::{Presence, State as Phase};
+    super::hill::hill(s);
+    let presence = |state| Presence {
+        state,
+        thread: None,
+        project: None,
+        machine: Some("this-mac".into()),
+        drive_revision: 0,
+        audit_revision: 0,
+    };
+    s.store.hubs.chief = Some(presence(Phase::Idle));
+    let phase = |state| {
+        let mut hubs = s.store.hubs.clone();
+        hubs.chief = Some(presence(state));
+        Step::update(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(hubs)),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.35, phase(Phase::Working)),
+        (1.05, phase(Phase::Idle)),
+        (1.75, Step::Act(State::toggle_sidebar)),
+        (2.55, Step::Act(|s| s.close_tab(&"t-stage".into()))),
+        (2.65, Step::Act(|s| s.close_tab(&"t-marks".into()))),
+        (3.45, Step::Act(State::toggle_sidebar)),
+    ]));
+}
+
 /// A turn's beats: the reply finishes, a command runs and lands, the answer arrives, and the run
 /// ends, folding its work behind "Worked for".
 pub fn thread(s: &mut State) {
