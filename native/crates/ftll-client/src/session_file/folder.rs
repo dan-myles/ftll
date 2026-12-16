@@ -31,6 +31,9 @@ const SESSIONS: usize = 32;
 const TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch, String> {
+    if cancelled() {
+        return Err("Import cancelled.".into());
+    }
     let failed = |e| format!("Could not list the selected folder. {e}");
     let dir = Dir::open_ambient_dir(folder, cap_std::ambient_authority()).map_err(failed)?;
     let mut batch = Batch::default();
@@ -62,6 +65,10 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
             batch.partial = true;
             continue;
         };
+        if !meta.is_file() || meta.len() > MAX_ATTACHMENT_BYTES as u64 {
+            batch.partial = true;
+            continue;
+        }
         let modified = meta.modified().ok().map(|t| t.into_std());
         files.push((std::cmp::Reverse(modified), name, meta));
     }
@@ -82,6 +89,10 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
             batch.partial = true;
             break;
         }
+        if listed.len() > left as u64 {
+            batch.partial = true;
+            continue;
+        }
         let Ok(file) = dir.open_with(&name, &options) else {
             batch.partial = true;
             continue;
@@ -101,15 +112,14 @@ pub(crate) fn list(folder: &Path, cancelled: impl Fn() -> bool) -> Result<Batch,
                 continue;
             }
         }
-        let limit = MAX_ATTACHMENT_BYTES.min(left);
-        if !meta.is_file() || meta.len() != listed.len() || meta.len() > limit as u64 {
+        if !meta.is_file() || meta.len() != listed.len() {
             batch.partial = true;
             continue;
         }
         let mut data = Vec::new();
-        let read = file.take(limit as u64 + 1).read_to_end(&mut data);
+        let read = file.take(meta.len() + 1).read_to_end(&mut data);
         left = left.saturating_sub(data.len());
-        if read.is_err() || data.len() > limit {
+        if read.is_err() || data.len() as u64 != meta.len() {
             batch.partial = true;
             continue;
         }
@@ -159,6 +169,10 @@ mod tests {
             fs::write(&outside, record).unwrap();
             std::os::unix::fs::symlink(&outside, folder.join("link.jsonl")).unwrap();
         }
+        fs::File::create(folder.join("oversized.json"))
+            .unwrap()
+            .set_len(MAX_ATTACHMENT_BYTES as u64 + 1)
+            .unwrap();
         let device = LocalDevice::start(None, |_| {}).unwrap();
         let receive = device.sessions(folder.clone()).unwrap();
         let batch = tokio::time::timeout(std::time::Duration::from_secs(60), receive)
@@ -167,11 +181,13 @@ mod tests {
             .unwrap()
             .unwrap();
         fs::write(&export, record.replace("Original", "Replaced")).unwrap();
+        assert!(batch.partial, "a skipped oversized export must be visible");
         assert_eq!(batch.sessions.len(), 1);
         let session = &batch.sessions[0];
         assert_eq!(session.conversation.agent, "Claude Code");
         assert_eq!(session.conversation.messages[0].text, "Original");
         assert_eq!(session.conversation.path, "session.jsonl");
+        fs::remove_file(folder.join("oversized.json")).unwrap();
         for n in 0..SESSIONS {
             fs::write(folder.join(format!("{n}.jsonl")), record).unwrap();
         }
